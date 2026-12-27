@@ -87,9 +87,9 @@ format and the Mac side will already be in place.
 ## Architecture for the spike
 
 ```
-herdr-core terminal ──raw bytes──┐
-                                 ├─ Mac (sheprd-remote-control)
-Herdr 1 pane ──screens → VT──────┘        term_attach / term_bytes / term_ack
+herdr-core terminal ──raw bytes───┐
+                                  ├─ Mac (sheprd-remote-control)
+Herdr 1, tmux, Sheprd ─screens→VT─┘        term_attach / term_bytes / term_ack
                                               │  live socket (relay, LAN, BLE)
                                               ▼
                      phone: TermEmulator (libghostty-vt) → TermMetalView
@@ -146,6 +146,10 @@ an attacker chooses leaks it through frame sizes (CRIME, BREACH). So:
   reports (as `less`, `vim` and full-screen agents do), a swipe sends
   `term_scroll` as wheel notches, the same as today, and the local view
   doesn't move.
+- Herdr 1, tmux and Sheprd panes are painted on the phone's alternate
+  screen, because their history stays on the computer. A swipe therefore
+  sends `term_scroll`, which scrolls the terminal (Herdr 1) or the view
+  (tmux, Sheprd) there.
 - When the phone's scrollback runs out at the top, it stops there. It
   doesn't fall back to the Mac's history view; fetching older history
   is later work.
@@ -165,7 +169,8 @@ an attacker chooses leaks it through frame sizes (CRIME, BREACH). So:
   (seq, 256 KiB window, fresh paint after catching up or a resize). Each
   paint is fitted to the phone's size: rows past it are dropped and rows
   wider are clipped, which only shows when Herdr refused the size hold.
-  tmux and Sheprd panes still answer `term_unsupported`.
+  tmux and Sheprd panes are read and painted the same way. Only a pane
+  whose screen cannot be read answers `term_unsupported`.
 - Put the painter in its own module of `sheprd-remote-control`, with no
   GPUI dependency, and test it: rendering the bytes it emits through
   `sheprd-terminal` must give back the same screen.
@@ -298,7 +303,7 @@ Labs switch.
   holds us back, fall back to option B.
 - **Bursty output over the relay:** credit and the fresh-paint resync
   bound the cost. Measure it.
-- **Herdr 1 painter fidelity:** it's limited to what `PaneRead` gives
+- **Painter fidelity (Herdr 1, tmux, Sheprd):** it's limited to what `PaneRead` gives
   (no cursor shape, for instance). Acceptable, since herdr-core is the
   default going forward.
 - **Licenses:** Ghostty is MIT. Add it to the third-party notices.
