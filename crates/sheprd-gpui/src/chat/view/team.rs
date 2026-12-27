@@ -3,6 +3,8 @@
 //! prove. The Board tab of the rail draws the same chats with these parts.
 // i18n: migrated
 
+mod send_back;
+
 use super::layout::Look;
 use crate::{
     SheprdWindow,
@@ -386,7 +388,8 @@ impl SheprdWindow {
         }
     }
 
-    /// `member`'s answers, its merge, and the way into its chat.
+    /// `member`'s answers, its merge, sending it back, and the way into its
+    /// chat.
     pub(super) fn chat_member_buttons(
         &self,
         member: &Member<'_>,
@@ -425,6 +428,7 @@ impl SheprdWindow {
                     )))
                 }),
         );
+        let row = row.children(self.chat_send_back_button(member, place, cx));
         let origin = SpaceOrigin {
             kind: OriginKind::Chat,
             identifier: member.title.clone(),

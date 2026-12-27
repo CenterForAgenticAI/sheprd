@@ -203,7 +203,7 @@ impl SheprdWindow {
         team
     }
 
-    fn chat_member<'a>(&self, chat: &'a ChatPane, cx: &App) -> Member<'a> {
+    pub(in crate::chat) fn chat_member<'a>(&self, chat: &'a ChatPane, cx: &App) -> Member<'a> {
         let transcript = chat.session.transcript();
         let own = self.chat_own_pull_request(chat);
         let own_pull = own.is_some();
