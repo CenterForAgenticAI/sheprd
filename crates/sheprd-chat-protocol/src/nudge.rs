@@ -27,7 +27,7 @@ const MAX_BRANCH: usize = 255;
 const FILE: &str = "journal.json";
 
 /// Greptile's accounts, as GraphQL and as webhooks name a GitHub App's.
-const GREPTILE: [&str; 4] = [
+pub const GREPTILE: [&str; 4] = [
     "greptile",
     "greptile[bot]",
     "greptile-apps",

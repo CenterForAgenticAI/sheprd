@@ -5,7 +5,10 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 
-use super::{super::github::gather, pull};
+use super::{
+    super::github::{filter, gather},
+    pull,
+};
 
 fn greptile(id: &str) -> Value {
     json!({"id": id, "lastEditedAt": null, "body": "Confidence Score: 3/5",
@@ -78,4 +81,12 @@ fn a_deleted_comment_does_not_end_the_looks() {
     })
     .unwrap();
     assert_eq!(ids(&snapshot), ["middle"]);
+}
+
+#[test]
+fn only_greptiles_exact_accounts_keep_their_text() {
+    let filter = filter();
+    let logins = r#"IN(["greptile","greptile[bot]","greptile-apps","greptile-apps[bot]"][])"#;
+    assert!(filter.contains(logins), "{filter}");
+    assert!(filter.contains("else del(.body)"), "{filter}");
 }

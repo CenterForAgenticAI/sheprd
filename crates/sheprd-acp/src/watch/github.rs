@@ -15,7 +15,10 @@ use std::{
 };
 
 use serde_json::Value;
-use sheprd_chat_protocol::{PullRequest, nudge::by_greptile};
+use sheprd_chat_protocol::{
+    PullRequest,
+    nudge::{GREPTILE, by_greptile},
+};
 
 use super::{
     inert,
@@ -77,10 +80,23 @@ const OLDER: &str = r#"query($owner: String!, $name: String!, $number: Int!, $be
   }
 }"#;
 
-/// Drops the text of every comment but Greptile's inside `gh`, so what
-/// others write never counts toward [`MAX_OUTPUT`].
-const FILTER: &str = r#"del((.data.repository.pullRequest.comments.nodes[]?, .data.known[]?)
-  | select((.author.__typename == "Bot" and (.author.login | startswith("greptile"))) | not) | .body)"#;
+/// The most characters read of a comment of Greptile's: its score comes
+/// first.
+const MAX_BODY: usize = 4096;
+
+/// Drops the text of every comment but Greptile's inside `gh`, and cuts
+/// that short, so what is written on a pull request never takes a look past
+/// [`MAX_OUTPUT`]. The accounts are those [`by_greptile`] takes.
+pub(super) fn filter() -> String {
+    let logins = serde_json::json!(GREPTILE);
+    format!(
+        "(.data.repository.pullRequest.comments.nodes[]?, .data.known[]?) |= \
+         if . == null then . \
+         elif .author.__typename == \"Bot\" and (.author.login | IN({logins}[])) \
+         then .body |= .[:{MAX_BODY}] \
+         else del(.body) end"
+    )
+}
 
 /// A query's variables besides the pull request's, as `gh` takes them.
 type Variables<'a> = Vec<(&'a str, String)>;
@@ -211,7 +227,7 @@ fn ask(
     command
         .args(["api", "graphql", "-f"])
         .arg(format!("query={query}"))
-        .args(["--jq", FILTER])
+        .args(["--jq", &filter()])
         .arg("-f")
         .arg(format!("owner={owner}"))
         .arg("-f")
