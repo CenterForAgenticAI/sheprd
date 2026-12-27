@@ -58,8 +58,8 @@ pub(super) const NUMBER_QUERY: &str = concat!(
 const ORIGIN_TTL: Duration = Duration::from_secs(10 * 60);
 const ORIGIN_LIMIT: usize = 64;
 
-/// GitHub repositories resolved on saved hosts, keyed by SSH target and Git
-/// directory. Bounded, and owned by the single PR worker thread.
+/// GitHub repositories resolved on saved hosts, keyed by SSH target and the
+/// directory Git reads there. Bounded, and owned by the single PR worker thread.
 #[derive(Default)]
 pub(super) struct Origins(Vec<(String, String, Instant, Repo)>);
 
@@ -72,8 +72,7 @@ impl Origins {
         deadline: Instant,
         cancelled: &impl Fn() -> bool,
     ) -> crate::Result<Repo> {
-        // A remote workspace without daemon metadata never gets this far.
-        let key = input.repo_key.as_deref().ok_or(super::Error::Metadata)?;
+        let key = input.host_directory()?;
         self.0
             .retain(|(_, _, resolved, _)| now.duration_since(*resolved) < ORIGIN_TTL);
         if let Some((.., repository)) = self
@@ -196,7 +195,7 @@ pub(super) fn target(
         }
         Origin::Ssh(target) => {
             let repository = origins.resolve(target, input, Instant::now(), deadline, cancelled)?;
-            let key = input.repo_key.as_deref().ok_or(super::Error::Metadata)?;
+            let key = input.host_directory()?;
             let head = upstream_head(&input.branch, &repository.server, |name| {
                 let timeout = deadline
                     .checked_duration_since(Instant::now())

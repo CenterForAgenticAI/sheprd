@@ -19,14 +19,27 @@ pub enum Origin {
 }
 
 /// The repository and branch a lookup reads. `repo_key` is the daemon's Git
-/// common directory; it is `None` only for a local workspace the daemon has
-/// attached no worktree metadata to, where `checkout` is then the workspace
-/// directory and the worker asks Git which repository it belongs to.
+/// common directory; it is `None` only for a workspace the daemon has attached
+/// no worktree metadata to, where `checkout` is then the workspace directory
+/// and the worker asks Git, on the host that has it, which repository it
+/// belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
     pub checkout: Option<String>,
     pub repo_key: Option<String>,
     pub branch: String,
+}
+
+impl Input {
+    /// The directory a saved SSH host's Git reads this repository from: its
+    /// Git directory, or the workspace directory when the daemon named none.
+    /// It is a path on that host, never on this machine.
+    pub fn host_directory(&self) -> crate::Result<&str> {
+        self.repo_key
+            .as_deref()
+            .or(self.checkout.as_deref())
+            .ok_or(super::Error::Metadata.into())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -772,14 +785,7 @@ fn repository_input_on(
 ) -> crate::Result<Input> {
     let key = key.ok_or(super::Error::Metadata)?;
     let branch = valid_branch(branch)?;
-    let absolute = match origin {
-        Origin::Local => Path::new(key).is_absolute(),
-        // SSH Git commands run in a POSIX shell, including on Windows clients.
-        Origin::Ssh(_) => key.starts_with('/') && !key.chars().any(char::is_control),
-    };
-    if !absolute {
-        return Err(super::Error::AbsolutePath.into());
-    }
+    absolute_on(key, origin)?;
     Ok(Input {
         checkout: None,
         repo_key: Some(key.into()),
@@ -787,13 +793,44 @@ fn repository_input_on(
     })
 }
 
+fn absolute_on(path: &str, origin: &Origin) -> crate::Result<()> {
+    let absolute = match origin {
+        Origin::Local => Path::new(path).is_absolute(),
+        // SSH Git commands run in a POSIX shell, including on Windows clients.
+        Origin::Ssh(_) => path.starts_with('/') && !path.chars().any(char::is_control),
+    };
+    if absolute {
+        Ok(())
+    } else {
+        Err(super::Error::AbsolutePath.into())
+    }
+}
+
+/// The lookup key of a workspace the daemon attached no usable metadata to:
+/// its directory on `origin`, where Git finds the repository.
+pub fn directory_input(
+    directory: &str,
+    branch: Option<&str>,
+    origin: &Origin,
+) -> crate::Result<Input> {
+    if directory.is_empty() {
+        return Err(super::Error::Metadata.into());
+    }
+    let branch = valid_branch(branch)?;
+    absolute_on(directory, origin)?;
+    Ok(Input {
+        checkout: Some(directory.into()),
+        repo_key: None,
+        branch: branch.into(),
+    })
+}
+
 /// A workspace's lookup key. Daemon worktree metadata wins; the daemon only
-/// attaches it once a worktree was made through Herdr, so a local workspace
-/// that merely sits in a repository falls back to its directory. Its
-/// repository is resolved by Git on the worker, and the checkout is still
-/// verified against the branch before anything is read. Remote devices keep
-/// requiring metadata: their directories are not this machine's. Metadata of
-/// a main checkout whose shell has left that repository names a repository
+/// attaches it once a worktree was made through Herdr, so a workspace that
+/// merely sits in a repository falls back to its directory. Its repository is
+/// resolved by Git on the worker: a local checkout is still verified against
+/// the branch before anything is read, and a saved device's directory is only
+/// ever read by that device's own Git, over SSH. Metadata of a main checkout whose shell has left that repository names a repository
 /// the workspace is no longer in, so it is not used.
 pub fn workspace_input(
     workspace: &sheprd_client::protocol::ClientShellWorkspace,
@@ -804,18 +841,10 @@ pub fn workspace_input(
             || !crate::checkout::left_checkout(&tree.key, &workspace.new_workspace_cwd)
     });
     let branch = workspace.branch.as_deref();
-    if worktree.is_some() || *origin != Origin::Local || workspace.new_workspace_cwd.is_empty() {
-        return repository_input_on(worktree.map(|tree| tree.key.as_str()), branch, origin);
+    match worktree {
+        Some(tree) => key_input_on(&tree.key, branch, origin),
+        None => directory_input(&workspace.new_workspace_cwd, branch, origin),
     }
-    let branch = valid_branch(branch)?;
-    if !Path::new(&workspace.new_workspace_cwd).is_absolute() {
-        return Err(super::Error::AbsolutePath.into());
-    }
-    Ok(Input {
-        checkout: Some(workspace.new_workspace_cwd.clone()),
-        repo_key: None,
-        branch: branch.into(),
-    })
 }
 
 fn valid_branch(branch: Option<&str>) -> crate::Result<&str> {

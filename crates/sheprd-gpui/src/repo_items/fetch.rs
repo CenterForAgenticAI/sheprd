@@ -138,11 +138,7 @@ pub(super) fn fetch_branch(
     }
     let deadline = Instant::now() + FETCH_TIMEOUT;
     if let crate::pull_request::Origin::Ssh(host) = &target.host {
-        let directory = target
-            .input
-            .repo_key
-            .as_deref()
-            .ok_or(sheprd_github::pull_request::Error::Metadata)?;
+        let directory = target.input.host_directory()?;
         return super::remote::run(
             host,
             &super::remote::fetch_script(directory, item)?,
