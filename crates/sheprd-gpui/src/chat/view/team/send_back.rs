@@ -127,7 +127,7 @@ fn missing(proof: &Proof) -> Option<String> {
         }
     };
     // i18n: data
-    let ask = "Run the checks that cover your change, each as a command of its own whose exit status shows. Fix what fails and run them again until they pass. If one cannot run here, say which and why.";
+    let ask = "Run the checks that cover your change now, even if your task said to skip them, each as a command of its own whose exit status shows. Fix what fails and run them again until they pass. If one cannot run here, say which and why.";
     Some(format!("{problem} {ask}"))
 }
 

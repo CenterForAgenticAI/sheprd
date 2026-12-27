@@ -256,7 +256,7 @@ fn classify(words: &[&str]) -> Option<Check> {
                 .or_else(|| rest.strip_prefix(&["run"]))?;
             classify(rest)
         }
-        "pytest" | "vitest" | "jest" | "rspec" | "ctest" => Some(Check::Tests),
+        "pytest" | "unittest" | "vitest" | "jest" | "rspec" | "ctest" => Some(Check::Tests),
         "ruff" | "biome" if rest.first() == Some(&"format") => {
             rest.contains(&"--check").then_some(Check::Lint)
         }

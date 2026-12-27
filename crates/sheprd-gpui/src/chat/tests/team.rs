@@ -312,3 +312,35 @@ fn a_chat_that_is_not_ready_is_sent_back_once_with_what_is_missing(cx: &mut Test
         assert!(sent[0].contains("failed: tests."), "{sent:?}");
     });
 }
+
+#[gpui::test]
+fn a_row_keeps_the_name_of_its_task_whatever_the_chat_is_told_next(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    let said = |id, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            text: text.into(),
+            files: 0,
+            guest: None,
+            note: None,
+        },
+    };
+    view.update(cx, |view, cx| {
+        let creator = view.chats.pane(PARENT).unwrap().chat_target.clone();
+        let mut worker = tested(creator, "https://github.com/acme/ledger/pull/418");
+        worker.entries.insert(0, said(20, "Dark theme\nAdd one."));
+        worker.entries.push(said(21, "You changed code."));
+        let named = |view: &SheprdWindow, cx: &gpui::App| {
+            view.chat_member(view.chats.pane("quiet").unwrap(), cx)
+                .title
+        };
+        hold(view, "quiet", worker.clone());
+        assert_ne!(named(view, cx), "Dark theme", "the person's own prompt");
+        worker.briefs = vec![sheprd_chat_protocol::Brief {
+            entry: EntryId(20),
+            from: None,
+        }];
+        hold(view, "quiet", worker);
+        assert_eq!(named(view, cx), "Dark theme");
+    });
+}

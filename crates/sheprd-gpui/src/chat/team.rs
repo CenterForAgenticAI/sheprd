@@ -231,8 +231,8 @@ impl SheprdWindow {
                 .then(|| Request::of(chat))
                 .flatten(),
             standing,
-            title: self
-                .creator_title(chat, cx)
+            title: task(transcript)
+                .or_else(|| self.creator_title(chat, cx))
                 .unwrap_or_else(|| safe_text(chat.session.agent(), 24)),
         }
     }
@@ -248,6 +248,25 @@ impl SheprdWindow {
             .iter()
             .any(|seen| seen.is(pull) && seen.actions.contains(&PullRequestAction::Merged))
     }
+}
+
+/// What the chat was started to do, which names it here for good: its tab
+/// takes the name of each later prompt, such as the one that sends it back.
+fn task(transcript: &Transcript) -> Option<String> {
+    if let Some(delegation) = &transcript.delegation {
+        return Some(safe_text(&delegation.label, 80));
+    }
+    let mut prompts = transcript
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, EntryKind::User { .. }));
+    let first = prompts.next()?;
+    // Another prompt than its brief is the person's, and may be anything.
+    transcript.brief(first.id)?;
+    let EntryKind::User { text, .. } = &first.kind else {
+        return None;
+    };
+    Some(safe_text(&sheprd_chat_protocol::brief::label(text), 80))
 }
 
 /// How many of `team` are in each standing worth counting, in words.

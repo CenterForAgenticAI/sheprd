@@ -154,6 +154,7 @@ fn commands_name_what_they_check() {
         ("just format-check", Check::Checks),
         ("npx tsc --noEmit", Check::Build),
         ("python3 -m pytest tests", Check::Tests),
+        ("python3 -m unittest -v", Check::Tests),
         ("rustfmt --check src/lib.rs", Check::Lint),
         ("./gradlew --offline :app:testDebugUnitTest", Check::Tests),
         (
