@@ -169,6 +169,16 @@ async function check(browser, [width, userAgent, platform, panel]) {
       return route.fulfill({ path: path.join(__dirname, "../site", file) });
     });
   }
+  if (home.startsWith("file:")) {
+    // A page opened from disk cannot fetch its count, so check it here.
+    assert.equal(await find("#downloads").textContent(), "");
+    await page.route("https://site.test/downloads.json", route => route.fulfill({ json: { total: 54323, updated: "2026-12-26" } }));
+    await page.goto("https://site.test/index.html");
+    await find("#downloads b").waitFor();
+    assert.equal(await find("#downloads").textContent(), "54,323 downloads so far");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture("downloads");
+  }
   await page.goto(relay.href);
   async function followRelayLink(target) {
     await find(`.tf-hero a[href="#${target}"]`).click();

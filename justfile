@@ -584,6 +584,13 @@ test-mockup-wait:
 test-pr-closure:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_close_low_confidence_prs.py
 
+# Uses the GitHub CLI's sign-in when there is one, since anonymous API calls
+# are limited to 60 an hour.
+#
+# Print app downloads from GitHub Releases by platform.
+download-stats:
+    @GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null)}" python3 -B website/tools/download_count.py
+
 # Mirrors the `deploy` job of .github/workflows/site.yml from this checkout:
 # generate /docs in a throwaway venv, verify and keep the live signed mobile feeds,
 # then upload website/site with no Netlify build. It refuses a dirty tree or
@@ -629,6 +636,8 @@ site-deploy *flags:
     "$venv/bin/python" website/tools/docs.py
     python3 -B website/tools/download_redirects.py website/site/_redirects || \
         python3 -B website/tools/download_redirects.py --preserve website/site/_redirects
+    python3 -B website/tools/download_count.py website/site/downloads.json || \
+        python3 -B website/tools/download_count.py --preserve website/site/downloads.json
     python3 -B website/tools/preserve_changelogs.py
     test -f website/site/docs/index.html || { echo "error: website/site/docs/index.html was not generated" >&2; exit 1; }
     test -f website/site/_redirects || { echo "error: website/site/_redirects was not generated" >&2; exit 1; }
