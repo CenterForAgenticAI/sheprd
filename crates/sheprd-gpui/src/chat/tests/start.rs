@@ -185,6 +185,7 @@ fn every_remote_line_survives_being_typed_before_the_shell_is_ready() {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        text: Default::default(),
         no_push: false,
         copy: Some(brief::Copy {
             target: sheprd_client::ConnectTarget::Local,

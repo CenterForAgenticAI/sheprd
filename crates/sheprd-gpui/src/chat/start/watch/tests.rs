@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{
+    chat::Program,
     sidebar::layout_tests::{fixture_window, full_draw},
     window::MockPeer,
     worktree_scripts::tests::connect,
@@ -180,5 +181,81 @@ fn closing_the_retry_forgets_the_chat(cx: &mut gpui::TestAppContext) {
             assert!(view.flash.is_none());
             assert!(view.chats.launched.is_empty());
         })
+    });
+}
+
+/// The first program deletes the brief's file as it reads it, even when its
+/// chat never shows, so a retry must not depend on that file.
+#[gpui::test]
+fn a_retry_starts_with_the_prompt_in_a_new_file(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = launched(&mut peer, cx);
+    let brief = crate::chat::brief::Brief::write("do the task", None).unwrap();
+    std::fs::remove_file(&brief.file).unwrap();
+    let fresh = brief
+        .again(
+            &sheprd_client::ConnectTarget::Local,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
+            view.live.local_daemon_peer = true;
+            view.chats.program = Program::Found("/opt/sheprd-acp".into());
+            view.chats.program_briefs = true;
+            let mut chat = view.chats.launched.pop().unwrap();
+            chat.starting.brief = Some(fresh.clone());
+            view.finish_retry(chat, cx);
+            let starting = view.chats.starting.as_ref();
+            let starting = starting.unwrap_or_else(|| panic!("{:?}", view.flash));
+            assert_eq!(starting.brief.as_ref(), Some(&fresh));
+            assert!(view.chats.brief.is_none(), "the next chat has none");
+            assert!(view.flash.is_none());
+        })
+    });
+    std::fs::remove_file(&fresh.file).unwrap();
+}
+
+/// Writing the brief again takes a while on another host.
+#[gpui::test]
+fn a_retry_with_a_prompt_is_answered_at_once(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = launched(&mut peer, cx);
+    let brief = crate::chat::brief::Brief::write("do the task", None).unwrap();
+    std::fs::remove_file(&brief.file).unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
+            view.chats.launched[0].starting.brief = Some(brief);
+            run_out(view, cx);
+            view.retry_chat_start(PANE, cx);
+            let (flash, _) = view.flash.as_ref().unwrap();
+            assert!(flash.text.contains("Starting"), "{}", flash.text);
+            assert!(view.retry_offered().is_none(), "one click, one chat");
+            assert!(view.chats.launched.is_empty());
+        })
+    });
+}
+
+/// Another host in front hides no news of the chat's own, and one that never
+/// comes back does not keep the chat's settings and prompt for good.
+#[gpui::test]
+fn a_chat_on_a_host_out_of_sight_is_settled_or_forgotten(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = launched(&mut peer, cx);
+    view.update(cx, |view, _| {
+        let chat = view.chats.launched.pop().unwrap();
+        let late = chat.starting.deadline;
+        assert_eq!(chat.seen(false, None, late), Seen::Waiting);
+        assert_eq!(chat.seen(false, None, late + KEPT), Seen::Settled);
+        let snapshot = view.live.snapshot.clone().unwrap();
+        assert_eq!(chat.seen(true, Some(&snapshot), late), Seen::Late);
+        assert_eq!(chat.seen(false, Some(&snapshot), late), Seen::Waiting);
+        show_chat(view);
+        let snapshot = view.live.snapshot.clone().unwrap();
+        assert_eq!(chat.seen(false, Some(&snapshot), late), Seen::Settled);
+        let told = Launched { told: true, ..chat };
+        assert_eq!(told.seen(false, None, late), Seen::Settled);
     });
 }
