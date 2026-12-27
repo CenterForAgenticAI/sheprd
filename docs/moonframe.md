@@ -41,6 +41,10 @@ set). Hosts stay separate until `[sidebar] merge_hosts` or **Host grouping**, in
 the menu under the left pane's **Workspaces** title, joins them. The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
+The layout switcher ends the header's top row with one header row or two. The
+shell measures it and sends `{ header_trailing = width }` to the Sheprd
+provider, so the native title bar or tab strip leaves that room free.
+
 `just run-moonframe` uses your settings and daemon, so quit Sheprd first.
 
 The window layout is defined in `crates/sheprd-gpui/moonframe/app`:
