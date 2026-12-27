@@ -34,6 +34,26 @@ fn worktrees_and_agents_go_through_the_cli() {
     );
 }
 
+/// `herdr pane run` prints nothing when it succeeds.
+#[test]
+fn a_chat_starts_though_pane_run_answers_nothing() {
+    let fixture = Fixture::new();
+    let endpoint = sheprd_chat_protocol::EndpointId::random();
+    let start = |pane| {
+        fixture.herdr.start_chat_in_pane(
+            pane,
+            Path::new("/bin/sheprd-acp"),
+            "claude",
+            &[],
+            &endpoint,
+        )
+    };
+    start("w1p1").unwrap();
+    assert!(fixture.calls().contains("pane run w1p1 "));
+    let gone = start("gone");
+    assert!(matches!(gone, Err(Error::PaneNotFound { .. })), "{gone:?}");
+}
+
 #[test]
 fn a_stop_request_ends_a_wait_for_the_agent() {
     let fixture = Fixture::new();
