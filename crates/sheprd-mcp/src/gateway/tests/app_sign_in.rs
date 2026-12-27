@@ -255,6 +255,67 @@ fn a_client_secret_goes_only_to_the_endpoint_the_person_confirmed() {
     }
 }
 
+/// Renewing a sign-in sends the secret too, to the address it came from.
+#[test]
+fn a_replaced_secret_waits_for_an_answer_before_it_renews_a_sign_in() {
+    let http = Http::new(|request| {
+        let origin = format!("http://{}", request.headers["host"]);
+        match request.path() {
+            "/token" => reply(
+                200,
+                json!({"access_token":"issued","expires_in":1200,"refresh_token":"refresh"}),
+            ),
+            "/mcp" => reply(401, json!({})),
+            "/.well-known/oauth-authorization-server" => reply(
+                200,
+                json!({
+                    "issuer": origin,
+                    "authorization_endpoint": format!("{origin}/auth"),
+                    "token_endpoint": format!("{origin}/token"),
+                    "code_challenge_methods_supported": ["S256"],
+                }),
+            ),
+            _ => reply(404, json!({})),
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(&root);
+    let mut r = app(&http, Auth::Oauth);
+    r.server.app.authorization_endpoint = None;
+    r.server.app.token_endpoint = None;
+    let r = cfg.put(None, r).unwrap();
+    let confirm = |path| cfg.confirm_secret_address(&r, &http.url(path)).unwrap();
+    cfg.save_client_secret(&r, secret("my-secret")).unwrap();
+    confirm("/token");
+    sign_in(&cfg, &r).unwrap();
+    let used = cfg.credential(&r, None).unwrap().unwrap();
+    let renew = || cfg.credential(&r, Some(TokenId::of(&used)));
+    assert_eq!(http.seen("/token").len(), 1);
+
+    cfg.save_client_secret(&r, secret("newer")).unwrap();
+    assert!(!cfg.signed_in(&r).unwrap());
+    for refused in [cfg.credential(&r, None), renew()] {
+        assert!(matches!(
+            refused,
+            Err(Error::Client(crate::client::Error::SecretUnconfirmed))
+        ));
+    }
+    // An answer for another address does not cover the old sign-in.
+    confirm("/other");
+    assert!(!cfg.signed_in(&r).unwrap());
+    assert!(matches!(renew(), Err(Error::SignIn)));
+    assert_eq!(http.seen("/token").len(), 1);
+
+    cfg.save_client_secret(&r, secret("newer")).unwrap();
+    confirm("/token");
+    assert!(cfg.signed_in(&r).unwrap());
+    renew().unwrap();
+    let sent = http.seen("/token");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].form()["grant_type"], "refresh_token");
+    assert_eq!(sent[1].form()["client_secret"], "newer");
+}
+
 #[test]
 fn an_expired_app_token_is_replaced_by_one_caller_only() {
     let http = Http::new(|_| {

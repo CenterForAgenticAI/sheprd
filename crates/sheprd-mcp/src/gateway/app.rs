@@ -70,6 +70,20 @@ pub(super) fn oauth_app(vault: &Vault, r: &Record) -> Result<oauth::App> {
         secret_endpoint: secret_endpoint(vault, r)?,
     })
 }
+/// Whether a saved sign-in may be used. Renewing it sends the client secret to
+/// the address it came from, which the person may not have agreed to since
+/// they typed the secret again.
+pub(super) fn check_sign_in(vault: &Vault, r: &Record, saved: &SavedCredential) -> Result<()> {
+    let SavedCredential::OAuth { token_endpoint, .. } = saved else {
+        return Ok(());
+    };
+    let address = token_endpoint.as_deref().unwrap_or_default();
+    match oauth_app(vault, r)?.check_secret_endpoint(address) {
+        // The new address is confirmed; only this sign-in is of the old one.
+        Err(client::Error::SignInMoved) => Err(Error::SignIn),
+        checked => Ok(checked?),
+    }
+}
 /// Signs the app in as itself.
 pub(super) fn mint(r: &Record, app: oauth::App) -> Result<SavedCredential> {
     let url = r.server.url.as_deref().ok_or(Error::Invalid)?;

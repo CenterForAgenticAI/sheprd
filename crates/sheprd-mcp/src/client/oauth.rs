@@ -89,7 +89,8 @@ pub struct App {
     pub secret_endpoint: Option<String>,
 }
 impl App {
-    fn check_secret_endpoint(&self, token_endpoint: &str) -> Result<()> {
+    /// Whether the client secret, if any, may go to `token_endpoint`.
+    pub(crate) fn check_secret_endpoint(&self, token_endpoint: &str) -> Result<()> {
         let sent = self.client_secret.is_some() && self.client_auth != ClientAuth::None;
         // A typed endpoint is the person's own choice.
         if !sent || filled(&self.token_endpoint).is_some() {

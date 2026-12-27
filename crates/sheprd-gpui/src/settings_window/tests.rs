@@ -39,6 +39,7 @@ mod load_save;
 mod macos_navigation;
 #[cfg(feature = "mcp")]
 mod mcp_address;
+#[cfg(feature = "mcp")]
 mod mcp_auth;
 #[cfg(feature = "mcp")]
 mod mcp_settings;
