@@ -423,7 +423,14 @@ impl Render for RegionBody {
     }
 }
 
-/// How many times cached regions rendered, for tests.
+/// Count main content renders separately from the sidebar and overlay.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct BodyRenders(pub(crate) usize);
+
+#[cfg(test)]
+impl gpui::Global for BodyRenders {}
+
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct RegionRenders(pub(crate) usize);

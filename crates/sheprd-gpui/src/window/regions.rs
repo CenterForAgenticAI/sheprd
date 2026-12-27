@@ -207,7 +207,11 @@ pub(crate) struct RegionView {
 pub(crate) type RegionLayers = [Entity<RegionView>; 3];
 
 impl Render for RegionView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        if let Some(counts) = _cx.try_global::<tests::Paints>() {
+            counts.0.set(counts.0.get() + 1);
+        }
         let painter = self.painter.clone();
         let region = self.region.clone();
         let layer = self.layer;

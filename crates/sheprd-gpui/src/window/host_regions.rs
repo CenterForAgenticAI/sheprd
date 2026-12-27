@@ -327,7 +327,7 @@ impl SheprdWindow {
                     let _ = view.update(cx, |this, cx| {
                         if this.titlebar_width != width {
                             this.titlebar_width = width;
-                            cx.notify();
+                            Self::hosted_layout_changed(cx);
                         }
                     });
                 },
@@ -377,16 +377,20 @@ impl SheprdWindow {
         seen.set(true);
         if !*hosted {
             *hosted = true;
-            cx.notify();
+            Self::hosted_layout_changed(cx);
         }
     }
 
-    /// Per-frame hosted sweeps: forget chats that left the screen, and clear
-    /// `hosted_menu_bar` or `hosted_panel` if a reloaded layout stopped
-    /// rendering `Region::MenuBar` or `Region::Panel`.
-    pub(super) fn hosted_frame_sweeps(&self, cx: &mut Context<Self>) -> [AnyElement; 3] {
+    // During paint GPUI marks the window dirty but does not run its observers.
+    // Notify after the frame so the body and the layout both see new geometry.
+    fn hosted_layout_changed(cx: &mut Context<Self>) {
+        let id = cx.entity_id();
+        cx.defer(move |cx| cx.notify(id));
+    }
+
+    /// A layout can unmount the menu or panel while reusing the body.
+    pub(super) fn hosted_frame_sweeps(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
         [
-            self.chat_turns_sweep(cx).into_any_element(),
             self.hosted_sweep(Hosted::MenuBar, cx).into_any_element(),
             self.hosted_sweep(Hosted::Panel, cx).into_any_element(),
         ]
@@ -406,7 +410,7 @@ impl SheprdWindow {
                     let (hosted, _) = region.of(this);
                     if *hosted != mounted {
                         *hosted = mounted;
-                        cx.notify();
+                        Self::hosted_layout_changed(cx);
                     }
                 });
             },

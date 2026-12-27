@@ -2,7 +2,7 @@
 //! which stay sorted so parallel additions land on different lines.
 // i18n: migrated
 
-use super::{SheprdWindow, SurfaceSignal, function_keys, prefix};
+use super::{SheprdWindow, function_keys, prefix};
 #[cfg(feature = "integration-test")]
 use crate::smoke;
 use crate::{
@@ -105,7 +105,13 @@ impl SheprdWindow {
             &initial_theme,
         );
         let sidebar_view = cx.new(|_| sidebar::SidebarView::new(weak, indicators));
-        let hosts = vec![cx.entity_id(), sidebar_view.entity_id()];
+        let owner = cx.weak_entity();
+        let surface_signal = cx.new(|_| crate::window::SurfaceSignal { window: owner });
+        let hosts = vec![
+            cx.entity_id(),
+            sidebar_view.entity_id(),
+            surface_signal.entity_id(),
+        ];
         let mark_layer = cx.new(|cx| crate::mark_layer::MarkLayer::new(window, hosts, cx));
         let poll = Self::tick_every_frame(window, cx);
         let appearance = cx
@@ -130,7 +136,6 @@ impl SheprdWindow {
         let sidebar_search = sidebar::SidebarSearch::new(cx);
         let local_ports_search = crate::local_ports::LocalPortsSearch::new(cx);
         let security_search = crate::security::SecuritySearch::new(cx);
-        let surface_signal = cx.new(|_| SurfaceSignal);
         let sidebar_invalidation = Self::invalidate_sidebar(cx);
         let host_theme = Self::observe_host_theme(cx);
         let browser = crate::browser::Browser::new(cx);

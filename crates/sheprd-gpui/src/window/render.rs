@@ -22,6 +22,47 @@ pub(super) use super::notices::{Notice, NoticeCard};
 
 impl Render for SheprdWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.hosted {
+            return self.render_contents(window, cx);
+        }
+        // Moonframe places its overlay beside the body, so a mark's frame
+        // can replay the body without re-laying out chats and terminals.
+        if let Some(marks) = crate::mark_layer::Marks::of(window, cx) {
+            marks.note_drawn(self.surface_signal.entity_id());
+        }
+        // A GPUI cache miss forces every nested cache to redraw. In a split
+        // terminal keep the per-pane caches independent so a compiling pane
+        // cannot force the quiet ones to repaint on every line of output.
+        let surface = self.surface_signal.clone();
+        let body = if self.regions.len() > 1 || self.core_terminals.multiple_drawn() {
+            surface.into_any_element()
+        } else {
+            surface
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element()
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(body)
+            .children(self.hosted_frame_sweeps(cx))
+    }
+}
+
+impl Render for crate::window::SurfaceSignal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window
+            .update(cx, |view, cx| view.render_contents(window, cx))
+            .unwrap_or_else(|_| div())
+    }
+}
+
+impl SheprdWindow {
+    fn render_contents(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        #[cfg(test)]
+        {
+            cx.default_global::<crate::embed::BodyRenders>().0 += 1;
+        }
         self.core_terminals.start_frame();
         self.tour.anchors.start_frame();
         self.chat_turns.next_frame();
@@ -53,7 +94,9 @@ impl Render for SheprdWindow {
         );
         self.cell_width = self.painter.borrow_mut().cell_width(&font, window, cx);
         // Registers the window for surface-only redraws; see `redraw_terminal`.
-        self.surface_signal.read(cx);
+        if !self.hosted {
+            self.surface_signal.read(cx);
+        }
         self.sync_sidebar_file_drag(window, cx);
         let sidebar = self
             .sidebar_column_width(f32::from(window.viewport_size().width))
@@ -67,7 +110,11 @@ impl Render for SheprdWindow {
         // The tab strip reserves its moving marks afresh; a hidden sidebar
         // leaves none behind.
         if let Some(marks) = crate::mark_layer::Marks::of(window, cx) {
-            marks.begin_frame(cx.entity_id());
+            marks.begin_frame(if self.hosted {
+                self.surface_signal.entity_id()
+            } else {
+                cx.entity_id()
+            });
             if sidebar.is_some() {
                 marks.note_drawn(self.sidebar_view.entity_id());
             } else if !self.hosted {
@@ -870,8 +917,7 @@ impl Render for SheprdWindow {
             }
             self.append_overlays(&mut root, window, cx);
         } else {
-            // After every chat and mounted region, reconcile hosted state.
-            root.extend(self.hosted_frame_sweeps(cx));
+            root.extend([self.chat_turns_sweep(cx).into_any_element()]);
         }
         root.extend(self.device_banner(cx).map(IntoElement::into_any_element));
         root.extend(
