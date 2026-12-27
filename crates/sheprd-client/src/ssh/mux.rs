@@ -17,7 +17,7 @@
 //! directly.
 use super::{
     HostKeys,
-    calls::{self, Origin},
+    calls::{self, Origin, Outcome},
 };
 use std::time::{Duration, Instant};
 
@@ -146,10 +146,14 @@ pub(crate) fn command_with_keys(
     let opened =
         shared::registry().open_with_keys(origin, target, host_keys, lane, deadline, cancelled);
     #[cfg(unix)]
-    let connected = matches!(opened, Open::Shared(_) | Open::UserMaster | Open::Direct);
+    let outcome = match &opened {
+        Open::Shared(_) => Outcome::Connected,
+        Open::UserMaster | Open::Direct => Outcome::Unknown,
+        Open::Refused(_) | Open::Cancelled | Open::Timeout => Outcome::Failed,
+    };
     #[cfg(not(unix))]
-    let connected = true;
-    calls::record(target, origin, connected);
+    let outcome = Outcome::Unknown;
+    calls::record(target, origin, outcome);
     #[cfg(unix)]
     match opened {
         Open::Shared(channel) => {

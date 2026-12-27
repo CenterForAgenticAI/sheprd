@@ -10,6 +10,7 @@ fn calls_have_a_stable_wire_form() {
         last_minute: 3,
         total: 40,
         failed: 1,
+        unknown: 2,
     };
     let reply = Reply::Calls {
         hosts: vec![HostCalls {
@@ -33,11 +34,13 @@ fn calls_have_a_stable_wire_form() {
                 "last_minute": 3,
                 "total": 40,
                 "failed": 1,
+                "unknown": 2,
                 "features": [{
                     "feature": "gpui/chat/link",
                     "last_minute": 3,
                     "total": 40,
                     "failed": 1,
+                    "unknown": 2,
                 }],
             }],
         })

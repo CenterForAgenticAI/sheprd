@@ -15,7 +15,11 @@ pub(in crate::control::client::hosts) fn calls(hosts: &[HostCalls]) -> String {
         if host.targets.iter().any(|target| *target != host.host) {
             let _ = write!(text, " ({})", host.targets.join(", "));
         }
-        let _ = writeln!(text, "\n{:>12}{:>9}{:>9}", "last minute", "total", "failed");
+        let _ = writeln!(
+            text,
+            "\n{:>12}{:>9}{:>9}{:>9}",
+            "last minute", "total", "failed", "unknown"
+        );
         row(&mut text, &host.tally, "all");
         for feature in &host.features {
             row(&mut text, &feature.tally, &feature.feature);
@@ -27,7 +31,7 @@ pub(in crate::control::client::hosts) fn calls(hosts: &[HostCalls]) -> String {
 fn row(text: &mut String, tally: &CallTally, name: &str) {
     let _ = writeln!(
         text,
-        "{:>12}{:>9}{:>9}  {name}",
-        tally.last_minute, tally.total, tally.failed
+        "{:>12}{:>9}{:>9}{:>9}  {name}",
+        tally.last_minute, tally.total, tally.failed, tally.unknown
     );
 }

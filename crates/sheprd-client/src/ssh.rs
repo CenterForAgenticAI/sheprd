@@ -32,7 +32,7 @@ mod host_key;
 pub(crate) mod mux;
 pub mod route;
 mod unverified;
-use calls::Origin;
+use calls::{Origin, Outcome};
 pub use check::TailscaleCheck;
 pub use error::Error;
 pub use failure::SshFailure;
@@ -245,12 +245,15 @@ fn run_with_stderr(
 /// it fails with "getsockname failed: Not a socket" and exits 127, which reads
 /// as a host without Herdr. There the policy sets `ControlPath=none`, so each
 /// connection authenticates on its own.
-pub(crate) fn command(target: &str, remote_command: &str) -> Command {
+///
+/// The command counts as one of `origin`'s; see [`calls`].
+pub(crate) fn command(origin: Origin, target: &str, remote_command: &str) -> Command {
+    calls::record(target, origin, Outcome::Unknown);
     command_with(target, remote_command, HostKeys::of(target))
 }
 
 /// [`command`] checking host keys as `keys` says rather than as the user's
-/// saved choice for `target` does.
+/// saved choice for `target` does, and leaving the counting to the caller.
 fn command_with(target: &str, remote_command: &str, keys: HostKeys) -> Command {
     let mut command = noninteractive(target, keys);
     command.args(["-o", "ClearAllForwardings=yes", "--", target]);
@@ -360,8 +363,11 @@ pub fn forward_command(
 #[track_caller]
 pub fn script_command(target: &str, script: &str) -> Result<Command> {
     validate_target(target)?;
-    calls::record(target, Origin::here(), true);
-    Ok(command(target, &format!("/bin/sh -c {}", quote(script))))
+    Ok(command(
+        Origin::here(),
+        target,
+        &format!("/bin/sh -c {}", quote(script)),
+    ))
 }
 
 /// An open channel on a host's shared connection. Keep it until the child
@@ -434,7 +440,7 @@ pub fn shared_script_command_until(
 #[track_caller]
 pub fn powershell_command(target: &str, script: &str) -> Result<Command> {
     validate_target(target)?;
-    calls::record(target, Origin::here(), true);
+    calls::record(target, Origin::here(), Outcome::Unknown);
     let mut command = noninteractive(target, HostKeys::of(target));
     command.args([
         "-o",
@@ -589,8 +595,8 @@ fn connect_powershell(
             Some(candidate) => incompatible(&candidate.status),
         });
     };
-    calls::record(target, Origin::here(), true);
     let bridge = command(
+        Origin::here(),
         target,
         &powershell::bridge_command(path, session, idle_timeout),
     );

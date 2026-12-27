@@ -133,10 +133,11 @@ pub fn run_script_from(
         let command = match host {
             ScriptHost::Local => return Err(Error::ScriptUnsupported),
             // Windows OpenSSH cannot share a connection.
-            ScriptHost::Ssh(target, _) => {
-                crate::ssh::calls::record(target, origin, true);
-                crate::ssh::command(target, &format!("/bin/sh -c {}", shell_quote(script)))
-            }
+            ScriptHost::Ssh(target, _) => crate::ssh::command(
+                origin,
+                target,
+                &format!("/bin/sh -c {}", shell_quote(script)),
+            ),
             ScriptHost::Wsl(distro) => wsl::command(distro, script),
         };
         if cancelled.load(std::sync::atomic::Ordering::Acquire) {

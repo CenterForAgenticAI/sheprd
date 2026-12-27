@@ -8,6 +8,7 @@ fn count(target: &str, feature: &str, last_minute: u64, total: u64) -> SshCallCo
         last_minute,
         total,
         failed: 1,
+        unknown: 2,
     }
 }
 
@@ -67,16 +68,20 @@ fn a_hosts_addresses_add_up_and_the_busiest_come_first() {
             (
                 host.host.as_str(),
                 host.targets.join(" "),
-                (tally.last_minute, tally.total, tally.failed),
+                (tally.last_minute, tally.total, tally.failed, tally.unknown),
             )
         })
         .collect();
     assert_eq!(
         seen,
         [
-            ("Studio", "studio.local studio.ts.net".into(), (14, 65, 3)),
-            ("Studio", "other".into(), (1, 1, 1)),
-            ("gone", "gone".to_owned(), (0, 900, 1)),
+            (
+                "Studio",
+                "studio.local studio.ts.net".into(),
+                (14, 65, 3, 6)
+            ),
+            ("Studio", "other".into(), (1, 1, 1, 2)),
+            ("gone", "gone".to_owned(), (0, 900, 1, 2)),
         ]
     );
     let features: Vec<_> = calls[0]

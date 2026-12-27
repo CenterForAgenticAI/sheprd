@@ -10,6 +10,9 @@ pub struct CallTally {
     pub total: u64,
     /// Of `total`, those that got no connection.
     pub failed: u64,
+    /// Of `total`, those left to an `ssh` of their own, so whether they
+    /// connected is not known.
+    pub unknown: u64,
 }
 
 /// One host's commands, over every address it was reached at.

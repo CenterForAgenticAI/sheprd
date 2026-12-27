@@ -32,6 +32,7 @@ pub(super) fn by_host(counts: Vec<SshCallCount>, hosts: &[HostInfo]) -> Vec<Host
             last_minute: count.last_minute,
             total: count.total,
             failed: count.failed,
+            unknown: count.unknown,
         };
         let entry = gathered.entry(key).or_default();
         add(&mut entry.tally, &tally);
@@ -70,6 +71,7 @@ fn add(sum: &mut CallTally, tally: &CallTally) {
     sum.last_minute += tally.last_minute;
     sum.total += tally.total;
     sum.failed += tally.failed;
+    sum.unknown += tally.unknown;
 }
 
 /// Sorts by the last minute, then by the total, the most first.

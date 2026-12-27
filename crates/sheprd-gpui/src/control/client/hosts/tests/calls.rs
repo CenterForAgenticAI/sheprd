@@ -7,6 +7,7 @@ fn calls_list_each_host_with_its_features_in_columns() {
         last_minute,
         total,
         failed,
+        unknown: 5,
     };
     let host = |host: &str, target: &str| HostCalls {
         host: host.into(),
@@ -20,14 +21,14 @@ fn calls_list_each_host_with_its_features_in_columns() {
     assert_eq!(
         text::calls(&[host("Studio", "me@studio"), host("box", "box")]),
         "Studio (me@studio)\n \
-         last minute    total   failed\n          \
-         12      340        2  all\n          \
-         12      340        2  gpui/chat/link\n\
+         last minute    total   failed  unknown\n          \
+         12      340        2        5  all\n          \
+         12      340        2        5  gpui/chat/link\n\
          \n\
          box\n \
-         last minute    total   failed\n          \
-         12      340        2  all\n          \
-         12      340        2  gpui/chat/link"
+         last minute    total   failed  unknown\n          \
+         12      340        2        5  all\n          \
+         12      340        2        5  gpui/chat/link"
     );
     assert_eq!(text::calls(&[]), "No SSH commands since Sheprd started");
 }

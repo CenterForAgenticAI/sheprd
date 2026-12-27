@@ -3,7 +3,8 @@
 //! what a command runs is never kept.
 //!
 //! A feature is the source file that asked, found with `#[track_caller]`, so
-//! callers name nothing. Port forwards are not commands and are not counted.
+//! callers name nothing. Port forwards and host key checks run no command and
+//! are not counted.
 use std::{
     collections::HashMap,
     fmt,
@@ -51,6 +52,17 @@ fn feature(file: &str) -> String {
     format!("{package}/{module}")
 }
 
+/// What came of asking for a command, as far as is known when it is handed out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// It runs on a shared connection that is up.
+    Connected,
+    /// It got no connection.
+    Failed,
+    /// Its own `ssh` has yet to connect, and reports to its caller alone.
+    Unknown,
+}
+
 /// How often one feature asked one SSH target for a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallCount {
@@ -64,15 +76,21 @@ pub struct CallCount {
     /// Of `total`, those that got no connection: the host refused or was in
     /// its failure backoff, or the caller timed out or gave up first.
     pub failed: u64,
+    /// Of `total`, those left to an `ssh` of their own rather than a shared
+    /// connection, so whether they connected is not known here.
+    pub unknown: u64,
 }
 
 #[derive(Default)]
 struct Count {
     total: u64,
     failed: u64,
+    unknown: u64,
     recent: [u64; SLOTS],
-    /// The latest slot counted in `recent`.
+    /// The slot `recent` is cleared up to, which reading moves too.
     slot: u64,
+    /// The slot of the latest call, which only a call moves.
+    called: u64,
 }
 
 impl Count {
@@ -102,14 +120,14 @@ impl Calls {
         now.saturating_duration_since(self.started).as_secs() / SLOT_SECONDS
     }
 
-    fn record(&mut self, target: &str, file: &'static str, connected: bool, now: Instant) {
+    fn record(&mut self, target: &str, file: &'static str, outcome: Outcome, now: Instant) {
         let slot = self.slot(now);
         let key = (target.to_owned(), file);
         if self.counts.len() >= MAX_ENTRIES && !self.counts.contains_key(&key) {
             let quietest = self
                 .counts
                 .iter()
-                .min_by_key(|(_, count)| count.slot)
+                .min_by_key(|(_, count)| count.called)
                 .map(|(key, _)| key.clone());
             if let Some(quietest) = quietest {
                 self.counts.remove(&quietest);
@@ -117,9 +135,14 @@ impl Calls {
         }
         let count = self.counts.entry(key).or_default();
         count.advance(slot);
+        count.called = count.slot;
         count.recent[(count.slot % SLOTS as u64) as usize] += 1;
         count.total += 1;
-        count.failed += u64::from(!connected);
+        match outcome {
+            Outcome::Connected => {}
+            Outcome::Failed => count.failed += 1,
+            Outcome::Unknown => count.unknown += 1,
+        }
     }
 
     fn snapshot(&mut self, now: Instant) -> Vec<CallCount> {
@@ -134,6 +157,7 @@ impl Calls {
                     last_minute: count.recent.iter().sum(),
                     total: count.total,
                     failed: count.failed,
+                    unknown: count.unknown,
                 }
             })
             .collect()
@@ -146,11 +170,11 @@ fn calls() -> &'static Mutex<Calls> {
 }
 
 /// Counts a command `origin` asked `target` for.
-pub(crate) fn record(target: &str, origin: Origin, connected: bool) {
+pub(crate) fn record(target: &str, origin: Origin, outcome: Outcome) {
     calls()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .record(target, origin.0.file(), connected, Instant::now());
+        .record(target, origin.0.file(), outcome, Instant::now());
 }
 
 /// Every count this process keeps, in no particular order. Only takes a
