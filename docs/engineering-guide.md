@@ -252,6 +252,8 @@ what was deferred to CI.
   runs no CI on `main`; every other merge also publishes a desktop beta. The
   Nix flake builds on pull requests only when the flake or the toolchain pin
   changes, and on `main` and every release otherwise.
+- When CI, iOS or Android fails on `main`, an automation can fix it
+  ([how](fix-main-ci.md)).
 - macOS jobs, and the ARM64 and x86_64 Linux legs, run on our own machines
   when the repository variables `CI_MACOS_RUNNER`, `CI_LINUX_ARM_RUNNER` and
   `CI_LINUX_RUNNER` name their
