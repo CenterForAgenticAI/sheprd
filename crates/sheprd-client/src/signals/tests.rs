@@ -174,3 +174,31 @@ mod unix_tests {
         assert_eq!(status.signal(), Some(libc::SIGINT));
     }
 }
+
+#[cfg(windows)]
+mod windows_tests {
+    use super::*;
+    use windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT;
+
+    /// Windows ends the process once a close handler returns.
+    #[test]
+    #[allow(unsafe_code)]
+    fn console_close_wakes_the_watcher_and_holds_the_process_for_cleanup() {
+        let watcher = ShutdownWatcher::install().unwrap();
+        let closing = std::thread::spawn(|| {
+            // SAFETY: the handler takes any control code and touches only
+            // this module's state.
+            unsafe { windows::handler(CTRL_CLOSE_EVENT) }
+        });
+
+        assert_eq!(
+            watcher.wait_timeout(Duration::from_secs(5)),
+            Some(ShutdownSignal::Hangup)
+        );
+        // Dropping the watcher, as every caller does before cleaning up, must
+        // neither wait for the handler nor let it return.
+        drop(watcher);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!closing.is_finished());
+    }
+}

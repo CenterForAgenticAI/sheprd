@@ -275,15 +275,17 @@ pub(crate) fn run(
         sheprd_client::signals::ShutdownMask::WITHOUT_INTERRUPT,
     )
     .ok();
+    let stop_requested = || {
+        shutdown
+            .as_ref()
+            .is_some_and(sheprd_client::signals::ShutdownWatcher::requested)
+    };
     let mut raw_guard = RawModeGuard::enter()?;
     let mut prefix_sm = PrefixStateMachine::new(prefix);
     let mut stdin_buf = [0u8; STDIN_BUF_SIZE];
 
     let outcome_result: Result<AttachOutcome> = 'attach: loop {
-        if shutdown
-            .as_ref()
-            .is_some_and(sheprd_client::signals::ShutdownWatcher::requested)
-        {
+        if stop_requested() {
             break Ok(AttachOutcome::Detached);
         }
         match status_rx.try_recv() {
@@ -383,7 +385,12 @@ pub(crate) fn run(
                                     .unwrap_or_else(PoisonError::into_inner)
                                     .pause();
                                 raw_guard.pause();
-                                let _ = scrollback_view::run(host, terminal_id);
+                                let _ = scrollback_view::run(host, terminal_id, stop_requested);
+                                if stop_requested() {
+                                    // Leave the live output paused: the reset
+                                    // below is the last thing to be written.
+                                    break 'attach Ok(AttachOutcome::Detached);
+                                }
                                 if let Err(err) = raw_guard.resume() {
                                     pause_buffer
                                         .lock()

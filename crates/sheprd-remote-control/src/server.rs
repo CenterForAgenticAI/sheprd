@@ -12,6 +12,7 @@ mod notifier;
 pub(crate) use notifier::forget;
 mod options;
 pub(crate) mod port;
+mod signals;
 pub(crate) mod watchdog;
 
 pub use crate::push::Privacy;
@@ -373,7 +374,7 @@ pub async fn run(options: Options) -> Result<()> {
         "Remote control started"
     );
     let (stop, stopped) = watch::channel(false);
-    let signal_task = tokio::spawn(watch_signals(stop.clone()));
+    let signals = signals::watch(stop.clone());
     let control_alive = control::serve(&options.state_dir, state.clone(), stop.clone())?;
     #[cfg(unix)]
     if options.exit_with_parent {
@@ -468,7 +469,7 @@ pub async fn run(options: Options) -> Result<()> {
         })
         .into_future();
     let served = until_stopped(serve, stopped, SHUTDOWN_GRACE).await;
-    signal_task.abort();
+    drop(signals);
     if let Some(sharing) = &state.sharing {
         sharing.shutdown_routes();
     }
@@ -687,44 +688,6 @@ fn colon_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
-
-/// Triggers graceful shutdown on Ctrl-C (`SIGINT`), `SIGTERM`, and
-/// non-ignored `SIGHUP` (preserving `nohup`'s `SIG_IGN` on `SIGHUP`).
-async fn watch_signals(stop: watch::Sender<bool>) {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut terminate = signal(SignalKind::terminate()).ok();
-        let mut interrupt = (!sheprd_client::signals::is_sigint_ignored())
-            .then(|| signal(SignalKind::interrupt()).ok())
-            .flatten();
-        let mut hangup = (!sheprd_client::signals::is_sighup_ignored())
-            .then(|| signal(SignalKind::hangup()).ok())
-            .flatten();
-        async fn recv(sig: &mut Option<tokio::signal::unix::Signal>) {
-            match sig {
-                Some(sig) => {
-                    let _ = sig.recv().await;
-                }
-                None => std::future::pending::<()>().await,
-            }
-        }
-        let name = tokio::select! {
-            () = recv(&mut terminate) => "SIGTERM",
-            () = recv(&mut interrupt) => "SIGINT",
-            () = recv(&mut hangup) => "SIGHUP",
-        };
-        tracing::info!(signal = name, "Received shutdown signal; stopping");
-        stop.send_replace(true);
-    }
-    #[cfg(not(unix))]
-    {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            tracing::info!(signal = "SIGINT", "Received shutdown signal; stopping");
-            stop.send_replace(true);
-        }
-    }
-}
 
 /// Stops the daemon once the process that started it is gone, as its
 /// parent changes then: a daemon an app runs as its own child (Sheprd's

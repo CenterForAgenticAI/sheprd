@@ -255,6 +255,15 @@ mod unix {
         struct SendRunLoop(*mut libc::c_void);
         // SAFETY: Apple CoreFoundation documents `CFRunLoopStop` as thread-safe.
         unsafe impl Send for SendRunLoop {}
+        impl SendRunLoop {
+            /// Takes `self` whole: a closure naming only the field would
+            /// capture the raw pointer, which is not `Send`.
+            fn stop(self) {
+                // SAFETY: the main run loop lives as long as the process, and
+                // `CFRunLoopStop` wakes it safely from any thread.
+                unsafe { CFRunLoopStop(self.0) };
+            }
+        }
 
         // Ensure Foundation's main NSRunLoop is initialized on this thread.
         let _ = objc2_foundation::NSRunLoop::mainRunLoop();
@@ -285,8 +294,7 @@ mod unix {
                 // Drop watcher to restore default dispositions for a second signal.
                 drop(watcher);
                 stopped_bg.store(true, Ordering::Release);
-                // SAFETY: `CFRunLoopStop` wakes the main run loop safely from any thread.
-                unsafe { CFRunLoopStop(main_rl.0) };
+                main_rl.stop();
             });
 
         while !stopped.load(Ordering::Acquire) {

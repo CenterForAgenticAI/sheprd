@@ -489,6 +489,11 @@ mod windows {
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler,
     };
 
+    /// How long a console close is held for cleanup. Windows ends the process
+    /// itself, usually after five seconds, so this only bounds a system set to
+    /// wait longer.
+    const CLOSE_GRACE: Duration = Duration::from_secs(10);
+
     struct State {
         mask: ShutdownMask,
         received: Option<ShutdownSignal>,
@@ -509,21 +514,37 @@ mod windows {
         })
     }
 
-    unsafe extern "system" fn handler(ctrl_type: u32) -> i32 {
+    /// Records the first watched event and wakes the waiters. `None` leaves the
+    /// event to the default handler, which ends the process.
+    pub(super) fn record(ctrl_type: u32) -> Option<ShutdownSignal> {
         let (lock, condvar) = state();
         let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let signal = match ctrl_type {
             CTRL_C_EVENT | CTRL_BREAK_EVENT if guard.mask.interrupt => ShutdownSignal::Interrupt,
             CTRL_CLOSE_EVENT if guard.mask.hangup => ShutdownSignal::Hangup,
-            _ => return 0,
+            _ => return None,
         };
         if guard.received.is_some() {
             // Second Ctrl-C / break falls back to default OS termination.
-            return 0;
+            return None;
         }
         guard.received = Some(signal);
         condvar.notify_all();
-        1
+        Some(signal)
+    }
+
+    pub(super) unsafe extern "system" fn handler(ctrl_type: u32) -> i32 {
+        match record(ctrl_type) {
+            Some(ShutdownSignal::Hangup) => {
+                // Windows ends the process as soon as a close handler returns,
+                // so hold this thread while the others clean up. The process
+                // exiting on its own ends the wait.
+                std::thread::sleep(CLOSE_GRACE);
+                1
+            }
+            Some(_) => 1,
+            None => 0,
+        }
     }
 
     pub(super) struct Watcher;
@@ -590,6 +611,22 @@ mod windows {
 
     impl Drop for Watcher {
         fn drop(&mut self) {
+            {
+                let (lock, _) = state();
+                let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                if guard.received == Some(ShutdownSignal::Hangup) {
+                    // The close handler is still holding the process open.
+                    // Unregistering could wait for it, and with it the cleanup
+                    // it is there to allow. The process is ending: leave it.
+                    return;
+                }
+                // An event from here on goes to the default handler.
+                guard.mask = ShutdownMask {
+                    interrupt: false,
+                    terminate: false,
+                    hangup: false,
+                };
+            }
             // SAFETY: removes the handler registered in `install`.
             unsafe {
                 let _ = SetConsoleCtrlHandler(Some(handler), 0);
