@@ -313,6 +313,7 @@ webpki-roots         = "1"
 tokio-postgres       = { default-features = false, features = ["runtime"], version = "0.7" }
 tokio-postgres-rustls = "0.14"
 uuid                 = { features = ["serde", "v4", "v5"], version = "1" }
+winapi-util          = "0.1.11"
 # Window shell properties behind the taskbar relaunch identity; the version
 # GPUI's Windows platform already links.
 windows              = { features = ["Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"], version = "0.62.2" }
