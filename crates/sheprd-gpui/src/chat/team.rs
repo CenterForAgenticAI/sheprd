@@ -11,12 +11,10 @@ use gpui::App;
 use sheprd_chat_protocol::{
     EntryKind, PermissionId, PlanStatus, PullRequest, PullRequestAction, Status, ToolStatus,
     Transcript,
-};
-
-use super::{
-    chats::ChatPane,
     proof::{Proof, Verdict},
 };
+
+use super::chats::ChatPane;
 use crate::{
     SheprdWindow, agent_answers::Request, i18n::fl, motion::Toggle, notifications::safe_text,
     pull_request::Tone,
@@ -46,20 +44,22 @@ pub(crate) enum Standing {
 }
 
 impl Standing {
-    fn of(transcript: &Transcript, proof: &Proof, merged: bool) -> Self {
+    /// Where it stands whatever its checks say, or `None` when they decide.
+    fn unchecked(transcript: &Transcript, merged: bool) -> Option<Self> {
         match transcript.status {
             Status::Failed { .. }
             | Status::Exited {
                 restarts: false, ..
-            } if !merged => return Self::Failed,
-            _ if !transcript.permissions.is_empty() => return Self::Asks,
-            Status::Working | Status::Starting => return Self::Working,
+            } if !merged => return Some(Self::Failed),
+            _ if !transcript.permissions.is_empty() => return Some(Self::Asks),
+            Status::Working | Status::Starting => return Some(Self::Working),
             _ => {}
         }
-        if merged {
-            return Self::Merged;
-        }
-        match proof.verdict() {
+        merged.then_some(Self::Merged)
+    }
+
+    fn checked(verdict: Verdict) -> Self {
+        match verdict {
             Verdict::Proven => Self::Ready,
             Verdict::NoEdits => Self::Done,
             Verdict::Failed | Verdict::Stale | Verdict::Unproven => Self::NotReady,
@@ -87,6 +87,7 @@ pub(crate) struct Member<'a> {
     /// Whether `pull` is its own checkout's, the only one its checks speak
     /// for, rather than the last one it worked on.
     pub(crate) own_pull: bool,
+    /// What its checks prove, once it stopped.
     pub(crate) proof: Proof,
     pub(crate) pull: Option<PullRequest>,
     pub(crate) request: Option<Request>,
@@ -202,16 +203,22 @@ impl SheprdWindow {
         team
     }
 
-    fn chat_member<'a>(&self, chat: &'a ChatPane, cx: &App) -> Member<'a> {
+    pub(in crate::chat) fn chat_member<'a>(&self, chat: &'a ChatPane, cx: &App) -> Member<'a> {
         let transcript = chat.session.transcript();
-        let proof = chat.proof();
         let own = self.chat_own_pull_request(chat);
         let own_pull = own.is_some();
         let pull = own.or_else(|| worked_on(transcript).cloned());
         let merged = pull
             .as_ref()
             .is_some_and(|pull| self.chat_pull_merged(chat, pull));
-        let standing = Standing::of(transcript, &proof, merged);
+        let unchecked = Standing::unchecked(transcript, merged);
+        // Reading the checks of a long chat takes longer than a frame, and one
+        // that works changes with every word: they are read once they count.
+        let proof = match unchecked {
+            None | Some(Standing::Failed) => chat.proof(),
+            Some(_) => Proof::default(),
+        };
+        let standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
         Member {
             chat,
             doing: (standing == Standing::Working)
@@ -224,8 +231,8 @@ impl SheprdWindow {
                 .then(|| Request::of(chat))
                 .flatten(),
             standing,
-            title: self
-                .creator_title(chat, cx)
+            title: task(transcript)
+                .or_else(|| self.creator_title(chat, cx))
                 .unwrap_or_else(|| safe_text(chat.session.agent(), 24)),
         }
     }
@@ -241,6 +248,25 @@ impl SheprdWindow {
             .iter()
             .any(|seen| seen.is(pull) && seen.actions.contains(&PullRequestAction::Merged))
     }
+}
+
+/// What the chat was started to do, which names it here for good: its tab
+/// takes the name of each later prompt, such as the one that sends it back.
+fn task(transcript: &Transcript) -> Option<String> {
+    if let Some(delegation) = &transcript.delegation {
+        return Some(safe_text(&delegation.label, 80));
+    }
+    let mut prompts = transcript
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, EntryKind::User { .. }));
+    let first = prompts.next()?;
+    // Another prompt than its brief is the person's, and may be anything.
+    transcript.brief(first.id)?;
+    let EntryKind::User { text, .. } = &first.kind else {
+        return None;
+    };
+    Some(safe_text(&sheprd_chat_protocol::brief::label(text), 80))
 }
 
 /// How many of `team` are in each standing worth counting, in words.

@@ -76,6 +76,12 @@ impl Localize for Error {
                 program = program.as_str(),
                 host = host.as_str()
             ),
+            Self::ChatProgramMissing { host } => {
+                fl!(
+                    "error-teleport-session-chat-program-missing",
+                    host = host.as_str()
+                )
+            }
             Self::CoreMissing { host } => {
                 fl!("error-remote-teleport-core-missing", host = host.as_str())
             }

@@ -584,6 +584,9 @@ test-mockup-wait:
 test-pr-closure:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_close_low_confidence_prs.py
 
+test-main-fix:
+    PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_main_fix.py
+
 # Uses the GitHub CLI's sign-in when there is one, since anonymous API calls
 # are limited to 60 an hour.
 #
@@ -726,7 +729,7 @@ test-announcements:
 test-share-viewer-js:
     node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs
 
-ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-terminal-themes check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
+ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-terminal-themes check-artwork lint test test-mockup-wait test-pr-closure test-main-fix test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
 
 # Tools are listed in scripts/setup-ci.sh; Docker for lint-linux is only checked.
 # Install the tools local CI-equivalent runs need, on macOS or Ubuntu.

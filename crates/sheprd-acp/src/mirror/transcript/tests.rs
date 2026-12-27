@@ -22,6 +22,15 @@ fn lines(values: &[Value]) -> Vec<u8> {
         .into_bytes()
 }
 
+/// An empty log in a folder of its own. Files made directly in Windows'
+/// shared temporary folder can be refused while other tests use it.
+fn log_file() -> (tempfile::TempDir, PathBuf, File) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("log.jsonl");
+    let file = File::create_new(&path).unwrap();
+    (dir, path, file)
+}
+
 #[test]
 fn codex_uses_canonical_messages_and_never_replays_permissions() {
     let bytes = lines(&[
@@ -96,8 +105,8 @@ fn partial_lines_wait_and_stable_entries_keep_their_ids() {
 
 #[test]
 fn file_changes_and_truncation_are_observed_without_writes_to_the_source() {
-    let mut file = tempfile::NamedTempFile::new().unwrap();
-    let mut source = Source::new(file.path().to_owned(), TranscriptAgent::Claude);
+    let (_dir, path, mut file) = log_file();
+    let mut source = Source::new(path, TranscriptAgent::Claude);
     let first = lines(&[json!({"type":"user","message":{"content":"one"}})]);
     file.write_all(&first).unwrap();
     assert_eq!(source.read().unwrap().unwrap().entries.len(), 1);
@@ -105,9 +114,9 @@ fn file_changes_and_truncation_are_observed_without_writes_to_the_source() {
     let second = lines(&[json!({"type":"assistant","message":{"content":"two"}})]);
     file.write_all(&second).unwrap();
     assert_eq!(source.read().unwrap().unwrap().entries.len(), 2);
-    file.as_file().set_len(0).unwrap();
+    file.set_len(0).unwrap();
     assert!(source.read().unwrap().unwrap().entries.is_empty());
-    assert_eq!(file.as_file().metadata().unwrap().len(), 0);
+    assert_eq!(file.metadata().unwrap().len(), 0);
 }
 
 #[test]
@@ -149,13 +158,13 @@ fn oversized_and_malformed_records_do_not_hide_later_valid_messages() {
 
 #[test]
 fn a_large_files_tail_keeps_complete_records_and_absolute_entry_ids() {
-    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let (_dir, path, mut file) = log_file();
     // The window begins in an oversized prefix record, which is skipped.
     file.write_all(&vec![b' '; TAIL as usize + 20]).unwrap();
     file.write_all(b"\n").unwrap();
     let first = lines(&[json!({"type":"user","message":{"content":"retained"}})]);
     file.write_all(&first).unwrap();
-    let mut source = Source::new(file.path().to_owned(), TranscriptAgent::Claude);
+    let mut source = Source::new(path, TranscriptAgent::Claude);
     let before = source.read().unwrap().unwrap();
     assert_eq!(before.entries.len(), 1);
     assert!(before.truncated);

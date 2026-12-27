@@ -98,14 +98,14 @@ impl Contents {
         if bytes.len() as u64 > MAX_FILE {
             return Err(Error::TranscriptSize);
         }
-        Ok(Self::parse(&bytes))
+        Ok(Self::parse(&bytes, MAX_LINE))
     }
 
-    fn parse(bytes: &[u8]) -> Self {
+    fn parse(bytes: &[u8], max_line: usize) -> Self {
         let mut entries = BTreeMap::new();
         let mut trimmed = Vec::new();
         for line in bytes.split(|byte| *byte == b'\n') {
-            if line.is_empty() || line.len() > MAX_LINE {
+            if line.is_empty() || line.len() > max_line {
                 continue;
             }
             match serde_json::from_slice::<Line>(line) {
@@ -228,6 +228,24 @@ impl Contents {
         }
         Ok((bytes, index))
     }
+}
+
+/// A transcript file's `bytes`, trimmed as an append would when they outgrew
+/// what [`Contents::read`] takes, as rewriting the paths in them can.
+pub(super) fn fit(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+    let over = bytes.len() as u64 > MAX_FILE;
+    if !over
+        && bytes
+            .split(|byte| *byte == b'\n')
+            .all(|line| line.len() <= MAX_LINE)
+    {
+        return Ok(bytes);
+    }
+    let mut contents = Contents::parse(&bytes, usize::MAX);
+    if over {
+        contents.trim(TRIM_TO)?;
+    }
+    Ok(contents.encode_with_index()?.0)
 }
 
 /// `ranges` sorted, with any two that no kept entry separates made one.

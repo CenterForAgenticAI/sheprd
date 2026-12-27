@@ -259,7 +259,7 @@ exec "$herdr_core" "$@"
         format!("core_cli() (\n{limits}\n{exports}{program}\n)")
     }
 
-    fn core_exports(&self) -> String {
+    pub(super) fn core_exports(&self) -> String {
         if !self.is_local() {
             return String::new();
         }
@@ -276,18 +276,22 @@ exec "$herdr_core" "$@"
             .collect()
     }
 
-    /// Read-only discovery runs beside the core it queries, with exactly the
-    /// same local socket/session overrides as `core_cli`. Never installs a
-    /// helper or starts Herdr 1 to obtain session evidence.
-    pub(super) fn session_discovery(&self, terminal: &str, agent: &str) -> String {
-        let bundled = self
-            .is_local()
+    /// The `sheprd-acp` beside this app, quoted for a script; empty on
+    /// another machine or when there is none.
+    pub(super) fn bundled_chat_program(&self) -> String {
+        self.is_local()
             .then(|| std::env::current_exe().ok())
             .flatten()
             .and_then(|exe| Some(exe.parent()?.join("sheprd-acp")))
             .filter(|path| path.is_file())
-            .map(|path| shell_quote(&path.to_string_lossy()));
-        let bundled = bundled.unwrap_or_else(|| "''".into());
+            .map_or_else(|| "''".into(), |path| shell_quote(&path.to_string_lossy()))
+    }
+
+    /// Read-only discovery runs beside the core it queries, with exactly the
+    /// same local socket/session overrides as `core_cli`. Never installs a
+    /// helper or starts Herdr 1 to obtain session evidence.
+    pub(super) fn session_discovery(&self, terminal: &str, agent: &str) -> String {
+        let bundled = self.bundled_chat_program();
         format!(
             "( {exports}bundled={bundled}\n\
              helper=\n\

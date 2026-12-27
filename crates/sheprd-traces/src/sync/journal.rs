@@ -1,6 +1,6 @@
 //! Protocol-3 records with immutable metadata and references into the live
 //! generation. Preserve exceptional records that no longer match the index.
-use super::{BATCH_BYTES, Error, Record};
+use super::{BATCH_BYTES, Error, Record, retention};
 use crate::{Event, Result, store::event};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -169,28 +169,52 @@ pub(super) fn at(db: &Connection, position: i64) -> Result<Record> {
     decode(db, &payload)
 }
 
+/// Moves the old journal to references, keeping only the newest entries that
+/// [`retention::MAX_BYTES`] would.
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
+    migrate_within(tx, retention::MAX_BYTES)
+}
+
+/// An old journal repeats every event's text and can hold tens of gigabytes,
+/// so entries past `limit` are dropped unread rather than converted first and
+/// pruned after. Peers behind the kept ones recover from a snapshot, as they
+/// do whenever entries expire.
+pub(super) fn migrate_within(tx: &Transaction<'_>, limit: i64) -> Result<()> {
     tx.execute_batch("ALTER TABLE trace_journal RENAME TO trace_legacy;")?;
     tx.execute_batch(SCHEMA)?;
-    let mut query =
-        tx.prepare("SELECT position,origin,sequence,payload FROM trace_legacy ORDER BY position")?;
+    let (first, last, count): (i64, i64, i64) = tx.query_row(
+        "SELECT ifnull((SELECT min(position) FROM trace_legacy),1),
+            ifnull((SELECT max(position) FROM trace_legacy),0),
+            (SELECT count(*) FROM trace_legacy)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if first != 1 || last != count {
+        return Err(Error::Gap.into());
+    }
+    let mut query = tx.prepare(
+        "SELECT position,origin,sequence,payload FROM trace_legacy ORDER BY position DESC",
+    )?;
     let mut rows = query.query([])?;
-    let mut expected = 1;
+    let mut floor = last;
     while let Some(row) = rows.next()? {
         let position: i64 = row.get(0)?;
         let record: Record =
             serde_json::from_str(&row.get::<_, String>(3)?).map_err(Error::Json)?;
-        if position != expected
-            || record.origin != row.get::<_, String>(1)?
-            || record.sequence != row.get::<_, i64>(2)?
-        {
+        if record.origin != row.get::<_, String>(1)? || record.sequence != row.get::<_, i64>(2)? {
             return Err(Error::Gap.into());
         }
         insert(tx, record, Some(position))?;
-        expected += 1;
+        floor = position - 1;
+        // The entry that crosses the limit is left for the pruning that
+        // follows every migration.
+        if retention::bytes(tx)? > limit {
+            break;
+        }
     }
     drop(rows);
     drop(query);
+    tx.execute("UPDATE trace_retention SET floor=?1", [floor])?;
     tx.execute_batch("DROP TABLE trace_legacy;")?;
     Ok(())
 }

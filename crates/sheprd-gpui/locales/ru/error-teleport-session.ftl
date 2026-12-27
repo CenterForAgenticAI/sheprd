@@ -1,4 +1,5 @@
 error-teleport-session-configuration = { $agent } использует нестандартный путь конфигурации сессии; для Teleport нужно явно указать сопоставление на стороне назначения.
+error-teleport-session-chat-program-missing = Sheprd на { $host } не найден или слишком старый, чтобы перенести чат. Сначала обновите его там.
 error-teleport-session-resume-unconfirmed = { $agent } не подтвердил перенос сессии на { $host }; исходная сессия продолжает работать.
 error-teleport-session-destination-tabs-open = Старая вкладка на стороне назначения осталась открытой: { $error }
 error-teleport-session-arrival =

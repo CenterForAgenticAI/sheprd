@@ -4,11 +4,14 @@
 //! parent takes the reports as a prompt marked as another agent's: one
 //! queued prompt gathers those that arrive while it works.
 
+mod checks;
+
 use std::time::{Duration, Instant};
 
 use sheprd_chat_protocol::{
     Change, Command, CommandId, EndpointId, EntryKind, MAX_WORKER_TEXT, PermissionId, Queued,
     Rejection, Status, TurnEnd, WorkerReport, WorkerState, endpoint_address, excerpt::one_line,
+    proof::Proof,
 };
 
 use super::super::{
@@ -216,6 +219,7 @@ impl<R: FnMut(Update)> Session<R> {
                 .unwrap_or_default(),
             agent: self.config.harness,
             pane: self.config.pane.clone(),
+            proof: (state == WorkerState::Finished).then(|| Proof::of(&self.transcript)),
             running,
             text: cut(&text),
         }
@@ -446,6 +450,10 @@ fn words(report: &WorkerReport) -> String {
             " Background commands it left running: {}.",
             report.running
         ));
+    }
+    if let Some(checks) = report.proof.as_ref().and_then(checks::words) {
+        words.push(' ');
+        words.push_str(&checks);
     }
     let text = cut(&report.text);
     if !text.is_empty() {

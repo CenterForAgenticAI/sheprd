@@ -8,7 +8,7 @@
 use super::{
     error::{Error, Result, Step},
     host::{Host, TRANSFER_IDLE, TRANSFER_OUTPUT},
-    launch::{AgentKind, claude_project_dir, pi_session_dir, rewrite_paths},
+    launch::{AgentKind, claude_project_dir, pi_session_dir, rewrite_json_paths, rewrite_paths},
     snapshot::{AgentSession, SessionKind},
 };
 use sheprd_client::{ScriptLimits, shell_quote};
@@ -30,6 +30,7 @@ const TRANSFER: ScriptLimits = ScriptLimits {
 const MISSING: i32 = 3;
 
 /// Where the session is moving between.
+#[derive(Clone, Copy)]
 pub struct Route<'a> {
     pub(super) environment: Option<&'a Environment>,
     pub source: &'a Host,
@@ -202,7 +203,7 @@ cat -- "$f"
         .ok()
         .filter(|path| safe_relative(path))
         .ok_or(Error::SessionMissing { agent: "codex" })?;
-    let rollout = rewrite_paths(&output[split + 1..], route.from, route.to);
+    let rollout = rewrite_json_paths(&output[split + 1..], route.from, route.to);
     let write = format!(
         r#"f="${{CODEX_HOME:-$HOME/.codex}}/sessions/"{relative}
 mkdir -p -- "$(dirname -- "$f")"
@@ -220,7 +221,7 @@ fn opencode(session: &AgentSession, route: &Route<'_>, cancelled: &AtomicBool) -
     // export/import instead of copying storage files.
     let read = format!("opencode export {id} 2>/dev/null || exit {MISSING}\n");
     let exported = read_source(AgentKind::Opencode, route, &read, cancelled)?;
-    let exported = rewrite_paths(&exported, route.from, route.to);
+    let exported = rewrite_json_paths(&exported, route.from, route.to);
     let write = r#"t=$(mktemp "${TMPDIR:-/tmp}/herdr-teleport.XXXXXXXXXX")
 trap 'rm -f "$t"' EXIT
 cat > "$t"
@@ -298,7 +299,7 @@ fn pi(
         .ok_or(Error::SessionMissing {
             agent: agent.binary(),
         })?;
-    let file = rewrite_paths(&output[split + 1..], route.from, route.to);
+    let file = rewrite_json_paths(&output[split + 1..], route.from, route.to);
     let write = format!(
         r#"d="${{PI_CODING_AGENT_DIR:-$HOME/{root}/agent}}/sessions/"{dir}
 mkdir -p -- "$d"
@@ -356,10 +357,10 @@ fn rewrite_archive(archive: &[u8], from: &str, to: &str) -> Result<Vec<u8>> {
         } else if kind.is_file() {
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes).map_err(io_error)?;
-            let text = [".jsonl", ".json", ".yaml", ".md", ".txt"]
-                .iter()
-                .any(|extension| name.ends_with(extension));
-            let bytes = if text {
+            let is = |extensions: &[&str]| extensions.iter().any(|end| name.ends_with(end));
+            let bytes = if is(&[".jsonl", ".json"]) {
+                rewrite_json_paths(&bytes, from, to)
+            } else if is(&[".yaml", ".md", ".txt"]) {
                 rewrite_paths(&bytes, from, to)
             } else {
                 bytes

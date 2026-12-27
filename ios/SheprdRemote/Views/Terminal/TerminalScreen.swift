@@ -412,7 +412,7 @@ struct TerminalPane: View {
                             guard !current else { return }
                             model.pendingRoute = .term(PaneKey(device: key.device, pane: pane.pane), title: name)
                         } label: {
-                            Text(pane.label ?? "Pane \(index + 1)").font(.caption.weight(.medium)).lineLimit(1)
+                            Text(verbatim: item.terminal.paneName(at: index)).font(.caption.weight(.medium)).lineLimit(1)
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(current ? AnyShapeStyle(.tint.opacity(0.3)) : AnyShapeStyle(.fill.tertiary), in: .capsule)
                         }
