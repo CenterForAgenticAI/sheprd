@@ -91,6 +91,7 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.remote.system.prepareSharedImage
 import org.sheprd.remote.ui.chat.ClipboardPictures
 import org.sheprd.model.RecentWorkspace
+import org.sheprd.model.recentFolders
 import org.sheprd.remote.data.CreationPictures
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
@@ -205,6 +206,8 @@ fun NewWorkspaceSheet(
 
     var selectedDevice by remember { mutableStateOf(defaultComputer(initialDevice, recent, state.machines)) }
     var options by remember(selectedDevice) { mutableStateOf<NewOptions?>(null) }
+    // Read with [options], so the picker does not reorder under the person as agents work.
+    var recentFolders by remember(selectedDevice) { mutableStateOf<List<String>>(emptyList()) }
     // The computer [options] came from, which has proven it answers.
     var loadedFrom by remember { mutableStateOf<String?>(null) }
     var loadingOptions by remember { mutableStateOf(false) }
@@ -296,8 +299,9 @@ fun NewWorkspaceSheet(
                 .onSuccess { opt ->
                     options = opt
                     loadedFrom = selectedDevice
+                    val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
+                    recentFolders = home?.recentFolders(opt).orEmpty()
                     if (folder.isEmpty() || (initialFolder == null && folder !in opt.folders)) {
-                        val home = fleet.state.value.machines.firstOrNull { it.computer.device == selectedDevice }?.home
                         folder = recent?.folder(selectedDevice, opt, home) ?: FolderPaths.defaultFolder(opt)
                     }
                     selectedAgent = opt.startingAgent(selectedAgent, recent, fleet.settings.value.recentAgent)?.id.orEmpty()
@@ -461,6 +465,7 @@ fun NewWorkspaceSheet(
 
                 NewWorkspaceStep.PROJECT -> FolderPickerView(
                     options = options,
+                    recent = recentFolders,
                     selectedFolder = folder,
                     onSelect = { chosen ->
                         folder = chosen

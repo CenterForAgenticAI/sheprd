@@ -23,6 +23,9 @@ struct NewWorkspaceSheet: View {
     /// folder picker, which restarts `load`; this keeps the chosen folder.
     @State private var loadedFrom: String?
     private var options: NewOptions? { loadedFrom == device ? loadedOptions : nil }
+    /// The picker's Recent section, read with `options` so it does not
+    /// reorder under the person as agents work.
+    @State private var recentFolders: [String] = []
     @State private var folder: String?
     /// Always a new branch when the form opens, whatever the last
     /// workspace started from: a workspace in the folder itself shares its
@@ -337,7 +340,7 @@ struct NewWorkspaceSheet: View {
     private var projectSection: some View {
         Section {
             NavigationLink {
-                FolderPicker(options: options, selection: $folder)
+                FolderPicker(options: options, recent: options == nil ? [] : recentFolders, selection: $folder)
             } label: {
                 if let folder {
                     VStack(alignment: .leading, spacing: 2) {
@@ -520,6 +523,7 @@ struct NewWorkspaceSheet: View {
             loadedOptions = loaded
             loadedFrom = device
             let home = model.fleet.machines.first { $0.id == device }?.home
+            recentFolders = home?.recentFolders(options: loaded) ?? []
             let checkout = project.flatMap { home?.checkout(ofRepository: $0) }
             folder = (preset?.device == device ? preset?.folder : nil)
                 ?? checkout.flatMap { loaded.folders.contains($0) ? $0 : nil }

@@ -49,12 +49,14 @@ import org.sheprd.remote.ui.design.RepositoryAvatar
 
 /**
  * Clean searchable project & folder picker mirroring iOS `FolderPicker`:
- * separates primary repositories from linked worktrees so long worktree slugs
+ * lists the projects last worked in first, then separates primary repositories from linked worktrees so long worktree slugs
  * never clutter the New Workspace screen.
  */
 @Composable
 internal fun FolderPickerView(
     options: NewOptions?,
+    /** The projects last worked in (`Home.recentFolders`). */
+    recent: List<String>,
     selectedFolder: String,
     onSelect: (String) -> Unit,
     onBack: () -> Unit,
@@ -66,14 +68,15 @@ internal fun FolderPickerView(
     val q = query.trim().lowercase()
     fun matches(path: String): Boolean = q.isEmpty() || path.lowercase().contains(q)
 
-    val recentDescribed = remember(options) {
-        options?.recent.orEmpty().map(FolderPaths::describe)
+    val latest = remember(recent, q) { recent.filter(::matches).map(FolderPaths::describe) }
+    val openDescribed = remember(options, recent) {
+        options?.recent.orEmpty().filter { it !in recent }.map(FolderPaths::describe)
     }
-    val recentProjects = remember(recentDescribed, q) {
-        recentDescribed.filter { !it.isWorktree && matches(it.path) }
+    val openProjects = remember(openDescribed, q) {
+        openDescribed.filter { !it.isWorktree && matches(it.path) }
     }
-    val recentWorktrees = remember(recentDescribed, q) {
-        recentDescribed.filter { it.isWorktree && matches(it.path) }
+    val openWorktrees = remember(openDescribed, q) {
+        openDescribed.filter { it.isWorktree && matches(it.path) }
     }
     val filteredRoots = remember(options, q) {
         options?.roots.orEmpty().mapNotNull { root ->
@@ -135,10 +138,19 @@ internal fun FolderPickerView(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (recentProjects.isNotEmpty()) {
+            if (latest.isNotEmpty()) {
                 FolderGroupSection(
                     title = "Recent",
-                    items = recentProjects,
+                    items = latest,
+                    selectedPath = selectedFolder,
+                    onSelect = onSelect,
+                )
+            }
+
+            if (openProjects.isNotEmpty()) {
+                FolderGroupSection(
+                    title = "Open workspaces",
+                    items = openProjects,
                     selectedPath = selectedFolder,
                     onSelect = onSelect,
                 )
@@ -153,7 +165,7 @@ internal fun FolderPickerView(
                 )
             }
 
-            if (recentWorktrees.isNotEmpty()) {
+            if (openWorktrees.isNotEmpty()) {
                 val expanded = showWorktrees || q.isNotEmpty()
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -164,7 +176,7 @@ internal fun FolderPickerView(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "Recent Worktrees (${recentWorktrees.size})",
+                            "Open worktrees (${openWorktrees.size})",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -177,7 +189,7 @@ internal fun FolderPickerView(
                     }
                     if (expanded) {
                         FolderGroupCard(
-                            items = recentWorktrees,
+                            items = openWorktrees,
                             selectedPath = selectedFolder,
                             onSelect = onSelect,
                         )
@@ -185,7 +197,7 @@ internal fun FolderPickerView(
                 }
             }
 
-            if (recentProjects.isEmpty() && filteredRoots.isEmpty() && recentWorktrees.isEmpty() && q.isNotEmpty()) {
+            if (latest.isEmpty() && openProjects.isEmpty() && filteredRoots.isEmpty() && openWorktrees.isEmpty() && q.isNotEmpty()) {
                 Text(
                     "No folders match \"$query\".",
                     style = MaterialTheme.typography.bodyMedium,
