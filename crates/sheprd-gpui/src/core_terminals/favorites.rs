@@ -112,6 +112,19 @@ impl SheprdWindow {
         Some(self.core_chat_key(tab, &terminal))
     }
 
+    /// The agent a herdr-core tab's menu stars: the pane in use when it
+    /// runs one, else the first that does. `None` when the tab runs none.
+    pub(crate) fn core_tab_favorite(&self, tab: TabId) -> Option<Starred> {
+        let shown = self.core_terminals.tabs.get(&tab)?;
+        self.core_pane_favorite(tab, &shown.active).or_else(|| {
+            shown
+                .panes
+                .terminals()
+                .into_iter()
+                .find_map(|terminal| self.core_pane_favorite(tab, terminal))
+        })
+    }
+
     /// The agent in `terminal` of `tab` as favorites know it, or `None`
     /// when no agent runs there or its core does not answer, as then there
     /// is no core id to name it by.
