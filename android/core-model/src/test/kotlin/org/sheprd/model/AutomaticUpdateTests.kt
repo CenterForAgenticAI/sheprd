@@ -17,6 +17,16 @@ class AutomaticUpdateTests {
     }
 
     @Test
+    fun `a CPU update is its own kind`() {
+        val update = AutomaticUpdate.read(
+            """{"ok":{"update":{"kind":"cpu","headline":"CPU load is now 31%","news":[
+                {"subject":"CPU load is now 31%","url":null,"items":[]}]}}}""",
+        )!!
+        assertEquals("CPU update", update.name)
+        assertNull(update.url)
+    }
+
+    @Test
     fun `other text and errors are not updates`() {
         assertNull(AutomaticUpdate.read("""{"ok":{"update":null}}"""))
         assertNull(AutomaticUpdate.read("""{"error":{"kind":"unavailable","message":"no library"}}"""))

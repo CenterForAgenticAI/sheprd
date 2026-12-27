@@ -10,6 +10,7 @@ mod auto_accept;
 mod automatic;
 mod briefs;
 mod change;
+mod cpu_watch;
 mod delta;
 mod directive;
 mod display;
