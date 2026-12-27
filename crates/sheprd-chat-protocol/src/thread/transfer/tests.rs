@@ -12,12 +12,17 @@ fn message(id: u64, text: &str) -> Entry {
     }
 }
 
+/// An absolute folder on every system, as a record's must be.
+fn folder(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(name)
+}
+
 fn keep(dir: &Path, id: ThreadId, entries: &[Entry]) {
     let mut thread = Thread::new(id, Agent::Claude);
     thread.opened("session-1");
     Record {
         created_ms: 1,
-        cwd: "/here/work".into(),
+        cwd: folder("here"),
         thread,
         title: "Fix /here/work".into(),
         updated_ms: 2,
@@ -44,10 +49,10 @@ fn a_thread_arrives_whole_in_its_new_folder() {
     keep(from.path(), id, &entries);
 
     let bytes = packed(from.path(), id);
-    import(to.path(), id, Path::new("/there/work"), bytes.as_slice()).unwrap();
+    import(to.path(), id, &folder("there"), bytes.as_slice()).unwrap();
 
     let record = Record::read(&record_path(to.path(), &id)).unwrap();
-    assert_eq!(record.cwd, Path::new("/there/work"));
+    assert_eq!(record.cwd, folder("there"));
     assert_eq!(
         record.thread.current().unwrap().session.as_deref(),
         Some("session-1")
@@ -68,7 +73,7 @@ fn a_thread_coming_back_replaces_the_copy_left_here_and_keeps_its_transcript() {
     import(
         to.path(),
         id,
-        Path::new("/here/work"),
+        &folder("here"),
         packed(from.path(), id).as_slice(),
     )
     .unwrap();
@@ -85,7 +90,7 @@ fn a_thread_coming_back_replaces_the_copy_left_here_and_keeps_its_transcript() {
     keep(from.path(), id, &[message(3, "newest")]);
     let bytes = packed(from.path(), id);
     for _ in 0..2 {
-        import(to.path(), id, Path::new("/here/work"), bytes.as_slice()).unwrap();
+        import(to.path(), id, &folder("here"), bytes.as_slice()).unwrap();
     }
     assert_eq!(
         fs::read(path.with_extension(REPLACED_EXTENSION)).unwrap(),
@@ -105,7 +110,7 @@ fn a_thread_other_than_the_one_asked_for_changes_nothing() {
 
     let bytes = packed(from.path(), sent);
     assert!(matches!(
-        import(to.path(), asked, Path::new("/there"), bytes.as_slice()),
+        import(to.path(), asked, &folder("there"), bytes.as_slice()),
         Err(Error::Other)
     ));
     assert_eq!(fs::read(&path).unwrap(), ours);
@@ -118,7 +123,7 @@ fn a_thread_a_chat_holds_or_another_move_fenced_is_left_alone() {
     let id = ThreadId::random();
     keep(from.path(), id, &[message(1, "one")]);
     let bytes = packed(from.path(), id);
-    let cwd = Path::new("/there");
+    let cwd = &folder("there");
 
     let lock = Lock::acquire(to.path(), &id).unwrap();
     assert!(matches!(
@@ -203,7 +208,7 @@ fn a_thread_grown_past_what_a_chat_reads_is_trimmed_on_arrival() {
         line(message(number, &text));
     }
 
-    import(to.path(), id, Path::new("/there"), bytes.as_slice()).unwrap();
+    import(to.path(), id, &folder("there"), bytes.as_slice()).unwrap();
     let kept = file::Contents::read(&transcript_path(to.path(), &id)).unwrap();
     assert_eq!(kept.entries.first().unwrap().id, EntryId(1));
     assert_eq!(kept.entries.last().unwrap().id, EntryId(last));
