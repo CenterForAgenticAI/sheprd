@@ -668,7 +668,7 @@ impl SheprdWindow {
             return true;
         }
         if !self.selected_is_remote() {
-            return self.config.herdr_2_terminals || self.live.missing_installation;
+            return self.local_workspaces_use_core();
         }
         let host = Host::of(&crate::browser::scope(
             &self.endpoints[self.selected_endpoint],

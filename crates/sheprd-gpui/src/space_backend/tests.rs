@@ -216,7 +216,7 @@ fn most_used_wins_without_last_and_breaks_ties_predictably() {
                 sheprd: 0,
             },
             Some(TerminalBackend::Herdr),
-            TerminalBackend::Core,
+            TerminalBackend::Tmux,
             ALL,
         ),
         Some(TerminalBackend::Herdr)
@@ -238,6 +238,44 @@ fn most_used_wins_without_last_and_breaks_ties_predictably() {
         ),
         Some(TerminalBackend::Tmux)
     );
+}
+
+#[test]
+fn herdr_1_spaces_from_before_do_not_keep_new_ones_there() {
+    use TerminalBackend::{Core, Herdr};
+    let before = Counts {
+        herdr: 9,
+        core: 0,
+        tmux: 0,
+        sheprd: 0,
+    };
+    let choose =
+        |last, configured, available| pick(None, last, before, Some(Herdr), configured, available);
+    assert_eq!(choose(None, Core, ALL), Some(Core));
+    // A choice, in the settings or for the last space, still stands.
+    assert_eq!(choose(None, Herdr, ALL), Some(Herdr));
+    assert_eq!(choose(Some(Herdr), Core, ALL), Some(Herdr));
+    // A host without herdr-core keeps its Herdr 1.
+    let without = Availability { core: false, ..ALL };
+    assert_eq!(choose(None, Core, without), Some(Herdr));
+}
+
+#[gpui::test]
+fn herdr_1_standing_in_for_a_missing_core_is_not_remembered(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.new_workspaces_use_core(), "Herdr 2 is the default");
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
+            assert!(!view.new_workspaces_use_core());
+            assert!(!view.new_tabs_use_core());
+            view.record_space_backend(TerminalBackend::Herdr, cx);
+            assert_eq!(Remembered::space_backend(cx), None);
+            view.choose_herdr_1_for_test();
+            view.record_space_backend(TerminalBackend::Herdr, cx);
+            assert_eq!(Remembered::space_backend(cx), Some(TerminalBackend::Herdr));
+        })
+    });
 }
 
 #[test]

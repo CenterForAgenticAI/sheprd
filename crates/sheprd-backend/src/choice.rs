@@ -17,11 +17,13 @@ impl TerminalBackend {
         self != Self::Tmux || tmux
     }
 
-    /// An unavailable backend falls back to the pre-selector preference.
-    pub fn selected(choice: Option<Self>, legacy_core: bool, tmux: bool) -> Self {
+    /// The backend for new terminals: `choice`, else Herdr 2, as for one this
+    /// build cannot run. The older `herdr_2_terminals` is not asked: true is
+    /// the default now, and false is what every settings file was written with.
+    pub fn selected(choice: Option<Self>, tmux: bool) -> Self {
         choice
             .filter(|backend| backend.available(tmux))
-            .unwrap_or(if legacy_core { Self::Core } else { Self::Herdr })
+            .unwrap_or(Self::Core)
     }
 
     pub fn owner(id: &crate::TerminalId) -> Self {

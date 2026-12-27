@@ -213,7 +213,9 @@ impl SheprdWindow {
     /// open dialog's creation was sent on it. Picking a backend alone, or a
     /// creation without the dialog, remembers nothing.
     pub(in crate::menu) fn remember_worktree_backend(&self, backend: Backend, cx: &mut App) {
-        if self.menu.worktree.is_some() {
+        let stand_in =
+            matches!(backend, Backend::Terminal(terminal) if self.herdr_1_stands_in(terminal));
+        if self.menu.worktree.is_some() && !stand_in {
             crate::worktree_landing::Remembered::record_backend(backend, cx);
         }
     }
@@ -223,7 +225,8 @@ impl SheprdWindow {
     /// choice where the host can run it, otherwise uses the latest terminal
     /// backend from either a worktree or space creation, else the backend
     /// with the most open spaces, else the app's terminal backend for its
-    /// own workspaces and Herdr 1 for Herdr 1's. Herdr 1 answers only
+    /// own workspaces, and for Herdr 1's either Herdr 2 when new terminals
+    /// use it or Herdr 1. Herdr 1 answers only
     /// through the shown host, so another host gets herdr-core instead.
     pub(crate) fn cli_worktree_backend(&self, index: usize, keeper: Keeper, cx: &App) -> Backend {
         let tmux_state = self.space_backend_availability(index, cx).tmux;
@@ -321,6 +324,12 @@ impl SheprdWindow {
                 } else {
                     kept
                 }
+            }
+            Keeper::Herdr1
+                if self.config.terminal_backend == TerminalBackend::Core
+                    && serves(Backend::CORE) =>
+            {
+                Backend::CORE
             }
             Keeper::Herdr1 => Backend::HERDR,
         }

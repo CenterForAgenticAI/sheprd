@@ -106,10 +106,11 @@ fn without_herdr_1_the_window_keeps_its_workspaces(cx: &mut TestAppContext) {
 #[gpui::test]
 fn with_herdr_1_kept_workspaces_list_after_its_own(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true);
+    view.update(cx, |view, _| view.choose_herdr_1_for_test());
     assert_eq!(listed(&view, cx), ["w0", "w1"], "none kept until asked");
     view.read_with(cx, |view, _| {
         assert!(view.kept_in_front().is_none());
-        assert!(!view.new_workspaces_use_core(), "the setting is off");
+        assert!(!view.new_workspaces_use_core(), "Herdr 1 is chosen");
     });
     let id = cx.update(|window, cx| {
         view.update(cx, |view, cx| {

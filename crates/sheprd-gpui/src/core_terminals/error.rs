@@ -60,6 +60,9 @@ impl Error {
     /// Whether the host has no herdr-core installed, so its tabs stay with
     /// its Herdr until one is.
     pub(crate) fn core_missing(&self) -> bool {
+        if matches!(self, Self::NotBundled) {
+            return true;
+        }
         let Self::Bridge(error) = self else {
             return false;
         };

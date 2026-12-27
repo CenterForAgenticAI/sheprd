@@ -2,11 +2,15 @@ use super::*;
 use crate::config::preferences::Preference;
 
 #[test]
-fn new_terminals_stay_herdr_1_until_chosen() -> anyhow::Result<()> {
-    assert!(!Config::default().herdr_2_terminals);
-    assert!(!Config::parse("")?.herdr_2_terminals);
-    assert!(!Config::parse(DEFAULT_CONFIG)?.herdr_2_terminals);
-    assert!(Config::parse("herdr_2_terminals = true")?.herdr_2_terminals);
+fn new_terminals_use_herdr_2_unless_herdr_1_is_chosen() -> anyhow::Result<()> {
+    assert!(Config::default().herdr_2_terminals);
+    assert!(Config::parse("")?.herdr_2_terminals);
+    assert!(Config::parse(DEFAULT_CONFIG)?.herdr_2_terminals);
+    // Older settings files were written with the switch off, which chose nothing.
+    assert!(Config::parse("herdr_2_terminals = false")?.herdr_2_terminals);
+    let chosen = Config::parse("terminal_backend = 'herdr'")?;
+    assert_eq!(chosen.terminal_backend, TerminalBackend::Herdr);
+    assert!(!chosen.herdr_2_terminals);
     assert!(Config::parse("herdr_2_terminals = 'yes'").is_err());
     Ok(())
 }
@@ -31,10 +35,8 @@ fn explicit_backend_overrides_legacy_preference() -> anyhow::Result<()> {
         ))?;
         let expected = if cfg!(feature = "tmux") {
             TerminalBackend::Tmux
-        } else if old {
-            TerminalBackend::Core
         } else {
-            TerminalBackend::Herdr
+            TerminalBackend::Core
         };
         assert_eq!(config.terminal_backend, expected);
     }

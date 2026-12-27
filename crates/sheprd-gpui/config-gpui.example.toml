@@ -251,10 +251,9 @@ tab_layout = "classic"
 # "two-rows" gives tabs their own row below the window controls.
 header_layout = "one-row"
 # Settings > Tabs > Terminal backend accepts "herdr", "herdr-core", or "tmux" in tmux-enabled builds.
+# Without one, new terminals use Herdr 2 ("herdr-core"), or Herdr 1 on a host without herdr-core.
 # It applies to new terminals. Each saved pane reattaches to its original server.
 # terminal_backend = "tmux"
-# Older configurations use this switch when terminal_backend is omitted.
-herdr_2_terminals = false
 # Lines of output each Herdr 2 or tmux terminal keeps to scroll back through, from
 # 1000 to 100000. Terminals opened after a change use the new size.
 # Also under Settings > Tabs.

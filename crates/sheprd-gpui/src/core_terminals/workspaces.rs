@@ -312,7 +312,7 @@ impl SheprdWindow {
         matches!(
             self.config.terminal_backend,
             crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
-        ) || self.config.herdr_2_terminals
+        ) || self.config.herdr_2_terminals && !self.core_terminals.lacks_core(&Host::Local)
             || live.missing_installation
     }
 

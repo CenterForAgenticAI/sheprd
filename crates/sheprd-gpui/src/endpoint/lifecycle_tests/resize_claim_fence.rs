@@ -14,6 +14,7 @@ fn a_resize_during_a_focus_change_does_not_claim_the_tab_being_left(cx: &mut gpu
     let start = Instant::now();
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.choose_herdr_1_for_test();
             view.endpoints = vec![endpoint];
             view.options = ConnectOptions::default();
             view.reset_selected(cx);

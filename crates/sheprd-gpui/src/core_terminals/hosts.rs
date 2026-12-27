@@ -3,6 +3,8 @@
 //! unique within one core, so each host keeps its own hub and its own list
 //! of what that core reports.
 
+mod missing;
+
 use super::{CoreTerminalView, CoreTerminals, Error, Hub, Purpose, State, infos::Infos};
 use crate::{
     SheprdWindow,
@@ -718,6 +720,7 @@ impl SheprdWindow {
                 hub.connect(super::Start::Join);
             }
         }
+        self.look_for_core_on_shown_host();
         let scrollback = self.config.herdr_2_scrollback;
         if self.poll_sheprd_hub(scrollback, window, cx) {
             changed = true;
@@ -860,11 +863,12 @@ impl SheprdWindow {
             } = &purpose
             && crate::browser::is_kept_id(workspace)
         {
-            self.forget_empty_kept_workspace(scope, workspace, window, cx);
-            self.show_flash(
-                Flash::warning(fl!("core-terminals-workspaces-need-core")),
-                cx,
-            );
+            let local = scope.is_local();
+            // With no Herdr 1 either, the workspace stays to say what failed.
+            if !local || !self.live.missing_installation {
+                self.forget_empty_kept_workspace(scope, workspace, window, cx);
+            }
+            self.show_flash(missing::core_missing_flash(local, error, true), cx);
             return;
         }
         // A saved host's stand-in workspace whose first shell did not start
@@ -891,8 +895,9 @@ impl SheprdWindow {
                 .browser_key()
                 .is_some_and(|(focused, shown)| focused == *scope && shown == *workspace)
         {
+            let flash = missing::core_missing_flash(scope.is_local(), error, false);
             self.command(Command::Tab, window, cx);
-            self.show_flash(Flash::hint(fl!("core-terminals-host-without-core")), cx);
+            self.show_flash(flash, cx);
             return;
         }
         let reason = error.to_string();

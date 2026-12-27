@@ -2132,7 +2132,7 @@ and Herdr 2 run side by side: Herdr 2 tabs open in the same workspaces as
 Herdr 1 tabs, and nothing moves from one to the other.
 
 - **Opening one:** **New Herdr 2 Terminal** in the command palette, or
-  `sheprd run new_core_terminal`. With `terminal_backend = "herdr-core"`
+  `sheprd run new_core_terminal`. Unless another `terminal_backend` is chosen
   (**Settings > Tabs > Terminal backend**), every new tab is one,
   on this computer and on an SSH, WSL, or cloud host, in that host's own
   herdr-core and folders. A host found to have no herdr-core keeps its new tabs

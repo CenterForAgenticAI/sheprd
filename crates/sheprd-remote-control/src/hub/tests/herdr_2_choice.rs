@@ -1,42 +1,39 @@
-//! "New terminals use Herdr 2" lets a phone start a core where Herdr 1 is
-//! installed: read from the user's overrides first, then Sheprd's file.
+//! New terminals use Herdr 2 unless the settings choose otherwise, which lets
+//! a phone start a core where Herdr 1 is installed: read from the user's overrides first, then Sheprd's file.
 
 use crate::hub::wake::chosen;
 use sheprd_backend::TerminalBackend;
 
 #[test]
-fn the_overrides_decide_then_the_settings_and_otherwise_herdr_1_stays() {
+fn the_overrides_decide_then_the_settings_and_otherwise_herdr_2() {
     let dir = tempfile::tempdir().unwrap();
     let settings = dir.path().join("config-gpui.toml");
     let overrides = dir.path().join("config-gpui.local.toml");
-    assert!(
-        chosen(&settings) != TerminalBackend::Core,
-        "nothing says so"
-    );
+    assert_eq!(chosen(&settings), TerminalBackend::Core, "nothing says so");
 
-    std::fs::write(&settings, "herdr_2_terminals = true\n").unwrap();
-    assert!(chosen(&settings) == TerminalBackend::Core);
-    std::fs::write(
-        &overrides,
-        "layout = \"compact\"\nherdr_2_terminals = false\n",
-    )
-    .unwrap();
-    assert!(
-        chosen(&settings) != TerminalBackend::Core,
+    // Every settings file was written with the older switch off.
+    std::fs::write(&settings, "herdr_2_terminals = false\n").unwrap();
+    assert_eq!(chosen(&settings), TerminalBackend::Core);
+
+    std::fs::write(&settings, "terminal_backend = 'herdr'\n").unwrap();
+    assert_eq!(chosen(&settings), TerminalBackend::Herdr);
+    std::fs::write(&overrides, "terminal_backend = 'herdr-core'\n").unwrap();
+    assert_eq!(
+        chosen(&settings),
+        TerminalBackend::Core,
         "the user's overrides win"
     );
-    std::fs::write(&overrides, "herdr_2_terminals = true\n").unwrap();
-    std::fs::write(&settings, "herdr_2_terminals = false\n").unwrap();
-    assert!(chosen(&settings) == TerminalBackend::Core);
 
-    std::fs::write(&overrides, "herdr_2_terminals = [\n").unwrap();
-    assert!(
-        chosen(&settings) != TerminalBackend::Core,
+    std::fs::write(&overrides, "terminal_backend = [\n").unwrap();
+    assert_eq!(
+        chosen(&settings),
+        TerminalBackend::Herdr,
         "unreadable overrides leave the file"
     );
-    std::fs::write(&overrides, "[remote]\nherdr_2_terminals = true\n").unwrap();
-    assert!(
-        chosen(&settings) != TerminalBackend::Core,
+    std::fs::write(&overrides, "[remote]\nterminal_backend = 'herdr-core'\n").unwrap();
+    assert_eq!(
+        chosen(&settings),
+        TerminalBackend::Herdr,
         "only the top-level setting counts"
     );
 }

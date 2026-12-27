@@ -10,7 +10,9 @@ use gpui::TestAppContext;
 use sheprd_client::ConnectTarget;
 use sheprd_client::protocol::ClientMessage;
 
+/// Connects this computer's Herdr 1, chosen for new workspaces.
 fn attach_local(view: &mut SheprdWindow, peer: &MockPeer) {
+    view.choose_herdr_1_for_test();
     view.endpoints[0].connection.handle = Some(peer.client.handle.clone());
     view.endpoints[0].live = view.live.clone();
     view.live.status = ConnectionStatus::Connected;
@@ -327,6 +329,45 @@ fn a_created_project_under_a_symlinked_root_reuses_its_workspace(cx: &mut TestAp
     assert!(real.join("fresh").is_dir());
     view.read_with(cx, |view, _| {
         assert!(view.menu.palette.is_none());
+        assert_eq!(
+            view.pending_navigation,
+            Some(NavigationTarget::Workspace("w1".into()))
+        );
+    });
+}
+
+/// Herdr 2 opens new projects, but one already open in Herdr 1 is shown there
+/// rather than opened a second time.
+#[gpui::test]
+fn a_project_open_in_herdr_1_is_focused_with_herdr_2_chosen(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let path = crate::palette::canonical::canonicalize(root.path()).unwrap();
+    let peer = MockPeer::advertising(&["workspace.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            Arc::make_mut(view.live.snapshot.as_mut().unwrap()).panes[0].cwd =
+                Some(path.to_string_lossy().into_owned());
+            attach_local(view, &peer);
+            view.config.terminal_backend = crate::config::TerminalBackend::Core;
+            view.config.herdr_2_terminals = true;
+            assert!(view.local_workspaces_use_core());
+            select_remote_fixture(view);
+            view.open_palette(Filter::All, window, cx);
+            view.activate_palette(
+                Action::Project(projects::Project {
+                    path,
+                    label: "project".into(),
+                }),
+                window,
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(view.menu.palette.is_none());
+        assert_eq!(view.selected_endpoint, 0);
         assert_eq!(
             view.pending_navigation,
             Some(NavigationTarget::Workspace("w1".into()))

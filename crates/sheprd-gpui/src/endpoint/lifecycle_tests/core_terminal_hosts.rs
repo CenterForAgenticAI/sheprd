@@ -27,7 +27,7 @@ fn missing(_: Start) -> std::result::Result<sheprd_core_client::CoreBackend, Err
 }
 
 fn unreachable(_: Start) -> std::result::Result<sheprd_core_client::CoreBackend, Error> {
-    Err(Error::NotBundled)
+    Err(Error::NotRemote)
 }
 
 /// Waits for `host`'s hub to finish its attempt, as the window's tick does.
@@ -98,7 +98,7 @@ fn the_herdr_2_command_on_an_ssh_host_dials_that_hosts_core(cx: &mut gpui::TestA
             ));
             settle(view, &host, window, cx);
             let (flash, _) = view.flash.as_ref().unwrap();
-            let reason = Error::NotBundled.to_string();
+            let reason = Error::NotRemote.to_string();
             assert_eq!(
                 flash.text,
                 crate::i18n::fl!("core-terminals-unavailable", reason = reason)

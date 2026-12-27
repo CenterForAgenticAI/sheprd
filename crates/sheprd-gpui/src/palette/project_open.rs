@@ -129,22 +129,43 @@ impl SheprdWindow {
     }
 
     /// Opens a project in a workspace the app keeps for Herdr 2: the one
-    /// already in its folder, or a new one once the folder checks out.
+    /// already in its folder, else the one Herdr 1 has open there, or a new
+    /// one once the folder checks out.
     fn activate_kept_project(
         &mut self,
         project: projects::Project,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let herdr_1 = self
+            .menu
+            .palette
+            .as_ref()
+            .and_then(|palette| palette.local_target.as_ref())
+            .and_then(|target| self.local_project_connection(target).ok())
+            .map(|(_, snapshot)| snapshot);
         let validation = cx.background_executor().spawn(async move {
             projects::validate(&project)?;
-            Ok::<_, crate::Error>(project)
+            let open =
+                herdr_1.and_then(|snapshot| projects::workspace_for_path(&snapshot, &project.path));
+            Ok::<_, crate::Error>((project, open))
         });
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = validation.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(project) => {
+                Ok((project, open)) => {
                     this.dismiss_menu(window, cx);
+                    // Kept workspaces are looked up on the host that is shown.
+                    if !this.show_this_computer(cx) {
+                        return;
+                    }
+                    if let Some(open) =
+                        open.filter(|_| this.kept_workspace_at(&project.path).is_none())
+                    {
+                        let target = NavigationTarget::Workspace(open.as_str());
+                        this.navigate_endpoint(crate::endpoint::LOCAL, target, cx);
+                        return;
+                    }
                     this.open_local_kept_folder(&project.label, project.path, cx);
                 }
                 Err(error) => this.palette_project_error(error, cx),

@@ -10,9 +10,9 @@ Sheprd keeps terminals in workspaces. Each pane can run on Herdr or tmux, locall
 
 ## Choosing a terminal backend
 
-Herdr 1, Herdr 2 and tmux are included by default. A build without the `tmux` Cargo feature (`--no-default-features`) hides the tmux choice and preserves saved tmux pane addresses for the next tmux-enabled build. Its new terminals follow the existing Herdr preference.
+Herdr 1, Herdr 2 and tmux are included by default. A build without the `tmux` Cargo feature (`--no-default-features`) hides the tmux choice and preserves saved tmux pane addresses for the next tmux-enabled build. There, a tmux choice falls back to Herdr 2.
 
-Open **Settings → Tabs → Terminal backend** to select **Herdr 1**, **Herdr 2**, or **tmux** for new terminals. Each saved pane reattaches to the backend that created it. Splitting a pane uses its backend too. Closing the desktop leaves the terminal processes running.
+Open **Settings → Tabs → Terminal backend** to select **Herdr 1**, **Herdr 2**, or **tmux** for new terminals. Until you choose, they use Herdr 2, or Herdr 1 on a host without herdr-core. Spaces already open in Herdr 1 stay there, and keep working beside the new ones. A new space or worktree starts on the backend you last picked for one. Each saved pane reattaches to the backend that created it. Splitting a pane uses its backend too. Closing the desktop leaves the terminal processes running.
 
 Right-click a terminal tab or pane to see its backend on the menu's last line. For a tab, it names the focused pane's backend. A T3 Code chat shows its conversation service there. To also draw it over the bottom-right corner of the tab, turn on **Settings → Tabs → Show the backend in a tab's corner**, or run `sheprd config set tab_labels.backend true`. Right-click a space or worktree to see its backend beneath the branch name. App-kept spaces with terminals from multiple backends show **Mixed**. An empty app-kept space leaves this detail blank.
 
@@ -26,7 +26,7 @@ For example, set this at the top level of `config-gpui.local.toml`:
 terminal_backend = "tmux"
 ```
 
-The other values are `"herdr"` and `"herdr-core"`. Existing configurations using `herdr_2_terminals` keep their choice until you set `terminal_backend`.
+The other values are `"herdr"` and `"herdr-core"`. The older `herdr_2_terminals` is no longer read; set `terminal_backend = "herdr"` to keep new terminals in Herdr 1.
 
 On macOS or Linux, tmux can run locally. Saved POSIX SSH hosts, WSL distributions and cloud hosts run tmux on the host itself. With tmux selected, Add Device recognizes it when probing an SSH host or WSL distribution.
 
