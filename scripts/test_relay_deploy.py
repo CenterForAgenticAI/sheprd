@@ -31,8 +31,15 @@ def rendered(domain: str, listen_token: str = "open") -> str:
 
 
 def first_secrets(text: str) -> tuple[str, str]:
+    """The .env and the login file start.sh writes at first boot."""
+    env, login, _ = first_files(text)
+    return env, login
+
+
+def first_files(text: str) -> tuple[str, str, str]:
     """Runs start.sh's first-boot secrets block for relay.example.org in an
-    empty directory, and returns the .env and the login file it writes."""
+    empty directory, and returns the .env, the login file and the metrics
+    token it writes, all private to their owner."""
     block = re.search(r"\n(\s*)if \[ ! -f \.env \]; then\n.*?\n\1fi\n", text, re.S)
     assert block, "start.sh's secrets block is missing"
     script = "\n".join(line.strip() for line in block.group(0).splitlines())
@@ -40,8 +47,13 @@ def first_secrets(text: str) -> tuple[str, str]:
         login = os.path.join(directory, "login.txt")
         script = 'domain=relay.example.org\n' + script.replace("/root/sheprd-relay-login.txt", login)
         subprocess.run(["sh", "-c", script], cwd=directory, check=True)
-        with open(os.path.join(directory, ".env"), encoding="utf-8") as env, open(login, encoding="utf-8") as file:
-            return env.read(), file.read()
+        contents = []
+        for path in (os.path.join(directory, ".env"), login, os.path.join(directory, "metrics", "token")):
+            assert os.stat(path).st_mode & 0o777 == 0o600, f"{path} is not private"
+            with open(path, encoding="utf-8") as file:
+                contents.append(file.read())
+        env, logins, metrics = contents
+        return env, logins, metrics
 
 
 def script_function(name: str) -> str:
@@ -289,11 +301,20 @@ class ListenTokenTest(unittest.TestCase):
             self.assertIn("env_file: .env", file.read())
 
     def test_the_metrics_switch_is_the_operators_to_change(self) -> None:
-        env, _ = first_secrets(rendered(""))
-        self.assertIn("\nRELAY_METRICS_UNAUTHENTICATED=1\n", env)
         # An `environment` entry would override the operator's .env.
         with open(os.path.join(ROOT, "deploy", "relay", "compose.yml"), encoding="utf-8") as file:
             self.assertNotRegex(file.read(), r"(?m)^\s*RELAY_METRICS_(UNAUTHENTICATED|TOKEN\w*):")
+
+    def test_a_new_relay_serves_metrics_only_to_its_token(self) -> None:
+        tokens = set()
+        for listen_token in ("open", LISTEN_TOKEN):
+            env, login, metrics = first_files(rendered("", listen_token))
+            self.assertIn("\nRELAY_METRICS_TOKEN_FILE=/metrics/token\n", env)
+            self.assertNotIn("UNAUTHENTICATED", env)
+            self.assertRegex(metrics, r"\A[A-Za-z0-9]{32,43}\n\Z")
+            self.assertNotIn(metrics.strip(), env + login)
+            tokens.add(metrics)
+        self.assertEqual(len(tokens), 2)
 
     def test_create_droplet_makes_a_token_unless_open(self) -> None:
         with open(CREATE_DROPLET, encoding="utf-8") as file:
