@@ -404,14 +404,7 @@ impl SheprdWindow {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
-                                    .child(spinner(
-                                        SharedString::from(format!(
-                                            "chat-visual-spin-{pane_id}-{}-{}",
-                                            picture.entry.0, picture.part
-                                        )),
-                                        12.,
-                                        theme.subtext(),
-                                    ))
+                                    .child(spinner(12., theme.subtext()))
                                     .child(quiet.unwrap_or(label)),
                             )
                             .children(arrival_bar(stage, (width - 48.).max(0.), theme))

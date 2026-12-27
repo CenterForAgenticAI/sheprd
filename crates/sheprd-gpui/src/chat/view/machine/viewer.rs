@@ -95,6 +95,7 @@ impl SheprdWindow {
         let polling = watch.polling.clone();
         let mut source = None;
         let mut use_polling = bound.remote.is_some();
+        let mut stream_shown = None;
         if self.window_visible
             && bound.remote.is_none()
             && mode != StreamMode::Paused
@@ -108,9 +109,9 @@ impl SheprdWindow {
                 Some(self.surface_signal.downgrade()),
                 cx,
             );
+            stream_shown = Some(snap.status.clone());
             match snap.status {
                 StreamStatus::Streaming | StreamStatus::Connecting => {
-                    self.ensure_machine_lease(&pane_id, cx);
                     if let Some(streamed) = snap.frame {
                         frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
@@ -164,6 +165,18 @@ impl SheprdWindow {
                 }
                 StreamStatus::Stopped => {}
             }
+        }
+
+        let pushed = !matches!(stream_shown, None | Some(StreamStatus::Unsupported));
+        if let Some(watch) = cx
+            .default_global::<ChatMachineWatches>()
+            .0
+            .get_mut(&pane_id)
+        {
+            watch.stream_shown = stream_shown;
+        }
+        if pushed {
+            self.ensure_machine_lease(&pane_id, cx);
         }
 
         if use_polling

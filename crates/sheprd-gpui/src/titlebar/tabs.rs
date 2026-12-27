@@ -245,7 +245,7 @@ impl SheprdWindow {
                         let _ = view.update(cx, |this, cx| {
                             if this.strip_navigation_fits != fits {
                                 this.strip_navigation_fits = fits;
-                                cx.notify();
+                                Self::hosted_layout_changed(cx);
                             }
                         });
                     },

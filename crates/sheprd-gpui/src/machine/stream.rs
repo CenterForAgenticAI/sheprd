@@ -219,6 +219,9 @@ struct MachineStream {
 pub(crate) struct StreamHub {
     streams: HashMap<String, MachineStream>,
     unsupported: HashMap<String, Option<Instant>>,
+    /// Machines tests treat as running; opening their stream fails.
+    #[cfg(test)]
+    running: Vec<String>,
 }
 
 impl Global for StreamHub {}
@@ -247,6 +250,18 @@ pub(crate) fn reset_capability(name: &str, cx: &mut App) {
             entry.shared.shutdown();
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn running(name: &super::Name, _cx: &App) -> bool {
+    #[cfg(test)]
+    if _cx
+        .try_global::<StreamHub>()
+        .is_some_and(|hub| hub.running.iter().any(|running| running == name.as_str()))
+    {
+        return true;
+    }
+    super::status(name) == super::Status::Running
 }
 
 /// Registers or refreshes a viewer lease on local VM `name`, starting or
@@ -291,7 +306,7 @@ pub(crate) fn subscribe(
                 frame: None,
             };
         };
-        if super::status(&parsed_name) != super::Status::Running {
+        if !running(&parsed_name, cx) {
             return StreamSnapshot {
                 status: StreamStatus::Stopped,
                 frame: None,
@@ -383,30 +398,6 @@ pub(crate) fn subscribe(
         }
         snapshot
     }
-}
-
-/// Keep a cached desktop viewer subscribed without asking it to paint.
-/// Returns the current idle state only for an active push subscription.
-pub(crate) fn renew(viewer_id: &str, name: &str, ttl: Duration, cx: &mut App) -> Option<bool> {
-    if !cx.has_global::<StreamHub>() {
-        return None;
-    }
-    let entry = cx.global_mut::<StreamHub>().streams.get_mut(name)?;
-    let snapshot = entry.shared.snapshot();
-    if !matches!(
-        snapshot.status,
-        StreamStatus::Streaming | StreamStatus::Connecting
-    ) {
-        return None;
-    }
-    entry.viewers.get_mut(viewer_id)?.expires_at = Instant::now() + ttl;
-    let until = entry.viewers.values().map(|v| v.expires_at).max()?;
-    entry.shared.extend_lease(until);
-    Some(
-        snapshot
-            .frame
-            .is_some_and(|frame| frame.received_at.elapsed() > Duration::from_secs(2)),
-    )
 }
 
 /// Releases a viewer's lease on `name`, downgrading the guest stream spec or
@@ -795,4 +786,4 @@ fn set_status(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
