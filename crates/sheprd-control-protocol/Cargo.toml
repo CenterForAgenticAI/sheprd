@@ -24,6 +24,7 @@ serde_json.workspace   = true
 tempfile               = { optional = true, workspace = true }
 thiserror.workspace    = true
 tracing.workspace      = true
+zeroize.workspace      = true
 
 # The pipe is created with a DACL; `sheprd_client::private_endpoint` reads the
 # user and the pipe owner it is checked against.

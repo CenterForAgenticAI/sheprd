@@ -222,10 +222,20 @@ fn validate(menu: &mut OwnedMenu, view: &SheprdWindow, core: bool, window: &Wind
 }
 
 impl SheprdWindow {
-    /// Whether the window draws a menu bar in its own layout. macOS keeps its
-    /// menus in the system's bar, so its window never does.
+    /// A one-row header gives the menus a button instead of reserving a
+    /// second row. Keep the full bar for bottom tabs and mirrored chrome.
+    pub(crate) fn menu_in_header(&self) -> bool {
+        super::IN_WINDOW
+            && self.menu_bar_visible
+            && self.config.header_layout == crate::config::HeaderLayout::OneRow
+            && self.tab_bar_position() == crate::herdr_settings::TabBarPosition::Top
+            && !crate::direction::is_rtl()
+    }
+
+    /// Only an in-flow bar takes height and owns the window controls. The
+    /// hidden bar still measures headings for the transient keyboard overlay.
     pub(crate) fn menu_bar_shown(&self) -> bool {
-        super::IN_WINDOW && self.menu_bar_visible
+        super::IN_WINDOW && self.menu_bar_visible && !self.menu_in_header()
     }
 
     /// Whether the main view itself draws the in-window menu bar, rather than

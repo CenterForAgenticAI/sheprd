@@ -148,3 +148,6 @@ chat-rail-tabs-undo = Undo
 chat-rail-tabs-recent = Recently closed
 chat-rail-tabs-reopen = Reopen { $title }
 chat-rail-tabs-reopen-short = Reopen
+# Under a pull request GitHub tells this computer about. $ago is a time such as "2 min ago".
+chat-rail-pull-live = Live · GitHub webhook · { $ago }
+chat-rail-pull-live-waiting = GitHub webhook · waiting for the first delivery

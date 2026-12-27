@@ -189,6 +189,7 @@ pub fn triggers(plan: &Plan) -> Vec<TriggerStatus> {
                 Schedule::Every { .. }
                 | Schedule::Commit { .. }
                 | Schedule::PullRequest { .. }
+                | Schedule::Webhook(_)
                 | Schedule::Manual => String::new(),
             },
             next: None,

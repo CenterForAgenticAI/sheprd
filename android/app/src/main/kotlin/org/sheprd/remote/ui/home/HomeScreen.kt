@@ -556,8 +556,7 @@ fun HomeScreen(
         val showAnnouncement = announcement.displayed != null
         val leadingItems = listOf(showAnnouncement, showFilterChips, showFleetOffer, showNearby).count { it }
         val showRecap = recap != null && !hasActiveFilter && !searching && query.isBlank()
-        val recapAfterNeeds = showRecap && sections.firstOrNull()?.id == "needs_you"
-        val index = remember(sections, collapsedSections, leadingItems, showRecap) {
+        val index = remember(settings.agentSort, sections, collapsedSections, leadingItems, showRecap) {
             HomeIndex(sections, { "${settings.agentSort.name}/${it.id}" in collapsedSections }, leadingItems, showRecap)
         }
 
@@ -727,7 +726,7 @@ fun HomeScreen(
                         }
                     }
                 }
-                if (showRecap && !recapAfterNeeds) recapItem()
+                if (showRecap && index.recapAfterSection == null) recapItem()
                 if (sections.isEmpty() && found?.any == true) {
                     item(key = "home-no-agents", contentType = "no_agents") {
                         NoAgentsMatched(askAgent)
@@ -889,7 +888,7 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        if (recapAfterNeeds && sectionIndex == 0) recapItem()
+                        if (section.id == index.recapAfterSection) recapItem()
                     }
                 }
                 found?.let { libraryFound(it, onOpenLibrary, onOpen = { entry -> openedItem = entry }) }

@@ -449,11 +449,22 @@ public struct Home: Codable, Hashable, Sendable {
         return (parent, child.creator != nil)
     }
 
+    /// What names the creator of the chat in `pane` when no chat listed here
+    /// is it, as when it was closed; nil while it is listed or there is none.
+    public func unlistedCreator(of pane: String) -> String? {
+        guard let child = workspaces.lazy.flatMap(\.chats).first(where: { $0.pane == pane }),
+              child.creator?.isEmpty == false, origin(of: pane) == nil
+        else { return nil }
+        return child.creatorTitle.flatMap { $0.isEmpty ? nil : $0 } ?? "another chat"
+    }
+
     public struct ChatRow: Codable, Hashable, Sendable, Identifiable {
         public var recommendations: NextStep.Recommendations? = nil
         public var labels: [String]? = nil
         public var labelTarget: String? = nil
         public var creator: String? = nil
+        /// What the creator worked on, for when no listed chat is `creator`.
+        public var creatorTitle: String? = nil
         public var coordinator: String? = nil
         public var pane: String
         public var tab: String
@@ -478,6 +489,7 @@ public struct Home: Codable, Hashable, Sendable {
         enum CodingKeys: String, CodingKey {
             case labels, pane, tab, title, agent, status, favorite, unread, backend, summary, recommendations
             case creator, coordinator
+            case creatorTitle = "creator_title"
             case labelTarget = "label_target"
         }
 

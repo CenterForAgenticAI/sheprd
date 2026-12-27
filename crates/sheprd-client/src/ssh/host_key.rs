@@ -274,10 +274,25 @@ fn strictly_checked(target: &str) -> Result<()> {
 /// it actually negotiated. `false` for a key of a type it cannot offer.
 /// Blocks on SSH: call it from a background thread.
 pub fn confirm_host_key(target: &str, key: &str) -> Result<bool> {
+    check_host_key(target, key).map(|proof| proof == HostKeyProof::Proven)
+}
+
+/// What [`check_host_key`] learned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostKeyProof {
+    /// The target holds the key.
+    Proven,
+    /// It did not prove it, for this reason: [`SshFailure::Other`] when no
+    /// reason could be told, as for a key of a type it cannot offer.
+    Unproven(SshFailure),
+}
+
+/// [`confirm_host_key`], with why a key was not proven.
+pub fn check_host_key(target: &str, key: &str) -> Result<HostKeyProof> {
     validate_target(target)?;
     strictly_checked(target)?;
     let Some(algorithms) = host_key_algorithms(key) else {
-        return Ok(false);
+        return Ok(HostKeyProof::Unproven(SshFailure::Other));
     };
     let known = known_hosts(target)?;
     let scratch = tempfile::Builder::new()
@@ -308,18 +323,27 @@ const MAX_PROBE_LOG: u64 = 256 * 1024;
 /// `ProxyJump` hop prints goes to the stderr they share, which proves
 /// nothing either way, so a proxy cannot print the proof itself. Fails
 /// closed: a log that does not read, or is too long, proves nothing.
-fn proven(command: &mut std::process::Command, log: &Path) -> Result<bool> {
+fn proven(command: &mut std::process::Command, log: &Path) -> Result<HostKeyProof> {
     command.stderr(Stdio::piped());
-    let (_, _, stderr) = super::run_with_stderr(command, Duration::from_secs(20), || false)?;
-    let Ok(file) = std::fs::File::open(log) else {
-        return Ok(false);
-    };
+    let (status, _, stderr) = super::run_with_stderr(command, Duration::from_secs(20), || false)?;
+    // A log that is missing, unreadable, or too long proves nothing, but
+    // stderr can still say why.
     let mut logged = Vec::new();
-    let read = file.take(MAX_PROBE_LOG + 1).read_to_end(&mut logged);
+    let read = std::fs::File::open(log)
+        .and_then(|file| file.take(MAX_PROBE_LOG + 1).read_to_end(&mut logged));
     if read.is_err() || logged.len() as u64 > MAX_PROBE_LOG {
-        return Ok(false);
+        logged.clear();
+    } else if !host_key_refused(&logged)
+        && !host_key_refused(&stderr)
+        && key_exchange_completed(&logged)
+    {
+        return Ok(HostKeyProof::Proven);
     }
-    Ok(!host_key_refused(&logged) && !host_key_refused(&stderr) && key_exchange_completed(&logged))
+    // `-E` sends `ssh`'s own errors to its log, a proxy's to stderr:
+    // classify both, and log only the kind, never their text.
+    let failure = SshFailure::classify(status.code(), &[stderr, logged].concat());
+    tracing::warn!(category = "host_key", ?failure, "host key not proven");
+    Ok(HostKeyProof::Unproven(failure))
 }
 
 /// Whether `ssh` said the host key check failed: never a confirmation,

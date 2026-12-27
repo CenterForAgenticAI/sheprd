@@ -69,3 +69,17 @@ fn shell_workspace() -> sheprd_client::protocol::ClientShellWorkspace {
     }))
     .unwrap()
 }
+
+/// A draft is colored by where it stands, as any open pull request is, so
+/// no surface shows it gray; only an unknown state is muted.
+#[test]
+fn a_draft_takes_its_standings_tone() {
+    let mut pr = fixture().unwrap();
+    pr.is_draft = false;
+    let open = pr.tone();
+    pr.is_draft = true;
+    assert_eq!(pr.tone(), open);
+    assert_ne!(pr.tone(), super::Tone::Muted);
+    pr.state = State::Unknown;
+    assert_eq!(pr.tone(), super::Tone::Muted);
+}

@@ -77,10 +77,18 @@ impl From<sheprd_mcp::client::Error> for Error {
     fn from(e: sheprd_mcp::client::Error) -> Self {
         use sheprd_mcp::client::Error as Client;
         match e {
-            Client::InvalidApiUrl => Self::InvalidApiUrl,
+            // Only a plain HTTP server on the local network gives the second,
+            // and review services never accept one.
+            Client::InvalidApiUrl | Client::ForeignSignIn => Self::InvalidApiUrl,
             Client::Authentication => Self::Authentication,
             Client::Cancelled => Self::Cancelled,
             Client::OAuth(v) => Self::OAuth(v),
+            // Review services always use a free port, so only the first happens.
+            error @ (Client::ClientIdRequired
+            | Client::InvalidCallback
+            | Client::CallbackBusy(_)
+            | Client::SignInMoved) => Self::OAuth(error.to_string()),
+            Client::InsufficientScope(_) => Self::InsufficientScope,
             Client::TokenRejected(v) => Self::TokenRejected(v),
             Client::OAuthTimeout => Self::OAuthTimeout,
             Client::Json(v) => Self::Json(v),

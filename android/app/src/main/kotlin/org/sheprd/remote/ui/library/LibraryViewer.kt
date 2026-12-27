@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.library
 
 import android.graphics.Bitmap
+import android.graphics.drawable.AnimatedImageDrawable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -77,8 +79,11 @@ import org.sheprd.remote.data.LibraryController
 import org.sheprd.remote.data.LibraryFile
 import org.sheprd.remote.ui.chat.HtmlPage
 import org.sheprd.remote.ui.chat.PictureDecoding
+import org.sheprd.remote.ui.chat.PicturePosition
 import org.sheprd.remote.ui.chat.ZoomableBitmap
+import org.sheprd.remote.ui.chat.decodeAnimation
 import org.sheprd.remote.ui.chat.decodePicture
+import org.sheprd.remote.ui.chat.mayAnimate
 import org.sheprd.remote.ui.components.TextFilePage
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.components.readTextFile
@@ -87,6 +92,7 @@ import org.sheprd.remote.ui.design.LibraryPreview
 import org.sheprd.remote.ui.design.LibrarySource
 import org.sheprd.remote.ui.design.SheprdButton
 import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.rememberReduceMotion
 
 /**
  * Opens an item the way its kind is looked at: a picture full screen among
@@ -165,7 +171,9 @@ internal fun LibraryPicturesFrame(actions: LibraryActions, chromeHidden: Boolean
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
             ) {
                 ViewerButton(Icons.Rounded.Close, "Close", onDismiss)
-                Box(Modifier.weight(1f))
+                Box(Modifier.weight(1f).height(Tokens.Size.tapTargetAndroid), contentAlignment = Alignment.Center) {
+                    PicturePosition(0, 1, actions.entry.item.mime)
+                }
                 if (!purged) {
                     ViewerButton(Icons.Rounded.Share, "Share", actions::share)
                     ViewerButton(Icons.Rounded.ContentCopy, "Copy picture", actions::copyPicture)
@@ -205,13 +213,19 @@ private fun LibraryPicture(entry: LibraryEntry, fleet: FleetController, onTap: (
     val files = fleet.library.files
     val preview = rememberLibraryPreview(entry, files)
     var full by remember(entry.id) { mutableStateOf<Bitmap?>(null) }
+    var animation by remember(entry.id) { mutableStateOf<AnimatedImageDrawable?>(null) }
+    val reduceMotion = rememberReduceMotion()
     var step by remember(entry.id) { mutableStateOf<String?>(LibraryWords.progress(0, 0)) }
     var problem by remember(entry.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(entry.id) {
         files.withFile(entry, onProgress = { read, total -> step = LibraryWords.progress(read, total) }) { result ->
             if (result is LibraryFile.Ready) {
                 full = withContext(Dispatchers.Default) { decodePicture(result.file, PictureDecoding.VIEWER_MAX_SIDE) }
-                if (full == null) problem = "This picture can't be shown. Save it to open it elsewhere."
+                if (full == null) {
+                    problem = "This picture can't be shown. Save it to open it elsewhere."
+                } else if (mayAnimate(entry.item.mime.orEmpty())) {
+                    animation = withContext(Dispatchers.Default) { decodeAnimation(result.file, PictureDecoding.VIEWER_MAX_SIDE) }
+                }
             } else {
                 problem = LibraryWords.problem(entry.item, result)
             }
@@ -220,7 +234,7 @@ private fun LibraryPicture(entry: LibraryEntry, fleet: FleetController, onTap: (
     }
     val shown = full ?: preview?.asAndroidBitmap()
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (shown != null) ZoomableBitmap(shown, entry.item.label, entry.id, onTap, onPulledDown)
+        if (shown != null) ZoomableBitmap(shown, entry.item.label, entry.id, onTap, onPulledDown, animation.takeUnless { reduceMotion })
         // The caption below already says a purged file is gone.
         val said = (problem ?: step.takeIf { full == null }).takeUnless { entry.item.purged }
         if (said != null) {

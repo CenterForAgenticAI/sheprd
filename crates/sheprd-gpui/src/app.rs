@@ -188,6 +188,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::remote::host_pull_requests::HostPullRequests::install(cx);
         crate::agent_favorites::AgentFavorites::install(cx);
         crate::agent_read::AgentRead::install(cx);
+        crate::agent_rows::AgentRowSets::install(cx);
         if !demo {
             crate::changelog::Changelog::install(cx);
         }
@@ -199,7 +200,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             crate::pods::install(cx);
         }
         // Nor do they read the user's agent sessions.
-        crate::traces::service::Service::install(cx);
+        crate::traces::service::Service::follow_settings(cx);
         // Nor do they, or the demo, count the person's clicks and keys.
         if !demo {
             crate::habits::install(cx);

@@ -48,9 +48,13 @@ pub(crate) async fn visitor(web: &WebShare, visitor: Visitor, served: Served) {
         .1
         .server_name()
         .map(str::to_ascii_lowercase);
-    if !web.serves_name(asked.as_deref()) {
-        tracing::debug!("a browser asked for another share under this host");
-        return;
+    match web.target(asked.as_deref()) {
+        Some(super::Target::Ui) => {}
+        Some(super::Target::Hooks) => return hooks(web, address, stream).await,
+        None => {
+            tracing::debug!("a browser asked for another share under this host");
+            return;
+        }
     }
     // The browser's own address, as the relay saw it, keys rate limits and
     // logs; the marker says the request came through a relay.
@@ -67,5 +71,24 @@ pub(crate) async fn visitor(web: &WebShare, visitor: Visitor, served: Served) {
         .await;
     if let Err(error) = ended {
         tracing::debug!(error = %error, "a web share connection ended");
+    }
+}
+
+/// Serves a webhook sender (`super::hooks`) until it closes, or for
+/// [`super::hooks::CONNECTION`] at most.
+async fn hooks<S>(web: &WebShare, address: std::net::SocketAddr, stream: S)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let service = hyper::service::service_fn(|request| async move {
+        Ok::<_, std::convert::Infallible>(super::hooks::handle(web, address, request).await)
+    });
+    let connection = hyper::server::conn::http1::Builder::new()
+        .max_buf_size(64 * 1024)
+        .serve_connection(TokioIo::new(stream), service);
+    match tokio::time::timeout(super::hooks::CONNECTION, connection).await {
+        Ok(Err(error)) => tracing::debug!(error = %error, "a webhook connection ended"),
+        Err(_) => tracing::debug!("a webhook connection stayed open too long"),
+        Ok(Ok(())) => {}
     }
 }

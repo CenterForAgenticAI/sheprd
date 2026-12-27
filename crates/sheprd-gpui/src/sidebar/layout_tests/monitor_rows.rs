@@ -19,6 +19,7 @@ fn chat(state: ActivityState) -> Transcript {
         call_id: "toolu_monitor".into(),
         detail: None,
         finished_ms: (state != ActivityState::Running).then_some(2_000),
+        hidden_steps: Vec::new(),
         kind: ActivityKind::Monitor,
         label: "gh pr checks --watch".into(),
         started_ms: 1_000,

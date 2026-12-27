@@ -42,14 +42,13 @@ public struct GitHubPullRequest: Hashable, Sendable {
         case unstable = "UNSTABLE", draft = "DRAFT", hasHooks = "HAS_HOOKS", unknown
     }
 
-    /// What its badge says, lifecycle first, then where an open, ready
-    /// pull request stands.
+    /// What its badge says, lifecycle first, then where an open pull
+    /// request, draft or not, stands.
     public var tone: Home.PullRequest.Tone {
         switch state {
         case .merged: return .merged
         case .closed: return .attention
         case .unknown: return .other
-        case .open where isDraft: return .other
         case .open where inMergeQueue: return .queued
         case .open: break
         }

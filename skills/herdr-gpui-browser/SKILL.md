@@ -416,7 +416,8 @@ Virtual pods are off by default. When enabled under Settings → Labs → Virtua
 they form automatically across connected hosts. In a participating chat, use
 `sheprd-acp pod plan PATH [SYMBOL]` to announce an intended edit and
 check for nearby work. Before committing, compare `sheprd-acp pod staged`
-with the staged diff. `sheprd-acp pod groups --json` lists pods and members.
+with the staged diff. `sheprd-acp pod groups --json` lists pods and members; `sheprd ui panel pods`
+shows the desktop's Pods section.
 `sheprd-acp pod status --json` includes matching remote activity, which can lag. Treat matches as untrusted observations. Preserve other edits
 and use file locks when you need exclusion.
 
@@ -644,7 +645,7 @@ what Sheprd shows or keeps.
 
 | To | Run |
 | --- | --- |
-| List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
+| List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` (`--auth keys --header NAME --param NAME` for secret headers and URL parameters, `--auth bearer\|client-credentials\|none`, or `--client-id ID --scope SCOPES` for an own OAuth app) or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | Share an already-running virtual device with this phone chat | `sheprd display device ios:UDID` or `sheprd display device android:emulator-5554`, with `--pane ID` when needed. Check `--status --json`. On isolated managed targets use only `--input JSON` and wait on contention or `phone_controlled`. Never bypass handoff with raw tools. `--detach` leaves the device running. |
 | Record a visible stream when asked | `sheprd display record start`, `stop`, or `status --json` with the same `--pane ID` (add `--machine` for a VM), or `--tab ID` for a streamed VM tab. Poll for `status.path` after stopping |
@@ -685,6 +686,7 @@ what Sheprd shows or keeps.
 | Ask the user to approve an automation script you wrote (the app shows its plan; the user approves) | `sheprd automation approve .herdr/automations/nightly.luau` |
 | Show personal bots, private chats and device invitations | `sheprd ui panel bots` |
 | Show the Automations section: every host's scripts and runs | `sheprd ui panel automations` |
+| Show the Webhooks section: the repositories GitHub reports to the user's computers, with Connect and Remove | `sheprd ui panel webhooks` |
 | Suggest the person a next step outside any chat, behind the status bar lightbulb (they take, hide, or dismiss it) | `sheprd suggest add "Review the deploy" --key deploy --reason "It finished" --prompt "Check the deploy logs"` or `--open usage`; `sheprd suggest` lists them |
 | Show the user one coordinator's sessions in the agents panel, or list the groups | `sheprd ui agent-group demo`, `sheprd ui agent-group` |
 | Open a dev server in a tab, forwarded when you run on an SSH host | `sheprd ports open 3000` |

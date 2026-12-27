@@ -11,9 +11,17 @@ pub(super) const CACHE_LIMIT: usize = 128;
 const RECENT_LIMIT: usize = 32;
 /// How long one of those still answers [`Store::by_url`] after it was read.
 const RECENT_FOR: Duration = Duration::from_secs(30 * 60);
+/// Pull requests kept that were read by address (see [`Store::read`]).
+const READ_LIMIT: usize = 64;
+/// How long a read by address, which its reader repeats about every
+/// minute while it shows the pull request, still beats a fresher report.
+const READ_FRESH: Duration = Duration::from_secs(5 * 60);
 /// How late a lookup's next read may be before its answer stops counting
 /// as live: a slow request, a busy worker, or a window coming to the front.
 const OVERDUE_GRACE: Duration = Duration::from_secs(120);
+
+/// The least time between two reads of one checkout that nudges ask for.
+pub(super) const NUDGE_FLOOR: Duration = Duration::from_secs(10);
 
 /// Whose lookups an entry is: the device the checkout is on and the GitHub
 /// account that read it. A window refreshes only its selected device's view,
@@ -49,8 +57,11 @@ pub(super) struct StoredPullRequest {
 }
 
 /// The most recently read of `list` at the canonical address `key`.
-fn freshest<'a>(list: &'a [StoredPullRequest], key: &str) -> Option<&'a StoredPullRequest> {
-    list.iter()
+fn freshest<'a>(
+    list: impl IntoIterator<Item = &'a StoredPullRequest>,
+    key: &str,
+) -> Option<&'a StoredPullRequest> {
+    list.into_iter()
         .filter(|stored| stored.url == key)
         .max_by_key(|stored| stored.checked)
 }
@@ -70,6 +81,9 @@ fn canonical_url(url: &str) -> Option<String> {
 pub(super) struct Entry {
     pub(super) view: View,
     pub(super) input: Input,
+    /// The `owner/name` its pull requests are in, as the last lookup that
+    /// could tell found it.
+    pub(super) repository: Option<String>,
     pub(super) value: EntryValue,
     pub(super) message: Option<String>,
     pub(super) checked: Instant,
@@ -107,10 +121,21 @@ pub struct Store {
     /// shows the last answer until a lookup gives a new one rather than
     /// blinking out meanwhile. Bounded by [`RECENT_LIMIT`].
     pub(super) recent: Vec<StoredPullRequest>,
+    /// Pull requests read from GitHub by address, such as a chat's rail
+    /// reads one no lookup here refreshes (a spawned agent's, or one only
+    /// another device reports). Kept here rather than beside the rail so
+    /// [`Self::by_url`] and every checkout at the same address answer
+    /// alike. Bounded by [`READ_LIMIT`].
+    pub(super) read: Vec<StoredPullRequest>,
     pub(super) hidden: Vec<HiddenRepository>,
     pub(super) pauses: Vec<Pause>,
     /// Checkouts some window is asking about, so another does not ask too.
     pub(super) asking: Vec<(View, Input)>,
+    /// Those of `asking` a nudge came for meanwhile: their answer may be
+    /// from before the change, so they are asked once more.
+    again: Vec<(View, Input)>,
+    /// The last nudge taken, as every window passes on each.
+    nudged: u64,
     /// Counts every change a window could show, so each window redraws
     /// when another one records an answer, a pause, or a lookup.
     pub(super) revision: u64,
@@ -128,7 +153,12 @@ impl Store {
         if self.confirmed.len() == CACHE_LIMIT {
             self.confirmed.pop_front();
         }
-        for stored in self.pull_requests.iter_mut().chain(&mut self.recent) {
+        for stored in self
+            .pull_requests
+            .iter_mut()
+            .chain(&mut self.recent)
+            .chain(&mut self.read)
+        {
             if stored.url == key {
                 stored.value.state = State::Merged;
                 stored.value.is_in_merge_queue = false;
@@ -137,6 +167,46 @@ impl Store {
         self.confirmed.push_back(key);
         self.merge_revision = self.merge_revision.wrapping_add(1);
         self.changed();
+    }
+
+    /// Something changed at GitHub, which nudge number `seq` says: the
+    /// checkouts it `concerns` are due now, or [`NUDGE_FLOOR`] after their
+    /// last read. One whose last read failed keeps its wait, and a paused
+    /// account's are asked only once it resumes.
+    pub(super) fn nudge(
+        &mut self,
+        seq: u64,
+        concerns: impl Fn(&Input, Option<&str>, Option<&PullRequest>) -> bool,
+        now: Instant,
+    ) {
+        if seq <= self.nudged {
+            return;
+        }
+        self.nudged = seq;
+        let concerned = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.message.is_none()
+                    && concerns(&entry.input, entry.repository.as_deref(), self.value(entry))
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        for index in concerned {
+            let Some(entry) = self.entries.get_mut(index) else {
+                continue;
+            };
+            let key = (entry.view.clone(), entry.input.clone());
+            if self.asking.contains(&key) {
+                if !self.again.contains(&key) {
+                    self.again.push(key);
+                }
+                continue;
+            }
+            entry.due = entry.due.min(now.max(entry.checked + NUDGE_FLOOR));
+            entry.urgent = true;
+        }
     }
 
     pub fn merge_revision(&self) -> u64 {
@@ -165,39 +235,48 @@ impl Store {
             .find(|entry| &entry.view == view && &entry.input == input)
     }
 
-    /// Resolves an entry's pull request from the single canonical store.
+    /// Resolves an entry's pull request the way [`Self::by_url`] resolves
+    /// its address, so a checkout's row and anything showing the same pull
+    /// request by address (a chat's rail) never tell it apart.
     pub(super) fn value<'a>(&'a self, entry: &'a Entry) -> Option<&'a PullRequest> {
         match &entry.value {
             EntryValue::None => None,
-            EntryValue::Url(url) => self
-                .pull_requests
-                .iter()
-                .find(|stored| {
-                    stored.view == entry.view
-                        && stored.branch == entry.input.branch
-                        && stored.url == *url
-                })
-                .map(|stored| &stored.value),
+            EntryValue::Url(url) => self.by_url(url).or_else(|| {
+                self.pull_requests
+                    .iter()
+                    .find(|stored| {
+                        stored.view == entry.view
+                            && stored.branch == entry.input.branch
+                            && stored.url == *url
+                    })
+                    .map(|stored| &stored.value)
+            }),
             EntryValue::Inline(pr) => Some(pr.as_ref()),
         }
     }
 
-    /// The freshest cached pull request at `url` across views, else the
-    /// last one dropped within [`RECENT_FOR`]. A lookup still refreshing
-    /// here beats a fresher report of an open pull request, whose checks a
-    /// report leaves out, but not one saying it merged or closed.
+    /// The one answer for the pull request at `url`, whoever asks: the
+    /// freshest cached or read by address across views, else the last one
+    /// dropped within [`RECENT_FOR`]. A lookup still refreshing here, or a
+    /// read by address within [`READ_FRESH`], beats a fresher report of an
+    /// open pull request, whose checks a report leaves out, but not one
+    /// saying it merged or closed.
     pub(super) fn by_url(&self, url: &str) -> Option<&PullRequest> {
         self.by_url_at(url, Instant::now())
     }
 
     pub(super) fn by_url_at(&self, url: &str, now: Instant) -> Option<&PullRequest> {
         let key = canonical_url(url)?;
-        let newest = freshest(&self.pull_requests, &key);
-        let read = self
+        let newest = freshest(self.pull_requests.iter().chain(&self.read), &key);
+        let refreshing = self
             .pull_requests
             .iter()
-            .filter(|stored| stored.url == key && self.refreshing(stored, now))
-            .max_by_key(|stored| stored.checked);
+            .filter(|stored| self.refreshing(stored, now));
+        let read_fresh = self
+            .read
+            .iter()
+            .filter(|stored| now.saturating_duration_since(stored.checked) < READ_FRESH);
+        let read = freshest(refreshing.chain(read_fresh), &key);
         let chosen = match (newest, read) {
             (Some(newest), Some(read))
                 if newest.reported
@@ -229,6 +308,48 @@ impl Store {
                 .iter()
                 .any(|stored| stored.url == key && self.refreshing(stored, now))
         })
+    }
+
+    /// Keeps what a read of `pr` by its address found, for
+    /// [`Self::by_url`] and the checkouts at that address.
+    pub(super) fn record_read(&mut self, mut pr: PullRequest, now: Instant) {
+        let Some(url) = canonical_url(&pr.url) else {
+            return;
+        };
+        self.settle(&url, &mut pr);
+        if let Some(stored) = self.read.iter_mut().find(|stored| stored.url == url) {
+            stored.value = pr;
+            stored.checked = now;
+        } else {
+            if self.read.len() >= READ_LIMIT
+                && let Some(oldest) = self
+                    .read
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, stored)| stored.checked)
+                    .map(|(index, _)| index)
+            {
+                self.read.remove(oldest);
+            }
+            self.read.push(StoredPullRequest {
+                view: View::default(),
+                branch: pr.head_ref_name.clone(),
+                url,
+                value: pr,
+                checked: now,
+                reported: false,
+            });
+        }
+        self.changed();
+    }
+
+    /// A read started before a merge can arrive afterwards. A merged PR
+    /// cannot reopen, but a new PR on this branch has a different URL.
+    fn settle(&self, url: &str, pr: &mut PullRequest) {
+        if self.confirmed.iter().any(|key| key == url) {
+            pr.state = State::Merged;
+            pr.is_in_merge_queue = false;
+        }
     }
 
     /// Whether `stored` is a lookup's own read that some entry still keeps
@@ -281,12 +402,7 @@ impl Store {
         let Some(url) = canonical_url(&pr.url) else {
             return EntryValue::Inline(Box::new(pr));
         };
-        // A read started before a merge can arrive afterwards. A merged
-        // PR cannot reopen, but a new PR on this branch has a different URL.
-        if self.confirmed.contains(&url) {
-            pr.state = State::Merged;
-            pr.is_in_merge_queue = false;
-        }
+        self.settle(&url, &mut pr);
         self.recent.retain(|recent| recent.url != url);
         if let Some(stored) = self
             .pull_requests
@@ -392,10 +508,16 @@ impl Store {
             self.hidden.len(),
             self.pauses.len(),
             self.asking.len(),
+            self.read.len(),
         );
         if !login.is_empty() && !self.confirmed.is_empty() {
             self.confirmed.clear();
             self.merge_revision = self.merge_revision.wrapping_add(1);
+        }
+        // Reads by address name no account, so signing out of any one
+        // forgets them all; the rail reads what it still shows again.
+        if !login.is_empty() {
+            self.read.clear();
         }
         self.entries.retain(|entry| entry.view.login != login);
         self.prune_pull_requests();
@@ -410,6 +532,7 @@ impl Store {
             self.hidden.len(),
             self.pauses.len(),
             self.asking.len(),
+            self.read.len(),
         );
         if after != before {
             self.changed();
@@ -429,6 +552,12 @@ impl Store {
         (now, due): (Instant, Instant),
     ) {
         self.changed();
+        let waiting = self.again.len();
+        self.again
+            .retain(|(asked, again)| asked != view || *again != input);
+        // After a failure its own wait stands.
+        let again = waiting != self.again.len() && message.is_none();
+        let due = if again { now + NUDGE_FLOOR } else { due };
         let new_value = value.map(|value| self.store_value(view, &input.branch, value, now));
         if let Some(entry) = self.entry_mut(view, &input) {
             let replaced = new_value.is_some();
@@ -438,7 +567,7 @@ impl Store {
             entry.message = message;
             entry.checked = now;
             entry.due = due;
-            entry.urgent = false;
+            entry.urgent = again;
             if replaced {
                 self.prune_pull_requests();
             }
@@ -462,6 +591,7 @@ impl Store {
         self.entries.push(Entry {
             view: view.clone(),
             input,
+            repository: None,
             value: new_value.unwrap_or(EntryValue::None),
             message,
             checked: now,

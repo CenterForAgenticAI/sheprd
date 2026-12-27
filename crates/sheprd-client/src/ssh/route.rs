@@ -186,6 +186,9 @@ pub enum RouteProbeOutcome {
     Reachable(Duration),
     /// Target could not be reached or did not present an `"SSH-"` banner.
     Unreachable,
+    /// macOS refused this app the local network on the way to the target,
+    /// which would otherwise read as [`Self::Unreachable`].
+    LocalNetworkDenied,
     /// Target uses `ProxyCommand` or `ProxyJump` (or could not be resolved for
     /// direct TCP probing), so latency cannot be measured without a full SSH
     /// connection.
@@ -220,20 +223,44 @@ pub fn probe_ssh_route_rtt(target: &str, timeout: Duration) -> RouteProbeOutcome
         return RouteProbeOutcome::Unreachable;
     }
     if relay_host::is_tunneled_target(target) {
-        return match probe_relay_rtt(target, timeout) {
-            Some(rtt) => RouteProbeOutcome::Reachable(rtt),
-            None => RouteProbeOutcome::Unreachable,
-        };
+        return probe_relay_rtt(target, timeout);
     }
     match resolve_direct_probe(target) {
         DirectProbeResolution::Direct(resolved) => {
-            match probe_direct_tcp(&resolved.host, resolved.port, timeout) {
-                Some(rtt) => RouteProbeOutcome::Reachable(rtt),
-                None => RouteProbeOutcome::Unreachable,
-            }
+            probe_direct_tcp(&resolved.host, resolved.port, timeout)
         }
         DirectProbeResolution::Proxied | DirectProbeResolution::Failed => {
             RouteProbeOutcome::Unsupported
+        }
+    }
+}
+
+/// Whether `target` reaches its host over the local network, which macOS
+/// guards with its Local Network permission: a direct or `.local` route, or
+/// an alias or name that `ssh -G` and DNS turn into a local address. A
+/// proxied target is judged by its proxy, so it does not. Blocks on `ssh -G`
+/// and DNS: call from a background thread.
+#[must_use]
+pub fn reaches_over_local_network(target: &str) -> bool {
+    match classify_ssh_target(target) {
+        RouteKind::Lan => true,
+        RouteKind::Relay | RouteKind::Tailscale => false,
+        RouteKind::Ssh => match resolve_direct_probe(target) {
+            DirectProbeResolution::Direct(resolved) => is_local_target(&resolved),
+            DirectProbeResolution::Proxied | DirectProbeResolution::Failed => false,
+        },
+    }
+}
+
+/// Whether a resolved direct target is on the local network: by its name or
+/// address, else by what DNS gives for it.
+fn is_local_target(resolved: &DirectProbeTarget) -> bool {
+    match classify_host(&resolved.host) {
+        RouteKind::Lan => true,
+        RouteKind::Relay | RouteKind::Tailscale => false,
+        RouteKind::Ssh => {
+            resolve_socket_addrs(&resolved.host, resolved.port, Duration::from_secs(1))
+                .is_some_and(|addrs| addrs.iter().any(|addr| super::failure::is_local(addr.ip())))
         }
     }
 }
@@ -283,8 +310,30 @@ fn parse_direct_probe(output: &[u8]) -> DirectProbeResolution {
 }
 
 /// Connects over TCP to `(host, port)` within `timeout`, measures the TCP
-/// connect RTT, and confirms the peer speaks SSH (`SSH-` banner).
-fn probe_direct_tcp(host: &str, port: u16, timeout: Duration) -> Option<Duration> {
+/// connect RTT, and confirms the peer speaks SSH (`SSH-` banner). A local
+/// network address with no route asks this app's Local Network permission,
+/// which macOS refuses that way too.
+fn probe_direct_tcp(host: &str, port: u16, timeout: Duration) -> RouteProbeOutcome {
+    let mut no_local_route = false;
+    match reach_direct_tcp(host, port, timeout, &mut no_local_route) {
+        Some(rtt) => RouteProbeOutcome::Reachable(rtt),
+        None if no_local_route
+            && crate::local_network_access() == crate::LocalNetworkAccess::Denied =>
+        {
+            RouteProbeOutcome::LocalNetworkDenied
+        }
+        None => RouteProbeOutcome::Unreachable,
+    }
+}
+
+/// [`probe_direct_tcp`]'s connections, noting in `no_local_route` a local
+/// network address that had no route.
+fn reach_direct_tcp(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    no_local_route: &mut bool,
+) -> Option<Duration> {
     let deadline = Instant::now() + timeout;
     let addrs = resolve_socket_addrs(host, port, timeout)?;
     for addr in addrs.into_iter().take(4) {
@@ -293,8 +342,13 @@ fn probe_direct_tcp(host: &str, port: u16, timeout: Duration) -> Option<Duration
             return None;
         }
         let connect_start = Instant::now();
-        let Ok(mut stream) = TcpStream::connect_timeout(&addr, remaining) else {
-            continue;
+        let mut stream = match TcpStream::connect_timeout(&addr, remaining) {
+            Ok(stream) => stream,
+            Err(error) => {
+                *no_local_route |= error.kind() == std::io::ErrorKind::HostUnreachable
+                    && super::failure::is_local(addr.ip());
+                continue;
+            }
         };
         let rtt = connect_start.elapsed();
         let banner_wait = deadline
@@ -336,10 +390,25 @@ fn resolve_socket_addrs(host: &str, port: u16, timeout: Duration) -> Option<Vec<
 /// Probes a `USER@r-ID.sheprd.invalid` host, or the same machine reached
 /// directly as `USER@d-ID.sheprd.invalid`, by running `relay-connect` and
 /// timing until the remote SSH server's `"SSH-"` banner arrives.
-fn probe_relay_rtt(target: &str, timeout: Duration) -> Option<Duration> {
+fn probe_relay_rtt(target: &str, timeout: Duration) -> RouteProbeOutcome {
+    match relay_rtt(target, timeout) {
+        Ok(rtt) => RouteProbeOutcome::Reachable(rtt),
+        Err(true) => RouteProbeOutcome::LocalNetworkDenied,
+        Err(false) => RouteProbeOutcome::Unreachable,
+    }
+}
+
+/// The most of `relay-connect`'s stderr read: its refusal is one line.
+const MAX_PROXY_STDERR: u64 = 4 * 1024;
+
+/// [`probe_relay_rtt`]: the time to the banner, or whether `relay-connect`
+/// said macOS refused it the local network.
+fn relay_rtt(target: &str, timeout: Duration) -> std::result::Result<Duration, bool> {
     let host = target_host_name(target);
-    relay_host::host_id(&host).or_else(|| relay_host::direct_id(&host))?;
-    let proxy = relay_host::current_proxy()?;
+    relay_host::host_id(&host)
+        .or_else(|| relay_host::direct_id(&host))
+        .ok_or(false)?;
+    let proxy = relay_host::current_proxy().ok_or(false)?;
     let start = Instant::now();
     let mut command = crate::new_command(&proxy.program);
     command
@@ -349,10 +418,15 @@ fn probe_relay_rtt(target: &str, timeout: Duration) -> Option<Duration> {
         .arg(&host)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = command.spawn().ok()?;
-    let stdin = child.stdin.take()?;
-    let stdout = child.stdout.take()?;
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|_| false)?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(false);
+    };
     let (tx, rx) = mpsc::sync_channel(1);
     let _ = std::thread::Builder::new()
         .name("sheprd-relay-probe".into())
@@ -363,7 +437,16 @@ fn probe_relay_rtt(target: &str, timeout: Duration) -> Option<Duration> {
     let elapsed = start.elapsed();
     let _ = child.kill();
     let _ = child.wait();
-    matched.then_some(elapsed)
+    if matched {
+        return Ok(elapsed);
+    }
+    // The child is gone, so its stderr ends; only the refusal line is read
+    // from it, never kept.
+    let mut said = String::new();
+    let _ = stderr.take(MAX_PROXY_STDERR).read_to_string(&mut said);
+    Err(said
+        .lines()
+        .any(|line| line.trim_end() == relay_host::LOCAL_NETWORK_REFUSED))
 }
 
 /// Some relay paths wait for client traffic before forwarding the server

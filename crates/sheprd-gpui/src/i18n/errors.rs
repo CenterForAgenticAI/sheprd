@@ -77,6 +77,7 @@ mod sound;
 mod system_load;
 #[cfg(test)]
 pub(crate) mod tests;
+mod update_password;
 mod updater;
 mod usage;
 mod vcs;

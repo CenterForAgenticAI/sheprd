@@ -150,6 +150,17 @@ impl SheprdWindow {
         chat.rail_state.pinned_open || self.chat_rail_has_view(chat)
     }
 
+    pub(super) fn rail_displays_pull_request(&self, chat: &ChatPane, url: &str) -> bool {
+        let section = RailSection::PullRequests;
+        !self.chat_rail_uses_luau()
+            && chat.rail_state.tabs.front == crate::chat::rail_tabs::Front::Context
+            && !is_hidden(&self.chat_rail_hidden, section_key(section))
+            && self.chat_rail_fold(chat, section).is_open()
+            && self
+                .chat_own_pull_request(chat)
+                .is_some_and(|pr| pr.url == url)
+    }
+
     fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
         // Project-wide checks, panels and files can be present before the
         // first prompt. Only an explicit toggle opens the rail on home.

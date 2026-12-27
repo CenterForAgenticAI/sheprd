@@ -12,6 +12,27 @@ fn a_next_line_holds_its_trimmed_suggestion() {
 }
 
 #[test]
+fn a_bracketed_suggestion_reads_the_same() {
+    assert_eq!(next_line("::next[Merge the plan]"), Some("Merge the plan"));
+    assert_eq!(next_line("  ::next[ Run it ] \n"), Some("Run it"));
+    assert_eq!(
+        next_line("::next[Fix [a] and [b]]"),
+        Some("Fix [a] and [b]")
+    );
+    // Still streaming, or never closed: hidden, and nothing to offer.
+    for line in [
+        "::next[",
+        "::next[]",
+        "::next[Merge the",
+        "::next[Merge] it",
+    ] {
+        assert_eq!(next_line(line), Some(""), "{line:?}");
+    }
+    // After a space, brackets are the suggestion's own.
+    assert_eq!(next_line("::next [WIP] Push"), Some("[WIP] Push"));
+}
+
+#[test]
 fn anything_else_is_not_one() {
     for line in [
         "::nextish",

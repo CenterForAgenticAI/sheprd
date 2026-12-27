@@ -1,0 +1,18 @@
+:root { color-scheme: light dark; --page: #f6f3ef; --card: #fff; --line: #e4ddd5; --text: #221e1a; --soft: #635b53; --good: #1f7a45; --bad: #b3372a; --rest: #6b625a; --button: #b0461a; --on-button: #fff; }
+@media (prefers-color-scheme: dark) { :root { --page: #171615; --card: #211f1e; --line: #383431; --text: #f4efe9; --soft: #b3aaa1; --good: #58c98a; --bad: #ff8b7b; --rest: #b3aaa1; --button: #f39a5a; --on-button: #241307; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; min-height: 100svh; display: grid; place-items: center; padding: 24px 16px; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { width: 100%; max-width: 420px; padding: 36px 32px 32px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 12px 40px rgb(0 0 0 / .08); overflow-wrap: anywhere; }
+.logo { display: block; width: 64px; height: 64px; margin: 0 auto 24px; }
+h1 { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0; font-size: 24px; line-height: 1.25; font-weight: 650; }
+h1 svg { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; color: var(--rest); }
+.good h1 svg { color: var(--good); }
+.bad h1 svg { color: var(--bad); }
+p { margin: 12px 0 0; color: var(--soft); }
+.server { margin-top: 6px; color: var(--text); font-weight: 550; }
+.reason { padding: 10px 14px; font-size: 14px; color: var(--text); background: var(--page); border: 1px solid var(--line); border-radius: 10px; }
+a { display: inline-block; margin-top: 24px; padding: 11px 22px; border-radius: 11px; background: var(--button); color: var(--on-button); font-weight: 600; text-decoration: none; }
+a:hover { filter: brightness(1.08); }
+a:focus-visible { outline: 3px solid var(--button); outline-offset: 3px; }
+@media (max-width: 380px) { main { padding: 28px 20px 24px; } h1 { font-size: 21px; } }
+@media (prefers-reduced-motion: no-preference) { main { animation: arrive .25s ease-out; } @keyframes arrive { from { opacity: 0; transform: translateY(6px); } } }

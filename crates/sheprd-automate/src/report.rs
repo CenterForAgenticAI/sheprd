@@ -9,13 +9,17 @@ use crate::{
     sampler::usage_of,
     service,
     settings::Settings,
-    store::{RunRow, ScriptRow, Store},
+    store::{
+        RunRow, ScriptRow, Store,
+        hooks::{HookRow, KEEP, REQUESTED, SHOW_REFUSED},
+    },
 };
 use sheprd_automation::report::{
-    Daemon, PROTOCOL, RECENT_RUNS, RunDetail, RunState, RunSummary, ScriptState, ScriptStatus,
-    Status, StepRecord, StepState, Tokens, Usage, UsageReport, UsageRow,
+    Daemon, PROTOCOL, RECENT_DELIVERIES, RECENT_RUNS, RunDetail, RunHook, RunState, RunSummary,
+    ScriptState, ScriptStatus, Status, StepRecord, StepState, Tokens, Usage, UsageReport, UsageRow,
+    WEBHOOK_CHATS, WebhookDelivery, WebhookStatus,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// A daemon that has not beaten for this long is taken as gone.
 const STALE_BEAT: i64 = 60;
@@ -45,7 +49,22 @@ pub fn status(paths: &Paths, store: &Store, settings: &Settings, now: i64) -> Re
             .iter()
             .map(|run| summary(store, run))
             .collect::<Result<Vec<_>>>()?;
+        // Older than the runs above, which hold the newer ones already.
+        let webhook_chats = match runs.last() {
+            Some(oldest) if runs.len() == RECENT_RUNS => store
+                .webhook_chats(oldest.id, WEBHOOK_CHATS)?
+                .iter()
+                .map(|run| summary(store, run))
+                .collect::<Result<Vec<_>>>()?,
+            _ => Vec::new(),
+        };
         let repos = store.repos()?;
+        let hooks = store.hooks()?;
+        let connected = hooks
+            .iter()
+            .filter(|hook| hook.github.is_some())
+            .filter_map(|hook| hook.repository().map(str::to_owned))
+            .collect();
         Ok(Status {
             protocol: PROTOCOL,
             version: daemon::version().to_owned(),
@@ -53,10 +72,100 @@ pub fn status(paths: &Paths, store: &Store, settings: &Settings, now: i64) -> Re
             caps: settings.caps.clone(),
             today: store.tokens_on(None, today)?.unwrap_or_default(),
             repos,
+            connected,
+            receiving: false,
+            webhooks: webhooks(store, &hooks)?,
             scripts,
             runs,
+            webhook_chats,
         })
     })
+}
+
+/// `status` with whether deliveries reach this computer, which `reachable`
+/// asks remote control. Apart from [`status`], which reads the store alone.
+pub fn with_receiving(mut status: Status, reachable: impl FnOnce() -> bool) -> Status {
+    status.receiving = status.daemon.running && !status.webhooks.is_empty() && reachable();
+    status
+}
+
+/// Every webhook in `hooks`, a repository's own after the triggers'. One
+/// that was never registered on GitHub is a repository's no more.
+fn webhooks(store: &Store, hooks: &[HookRow]) -> Result<Vec<WebhookStatus>> {
+    let mut found = Vec::new();
+    for hook in hooks {
+        if hook.repository().is_some() && hook.github.is_none() {
+            continue;
+        }
+        let unused = unused(store, hook)?;
+        if unused && hook.github.is_none() {
+            continue;
+        }
+        let runs = store.runs_by_delivery(&hook.path, &hook.name)?;
+        let rows = store.deliveries(&hook.path, &hook.name, KEEP + SHOW_REFUSED)?;
+        let asked = rows
+            .iter()
+            .filter(|row| row.outcome == REQUESTED)
+            .map(|row| row.delivery.as_str())
+            .collect::<HashSet<_>>();
+        let came = rows
+            .iter()
+            .filter(|row| row.outcome != REQUESTED)
+            .map(|row| row.delivery.as_str())
+            .collect::<HashSet<_>>();
+        let deliveries = rows
+            .iter()
+            // One asked for again shows once it came as that delivery.
+            .filter(|row| row.outcome != REQUESTED || !came.contains(row.delivery.as_str()))
+            .take(RECENT_DELIVERIES)
+            .map(|row| WebhookDelivery {
+                at: row.received_at,
+                event: row.event.clone(),
+                about: row.about.clone(),
+                status: row.status,
+                outcome: row.outcome.clone(),
+                run: (row.outcome == "fired")
+                    .then(|| runs.get(&row.delivery).copied())
+                    .flatten(),
+                late: !row.delivery.is_empty() && asked.contains(row.delivery.as_str()),
+            })
+            .collect();
+        let own = hook.repository().is_some();
+        found.push(WebhookStatus {
+            script: (!own).then(|| hook.path.clone()),
+            trigger: if own {
+                String::new()
+            } else {
+                hook.name.clone()
+            },
+            repo: hook.github.as_ref().map(|(repo, _)| repo.clone()),
+            out_of_date: hook.github_pending,
+            unused,
+            last_delivery: store
+                .last_accepted(&hook.path, &hook.name)?
+                .map(|(at, _)| at),
+            deliveries,
+        });
+    }
+    found.sort_by_key(|hook| hook.script.is_none());
+    Ok(found)
+}
+
+/// Whether the script of `hook` is gone or no longer has its trigger, as after
+/// a rename: its URL answers 404. A script that does not load now tells
+/// nothing.
+pub(crate) fn unused(store: &Store, hook: &HookRow) -> Result<bool> {
+    if hook.repository().is_some() {
+        return Ok(false);
+    }
+    Ok(store.script(&hook.path)?.is_none_or(|script| {
+        script.error.is_none()
+            && script.plan.is_some()
+            && !script
+                .triggers
+                .iter()
+                .any(|trigger| trigger.name.as_deref() == Some(&hook.name))
+    }))
 }
 
 fn script_status(store: &Store, row: ScriptRow, today: i64) -> Result<ScriptStatus> {
@@ -125,6 +234,10 @@ pub fn summary(store: &Store, run: &RunRow) -> Result<RunSummary> {
     } else {
         None
     };
+    let panes = match run.hook {
+        Some(_) => store.opened_panes(run.id)?,
+        None => Vec::new(),
+    };
     Ok(RunSummary {
         id: run.id,
         script: run.path.clone(),
@@ -142,6 +255,10 @@ pub fn summary(store: &Store, run: &RunRow) -> Result<RunSummary> {
         agents: u32::try_from(agents.len()).unwrap_or(u32::MAX),
         tokens,
         input: run.input.clone(),
+        hook: run
+            .hook
+            .clone()
+            .map(|hook| Box::new(RunHook { panes, ..hook })),
     })
 }
 

@@ -1,6 +1,7 @@
 traces-title = 트레이스
 traces-subtitle = 연결된 컴퓨터들의 에이전트 세션입니다. 오프라인에서도 볼 수 있도록 여기에 보관합니다
 traces-search = 세션, 폴더, 브랜치, 모델 검색
+traces-disabled = 트레이스가 꺼져 있습니다. 에이전트 세션을 색인하려면 설정에서 traces.enabled를 켜세요.
 traces-starting = 에이전트 세션을 읽는 중…
 traces-failed = 트레이스가 에이전트 세션을 읽지 못했습니다: { $error }
 traces-none = 맞는 세션이 없습니다. 기간을 넓히거나 검색을 지우세요.

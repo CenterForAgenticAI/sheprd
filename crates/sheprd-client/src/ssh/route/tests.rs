@@ -104,7 +104,7 @@ fn direct_tcp_probe_succeeds_for_ssh_banner_and_rejects_non_ssh() {
     });
     let rtt = probe_direct_tcp("127.0.0.1", port, Duration::from_secs(2));
     server.join().unwrap();
-    assert!(rtt.is_some());
+    assert!(matches!(rtt, RouteProbeOutcome::Reachable(_)));
 
     let bad_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let bad_port = bad_listener.local_addr().unwrap().port();
@@ -114,7 +114,7 @@ fn direct_tcp_probe_succeeds_for_ssh_banner_and_rejects_non_ssh() {
     });
     let rtt = probe_direct_tcp("127.0.0.1", bad_port, Duration::from_secs(2));
     bad_server.join().unwrap();
-    assert!(rtt.is_none());
+    assert_eq!(rtt, RouteProbeOutcome::Unreachable);
 }
 
 #[test]
@@ -133,6 +133,30 @@ fn parse_direct_probe_marks_proxied_targets_as_proxied() {
     assert_eq!(parse_direct_probe(jumped), DirectProbeResolution::Proxied);
     let missing = b"user alice\n";
     assert_eq!(parse_direct_probe(missing), DirectProbeResolution::Failed);
+}
+
+/// An alias that `ssh -G` turns into a LAN address goes over the local
+/// network; one into a Tailscale or public address, or a relay, does not.
+#[test]
+fn only_local_addresses_count_as_the_local_network() {
+    let target = |host: &str| DirectProbeTarget {
+        host: host.into(),
+        port: 22,
+    };
+    assert!(is_local_target(&target("192.168.1.20")));
+    assert!(is_local_target(&target("studio.local")));
+    assert!(is_local_target(&target("fe80::1")));
+    assert!(!is_local_target(&target("100.101.102.103")));
+    assert!(!is_local_target(&target("studio.tail1234.ts.net")));
+    assert!(!is_local_target(&target("203.0.113.9")));
+    assert!(reaches_over_local_network(
+        "me@d-73d6e8be8c302847.sheprd.invalid"
+    ));
+    assert!(reaches_over_local_network("me@10.0.0.4"));
+    assert!(!reaches_over_local_network(
+        "me@r-73d6e8be8c302847.sheprd.invalid"
+    ));
+    assert!(!reaches_over_local_network("me@100.101.102.103"));
 }
 
 #[test]

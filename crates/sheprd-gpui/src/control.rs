@@ -11,6 +11,7 @@ mod client;
 pub(crate) mod link_input;
 pub(crate) mod listen_token;
 pub(crate) mod server;
+pub(crate) mod update_password;
 
 use crate::browser::Location;
 pub(crate) use crate::cli::control::Placement;

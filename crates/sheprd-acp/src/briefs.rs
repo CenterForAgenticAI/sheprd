@@ -20,7 +20,10 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sheprd_chat_protocol::{Agent, MAX_BRIEFS, MAX_PROMPT_SIZE};
+use sheprd_chat_protocol::{
+    Agent, MAX_BRIEFS, MAX_PROMPT_SIZE, restore,
+    thread::{self, CreatorThread, ThreadId},
+};
 
 /// The most a session's file may hold: [`MAX_BRIEFS`] short records.
 const MAX_FILE: u64 = 4 * 1024;
@@ -29,7 +32,7 @@ const MAX_FILES: usize = 512;
 /// Directory entries looked at when pruning.
 const MAX_ENTRIES: usize = 4096;
 /// The longest agent session id a file is named after.
-const MAX_SESSION_ID: usize = sheprd_chat_protocol::restore::MAX_SESSION_ID;
+const MAX_SESSION_ID: usize = restore::MAX_SESSION_ID;
 
 /// A brief the chat program was started with.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,6 +65,9 @@ pub(crate) struct File {
     pub briefs: Vec<Known>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<String>,
+    /// The creator's thread, which finds it once it runs elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_thread: Option<ThreadId>,
 }
 
 /// The checksum a brief is known by: of its text as a client shows it,
@@ -98,7 +104,7 @@ pub(crate) fn take(path: &Path, from: Option<Agent>) -> Result<Brief, Error> {
 
 /// Where the files live: `briefs` beside the chats' restore records.
 pub(crate) fn dir() -> Option<PathBuf> {
-    let restore = sheprd_chat_protocol::restore::restore_dir()?;
+    let restore = restore::restore_dir()?;
     Some(restore.parent()?.join("briefs"))
 }
 
@@ -130,13 +136,41 @@ pub(crate) fn load(dir: &Path, session: &str) -> File {
 }
 
 /// A chat can open without a brief, or receive its first prompt later.
-pub(crate) fn save_creator(dir: &Path, session: &str, creator: &str) -> Result<(), Error> {
+pub(crate) fn save_creator(
+    dir: &Path,
+    session: &str,
+    creator: &str,
+    thread: Option<ThreadId>,
+) -> Result<(), Error> {
     let mut file = load(dir, session);
-    if file.creator.as_deref() == Some(creator) {
+    if file.creator.as_deref() == Some(creator) && file.creator_thread == thread {
         return Ok(());
     }
     file.creator = Some(creator.to_owned());
+    file.creator_thread = thread;
     write(dir, session, &file)
+}
+
+/// The thread of the chat `creator` names, for a link saved without one: a
+/// chat that still has its restore record names its thread there. `dir` is
+/// where briefs are kept, beside those records.
+pub(crate) fn trace_creator(dir: &Path, creator: &str) -> Option<ThreadId> {
+    restore::list(&dir.with_file_name("restore"), None)
+        .records
+        .into_iter()
+        .map(|(record, _)| record)
+        .find(|record| record.endpoint.chat_target() == creator)?
+        .thread
+}
+
+/// `id` with the title its record in the threads beside `dir` has now.
+pub(crate) fn creator_thread(dir: &Path, id: ThreadId) -> CreatorThread {
+    let path = thread::record_path(&dir.with_file_name("threads"), &id);
+    let title = thread::Record::read(&path)
+        .ok()
+        .map(|record| record.title)
+        .filter(|title| !title.trim().is_empty());
+    CreatorThread { id, title }
 }
 
 /// Keeps `brief` among `session`'s; past [`MAX_BRIEFS`] the oldest go, but

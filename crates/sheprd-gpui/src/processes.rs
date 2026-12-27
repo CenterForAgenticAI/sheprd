@@ -204,6 +204,7 @@ pub(crate) fn core_info(
     let foreground = record.foreground.as_ref().and_then(|foreground| {
         Some(sheprd_client::herdr::snapshot::Process {
             pid: pid(foreground.pid)?,
+            name: Some(foreground.name.clone()).filter(|name| !name.is_empty()),
             argv: foreground.argv.clone(),
             cwd: Some(foreground.cwd.clone()).filter(|cwd| !cwd.is_empty()),
         })

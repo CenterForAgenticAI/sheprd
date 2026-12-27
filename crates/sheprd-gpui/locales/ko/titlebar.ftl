@@ -14,4 +14,7 @@ titlebar-unopened = 커밋 { $commits }개, PR 없음
 titlebar-pull-request = PR #{ $number }
 titlebar-origin-tooltip = { $identifier }에서 만듦: { $title }
 titlebar-origin-tooltip-id = { $identifier }에서 만듦
+titlebar-origin-unlisted = 상위 채팅
+titlebar-origin-unlisted-tooltip = “{ $title }” 채팅에서 만듦. 이 호스트에 열려 있지 않습니다
+titlebar-origin-unlisted-tooltip-unknown = 다른 채팅에서 만듦. 이 호스트에 열려 있지 않습니다
 titlebar-details = 세부 정보

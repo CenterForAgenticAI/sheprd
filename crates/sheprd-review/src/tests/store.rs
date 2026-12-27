@@ -61,6 +61,7 @@ fn expiring_oauth(token_endpoint: String) -> SavedCredential {
         client_id: Some("sheprd".into()),
         api_url: Some(token_endpoint.clone()),
         token_endpoint: Some(token_endpoint),
+        client: Default::default(),
         tenant: None,
         email: None,
     }

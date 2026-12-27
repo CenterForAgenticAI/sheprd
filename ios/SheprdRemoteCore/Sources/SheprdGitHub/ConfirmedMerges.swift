@@ -8,7 +8,8 @@ extension PullRequestTarget {
         return "merge-method/\(login.lowercased())/\(repositoryKey)"
     }
 
-    fileprivate var mergeKey: String { "\(repositoryKey)#\(number)" }
+    /// Its `GitHubSearchPull.id`.
+    var pullID: String { "\(repositoryKey)#\(number)" }
 }
 
 /// A short history of confirmed writes, independent of refresh order.
@@ -20,23 +21,24 @@ public struct ConfirmedMerges: Sendable {
     public mutating func record(_ target: PullRequestTarget) {
         guard !contains(target) else { return }
         if keys.count == 128 { keys.removeFirst() }
-        keys.append(target.mergeKey)
+        keys.append(target.pullID)
     }
 
-    public func contains(_ target: PullRequestTarget) -> Bool { keys.contains(target.mergeKey) }
+    public func contains(_ target: PullRequestTarget) -> Bool { keys.contains(target.pullID) }
 
     public func applying(to lists: PullRequestLists) -> PullRequestLists {
         guard !keys.isEmpty else { return lists }
-        func apply(_ pull: GitHubSearchPull) -> GitHubSearchPull {
-            guard contains(.init(host: pull.host, owner: pull.owner, repo: pull.repo, number: pull.number)) else { return pull }
-            var updated = pull
-            updated.state = .merged
-            updated.isDraft = false
-            return updated
-        }
         var updated = lists
-        updated.mine = lists.mine.map(apply)
-        updated.reviewRequested = lists.reviewRequested.map(apply)
+        updated.mine = lists.mine.map(applying)
+        updated.reviewRequested = lists.reviewRequested.map(applying)
+        return updated
+    }
+
+    public func applying(to pull: GitHubSearchPull) -> GitHubSearchPull {
+        guard contains(.init(host: pull.host, owner: pull.owner, repo: pull.repo, number: pull.number)) else { return pull }
+        var updated = pull
+        updated.state = .merged
+        updated.isDraft = false
         return updated
     }
 }

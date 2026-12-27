@@ -3,7 +3,7 @@
 // i18n: migrated
 use super::{SettingsWindow, on_value, ui};
 use crate::{
-    config::{TabLayoutMode, TerminalBackend, preferences::Preference},
+    config::{HeaderLayout, TabLayoutMode, TerminalBackend, preferences::Preference},
     herdr_settings::{Edit, TabBarPosition},
     i18n::fl,
     settings_window::remote_history::HostState,
@@ -28,6 +28,27 @@ impl SettingsWindow {
             .collect();
         let open = !self.quitting && self.closing.is_none();
         let layout_card = ui::card(theme)
+            .child(
+                ui::row(
+                    theme,
+                    "tabs-header-layout",
+                    fl!("settings-tabs-header-layout"),
+                )
+                .description(fl!("settings-tabs-header-layout-description"))
+                .control(ui::segmented(
+                    theme,
+                    "tabs-header-layout-control",
+                    &[
+                        (HeaderLayout::OneRow, fl!("settings-tabs-one-row")),
+                        (HeaderLayout::TwoRows, fl!("settings-tabs-two-rows")),
+                    ],
+                    Some(self.config.header_layout),
+                    open,
+                    on_value(cx, |this, mode, _, cx| {
+                        this.save_preference(Preference::HeaderLayout(mode), cx)
+                    }),
+                )),
+            )
             .child(
                 ui::row(theme, "tabs-layout", fl!("settings-tabs-layout"))
                     .description(fl!("settings-tabs-layout-description"))

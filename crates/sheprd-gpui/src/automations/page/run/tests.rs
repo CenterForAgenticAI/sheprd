@@ -30,6 +30,7 @@ fn a_run_says_what_started_it() {
         (Reason::Manual, "by hand"),
         (Reason::PullRequest, "when a pull request changed state"),
         (Reason::Schedule, "on schedule"),
+        (Reason::Webhook, "by a webhook"),
     ] {
         let mut run = crate::automations::tests::run(1, "ci", RunState::Completed, 1_792_411_200);
         run.reason = reason;

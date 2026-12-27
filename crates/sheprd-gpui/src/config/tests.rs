@@ -83,10 +83,12 @@ mod tab_layout;
 mod terminal_padding;
 mod theme_files;
 mod themes;
+mod traces;
 mod undo_close;
 mod update_channel;
 mod usage_inline;
 mod use_xwayland;
+mod window_layout;
 mod worktrees;
 mod zen;
 

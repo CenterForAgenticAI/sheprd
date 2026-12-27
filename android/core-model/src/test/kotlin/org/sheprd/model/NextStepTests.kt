@@ -11,6 +11,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NextStepTests {
+    @Test
+    fun suggestionsCombineInPickOrderWithShortcutTextAndNoRepeats() {
+        val offer = NextStep(7, listOf("Test", "Review", "shortcut:ship"))
+        val rows = listOf(NextSuggestion.plain("Test"), NextSuggestion.plain("Review"), NextSuggestion("Ship", "Commit\nPush", "ship"))
+        val first = NextStep.Draft(7).add(listOf(rows.last()))
+        assertEquals(rows.take(2), first.remaining(offer, rows))
+        assertTrue(first.remaining(offer.copy(entry = 8), rows).isEmpty())
+        val pair = first.add(listOf(rows.first()))
+        assertEquals("Commit\nPush\nTest", pair.text)
+        assertEquals(listOf(rows[1]), pair.remaining(offer, rows))
+        assertEquals("Commit\nPush\nTest\nReview", pair.add(rows).text)
+        assertEquals("Test\nReview\nCommit\nPush", NextStep.Draft(7).add(rows).text)
+    }
+
     private fun visibleText(message: AgentMessage): String = message.parts.joinToString("\n") { part ->
         when (part) {
             is AgentMessage.Part.Markdown -> part.blocks.joinToString("\n") { it.toString() }
@@ -98,6 +112,18 @@ class NextStepTests {
     }
 
     @Test
+    fun aBracketedSuggestionReadsTheSame() {
+        val message = AgentMessage.parse("Ready.\n\n::next[Merge the plan]\n::next[ Fix [a] and [b] ]")
+        assertEquals(listOf("Merge the plan", "Fix [a] and [b]"), message.nextSteps)
+        assertFalse(visibleText(message).contains("::next"))
+        for (line in listOf("::next[", "::next[]", "::next[Merge the", "::next[Merge] it")) {
+            assertEquals(line, "", NextStep.fromLine(line))
+        }
+        assertEquals("[WIP] Push", NextStep.fromLine("::next [WIP] Push"))
+        assertEquals("Ready.", AgentMessage.rowLine("Ready. ::next[Merge the plan] ::next[Wait]"))
+    }
+
+    @Test
     fun ignoresLinesInCodeFences() {
         val message = AgentMessage.parse("```\n::next In code\n```\n~~~~\n::next Tilde\n~~~~")
         assertNull(message.next)
@@ -126,6 +152,18 @@ class NextStepTests {
         assertEquals("Tests pass.", AgentMessage.rowLine("Tests pass. ::next Commit and open a PR"))
         assertEquals("", AgentMessage.rowLine("::next Commit"))
         assertEquals("Use `::next` lines", AgentMessage.rowLine("Use `::next` lines"))
+    }
+
+    @Test
+    fun submittingWithAPhotoDismissesTheOriginalHints() {
+        val chat = idle(agent(2, "Done."))
+        val live = Recommendations(listOf(Recommendations.Hint("job", "Fix CI")), false)
+        val offer = requireNotNull(NextStep.shown(chat, true, live = live))
+        val draft = NextStep.Draft(offer.entry).add(NextSuggestion.resolve(offer.suggestions, TextShortcuts()), live)
+        assertNull(NextStep.shown(chat, false, live = live))
+        assertNull(NextStep.shown(chat, true, dismissedEntry = draft.entry, live = live, hidden = draft.hintKeys))
+        val fresh = Recommendations(listOf(Recommendations.Hint("new", "Review")), true)
+        assertEquals("Review", NextStep.shown(chat, true, dismissedEntry = draft.entry, live = fresh, hidden = draft.hintKeys)?.text)
     }
 
     @Test
@@ -349,7 +387,7 @@ class NextStepTests {
     }
 
     @Test
-    fun aReplyEndingWithAQuestionOffersYes() {
+    fun aReplyEndingWithAQuestionOffersOnlyItsOwnAnswers() {
         assertTrue(NextStep.asks("Plan ready.\n\nWant me to start on step 1 + 2?"))
         assertTrue(NextStep.asks("**Ship it?**\n\n::wizz"))
         assertFalse(NextStep.asks("Is that right? It is.\n"))
@@ -364,14 +402,28 @@ class NextStepTests {
         assertTrue(NextStep.asks(":::modal Deploy\nWhich host\n:::\nGo ahead?"))
         assertFalse(NextStep.asks(":::slam ```text\nwhy?\n```\n:::"))
 
-        val question = idle(user(1, "Plan it"), agent(4, "Plan ready.\nWant me to start?"))
-        assertEquals(NextStep(4, listOf("Yes"), asks = true), NextStep.shown(question, true))
-        assertNull(NextStep.shown(question, true, dismissedEntry = 4))
-        // The agent's own suggestions win over Yes.
-        val own = idle(agent(5, "Which one?\n::next The first"))
-        assertEquals(NextStep(5, listOf("The first")), NextStep.shown(own, true))
-        // Yes comes before the computer's live suggestions.
-        val live = Recommendations(listOf(Recommendations.Hint("commit", "Commit")), false)
-        assertEquals(listOf("Yes", "Commit"), NextStep.shown(question, true, live = live)?.suggestions)
+        // No answer is made up for a question that comes with none.
+        assertNull(NextStep.shown(idle(user(1, "Plan it"), agent(4, "Plan ready.\nWant me to start?")), true))
+        // The agent's answers come before the computer's live suggestions.
+        val live = Recommendations(listOf("Commit", "B", "C").map { Recommendations.Hint(it, it) }, false)
+        fun steps(reply: String) = NextStep.shown(idle(agent(5, reply)), true, live = live)?.suggestions
+        assertEquals(
+            listOf("Yes, push it", "No, wait", "Commit"),
+            steps("Push it too?\n::next Yes, push it\n::next No, wait"),
+        )
+        assertEquals(listOf("Test it", "commit", "B"), steps("What now?\n::next Test it\n::next commit"))
+        assertEquals(listOf("Commit", "B", "C"), steps("Push it too?"))
+        assertEquals(listOf("Commit", "B", "C"), steps("Done.\n::next Test it"))
+        // A live shortcut that sends an answer's words leaves its place to another.
+        val ship = TextShortcuts(listOf(TextShortcut("ship", "Commit", "Commit and open a PR")))
+        val named = Recommendations(
+            listOf(Recommendations.Hint("a", "Commit", "Commit"), Recommendations.Hint("b", "B")),
+            false,
+        )
+        val reply = idle(agent(6, "Ship it?\n::next Commit and open a PR\n::next No, wait"))
+        assertEquals(
+            listOf("Commit and open a PR", "No, wait", "B"),
+            NextStep.shown(reply, true, live = named, shortcuts = ship)?.suggestions,
+        )
     }
 }

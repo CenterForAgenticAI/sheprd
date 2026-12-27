@@ -68,9 +68,13 @@ pub enum UpdateCommand {
         run: bool,
         agent: Option<String>,
     },
-    /// `confirmed` only from another Sheprd that asked its user first.
+    /// `confirmed` only from another Sheprd that asked its user first;
+    /// `password_stdin` when that user also typed this computer's password,
+    /// and `remember` when they asked it not to be needed again.
     Install {
         confirmed: bool,
+        password_stdin: bool,
+        remember: bool,
     },
     Status,
 }
@@ -196,9 +200,30 @@ pub(super) fn update(args: &mut Args) -> Result<UpdateCommand, CliError> {
     Ok(match verb.to_str() {
         Some("status") => UpdateCommand::Status,
         Some("check") => UpdateCommand::Check,
-        Some("install") => UpdateCommand::Install {
-            confirmed: args.flag("--confirmed"),
-        },
+        Some("install") => {
+            let confirmed = args.flag("--confirmed");
+            let password_stdin = args.flag("--password-stdin");
+            let remember = args.flag("--remember-password");
+            // A password only ever comes with a confirmation from another
+            // Sheprd, and is only remembered when one comes.
+            if password_stdin && !confirmed {
+                return Err(CliError::MissingArgument {
+                    command: "--password-stdin",
+                    what: "--confirmed",
+                });
+            }
+            if remember && !password_stdin {
+                return Err(CliError::MissingArgument {
+                    command: "--remember-password",
+                    what: "--password-stdin",
+                });
+            }
+            UpdateCommand::Install {
+                confirmed,
+                password_stdin,
+                remember,
+            }
+        }
         Some("clis") => match args.verb() {
             None => UpdateCommand::Clis {
                 run: false,

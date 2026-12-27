@@ -90,6 +90,10 @@ impl Localize for sheprd_client::herdr::convert::Error {
             Self::Line => fl!("error-chat-convert-line"),
             Self::Moved => fl!("error-chat-convert-moved"),
             Self::NoAgent => fl!("error-chat-convert-no-agent"),
+            Self::NoArguments(agent) => fl!(
+                "error-chat-convert-no-arguments",
+                agent = agent.display_name()
+            ),
             Self::NoCoreSession(agent) => fl!(
                 "error-chat-convert-no-core-session",
                 agent = agent.display_name()

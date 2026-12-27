@@ -24,7 +24,7 @@ import org.sheprd.remote.ui.design.ComposerPalette
 import org.sheprd.remote.ui.design.SlashResults
 import org.sheprd.remote.ui.settings.ChatsSettingsPage
 
-/** The + and slash paths both insert into the draft. Next-step chips still send immediately. */
+/** Only a chat can send a shortcut straight from the + sheet. */
 @Composable
 internal fun composerActions(
     fleet: FleetController,
@@ -38,6 +38,7 @@ internal fun composerActions(
     onCapture: (Uri) -> Unit,
     onPaste: () -> Unit,
     onSession: () -> Unit,
+    onSendShortcut: ((String) -> Unit)?,
     onText: (String, Boolean) -> Unit,
 ): () -> Unit = composerActions(
     fleet = fleet,
@@ -55,6 +56,7 @@ internal fun composerActions(
     onCapture = onCapture,
     onPaste = onPaste,
     onSession = onSession,
+    onSendShortcut = onSendShortcut,
     onText = onText,
 )
 
@@ -77,6 +79,7 @@ internal fun composerActions(
     onPaste: () -> Unit,
     onSession: () -> Unit = {},
     enabled: Boolean = true,
+    onSendShortcut: ((String) -> Unit)? = null,
     onText: (String, Boolean) -> Unit,
 ): () -> Unit {
     val context = LocalContext.current
@@ -102,6 +105,9 @@ internal fun composerActions(
     val choices = remember(commands, settings.shortcuts, session, model) {
         ComposerChoice.choices(commands, settings.shortcuts.usable(), session, model)
     }
+    fun sendsImmediately(row: ComposerChoice) =
+        row.sendsImmediately(draft, hasAttachments, canSend = onSendShortcut != null)
+
     fun pick(row: ComposerChoice) {
         if (!enabled) return
         val text = row.applyingTo(draft, agent, hasAttachments)
@@ -115,6 +121,10 @@ internal fun composerActions(
                     s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
                 }
             }
+            if (onSendShortcut != null && sendsImmediately(row)) {
+                onSendShortcut(text)
+                return
+            }
         }
         if (picker != null) picker.field = TextFieldValue(text, TextRange(text.length))
         onText(text, !row.opensSession)
@@ -126,6 +136,7 @@ internal fun composerActions(
             ::pick, onPhotos, capture, onPaste.takeIf { paste },
             if (picker == null) null else { kind -> picker.page = ContextPage(kind = kind) },
             onManage = { manage = true },
+            sendsImmediately = ::sendsImmediately,
         )
     } else if (!manage && enabled) {
         ComposerChoice.slashQuery(draft)?.let { SlashResults(choices, it, busy, ::browse, ::pick) }

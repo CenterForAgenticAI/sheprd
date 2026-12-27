@@ -19,6 +19,11 @@ pub enum Error {
     #[error("the pane runs no agent")]
     NoAgent,
     #[error(
+        "Herdr does not report how {} was started, as on WSL, so moving it could lose its launch options",
+        .0.display_name()
+    )]
+    NoArguments(Agent),
+    #[error(
         "no verified session is available for {}; install its Sheprd session integration and restart the agent",
         .0.display_name()
     )]

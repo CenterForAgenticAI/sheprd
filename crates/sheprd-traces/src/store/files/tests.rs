@@ -49,6 +49,7 @@ fn seed_session(store: &mut Store, seed: Seed<'_>) {
     };
     store
         .apply(&Update {
+            previous: None,
             host: seed.host,
             agent: seed.agent,
             path: &format!("/sessions/{}.jsonl", seed.id),
@@ -367,6 +368,7 @@ fn real_parser_preserves_home_redacted_and_large_write_paths_and_skips_failed_ed
     store.host(&local, "local", now).unwrap();
     store
         .apply(&Update {
+            previous: None,
             host: &local,
             agent: AgentKind::Claude,
             path: "/sessions/claude-1.jsonl",
@@ -384,6 +386,7 @@ fn real_parser_preserves_home_redacted_and_large_write_paths_and_skips_failed_ed
         .unwrap();
     store
         .apply(&Update {
+            previous: None,
             host: &local,
             agent: AgentKind::Codex,
             path: "/sessions/codex-1.jsonl",

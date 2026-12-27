@@ -163,6 +163,23 @@ features! {
     // keep-sorted end
 }
 
+/// Turns the layout switcher on with the Moonframe window it shows in, unless
+/// the file sets `moonframe_layouts` itself. The classic window has no
+/// switcher, so there the flag stays off with the work it asks for.
+pub(super) fn offer_layouts_with_moonframe(value: &mut toml::Value) {
+    let Some(features) = value
+        .get_mut("features")
+        .and_then(toml::Value::as_table_mut)
+    else {
+        return;
+    };
+    if let Some(window @ toml::Value::Boolean(_)) = features.get("moonframe_window").cloned() {
+        features
+            .entry(Feature::MoonframeLayouts.key())
+            .or_insert(window);
+    }
+}
+
 /// `[features]` keys renamed since they shipped: `(old, new)`.
 const RENAMED: &[(&str, &str)] = &[("greptile", "review_services")];
 

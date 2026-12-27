@@ -72,6 +72,7 @@ impl SettingsWindow {
             "sidebar-project-size-yellow" => c.project_size.yellow != d.project_size.yellow,
             "sidebar-project-size-orange" => c.project_size.orange != d.project_size.orange,
             "sidebar-project-size-red" => c.project_size.red != d.project_size.red,
+            "indicators-still-motion" => c.power.still_motion != d.power.still_motion,
             "indicators-edge-rail" => c.edge_rail != d.edge_rail,
             "indicators-edge-light-enabled" => c.edge_light.enabled != d.edge_light.enabled,
             "indicators-edge-light-color" => c.edge_light.color != d.edge_light.color,
@@ -126,6 +127,7 @@ impl SettingsWindow {
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-auto-update-clis" => c.updates.auto_update_clis != d.updates.auto_update_clis,
             "general-update-beta" => c.updates.channel != d.updates.channel,
+            "tabs-header-layout" => c.header_layout != d.header_layout,
             "tabs-layout" => c.tab_layout != d.tab_layout,
             "tabs-position" => {
                 shared.is_some_and(|s| s.tab_bar_position != TabBarPosition::default())

@@ -27,6 +27,9 @@ const LOG: &str = "log.bin";
 /// The history of each fleet being joined, until one admits this computer.
 const JOINING: &str = "joining";
 const PEERS: &str = "peers.json";
+/// Where the fleet's computers take webhooks (`hook_labels`).
+const HOOKS: &str = "hooks.json";
+const MAX_HOOKS: u64 = 1024 * 1024;
 /// The fleet id this computer joined as a host the fleet shares, not as a
 /// member.
 const HOSTED: &str = "hosted";
@@ -755,6 +758,21 @@ pub(super) fn remove_log(state_dir: &Path) -> Result<()> {
 /// Removes the peers' state. Blocking.
 pub(super) fn remove_peers(state_dir: &Path) -> Result<()> {
     remove(&path(state_dir, PEERS))
+}
+
+/// The webhook addresses kept, as written. Blocking.
+pub(super) fn load_hook_labels(state_dir: &Path) -> Result<Option<Vec<u8>>> {
+    Ok(read_bounded(&path(state_dir, HOOKS), MAX_HOOKS)?)
+}
+
+/// Blocking.
+pub(super) fn save_hook_labels(state_dir: &Path, bytes: &[u8]) -> Result<()> {
+    Ok(write_private(&path(state_dir, HOOKS), bytes)?)
+}
+
+/// Blocking.
+pub(super) fn remove_hook_labels(state_dir: &Path) -> Result<()> {
+    remove(&path(state_dir, HOOKS))
 }
 
 /// Each history kept in `joining/`, at most [`MAX_FLEETS`]; one that no

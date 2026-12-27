@@ -41,6 +41,7 @@ impl SheprdWindow {
         for machine in due {
             self.read_remote_update(&machine, cx);
         }
+        self.prompt_remote_passwords(window, cx);
     }
 
     fn remote_update_hosts(&self) -> Vec<Wanted> {
@@ -129,6 +130,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self
+            .remote_updates
+            .host(machine)
+            .is_some_and(|host| matches!(host.pill(), Some(Pill::Password { .. })))
+        {
+            return self.ask_remote_password(machine, window, cx);
+        }
         if self.remote_updates.host(machine).is_none()
             || self.menu.page.is_some()
             || !self.open_menu(window, cx)
@@ -156,7 +164,7 @@ impl SheprdWindow {
             Some(Dialog::All(batch)) => {
                 self.start_batch_remote_update(batch, cx);
             }
-            None => {}
+            Some(Dialog::Password(_)) | None => {}
         }
     }
 

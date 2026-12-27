@@ -195,6 +195,16 @@ impl SheprdWindow {
             for verified in outcome.verified_routes {
                 routes.add_discovered(verified.target, verified.kind, verified.source);
             }
+            if let Some(refused) = outcome.local_network_refused {
+                if refused && !routes.local_network_refused {
+                    tracing::warn!(
+                        category = "host_route",
+                        id = endpoint.id,
+                        "macOS refused Sheprd the local network; Local routes are left out"
+                    );
+                }
+                routes.local_network_refused = refused;
+            }
             routes.apply_probe(outcome.results, now);
             changed = true;
             if endpoint.enabled
@@ -408,6 +418,19 @@ impl SheprdWindow {
                 let outcome = routes.sync_fleet_candidates(&allowed);
                 if outcome.candidates_changed {
                     changed = true;
+                }
+                if outcome.allowed_changed {
+                    tracing::info!(
+                        category = "host_route",
+                        id = endpoint.id,
+                        allowed = allowed.len(),
+                        direct = allowed
+                            .iter()
+                            .filter(|target| sheprd_client::relay_host::is_direct_target(target))
+                            .count(),
+                        pending = routes.pending_fleet_targets.len(),
+                        "Fleet routes for host changed"
+                    );
                 }
                 if outcome.allowed_changed && !routes.pending_fleet_targets.is_empty() {
                     routes.last_probed = None;

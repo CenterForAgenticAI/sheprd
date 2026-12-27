@@ -366,6 +366,8 @@ pub enum Error {
     UnsupportedCommand,
     #[error("{0}")]
     Update(#[from] crate::updater::Error),
+    #[error(transparent)]
+    UpdatePassword(#[from] crate::control::update_password::Error),
     /// A usage read failed, or the usage shell the port and load scans share.
     #[error(transparent)]
     Usage(#[from] sheprd_usage::Error),

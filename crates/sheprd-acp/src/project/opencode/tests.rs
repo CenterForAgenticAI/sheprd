@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::*;
+use crate::project::{MAX_STEPS, opencode::*};
 use serde_json::json;
-use sheprd_chat_protocol::{EntryKind, MAX_ACTIVITIES};
+use sheprd_chat_protocol::{EntryKind, MAX_ACTIVITIES, MAX_HIDDEN_STEPS};
 
 fn projector() -> Projector {
     Projector {
@@ -46,7 +46,7 @@ fn three_background_children_outlive_parent_turn_and_finish_independently() {
         status(&mut p, &mut t, id, "running", 11);
     }
     // Launch completion describes dispatch, never the child execution.
-    super::super::tests::apply(
+    crate::project::tests::apply(
         &mut p,
         &mut t,
         json!({
@@ -173,13 +173,13 @@ fn child_plans_text_and_settings_do_not_change_parent_conversation() {
     assert!(t.plan.is_empty());
     assert!(!p.planned);
     // The real V2 tool starts with empty input; its structured update supplies tasks.
-    super::super::tests::apply(
+    crate::project::tests::apply(
         &mut p,
         &mut t,
         json!({"sessionUpdate":"tool_call",
         "toolCallId":"todos", "name":"todowrite", "title":"todowrite", "rawInput":{}}),
     );
-    super::super::tests::apply(
+    crate::project::tests::apply(
         &mut p,
         &mut t,
         json!({"sessionUpdate":"tool_call_update",
@@ -241,7 +241,7 @@ fn explicit_new_execution_reopens_child_but_launch_results_do_not() {
     status(&mut p, &mut t, "a", "created", 1);
     status(&mut p, &mut t, "a", "completed", 2);
     for background in [false, true] {
-        super::super::tests::apply(
+        crate::project::tests::apply(
             &mut p,
             &mut t,
             json!({
@@ -282,7 +282,8 @@ fn nested_child_can_end_after_its_parent_left_retained_history() {
 fn excessive_steps_stay_bounded_without_losing_completion() {
     let (mut p, mut t) = (projector(), Transcript::default());
     status(&mut p, &mut t, "a", "created", 1);
-    for n in 0..super::super::MAX_STEPS + 10 {
+    let total = MAX_STEPS + MAX_HIDDEN_STEPS + 1;
+    for n in 0..total {
         send(
             &mut p,
             &mut t,
@@ -304,7 +305,25 @@ fn excessive_steps_stay_bounded_without_losing_completion() {
         EntryKind::Tool(tool) if tool.parent.as_deref() == Some("opencode:a"))
         })
         .count();
-    assert_eq!(steps, super::super::MAX_STEPS);
+    assert_eq!(steps, MAX_STEPS);
+    let latest: Vec<_> = (MAX_STEPS + 1..total).map(|n| format!("a:{n}")).collect();
+    assert_eq!(t.activity("opencode:a").unwrap().hidden_steps, latest);
+    // OpenCode tags every update, even a repeated result after cleanup.
+    for state in ["in_progress", "completed", "completed"] {
+        send(
+            &mut p,
+            &mut t,
+            event(
+                "a",
+                json!({"type":"update", "update": {
+                    "sessionUpdate":"tool_call_update", "toolCallId":format!("a:{MAX_STEPS}"),
+                    "status":state
+                }}),
+            ),
+            3,
+        );
+        assert_eq!(t.activity("opencode:a").unwrap().hidden_steps, latest);
+    }
     status(&mut p, &mut t, "a", "completed", 3);
     assert_eq!(
         t.activity("opencode:a").unwrap().state,

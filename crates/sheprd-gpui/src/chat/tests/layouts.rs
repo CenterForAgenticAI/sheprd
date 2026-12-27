@@ -2,7 +2,7 @@
 //! and switching one measures the rows again.
 
 use super::{
-    overlay::{attach_with, open, poll},
+    overlay::{attach_with, expand_header, open, poll},
     timeline::conversation,
     *,
 };
@@ -94,6 +94,7 @@ fn the_header_names_the_layout(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, conversation(false), cx);
+    expand_header(&view, &program, cx);
     assert!(cx.debug_bounds("chat-layout").is_some());
     switch(&view, ChatLayoutMode::Cards, cx);
     assert_eq!(

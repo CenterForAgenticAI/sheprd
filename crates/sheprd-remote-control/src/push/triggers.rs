@@ -32,7 +32,7 @@ pub(crate) struct Chat<'a> {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Privacy {
-    /// Only a meaningful workspace name and the status.
+    /// Only a meaningful workspace name, else the agent's, and the status.
     Generic,
     /// Also a short excerpt: the question, the error, or the answer's end.
     #[default]
@@ -110,7 +110,7 @@ pub(crate) struct Notification {
 
 impl Notification {
     pub(super) fn outcome(chat: &Chat<'_>, kind: Kind, headline: &str, status: &str) -> Self {
-        let (title, body) = summary(chat.workspace, headline, status);
+        let (title, body) = summary(chat, headline, status);
         Self::alert(chat, kind, title, body)
     }
 
@@ -453,13 +453,15 @@ pub(super) fn workspace_name(workspace: &str) -> String {
 }
 
 /// Keep status visible even when the workspace is long. A private or
-/// empty result falls back to the workspace and status alone.
-fn summary(workspace: &str, headline: &str, status: &str) -> (String, String) {
-    let name = workspace_name(workspace);
+/// empty result falls back to the workspace and status alone, or to the
+/// agent when the workspace has no name worth showing: a status by itself
+/// says nothing about who sent it.
+fn summary(chat: &Chat<'_>, headline: &str, status: &str) -> (String, String) {
+    let name = workspace_name(chat.workspace);
     let title = sentences(headline);
     if title.is_empty() || title == name || title.eq_ignore_ascii_case(status) {
         return if name.is_empty() {
-            (status.to_owned(), String::new())
+            (sentences(chat.agent), status.to_owned())
         } else {
             (name, status.to_owned())
         };

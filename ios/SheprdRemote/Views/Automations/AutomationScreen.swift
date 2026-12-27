@@ -287,6 +287,7 @@ struct AutomationScreen: View {
                 Button("Edit schedule or script") { editor = true }
             }
         }.disabled(!fresh)
+        ForEach(script.webhooks ?? []) { hook in webhook(hook) }
         Section("Recent runs") {
             if script.runs?.isEmpty != false { Text("No runs yet") }
             ForEach(script.runs ?? []) { run in
@@ -299,6 +300,64 @@ struct AutomationScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func webhook(_ hook: AutomationWebhook) -> some View {
+        Section("Webhook") {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(hook.title)
+                    if let last = hook.last {
+                        Text("Last delivery \(Date(timeIntervalSince1970: TimeInterval(last)), format: .relative(presentation: .named))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("No delivery yet").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Pill(text: hook.status.text, color: color(hook.status.tone), ink: ink(hook.status.tone))
+            }
+            .accessibilityElement(children: .combine)
+        }
+        if !hook.deliveries.isEmpty {
+            Section("Recent deliveries") {
+                ForEach(Array(hook.deliveries.enumerated()), id: \.offset) { _, delivery in
+                    if let run = delivery.run {
+                        NavigationLink {
+                            AutomationRunScreen(device: device, host: host, id: run)
+                        } label: { row(delivery) }
+                    } else {
+                        row(delivery)
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ delivery: AutomationWebhook.Delivery) -> some View {
+        VStack(alignment: .leading) {
+            Text(delivery.text).foregroundStyle(delivery.look == .unknown ? Color.primary : ink(delivery.look))
+            Text("\(delivery.event) · \(delivery.date, format: .relative(presentation: .named))")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func color(_ tone: AutomationWebhook.Tone) -> Color {
+        switch tone {
+        case .done: Tokens.Status.done
+        case .working: Tokens.Status.working
+        case .blocked: Tokens.Status.blocked
+        case .unknown: Tokens.Status.unknown
+        }
+    }
+
+    private func ink(_ tone: AutomationWebhook.Tone) -> Color {
+        switch tone {
+        case .done: Tokens.StatusInk.done
+        case .working: Tokens.StatusInk.working
+        case .blocked: Tokens.StatusInk.blocked
+        case .unknown: Tokens.StatusInk.unknown
         }
     }
 

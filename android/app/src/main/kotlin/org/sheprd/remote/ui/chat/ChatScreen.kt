@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -157,6 +160,8 @@ fun ChatScreen(
 
     var promptsOnly by remember(key) { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
+    var composerFocused by remember(key) { mutableStateOf(false) }
+    val typing = composerFocused && WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
     var continuation by rememberContinuation(key)
     fun fork(request: org.sheprd.model.ContinueRequest) {
         workspace?.let { continuation = ContinuationDestination(WorkspaceKey(key.device, it.id), key.pane, request) }
@@ -328,9 +333,12 @@ fun ChatScreen(
     }
 
     val dismissedNext = NextStepDismissals.of(key)
-    val composerEmpty = draft.isBlank() && pickedImages.isEmpty() && contexts.isEmpty()
+    val textOnly = pickedImages.isEmpty() && contexts.isEmpty()
+    val composerEmpty = draft.isBlank() && textOnly
     val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
-    val composerIdle = composerEmpty && !dictation.active
+    var nextDraft by remember(key) { mutableStateOf<NextStep.Draft?>(null) }
+    val adding = nextDraft?.takeIf { draft.isNotEmpty() && it.text == draft }
+    val composerIdle = textOnly && !dictation.active && (draft.isBlank() || adding != null)
     val liveSteps = item?.chat?.recommendations.takeIf { online }
     val nextStep = remember(transcript, composerIdle, dismissedNext, liveSteps, settings.shortcuts) {
         NextStep.shown(
@@ -349,9 +357,11 @@ fun ChatScreen(
     }
     LaunchedEffect(creditTrigger, draft) { creditTrigger?.let { creditFeed.offer(it, draft) } }
     // A suggested text shortcut shows as its label and sends its text; one this phone lacks is left out.
-    val nextSuggestions = remember(nextStep, settings.shortcuts) {
+    val offered = remember(nextStep, settings.shortcuts) {
         nextStep?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty()
     }
+
+    val nextSuggestions = if (adding != null && nextStep != null) adding.remaining(nextStep, offered) else offered
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CHAT_PICTURES),
@@ -460,7 +470,7 @@ fun ChatScreen(
                 onBack = onBack.takeIf { showBack },
                 modifier = Modifier.onSizeChanged { topBarHeight = it.height },
                 subtitle = ribbonLine.orEmpty(),
-                showTitleRibbon = !hideSessionRibbon,
+                showTitleRibbon = !hideSessionRibbon && !typing,
                 onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
                 isFavorite = isFavorite,
                 onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
@@ -482,6 +492,7 @@ fun ChatScreen(
                             Text("$prefix · $name", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                     }
+                    meta.unlistedCreator?.let { UnlistedCreator(it) }
                     workspace?.let {
                         org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, it, onOpenIssue)
                     }
@@ -558,7 +569,7 @@ fun ChatScreen(
                     else -> {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize().nestedScroll(ribbonScrollConnection),
+                            modifier = Modifier.fillMaxSize().keepsEnd(listState).nestedScroll(ribbonScrollConnection),
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -581,7 +592,7 @@ fun ChatScreen(
                             }
                             items(flatItems, key = { it.key }, contentType = { it.contentType }) { row ->
                                 when (row) {
-                                    is ChatListItem.Prompt -> ChatPrompt(row.text)
+                                    is ChatListItem.Prompt -> ChatPrompt(row.text, row.guest)
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
@@ -688,7 +699,7 @@ fun ChatScreen(
                 }
                 PinnedPromptBanner(
                     prompt = stickyPrompt,
-                    visible = !promptsOnly && !showPromptPanel,
+                    visible = !promptsOnly && !showPromptPanel && !typing,
                     onReveal = { revealPrompt(it.index) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     resetKey = key,
@@ -701,6 +712,8 @@ fun ChatScreen(
                 }
             }
 
+            val canSendShortcut = !sending && !dictation.active && transcript != null &&
+                (!transcript.readOnly || terminal != null)
             val browse = composerActions(
                 fleet, settings, transcript, draft, picker.takeIf { contextScope != null && !sending },
                 full = pickedImages.size >= MAX_CHAT_PICTURES || pasting || sending,
@@ -712,6 +725,10 @@ fun ChatScreen(
                 },
                 onPaste = ::pastePhotos,
                 onSession = { showSessionSheet = true },
+                onSendShortcut = if (!canSendShortcut) null else { text ->
+                    draft = text
+                    submit(text, emptyList()) { draft = draft.removePrefix(text) }
+                },
                 onText = { text, focus ->
                     dictation.cancel()
                     draft = text
@@ -754,15 +771,19 @@ fun ChatScreen(
                         }
                     }
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
-                    val shownNext = nextStep?.takeUnless { sending }
-                    if (shownNext != null && nextSuggestions.isNotEmpty()) {
+                    // Typing hides them, except the ones left to add to a draft made of them.
+                    val nextCard = nextStep?.takeIf { !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null) }
+                        ?.let { NextCard(it, nextSuggestions, adding != null) }
+                    ComposerReveal(nextCard) { card ->
+                        val shownNext = card.offer
                         val dismiss = {
                             NextStepDismissals.dismiss(key, shownNext.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
                         }
                         NextStepSuggestions(
-                            suggestions = nextSuggestions,
-                            asks = shownNext.asks,
+                            suggestions = card.suggestions,
+                            adding = card.adding,
                             onSend = { step ->
+                                if (draft.isNotBlank() || sending) return@NextStepSuggestions
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
@@ -779,8 +800,12 @@ fun ChatScreen(
                                 }
                                 submit(step.text, emptyList()) { dismiss() }
                             },
-                            onEdit = { step ->
-                                draft = step.text
+                            onEdit = { choices ->
+                                val unchanged = adding?.let { it.text == draft } ?: draft.isBlank()
+                                if (sending || !unchanged) return@NextStepSuggestions
+                                val combined = (adding ?: NextStep.Draft(shownNext.entry)).add(choices, liveSteps)
+                                nextDraft = combined
+                                draft = combined.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
@@ -803,6 +828,7 @@ fun ChatScreen(
                         onDraftChange = { next ->
                             // Typing takes over from the voice, which would overwrite it.
                             dictation.cancel()
+                            nextDraft = null
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
                                 if (matchedId != null) {
@@ -847,6 +873,11 @@ fun ChatScreen(
                                     val sentImages = pickedImages
                                     submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, includeContext = contexts.isNotEmpty(), typed = true) {
                                         if (contexts.isNotEmpty()) ChatDrafts.update(key) { it.copy(context = it.context - contexts.toSet()) }
+                                        // Attachments can hide the card before submission.
+                                        if (adding != null) {
+                                            NextStepDismissals.dismiss(key, adding.entry, adding.hintKeys)
+                                        }
+                                        nextDraft = null
                                         draft = draft.removePrefix(sentDraft)
                                         pickedImages = pickedImages - sentImages.toSet()
                                     }
@@ -854,8 +885,9 @@ fun ChatScreen(
                             }
                         },
                         focusRequester = composerFocus,
+                        modifier = Modifier.onFocusChanged { composerFocused = it.hasFocus },
                     )
-                    credit?.let { ChatCreditLine(it, Modifier.padding(top = 4.dp)) }
+                    ComposerReveal(credit?.takeUnless { typing }) { ChatCreditLine(it, Modifier.padding(top = 4.dp)) }
                 }
             }
         }
@@ -925,13 +957,23 @@ fun ChatScreen(
     }
 
     if (showActivityPanel && transcript != null) {
-        val pullRequests by remember(fleet) {
-            fleet.state.map { it.pullRequests }.distinctUntilChanged()
-        }.collectAsState(initial = fleet.state.value.pullRequests)
+        val knownPulls by remember(fleet) {
+            fleet.state.map { it.knownPulls }.distinctUntilChanged()
+        }.collectAsState(initial = fleet.state.value.knownPulls)
+        val branchPull = workspace?.pullRequest?.url
+        val listedPulls = remember(transcript.pullRequests, branchPull) { transcript.withPullRequest(branchPull).pullRequests }
+        LaunchedEffect(listedPulls, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    fleet.refreshMentionedPulls(listedPulls.mapNotNull { it.summary(fleet.state.value.knownPulls) })
+                    kotlinx.coroutines.delay(FleetController.MENTIONED_PULLS_REFRESH_MS)
+                }
+            }
+        }
         AgentActivitySheet(
             transcript = transcript,
-            branchPullRequest = workspace?.pullRequest?.url,
-            pullRequests = pullRequests,
+            branchPullRequest = branchPull,
+            knownPulls = knownPulls,
             onDismiss = { showActivityPanel = false },
             onWatch = { showActivityPanel = false; onWatch(it) },
             onOpenPullRequest = { pull ->

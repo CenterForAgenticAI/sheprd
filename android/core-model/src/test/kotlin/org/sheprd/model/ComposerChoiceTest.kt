@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ComposerChoiceTest {
+    @Test fun onlyShortcutsSendIntoAnEmptyChatComposer() {
+        val rows = ComposerChoice.choices(
+            listOf(SlashCommand("review"), SlashCommand("skill:pdf")),
+            listOf(TextShortcut("a", "Ship", "Commit it")), session = true, model = true,
+        )
+        assertEquals("Commit it", rows.single { it.sendsImmediately("", hasAttachments = false, canSend = true) }.insertion)
+        for (row in rows) {
+            assertFalse(row.sendsImmediately("Keep", hasAttachments = false, canSend = true))
+            assertFalse(row.sendsImmediately("/sh", hasAttachments = false, canSend = true))
+            assertFalse(row.sendsImmediately("", hasAttachments = true, canSend = true))
+            assertFalse(row.sendsImmediately("", hasAttachments = false, canSend = false))
+        }
+    }
+
     @Test fun standaloneCommandsKeepDraftsAndAttachments() {
         val rows = ComposerChoice.choices(listOf(SlashCommand("review"), SlashCommand("compact")), emptyList(), false, false)
         assertEquals(2, rows.size)

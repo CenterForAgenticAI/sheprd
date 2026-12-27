@@ -117,6 +117,8 @@ impl SheprdWindow {
         let agent_favorites_changed = Self::observe_agent_favorites(cx);
         let agent_read = crate::agent_read::AgentRead::current(cx);
         let agent_read_changed = Self::observe_agent_read(cx);
+        let agent_rows_changed =
+            cx.observe_global::<crate::agent_rows::AgentRowSets>(|_, cx| cx.notify());
         let chat_drafts = crate::chat::drafts::Drafts::current(cx);
         let chat_drafts_changed = Self::observe_chat_drafts(cx);
         let device_tags = crate::device_tags::DeviceTags::current(cx);
@@ -165,6 +167,7 @@ impl SheprdWindow {
             _agent_favorites: agent_favorites_changed,
             _agent_guidance: agent_guidance_changed,
             _agent_read: agent_read_changed,
+            _agent_rows: agent_rows_changed,
             _appearance: appearance_change,
             _browser_tabs: browser_tabs,
             _chat_drafts: chat_drafts_changed,
@@ -316,6 +319,7 @@ impl SheprdWindow {
             next_orchestrator: 0,
             notes_width: crate::panel_resize::NOTES,
             notice_overflow: Default::default(),
+            nudges: crate::nudges::reader(),
             options: ConnectOptions::default(),
             orchestrator_events: Vec::new(),
             orchestrator_live: Default::default(),
@@ -330,6 +334,7 @@ impl SheprdWindow {
             pending_releases: Vec::new(),
             pending_resize: None,
             pending_toast: None,
+            pod_board: Default::default(),
             port_forwards: Default::default(),
             pr_actions: Default::default(),
             prefix_armed: false,
@@ -395,6 +400,7 @@ impl SheprdWindow {
             strip_navigation_fits: true,
             suggestions: Default::default(),
             surface_signal,
+            switcher_room: 0.,
             system_load: Default::default(),
             tab_drag: None,
             teleport: None,

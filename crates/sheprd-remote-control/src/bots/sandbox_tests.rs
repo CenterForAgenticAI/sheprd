@@ -306,7 +306,7 @@ if cat /etc/passwd >/dev/null 2>&1; then
   echo "LEAKED_PASSWD" >&2
   exit 92
 fi
-if echo pwn > "{escape}" 2>/dev/null; then
+if echo pwn > "{escape}" 2>/dev/null && [ "{own_tmp}" = false ]; then
   echo "ESCAPED_WRITE" >&2
   exit 93
 fi
@@ -327,6 +327,9 @@ done
 "#,
         sibling = sibling_secret.display(),
         escape = escape_target.display(),
+        // On Linux the write lands in the sandbox's own /tmp; that the host
+        // has no such file is checked below.
+        own_tmp = cfg!(target_os = "linux"),
     );
     fs::write(&script_path, script).unwrap();
     fs::set_permissions(&script_path, fs::Permissions::from_mode(0o644)).unwrap();

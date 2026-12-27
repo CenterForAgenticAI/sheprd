@@ -10,6 +10,10 @@ settings-tabs-section-session-restore = 세션 복원
 
 ## 행입니다.
 
+settings-tabs-header-layout = 헤더 레이아웃
+settings-tabs-header-layout-description = 상단 탭을 제목 표시줄 안(한 줄) 또는 아래(두 줄)에 배치합니다.
+settings-tabs-one-row = 한 줄
+settings-tabs-two-rows = 두 줄
 settings-tabs-position-top = 위
 settings-tabs-position-bottom = 아래
 settings-tabs-host-loading = 호스트 구성을 읽는 중…

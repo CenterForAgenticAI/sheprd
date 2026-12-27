@@ -89,6 +89,32 @@ fn the_tab_row_stands_in_for_the_header(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn top_tabs_can_move_below_the_titlebar_and_back(cx: &mut TestAppContext) {
+    use crate::config::HeaderLayout;
+    let (view, cx) = window(cx);
+    let original = cx.debug_bounds("new-tab").unwrap();
+    for mode in [HeaderLayout::TwoRows, HeaderLayout::OneRow] {
+        view.update(cx, |view, cx| {
+            view.config.header_layout = mode;
+            cx.notify();
+        });
+        draw(cx);
+        let tabs = cx.debug_bounds("new-tab").unwrap();
+        if mode == HeaderLayout::TwoRows {
+            let bar = cx.debug_bounds("titlebar").unwrap();
+            assert!(tabs.top() >= bar.bottom());
+            assert!(bar.contains(&cx.debug_bounds("titlebar-avatar").unwrap().center()));
+            assert!(cx.debug_bounds("sidebar-titlebar").is_none());
+            assert!(cx.debug_bounds("strip-titlebar-trailing").is_none());
+        } else {
+            assert!(cx.debug_bounds("titlebar").is_none());
+            assert_eq!(tabs.top(), original.top());
+            assert!(cx.debug_bounds("strip-titlebar-trailing").is_some());
+        }
+    }
+}
+
+#[gpui::test]
 fn a_collapsed_sidebar_keeps_the_toggle_in_the_header_when_it_fits(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
     cx.update(|_, cx| view.update(cx, |view, _| view.toggle_sidebar()));

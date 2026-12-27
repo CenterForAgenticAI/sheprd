@@ -131,6 +131,7 @@ pub(super) fn activities(now_ms: u64) -> Vec<Activity> {
             call_id: call.into(),
             detail: None,
             finished_ms: ended.map(|ago| now_ms.saturating_sub(ago)),
+            hidden_steps: Vec::new(),
             kind,
             label: label.into(),
             started_ms: now_ms.saturating_sub(started),

@@ -50,6 +50,12 @@ fn localized(sample: &Sample) -> LocalizedSample {
             schedule: fl!("automations-sample-pr-fix-ci-schedule"),
             description: fl!("automations-sample-pr-fix-ci-description"),
         },
+        "main-ci" => LocalizedSample {
+            name: fl!("automations-sample-main-ci-name"),
+            category: fl!("automations-sample-main-ci-category"),
+            schedule: fl!("automations-sample-main-ci-schedule"),
+            description: fl!("automations-sample-main-ci-description"),
+        },
         "triage-issues" => LocalizedSample {
             name: fl!("automations-sample-triage-issues-name"),
             category: fl!("automations-sample-triage-issues-category"),

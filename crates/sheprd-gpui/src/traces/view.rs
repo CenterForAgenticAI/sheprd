@@ -31,12 +31,12 @@ impl SheprdWindow {
     /// The section, across the window's body.
     pub(crate) fn render_traces_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let look = self.traces_look();
+        if !self.config.traces.enabled {
+            return note(&look, fl!("traces-disabled")).p_5().into_any_element();
+        }
         let Some(page) = &self.traces.page else {
             return note(&look, fl!("traces-starting")).p_5().into_any_element();
         };
-        if self.config.features.virtual_pods && page.pods.visible {
-            return self.pods_view(&look, &page.pods, cx);
-        }
         let body = match &self.traces.status {
             Status::Starting => note(&look, fl!("traces-starting")).into_any_element(),
             Status::Failed(error) => {
@@ -67,7 +67,7 @@ impl SheprdWindow {
                             .flex()
                             .flex_col()
                             .gap_5()
-                            .child(header(&look, page, self.config.features.virtual_pods, cx))
+                            .child(header(&look, page))
                             .child(replication(&look, &self.traces.peers))
                             .child(body),
                     ),
@@ -83,7 +83,11 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let now = chrono::Utc::now();
-        let agents = model::agents(&snapshot.sessions, &snapshot.activity);
+        let activity = page.activity.as_ref().map(|result| result.as_deref());
+        let agents = model::agents(
+            &snapshot.sessions,
+            activity.and_then(Result::ok).unwrap_or_default(),
+        );
         let shown = model::shown(
             &snapshot.sessions,
             &page.filter,
@@ -91,14 +95,6 @@ impl SheprdWindow {
             &snapshot.hosts,
         );
         let totals = model::totals(&shown);
-        let activity = if matches!(
-            page.filter.scope,
-            sheprd_control_protocol::protocol::app::TraceFilter::All
-        ) {
-            Some(Ok(snapshot.activity.as_slice()))
-        } else {
-            page.activity.as_ref().map(|result| result.as_deref())
-        };
         let chart = match activity {
             Some(Ok(activity)) => chart::messages(
                 look,
@@ -310,7 +306,7 @@ impl SheprdWindow {
     }
 }
 
-fn header(look: &Look, page: &Page, pods: bool, cx: &mut Context<SheprdWindow>) -> Div {
+fn header(look: &Look, page: &Page) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -335,13 +331,6 @@ fn header(look: &Look, page: &Page, pods: bool, cx: &mut Context<SheprdWindow>) 
                         .child(fl!("traces-subtitle")),
                 ),
         )
-        .when(pods, |row| {
-            row.child(
-                look.button("traces-pods", fl!("traces-pods-title"), false)
-                    .debug_selector(|| "traces-pods".into())
-                    .on_click(cx.listener(|this, _, window, cx| this.open_pods(window, cx))),
-            )
-        })
         .child(
             div()
                 .flex_1()

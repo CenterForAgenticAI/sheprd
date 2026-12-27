@@ -247,6 +247,7 @@ struct MCPDetail: View {
         }
         if row.approved {
             Section("Connection") {
+                if let label = row.authenticationLabel { LabeledContent("Authentication", value: label) }
                 if row.auth == "oauth" && model.supports("login") {
                     Button(row.borrowed == true ? "Request sign-in transfer" : "Sign in on \(model.name)") {
                         review(row, "login")

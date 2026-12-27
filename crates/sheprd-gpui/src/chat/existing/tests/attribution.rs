@@ -102,7 +102,7 @@ fn selected_native_child_supplies_the_resume_identity() {
             .unwrap();
         assert_eq!(pid, 20);
         assert_eq!(
-            codex::session_matches(agent_args(Agent::Codex, &process.argv).unwrap(), SESSION),
+            codex::session_matches(observed_args(Agent::Codex, process).unwrap(), SESSION),
             expected
         );
     }

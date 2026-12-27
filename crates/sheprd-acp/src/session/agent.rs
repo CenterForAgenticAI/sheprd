@@ -285,6 +285,8 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {
+        // What the replay ends on belongs to it: it was kept when first sent.
+        self.close_message();
         self.loading = None;
         let mut value = match result {
             Ok(value) => value,
@@ -571,6 +573,25 @@ impl<R: FnMut(Update)> Session<R> {
             content.text = rest.to_owned();
         }
         self.commands.keep(&update);
+        match &update {
+            wire::SessionUpdate::AgentMessageChunk(chunk)
+                if project::is_own_chunk(chunk)
+                    && let wire::ContentBlock::Text(content) = &chunk.content =>
+            {
+                self.replayed_note = None;
+                let message = chunk.message_id.as_ref().map(|id| id.0.to_string());
+                self.agent_text(message, &content.text);
+                return;
+            }
+            wire::SessionUpdate::AgentMessageChunk(chunk)
+            | wire::SessionUpdate::AgentThoughtChunk(chunk)
+                if !project::is_own_chunk(chunk) => {}
+            wire::SessionUpdate::AgentMessageChunk(_)
+            | wire::SessionUpdate::AgentThoughtChunk(_)
+            | wire::SessionUpdate::UserMessageChunk(_)
+            | wire::SessionUpdate::ToolCall(_) => self.end_agent_text(),
+            _ => {}
+        }
         let mut changes = self.projector.update(&self.transcript, update, now_ms());
         // The note goes with the words that follow it, and with nothing
         // after something else began.
@@ -630,6 +651,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let fields = request.tool_call.fields;
         let title = fields.title.clone();
+        self.end_agent_text();
         let tool = self.projector.tool(&self.transcript, &call_id, |tool| {
             project::apply_fields(tool, fields);
         });
@@ -744,6 +766,7 @@ impl<R: FnMut(Update)> Session<R> {
         // Capture unresolved questions before the normal end-of-turn cleanup.
         let quota = self.quota_failure(result.as_ref().err());
         self.resolve_all();
+        self.end_agent_text();
         self.projector.close();
         if let Err(error) = &result
             && self.wait_for_network(error)
@@ -886,6 +909,7 @@ impl<R: FnMut(Update)> Session<R> {
             message.push_str(&stderr.join("\n"));
         }
         self.asked.clear();
+        self.end_agent_text();
         self.drop_guests(sheprd_chat_protocol::Rejection::NotReady);
         let pending: Vec<PermissionId> = self.transcript.permissions.iter().map(|p| p.id).collect();
         for id in pending {

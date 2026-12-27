@@ -147,3 +147,28 @@ fn links_are_told_apart_from_options() {
     assert!(!is_link(OsStr::new("--socket")));
     assert!(!is_link(OsStr::new("herdr-gpuix:")));
 }
+
+#[cfg(feature = "mcp")]
+#[test]
+fn a_server_link_names_a_record_and_nothing_else() {
+    const ID: &str = "6f1c2f0e-8a57-4c1e-9d0b-1f2e3d4c5b6a";
+    let link = Link::parse(&format!("sheprd://mcp?server={ID}")).unwrap();
+    assert_eq!(
+        link,
+        Link::Mcp {
+            server: ID.parse().unwrap()
+        }
+    );
+    assert_eq!(Link::parse(&link.to_url()).unwrap(), link);
+    for other in ["issues", "", &ID.to_uppercase(), &ID.replace('-', "")] {
+        assert_eq!(
+            Link::parse(&format!("sheprd://mcp?server={other}")),
+            Err(Error::Server),
+            "{other}"
+        );
+    }
+    // A page cannot claim how a sign-in went, or ask for one.
+    for claim in ["result=ok", "error=denied", "action=sign-in"] {
+        assert!(Link::parse(&format!("sheprd://mcp?server={ID}&{claim}")).is_err());
+    }
+}

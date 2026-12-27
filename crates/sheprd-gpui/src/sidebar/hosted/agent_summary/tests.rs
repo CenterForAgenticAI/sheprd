@@ -345,6 +345,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
         call_id: "bg-1".into(),
         detail: Some("Running cargo test".into()),
         finished_ms: None,
+        hidden_steps: Vec::new(),
         kind: ActivityKind::Shell,
         label: "cargo test".into(),
         started_ms: 1_000,

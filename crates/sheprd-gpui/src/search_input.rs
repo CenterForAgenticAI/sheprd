@@ -224,6 +224,14 @@ impl SearchInput {
         self.edit.marked.is_some()
     }
 
+    /// [`Self::clear`] for a secret: overwrites the typed text, and what
+    /// Ctrl-K cut, before dropping them.
+    pub(crate) fn clear_secret(&mut self, cx: &mut Context<Self>) {
+        zeroize::Zeroize::zeroize(&mut self.edit.text);
+        zeroize::Zeroize::zeroize(&mut self.killed);
+        self.clear(cx);
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         let changed = !self.edit.text.is_empty();
         self.edit = Editing::default();
