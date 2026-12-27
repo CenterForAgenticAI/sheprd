@@ -554,6 +554,13 @@ they ask for another. Choose the command by where the chat should run.
   stopped, or waits for the person. Do not poll it. Monitor workers on
   other hosts yourself. Restore with
   `on` or `enabled: true`. Keep the coordinating chat's alerts on.
+- **Telling a worker more**. Run
+  `sheprd chat message --pane ID --prompt TEXT` (or `--prompt-file PATH`) from
+  the chat that started it, to correct it while it works or give it more to do
+  after it finished. The pane is in its report and in `sheprd chat --json`. It
+  goes into the running turn when that agent takes prompts mid-turn, else after
+  it, and the worker wakes your chat again when done. A worker the person
+  stopped takes none (exit 1): leave it to them.
 - **You run in a terminal**: start the same CLI you run as, with the same
   options, such as the model and permission flags you were started with
   (`ps -o args= -p $PPID` from your shell usually shows your command line),
@@ -699,6 +706,7 @@ what Sheprd shows or keeps.
 | Start another agent like yourself, in a chat (see [Starting another agent](#starting-another-agent)) | `sheprd chat new --pane ID` from a chat, then `sheprd chat` for its status |
 | Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |
+| Tell a chat yours started something more, while it works or after | `sheprd chat message --pane ID --prompt TEXT` |
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |
 | Inspect a live chat's mobile inbox, organize it or cancel pending quota recovery | `sheprd chat inbox [--pane ID]` shows state. Supply settle, snooze --until-ms UNIX_MS, wake, reopen, undo or cancel before --pane. Scheduling recovery requires phone confirmation. |
 | Inspect available ACP providers and models for your chat, or switch its provider/agent or model (switches take effect at turn end when changing agents mid-turn) | `sheprd chat switch` lists providers and models; `sheprd chat switch claude`, `sheprd chat switch claude --model opus`, `sheprd chat switch --model MODEL` |

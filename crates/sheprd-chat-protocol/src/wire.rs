@@ -272,6 +272,13 @@ pub enum Command {
     ReportWorker {
         report: Box<crate::WorkerReport>,
     },
+    /// The chat that started this one has more to say to it. Sent only over
+    /// the local attach socket; refused with [`Rejection::NotCreator`] from
+    /// any other chat, and by programs before it as
+    /// [`Rejection::Unsupported`].
+    MessageWorker {
+        message: Box<crate::WorkerMessage>,
+    },
     /// Watches the pull request at `url` and wakes the agent when its checks
     /// fail or finish, a review or comment arrives, or it merges or closes
     /// ([`crate::watch`]); `each` also wakes it for every check that passes.
@@ -563,6 +570,12 @@ pub enum Rejection {
     /// A guest's prompt holds characters that do not show as themselves.
     #[error("the guest's prompt holds control, invisible, or direction-changing characters")]
     HiddenText,
+    /// Only the chat that started another one messages it.
+    #[error("only the chat that started that one can message it")]
+    NotCreator,
+    /// The person's stop stands until they write there themselves.
+    #[error("the person stopped that chat; it takes no messages until they write to it")]
+    StoppedByPerson,
     /// A command this program's version does not know, from a newer client.
     #[error("this chat program is older than Sheprd; start a new chat to use that")]
     Unsupported,

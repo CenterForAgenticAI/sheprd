@@ -1,5 +1,7 @@
 //! Workers waking the chat that delegated them.
 
+mod message;
+
 use std::time::{Duration, Instant};
 
 use super::*;

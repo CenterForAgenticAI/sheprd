@@ -189,7 +189,7 @@ impl HookSteer {
 
 impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
-    fn steers_now(&self) -> bool {
+    pub(super) fn steers_now(&self) -> bool {
         self.can_steer
             && self.recovery.deadline().is_none()
             && self.turn.is_some()

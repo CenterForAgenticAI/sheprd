@@ -23,7 +23,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL,
+    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, WorkerMessage,
 };
 
 /// Who sent a prompt the person did not type.
@@ -33,6 +33,8 @@ pub(super) enum Sender<'a> {
     Guest(&'a Guest),
     /// Sheprd itself, to tell the agent news.
     Sheprd(Automatic),
+    /// The agent of the chat that started this one, telling it more.
+    Creator,
 }
 
 /// Who sent `kind`, when it is a prompt the person did not type.
@@ -41,6 +43,9 @@ pub(super) fn sender_of(kind: &EntryKind) -> Option<Sender<'_>> {
         EntryKind::User {
             guest: Some(guest), ..
         } => Some(Sender::Guest(guest)),
+        EntryKind::User { text, .. } if text.starts_with(WorkerMessage::HEADER) => {
+            Some(Sender::Creator)
+        }
         EntryKind::User { text, .. } => Automatic::of(text).map(Sender::Sheprd),
         _ => None,
     }
@@ -51,7 +56,7 @@ impl Sender<'_> {
         match self {
             Self::Guest(_) => "icons/user.svg",
             Self::Sheprd(Automatic::PullRequests) => "icons/pull-request.svg",
-            Self::Sheprd(Automatic::Workers) => "icons/fan-out.svg",
+            Self::Sheprd(Automatic::Workers) | Self::Creator => "icons/fan-out.svg",
             Self::Sheprd(Automatic::Cpu) => "icons/cpu.svg",
         }
     }
@@ -62,7 +67,7 @@ impl Sender<'_> {
         match self {
             Self::Guest(_) => hues.purple,
             Self::Sheprd(Automatic::PullRequests) => hues.blue,
-            Self::Sheprd(Automatic::Workers) => hues.green,
+            Self::Sheprd(Automatic::Workers) | Self::Creator => hues.green,
             Self::Sheprd(Automatic::Cpu) => hues.yellow,
         }
     }
@@ -80,6 +85,7 @@ impl Sender<'_> {
                 tool = crate::notifications::safe_text(&guest.tool, MAX_GUEST_TOOL)
             ),
             Self::Sheprd(kind) => super::automatic::name(kind),
+            Self::Creator => crate::i18n::fl!("chat-automatic-creator"),
         }
     }
 
@@ -199,6 +205,7 @@ impl Row<'_> {
     pub(super) fn speaker_selector(&self) -> String {
         match self.sender() {
             Some(Sender::Guest(_)) => format!("chat-guest-{}", self.entry.id.0),
+            Some(Sender::Creator) => format!("chat-creator-{}", self.entry.id.0),
             _ => "chat-speaker".into(),
         }
     }

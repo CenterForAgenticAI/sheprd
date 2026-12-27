@@ -202,3 +202,27 @@ fn a_steered_update_opens_above_the_composer_and_folds_again(cx: &mut TestAppCon
     cx.simulate_click(row, Modifiers::default());
     assert!(cx.debug_bounds("chat-queue-open").is_none());
 }
+
+#[gpui::test]
+fn what_the_chat_that_started_this_one_adds_is_not_the_persons(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let told = format!(
+        "{}\n\nAdd a test.",
+        sheprd_chat_protocol::WorkerMessage::HEADER
+    );
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![user(1, "Fix it"), agent(2, "Done."), user(3, &told)];
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    view.update(cx, |view, cx| {
+        view.set_chat_layout_with(ChatLayoutMode::Timeline, |_| Ok(()), cx)
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-creator-3").is_some());
+    assert!(cx.debug_bounds("chat-creator-1").is_none());
+}

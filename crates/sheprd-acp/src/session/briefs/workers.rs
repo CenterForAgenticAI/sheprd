@@ -76,6 +76,11 @@ impl Reporter {
         }
     }
 
+    /// Reports to `endpoint` from now on: its creator may run elsewhere since.
+    pub(super) fn address(&mut self, endpoint: EndpointId) {
+        self.endpoint = endpoint;
+    }
+
     fn end(&mut self, state: WorkerState) {
         if self.failed {
             return;
@@ -359,7 +364,11 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Marks `text` as another agent's words once it shows.
-    fn know_report(&mut self, text: &str, from: Option<sheprd_chat_protocol::Agent>) -> u64 {
+    pub(super) fn know_report(
+        &mut self,
+        text: &str,
+        from: Option<sheprd_chat_protocol::Agent>,
+    ) -> u64 {
         let known = Known::of(text, from);
         let sum = known.sum;
         if self.briefs.known.len() >= MAX_KNOWN {
@@ -372,7 +381,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Whether the person stopped this chat and has not prompted it since.
-    fn stopped_by_person(&self) -> bool {
+    pub(super) fn stopped_by_person(&self) -> bool {
         if self.turn.is_some() {
             return self.inbox.stopping;
         }

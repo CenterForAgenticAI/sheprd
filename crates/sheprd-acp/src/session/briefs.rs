@@ -2,6 +2,7 @@
 //! chat was started with, and on a continued session the replayed prompts
 //! whose text matches one kept for it.
 
+mod message;
 mod workers;
 
 #[cfg(test)]
@@ -31,6 +32,9 @@ pub(super) struct Briefs {
     /// Tells the chat that started this one with a brief when it finishes,
     /// asks, or fails.
     reporter: Option<workers::Reporter>,
+    /// The first line of what it was started with, which its creator knows
+    /// it by.
+    task: Option<String>,
     /// The queued prompt that holds this chat's own workers' reports.
     reports: Option<CommandId>,
 }
@@ -87,6 +91,7 @@ impl<R: FnMut(Update)> Session<R> {
             && let Some(task) = task
             && let Some(creator) = creator
         {
+            self.briefs.task = Some(task.clone());
             self.briefs.reporter = Some(workers::Reporter::new(creator, task));
         }
     }
@@ -104,7 +109,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.briefs.parent = parent
             .as_ref()
             .map(|parent| super::pull_requests::Parent::new(parent.endpoint.clone()));
-        self.briefs.reporter = creator.map(|creator| workers::Reporter::new(creator, label(brief)));
+        let task = label(brief);
+        self.briefs.task = Some(task.clone());
+        self.briefs.reporter = creator.map(|creator| workers::Reporter::new(creator, task));
         self.transcript.delegation = parent.map(|parent| DelegatedTask::new(parent, brief));
     }
 

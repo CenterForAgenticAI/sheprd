@@ -311,6 +311,7 @@ pub fn dispatch(
         | Command::SwitchAgent { .. }
         | Command::AddPullRequest { .. }
         | Command::ReportWorker { .. }
+        | Command::MessageWorker { .. }
         | Command::WatchPullRequest { .. }
         | Command::UnwatchPullRequest { .. }
         | Command::WatchCpu { .. }

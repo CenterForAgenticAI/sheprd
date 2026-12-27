@@ -93,7 +93,7 @@ pub use rail_tab::{RailTab, RailTabs};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;
-pub use worker::{MAX_WORKER_TEXT, WorkerReport, WorkerState};
+pub use worker::{MAX_WORKER_TEXT, WorkerMessage, WorkerReport, WorkerState};
 
 #[cfg(test)]
 mod tests;

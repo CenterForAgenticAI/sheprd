@@ -728,6 +728,15 @@ works gather in one queued prompt. If the person stopped the parent, they wait
 held in its queue until **Send Now**. A parent that closed, exited, or was
 settled is not woken.
 
+The parent can say more to a worker, while it works or after, with `sheprd chat
+message --pane ID --prompt TEXT`. The CLI sends it to the worker's attach
+socket (`Command::MessageWorker`) with the parent's endpoint and thread, and the
+worker takes it only from the chat that started it. It is a prompt marked as
+another agent's: into the running turn when the agent takes prompts there, else
+after it, never stopping it. The worker then reports again when it is done, to
+where the parent runs now. A worker the person stopped refuses it until they
+write there themselves. The phone API and T3 do not relay it.
+
 Reports go over the parent's local socket, so a worker on another host does not
 send any, and neither does one whose pane is closed while it works.
 
