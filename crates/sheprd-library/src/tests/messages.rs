@@ -64,6 +64,30 @@ fn only_a_link_alone_in_its_paragraph_is_a_file() {
 }
 
 #[test]
+fn a_video_written_as_a_picture_is_a_file() {
+    let files = |text: &str| {
+        of_agent(text)
+            .into_iter()
+            .filter_map(|found| match found {
+                Found::File { target, label } => Some((target, label)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        files("Ready:\n\n![Simple tour](</tmp/a b.MP4> \"36 scenes\")\n\nDone."),
+        [("/tmp/a b.MP4".into(), "Simple tour".into())]
+    );
+    for text in [
+        "![shot](/tmp/a.png)",
+        "See ![clip](/tmp/a.mp4) here.",
+        "![web](https://example.com/a.mp4)",
+    ] {
+        assert!(files(text).is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn a_live_page_takes_its_title() {
     let page = |html: &str| {
         of_agent(&format!("Look:\n\n```html\n{html}\n```"))
