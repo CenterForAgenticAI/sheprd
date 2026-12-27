@@ -259,3 +259,34 @@ async fn room_given_back_stays_charged_until_the_peer_used_it() {
     session.read(1, std::time::Instant::now());
     assert!(relay.hub.reserve_buffer(address, rest).is_some());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_the_relay_itself_slows_is_not_ended() {
+    // Slower than a stuck session may be, with no room to stretch.
+    let relay = start_both(&options(Limits {
+        max_buffer: u64::from(2 * 2 * BASE + 2 * 2 * SESSION + EXTRA / 2),
+        max_frame: 4 * 1024,
+        session_bandwidth: 16 * 1024,
+        ..Limits::default()
+    }))
+    .await;
+    let key = signing_key(64);
+    let route = RouteId::of(key.verifying_key());
+    let (listener, ..) = &quic_listen(&relay, &key).await;
+    let phone = connect_with(relay.quic, relay.pin, client_transport())
+        .await
+        .unwrap();
+    let ((dialed, _send, mut recv), (mut to_phone, _from)) =
+        tokio::join!(quic_dial(&phone, route), quic_accept(listener));
+    assert_eq!(dialed, Status::Ok);
+    let writer = tokio::spawn(async move {
+        let chunk = vec![1; 16 * 1024];
+        while to_phone.write_all(&chunk).await.is_ok() {}
+    });
+    let mut buffer = vec![0; 16 * 1024];
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(6) {
+        recv.read(&mut buffer).await.unwrap().expect("ended");
+    }
+    writer.abort();
+}

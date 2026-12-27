@@ -13,11 +13,10 @@
 use crate::hub::Window;
 #[cfg(feature = "quic-server")]
 use crate::quic::{Need, SESSION, Way};
-#[cfg(feature = "quic-server")]
-use std::time::Duration;
 use std::{
     pin::pin,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
 };
 use tokio::time::Instant;
 
@@ -49,6 +48,10 @@ pub(super) struct Flow {
     hungry: AtomicBool,
     /// It finds nothing to read now.
     waiting: AtomicBool,
+    /// One of the relay's own limits held it back since the last turn.
+    held: AtomicBool,
+    /// One holds it back now.
+    holding: AtomicBool,
 }
 
 impl Flow {
@@ -66,6 +69,24 @@ impl Flow {
             turn
         })
         .await
+    }
+
+    /// Runs `limit`, a wait on one of the relay's own bandwidth limits: what
+    /// is slow for that reason is not the peer's doing.
+    pub(super) async fn hold(&self, limit: impl Future<Output = Duration>) -> Duration {
+        self.holding.store(true, Relaxed);
+        let wait = limit.await;
+        self.holding.store(false, Relaxed);
+        if !wait.is_zero() {
+            self.held.store(true, Relaxed);
+        }
+        wait
+    }
+
+    /// Whether the relay's own limits held the pump back since the last call.
+    #[cfg_attr(not(feature = "quic-server"), allow(dead_code))]
+    fn limited(&self) -> bool {
+        self.held.swap(false, Relaxed) || self.holding.load(Relaxed)
     }
 
     /// Whether the source always had more than the pump took since the last
@@ -125,7 +146,7 @@ impl Stretch {
         for (from, flow) in flows.iter().enumerate() {
             let moved = carried[from].saturating_sub(self.carried[from]);
             self.carried[from] = carried[from];
-            let backlogged = flow.backlogged();
+            let (backlogged, limited) = (flow.backlogged(), flow.limited());
             let quiet = &mut self.quiet[from];
             let mut held_up = false;
             if let Some(source) = &mut self.windows[from] {
@@ -136,8 +157,10 @@ impl Stretch {
                     fills(moved, elapsed, source.round_trip()).then_some(Need::Speed)
                 };
                 size(source, Way::Receive, need, &mut quiet[0]);
-                held_up =
-                    backlogged && trickles(moved, elapsed) && !source.is_stretched(Way::Receive);
+                held_up = backlogged
+                    && !limited
+                    && trickles(moved, elapsed)
+                    && !source.is_stretched(Way::Receive);
             }
             if let Some(sink) = &mut self.windows[1 - from] {
                 let need = fills(moved, elapsed, sink.round_trip()).then_some(Need::Speed);

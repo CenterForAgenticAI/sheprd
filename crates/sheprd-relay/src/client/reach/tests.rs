@@ -206,3 +206,26 @@ fn a_websocket_stands_in_only_where_it_protects_enough() {
     assert!(!socket_will_do(false, false, true));
     assert!(!socket_will_do(false, true, true));
 }
+
+#[tokio::test]
+async fn an_answer_is_not_mistaken_for_a_network_without_udp() {
+    use quinn::ConnectionError::{Reset, TimedOut};
+    let reach = |answers: Option<SocketAddr>| async move {
+        reach_unless_blocked(&addresses(), |address| async move {
+            let error = if answers == Some(address) {
+                Reset
+            } else {
+                TimedOut
+            };
+            Err::<(), _>(Error::Connection(error))
+        })
+        .await
+        .unwrap_err()
+    };
+    assert!(blocked(&reach(None).await));
+    // Whichever address answered, however many stayed silent.
+    for address in addresses() {
+        let error = reach(Some(address)).await;
+        assert!(matches!(error, Error::Connection(Reset)), "{error:?}");
+    }
+}

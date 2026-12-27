@@ -10,7 +10,12 @@ use crate::{
     pin::Pin,
 };
 use quinn::Connection;
-use std::{future::Future, net::SocketAddr, time::Duration};
+use std::{
+    future::Future,
+    net::SocketAddr,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 /// How long reading `/v1/info` may take.
 const INFO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -104,7 +109,7 @@ pub async fn reach_listen_or_socket(
     };
     let pin = trusted(pin(quic)?, expected)?;
     let addresses = addresses(endpoint, quic.port).await?;
-    let reached = first_reachable(&addresses, ATTEMPT, |address| async move {
+    let reached = reach_unless_blocked(&addresses, |address| async move {
         tokio::time::timeout(ATTEMPT, connect(address, pin))
             .await
             .unwrap_or(Err(Error::Connection(quinn::ConnectionError::TimedOut)))
@@ -115,6 +120,45 @@ pub async fn reach_listen_or_socket(
         Err(error) if blocked(&error) && socket => Ok(Reached::Socket(info)),
         Err(error) => Err(error),
     }
+}
+
+/// [`first_reachable`], but what an address answered is reported over
+/// another's silence: a relay that is there and not trusted, or refuses,
+/// must not look like a network that carries no UDP.
+async fn reach_unless_blocked<C, F>(
+    addresses: &[SocketAddr],
+    mut connect: impl FnMut(SocketAddr) -> F,
+) -> Result<C>
+where
+    F: Future<Output = Result<C>>,
+{
+    let answer = Mutex::new(None);
+    let reached = first_reachable(addresses, ATTEMPT, |address| {
+        let connecting = connect(address);
+        let answer = &answer;
+        async move {
+            let tried = connecting.await;
+            match tried {
+                Err(error) if answered(&error) => {
+                    let silence = Error::Connection(quinn::ConnectionError::TimedOut);
+                    *answer.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+                    Err(silence)
+                }
+                tried => tried,
+            }
+        }
+    })
+    .await;
+    let answer = answer.into_inner().unwrap_or_else(PoisonError::into_inner);
+    match (reached, answer) {
+        (Err(_), Some(answer)) => Err(answer),
+        (reached, _) => reached,
+    }
+}
+
+/// Whether `error` came from the other side, or from what it sent.
+fn answered(error: &Error) -> bool {
+    matches!(error, Error::Connection(error) if *error != quinn::ConnectionError::TimedOut)
 }
 
 /// Whether a WebSocket protects enough to stand in for QUIC. A pinned

@@ -190,19 +190,19 @@ async fn pump(
         };
         let length = bytes.len();
         if let Some(throttle) = lane.session {
-            let wait = throttle.take(length).await;
+            let wait = lane.flow.hold(throttle.take(length)).await;
             if !wait.is_zero() {
                 metrics.throttled(Throttled::Session, wait);
             }
         }
         if let (true, Some(slow)) = (lane.ledger.slow.load(Relaxed), lane.slow) {
-            let wait = slow.take(length).await;
+            let wait = lane.flow.hold(slow.take(length)).await;
             if !wait.is_zero() {
                 metrics.throttled(Throttled::Budget, wait);
             }
         }
         if let Some(total) = session.hub().total_throttle(direction) {
-            let wait = total.take(length).await;
+            let wait = lane.flow.hold(total.take(length)).await;
             if !wait.is_zero() {
                 metrics.throttled(Throttled::Total, wait);
             }
