@@ -66,6 +66,7 @@ WEAKENING = re.compile(
 
 # Lines that decide which checks run: conditions, loops, and match arms.
 BRANCH_LINE = re.compile(r"\b(?:if|else|match|when|switch|case|default|guard|while|for)\b|=>|->")
+MODIFIERS = ("private", "internal", "protected", "public", "override", "suspend", "inline", "data", "companion")
 BRANCHES = {"rs": ("if", "match", "while", "for"), "swift": ("if", "guard", "switch", "while", "for"),
             "kt": ("if", "when", "while", "for")}
 
@@ -183,8 +184,9 @@ def is_test(language, name, attributes, signature):
     if any(re.match(r"@(?:\w+\.)*(?:Test|ParameterizedTest)\b", mark) for mark in marks):
         return True
     # XCTest calls what takes and returns nothing.
-    return (language == "swift" and name.startswith("test") and signature[:2] == ["(", ")"]
-            and signature[2:] in (["{"], ["async"], ["throws"]))
+    signature = " ".join(signature)
+    return (language == "swift" and name.startswith("test")
+            and re.match(r"\( \) (?:async )?(?:throws )?\{", signature) is not None)
 
 
 def helper(tokens, index):
@@ -195,8 +197,12 @@ def helper(tokens, index):
     if tokens[end:end + 1] == ["{"]:
         end = closing(tokens, end)
     elif tokens[end:end + 1] == ["="]:
-        # To the next declaration: where the expression ends takes a parser.
-        while end < len(tokens) and tokens[end] not in ("fun", "class", "object", "@", "}"):
+        # To the next line that declares something, or the end of the block:
+        # where the expression itself ends takes a parser.
+        while end < len(tokens) and tokens[end] != "}":
+            declares = tokens[end] in ("fun", "class", "@") or tokens[end] in MODIFIERS
+            if tokens[end - 1] == "\n" and declares:
+                break
             end = closing(tokens, end) if tokens[end] in "([{" else end + 1
     return joined(tokens[index:end])
 
@@ -243,7 +249,7 @@ def units(path, text):
         if token in ("fn", "func", "fun") and following[0] not in ("(", ""):
             function = following[0]
             found.append(("function", *attributes, function))
-            if not is_test(language, function, attributes, tokens[index + 2:index + 5]):
+            if not is_test(language, function, attributes, tokens[index + 2:index + 7]):
                 found.append(("helper", function, helper(tokens, index)))
             attributes = []
         elif token in (";", "{", "}"):
