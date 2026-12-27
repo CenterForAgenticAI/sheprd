@@ -1,5 +1,6 @@
 //! The index, open: the schema, writes from a scan, and the reads the CLI
 //! and the app need (sessions, events, activity).
+mod activity;
 mod files;
 mod habits;
 mod overlap;
@@ -12,7 +13,7 @@ pub use search::{SearchQuery, SessionMatch};
 
 use crate::{
     Error, Host, Result,
-    model::{Activity, Event, EventKind, Session, Visibility},
+    model::{Event, EventKind, Session, Visibility},
     parse::{Meta, Parser},
     usage::Usage,
 };
@@ -375,7 +376,10 @@ impl Store {
                 known: SCHEMA_VERSION,
             });
         }
-        if found == SCHEMA_VERSION && has_perf_indexes(&connection)? {
+        if found == SCHEMA_VERSION
+            && has_perf_indexes(&connection)?
+            && activity::installed(&connection)?
+        {
             connection.execute_batch(CURSOR_INDEX)?;
             return Ok(Self {
                 connection,
@@ -420,6 +424,7 @@ impl Store {
             crate::sync::retention::maintain(&transaction)?;
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
+        activity::install(&transaction)?;
         transaction.commit()?;
         crate::sync::retention::reclaim(&connection);
         Ok(Self {
@@ -517,52 +522,6 @@ impl Store {
     /// The events of `session_id` from `seq` on, oldest first.
     pub fn events(&self, session_id: &str, from: i64, limit: usize) -> Result<Vec<Event>> {
         events_on(&self.connection, session_id, from, limit)
-    }
-
-    /// Sessions and messages per UTC day and agent since `since` (Unix
-    /// milliseconds), oldest day first.
-    pub fn activity(&self, since: i64) -> Result<Vec<Activity>> {
-        self.activity_for(since, i64::MAX, None)
-    }
-
-    /// Daily totals over a bounded interval and optional source-host set.
-    /// `None` includes every host; an empty set deliberately includes none.
-    pub fn activity_for(
-        &self,
-        since: i64,
-        until: i64,
-        hosts: Option<&[&str]>,
-    ) -> Result<Vec<Activity>> {
-        let hosts = hosts.map(|hosts| serde_json::json!(hosts).to_string());
-        let mut statement = self.connection.prepare_cached(
-            "SELECT date(e.at / 1000, 'unixepoch') AS day, s.agent,
-                    count(DISTINCT e.session_id), count(*)
-             FROM events e JOIN sessions s USING (session_id)
-             WHERE e.at >= ?1 AND e.at <= ?2 AND e.kind IN ('user', 'agent')
-               AND (?3 IS NULL OR s.host_id IN (SELECT value FROM json_each(?3)))
-             GROUP BY day, s.agent ORDER BY day, s.agent",
-        )?;
-        let rows = statement.query_map(params![since, until, hosts], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get(2)?,
-                row.get(3)?,
-            ))
-        })?;
-        let mut activity = Vec::new();
-        for row in rows {
-            let (day, agent, sessions, messages) = row?;
-            if let Some(agent) = AgentKind::parse(&agent) {
-                activity.push(Activity {
-                    day,
-                    agent,
-                    sessions,
-                    messages,
-                });
-            }
-        }
-        Ok(activity)
     }
 }
 
