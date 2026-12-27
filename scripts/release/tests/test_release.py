@@ -628,8 +628,7 @@ class ReleaseTests(unittest.TestCase):
         hdiutil_calls = [c for c in calls if c[:2] == ["hdiutil", "create"]]
         self.assertTrue(hdiutil_calls)
         for call in hdiutil_calls:
-            self.assertIn("-imagekey", call)
-            self.assertEqual(call[call.index("-imagekey") + 1], "zlib-level=9")
+            self.assertEqual(call[call.index("-format") + 1], "ULMO")
         restores = [c for c in calls if c[:5] == ["security", "list-keychains", "-d", "user", "-s"]]
         self.assertTrue(restores)
         originals = ["/mock/login keychain-db", "/mock/system.keychain"]
