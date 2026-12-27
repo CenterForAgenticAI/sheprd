@@ -144,7 +144,7 @@ fn commands_name_what_they_check() {
             .into_iter()
             .filter_map(|step| match step {
                 Step::Check(found) => Some(found.check),
-                Step::Edit | Step::Unknown => None,
+                Step::Edit | Step::Move(_) | Step::Unknown => None,
             })
             .collect::<Vec<_>>()
     };
@@ -352,4 +352,100 @@ fn a_failure_printed_early_is_not_missed() {
         text: "test result: ok. 9 passed".into(),
     });
     assert_eq!(verdict(vec![edit("a.rs"), tool]), Verdict::Failed);
+}
+
+#[test]
+fn a_failure_stands_until_its_own_folder_passes() {
+    let after = |calls: &[(&str, ToolStatus)]| {
+        let mut tools = vec![edit("a.rs")];
+        tools.extend(calls.iter().map(|(command, status)| run(command, *status)));
+        verdict(tools)
+    };
+    // The shell may be where an earlier call left it.
+    for between in [
+        "cd ../b",
+        "cd ../b && ls",
+        "cd /work/b",
+        "cd \"$OTHER\"",
+        "cd -",
+        "pushd ../b",
+        "ls || cd ../b",
+    ] {
+        assert_eq!(
+            after(&[
+                ("cd a", OK),
+                ("cargo test", FAILED),
+                (between, OK),
+                ("cargo test", OK),
+            ]),
+            Verdict::Failed,
+            "{between}"
+        );
+    }
+    assert_eq!(
+        after(&[
+            ("cd x && cd a && cargo test", FAILED),
+            ("cd y && cd a && cargo test", OK),
+        ]),
+        Verdict::Failed
+    );
+    for (first, then) in [
+        ("cargo test", "cargo test"),
+        ("cd app && cargo test", "cd app && cargo test"),
+        ("cd /work/a && cargo test", "cd /work/a && cargo test"),
+        ("cd /work/a; cargo test", "cd /work/b/../a && cargo test"),
+    ] {
+        assert_eq!(
+            after(&[(first, FAILED), ("git status", OK), (then, OK)]),
+            Verdict::Proven,
+            "{first}"
+        );
+    }
+    // There and back.
+    assert_eq!(
+        after(&[
+            ("cargo test", FAILED),
+            ("cd web", OK),
+            ("ls", OK),
+            ("cd ..", OK),
+            ("cargo test", OK),
+        ]),
+        Verdict::Proven
+    );
+}
+
+#[test]
+fn a_sub_agents_shell_moves_on_its_own() {
+    let moved = Tool {
+        parent: Some("task".into()),
+        ..run("cd web", OK)
+    };
+    assert_eq!(
+        verdict(vec![
+            edit("a.rs"),
+            run("cargo test", FAILED),
+            moved,
+            run("cargo test", OK),
+        ]),
+        Verdict::Proven
+    );
+}
+
+#[test]
+fn saving_a_checks_output_does_not_make_it_stale() {
+    for command in [
+        "cargo test --message-format=json > results.json",
+        "cargo test > results.json 2>&1",
+        "just test &> out.json",
+    ] {
+        assert_eq!(
+            verdict(vec![edit("a.rs"), run(command, OK)]),
+            Verdict::Proven,
+            "{command}"
+        );
+    }
+    assert_eq!(
+        verdict(vec![run("cargo test && echo x > a.rs", OK)]),
+        Verdict::Stale
+    );
 }

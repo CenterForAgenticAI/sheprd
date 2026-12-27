@@ -16,6 +16,8 @@ pub(super) enum Step {
     Check(Found),
     /// It changed code.
     Edit,
+    /// What follows runs in this folder, when it says which.
+    Move(Option<String>),
     /// It may have changed code.
     Unknown,
 }
@@ -29,9 +31,8 @@ pub(super) struct Found {
     pub(super) decides: bool,
     /// Whether nothing runs after it, so the command's failure is its own.
     pub(super) last: bool,
-    /// What it ran and where, to tell a run of the same check again from one
-    /// of other code.
-    pub(super) scope: String,
+    /// What it ran, to tell the same check run again from one of other code.
+    pub(super) words: String,
 }
 
 /// What `script` does. `cut` is whether more of it follows, unseen.
@@ -39,7 +40,6 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
     let parts = shell::split(script);
     let pipefail = parts.first().is_some_and(sets_pipefail);
     let mut steps = Vec::new();
-    let mut folder = String::new();
     for (index, part) in parts.iter().enumerate() {
         for inner in &part.inner {
             steps.extend(changes(inner));
@@ -48,9 +48,10 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
             steps.push(Step::Unknown);
         }
         let words = words(part);
-        if words.first() == Some(&"cd") {
-            folder = part.text.trim().to_owned();
-        }
+        let sure = part.then != Then::Or && (index == 0 || parts[index - 1].then != Then::Or);
+        steps.extend(moves(&words, sure));
+        // A shell opens these files before it runs the command.
+        steps.extend(part.writes.iter().filter_map(|path| written(path)));
         if let Some(check) = classify(&words) {
             // After a `||` it may never have run.
             let ran = parts[..index].iter().all(|part| part.then != Then::Or);
@@ -65,17 +66,34 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
                 check,
                 decides,
                 last: !cut && index + 1 == parts.len(),
-                scope: format!("{folder}\n{}", words.join(" ")),
+                words: words.join(" "),
             }));
         } else if !words.is_empty() {
             steps.extend(change(&words));
         }
-        steps.extend(part.writes.iter().filter_map(|path| written(path)));
     }
     if cut {
-        steps.push(Step::Unknown);
+        steps.extend([Step::Move(None), Step::Unknown]);
     }
     steps
+}
+
+/// Where `words` moves the shell to; `sure` is whether they surely ran.
+fn moves(words: &[&str], sure: bool) -> Option<Step> {
+    let folder = match words {
+        ["cd"] => Some("~"),
+        ["cd", folder] => Some(unquoted(folder)),
+        _ if words
+            .iter()
+            .any(|word| matches!(*word, "cd" | "popd" | "pushd")) =>
+        {
+            None
+        }
+        _ => return None,
+    };
+    let folder =
+        folder.filter(|folder| sure && *folder != "-" && !folder.contains(['$', '(', '`']));
+    Some(Step::Move(folder.map(str::to_owned)))
 }
 
 fn words(part: &Part) -> Vec<&str> {

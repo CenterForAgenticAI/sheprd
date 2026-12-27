@@ -11,10 +11,16 @@
 // i18n: migrated
 
 mod command;
+mod place;
 mod shell;
 
-use self::command::{Found, Step};
+use self::{
+    command::{Found, Step},
+    place::Place,
+};
 use super::view::tool_command;
+use std::collections::HashMap;
+
 use sheprd_chat_protocol::{EntryKind, Tool, ToolContent, ToolKind, ToolStatus, Transcript};
 
 /// What a check looks at.
@@ -66,18 +72,30 @@ pub(crate) struct Proof {
 struct Run {
     check: Check,
     outcome: Outcome,
-    scope: String,
     /// Its call failed, though maybe not over this check.
     suspect: bool,
+    words: String,
+}
+
+/// What of a call says how the code stands.
+enum Event<'a> {
+    /// The call starts, made by this sub-agent or by the agent itself.
+    Call(Option<&'a str>),
+    Move(Option<String>),
+    Run(Run),
 }
 
 impl Proof {
     pub(crate) fn of(transcript: &Transcript) -> Self {
         let mut proof = Self::default();
-        let mut runs: Vec<Run> = Vec::new();
+        // Newest first, back to the last change of code.
+        let mut events = Vec::new();
         // Whether what comes before may not be the code as it stands.
         let mut changed = false;
-        'calls: for entry in transcript.entries.iter().rev() {
+        for entry in transcript.entries.iter().rev() {
+            if proof.edited && proof.earlier {
+                break;
+            }
             let EntryKind::Tool(tool) = &entry.kind else {
                 continue;
             };
@@ -102,24 +120,19 @@ impl Proof {
                         changed = true;
                     }
                     Step::Unknown => changed = true,
+                    Step::Move(folder) => events.push(Event::Move(folder)),
                     Step::Check(_) if changed => proof.earlier = true,
-                    Step::Check(found) => {
-                        if !runs.iter().any(|run| run.scope == found.scope) {
-                            runs.push(Run {
-                                check: found.check,
-                                outcome: ended(tool, &found, alone),
-                                scope: found.scope,
-                                suspect: tool.status == ToolStatus::Failed,
-                            });
-                        }
-                    }
-                }
-                if proof.edited && proof.earlier {
-                    break 'calls;
+                    Step::Check(found) => events.push(Event::Run(Run {
+                        check: found.check,
+                        outcome: ended(tool, &found, alone),
+                        suspect: tool.status == ToolStatus::Failed,
+                        words: found.words,
+                    })),
                 }
             }
+            events.push(Event::Call(tool.parent.as_deref()));
         }
-        proof.checks = summed(&runs);
+        proof.checks = summed(&newest(events));
         proof
     }
 
@@ -181,6 +194,39 @@ fn is_prose(path: &str) -> bool {
         name.as_str(),
         "authors" | "changelog" | "license" | "readme"
     )
+}
+
+/// The newest run of each command in each folder, newest first, from
+/// `events`, newest first too.
+///
+/// Some agents keep one shell for all their calls and some start each call
+/// afresh, so two runs are of one folder only when they are either way.
+fn newest(events: Vec<Event<'_>>) -> Vec<Run> {
+    let mut runs: Vec<(Place, Place, Run)> = Vec::new();
+    // Where each agent's kept shell is.
+    let mut shells: HashMap<Option<&str>, Place> = HashMap::new();
+    let mut agent = None;
+    let mut afresh = Place::default();
+    for (nth, event) in events.into_iter().rev().enumerate() {
+        let kept = shells.entry(agent).or_default();
+        match event {
+            Event::Call(caller) => {
+                agent = caller;
+                afresh = Place::default();
+            }
+            Event::Move(folder) => {
+                kept.go(folder.as_deref(), nth);
+                afresh.go(folder.as_deref(), nth);
+            }
+            Event::Run(run) => {
+                runs.retain(|(shell, call, earlier)| {
+                    (shell, call, &earlier.words) != (&*kept, &afresh, &run.words)
+                });
+                runs.push((kept.clone(), afresh.clone(), run));
+            }
+        }
+    }
+    runs.into_iter().rev().map(|(.., run)| run).collect()
 }
 
 /// How each kind of check ended, from the newest run of each command.
