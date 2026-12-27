@@ -383,7 +383,7 @@ impl SheprdWindow {
 
     // During paint GPUI marks the window dirty but does not run its observers.
     // Notify after the frame so the body and the layout both see new geometry.
-    fn hosted_layout_changed(cx: &mut Context<Self>) {
+    pub(crate) fn hosted_layout_changed(cx: &mut Context<Self>) {
         let id = cx.entity_id();
         cx.defer(move |cx| cx.notify(id));
     }
