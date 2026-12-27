@@ -17,8 +17,8 @@ and main.
 
 Prints GitHub step outputs:
   full           `true` for every platform and the whole workspace
-  every_leg      `true` for the legs a pull request leaves to main and the
-                 merge queue: Windows ARM64 and the macOS all-features pass
+  every_leg      `true` for the leg a pull request leaves to main and the
+                 merge queue: the macOS all-features pass
   windows        `true` when Windows runs too (never without `full`)
   cargo_scope    `--workspace`, `-p NAME ...`, or empty when no crate changed
   gpui           `true` when sheprd-gpui is in scope

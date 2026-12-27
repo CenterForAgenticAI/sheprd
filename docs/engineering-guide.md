@@ -219,11 +219,10 @@ what was deferred to CI.
   runs workspace tests with default and all features, including headless UI and
   CLI tests, split like `checks` into parallel `default` and `all` legs. The
   `windows-native` job runs `live_gui` (the `test-gui` and `test-sidebar`
-  equivalents) against a pinned `herdr.exe` on both Windows runners, with
-  every platform, when what the app is built from changes
-  (`scripts/ci-changes.sh`), except the live-daemon test on ARM64, where the
-  emulated daemon ignores Enter; its release-mode performance budget runs
-  on main and in the merge queue only. The optimized Windows build and its
+  equivalents) against a pinned `herdr.exe`, with every platform, when what
+  the app is built from changes (`scripts/ci-changes.sh`); its release-mode
+  performance budget runs on main and in the merge queue only. Both jobs run
+  on x64. The optimized Windows build and its
   installer run in `windows-package` when their inputs change, with every
   platform, and in
   the release workflow, which only smoke-tests the CLI of the bytes it ships
@@ -240,9 +239,10 @@ what was deferred to CI.
   run every platform over the whole workspace, except that such a pull
   request runs Windows only for what a Windows build reads: not for macOS
   files, `cfg` gates naming only macOS or Apple, or the `macos` label. Even
-  then it leaves the Windows ARM64 and macOS all-features legs to the merge
-  queue and `main`, unless it carries the `full-ci` label (a fork's never
-  runs the macOS one). A merge does not cancel the CI run in progress on
+  then it leaves the macOS all-features leg to the merge queue and `main`,
+  unless it carries the `full-ci` label (a fork's never runs it). CI runs no
+  tests on Windows ARM64: the release workflow builds, installs, and
+  smoke-tests it on every merge to `main` that publishes a beta. A merge does not cancel the CI run in progress on
   `main`; the newest commit runs after it. The
   Android release APK and Play bundle build on `main`, not on pull requests.
   The full dependency advisory check runs there and weekly; a pull request
