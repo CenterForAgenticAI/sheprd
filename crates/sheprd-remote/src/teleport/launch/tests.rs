@@ -26,6 +26,7 @@ fn pane(agent: Option<&str>, session: Option<AgentSession>) -> Pane {
         agent: agent.map(Into::into),
         agent_session: session,
         status: super::super::snapshot::PaneStatus::Idle,
+        tokens: Default::default(),
     }
 }
 

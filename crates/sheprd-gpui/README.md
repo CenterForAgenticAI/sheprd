@@ -2711,6 +2711,19 @@ reported session, is asked first to write a handoff note to
 Codex, opencode and pi, then starts with that note. Anything nothing can continue
 is listed as skipped.
 
+A Sheprd chat (`sheprd-acp` in a Herdr 1, Herdr 2, or tmux terminal) moves its
+thread, the record and transcript clients show, beside its agent's session, for
+the agents above that a chat runs. Teleport finds the chat by the endpoint its
+terminal reports and asks it, through `sheprd-acp chat-state`, for its session,
+thread, and newest entry. It must be idle, and the newest entry must be the
+same until the source stops. `chat-export` and `chat-import` carry the thread,
+with checkout paths rewritten in its transcript, and the destination runs
+`sheprd-acp --resume SESSION --thread THREAD AGENT`. The source stops only
+after the chat there reports that session and thread and is idle. A chat with
+no messages, or whose agent's storage is unknown, starts afresh, which the
+review lists. A host whose `sheprd-acp` lacks these commands is refused at the
+review. Attachments, panels in the chat's sidebar, and drafts stay behind.
+
 Herdr can resume Devin, Droid, Kimi, Mastra Code, Hermes, Qoder, Qwen Code, Kilo,
 Cursor Agent, Antigravity and Grok sessions too, but only on the host that
 stores them. Teleport does not yet know where these agents store their

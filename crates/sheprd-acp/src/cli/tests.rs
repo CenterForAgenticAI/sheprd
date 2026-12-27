@@ -16,6 +16,7 @@ mod session_helpers;
 mod t3;
 mod traces;
 mod transcripts;
+mod transfer;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()

@@ -122,6 +122,8 @@ pub(crate) enum Parsed {
         json: bool,
     },
     Session(crate::session_helpers::Command),
+    /// Carry a chat's thread between computers.
+    Transfer(crate::transfer::Command),
     /// What this host's chats sent, for the computers that read it.
     Library(crate::library::Command),
     /// This host's index of agent sessions.
@@ -272,6 +274,12 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
     match args.peek().and_then(|arg| arg.to_str()) {
         Some("session-report" | "session-discover" | "session-convert" | "session-install") => {
             return session_helpers::parse(args);
+        }
+        Some("chat-state" | "chat-export" | "chat-import") => {
+            let Some(args) = unless_help(args) else {
+                return Ok(Parsed::Help);
+            };
+            return crate::transfer::parse(args).map(Parsed::Transfer);
         }
         #[cfg(feature = "integration-test")]
         Some("mockup" | "mockup-serve") => {

@@ -44,6 +44,8 @@ teleport-too-many-tabs = Too many tabs are open to add { $count ->
 # $agent the agent that continues, $command the command line.
 teleport-pane-shell = Shell
 teleport-pane-resume = { $agent }: resume session
+teleport-pane-resume-chat = { $agent } chat: continue with its history
+teleport-pane-new-chat = { $agent } chat: start a new one, its history stays here
 teleport-pane-handoff-again = { $program }: handoff note, then start again
 teleport-pane-handoff-to = { $program }: handoff note, continued by { $agent }
 teleport-pane-start = Start { $command }

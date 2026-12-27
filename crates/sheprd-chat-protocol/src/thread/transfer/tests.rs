@@ -1,0 +1,146 @@
+use super::*;
+use crate::{
+    Entry, EntryKind,
+    continuation::Fence,
+    thread::{Thread, file},
+};
+
+fn message(id: u64, text: &str) -> Entry {
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::Agent { text: text.into() },
+    }
+}
+
+fn keep(dir: &Path, id: ThreadId, entries: &[Entry]) {
+    let mut thread = Thread::new(id, Agent::Claude);
+    thread.opened("session-1");
+    Record {
+        created_ms: 1,
+        cwd: "/here/work".into(),
+        thread,
+        title: "Fix /here/work".into(),
+        updated_ms: 2,
+    }
+    .write(dir)
+    .unwrap();
+    file::Writer::open(dir, &id)
+        .unwrap()
+        .append(&entries.iter().collect::<Vec<_>>())
+        .unwrap();
+}
+
+fn packed(dir: &Path, id: ThreadId) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    export(dir, id, &mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn a_thread_arrives_whole_in_its_new_folder() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let id = ThreadId::random();
+    let entries = [message(1, "one"), message(2, "two\nlines")];
+    keep(from.path(), id, &entries);
+
+    let bytes = packed(from.path(), id);
+    assert_eq!(
+        import(to.path(), Path::new("/there/work"), bytes.as_slice()).unwrap(),
+        id
+    );
+
+    let record = Record::read(&record_path(to.path(), &id)).unwrap();
+    assert_eq!(record.cwd, Path::new("/there/work"));
+    assert_eq!(
+        record.thread.current().unwrap().session.as_deref(),
+        Some("session-1")
+    );
+    let kept = file::Contents::read(&transcript_path(to.path(), &id)).unwrap();
+    assert_eq!(kept.entries, entries);
+}
+
+#[test]
+fn a_thread_coming_back_replaces_the_copy_left_here_and_keeps_its_transcript() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let id = ThreadId::random();
+    keep(from.path(), id, &[message(1, "one"), message(2, "newer")]);
+    keep(to.path(), id, &[message(1, "one")]);
+    let path = transcript_path(to.path(), &id);
+    let old = fs::read(&path).unwrap();
+
+    import(
+        to.path(),
+        Path::new("/here/work"),
+        packed(from.path(), id).as_slice(),
+    )
+    .unwrap();
+
+    let entries = file::Contents::read(&path).unwrap().entries;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(
+        fs::read(path.with_extension(REPLACED_EXTENSION)).unwrap(),
+        old
+    );
+}
+
+#[test]
+fn a_thread_a_chat_holds_or_another_move_fenced_is_left_alone() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let id = ThreadId::random();
+    keep(from.path(), id, &[message(1, "one")]);
+    let bytes = packed(from.path(), id);
+    let cwd = Path::new("/there");
+
+    let lock = Lock::acquire(to.path(), &id).unwrap();
+    assert!(matches!(
+        import(to.path(), cwd, bytes.as_slice()),
+        Err(Error::Locked)
+    ));
+    drop(lock);
+    assert!(!record_path(to.path(), &id).exists());
+
+    let fence = Fence::Preparing {
+        job: uuid::Uuid::new_v4(),
+        last: EntryId(1),
+    };
+    for dir in [from.path(), to.path()] {
+        continuation::store(dir, id, Some(&fence)).unwrap();
+    }
+    assert!(matches!(
+        export(from.path(), id, Vec::new()),
+        Err(Error::Moving)
+    ));
+    assert!(matches!(
+        import(to.path(), cwd, bytes.as_slice()),
+        Err(Error::Moving)
+    ));
+}
+
+#[test]
+fn a_chat_is_idle_only_with_nothing_left_to_lose() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut transcript = Transcript::default();
+    let starting = Live::of(&transcript, dir.path());
+    assert!(starting.idle);
+    assert_eq!((starting.agent, starting.thread), (None, None));
+
+    let mut thread = Thread::new(id, Agent::Codex);
+    thread.opened("session-1");
+    transcript.thread = Some(thread);
+    transcript.status = crate::Status::Starting;
+    // Nothing was sent to it yet, so it keeps no thread.
+    let fresh = Live::of(&transcript, dir.path());
+    assert!(fresh.idle);
+    assert_eq!(fresh.thread, None);
+
+    keep(dir.path(), id, &[message(1, "one")]);
+    transcript.entries.push(message(1, "one"));
+    assert!(!Live::of(&transcript, dir.path()).idle);
+    transcript.status = crate::Status::Idle;
+    let live = Live::of(&transcript, dir.path());
+    assert!(live.idle);
+    assert_eq!(live.last, Some(EntryId(1)));
+    assert_eq!(live.session.as_deref(), Some("session-1"));
+    assert_eq!(live.thread, Some(id));
+}

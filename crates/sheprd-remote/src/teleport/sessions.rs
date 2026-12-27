@@ -30,6 +30,7 @@ const TRANSFER: ScriptLimits = ScriptLimits {
 const MISSING: i32 = 3;
 
 /// Where the session is moving between.
+#[derive(Clone, Copy)]
 pub struct Route<'a> {
     pub(super) environment: Option<&'a Environment>,
     pub source: &'a Host,

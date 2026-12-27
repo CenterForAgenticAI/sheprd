@@ -166,6 +166,27 @@ the socket frame limit and remain queued until delivery is acknowledged.
 Outside a Sheprd chat (`SHEPRD_CHAT_ENDPOINT` unset), `steer-pop` returns `{}`
 immediately.
 
+## Carrying a chat to another computer
+
+Teleport runs these on each host to move a chat with its whole history:
+
+```sh
+sheprd-acp chat-state ENDPOINT
+sheprd-acp chat-export THREAD > thread
+sheprd-acp chat-import FOLDER < thread
+```
+
+`chat-state` attaches to a live chat, reads one snapshot and prints its agent,
+session, thread, newest entry and whether it is idle. It changes nothing.
+`chat-export` writes the thread's record as one JSON line, then its transcript
+file. `chat-import` keeps both for a chat in `FOLDER`, which then starts with
+`sheprd-acp --resume SESSION --thread THREAD AGENT`. It refuses a
+thread that a chat there holds. A copy left there by an earlier move is
+replaced, and its transcript stays beside the new one as `THREAD.replaced`.
+Both refuse a thread that a [single-chat move](../../docs/chat-continuation.md)
+has fenced. The agent's own session is not included; Teleport moves it in the
+agent's storage format.
+
 ## Why a program in the pane
 
 Herdr owns terminals, not conversations. The agent's structured conversation

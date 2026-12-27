@@ -10,6 +10,8 @@ use super::{
     host::Host,
     launch::AgentKind,
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use sheprd_chat_protocol::TOKEN;
 use sheprd_client::{ScriptLimits, shell_quote};
 use std::{collections::HashMap, sync::atomic::AtomicBool, time::Duration};
 
@@ -59,7 +61,54 @@ fi
     if host.is_local() {
         whole_arguments(&mut found);
     }
+    chat_endpoints(host, &mut found, cancelled)?;
     Ok(found)
+}
+
+/// Labels each terminal running a chat with the endpoint the chat reported
+/// to its tmux session, as herdr-core labels its own.
+fn chat_endpoints(
+    host: &Host,
+    terminals: &mut HashMap<String, Terminal>,
+    cancelled: &AtomicBool,
+) -> Result<()> {
+    let mut body = String::new();
+    for (id, terminal) in &*terminals {
+        let program = terminal
+            .foreground
+            .as_ref()
+            .and_then(|front| front.argv.first()?.rsplit('/').next());
+        if matches!(program, Some("sheprd-acp" | "herdr-acp")) {
+            body.push_str(&format!(
+                "printf '%s ' {id}\ntmux_cli display-message -p -t {target} '#{{SHEPRD_TMUX_REPORT}}' 2>/dev/null || echo\n",
+                id = shell_quote(id),
+                target = shell_quote(&format!("={id}:")),
+            ));
+        }
+    }
+    if body.is_empty() {
+        return Ok(());
+    }
+    let output = host.query(Step::Review, &format!("{TMUX_CLI}{body}"), &[], cancelled)?;
+    for line in String::from_utf8_lossy(&output).lines() {
+        if let Some((id, report)) = line.split_once(' ')
+            && let Some(terminal) = terminals.get_mut(id)
+            && let Some(endpoint) = reported_endpoint(report.trim())
+        {
+            terminal.labels.insert(TOKEN.to_owned(), endpoint);
+        }
+    }
+    Ok(())
+}
+
+/// The endpoint in a chat's report, as `sheprd_tmux` encodes it.
+fn reported_endpoint(report: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Report {
+        endpoint: Option<String>,
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(report).ok()?;
+    serde_json::from_slice::<Report>(&bytes).ok()?.endpoint
 }
 
 /// On this computer, each joined foreground's arguments as the OS keeps
@@ -145,6 +194,7 @@ fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
                 pid: Some(leader),
                 joined,
             }),
+            labels: HashMap::new(),
             pid: Some(pid),
             status: app.map(|app| Status {
                 app: Some(app),

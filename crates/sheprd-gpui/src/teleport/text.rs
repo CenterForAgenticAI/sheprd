@@ -49,6 +49,10 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
     match action {
         Action::Shell => fl!("teleport-pane-shell"),
         Action::Resume(agent) => fl!("teleport-pane-resume", agent = agent.binary()),
+        Action::ResumeChat(agent) => {
+            fl!("teleport-pane-resume-chat", agent = agent.display_name())
+        }
+        Action::NewChat(agent) => fl!("teleport-pane-new-chat", agent = agent.display_name()),
         Action::Handoff { to, .. } if to.binary() == program => {
             fl!("teleport-pane-handoff-again", program = program)
         }

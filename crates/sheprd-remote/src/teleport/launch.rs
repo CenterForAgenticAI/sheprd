@@ -1,5 +1,6 @@
 //! What each pane runs, and how to run it again on the destination.
 
+pub use super::chat::Chat;
 use super::snapshot::{AgentSession, Pane, ProcessInfo};
 pub use sheprd_client::herdr::AgentKind;
 
@@ -17,6 +18,8 @@ pub enum Work {
     /// A detected agent without a session Teleport can move. `argv` starts
     /// the same agent afresh; a handoff note carries its context.
     Agent { name: String, argv: Vec<String> },
+    /// A Sheprd chat, which runs its agent itself.
+    Chat(Box<Chat>),
     /// Any other foreground program, run again with the same arguments.
     Command(Vec<String>),
 }
@@ -60,6 +63,7 @@ impl Work {
         match self {
             Self::Shell => None,
             Self::Session { agent, .. } => Some(agent.binary()),
+            Self::Chat(chat) => Some(chat.program()),
             Self::Agent { argv, .. } | Self::Command(argv) => argv.first().map(|p| basename(p)),
         }
     }
