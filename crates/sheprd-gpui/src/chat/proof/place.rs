@@ -29,27 +29,16 @@ impl Place {
             };
             return;
         };
-        let full = folder.starts_with(['/', '~']);
-        if full {
+        if folder.starts_with(['/', '~']) {
             *self = Self {
                 base: Base::Full,
                 folders: Vec::new(),
             };
         }
-        let folders: Vec<&str> = folder
+        for name in folder
             .split('/')
             .filter(|name| !name.is_empty() && *name != ".")
-            .collect();
-        // Told again to go where it is, a shell was put back in between.
-        let here = self.folders.iter().rev().map(String::as_str);
-        if !full
-            && !folders.is_empty()
-            && !folders.contains(&"..")
-            && here.take(folders.len()).eq(folders.iter().rev().copied())
         {
-            return;
-        }
-        for name in folders {
             let up = name == ".." && self.folders.last().is_some_and(|last| last != "..");
             if up {
                 self.folders.pop();

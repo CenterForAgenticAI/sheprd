@@ -80,19 +80,27 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
 
 /// Where `words` moves the shell to; `sure` is whether they surely ran.
 fn moves(words: &[&str], sure: bool) -> Option<Step> {
-    let folder = match words {
-        ["cd"] => Some("~"),
-        ["cd", folder] => Some(unquoted(folder)),
-        _ if words
-            .iter()
-            .any(|word| matches!(*word, "cd" | "popd" | "pushd")) =>
-        {
-            None
+    let (first, rest) = words.split_first()?;
+    if assigns(first) {
+        return moves(rest, sure);
+    }
+    // i18n: data
+    let folder = match *first {
+        "builtin" | "command" | "time" => return moves(rest, sure),
+        // It may be skipped, or run more than once.
+        "!" | "do" | "elif" | "else" | "if" | "then" | "until" | "while" | "{" => {
+            return moves(rest, false);
         }
+        "cd" => match rest {
+            [] => Some("~"),
+            [folder] => Some(unquoted(folder)),
+            _ => None,
+        },
+        "popd" | "pushd" => None,
         _ => return None,
     };
-    let folder =
-        folder.filter(|folder| sure && *folder != "-" && !folder.contains(['$', '(', '`']));
+    let folder = folder
+        .filter(|folder| sure && !folder.starts_with('-') && !folder.contains(['$', '(', '`']));
     Some(Step::Move(folder.map(str::to_owned)))
 }
 
@@ -298,8 +306,8 @@ fn change(words: &[&str]) -> Option<Step> {
     // i18n: data
     match program {
         // What only wraps a command, or a part of the shell's own grammar.
-        "time" | "command" | "exec" | "npx" | "env" | "if" | "then" | "else" | "elif" | "do"
-        | "while" | "until" | "!" | "{" => change_or_check(rest),
+        "time" | "builtin" | "command" | "exec" | "npx" | "env" | "if" | "then" | "else"
+        | "elif" | "do" | "while" | "until" | "!" | "{" => change_or_check(rest),
         "sheprd" | "herdr-gpui" => {
             let at = rest.iter().position(|word| *word == "--")?;
             change_or_check(&rest[at + 1..])

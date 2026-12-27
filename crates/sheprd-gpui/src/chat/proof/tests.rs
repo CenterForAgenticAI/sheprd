@@ -370,6 +370,8 @@ fn a_failure_stands_until_its_own_folder_passes() {
         "cd -",
         "pushd ../b",
         "ls || cd ../b",
+        "if ls; then cd ../b; fi",
+        "command cd ../b",
     ] {
         assert_eq!(
             after(&[
@@ -391,7 +393,6 @@ fn a_failure_stands_until_its_own_folder_passes() {
     );
     for (first, then) in [
         ("cargo test", "cargo test"),
-        ("cd app && cargo test", "cd app && cargo test"),
         ("cd /work/a && cargo test", "cd /work/a && cargo test"),
         ("cd /work/a; cargo test", "cd /work/b/../a && cargo test"),
     ] {
@@ -399,6 +400,18 @@ fn a_failure_stands_until_its_own_folder_passes() {
             after(&[(first, FAILED), ("git status", OK), (then, OK)]),
             Verdict::Proven,
             "{first}"
+        );
+    }
+    // A shell kept between them is in `a/a` by the second.
+    assert_eq!(
+        after(&[("cd a && cargo test", FAILED), ("cd a && cargo test", OK),]),
+        Verdict::Failed
+    );
+    for search in ["rg cd src", "grep -rn pushd .", "echo cd web"] {
+        assert_eq!(
+            after(&[("cargo test", FAILED), (search, OK), ("cargo test", OK)]),
+            Verdict::Proven,
+            "{search}"
         );
     }
     // There and back.
