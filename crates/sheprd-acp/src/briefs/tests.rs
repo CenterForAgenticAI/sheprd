@@ -87,6 +87,7 @@ fn a_checksum_is_written_as_sixteen_hex_digits() {
     let file = File {
         creator: None,
         creator_thread: None,
+        task: None,
         briefs: vec![Known {
             from: Some(Agent::Claude),
             sum: 0xab,

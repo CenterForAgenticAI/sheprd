@@ -15,6 +15,8 @@ fn spent(
 ) -> (Arc<Hub>, RouteId, IpAddr, crate::hub::Registration) {
     let limits = Limits {
         accept_timeout: Duration::from_millis(20),
+        // None comes back while a test runs, however slow the machine.
+        dials_per_minute: 1,
         ..Limits::default()
     };
     let hub = Arc::new(Hub::new(limits, access));

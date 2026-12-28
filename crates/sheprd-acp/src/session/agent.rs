@@ -46,6 +46,7 @@ impl<R: FnMut(Update)> Session<R> {
                 steer::STEERED => self.steer_notified(true, params),
                 steer::UNSTEERED => self.steer_notified(false, params),
                 crate::harness::reset::METHOD => self.conversation_reset(params),
+                crate::harness::woken::METHOD => self.woken_reply_ended(params),
                 project::opencode::METHOD => {
                     if let Some(session) = &self.acp_session {
                         let changes = self.projector.opencode_child(
@@ -792,15 +793,7 @@ impl<R: FnMut(Update)> Session<R> {
         let (end, tokens, error, needs_auth) =
             match result.map(serde_json::from_value::<wire::PromptResponse>) {
                 Ok(Ok(response)) => {
-                    let end = match response.stop_reason {
-                        wire::StopReason::EndTurn => TurnEnd::Done,
-                        wire::StopReason::Cancelled => TurnEnd::Cancelled,
-                        wire::StopReason::MaxTokens | wire::StopReason::MaxTurnRequests => {
-                            TurnEnd::Limit
-                        }
-                        wire::StopReason::Refusal => TurnEnd::Refused,
-                        _ => TurnEnd::Other,
-                    };
+                    let end = super::woken::turn_end(response.stop_reason);
                     // The agent answered, so it is signed in: elsewhere, if
                     // the prompt to do so is still open here.
                     if end == TurnEnd::Done && self.auth_runner.is_none() {

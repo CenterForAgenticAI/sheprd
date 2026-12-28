@@ -1,6 +1,16 @@
 # Caddyfile for compose.web.yml: the same as Caddyfile, behind the relay's
 # web share port, which sends a PROXY protocol header.
 {
+	# Caddy logs a request it could not pass on, such as while the relay
+	# restarts. Addresses hold secrets (webhooks, install links): leave them out.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+			}
+		}
+	}
 	servers {
 		# UDP 443 belongs to the relay's QUIC.
 		protocols h1 h2

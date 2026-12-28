@@ -24,11 +24,14 @@ use crate::{
     words,
 };
 
+mod files;
 mod handler;
 mod history;
 mod keys;
+mod names;
 
-pub(crate) use history::MAX_HISTORY_BYTES;
+pub(crate) use history::{DropId, MAX_HISTORY_BYTES};
+pub(crate) use names::{FileKey, Names};
 
 pub struct MultilineInput {
     pub focus: FocusHandle,
@@ -68,6 +71,11 @@ pub struct MultilineInput {
     /// The field fills the height its owner gives it instead of growing
     /// with its rows, as the chat's long-form editor does.
     fill: bool,
+    /// Where files dragged over the text would land.
+    landing: Option<usize>,
+    /// The names of the prompt's files, for the text to take once the input
+    /// method is done composing.
+    waiting: Option<Names>,
 }
 
 /// Rows of text the field shows at once; past this it scrolls.
@@ -351,6 +359,8 @@ impl MultilineInput {
             goal_x: None,
             killed: String::new(),
             fill: false,
+            landing: None,
+            waiting: None,
         }
     }
 
@@ -473,6 +483,10 @@ impl MultilineInput {
         if changed {
             self.checkpoint(None);
         }
+        // The new text is written with the names the prompt has now.
+        if let Some((history, names)) = self.history.as_mut().zip(self.waiting.take()) {
+            history.names = names;
+        }
         self.edit = Editing {
             anchor: cursor,
             cursor,
@@ -567,6 +581,7 @@ impl MultilineInput {
     }
 
     fn did_edit(&mut self, changed: bool, cx: &mut Context<Self>) {
+        let changed = self.settle_names(true) || changed;
         self.goal_x = None;
         self.reveal_caret = true;
         self.lines_stale = true;
@@ -718,6 +733,7 @@ impl Render for MultilineInput {
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_drag_move(cx.listener(Self::files_dragged))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(
                 MouseButton::Left,
@@ -811,37 +827,12 @@ fn paint_field(
         // Each row sets against the leading edge, which is the right one in RTL.
         let align_width = Some(bounds);
 
+        input.paint_markers(&shape, bounds, window);
         // Selection backgrounds, per visual row.
         let selection = input.edit.selection();
         if focused && selection.start != selection.end {
-            let mut y = bounds.top() - scroll;
-            for line in &shape {
-                if selection.end > line.range.start && selection.start < line.range.end {
-                    let start = selection.start.max(line.range.start);
-                    let end = selection.end.min(line.range.end);
-                    let spans = line
-                        .carets
-                        .spans(start - line.range.start..end - line.range.start);
-                    for (k, row) in line.rows.iter().enumerate() {
-                        let top = y + px(line_height_f * k as f32);
-                        let origin = row_left(bounds, row);
-                        for span in &spans {
-                            let s = f32::from(span.start).max(row.start_x).min(row.end_x);
-                            let e = f32::from(span.end).min(row.end_x).max(row.start_x);
-                            if s < e {
-                                window.paint_quad(fill(
-                                    Bounds::from_corners(
-                                        point(origin + px(s - row.start_x), top),
-                                        point(origin + px(e - row.start_x), top + line_height),
-                                    ),
-                                    rgb(input.theme.active),
-                                ));
-                            }
-                        }
-                    }
-                }
-                y += px(line_height_f * line.rows.len() as f32);
-            }
+            let active = rgb(input.theme.active);
+            input.paint_range(selection, active, &shape, bounds, window);
         }
 
         if input.edit.text.is_empty() {
@@ -946,6 +937,7 @@ fn paint_field(
                 ));
             }
         }
+        input.paint_landing(&shape, bounds, window, cx);
     });
 
     input.bounds = Some(bounds);

@@ -40,3 +40,44 @@ fn a_key_both_paired_and_in_the_fleet_counts_once() {
     assert_eq!(keys, vec![shared, key(1, 1)]);
     assert_eq!(left_out, 0);
 }
+
+/// Pairs `count` devices with `shared`, each with a dial key of its own.
+pub(crate) fn pair(shared: &crate::web::Shared, count: u8) -> Vec<control::DeviceId> {
+    (1..=count)
+        .map(|seed| {
+            let (device, _) = signed_in(shared, seed);
+            let dial = SigningKey::from_slice(&[seed; 32]).unwrap();
+            let keys = crate::auth::devices::RelayKeys {
+                dial: URL_SAFE_NO_PAD.encode(public(&dial)),
+                tunnel: URL_SAFE_NO_PAD.encode([seed; 32]),
+            };
+            let paired = shared.auth().devices_mut().set_relay(&device, keys, 1);
+            assert!(paired.unwrap());
+            device
+        })
+        .collect()
+}
+
+#[test]
+fn install_links_leave_room_for_webhooks_only_while_they_are_on() {
+    let max = u8::try_from(MAX_DIAL_KEYS).unwrap();
+    for (webhooks, room) in [(false, 1), (true, 0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let ca = crate::web_share::Directory {
+            url: "https://ca.invalid/directory".into(),
+            root: None,
+        };
+        let serves = crate::web_share::Serves {
+            ui: true,
+            hooks: webhooks.then(|| dir.path().join("hooks.sock")),
+        };
+        let web = crate::web_share::WebShare::serving(dir.path(), ca, serves).unwrap();
+        let endpoint = Endpoint::parse("https://relay.example").unwrap();
+        let relays = Relays::load(dir.path(), vec![endpoint.into()]).unwrap();
+        let mut shared = state(dir.path());
+        Arc::get_mut(&mut shared).unwrap().relay =
+            Some(Arc::new(relays.with_web_share(Some(Arc::new(web)))));
+        pair(&shared, max - 1);
+        assert_eq!(listen::install_room(&shared), room);
+    }
+}

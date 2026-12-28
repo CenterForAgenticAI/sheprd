@@ -84,6 +84,68 @@ fn a_devices_reported_answers_show_without_asking_github() {
     assert!(peer.cache.get(&first).is_none());
 }
 
+/// A device may not read every checkout its report should cover, such as one
+/// in a repository only an account here sees.
+#[test]
+fn lookups_fill_in_for_checkouts_a_report_leaves_out() {
+    let now = Instant::now();
+    let mut peer = Peer::new();
+    let origin = Origin::Ssh("studio".into());
+    let host = View {
+        origin: origin.clone(),
+        login: "@host".into(),
+    };
+    let own = View {
+        origin: origin.clone(),
+        login: "fixture".into(),
+    };
+    let (answered, left_out) = (input("feature"), input("other"));
+    peer.cache.report(
+        &host,
+        vec![(answered.clone(), Some(reported(7, Tone::Ready)))],
+        now,
+    );
+    peer.cache
+        .scope((0, 1, String::new()), tokens(), "fixture", origin);
+    assert!(peer.cache.fill_in(Some(host.clone())));
+    assert!(!peer.cache.fill_in(Some(host.clone())));
+    assert!(peer.cache.stand_behind(&host, Some(own.clone())));
+    assert!(!peer.cache.stand_behind(&host, Some(own)));
+
+    // Only the checkout the device did not answer is asked about.
+    peer.cache
+        .schedule([answered.clone(), left_out.clone()], now);
+    assert!(peer.cache.queue.iter().eq([&left_out]));
+    // Nor does asking for the answered one again.
+    peer.cache.queue.clear();
+    peer.cache.refresh(answered.clone(), now);
+    peer.cache.poll(now);
+    assert!(peer.cache.active.is_empty());
+
+    // What the lookup finds shows on the device's rows and in its menus,
+    // also after the next report, and the device's own answers win.
+    peer.cache
+        .seed(left_out.clone(), reported(9, Tone::Ready), now);
+    peer.cache
+        .seed(answered.clone(), reported(8, Tone::Ready), now);
+    peer.cache.report(
+        &host,
+        vec![(answered.clone(), Some(reported(7, Tone::Ready)))],
+        now,
+    );
+    for (input, number) in [(&answered, 7), (&left_out, 9)] {
+        let row = peer.cache.peek_input(&host, input).map(|pr| pr.number);
+        assert_eq!(row, Some(number));
+        assert_eq!(peer.cache.get(input).map(|pr| pr.number), Some(number));
+    }
+    assert!(!peer.cache.holds(&host, std::iter::once(&left_out)));
+
+    // Signed out here, only the device's answers are left.
+    assert!(peer.cache.stand_behind(&host, None));
+    assert!(peer.cache.peek_input(&host, &left_out).is_none());
+    assert!(peer.cache.peek_input(&host, &answered).is_some());
+}
+
 /// A pull request only another device reports carries no checks, so the chat
 /// rail must read it from GitHub itself rather than treat the report as a
 /// live lookup; and a lookup's own read wins over a fresher report.

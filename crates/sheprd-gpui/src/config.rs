@@ -77,6 +77,7 @@ pub(crate) mod tab_layout;
 ))]
 mod table;
 pub(crate) use sidebar_style::parse_hex;
+mod teleport;
 mod theme;
 mod undo_close;
 mod updates;
@@ -184,6 +185,7 @@ use std::{
 };
 pub use tab_labels::TabLabels;
 pub use tab_layout::{HeaderLayout, TabLayoutMode};
+pub use teleport::TeleportConfig;
 pub use theme::Theme;
 pub(crate) use theme::ThemeName;
 pub(crate) use theme::mix;
@@ -392,6 +394,8 @@ pub struct Config {
     /// How tab strips draw their tabs, from View > Tab Layout.
     pub tab_layout: TabLayoutMode,
     pub tabs: FontConfig,
+    /// Whether, and where, worktrees may move by themselves.
+    pub teleport: TeleportConfig,
     pub terminal: FontConfig,
     pub terminal_backend: TerminalBackend,
     /// Blank space around every terminal's cells.
@@ -493,7 +497,7 @@ impl Default for Config {
             gitlab: GitLabConfig::default(),
             header_layout: HeaderLayout::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
-            herdr_2_terminals: false,
+            herdr_2_terminals: matches!(herdr_2::DEFAULT_BACKEND, TerminalBackend::Core),
             icon_font_missing: false,
             inbox: crate::inbox::InboxConfig::default(),
             keep_selection_after_copy: true,
@@ -558,8 +562,9 @@ impl Default for Config {
             // Tabs are terminal chrome, so they read in the monospace face the
             // sidebar and terminal use, as they do in the reference UI.
             tabs: font(monospace, 12.0),
+            teleport: TeleportConfig::default(),
             terminal: font(monospace, 14.0),
-            terminal_backend: TerminalBackend::Herdr,
+            terminal_backend: herdr_2::DEFAULT_BACKEND,
             terminal_padding: Padding::default(),
             theme: "Default".into(), // i18n: data
             traces: sheprd_traces::Settings::default(),
@@ -952,6 +957,7 @@ impl Config {
         crate::link_handlers::validate_plugins(&settings.link_plugins)?;
         config.link_plugins = settings.link_plugins;
         config.locks = settings.locks.resolved();
+        config.teleport = settings.teleport.resolved();
         config.prometheus = settings.prometheus;
         config.machine = settings.machine;
         config.code = settings.code;
@@ -962,11 +968,7 @@ impl Config {
         config.open_files_in = settings.open_files_in;
         config.editor_command = settings.editor_command;
         config.keep_selection_after_copy = settings.keep_selection_after_copy.unwrap_or(true);
-        config.terminal_backend = TerminalBackend::selected(
-            settings.terminal_backend,
-            settings.herdr_2_terminals.unwrap_or(false),
-            cfg!(feature = "tmux"),
-        );
+        config.terminal_backend = herdr_2::backend(settings.terminal_backend);
         config.herdr_2_terminals = config.terminal_backend == TerminalBackend::Core;
         config.herdr_2_scrollback = herdr_2::scrollback(settings.herdr_2_scrollback);
         for (name, font, settings) in [

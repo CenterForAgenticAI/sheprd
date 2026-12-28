@@ -493,6 +493,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::RemoteControl,
+        "remote-mobile-apps",
+        "settings-remote-mobile-apps",
+        "settings-remote-mobile-apps-description",
+    ),
+    entry(
+        Section::RemoteControl,
         "remote-devices",
         "settings-remote-devices",
         "settings-remote-devices-description",

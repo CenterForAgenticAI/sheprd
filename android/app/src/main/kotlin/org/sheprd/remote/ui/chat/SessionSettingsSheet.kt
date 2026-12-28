@@ -85,8 +85,8 @@ private const val MAX_SEGMENTS = 4
 
 /**
  * The chat's settings as a Material list: the context in use, then the
- * model and other settings, the agent, the mode, the thinking level, and
- * auto-accept, each in its own labelled section.
+ * model, the thinking level, other settings, and the agent as rows that open
+ * their choices, then the mode, notifications, and auto-accept.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,16 +202,6 @@ internal fun SessionSettingsContent(
                     modifier = Modifier.padding(start = 4.dp, top = 6.dp),
                 )
             }
-        }
-
-        layout.thinking?.let { thinking ->
-            SectionLabel(thinking.option.name)
-            ChoicePicker(
-                names = thinking.choices.map { it.id to it.name },
-                current = thinking.current,
-                onPick = { if (it != thinking.current) onCommand(ChatCommand.SetOptionChoice(thinking.option.id, it)) },
-                factors = credit?.factors?.get(thinking.option.id),
-            )
         }
 
         if (!transcript.readOnly && inbox != null && updatePush != null && inbox.pushEnabled != null) {
@@ -511,14 +501,13 @@ private fun AgentRow(
     }
 }
 
-/** A segmented row for a few choices, or a radio list in a card for more, each other choice with its credit [factors]. */
+/** A segmented row for a few choices, or a radio list in a card for more, as the mode uses. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChoicePicker(
     names: List<Pair<String, String>>,
     current: String,
     onPick: (String) -> Unit,
-    factors: Map<String, String>? = null,
 ) {
     if (names.size <= MAX_SEGMENTS) {
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -529,19 +518,12 @@ private fun ChoicePicker(
                     shape = SegmentedButtonDefaults.itemShape(index, names.size),
                     icon = {},
                     label = {
-                        val factor = factors?.get(id)?.takeIf { id != current }
-                        // One line: the factor as tinted text after the name;
-                        // a pill would make the segment taller and crowd it.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                name,
-                                modifier = Modifier.weight(1f, fill = false),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            if (factor != null) CreditFactorText(factor, Modifier.padding(start = 5.dp))
-                        }
+                        Text(
+                            name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     },
                 )
             }
@@ -549,7 +531,7 @@ private fun ChoicePicker(
     } else {
         SettingsCard {
             Column(Modifier.selectableGroup().padding(horizontal = 6.dp, vertical = 4.dp)) {
-                names.forEach { (id, name) -> RadioChoice(name, null, id == current, factors?.get(id)) { onPick(id) } }
+                names.forEach { (id, name) -> RadioChoice(name, null, id == current) { onPick(id) } }
             }
         }
     }

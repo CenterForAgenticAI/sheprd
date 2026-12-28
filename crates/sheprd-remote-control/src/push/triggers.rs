@@ -9,8 +9,8 @@ use super::{
 use crate::control::shortcuts::TextShortcuts;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Author, Change, EntryKind, NoticeLevel, Permission, Status, Transcript, TurnEnd, TurnSummary,
-    next_step, shortcut_hint,
+    Author, Change, Digest, EntryKind, NoticeLevel, Permission, Status, Transcript, TurnEnd,
+    TurnSummary, next_step, shortcut_hint,
 };
 
 /// The most characters of chat text an excerpt shows.
@@ -180,6 +180,9 @@ impl Notification {
                 shortcuts
                     .named_by(step)
                     .map(|shortcut| shortcut.text.trim())
+            } else if sheprd_chat_protocol::run_step::parse(step).is_some() {
+                // A notification's button only sends words.
+                None
             } else {
                 Some(step.as_str())
             }
@@ -366,6 +369,17 @@ fn turn_ended(
         _ => None,
     });
     let wizz = this_turn.is_some_and(wizzes);
+    let update = Digest::of_running_turn(before);
+    // Some checks passed and others still run: nothing to look at yet. The
+    // chat and its row say so; the end of the checks alerts.
+    if summary.end == TurnEnd::Done
+        && !wizz
+        && update
+            .as_ref()
+            .is_some_and(|update| update.passing.is_some())
+    {
+        return None;
+    }
     let next = this_turn
         .filter(|_| shown)
         .map(next_steps)
@@ -399,7 +413,11 @@ fn turn_ended(
         } else {
             answer
         };
-        Notification::finished(chat, Kind::TurnEnded, chat.task_title(), &result)
+        let ended = Notification::finished(chat, Kind::TurnEnded, chat.task_title(), &result);
+        match &update {
+            Some(update) => ended.about(update, &result),
+            None => ended,
+        }
     } else {
         let headline = if shown && answer.is_empty() {
             chat.task_title()
@@ -436,6 +454,7 @@ impl Chat<'_> {
         let title = self.title.trim();
         if title.eq_ignore_ascii_case(self.agent)
             || sheprd_chat_protocol::naming::generated_workspace(title)
+            || sheprd_chat_protocol::Automatic::titled(title)
         {
             return "";
         }

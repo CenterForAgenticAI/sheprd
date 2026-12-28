@@ -372,6 +372,7 @@ final class AppModel {
     /// again (`LinkNotice`).
     var dismissedNotices: Set<LinkNotice.Key> = []
     private let paths = NWPathMonitor()
+    @ObservationIgnored private var network = NetworkMove()
     private(set) var networkUnavailable = false
 
     init() {
@@ -472,9 +473,13 @@ final class AppModel {
         WatchLink.shared.start()
         paths.pathUpdateHandler = { [weak self] path in
             let unavailable = path.status == .unsatisfied
+            // Under a VPN, the interface that carries it.
+            let interface = path.status == .satisfied
+                ? (path.availableInterfaces.first { $0.type != .other } ?? path.availableInterfaces.first)?.name : nil
             Task { @MainActor in
-                self?.networkUnavailable = unavailable
-                self?.fleet.networkChanged()
+                guard let self else { return }
+                self.networkUnavailable = unavailable
+                if self.network.moved(to: interface) { self.fleet.networkMoved() } else { self.fleet.networkChanged() }
             }
         }
         paths.start(queue: .main)

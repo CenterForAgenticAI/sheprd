@@ -115,3 +115,39 @@ fn every_variant_has_a_message() {
         Error::Work(sheprd_remote::work::Error::Dirty),
     ]);
 }
+
+#[test]
+fn everything_a_person_would_decide_has_a_message() {
+    use sheprd_remote::teleport::unattended::Refusal;
+    let host = || "build-box".to_owned();
+    let program = || "claude".to_owned();
+    let refusals = [
+        Refusal::Arguments {
+            program: program(),
+            host: host(),
+        },
+        Refusal::TerminalAgent {
+            program: program(),
+            host: host(),
+        },
+        Refusal::AskerStays,
+        Refusal::CommandAgain {
+            program: program(),
+            host: host(),
+        },
+        Refusal::GitHubToken { host: host() },
+        Refusal::GitHubUnavailable { host: host() },
+        Refusal::HistoryLost {
+            program: program(),
+            host: host(),
+        },
+        Refusal::NameMatch { host: host() },
+        Refusal::ProgramMissing {
+            program: program(),
+            host: host(),
+        },
+        Refusal::Reclaim { host: host() },
+        Refusal::SeveralRepositories { host: host() },
+    ];
+    assert_localized(&refusals.map(Error::Unattended));
+}

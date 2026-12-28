@@ -1,7 +1,7 @@
 use super::{terminal::authorized, *};
 use crate::control::{
     self,
-    host_sharing::{Action, Answer, Poll, Session},
+    host_sharing::{Access, Action, Answer, Poll, Session},
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -30,7 +30,8 @@ async fn only_the_selected_phone_can_review_the_current_request_and_stop() {
         session: Some(Session {
             id,
             label: "Demo".into(),
-            control: true,
+            control: Some(true),
+            access: None,
             active: false,
         }),
     };
@@ -113,4 +114,38 @@ async fn only_the_selected_phone_can_review_the_current_request_and_stop() {
     });
     assert_eq!(stopped.0, StatusCode::OK);
     assert_eq!(send(&state, frame()).await.0, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_session_that_reads_app_windows_never_looks_like_one_that_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let (device, key) = signed_in(&state, 5);
+    let poll = |control, access| Poll {
+        device: device.clone(),
+        epoch: Uuid::from_u128(7),
+        ended: false,
+        answer: None,
+        session: Some(Session {
+            id: Uuid::from_u128(8),
+            label: "Demo".into(),
+            control,
+            access,
+            active: false,
+        }),
+    };
+    for (control, access) in [(None, None), (Some(false), Some(Access::Apps))] {
+        let refused = exchange(&state, poll(control, access));
+        assert!(matches!(refused, control::Response::Error { .. }));
+    }
+    let reads = poll(None, Some(Access::Apps));
+    let shared = state.clone();
+    tokio::task::spawn_blocking(move || exchange(&shared, reads))
+        .await
+        .unwrap();
+    let (_, _, body) = send(&state, authorized(get(API), &key)).await;
+    let status: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(status["session"]["access"], "apps");
+    // Phones from before this access need it, and refuse the request.
+    assert!(status["session"].get("control").is_none());
 }

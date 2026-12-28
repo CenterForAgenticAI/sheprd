@@ -327,10 +327,30 @@ fn a_finished_turn_answers_the_prompt_with_its_tokens_and_usage() {
         (106, 2000, 40)
     );
     assert_eq!(tokens.thought, 12);
-    // A result with no turn waiting, such as a background task's, only
-    // updates the usage.
-    let outs = bridge.on_harness(&result("success", Some("end_turn")));
-    assert_eq!(outs.len(), 1);
+}
+
+#[test]
+fn a_result_no_prompt_waits_for_ends_a_woken_reply() {
+    use crate::{harness::woken, rpc::Inbound};
+    let ended = |message: &Value| {
+        let mut outs = opened().on_harness(message);
+        assert_eq!(update(&outs[0])["sessionUpdate"], "usage_update");
+        assert_eq!(outs.len(), 2);
+        let Out::Session(Inbound::Notification { method, params }) = outs.remove(1) else {
+            panic!("no notification");
+        };
+        assert_eq!(method, woken::METHOD);
+        params
+    };
+    let mut message = result("success", Some("end_turn"));
+    message["duration_ms"] = json!(4200);
+    let params = ended(&message);
+    assert_eq!(params["sessionId"], SESSION);
+    assert_eq!(params["durationMs"], 4200);
+    assert_eq!(params["stopReason"], "end_turn");
+    assert_eq!(crate::project::tokens(&params).unwrap().output, 40);
+    let failed = ended(&result("error_during_execution", None));
+    assert_eq!(failed["stopReason"], Value::Null);
 }
 
 #[test]

@@ -250,11 +250,11 @@ tab_layout = "classic"
 # Header layout for top tabs: "one-row" shares the title bar with tabs;
 # "two-rows" gives tabs their own row below the window controls.
 header_layout = "one-row"
-# Settings > Tabs > Terminal backend accepts "herdr", "herdr-core", or "tmux" in tmux-enabled builds.
+# Settings > Tabs > Terminal backend accepts "herdr-1", "herdr-core", "sheprd", or "tmux" in tmux-enabled builds.
+# Without one, new terminals use Herdr 2 ("herdr-core"), or Herdr 1 on a host without herdr-core.
+# So does "herdr", which older versions saved for Herdr 1.
 # It applies to new terminals. Each saved pane reattaches to its original server.
 # terminal_backend = "tmux"
-# Older configurations use this switch when terminal_backend is omitted.
-herdr_2_terminals = false
 # Lines of output each Herdr 2 or tmux terminal keeps to scroll back through, from
 # 1000 to 100000. Terminals opened after a change use the new size.
 # Also under Settings > Tabs.
@@ -2017,6 +2017,18 @@ replicate = true
 # 127.0.0.1.
 # [prometheus]
 # port = 9464
+
+# Let agents move their own worktree to a less busy computer with Teleport,
+# without asking. Off by default. Set both keys in Settings > General >
+# Automatic moves, or here: `sheprd config set` and `unset` refuse them, so an
+# agent cannot grant itself permission with a command. An agent with a shell
+# can still edit this file, as it can any file of yours.
+[teleport]
+auto_moves = false
+# The saved devices worktrees may move to by themselves, by the ids `sheprd host
+# list` prints, such as ["ssh:0123456789abcdef0123456789abcdef"]. "local" is
+# this computer: work moves back here only when it is listed. Empty means none.
+auto_move_hosts = []
 
 [locks]
 # Automatically claim path-scoped file locks from managed agent PreToolUse hooks

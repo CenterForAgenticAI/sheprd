@@ -525,6 +525,9 @@ public struct Home: Codable, Hashable, Sendable {
         /// The start of the first prompt, for a chat its agent has not
         /// titled; absent before one is sent, and from older computers.
         public var firstPrompt: String? = nil
+        /// The update Sheprd sent that woke the latest turn; absent when the
+        /// person's own prompt did, and from older computers.
+        public var update: UpdateDigest? = nil
         /// What the chat's agent said of where it stands when the person
         /// asked; absent until then, and from older computers.
         public var rowSummary: RowSummary? = nil
@@ -542,7 +545,7 @@ public struct Home: Codable, Hashable, Sendable {
         public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, standing, question, questions, running, inbox, epoch
+            case connected, status, standing, question, questions, running, inbox, epoch, update
             case threadID = "thread_id"
             case lastText = "last_text"
             case firstPrompt = "first_prompt"

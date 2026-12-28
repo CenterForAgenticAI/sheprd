@@ -85,7 +85,7 @@ pub(crate) use sheprd_session::panes;
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;
 pub(crate) use start::StartReply;
 pub(crate) use view::{CoreTerminalView, LinkClick, Look};
-pub(crate) use workspaces::{kept_label, refused_workspace, too_many_workspaces};
+pub(crate) use workspaces::{kept_label, refused_text, refused_workspace, too_many_workspaces};
 
 use crate::config::TerminalBackend;
 use crate::{
@@ -668,7 +668,7 @@ impl SheprdWindow {
             return true;
         }
         if !self.selected_is_remote() {
-            return self.config.herdr_2_terminals || self.live.missing_installation;
+            return self.local_workspaces_use_core();
         }
         let host = Host::of(&crate::browser::scope(
             &self.endpoints[self.selected_endpoint],

@@ -3,6 +3,7 @@
 //! cancelled, and the copies join the prompt only once every file arrived.
 
 use super::chats::ChatInput;
+use crate::multiline_input::FileKey;
 use crate::upload_chips::{Reporter, Upload};
 use crate::{
     SheprdWindow,
@@ -17,12 +18,13 @@ const REFRESH: Duration = Duration::from_millis(100);
 
 impl SheprdWindow {
     /// Copies files to `host` off the UI thread, then attaches the copies.
+    /// Files dropped at a place in the draft are named there at once.
     pub(super) fn upload_chat_files(
         &mut self,
         pane_id: &str,
         host: sheprd_client::ConnectTarget,
         paths: Vec<PathBuf>,
-        paste: Option<Arc<String>>,
+        (paste, at): (Option<Arc<String>>, Option<usize>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -45,9 +47,20 @@ impl SheprdWindow {
         let target = pane.target.clone();
         let upload = Upload::new(&paths);
         let progress = upload.reporter();
+        let batch = upload.id();
         pane.uploading += paths.len();
         pane.uploads.push(upload);
         let count = paths.len();
+        let drop = at.zip(pane.composer.as_ref()).and_then(|(at, input)| {
+            let dropped: Vec<_> = (0..count)
+                .map(|index| FileKey::Copying(batch, index))
+                .collect();
+            let names = pane.file_names();
+            input.update(cx, |field, cx| {
+                field.place_markers(at, &dropped, names, None, cx)
+            })
+        });
+        pane.sync_markers(cx);
         let upload_host = host.clone();
         let worker = progress.clone();
         let upload = cx.background_spawn(async move {
@@ -87,6 +100,7 @@ impl SheprdWindow {
                         // report, and copies that arrived before the click
                         // are removed rather than attached.
                         _ if progress.was_cancelled() => {
+                            pane.sync_markers(cx);
                             this.redraw_terminal(cx);
                             false
                         }
@@ -95,17 +109,30 @@ impl SheprdWindow {
                                 || remote.len().saturating_add(pane.attachments.len())
                                     > MAX_ATTACHMENTS
                             {
+                                pane.sync_markers(cx);
                                 return false;
                             }
-                            let remote = remote.iter().map(PathBuf::from).collect();
+                            let remote: Vec<_> = remote.iter().map(PathBuf::from).collect();
+                            let held = pane.attachments.len();
+                            if let Some(input) = &pane.composer {
+                                input.update(cx, |field, _| field.copies_arrived(batch, &remote));
+                            }
                             if attached {
-                                this.add_chat_files(&pane_id, remote, paste, window, cx);
+                                this.add_chat_files(&pane_id, remote, paste, None, window, cx);
                             } else {
-                                pane.receive_files(remote, paste, cx);
+                                pane.receive_files(remote, paste, None, cx);
+                            }
+                            if let Some(drop) = drop
+                                && let Some(pane) = this.chats.chat_mut(&target)
+                                && let Some(input) = &pane.composer
+                                && let Some(added) = pane.attachments.get(held..)
+                            {
+                                input.update(cx, |field, _| field.join_drop(drop, added));
                             }
                             true
                         }
                         Err(error) => {
+                            pane.sync_markers(cx);
                             pane.error =
                                 Some(fl!("chat-files-not-attached", error = error.localize()));
                             this.redraw_terminal(cx);

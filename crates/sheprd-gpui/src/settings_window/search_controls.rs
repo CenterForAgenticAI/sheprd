@@ -124,6 +124,8 @@ impl SettingsWindow {
             "general-clipboard-position" => c.clipboard_overrides.position().is_some(),
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
             "general-auto-pull" => c.auto_pull != d.auto_pull,
+            "general-auto-moves" => c.teleport.auto_moves != d.teleport.auto_moves,
+            "general-auto-move-hosts" => c.teleport.auto_move_hosts != d.teleport.auto_move_hosts,
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-auto-update-clis" => c.updates.auto_update_clis != d.updates.auto_update_clis,
             "general-update-beta" => c.updates.channel != d.updates.channel,
@@ -266,6 +268,10 @@ impl SettingsWindow {
                         Preference::RemoveMergedWorktrees(!c.remove_merged_worktrees),
                     ),
                     "general-auto-pull" => (c.auto_pull, Preference::AutoPull(!c.auto_pull)),
+                    "general-auto-moves" => (
+                        c.teleport.auto_moves,
+                        Preference::TeleportAutoMoves(!c.teleport.auto_moves),
+                    ),
                     "general-auto-update" => (
                         c.updates.auto_update,
                         Preference::AutoUpdate(!c.updates.auto_update),

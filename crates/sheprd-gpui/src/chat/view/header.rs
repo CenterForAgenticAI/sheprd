@@ -1,7 +1,7 @@
 //! A single composer chat can share the window's controls. Split panes,
 //! observed terminals and chats without a tab strip keep their own headers.
 use super::{
-    ChatInput, ChatPane, SheprdWindow, Status, StyledFont, activity, corners, fl, pane_bounds, rail,
+    ChatInput, ChatPane, SheprdWindow, Status, StyledFont, activity, corners, fl, pane_bounds,
 };
 use crate::{browser::Shown, config::HeaderLayout, herdr_settings::TabBarPosition};
 use gpui::{prelude::*, *};
@@ -66,10 +66,13 @@ impl SheprdWindow {
     }
 
     pub(super) fn chat_header_collapsed(&self, chat: &ChatPane, cx: &App) -> bool {
-        !chat.rail_state.header_open
-            && self
-                .header_chat(cx)
-                .is_some_and(|(shown, _)| shown.target == chat.target)
+        !chat.rail_state.header_open && self.chat_header_shared(chat, cx)
+    }
+
+    /// Whether `chat` shares the window's controls, its header open or not.
+    pub(super) fn chat_header_shared(&self, chat: &ChatPane, cx: &App) -> bool {
+        self.header_chat(cx)
+            .is_some_and(|(shown, _)| shown.target == chat.target)
     }
 
     pub(crate) fn chat_displays_pull_request(&self, url: &str, cx: &App) -> bool {
@@ -79,7 +82,7 @@ impl SheprdWindow {
     }
 
     pub(crate) fn render_titlebar_chat(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (chat, bounds) = self.header_chat(cx)?;
+        let (chat, _) = self.header_chat(cx)?;
         let pane = chat.target.pane_id.clone();
         let menu_pane = pane.clone();
         let open = chat.rail_state.header_open;
@@ -153,7 +156,6 @@ impl SheprdWindow {
                             self.config.header_layout == HeaderLayout::OneRow,
                             cx,
                         ))
-                        .children(self.render_chat_rail_controls(chat, rail::fits(bounds), cx))
                 })
                 .child(toggle),
         )

@@ -8,6 +8,7 @@ use std::sync::{
 
 mod activity_bar_windows;
 mod appearance_messages;
+mod auto_moves;
 mod auto_pull;
 mod browser_settings;
 mod chat_agents;
@@ -53,6 +54,7 @@ mod quit_saves;
 mod remote_control;
 mod remote_github;
 mod remote_history_reload;
+mod remote_mobile_apps;
 mod remote_push_hosts;
 mod remote_push_relay;
 mod remote_relay_deploy;

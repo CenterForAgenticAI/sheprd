@@ -1,0 +1,28 @@
+[
+  {
+    "view": {
+      "align": "stretch",
+      "children": [
+        {
+          "disabled": false,
+          "filled": true,
+          "icon": "pull-request",
+          "label": "Merge PR #8",
+          "shell": "gh pr merge 8 --repo acme/api --squash",
+          "tone": "normal",
+          "type": "button"
+        },
+        {
+          "disabled": true,
+          "filled": false,
+          "label": "Run the tests",
+          "shell": "just test",
+          "tone": "normal",
+          "type": "button"
+        }
+      ],
+      "gap": "normal",
+      "type": "row"
+    }
+  }
+]

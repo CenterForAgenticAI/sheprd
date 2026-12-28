@@ -27,7 +27,7 @@ fn missing(_: Start) -> std::result::Result<sheprd_core_client::CoreBackend, Err
 }
 
 fn unreachable(_: Start) -> std::result::Result<sheprd_core_client::CoreBackend, Error> {
-    Err(Error::NotBundled)
+    Err(Error::NotRemote)
 }
 
 /// Waits for `host`'s hub to finish its attempt, as the window's tick does.
@@ -98,7 +98,7 @@ fn the_herdr_2_command_on_an_ssh_host_dials_that_hosts_core(cx: &mut gpui::TestA
             ));
             settle(view, &host, window, cx);
             let (flash, _) = view.flash.as_ref().unwrap();
-            let reason = Error::NotBundled.to_string();
+            let reason = Error::NotRemote.to_string();
             assert_eq!(
                 flash.text,
                 crate::i18n::fl!("core-terminals-unavailable", reason = reason)
@@ -149,6 +149,163 @@ fn a_new_tab_on_a_host_without_herdr_core_is_created_by_its_herdr(cx: &mut gpui:
         request["params"],
         serde_json::json!({"workspace_id": "w1", "focus": true})
     );
+}
+
+#[gpui::test]
+fn a_new_space_on_a_host_without_herdr_core_is_created_by_its_herdr(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        Fixture(cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx)))
+    });
+    let view = fixture.update(cx, |fixture, _| fixture.0.clone());
+    let (mut endpoint, mut server) = connected_endpoint("ssh:fixture");
+    endpoint.connection.target = ssh();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.push(endpoint);
+            view.selected_endpoint = 1;
+            view.options = ConnectOptions::default();
+            view.reset_selected(cx);
+            view.activation_deadline = None;
+            view.choose_herdr_2_for_test();
+            view.core_terminals
+                .set_remote_hub_for_test(scope(), ssh(), Hub::with_join(missing));
+            // Asked for before the host is known to lack herdr-core.
+            assert!(view.new_workspaces_use_core());
+            view.new_kept_workspace(Some("api"), Some("/src/web".into()), cx);
+            assert!(view.kept_in_front().is_some());
+            settle(view, &Host::Remote(scope()), window, cx);
+            assert!(view.kept_in_front().is_none(), "Herdr 1's comes instead");
+            let (flash, _) = view.flash.as_ref().unwrap();
+            assert_eq!(
+                flash.text,
+                crate::i18n::fl!("core-terminals-space-without-core")
+            );
+        })
+    });
+    let ClientMessage::ClientShellEndpointRequest { request, .. } = server.receive() else {
+        panic!("missing creation");
+    };
+    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["method"], Method::WorkspaceCreate.as_str());
+    assert_eq!(
+        request["params"],
+        serde_json::json!({
+            "cwd": "/src/web",
+            "focus": true,
+            "label": "api",
+            "trust_repository": false,
+        })
+    );
+}
+
+/// `space create` and `worktree create --yes` choose once the host is known
+/// to have herdr-core or not, so they never leave a checkout with no shell.
+#[gpui::test]
+fn an_automatic_backend_waits_to_learn_whether_the_host_has_herdr_core(
+    cx: &mut gpui::TestAppContext,
+) {
+    use sheprd_backend::{TerminalBackend, WorktreeBackend};
+    use sheprd_session::Keeper;
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let (mut endpoint, _server) = connected_endpoint("ssh:fixture");
+    endpoint.connection.target = ssh();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.push(endpoint);
+            view.selected_endpoint = 1;
+            view.reset_selected(cx);
+            view.choose_herdr_2_for_test();
+            assert!(!view.awaits_core_check(0, cx), "this computer needs none");
+            view.core_terminals
+                .set_remote_hub_for_test(scope(), ssh(), Hub::with_join(missing));
+            assert_eq!(
+                view.cli_worktree_backend(1, Keeper::Herdr1, cx),
+                WorktreeBackend::CORE
+            );
+            assert!(view.awaits_core_check(1, cx), "it starts looking");
+            assert!(view.awaits_core_check(1, cx), "and is still looking");
+            settle(view, &Host::Remote(scope()), window, cx);
+            assert!(!view.awaits_core_check(1, cx));
+            assert_eq!(
+                view.cli_worktree_backend(1, Keeper::Herdr1, cx),
+                WorktreeBackend::HERDR
+            );
+            assert_eq!(
+                view.space_backend_for(1, None, None, cx),
+                Some(TerminalBackend::Herdr)
+            );
+            // A host that did not answer is not waited for again and again.
+            view.core_terminals.set_remote_hub_for_test(
+                scope(),
+                ssh(),
+                Hub::with_join(unreachable),
+            );
+            assert!(view.awaits_core_check(1, cx));
+            settle(view, &Host::Remote(scope()), window, cx);
+            assert!(!view.awaits_core_check(1, cx));
+        })
+    });
+}
+
+/// Every host's stand-in workspace has the same ID, so one host's failure
+/// must not be taken for the shown host's.
+#[gpui::test]
+fn a_missing_core_never_opens_a_space_on_another_host(cx: &mut gpui::TestAppContext) {
+    use crate::{browser::Store, core_terminals::WORKSPACE};
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        Fixture(cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx)))
+    });
+    let view = fixture.update(cx, |fixture, _| fixture.0.clone());
+    let (mut lacking, _lacking_server) = connected_endpoint("ssh:fixture");
+    lacking.connection.target = ssh();
+    let (mut shown, _shown_server) = connected_endpoint("ssh:other");
+    let other_ssh = ConnectTarget::Ssh {
+        target: "other".into(),
+        session: "default".into(),
+    };
+    shown.connection.target = other_ssh.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.extend([lacking, shown]);
+            view.selected_endpoint = 2;
+            view.options = ConnectOptions::default();
+            view.reset_selected(cx);
+            view.activation_deadline = None;
+            view.choose_herdr_2_for_test();
+            let other = Scope::endpoint("ssh:other");
+            Store::update(cx, |store| {
+                store.keep_default(&scope(), WORKSPACE, "Terminals");
+                store.keep_default(&other, WORKSPACE, "Terminals")
+            });
+            view.refresh_core_session(cx);
+            assert!(view.focus_kept_workspace(WORKSPACE, cx));
+            assert!(view.space_backend_availability(2, cx).herdr);
+            view.core_terminals
+                .set_remote_hub_for_test(scope(), ssh(), Hub::with_join(missing));
+            view.core_terminals.set_remote_hub_for_test(
+                other,
+                other_ssh,
+                Hub::with_join(unreachable),
+            );
+            view.start_core_program(
+                crate::core_terminals::Purpose::Tab {
+                    focus: true,
+                    group: None,
+                    scope: scope(),
+                    workspace: WORKSPACE.into(),
+                },
+                sheprd_backend::Spawn::default(),
+                cx,
+            );
+            settle(view, &Host::Remote(scope()), window, cx);
+            let (flash, _) = view.flash.as_ref().unwrap();
+            assert_eq!(
+                flash.text,
+                crate::i18n::fl!("core-terminals-workspaces-need-core"),
+                "told, with no space opened here"
+            );
+        })
+    });
 }
 
 #[gpui::test]

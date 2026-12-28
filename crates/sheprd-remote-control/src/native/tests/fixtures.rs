@@ -136,6 +136,8 @@ pub(super) fn home() -> Home {
         questions: 1,
         last_text: Some("Added Equalize Splits.".into()),
         first_prompt: None,
+        last_prompt: None,
+        update: None,
         row_summary: None,
         turn_started_ms: Some(1_761_670_000_000),
         last_turn_ended_ms: None,
@@ -171,6 +173,7 @@ pub(super) fn home() -> Home {
         }],
         rail: Default::default(),
         recap_seen: None,
+        live: None,
         absent: Vec::new(),
     };
     let mut home = Home::project(Sources {

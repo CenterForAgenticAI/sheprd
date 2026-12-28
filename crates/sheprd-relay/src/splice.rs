@@ -81,6 +81,18 @@ struct Lane<'a> {
 /// what the dialer's and the listener's QUIC connections granted it, held
 /// until it is over.
 pub async fn splice(dialer: Peer, listener: Peer, session: Session, windows: [Option<Window>; 2]) {
+    splice_until(dialer, listener, session, windows, std::future::pending()).await;
+}
+
+/// As [`splice`], and over as soon as `done` is, even while a write waits on
+/// a peer or a throttle, which a dialer that only left does not interrupt.
+pub(crate) async fn splice_until(
+    dialer: Peer,
+    listener: Peer,
+    session: Session,
+    windows: [Option<Window>; 2],
+    done: impl Future<Output = ()>,
+) {
     let bounds = session.bounds();
     let flows = [Flow::default(), Flow::default()];
     let mut stretch = Stretch::new(windows);
@@ -130,6 +142,7 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session, windows: [Op
             end = watchdog(&session, &ledger, &last, started, &bounds, (&mut stretch, &flows)) => end,
             () = session.revoked() => End::Revoked,
             () = session.banned() => End::Banned,
+            () = done => End::Closed,
         }
     };
     settle(&session, &ledger);
@@ -245,25 +258,28 @@ async fn send(to: &mut Sink, bytes: Bytes) -> (bool, bool) {
 /// Charges each side for what it sent since the last charge, then notes
 /// whether either side is now over its budget. Only the sender is charged:
 /// a computer is not banned for what a busy phone sends it, nor the phone
-/// for what it downloads.
+/// for what it downloads. A webhook's sender is not on the session, so its
+/// bytes are not charged here: `hooks::serve` keeps a budget of its own.
 pub(crate) fn settle(session: &Session, ledger: &Ledger) {
     let hub = session.hub_arc();
     let sides = [
         (
+            true,
             session.dialer(),
             &session.traffic.from_dialer,
             &ledger.from_dialer,
         ),
         (
+            false,
             session.listener(),
             &session.traffic.from_listener,
             &ledger.from_listener,
         ),
     ];
-    for (address, sent, charged) in sides {
+    for (from_dialer, address, sent, charged) in sides {
         let sent = sent.load(Relaxed);
         let before = charged.swap(sent, Relaxed);
-        if sent > before {
+        if sent > before && !(from_dialer && session.is_hook()) {
             hub.charge(address, sent - before);
         }
     }

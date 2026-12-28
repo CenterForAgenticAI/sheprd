@@ -64,10 +64,11 @@ agents in Herdr panes can use what only this client shows or keeps
   terminal tabs, panes, agents, scrollback), that the app cannot really do,
   or that skips a confirmation. Destructive or outward actions open the
   app's own dialog, pointed at the caller's checkout or the machines named,
-  and the user confirms there; a batch of them is confirmed once. The one
-  exception is `cloud exec`, a command on a cloud machine the user saved,
+  and the user confirms there; a batch of them is confirmed once. The two
+  exceptions are `cloud exec`, a command on a cloud machine the user saved,
   which is the agent's own work and asks nothing, as the agent's shell does
-  not.
+  not, and `teleport --yes`, which the user allows beforehand in Settings,
+  per host, and which refuses whatever else a person would decide.
 - Keep the shared contract: `--json` and `--window` on every command, the
   exit-code table in `docs/cli.md`, bounded requests and responses, and
   targeting that refuses rather than acting in another session's window.
@@ -231,8 +232,9 @@ what was deferred to CI.
   behavior that appears to work.
 - Pull requests run the Linux checks and the macOS default-features leg,
   and lint and test only the crates their changes reach
-  (`scripts/ci-scope.py`): on ARM64 for members' pull requests, whose runs
-  take our own machines, and on x86_64 otherwise. `main`
+  (`scripts/ci-scope.py`): on our own machines for members' pull requests,
+  ARM64 or, with `CI_LINUX_PR_RUNNER`, either architecture, and on hosted
+  x86_64 otherwise. `main`
   and a pull request that changes a platform `cfg` line or file, a
   dependency (any `Cargo.toml`, `Cargo.lock`) or the toolchain, or the CI
   selection itself, or carries the `windows`, `macos`, or `full-ci` label,
@@ -242,8 +244,10 @@ what was deferred to CI.
   then it leaves the macOS all-features leg to `main`,
   unless it carries the `full-ci` label (a fork's never runs it). CI runs no
   tests on Windows ARM64: the release workflow builds, installs, and
-  smoke-tests it on every merge to `main` that publishes a beta. A merge does not cancel the CI run in progress on
-  `main`; the newest commit runs after it. The
+  smoke-tests it on every merge to `main` that publishes a beta. A merge does not cancel a run in progress on
+  `main`, in CI or any other workflow; only the newest commit runs after it,
+  skipping those between. It does cancel its own pull request's unfinished
+  runs (`cancel-merged-pr.yml`). The
   Android release APK and Play bundle build on `main`, not on pull requests.
   The full dependency advisory check runs there and weekly; a pull request
   fails only for advisories its base does not have

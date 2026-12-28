@@ -318,6 +318,7 @@ fn new_worktree_from_remote_host_preselects_that_host(cx: &mut gpui::TestAppCont
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.choose_herdr_1_for_test();
             view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
             view.endpoints[0].label = "Development Mac".into();
             let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());

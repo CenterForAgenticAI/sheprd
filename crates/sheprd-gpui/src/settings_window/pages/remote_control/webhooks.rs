@@ -35,7 +35,7 @@ pub(in crate::settings_window) fn webhooks_line(
             "settings-webhooks-ready-warning",
             warning = crate::notifications::safe_text(warning, 400)
         ),
-        Some(WebShareState::Ready { .. }) => match repositories {
+        Some(WebShareState::Ready { .. } | WebShareState::Relayed { .. }) => match repositories {
             Some(count) => fl!("settings-webhooks-ready", count = count),
             None => fl!("settings-webhooks-ready-only"),
         },
@@ -71,7 +71,14 @@ impl SettingsWindow {
                 ),
             );
         let line = webhooks_line(on, health, connected(cx));
-        let mut state = ui::row(theme, "remote-webhooks-state", line).last();
+        // A description, which wraps, unlike a title beside a button.
+        let mut state = ui::row(
+            theme,
+            "remote-webhooks-state",
+            fl!("settings-webhooks-status"),
+        )
+        .description(line)
+        .last();
         // With automations hidden there is no section to show.
         if on && self.config.sidebar_style.automations && !MainWindow::all(cx).is_empty() {
             state = state.control(
