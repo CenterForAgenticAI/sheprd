@@ -59,7 +59,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                 options.load.as_deref(),
                 adapter(options),
                 Some(cwd),
-                servers,
+                (options.gateway, servers),
                 options.pi_program,
             );
             built.start.args.extend(extra.iter().cloned());
@@ -75,7 +75,11 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                     .map_or_else(|| "Agent".to_owned(), |n| n.to_string_lossy().into_owned())
             }),
             // A custom command speaks ACP; the chat keeps no thread for it.
-            given: in_session(&crate::mcp::with_gateway(servers, "custom")),
+            given: in_session(&crate::mcp::with_gateway(
+                options.gateway,
+                servers,
+                "custom",
+            )),
             history: None,
             login_hint: None,
             start: Start {
@@ -100,18 +104,19 @@ fn in_session(servers: &[crate::mcp::Server]) -> crate::mcp::Given {
 
 /// A built-in agent, continuing its session `load` when set, given
 /// `servers`, the one reading its thread among them, when its harness
-/// takes MCP servers. `pi_program` starts a Pi chat with the program a
+/// takes MCP servers, and with `gateway` those of Sheprd's own list.
+/// `pi_program` starts a Pi chat with the program a
 /// restore's record names, ahead of this process's environment.
 fn builtin(
     agent: crate::agents::Agent,
     load: Option<&str>,
     adapter: bool,
     history_dir: Option<&std::path::Path>,
-    servers: &[crate::mcp::Server],
+    (gateway, servers): (bool, &[crate::mcp::Server]),
     pi_program: Option<PiProgram>,
 ) -> Agent {
     use crate::mcp::Given;
-    let servers = &crate::mcp::with_gateway(servers, agent.name());
+    let servers = &crate::mcp::with_gateway(gateway, servers, agent.name());
     let path = search_path();
     let mut env = Vec::new();
     let mut history = None;
@@ -873,7 +878,7 @@ pub(crate) fn run_owned(
                             load.as_deref(),
                             adapter,
                             None, // The live chat already has its transcript.
-                            &servers,
+                            (options.gateway, &servers),
                             options.pi_program,
                         );
                         next.start.args.extend(relaunch.args(agent));

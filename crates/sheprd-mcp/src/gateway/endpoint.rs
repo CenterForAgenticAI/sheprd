@@ -21,17 +21,22 @@ fn address(config: &Config) -> Result<PathBuf> {
     }
     #[cfg(windows)]
     {
-        let _ = config;
+        // Named before other apps had gateways of their own.
+        let app = if config.owner == &SHEPRD {
+            "sheprd-mcp"
+        } else {
+            config.owner.gateway
+        };
         Ok(PathBuf::from(format!(
-            r"\\.\pipe\sheprd-mcp-{}",
+            r"\\.\pipe\{app}-{}",
             private_endpoint::user_sid()?
         )))
     }
 }
-fn info() -> ServerInfo {
+fn info(config: &Config) -> ServerInfo {
     ServerInfo {
-        name: "sheprd-gateway".into(),
-        title: Some("Sheprd MCP gateway".into()),
+        name: config.owner.gateway.into(),
+        title: Some(format!("{} MCP gateway", config.owner.name)),
         version: env!("CARGO_PKG_VERSION").into(),
     }
 }
@@ -156,8 +161,12 @@ fn count_only(config: &Config, name: &str, key: String) -> Result<Probe> {
         tools: Vec::new(),
     })
 }
+/// Serves `agent` on stdio, through the running gateway of Sheprd's list.
 pub fn forward(agent: String) -> Result<()> {
-    let config = Config::local()?;
+    forward_to(Config::local()?, agent)
+}
+/// The same, for the list in `config`.
+pub fn forward_to(config: Config, agent: String) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let input = BufReader::new(io::stdin());
     let connection = match Connection::connect(&address(&config)?, Duration::from_secs(2)) {
@@ -169,7 +178,7 @@ pub fn forward(agent: String) -> Result<()> {
             ) =>
         {
             return Ok(serve_with_limit(
-                info(),
+                info(&config),
                 input,
                 io::stdout(),
                 Host::new(config).handler(agent, cwd),
@@ -263,18 +272,19 @@ fn session(host: Host, c: Connection) -> Result<()> {
         return Err(Error::Invalid);
     }
     input.get_mut().set_timeout(None)?;
+    let server = info(&host.config);
     let handler = host.handler(agent, cwd);
     #[cfg(any(windows, test))]
     if _framed {
         return Ok(serve_with_limit(
-            info(),
+            server,
             BufReader::new(frames::Input::new(input)),
             writer,
             handler,
             MAX_GATEWAY_MESSAGE,
         )?);
     }
-    serve_with_limit(info(), input, writer, handler, MAX_GATEWAY_MESSAGE)?;
+    serve_with_limit(server, input, writer, handler, MAX_GATEWAY_MESSAGE)?;
     Ok(())
 }
 /// Start in the daemon's background. Lock ownership protects stale socket cleanup.

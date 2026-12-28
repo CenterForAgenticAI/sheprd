@@ -164,8 +164,9 @@ impl Reply {
     }
 }
 
-/// Registers Sheprd with the authorization server (RFC 7591).
+/// Registers the app `name` with the authorization server (RFC 7591).
 pub(super) fn register(
+    name: &str,
     resource: &str,
     metadata: &OAuthMetadata,
     redirect_uri: &str,
@@ -187,7 +188,7 @@ pub(super) fn register(
         "none"
     };
     let mut payload = json!({
-        "client_name": "Sheprd",
+        "client_name": name,
         "application_type": "native",
         "redirect_uris": [redirect_uri],
         "grant_types": ["authorization_code", "refresh_token"],

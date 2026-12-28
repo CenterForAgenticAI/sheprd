@@ -235,6 +235,7 @@ pub(crate) fn run(endpoint: EndpointId) -> anyhow::Result<()> {
             choose: true,
             cwd: Some(record.cwd),
             find_file: None,
+            gateway: true,
             headless: false,
             load: Some(record.session),
             // A restore record keeps no MCP servers of the starter's.
