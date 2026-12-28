@@ -184,12 +184,16 @@ fn real_daemon_local_and_multiplex_v3_roundtrip() {
 
     // 5. Kill via remote_backend and observe local watch Change::Removed!
     remote_backend.kill(&spawned.id).unwrap();
-    let removed = changes.next(Duration::from_secs(3)).unwrap();
+    // Updates from before the kill may still arrive first.
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let is_removed = |c: &Change| matches!(c, Change::Removed(id) if id == &spawned.id);
+    while !seen.iter().any(is_removed) && Instant::now() < deadline {
+        seen.extend(changes.next(Duration::from_millis(100)).unwrap());
+    }
     assert!(
-        removed
-            .iter()
-            .any(|c| matches!(c, Change::Removed(id) if id == &spawned.id)),
-        "expected Removed event after remote kill, got {removed:?}"
+        seen.iter().any(is_removed),
+        "expected Removed event after remote kill, got {seen:?}"
     );
     mux.shutdown();
 }
