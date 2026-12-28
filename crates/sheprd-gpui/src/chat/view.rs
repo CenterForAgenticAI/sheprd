@@ -815,7 +815,11 @@ impl SheprdWindow {
         let usage = (rail_fits && (chat.input() != ChatInput::Composer))
             .then(|| self.render_chat_usage(chat))
             .flatten();
-        let rail = self.render_chat_rail_controls(chat, rail_fits, cx);
+        let rail = if self.chat_header_shared(chat, cx) {
+            Vec::new()
+        } else {
+            self.render_chat_rail_controls(chat, rail_fits, false, cx)
+        };
         let terminal = {
             let pane_id = pane_id.clone();
             button("chat-terminal")
