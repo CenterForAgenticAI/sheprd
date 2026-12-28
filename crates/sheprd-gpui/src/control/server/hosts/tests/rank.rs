@@ -107,9 +107,11 @@ fn hosts_rank_by_room_from_the_callers_host(cx: &mut TestAppContext) {
             let own = &rank.hosts[2];
             assert!(own.own && own.sampled);
             assert_eq!(own.teleport_block, Some(TeleportBlock::OwnHost));
-            // Not a second rule: exactly what the pickers' candidates score.
+            let offered = cfg!(any(target_os = "linux", target_os = "macos"));
+            // Not a second rule: exactly what the pickers' candidates score,
+            // where this computer's checkouts can be dispatched from.
             let candidates = view.dispatch_candidates(rank.repository.as_deref().unwrap(), cx);
-            for host in &rank.hosts {
+            for host in rank.hosts.iter().filter(|_| offered) {
                 let candidate = candidates.iter().find(|c| c.endpoint_id == host.id);
                 assert_eq!(host.score, candidate.unwrap().score(), "{}", host.id);
             }
@@ -119,7 +121,6 @@ fn hosts_rank_by_room_from_the_callers_host(cx: &mut TestAppContext) {
             assert_eq!(first.load5, Some(2.));
             assert_eq!(first.memory_percent, Some(40.));
             assert_eq!(first.repository, RepositoryState::Present);
-            let offered = cfg!(any(target_os = "linux", target_os = "macos"));
             assert_eq!(first.teleport, offered);
             assert!(view.menu.page.is_none(), "nothing opens");
         })

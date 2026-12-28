@@ -133,12 +133,11 @@ read the review.
   save is tried again each second for 10 seconds; then the move is given up
   and its record taken back. A move that started keeps counting, also when
   its review refuses it.
-- `unattended::check` refuses what a person decides: an agent started with extra
-  arguments or flags, which only the dialog shows, a session that would resume
-  without ones it had or whose start could not be read (`Work::Session::plain`),
-  since they may be what restricts it, a handoff, a new chat for
-  one with history, a missing program, a command that would start again, a
-  GitHub token to copy, GitHub out of reach, several repositories, a match by
+- `unattended::check` refuses what a person decides: a chat whose agent has
+  extra arguments, which only the dialog shows, an agent that would resume from
+  a terminal, since a process can hide or change the arguments it shows, a
+  handoff, a new chat for one with history, a missing program, a command that
+  would start again, a GitHub token to copy, GitHub out of reach, several repositories, a match by
   name only, and taking back a checkout this work left on the destination.
   That last one means automatic work returns to a host it left only through
   the dialog.
@@ -159,12 +158,13 @@ read the review.
   of the commit: a move that cannot write it fails and stays. The next start
   tells the chat, under the same ID, and takes no move up again: "stayed,
   because Sheprd quit" for one that had not committed, "moved" for one that
-  had. If the source was not noted as retired, its chat is asked first, and
-  must be idle with no newer entry than before the move; otherwise, or when it
-  does not answer in four tries, the card says that the chat was not told. A
-  host that is away is tried again, less and less often, for a day. A secondary
-  app neither reads nor writes the file.
-- An agent that cancels its own move is not told that it stays.
+  had. If Sheprd ended before it was noted that the source stopped, the chat is
+  not told: somebody may have gone on in any file or chat there since, so the
+  card asks the person to choose a copy. A host that is away is tried again,
+  less and less often, for a day. A secondary app neither reads nor writes the
+  file.
+- The chat that cancels its own move is not told that it stays. It is told when
+  the person, a shell or another chat of the worktree cancels it.
 - A refused or failed move tells the source chat why, once, and is not tried
   again.
 - What a host script printed is untrusted. The card shows it to the person; the

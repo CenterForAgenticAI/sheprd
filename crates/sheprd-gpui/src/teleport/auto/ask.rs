@@ -15,6 +15,7 @@ use crate::{
     teleport::text,
 };
 use gpui::{App, Context};
+use sheprd_chat_protocol::EndpointId;
 use std::time::Instant;
 
 /// A decision being made for a command that starts nothing by itself.
@@ -156,10 +157,15 @@ fn under_way(queued: &Queued) -> TeleportMove {
     }
 }
 
-/// Cancels a move for the command of the worktree's own agent, which reads
-/// the answer and needs no message.
-pub(crate) fn cancel(id: u64, cx: &mut Context<SheprdWindow>) -> bool {
-    let cancelled = queue::cancel(id, false, cx);
+/// Cancels a move for a command run in its worktree, by the chat `by` if it
+/// ran in one. Only the chat that asked for the move reads in the answer that
+/// it stays; for anybody else's command it still waits for the news.
+pub(crate) fn cancel(id: u64, by: Option<&EndpointId>, cx: &mut Context<SheprdWindow>) -> bool {
+    let asked = cx.try_global::<Queue>().is_some_and(|queue| {
+        let mut moves = queue.moves.iter();
+        moves.any(|queued| queued.id == id && Some(&queued.subject.asker) == by)
+    });
+    let cancelled = queue::cancel(id, !asked, cx);
     cx.refresh_windows();
     cancelled
 }

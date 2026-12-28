@@ -190,8 +190,8 @@ impl Localize for Refusal {
                 program = program.as_str(),
                 host = host.as_str()
             ),
-            Self::ArgumentsLost { program, host } => fl!(
-                "error-remote-teleport-unattended-arguments-lost",
+            Self::TerminalAgent { program, host } => fl!(
+                "error-remote-teleport-unattended-terminal-agent",
                 program = program.as_str(),
                 host = host.as_str()
             ),

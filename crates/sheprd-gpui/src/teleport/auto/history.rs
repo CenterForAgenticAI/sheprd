@@ -275,6 +275,18 @@ impl History {
         }
     }
 
+    /// Waits for the disk, which test time is far ahead of.
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn settle(&self) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while let Some(writer) = &self.writer
+            && writer.written() == Written::Pending
+            && Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Write what was recorded and stop the writer, as quitting does.
     #[cfg(test)]
     pub(super) fn finish(&mut self) {

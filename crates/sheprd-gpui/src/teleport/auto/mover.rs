@@ -14,7 +14,7 @@ use crate::teleport::{
     ui::{Handover, Leftover, Room, Unclaimed, persist_with},
     unattended::{self, Standing},
 };
-use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews, thread::transfer::Live};
+use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews};
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
@@ -34,8 +34,6 @@ pub(super) trait Mover: Send + Sync {
         others: &[EndpointId],
         cancelled: &AtomicBool,
     ) -> Result<Standing>;
-    /// What the chat at `endpoint` says of itself.
-    fn live(&self, place: &Place, endpoint: &EndpointId) -> Result<Live>;
     /// Where the move lands, and its review with nothing left to decide.
     fn prepare(
         &self,
@@ -82,10 +80,6 @@ impl Mover for Hosts {
             others,
             cancelled,
         )
-    }
-
-    fn live(&self, place: &Place, endpoint: &EndpointId) -> Result<Live> {
-        unattended::live(place, endpoint, &AtomicBool::new(false))
     }
 
     fn prepare(
@@ -276,18 +270,13 @@ fn carry_out(
                 .room
                 .fits(&order.source, &candidate, &review, closing)
                 .map_err(Reason::NoRoom)?;
-            // Unknown, a restart cannot tell whether somebody went on here.
-            let newest = mover
-                .live(&order.source.place, &order.asker)
-                .ok()
-                .and_then(|live| live.last);
             let mut report = |at| {
                 last = Some(at);
                 step(at);
             };
             let mut arrived = |outcome: &Outcome| {
                 let label = &candidate.place.label;
-                match Arrived::of(outcome, &order.asker, label, newest) {
+                match Arrived::of(outcome, &order.asker, label) {
                     Some(arrived) => note
                         .commit(Stage::Arrived(arrived))
                         .map_err(Error::LocalFile),
@@ -337,7 +326,7 @@ fn carry_out(
     // Confirmed there by the move, which carried this chat or was refused.
     let arrived = match &note.entry.stage {
         Stage::Arrived(arrived) => Some(Arrived {
-            retired: outcome.source_retired,
+            cleared: true,
             ..arrived.clone()
         }),
         _ => None,

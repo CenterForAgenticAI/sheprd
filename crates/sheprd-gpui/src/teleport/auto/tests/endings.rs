@@ -93,7 +93,8 @@ fn the_agent_that_cancels_its_running_move_is_not_told_to_go_on(cx: &mut TestApp
     let id = scene.queue();
     let hosts = scene.hosts.clone();
     scene.until("moving", |_| !hosts.runs().is_empty());
-    assert!(scene.update(|_, _, cx| cancel(id, cx)));
+    let asker = scene.chats[0].clone();
+    assert!(scene.update(|_, _, cx| cancel(id, Some(&asker), cx)));
     scene.until_ended();
     scene.steps(20);
     assert!(scene.stayed().contains("box"), "the person still reads it");

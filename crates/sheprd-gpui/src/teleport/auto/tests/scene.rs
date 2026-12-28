@@ -20,7 +20,7 @@ use crate::{
 use gpui::{App, Entity, TestAppContext, VisualTestContext};
 use mover::{Ending, Mover, Order};
 use queue::Queue;
-use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews, thread::transfer::Live};
+use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews};
 use sheprd_client::ConnectTarget;
 use sheprd_session::Keeper;
 use std::{
@@ -107,8 +107,6 @@ pub(super) struct Fake {
     pub(super) unreachable: AtomicBool,
     /// How often one was tried.
     pub(super) tries: AtomicUsize,
-    /// What the source's chat says of itself; without it, it does not answer.
-    pub(super) live: Mutex<Option<Live>>,
     /// A read that waits for its host until it is cancelled.
     pub(super) stalls: AtomicBool,
     /// Such reads now.
@@ -171,11 +169,6 @@ impl Mover for Fake {
             identity: repository("agent-launcher", Some("git@github.com:me/app.git")),
             idle: !self.background.load(Ordering::SeqCst),
         })
-    }
-
-    fn live(&self, _: &Place, _: &EndpointId) -> Result<Live> {
-        let live = self.live.lock().unwrap().clone();
-        live.ok_or_else(printed)
     }
 
     fn prepare(
@@ -471,6 +464,8 @@ impl<'a> Scene<'a> {
 
     pub(super) fn step(&mut self) {
         self.sample();
+        self.cx
+            .update(|_, cx| cx.default_global::<History>().settle());
         let now = self.now;
         self.update(|view, window, cx| view.step_auto_moves(now, window, cx));
         self.now += Duration::from_secs(1);

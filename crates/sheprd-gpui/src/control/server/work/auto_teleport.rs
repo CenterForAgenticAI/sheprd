@@ -18,6 +18,7 @@ use crate::{
     },
 };
 use gpui::{App, Context, Window};
+use sheprd_chat_protocol::EndpointId;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -188,15 +189,9 @@ fn subject(view: &SheprdWindow, caller: Source<'_>, cx: &App) -> Result<Subject,
         ));
     }
     let host = host_for(&endpoint.connection.target).map_err(|error| refused(error.localize()))?;
-    let (pane, terminal) = match caller {
-        Source::Local(caller) => (caller.pane_id.as_deref(), caller.terminal_id.as_deref()),
-        Source::Remote { terminal, .. } => (None, Some(terminal)),
-    };
-    let asker = view
-        .chat_of_caller(found.index, &found.workspace.id, pane, terminal, cx)
-        .ok_or_else(|| {
-            refused("Only an agent in a Sheprd chat can move its worktree by itself; run `sheprd teleport --to HOST` for the dialog")
-        })?;
+    let asker = chat(view, caller, &found, cx).ok_or_else(|| {
+        refused("Only an agent in a Sheprd chat can move its worktree by itself; run `sheprd teleport --to HOST` for the dialog")
+    })?;
     Ok(Subject {
         scope: crate::browser::scope(endpoint),
         place: Place {
@@ -210,6 +205,20 @@ fn subject(view: &SheprdWindow, caller: Source<'_>, cx: &App) -> Result<Subject,
         repo_label: tree.label.clone(),
         asker,
     })
+}
+
+/// The chat the caller runs in, if it is one of the worktree it `found`.
+fn chat(
+    view: &SheprdWindow,
+    caller: Source<'_>,
+    found: &super::Found<'_>,
+    cx: &App,
+) -> Option<EndpointId> {
+    let (pane, terminal) = match caller {
+        Source::Local(caller) => (caller.pane_id.as_deref(), caller.terminal_id.as_deref()),
+        Source::Remote { terminal, .. } => (None, Some(terminal)),
+    };
+    view.chat_of_caller(found.index, &found.workspace.id, pane, terminal, cx)
 }
 
 impl Asking {
@@ -323,14 +332,16 @@ pub(super) fn cancel<'a>(
     caller: impl Into<Source<'a>>,
     cx: &mut Context<SheprdWindow>,
 ) -> Response {
+    let caller = caller.into();
     let found = match find(view, caller) {
         Ok(found) => found,
         Err(response) => return response,
     };
     let scope = crate::browser::scope(&view.endpoints[found.index]);
+    let by = chat(view, caller, &found, cx);
     let known = auto::status(&scope, &found.workspace.id, cx);
     match known {
-        Some((id, now)) if auto::cancel(id, cx) => Response::done(match now.state {
+        Some((id, now)) if auto::cancel(id, by.as_ref(), cx) => Response::done(match now.state {
             TeleportState::Moving => format!(
                 "Stopping the move of {}; if its work already runs there, it stays there",
                 now.worktree

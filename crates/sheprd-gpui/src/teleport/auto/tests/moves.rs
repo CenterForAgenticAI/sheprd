@@ -29,7 +29,6 @@ fn a_queued_move_waits_for_every_agent_then_tells_the_chat_there(cx: &mut TestAp
     assert_eq!(scene.recorded(), 1);
     let expected = MoveNews::Moved {
         host: "box".into(),
-        path: "/there/feature".into(),
         from: scene.update(|view, _, _| view.endpoints[0].label.clone()),
         left: vec!["db".into()],
     };
@@ -122,10 +121,36 @@ fn the_person_cancels_a_waiting_move(cx: &mut TestAppContext) {
 fn the_agent_that_cancels_its_move_is_not_told_of_it(cx: &mut TestAppContext) {
     let mut scene = Scene::new(cx);
     let id = scene.queue();
-    assert!(scene.update(|_, _, cx| cancel(id, cx)));
-    assert!(!scene.update(|_, _, cx| cancel(id, cx)));
+    let asker = scene.chats[0].clone();
+    assert!(scene.update(|_, _, cx| cancel(id, Some(&asker), cx)));
+    assert!(!scene.update(|_, _, cx| cancel(id, Some(&asker), cx)));
     scene.steps(20);
     assert!(scene.hosts.told().is_empty());
+}
+
+/// Its command answers whoever ran it, not the chat that ended its turn.
+#[gpui::test]
+fn a_chat_whose_move_another_one_cancels_is_told(cx: &mut TestAppContext) {
+    for other in [true, false] {
+        for hangs in [true, false] {
+            let mut scene = Scene::new(cx);
+            let hosts = scene.hosts.clone();
+            if hangs {
+                *hosts.run.lock().unwrap() = Run::Hangs;
+            }
+            let id = scene.queue();
+            if hangs {
+                scene.until("moving", |_| !hosts.runs().is_empty());
+            }
+            // A shell of the worktree is no chat.
+            let by = other.then(|| scene.chats[1].clone());
+            assert!(scene.update(|_, _, cx| cancel(id, by.as_ref(), cx)));
+            scene.until_ended();
+            let told = scene.until_told(1);
+            assert_eq!(told[0].1, scene.chats[0]);
+            assert!(matches!(told[0].2, MoveNews::Stayed { .. }));
+        }
+    }
 }
 
 #[gpui::test]

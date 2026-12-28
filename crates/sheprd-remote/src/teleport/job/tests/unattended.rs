@@ -108,10 +108,14 @@ fn arguments_nobody_saw_start_nothing_on_another_host() {
     assert_eq!(refused(&fixture()), refusal);
     let afresh = Action::NewChat(sheprd_chat_protocol::Agent::Codex);
     assert_eq!(refused(&with(fixture(), afresh)), refusal);
+}
 
-    // A terminal agent beside the chat, whose flags would go along too.
-    let beside = |flags: &[&str], plain: bool| {
+#[test]
+fn an_agent_in_a_terminal_never_starts_on_another_host_unasked() {
+    // With options, and without any it shows.
+    for flags in [vec!["--yolo".to_owned()], Vec::new()] {
         let mut fixture = Fixture::prepared(chat).unwrap();
+        check(&fixture.destination, &fixture.review, &asker()).unwrap();
         let mut pane = fixture.review.tabs[0].panes[0].clone();
         pane.work = Work::Session {
             agent: AgentKind::Codex,
@@ -121,24 +125,18 @@ fn arguments_nobody_saw_start_nothing_on_another_host() {
                 kind: SessionKind::Id,
                 value: "session-2".into(),
             },
-            flags: flags.iter().map(|flag| (*flag).to_owned()).collect(),
-            plain,
+            flags,
         };
         pane.action = Action::Resume(AgentKind::Codex);
         fixture.review.tabs[0].panes.push(pane);
-        fixture
-    };
-    assert_eq!(refused(&beside(&["--yolo"], false)), refusal);
-    // Nor may it start there without the ones it had here.
-    assert_eq!(
-        refused(&beside(&[], false)),
-        Refusal::ArgumentsLost {
-            program: "codex".into(),
-            host: "Destination".into(),
-        }
-    );
-    let bare = beside(&[], true);
-    check(&bare.destination, &bare.review, &asker()).unwrap();
+        assert_eq!(
+            refused(&fixture),
+            Refusal::TerminalAgent {
+                program: "codex".into(),
+                host: "Destination".into(),
+            }
+        );
+    }
 }
 
 #[test]

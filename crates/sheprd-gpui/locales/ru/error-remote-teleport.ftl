@@ -100,7 +100,6 @@ error-remote-teleport-cancelled = Перенос Teleport отменён
 error-remote-teleport-ignored-files = Неверный список игнорируемых файлов или размер передачи
 
 error-remote-teleport-unattended-arguments = { $program } запущен с дополнительными аргументами, которые перейдут на { $host }. Это решает человек в окне телепортации.
-error-remote-teleport-unattended-arguments-lost = { $program }, возможно, запущен с дополнительными аргументами, которые не перейдут на { $host }. Это решает человек в окне телепортации.
 error-remote-teleport-unattended-asker = Чат, который попросил о перемещении, не переместится, и продолжить там работу будет некому.
 error-remote-teleport-unattended-command = { $program } запустится заново на { $host }. Это решает человек в окне телепортации.
 error-remote-teleport-unattended-github = { $host } не может подключиться к репозиторию на GitHub.
@@ -110,3 +109,4 @@ error-remote-teleport-unattended-name = На { $host } совпадает тол
 error-remote-teleport-unattended-reclaim = На { $host } осталась рабочая копия, из которой ушла эта работа, и перемещение заменит её. Это решает человек в окне телепортации.
 error-remote-teleport-unattended-several = На { $host } подходит несколько репозиториев. Человек выбирает один из них в окне телепортации.
 error-remote-teleport-unattended-token = На { $host } нужно скопировать токен GitHub. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-terminal-agent = { $program } работает в терминале и запустился бы на { $host }, но Sheprd не может точно узнать, с какими параметрами он был запущен. Это решает человек в окне телепортации.

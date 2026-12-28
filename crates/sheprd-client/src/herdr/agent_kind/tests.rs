@@ -209,37 +209,6 @@ fn kept_flags_drop_sessions_positionals_and_directories() {
 }
 
 #[test]
-fn only_an_agent_without_options_started_plainly() {
-    let plain = |agent: AgentKind, argv: &[&str]| agent.started_plainly(&strings(argv));
-    for argv in [
-        &["claude"][..],
-        &["claude", "--resume", "abc"],
-        &["claude", "--continue", "fix it"],
-        &["node", "/opt/bin/claude"],
-    ] {
-        assert!(plain(AgentKind::Claude, argv), "{argv:?}");
-    }
-    assert!(plain(AgentKind::Codex, &["codex", "--cd=/src"]));
-    for argv in [
-        &[][..],
-        &["claude", "--model", "opus"],
-        &["claude", "--permission-mode"],
-        &["claude", "--unknown=1"],
-        // Taken for the value of the option before it, or for a prompt.
-        &["claude", "--fork-session", "--permission-mode", "plan"],
-        &["claude", "a", "--", "b", "--permission-mode", "plan"],
-    ] {
-        assert!(!plain(AgentKind::Claude, argv), "{argv:?}");
-    }
-    assert!(!plain(
-        AgentKind::Copilot,
-        &["copilot", "--config-dir", "/c"]
-    ));
-    // None of its options is known, so none is kept.
-    assert!(!plain(AgentKind::Letta, &["letta", "--yolo"]));
-}
-
-#[test]
 fn claude_keeps_every_value_of_its_list_flags() {
     let argv = strings(&[
         "claude",

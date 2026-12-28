@@ -11,7 +11,7 @@ use super::{
     launch::Work,
     remote::{MatchReason, RepoIdentity},
 };
-use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews, thread::transfer::Live};
+use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews};
 use std::sync::atomic::AtomicBool;
 
 /// What a person would have to decide.
@@ -23,11 +23,6 @@ pub enum Refusal {
         "{program} was started with extra arguments, which would go along to {host}. A person decides that in the Teleport dialog."
     )]
     Arguments { program: String, host: String },
-    /// They may be what restricts it, so it must not go on alone without them.
-    #[error(
-        "{program} may have been started with extra arguments, which would not go along to {host}. A person decides that in the Teleport dialog."
-    )]
-    ArgumentsLost { program: String, host: String },
     #[error("The chat that asked would not go along, so nobody could go on with the work there.")]
     AskerStays,
     #[error("{program} would start again on {host}. A person decides that in the Teleport dialog.")]
@@ -51,6 +46,12 @@ pub enum Refusal {
     Reclaim { host: String },
     #[error("Several repositories on {host} match. A person chooses one in the Teleport dialog.")]
     SeveralRepositories { host: String },
+    /// Its arguments may be what restricts it, and a process can hide or
+    /// change those it shows. Only a chat's are known to be all of them.
+    #[error(
+        "{program} runs in a terminal and would start on {host}, but Sheprd cannot be sure which options it was started with. A person decides that in the Teleport dialog."
+    )]
+    TerminalAgent { program: String, host: String },
     // keep-sorted end
 }
 
@@ -84,29 +85,22 @@ pub fn check(destination: &Candidate, review: &Review, asker: &EndpointId) -> Re
     for pane in review.panes() {
         // i18n: data
         let program = || pane.work.program().unwrap_or("shell").to_owned();
-        let arguments = match &pane.work {
-            Work::Chat(chat) => chat.arguments(),
-            Work::Session { flags, .. } => flags,
-            Work::Shell | Work::Agent { .. } | Work::Command(_) => &[],
-        };
-        let starts = matches!(
-            &pane.action,
-            Action::Resume(_) | Action::ResumeChat(_) | Action::NewChat(_)
-        );
-        if starts && !arguments.is_empty() {
+        if matches!(&pane.action, Action::ResumeChat(_) | Action::NewChat(_))
+            && matches!(&pane.work, Work::Chat(chat) if !chat.arguments().is_empty())
+        {
             return Err(Refusal::Arguments {
                 program: program(),
                 host: host(),
             });
         }
-        if starts && matches!(&pane.work, Work::Session { plain: false, .. }) {
-            return Err(Refusal::ArgumentsLost {
-                program: program(),
-                host: host(),
-            });
-        }
         match &pane.action {
-            Action::Shell | Action::Resume(_) => {}
+            Action::Shell => {}
+            Action::Resume(_) => {
+                return Err(Refusal::TerminalAgent {
+                    program: program(),
+                    host: host(),
+                });
+            }
             Action::ResumeChat(_) => {
                 carried |= matches!(&pane.work, Work::Chat(chat) if chat.endpoint() == asker);
             }
@@ -192,11 +186,6 @@ pub fn standing(
         },
         idle,
     })
-}
-
-/// What the chat at `endpoint` on `place` says of itself now.
-pub fn live(place: &Place, endpoint: &EndpointId, cancelled: &AtomicBool) -> Result<Live> {
-    chat::live(place, Step::Discover, endpoint, cancelled)
 }
 
 /// Tells the chat at `endpoint` on `place` the news. The chat takes one `id`

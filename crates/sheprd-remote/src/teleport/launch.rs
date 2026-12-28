@@ -13,11 +13,7 @@ pub enum Work {
     Session {
         agent: AgentKind,
         session: AgentSession,
-        /// The options it resumes with.
         flags: Vec<String>,
-        /// Whether it is known to have started without any option, kept in
-        /// `flags` or not.
-        plain: bool,
     },
     /// A detected agent without a session Teleport can move. `argv` starts
     /// the same agent afresh; a handoff note carries its context.
@@ -42,7 +38,6 @@ impl Work {
                 agent,
                 session: session.clone(),
                 flags: agent.kept_flags(&argv),
-                plain: agent.started_plainly(&argv),
             };
         }
         if let Some(name) = pane.agent.as_ref().filter(|name| !name.is_empty()) {

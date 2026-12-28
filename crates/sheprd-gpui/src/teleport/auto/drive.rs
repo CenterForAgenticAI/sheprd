@@ -322,13 +322,6 @@ impl SheprdWindow {
             .is_some_and(|seen| seen.idle)
     }
 
-    /// Whether an agent there says it works. Not saying so is no proof that
-    /// none does.
-    pub(super) fn auto_move_works(&self, subject: &Subject, cx: &App) -> bool {
-        self.auto_move_seen(subject, cx)
-            .is_some_and(|seen| !seen.idle)
-    }
-
     /// Whether a move started in a dialog runs, in any window.
     fn dialog_moves(&self, window: &Window, cx: &App) -> bool {
         let own = window.window_handle().window_id();

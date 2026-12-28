@@ -258,10 +258,10 @@ fn a_program_with_joined_arguments_is_never_run_again() {
     };
     let claude = joined(&["claude", "--model", "opus"], Some("claude"));
     let work = core::work(&claude, Some(&session));
-    let Work::Session { flags, plain, .. } = &work else {
+    let Work::Session { flags, .. } = &work else {
         panic!("Claude resumes");
     };
-    assert!(flags.is_empty() && !plain);
+    assert!(flags.is_empty());
     let resume = plan_action(&work, &["claude".into()], || handoff_path(0));
     assert!(refuse_joined(&resume, "Mac").is_ok());
 }

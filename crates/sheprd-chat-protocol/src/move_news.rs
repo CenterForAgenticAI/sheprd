@@ -10,35 +10,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Automatic, excerpt::one_line};
 
-/// Characters of a host's name, of a folder, and of a reason or a list.
+/// Characters of a host's name, and of a reason or a list.
 const MAX_HOST: usize = 80;
-const MAX_PATH: usize = 1024;
 const MAX_REASON: usize = 400;
 
 /// What the agent is told after the news, on a line of its own.
 pub const MOVED_FOOTER: &str = "Build caches and ignored files stayed on the earlier computer, \
 as did background commands and everything outside the worktree, so rebuild or look again before \
-you rely on any of it. Continue your task here.";
+you rely on any of it. The worktree's folder may have another path here: ask your shell for it. \
+Continue your task here.";
 /// The same for a chat that was not moved.
 pub const STAYED_FOOTER: &str = "Everything here runs as before. Continue your task here; asking \
 again at once would get the same answer.";
 
 const MOVED: &str = "Moved to ";
-const MOVED_PATH: &str = ": this chat and its worktree now run there, in ";
-const MOVED_FROM: &str = ". Sheprd moved them automatically from ";
+const MOVED_FROM: &str = ": this chat and its worktree now run there. Sheprd moved them \
+automatically from ";
 const STAYED: &str = "Stayed on ";
 const STAYED_WHY: &str = ": the automatic move did not happen. ";
 const LEFT: &str = "Also left behind: ";
 
-/// How an automatic move ended, for the chat whose agent asked for it.
+/// How an automatic move ended, for the chat whose agent asked for it. It
+/// names no folder: a host chooses those, and an agent would read one as
+/// Sheprd's words.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "news")]
 pub enum MoveNews {
     /// The chat hearing this is the moved one.
     Moved {
         host: String,
-        /// The chat's folder on `host`.
-        path: String,
         from: String,
         /// The MCP servers given to this chat alone, which do not move.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -52,15 +52,9 @@ pub enum MoveNews {
 impl fmt::Display for MoveNews {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Moved {
-                host,
-                path,
-                from,
-                left,
-            } => {
+            Self::Moved { host, from, left } => {
                 let (host, from) = (one_line(host, MAX_HOST), one_line(from, MAX_HOST));
-                let path = one_line(path, MAX_PATH);
-                write!(f, "{MOVED}{host}{MOVED_PATH}{path}{MOVED_FROM}{from}.\n\n")?;
+                write!(f, "{MOVED}{host}{MOVED_FROM}{from}.\n\n")?;
                 if !left.is_empty() {
                     let left = one_line(&left.join(", "), MAX_REASON);
                     write!(f, "{LEFT}{left}.\n\n")?;
@@ -84,8 +78,7 @@ impl MoveNews {
     /// The row a client shows for `line`, when it opens this news.
     pub(crate) fn row(line: &str) -> Option<String> {
         if let Some(rest) = line.strip_prefix(MOVED) {
-            let (host, rest) = rest.split_once(MOVED_PATH)?;
-            let (_, from) = rest.rsplit_once(MOVED_FROM)?;
+            let (host, from) = rest.split_once(MOVED_FROM)?;
             let from = from.strip_suffix('.')?;
             return Some(format!("Moved to {host} from {from}"));
         }

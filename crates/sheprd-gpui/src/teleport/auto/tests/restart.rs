@@ -6,18 +6,8 @@ use core::prelude::v1::test;
 use gpui::TestAppContext;
 use mover::{Ending, Untold};
 use queue::Queue;
-use sheprd_chat_protocol::{EntryId, MoveNews, thread::transfer::Live};
+use sheprd_chat_protocol::MoveNews;
 use std::{path::Path, sync::atomic::Ordering};
-
-fn live(idle: bool, last: u64) -> Option<Live> {
-    Some(Live {
-        agent: None,
-        idle,
-        last: Some(EntryId(last)),
-        session: None,
-        thread: None,
-    })
-}
 
 fn quit(copy_on: Option<&str>) -> String {
     let copy_on = copy_on.map(str::to_owned);
@@ -93,38 +83,23 @@ fn a_committed_move_is_told_there_under_the_same_id(cx: &mut TestAppContext) {
     assert_eq!(ended(&mut scene), "None");
 }
 
-/// The crash comes between the commit and the end of the source's programs.
+/// The crash comes between the commit and the end of the source's programs:
+/// the person may have gone on there, in any file or chat.
 #[gpui::test]
-fn after_a_crash_only_a_resting_source_lets_the_chat_there_go_on(cx: &mut TestAppContext) {
+fn after_a_crash_before_the_source_stopped_the_person_chooses(cx: &mut TestAppContext) {
     let mut scene = Scene::new(cx);
-    *scene.hosts.live.lock().unwrap() = live(true, 7);
     scene.queue();
     scene.until_ended();
+    scene.restart(COMMITTED);
+    scene.until("settled", |queue| {
+        queue.ledger.left.is_empty() && !queue.ended.is_empty()
+    });
+    assert!(scene.hosts.told().is_empty());
+    let unsure = format!("{:?}", Some(Untold::Unsure));
+    assert_eq!(ended(&mut scene), unsure);
+    scene.quit();
     let crash = scene._dir.path().join(COMMITTED);
-    let bytes = std::fs::read(&crash).unwrap();
-    for (now, works, expected) in [
-        (live(true, 7), false, None),
-        (live(true, 9), false, Some(Untold::Unsure)),
-        (live(false, 7), false, Some(Untold::WentOnHere)),
-        // Another agent in the worktree.
-        (live(true, 7), true, Some(Untold::WentOnHere)),
-        // It never answers.
-        (None, false, Some(Untold::Unsure)),
-    ] {
-        std::fs::write(&crash, &bytes).unwrap();
-        scene.restart(COMMITTED);
-        scene.agents([if works { "working" } else { "idle" }, "idle"]);
-        *scene.hosts.live.lock().unwrap() = now.clone();
-        scene.until("settled", |queue| {
-            queue.ledger.left.is_empty() && !queue.ended.is_empty()
-        });
-        let told = scene.hosts.told();
-        assert_eq!(told.len(), usize::from(expected.is_none()), "{now:?}");
-        assert!(told.iter().all(|(place, ..)| place == "ssh:box"));
-        assert_eq!(ended(&mut scene), format!("{expected:?}"), "{now:?}");
-        scene.quit();
-        assert_eq!(saved(&crash)["moves"], serde_json::json!([]));
-    }
+    assert_eq!(saved(&crash)["moves"], serde_json::json!([]));
 }
 
 #[gpui::test]

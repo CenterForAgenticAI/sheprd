@@ -8,7 +8,7 @@ use super::queue::{Queue, Subject};
 use crate::{browser::Scope, state_file, teleport::job::Outcome};
 use gpui::App;
 use serde::{Deserialize, Serialize};
-use sheprd_chat_protocol::{CommandId, EndpointId, EntryId, MoveNews};
+use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -24,9 +24,9 @@ const MAX_FIELD_BYTES: usize = 4096;
 /// Servers named that a chat left behind, and bytes in one name.
 const MAX_LEFT: usize = 32;
 const MAX_LEFT_BYTES: usize = 128;
-/// The fields of an entry, at most: seven that name the worktree and three
+/// The fields of an entry, at most: seven that name the worktree and two
 /// of its stage.
-const MAX_FIELDS: usize = 10;
+const MAX_FIELDS: usize = 9;
 /// JSON escapes a byte in at most six, plus names, IDs and punctuation.
 const MAX_FILE_BYTES: u64 =
     (MAX_ENTRIES * (6 * (MAX_FIELDS * MAX_FIELD_BYTES + MAX_LEFT * MAX_LEFT_BYTES) + 2048)) as u64;
@@ -72,17 +72,13 @@ pub(super) enum Stage {
 pub(super) struct Arrived {
     pub(super) endpoint: String,
     pub(super) host: String,
-    /// The chat there, and its folder.
+    /// The chat there.
     pub(super) chat: EndpointId,
-    pub(super) path: String,
     #[serde(default)]
     pub(super) left: Vec<String>,
-    /// The source chat's newest entry just before the move: another one
-    /// means somebody went on there.
-    #[serde(default)]
-    pub(super) last: Option<EntryId>,
-    /// Whether the source's programs were stopped.
-    pub(super) retired: bool,
+    /// Whether the chat there may go on: the source was stopped, or at rest
+    /// when stopping it failed. Not known yet when the move commits.
+    pub(super) cleared: bool,
 }
 
 impl Entry {
@@ -117,7 +113,7 @@ impl Entry {
                 Stage::Asked => true,
                 Stage::Started { host: field } | Stage::Stayed { reason: field } => fits(field),
                 Stage::Arrived(arrived) => {
-                    [&arrived.endpoint, &arrived.host, &arrived.path]
+                    [&arrived.endpoint, &arrived.host]
                         .into_iter()
                         .all(|field| fits(field))
                         && arrived.left.len() <= MAX_LEFT
@@ -129,18 +125,12 @@ impl Entry {
 
 impl Arrived {
     /// Where the chat `asker` landed; `None` when the move did not carry it.
-    pub(super) fn of(
-        outcome: &Outcome,
-        asker: &EndpointId,
-        host: &str,
-        last: Option<EntryId>,
-    ) -> Option<Self> {
+    pub(super) fn of(outcome: &Outcome, asker: &EndpointId, host: &str) -> Option<Self> {
         let chat = outcome.chats.iter().find(|chat| chat.from == *asker)?;
         Some(Self {
             endpoint: outcome.endpoint_id.clone(),
             host: host.to_owned(),
             chat: chat.to.clone(),
-            path: chat.cwd.clone(),
             left: chat
                 .tools
                 .iter()
@@ -148,8 +138,7 @@ impl Arrived {
                 .take(MAX_LEFT)
                 .cloned()
                 .collect(),
-            last,
-            retired: outcome.source_retired,
+            cleared: false,
         })
     }
 
@@ -157,7 +146,6 @@ impl Arrived {
     pub(super) fn news(&self, from: &str) -> MoveNews {
         MoveNews::Moved {
             host: self.host.clone(),
-            path: self.path.clone(),
             from: from.to_owned(),
             left: self.left.clone(),
         }
