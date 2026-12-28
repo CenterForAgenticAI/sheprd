@@ -158,6 +158,8 @@ def main():
         temporary = Path(directory).resolve()
         environment = dict(os.environ)
         environment.pop("RUSTFLAGS", None)
+        # A dropped download must not fail the whole job.
+        environment.setdefault("CARGO_NET_RETRY", "10")
         environment.update({
             "HERDR_RELEASE_VERSION": VERSION, "HERDR_UPDATE_PUBLIC_KEY": PUBLIC_KEY,
             "CARGO_TARGET_DIR": str(temporary / "target"),
@@ -171,8 +173,9 @@ def main():
                                   env=environment, check=True, **kwargs)
 
         print(f"Updater-only harness: Rust {channel}, {sys.platform}", flush=True)
+        # Cargo's errors go to stderr, which stays uncaptured so the log shows them.
         tree = run(["tree", "-p", PACKAGE, "--edges", "normal,build", "--prefix", "none",
-                    "--target", "all"], capture_output=True, text=True).stdout
+                    "--target", "all"], stdout=subprocess.PIPE, text=True).stdout
         names = {line.split()[0] for line in tree.splitlines() if line.strip()}
         assert not any(name.startswith("gpui") for name in names), "sheprd-updater depends on GPUI"
         run(["build", "-p", PACKAGE, "--example", "harness"])

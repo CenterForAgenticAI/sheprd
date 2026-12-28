@@ -70,7 +70,7 @@ error-remote-teleport-tmux-missing = tmux is not available on { $host }, where t
 error-remote-teleport-tab-too-large = A tab of { $panes } panes cannot open in Herdr 2, which holds { $most } in a tab
 error-remote-teleport-pane-gone = The pane is no longer open on its host
 error-remote-teleport-repository-not-open = The repository is not open on { $host }
-error-remote-teleport-source-moved = The checkout here has new commits since the review; review the move again
+error-remote-teleport-source-moved = The checkout here changed since the review; review the move again
 error-remote-teleport-outside-checkout = The pane is in { $path }, outside its space's checkout; change back into it first
 error-remote-teleport-destination-directory-missing = The directory { $path } is missing on the destination; create it there before moving (no files are copied)
 error-remote-teleport-outside-home = The pane is in { $path }, outside its host's home directory; only home-relative directories can move
@@ -97,3 +97,17 @@ error-remote-teleport-local-file = Could not use a local temporary file
 error-remote-teleport-invalid-token = The GitHub CLI returned an unexpected token
 error-remote-teleport-cancelled = Teleport cancelled
 error-remote-teleport-ignored-files = Invalid ignored file list or transfer size
+
+# Why a move no person reviews does not start. $host is the destination and
+# $program a program's name.
+error-remote-teleport-unattended-arguments = { $program } was started with extra arguments, which would go along to { $host }. A person decides that in the Teleport dialog.
+error-remote-teleport-unattended-asker = The chat that asked would not go along, so nobody could go on with the work there.
+error-remote-teleport-unattended-command = { $program } would start again on { $host }. A person decides that in the Teleport dialog.
+error-remote-teleport-unattended-github = { $host } cannot reach the repository on GitHub.
+error-remote-teleport-unattended-history = { $program } would lose its conversation on { $host }.
+error-remote-teleport-unattended-missing = { $program } is not installed on { $host }.
+error-remote-teleport-unattended-name = Only the repository’s name matches on { $host }, so it may be another project.
+error-remote-teleport-unattended-reclaim = { $host } still has the checkout this work left there, which the move would replace. A person decides that in the Teleport dialog.
+error-remote-teleport-unattended-several = Several repositories on { $host } match. A person chooses one in the Teleport dialog.
+error-remote-teleport-unattended-token = { $host } needs a GitHub token copied to it. A person decides that in the Teleport dialog.
+error-remote-teleport-unattended-terminal-agent = { $program } runs in a terminal and would start on { $host }, but Sheprd cannot be sure which options it was started with. A person decides that in the Teleport dialog.

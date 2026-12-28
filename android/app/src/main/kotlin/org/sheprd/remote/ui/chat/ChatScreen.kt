@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -422,6 +423,18 @@ fun ChatScreen(
         }
     }
 
+    // A command one asked for after a tap runs at once, where the chat runs.
+    val chatNow by rememberUpdatedState(transcript)
+    LaunchedEffect(key) {
+        ChatComponents.asked(key).collect { line ->
+            when {
+                chatNow?.readOnly != false -> sendError = "Reconnect to this chat before running a command."
+                chatNow?.runsCommands != true -> sendError = "This chat cannot run commands. Start a new chat to use that."
+                else -> fleet.runCommand(key, line)
+            }
+        }
+    }
+
     // Pin the prompt of whichever response is currently scrolled into view so a single tap
     // jumps straight back to its start, across turns and even when the title repeats the prompt.
     val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
@@ -784,6 +797,7 @@ fun ChatScreen(
                         NextStepSuggestions(
                             suggestions = card.suggestions,
                             adding = card.adding,
+                            runs = transcript?.runsCommands == true,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions
                                 if (settings.haptics) {
@@ -791,6 +805,11 @@ fun ChatScreen(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
+                                }
+                                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
+                                    fleet.runCommand(key, line)
+                                    dismiss()
+                                    return@NextStepSuggestions
                                 }
                                 // A shortcut counts as used, as when picked in the composer.
                                 step.shortcut?.let { id ->

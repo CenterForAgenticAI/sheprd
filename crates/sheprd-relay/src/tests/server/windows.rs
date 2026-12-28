@@ -14,34 +14,65 @@ use crate::{
 };
 use futures_util::FutureExt as _;
 use quinn::{Connection, SendStream, VarInt};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 use tokio::{net::UdpSocket, time::Instant};
 
-/// Half the round trip [`far`] adds: so long that the small window carries
-/// only 1.6 MB a second, which a busy machine can still go well past. A
-/// shorter one would measure the machine instead of the window.
-const DELAY: Duration = Duration::from_millis(100);
+/// Half the round trip [`far`] adds.
+const DELAY: Duration = Duration::from_millis(30);
+
+/// How much more than the small window is under way only once a session
+/// outgrew it, headers and what is sent again included.
+const GAIN: f64 = 1.5;
+
+/// How long a session has to get there.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The bytes on their way in one direction.
+#[derive(Default)]
+struct Crossing {
+    now: AtomicUsize,
+    most: AtomicUsize,
+}
+
+impl Crossing {
+    fn left(&self, bytes: usize) {
+        let now = self.now.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        self.most.fetch_max(now, Ordering::Relaxed);
+    }
+
+    fn arrived(&self, bytes: usize) {
+        self.now.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
 
 /// An address that leads to `relay`, a long way off: every datagram takes
-/// [`DELAY`] each way.
-async fn far(relay: SocketAddr) -> SocketAddr {
+/// [`DELAY`] each way. With it, what crosses toward the relay and back.
+async fn far(relay: SocketAddr) -> (SocketAddr, [Arc<Crossing>; 2]) {
     let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
     let address = front.local_addr().unwrap();
+    let crossings: [Arc<Crossing>; 2] = [Arc::default(), Arc::default()];
+    let [there, here] = crossings.clone();
     tokio::spawn(async move {
         let mut lanes: HashMap<SocketAddr, tokio::sync::mpsc::UnboundedSender<_>> = HashMap::new();
         let mut datagram = vec![0; 65_536];
         while let Ok((length, client)) = front.recv_from(&mut datagram).await {
             let sent = (Instant::now() + DELAY, datagram[..length].to_vec());
+            there.left(length);
             if let Some(lane) = lanes.get(&client) {
                 let _ = lane.send(sent);
                 continue;
             }
             let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-            let lane = later(Arc::clone(&back), relay);
-            let answers = later(Arc::clone(&front), client);
+            let lane = later(Arc::clone(&back), relay, Arc::clone(&there));
+            let answers = later(Arc::clone(&front), client, Arc::clone(&here));
+            let here = Arc::clone(&here);
             tokio::spawn(async move {
                 let mut datagram = vec![0; 65_536];
                 while let Ok(length) = back.recv(&mut datagram).await {
+                    here.left(length);
                     let _ = answers.send((Instant::now() + DELAY, datagram[..length].to_vec()));
                 }
             });
@@ -49,18 +80,20 @@ async fn far(relay: SocketAddr) -> SocketAddr {
             lanes.insert(client, lane);
         }
     });
-    address
+    (address, crossings)
 }
 
 /// Sends what it is given to `to`, each at its time.
 fn later(
     socket: Arc<UdpSocket>,
     to: SocketAddr,
+    crossing: Arc<Crossing>,
 ) -> tokio::sync::mpsc::UnboundedSender<(Instant, Vec<u8>)> {
     let (lane, mut due) = tokio::sync::mpsc::unbounded_channel::<(Instant, Vec<u8>)>();
     tokio::spawn(async move {
         while let Some((at, datagram)) = due.recv().await {
             tokio::time::sleep_until(at).await;
+            crossing.arrived(datagram.len());
             let _ = socket.send_to(&datagram, to).await;
         }
     });
@@ -89,9 +122,14 @@ async fn small_phone(relay: &Relay) -> Connection {
         .unwrap()
 }
 
-/// How many times faster than the small window could ever be a distant
-/// phone uploads, or downloads.
-async fn gain(seed: u8, uploads: bool) -> f64 {
+/// Whether a distant phone, uploading or downloading, was given a larger
+/// window within [`PATIENCE`], and had more under way than the small one
+/// allows.
+///
+/// Windows only shows the first. Its timers wake [`later`] up to 16 ms late,
+/// so datagrams come in bursts that overflow its sockets, and what is lost
+/// holds a sender back however large its window is.
+async fn outgrows(seed: u8, uploads: bool) -> bool {
     let relay = start_both(&options(Limits {
         session_bandwidth: 0,
         total_bandwidth: 0,
@@ -101,48 +139,46 @@ async fn gain(seed: u8, uploads: bool) -> f64 {
     let key = signing_key(seed);
     let route = RouteId::of(key.verifying_key());
     let (listener, ..) = &quic_listen(&relay, &key).await;
-    let phone = connect_with(far(relay.quic).await, relay.pin, client_transport())
+    let (address, [there, here]) = far(relay.quic).await;
+    let crossing = if uploads { there } else { here };
+    let phone = connect_with(address, relay.pin, client_transport())
         .await
         .unwrap();
     let ((dialed, to_computer, from_computer), (to_phone, from_phone)) =
         tokio::join!(quic_dial(&phone, route), quic_accept(listener));
     assert_eq!(dialed, Status::Ok);
-    // What the small window is held to is the round trip there is, read while
-    // nothing queues: a coarse timer, as on Windows, delays datagrams longer.
-    let round_trip = phone.rtt().max(2 * DELAY);
     let (mut send, mut recv, _open) = if uploads {
         (to_computer, from_phone, (to_phone, from_computer))
     } else {
         (to_phone, from_computer, (to_computer, from_phone))
     };
+    let charged = || relay.hub.census().buffered_bytes;
+    let small = charged();
     let writer = tokio::spawn(async move {
         let chunk = vec![1; 64 * 1024];
         while send.write_all(&chunk).await.is_ok() {}
     });
-    // Past the first seconds, which the windows take to grow.
     let mut buffer = vec![0; 256 * 1024];
-    let settled = Instant::now() + Duration::from_secs(4);
-    while Instant::now() < settled {
+    let opened = Instant::now();
+    let (mut widened, mut gain) = (false, 0.);
+    while !(widened && (cfg!(windows) || gain > GAIN)) && opened.elapsed() < PATIENCE {
         recv.read(&mut buffer).await.unwrap().unwrap();
+        widened |= charged() >= small + u64::from(EXTRA);
+        gain = crossing.most.load(Ordering::Relaxed) as f64 / f64::from(BASE + SESSION);
     }
-    let (started, mut moved) = (Instant::now(), 0);
-    while started.elapsed() < Duration::from_secs(1) {
-        moved += recv.read(&mut buffer).await.unwrap().unwrap();
-    }
+    println!(
+        "uploads: {uploads}, widened: {widened}, gain {gain:.1} in {:?}",
+        opened.elapsed()
+    );
     writer.abort();
-    let round_trips = started.elapsed().as_secs_f64() / round_trip.as_secs_f64();
-    let gain = moved as f64 / (f64::from(BASE + SESSION) * round_trips);
-    println!("uploads: {uploads}, {moved} bytes in a second over {round_trip:?}, gain {gain:.1}");
-    gain
+    widened && (cfg!(windows) || gain > GAIN)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distant_session_outgrows_the_small_window() {
     // One at a time: together they compete for the processor, not the windows.
-    let up = gain(61, true).await;
-    let down = gain(63, false).await;
-    assert!(up > 1.5, "{up:.1}");
-    assert!(down > 1.5, "{down:.1}");
+    assert!(outgrows(61, true).await, "uploading");
+    assert!(outgrows(63, false).await, "downloading");
 }
 
 /// A computer listening that takes hardly any bytes it has not read.

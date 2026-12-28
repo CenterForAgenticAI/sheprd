@@ -71,7 +71,9 @@ pub struct RemoteConfig {
     pub device_idle_days: u16,
     /// Whether the daemon is installed as a user service and runs.
     pub enabled: bool,
-    /// Permit paired phones to read PRs with this host's GitHub CLI sign-in.
+    /// Permit paired phones to read checks and logs with this host's GitHub
+    /// CLI sign-in, and have the daemon always look up PR badges itself.
+    /// Without it, the daemon still does while Sheprd is away.
     pub github_cli: bool,
     /// GitHub Enterprise Server hosts whose remotes phones are told are on
     /// GitHub, besides github.com, `*.ghe.com`, and the hosts `gh` is signed

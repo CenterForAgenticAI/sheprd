@@ -229,6 +229,7 @@ fn write_preview_pages() {
         uncommitted: Vec::new(),
         rail: Default::default(),
         recap_seen: None,
+        live: None,
         absent: Vec::new(),
     };
     let lists = Lists {

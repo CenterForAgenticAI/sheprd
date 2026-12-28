@@ -112,3 +112,20 @@ fn a_later_report_keeps_work_stoppable_and_an_end_clears_it() {
     }));
     assert!(!harness.transcript().activity("bash").unwrap().stoppable);
 }
+
+#[test]
+fn a_background_tasks_progress_is_not_listed_as_a_second_shell() {
+    let mut harness = ready();
+    shell(&mut harness, true);
+    harness.update(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": format!("{}4:abcd:1", sheprd_chat_protocol::BACKGROUND_ROW),
+        "title": "Task: npm run dev",
+        "kind": "execute",
+        "status": "in_progress",
+    }));
+    let transcript = harness.transcript();
+    assert_eq!(transcript.running().shells, 1);
+    assert_eq!(transcript.activities[0].call_id, "bash");
+    assert_eq!(transcript.entries.len(), 2, "its card stays");
+}

@@ -10,12 +10,14 @@ mod authorize;
 mod channel;
 mod error;
 mod progress;
+mod quota;
 mod reason;
 pub use authorize::Credential;
 pub use channel::UpdateChannel;
 pub use error::{Error, Result};
 pub use error::{quota_exhausted, rate_limit_reset, retry_hint};
 pub use progress::Progress;
+pub use quota::{AnonymousQuota, anonymous_quota};
 pub use reason::{Disabled, Failure};
 #[cfg(unix)]
 mod brew;

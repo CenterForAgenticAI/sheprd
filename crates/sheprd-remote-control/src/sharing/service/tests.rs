@@ -777,3 +777,44 @@ fn static_delete_target_works_after_relay_removal_and_enforces_https() {
     non_canonical.relay = "https://REMOVED.relay.test/".into();
     assert!(delete_target(Some(&empty_relays), &non_canonical).is_none());
 }
+
+#[test]
+fn a_share_names_suggested_shortcuts_as_they_read_now() {
+    use crate::control::shortcuts::{TextShortcut, TextShortcuts};
+    let list = |title: &str| {
+        let shortcut = TextShortcut {
+            id: "review".into(),
+            title: title.into(),
+            text: "Ask for a review".into(),
+            uses: 0,
+            pinned: false,
+        };
+        TextShortcuts::new([shortcut], 1)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (edited, shortcuts) = watch::channel(list("Greptile"));
+    let service = Service::open(&dir.path().join("sharing"))
+        .unwrap()
+        .with_shortcuts(shortcuts);
+    let mut transcript = sample_transcript();
+    transcript.entries[3].kind = EntryKind::Agent {
+        text: "Done.\n::next shortcut:review".into(),
+    };
+    let shown = |title: &str| {
+        let policy = Policy {
+            mode: ShareMode::Live,
+            history: ShareHistory::All,
+            include_tools: false,
+            card: ShareCard::None,
+        };
+        let (preview, _) =
+            project_preview(&service.named(transcript.clone()), policy, None).unwrap();
+        assert_eq!(
+            preview.entries.last().unwrap().text,
+            format!("Done. ::next {title}")
+        );
+    };
+    shown("Greptile");
+    edited.send_replace(list("Review"));
+    shown("Review");
+}

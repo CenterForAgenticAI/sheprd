@@ -43,6 +43,8 @@ pub enum Error {
     ObserveIdentity,
     #[error("`--choose` starts a built-in agent, not a custom command")]
     ChooseCommand,
+    #[error("`{0}` is not a command id")]
+    InvalidCommandId(String),
     #[error("`{0}` is not a thread id")]
     InvalidThread(String),
     #[error("usage: sheprd-acp rewind THREAD PROMPT_ENTRY [--files] [--apply]")]
@@ -275,7 +277,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("session-report" | "session-discover" | "session-convert" | "session-install") => {
             return session_helpers::parse(args);
         }
-        Some("chat-state" | "chat-export" | "chat-import") => {
+        Some("chat-state" | "chat-export" | "chat-import" | "chat-tell") => {
             let Some(args) = unless_help(args) else {
                 return Ok(Parsed::Help);
             };

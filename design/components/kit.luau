@@ -300,6 +300,21 @@ local elements: { [string]: (props: any, at: string, depth: number) -> Map } = {
 		if not drawn.label and not drawn.icon then
 			fail(`{at}.label`, "missing")
 		end
+		-- A command to run where the chat runs, which the app draws under the
+		-- label, so that a tap runs what it shows.
+		local line = optional(props.shell, `{at}.shell`, 500)
+		if line then
+			if not string.find(line, "%S") or string.find(line, "%c") then
+				fail(`{at}.shell`, "expected a command on one line")
+			end
+			if not drawn.label then
+				fail(`{at}.label`, "missing")
+			end
+			if props.msg ~= nil or props.open_url ~= nil then
+				fail(`{at}.shell`, "expected only one action key")
+			end
+			drawn.shell = line
+		end
 		action(props, at, drawn)
 		return drawn
 	end,

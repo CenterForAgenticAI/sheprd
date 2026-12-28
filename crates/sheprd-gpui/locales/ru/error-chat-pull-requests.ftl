@@ -2,6 +2,9 @@
 
 error-chat-pull-requests-closed = Чат закрыл соединение до ответа
 error-chat-pull-requests-connect = Чат не запущен или недоступен
+# $reason — слова GitHub CLI, по-английски.
+error-chat-pull-requests-github = GitHub не ответил: { $reason }
+error-chat-pull-requests-github-answer = Не удалось прочитать ответ GitHub
 # $variable — имя переменной окружения.
 error-chat-pull-requests-invalid-endpoint = { $variable } не называет чат
 error-chat-pull-requests-invalid-url = Не адрес запроса на вытягивание GitHub, например https://github.com/OWNER/REPO/pull/7
@@ -12,6 +15,7 @@ error-chat-pull-requests-no-chat = { $variable } не задана: запуст
 error-chat-pull-requests-no-endpoint-dir = Ни XDG_STATE_HOME, ни HOME не заданы, поэтому чат не найти
 # $pane — идентификатор панели.
 error-chat-pull-requests-no-pane-chat = В панели { $pane } на этом компьютере не найдено запущенного чата
+error-chat-pull-requests-no-pull-request = GitHub не показывает этот запрос на вытягивание данной учётной записи
 # --pane и --cwd — флаги командной строки; не переводить.
 error-chat-pull-requests-no-rail-target = Не запущено агентом чата Sheprd: назовите чат через --pane ID или рабочее дерево через --cwd PATH
 # $path — файл или папка, $reason — ошибка системы.

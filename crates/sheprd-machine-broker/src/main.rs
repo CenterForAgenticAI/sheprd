@@ -207,7 +207,7 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
     {
         tracing::warn!(%error, "Agents get the strictest rules until the settings are set again");
     }
-    let signals = signals::watch();
+    let shutdown = signals::Shutdown::catch();
     let handle =
         server::serve_on(&socket, Arc::clone(&engine)).map_err(|error| error.to_string())?;
     if let Err(error) =
@@ -235,7 +235,7 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
         None
     };
 
-    signals.serve_until_shutdown(move || {
+    shutdown.serve_until(move || {
         drop(http_handle);
         handle.shutdown();
     });

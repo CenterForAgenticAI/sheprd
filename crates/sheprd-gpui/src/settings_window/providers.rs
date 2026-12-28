@@ -89,7 +89,7 @@ impl ProviderTab {
 #[derive(Default)]
 pub(super) struct ProvidersPage {
     tab: ProviderTab,
-    github: github::GitHubProvider,
+    pub(super) github: github::GitHubProvider,
     gitlab: gitlab::GitLabProvider,
     azure_devops: azure_devops::AzureDevOpsProvider,
     #[cfg(feature = "reviews")]
@@ -228,6 +228,7 @@ impl SettingsWindow {
 
     pub(super) fn open_providers(&mut self, cx: &mut Context<Self>) {
         self.ensure_github_provider(cx);
+        self.watch_github_limits(cx);
         self.open_gitlab_provider(cx);
         self.open_azure_devops_provider(cx);
         #[cfg(feature = "reviews")]

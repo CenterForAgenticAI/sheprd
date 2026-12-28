@@ -10,14 +10,16 @@ mod tests;
 
 use super::{Context, Output, unexpected};
 use crate::{
-    cli::control::{FanOut, NotesCommand, ProgressCommand, Script, WorktreeCommand},
+    cli::control::{
+        FanOut, NotesCommand, ProgressCommand, Script, TeleportCommand, WorktreeCommand,
+    },
     control::{
         ErrorCode,
         protocol::{
             Request, Response,
             work::{
                 FanOutRequest, MuteInfo, NoteInfo, ProgressInfo, ProgressState, ProtectInfo, Reply,
-                WorkOp,
+                TeleportDecision, TeleportMove, TeleportState, WorkOp,
             },
         },
     },
@@ -290,21 +292,83 @@ pub(super) fn scripts(kind: Option<Script>, context: &Context) -> crate::Result<
     }
 }
 
-pub(super) fn teleport(
-    worktree: Option<&str>,
-    host: String,
-    context: &Context,
-) -> crate::Result<Output> {
-    if let Some(worktree) = worktree {
-        return Err(crate::control::Error::Rejected {
-            code: ErrorCode::InvalidRequest,
-            message: format!(
-                "teleport moves the caller's own worktree, not {worktree}; run it from a pane there"
-            ),
+pub(super) fn teleport(command: TeleportCommand, context: &Context) -> crate::Result<Output> {
+    let op = match command {
+        TeleportCommand::Dialog {
+            worktree: Some(worktree),
+            ..
+        } => {
+            return Err(crate::control::Error::Rejected {
+                code: ErrorCode::InvalidRequest,
+                message: format!(
+                    "teleport moves the caller's own worktree, not {worktree}; run it from a pane there"
+                ),
+            }
+            .into());
         }
-        .into());
+        TeleportCommand::Dialog {
+            host,
+            worktree: None,
+        } => WorkOp::Teleport { host },
+        TeleportCommand::Auto(request) => WorkOp::TeleportAuto(request),
+        TeleportCommand::Status => WorkOp::TeleportStatus {},
+        TeleportCommand::Cancel => WorkOp::TeleportCancel {},
+    };
+    match context.call(Request::Work, op)? {
+        Response::Done { message } => Ok(Output::message(message)),
+        Response::Work {
+            reply: Reply::TeleportDecision { decision },
+        } => Output::data(describe_decision(&decision), &decision),
+        Response::Work {
+            reply: Reply::TeleportMove { moving },
+        } => {
+            let text = moving.as_ref().map_or_else(
+                || "This worktree has no automatic move".into(),
+                describe_move,
+            );
+            let output = Output::data(text, &serde_json::json!({ "move": moving }))?;
+            Ok(if moving.is_some() {
+                output
+            } else {
+                output.nothing()
+            })
+        }
+        response => Err(unexpected(response)),
     }
-    context.act(Request::Work, WorkOp::Teleport { host })
+}
+
+fn describe_decision(decision: &TeleportDecision) -> String {
+    let TeleportDecision { from, to, reason } = decision;
+    match to {
+        Some(to) => format!("Would move from {from} to {to}: {reason}"),
+        None => format!("Would stay on {from}: {reason}"),
+    }
+}
+
+fn describe_move(moving: &TeleportMove) -> String {
+    let TeleportMove {
+        worktree,
+        from,
+        to,
+        state,
+        detail,
+        expires_in_seconds,
+    } = moving;
+    let to = to.as_deref().unwrap_or("a less busy host");
+    let mut text = match state {
+        TeleportState::Queued => format!("{worktree}: queued to move from {from} to {to}"),
+        TeleportState::Deciding => format!("{worktree}: deciding whether to move from {from}"),
+        TeleportState::Moving => format!("{worktree}: moving from {from} to {to}"),
+        TeleportState::Moved => format!("{worktree}: moved from {from} to {to}"),
+        TeleportState::Stayed => format!("{worktree}: stayed on {from}"),
+    };
+    if let Some(detail) = detail {
+        let _ = write!(text, ": {detail}");
+    }
+    if let Some(seconds) = expires_in_seconds {
+        let _ = write!(text, " (dropped in {} min)", seconds.div_ceil(60));
+    }
+    text
 }
 
 pub(super) fn fan_out(fan_out: FanOut, context: &Context) -> crate::Result<Output> {

@@ -13,6 +13,8 @@ const MAX_DEPTH: usize = 16;
 const MAX_TEXT: usize = 1024;
 const MAX_LABEL: usize = 120;
 const MAX_URL: usize = 2048;
+/// Short enough to read before pressing.
+const MAX_SHELL: usize = 500;
 
 type Found<T> = Result<T, (String, Problem)>;
 
@@ -133,11 +135,23 @@ impl Reader {
                 if label.is_none() && icon.is_none() {
                     return Err((props.at("label"), Problem::Missing));
                 }
+                let shell = props.shell()?;
+                if shell.is_some() && label.is_none() {
+                    return Err((props.at("label"), Problem::Missing));
+                }
+                let action = match (shell, props.optional_action()?) {
+                    (Some(_), Some(_)) => {
+                        return Err(props.expected("shell", "only one action key"));
+                    }
+                    (Some(line), None) => Action::Shell(line),
+                    (None, Some(action)) => action,
+                    (None, None) => return Err((props.at("command"), Problem::Missing)),
+                };
                 Node::Button(Button {
                     label,
                     icon,
                     tone: props.tone()?,
-                    action: props.action()?,
+                    action,
                     disabled: props.bool("disabled")?.unwrap_or(false),
                     filled: props.bool("filled")?.unwrap_or(false),
                     id: props.element_id()?,
@@ -486,10 +500,15 @@ impl Props {
         Ok(chosen.map(|(_, action)| action))
     }
 
-    /// Requires one of `command`, `msg`, `inspect`, `stop`, or `open_url`.
-    fn action(&mut self) -> Found<Action> {
-        self.optional_action()?
-            .ok_or_else(|| (self.at("command"), Problem::Missing))
+    /// The command a button runs, which it draws whole.
+    fn shell(&mut self) -> Found<Option<String>> {
+        let Some(line) = self.text("shell", MAX_SHELL)? else {
+            return Ok(None);
+        };
+        if line.trim().is_empty() || line.contains(char::is_control) {
+            return Err(self.expected("shell", "a command on one line"));
+        }
+        Ok(Some(line))
     }
 
     fn finish(self) -> Found<()> {

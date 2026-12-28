@@ -20,6 +20,7 @@ pub(crate) fn read(text: &str) -> Value {
             Automatic::PullRequests => "pull_requests",
             Automatic::Workers => "workers",
             Automatic::Cpu => "cpu",
+            Automatic::Move => "move",
         },
         "headline": Automatic::headline(text),
         "news": news,

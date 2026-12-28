@@ -484,3 +484,21 @@ fn an_agent_that_moved_on_is_told_apart_from_an_undo(cx: &mut TestAppContext) {
     wait(cx, 3000);
     assert_eq!(answers(window, &view, cx), 0);
 }
+
+#[gpui::test]
+fn a_choice_that_runs_a_command_shows_it(cx: &mut TestAppContext) {
+    let (window, _) = main(cx);
+    let panel = open(cx);
+    panel
+        .update(cx, |panel, _, cx| {
+            panel.items = samples(window.window_id());
+            panel.selected = panel.items.last().map(Item::pick);
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(panel.into(), cx);
+    assert!(cx.debug_bounds("inbox-choice-1").is_some());
+    assert!(cx.debug_bounds("inbox-choice-runs-0").is_none());
+    assert!(cx.debug_bounds("inbox-choice-runs-1").is_some());
+}

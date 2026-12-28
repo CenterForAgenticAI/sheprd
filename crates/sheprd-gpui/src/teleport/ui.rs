@@ -10,13 +10,13 @@ mod files;
 mod keys;
 mod projects;
 mod recovery;
+mod room;
 mod unclaimed;
 use crate::teleport::{
     error::{Error, Step},
     job::{
         self, Action, Candidate, GitHubAccess, HostRepositories, Outcome, Place, Review, Source,
     },
-    marks::{Destination as MarkDestination, Mark},
     remote::MatchReason,
 };
 use crate::{
@@ -29,7 +29,11 @@ use crate::{
 };
 use files::Scan;
 use gpui::{prelude::*, *};
+pub(super) use recovery::{persist, persist_with};
+pub(crate) use room::NoRoom;
+pub(super) use room::Room;
 use sheprd_backend::TerminalBackend;
+#[cfg(test)]
 use sheprd_session::Keeper;
 use std::{
     sync::{
@@ -39,7 +43,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use unclaimed::Unclaimed;
+pub(super) use unclaimed::{Handover, Leftover, Unclaimed};
 
 enum Event {
     Projects(Vec<Candidate>),
@@ -276,7 +280,9 @@ impl Teleport {
         let (candidate, review) = (candidate.clone(), review.clone());
         let source = self.source.clone();
         let target = candidate.clone();
-        let handover = unclaimed::Handover {
+        let handover = Handover {
+            auto: None,
+            label: candidate.place.label.clone(),
             scope,
             closing: self.closing.clone(),
             source: source.clone(),
@@ -290,7 +296,7 @@ impl Teleport {
                 |step| {
                     let _ = sender.send(Event::Step(step));
                 },
-                |outcome| recovery::persist(&handover.scope, outcome),
+                |outcome| persist(&handover.scope, outcome),
                 cancelled,
             );
             unclaimed::deliver(sender, result, handover, &unclaimed);
@@ -373,6 +379,7 @@ impl SheprdWindow {
     pub(crate) fn poll_teleport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.recover_teleport_arrivals(window, cx);
         self.claim_teleports(window, cx);
+        self.poll_auto_moves(window, cx);
         if self.teleport_marks.poll() {
             cx.notify();
         }
@@ -408,7 +415,7 @@ impl SheprdWindow {
         }
         if retired {
             let scope = self.endpoint_scope(&source.place.endpoint_id);
-            self.retire_kept_source(&source, scope, cx);
+            self.retire_kept_source(&source, scope, true, cx);
         }
         let outcome = match result {
             Ok(outcome) => outcome,
@@ -433,23 +440,7 @@ impl SheprdWindow {
         let Some(workspace) = self.settle_teleport(&outcome, &scope, window, cx) else {
             return;
         };
-        // The checkout left behind is marked; the one the work came back to,
-        // if any, no longer is.
-        self.teleport_marks
-            .remove(&outcome.endpoint_id, &outcome.repo_key, &outcome.branch);
-        if outcome.source_retired {
-            self.teleport_marks.add(Mark {
-                endpoint: source.place.endpoint_id.clone(),
-                repo_key: source.repo_key.clone(),
-                branch: outcome.branch.clone(),
-                destination: MarkDestination {
-                    endpoint: outcome.endpoint_id.clone(),
-                    label: destination.clone(),
-                    repo_key: outcome.repo_key.clone(),
-                    workspace_id: workspace.clone(),
-                },
-            });
-        }
+        self.mark_teleport(&source, &outcome, &destination, &workspace);
         let flash = match outcome.warnings.first() {
             None => Flash::success(fl!("teleport-done", host = destination.as_str())),
             Some(first) => Flash::warning(fl!(
@@ -522,7 +513,6 @@ impl SheprdWindow {
     }
 
     fn submit_teleport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let room = cx.try_global::<Store>().map_or(usize::MAX, Store::room);
         let unclaimed = cx.default_global::<Unclaimed>().clone();
         let destination = match self.teleport.as_ref().map(|teleport| &teleport.stage) {
             Some(Stage::Ready(candidate, _)) => {
@@ -546,35 +536,26 @@ impl SheprdWindow {
                 let (Some(destination), Some(source_scope)) = (destination, source_scope) else {
                     return;
                 };
-                // A move into a new workspace the app keeps must find room
-                // for it before the source stops; once the move ends, a
-                // full list would leave its programs with no tab.
-                let new_kept = candidate.lands_in == Keeper::App
-                    && !matches!(candidate.destination, job::Destination::Reclaim { .. });
-                let refused = cx
-                    .try_global::<Store>()
-                    .and_then(|store| store.room_refusal(&destination));
-                if let Some(refused) = refused.filter(|_| new_kept) {
-                    self.show_flash(crate::core_terminals::refused_workspace(refused), cx);
-                    return;
+                let fits = Room::at(&destination, cx).fits(
+                    &teleport.source,
+                    candidate,
+                    review,
+                    teleport.closing.len(),
+                );
+                match fits {
+                    Ok(()) => {}
+                    Err(NoRoom::Workspace(refused)) => {
+                        self.show_flash(crate::core_terminals::refused_workspace(refused), cx);
+                        return;
+                    }
+                    Err(refused) => {
+                        self.show_flash(Flash::warning(refused.localize()), cx);
+                        return;
+                    }
                 }
-                // The tabs rebuilt in Herdr 2 must all open once the move
-                // ends, when the source's own Herdr 2 tabs have closed: a
-                // program without a tab would run unseen. A kept source
-                // takes one more, for the idle shell it keeps.
-                let kept_source = usize::from(matches!(
-                    teleport.source.keeping,
-                    crate::teleport::Keeping::App { .. }
-                ));
-                let opening = review
-                    .tabs
-                    .iter()
-                    .filter(|tab| tab.into != TerminalBackend::Herdr)
-                    .count()
-                    + kept_source;
-                if opening > room.saturating_add(teleport.closing.len()) {
-                    let flash = fl!("teleport-too-many-tabs", count = opening);
-                    self.show_flash(Flash::warning(flash), cx);
+                // One move at a time, as when a dialog started the other.
+                if crate::teleport::auto::moving(cx) {
+                    self.show_flash(Flash::warning(fl!("teleport-auto-busy")), cx);
                     return;
                 }
                 teleport.teleport(unclaimed, destination, source_scope);
