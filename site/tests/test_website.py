@@ -261,7 +261,7 @@ class WebsiteTests(unittest.TestCase):
                 with self.subTest(file=str(path.relative_to(WEBSITE))):
                     count = path.read_text().count(invite)
                     self.assertEqual(count, 1 if path == WEBSITE / "testflight/index.html" else 0)
-        app = (ROOT / "crates/sheprd-gpui/src/remote/dialog.rs").read_text()
+        app = (ROOT / "crates/sheprd-gpui/src/remote/mobile_app.rs").read_text()
         self.assertIn('"https://sheprd.org/testflight/"', app)
         self.assertIn("https://sheprd.org/testflight/", (ROOT / "README.md").read_text())
 

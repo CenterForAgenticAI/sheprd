@@ -355,6 +355,8 @@ embedded_icons! {
     "pencil.svg",
     "phone.svg",
     "pin.svg",
+    "platforms/android.svg",
+    "platforms/apple.svg",
     "play.svg",
     "plug.svg",
     "plus.svg",
