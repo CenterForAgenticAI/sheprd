@@ -59,7 +59,7 @@ Teleport works on the local session, saved SSH hosts, and Coder, Daytona, and Ra
 2. **Review.** The dialog lists the branch, unpushed commits, changed and untracked files, and what each pane becomes. The destination's branch must be absent or behind this one, and not checked out there.
 3. **Teleport.** Closing the dialog does not stop a move in progress; its result arrives as a flash, and success switches to the new workspace on the destination.
 
-From the command line, `sheprd teleport --to HOST` opens the dialog for your linked worktree, reviewing that host. Click the confirmation button in the app or press F6 followed by Enter. An agent can also [move its own worktree](#automatic-moves), when you allow it.
+From the command line, `sheprd teleport --to HOST` opens the dialog for your linked worktree, reviewing that host. Click the confirmation button in the app or press F6 followed by Enter. An agent can also [move its own worktree](#automatic-moves), once you allow the device.
 
 ### Bring local configuration
 
@@ -102,30 +102,35 @@ Once the destination is ready, the source workspace's programs stop: its tabs ar
 
 ## Automatic moves
 
-You can allow agents to move their own worktree to a less busy device without asking. The agent finishes its turn, the worktree moves by the same steps as Teleport, and its chat goes on by itself on the other device.
+Agents can move their own worktree to a less busy device. The agent finishes its turn, the worktree moves by the same steps as Teleport, and its chat goes on by itself on the other device.
 
-It is off until you change both settings in **Settings > General > Automatic moves**:
+Sheprd asks you once for each device. The first time work would move to one, a card in the corner asks whether it may, with **Allow** and **Don’t allow**. Your answer counts from then on, for every agent. If you do not answer within 5 minutes, the worktree stays and its agent goes on where it is; the question stays on the card for the next time. A device you allowed is used before you are asked about another one.
 
-- **Allow automatic moves** turns it on.
-- **Devices worktrees may move to** lists the devices work may go to. None is allowed until you turn it on, and work can move to this computer only when this computer is on too.
+Allowing a device also lets [small ignored files](#what-goes-along), such as `.env`, go there, with the passwords and keys in them.
 
-In `config-gpui.local.toml` these are `auto_moves` and `auto_move_hosts` under `[teleport]`. Devices are named by the IDs `sheprd host list` prints, with `local` for this computer:
+Change your answers in **Settings > General > Automatic moves**:
+
+- **Allow automatic moves** turns all of it on or off. It starts on.
+- **Devices worktrees may move to** has a switch for each device. This computer is one of them: work comes back to it only when you allow that too.
+
+In `config-gpui.local.toml` these are `auto_moves`, `auto_move_hosts` and `auto_move_refused_hosts` under `[teleport]`. Devices are named by the IDs `sheprd host list` prints, with `local` for this computer:
 
 ```toml
 [teleport]
 auto_moves = true
 auto_move_hosts = ["ssh:0123456789abcdef0123456789abcdef", "local"]
+auto_move_refused_hosts = []
 ```
 
-Only you can grant this. `sheprd config set` and `sheprd config unset` refuse these keys whoever runs them, because a command cannot tell an agent from you. That stops an agent from allowing itself with a command; it is not a sandbox. An agent with a shell runs as you and can still edit the file directly, as it can any other file of yours.
+Only you can allow a device. `sheprd config set` and `sheprd config unset` refuse these keys whoever runs them, because a command cannot tell an agent from you. That stops an agent from allowing itself with a command; it is not a sandbox. An agent with a shell runs as you and can still edit the file directly, as it can any other file of yours.
 
-Work may arrive from any device Sheprd is connected to, not only the ones you list, and its agent goes on by itself where it lands. List a device only if you trust the others with it.
+Work may arrive from any device Sheprd is connected to, not only the ones you list, and its agent goes on by itself where it lands. Allow a device only if you trust the others with it.
 
 An allowed worktree still stays where it is when:
 
 - its device is not busy, with at least a quarter of the cores idle,
-- no allowed device has at least two more cores of room than its own,
-- the load of its device, or of every allowed one, is not known,
+- no device you allowed, or have yet to answer for, has at least two more cores of room than its own,
+- the load of its device, or of every device it could go to, is not known,
 - an automatic move of it began in the last hour, or three did in the last 24 hours,
 - an automatic move of it to or from the device with room began in the last 24 hours, so work does not go back and forth,
 - two automatic moves to that device began in the last 10 minutes, before their work shows in its load,
@@ -135,11 +140,17 @@ A move counts from the moment it begins, so one that was refused or failed count
 
 Nobody reads the review of an automatic move, so Sheprd also refuses one when you would have something to decide: an agent in a terminal, whose options Sheprd cannot be sure of, a chat started with extra arguments, an agent that would lose its conversation, a program missing there, a command that would start again, a GitHub token to copy, several matching projects or one that matches by name only, or a checkout this work left there earlier. Use the Teleport dialog for those, including to bring work back.
 
+### What goes along
+
+Commits, uncommitted changes and untracked files always move. Small ignored files are copied too, without asking which: up to 64 files, 1 MiB each and 8 MiB in total. Whole ignored folders such as `node_modules/` or `target/`, symlinks, hard links and the root `.envrc` stay behind, so the agent rebuilds first.
+
+A file is left out when the other device has it already, when Git does not ignore it there, or when it changes while it is copied. Copying needs Python 3 on both devices; without it the worktree moves and the card says that its ignored files did not.
+
 ### What happens
 
-An agent in a Sheprd chat runs `sheprd teleport --to auto --when-idle --yes` at the end of its turn, or names one of your allowed devices instead of `auto`. The move waits until every agent in the worktree is idle, for 30 minutes at most. Then Sheprd reads the load again and decides with your settings as they are at that moment.
+An agent in a Sheprd chat runs `sheprd teleport --to auto --when-idle --yes` at the end of its turn, or names a device instead of `auto`. The move waits until every agent in the worktree is idle, for 30 minutes at most. Then Sheprd reads the load again and decides with your settings as they are at that moment.
 
-A card in the corner shows each move while it waits and while it runs, with **Cancel**. Your focus and the device on screen stay as they are. Afterwards the card says where the work went, with **Show**, or why it stayed. Build caches and ignored files, such as `.env`, stay on the old device.
+A card in the corner shows each move while it waits and while it runs, with **Cancel**. Your focus and the device on screen stay as they are. Afterwards the card says where the work went, with **Show**, or why it stayed. It also says how many ignored files went along.
 
 Sheprd then sends the chat one message, marked as coming from Sheprd and not from you: where it runs now and to continue, or why it stayed. A move that is refused or fails leaves everything running where it was and is not tried again by itself.
 

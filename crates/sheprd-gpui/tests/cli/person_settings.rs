@@ -36,6 +36,7 @@ fn no_caller_grants_automatic_moves_by_command() {
         for args in [
             &["config", "set", "teleport.auto_moves", "true"][..],
             &["config", "set", "teleport.auto_move_hosts", "[\"local\"]"],
+            &["config", "set", "teleport.auto_move_refused_hosts", "[]"],
             &["config", "set", "teleport", "{ auto_moves = true }"],
             &["config", "unset", "teleport.auto_moves"],
         ] {

@@ -1,6 +1,6 @@
 //! Settings > General > Automatic moves: the switch, and one per host.
 use super::*;
-use crate::config::preferences::Preference;
+use crate::config::{TeleportConfig, preferences::Preference};
 use crate::endpoint::Endpoint;
 use crate::settings_window::controls::preferences::PreferenceIo;
 use gpui::{px, size};
@@ -50,6 +50,13 @@ fn the_person_allows_moves_and_each_host(cx: &mut TestAppContext) {
     });
     cx.simulate_resize(size(px(960.), px(2600.)));
     let edits = Arc::new(Mutex::new(Vec::new()));
+    let answer = |id: &str, allowed, known: &TeleportConfig| Preference::TeleportAutoMoveHost {
+        id: id.into(),
+        allowed,
+        known: known.clone(),
+    };
+    let known =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.config.teleport.clone());
     let captured = edits.clone();
     view.update(cx, |view, cx| {
         view.controls.preference_io = Some(PreferenceIo::recording(move |edit| {
@@ -62,32 +69,35 @@ fn the_person_allows_moves_and_each_host(cx: &mut TestAppContext) {
         assert!(view.is_modified("general-auto-move-hosts"));
         cx.notify();
     });
+    let before = known(cx);
     click(cx, "general-auto-move-host-ssh:gone-toggle");
     assert_eq!(
         edits.lock().unwrap().pop(),
-        Some(Preference::TeleportAutoMoveHosts(Vec::new()))
+        Some(answer("ssh:gone", false, &before))
     );
     click(cx, "general-auto-moves-toggle");
     assert_eq!(
         edits.lock().unwrap().pop(),
-        Some(Preference::TeleportAutoMoves(true))
+        Some(Preference::TeleportAutoMoves(false))
     );
     view.update(cx, |view, cx| {
         view.config.teleport.auto_move_hosts.clear();
         cx.notify();
     });
+    let before = known(cx);
     click(cx, "general-auto-move-host-ssh:dev-toggle");
     assert_eq!(
         edits.lock().unwrap().pop(),
-        Some(Preference::TeleportAutoMoveHosts(vec!["ssh:dev".into()]))
+        Some(answer("ssh:dev", true, &before))
     );
     // Windows runs no Teleport on its own computer, so offers no row for it.
     #[cfg(unix)]
     {
+        let before = known(cx);
         click(cx, "general-auto-move-host-local-toggle");
         assert_eq!(
             edits.lock().unwrap().pop(),
-            Some(Preference::TeleportAutoMoveHosts(vec!["local".into()]))
+            Some(answer("local", true, &before))
         );
     }
 }

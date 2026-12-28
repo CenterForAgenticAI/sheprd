@@ -14,6 +14,7 @@ use crate::{browser::Scope, dispatch::Sampling, teleport::Place, teleport::unatt
 use gpui::{App, Global, WindowId};
 use sheprd_chat_protocol::{CommandId, EndpointId};
 use std::{
+    collections::HashSet,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
@@ -98,6 +99,15 @@ pub(super) struct Saving {
     pub(super) until: Instant,
 }
 
+/// A host the person has not answered for.
+#[derive(Clone, Debug)]
+pub(super) struct Question {
+    pub(super) endpoint_id: String,
+    pub(super) host: String,
+    /// The worktree stays without an answer then.
+    pub(super) until: Instant,
+}
+
 pub(super) enum State {
     Waiting {
         /// Since when every agent has been idle.
@@ -110,6 +120,8 @@ pub(super) enum State {
         window: WindowId,
         check: Check,
     },
+    /// The person is asked whether work may move to this host by itself.
+    Asking(Question),
     /// Decided and recorded; it starts once the record is on disk.
     Saving(Saving),
     Moving(Running),
@@ -149,6 +161,12 @@ pub(crate) struct Queue {
     pub(super) ended: Vec<Ended>,
     pub(super) mover: Arc<dyn Mover>,
     pub(super) ledger: Ledger,
+    /// Hosts whose question went without an answer. It stays on the card, and
+    /// no other move waits for it.
+    pub(super) unanswered: HashSet<String>,
+    /// Tests keep the answers rather than write the user's settings.
+    #[cfg(test)]
+    pub(super) saved: Vec<crate::config::preferences::Preference>,
 }
 
 impl Default for Queue {
@@ -167,6 +185,9 @@ impl Queue {
             ended: Vec::new(),
             mover,
             ledger: Ledger::default(),
+            unanswered: HashSet::new(),
+            #[cfg(test)]
+            saved: Vec::new(),
         }
     }
 

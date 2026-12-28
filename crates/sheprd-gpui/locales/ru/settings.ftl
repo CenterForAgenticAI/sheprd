@@ -241,9 +241,11 @@ settings-general-auto-pull = Автоматически подтягивать �
 settings-general-auto-pull-description = Получает изменения с remote и делает fast-forward для основной ветки и всех остальных веток с upstream, когда они чистые и неактивны. Применяет коммиты, отправленные кем угодно с правом записи в эти remote, без запроса.
 settings-general-section-auto-moves = Автоматические перемещения
 settings-general-auto-moves = Разрешить автоматические перемещения
-settings-general-auto-moves-description = Позволяет агенту без запроса перенести свой worktree на менее загруженное устройство через Teleport. Включить это можете только вы: команды этого не меняют.
+settings-general-auto-moves-description = Позволяет агенту попросить о переносе своего worktree на менее загруженное устройство через Teleport. Sheprd спросит вас один раз для каждого устройства. Команды этого не меняют.
 settings-general-auto-move-hosts = Устройства, куда можно переносить worktree
-settings-general-auto-move-hosts-description = Пока вы не выберете, их нет. Чтобы работа могла вернуться на этот компьютер, включите и его.
+settings-general-auto-move-hosts-description = На включённое устройство любой агент сможет без запроса перенести свой worktree вместе с небольшими игнорируемыми файлами, например .env. Чтобы работа могла вернуться на этот компьютер, включите и его.
+# Под устройством, которое пользователь ещё не разрешил и не запретил.
+settings-general-auto-move-asks = В первый раз Sheprd спросит
 # $id is a device's ID, for one the settings still name.
 settings-general-auto-move-gone = { $id } (больше не сохранено)
 settings-general-browser-skill = Обучать локальных агентов использованию вкладок браузера

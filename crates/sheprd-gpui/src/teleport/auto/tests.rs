@@ -7,6 +7,8 @@ use crate::{
 };
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod consent;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod endings;
 mod history;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -86,6 +88,7 @@ impl Case {
             settings: TeleportConfig {
                 auto_moves: true,
                 auto_move_hosts: vec!["a".into(), "b".into(), "local".into()],
+                auto_move_refused_hosts: Vec::new(),
             },
             candidates: vec![
                 Candidate {
@@ -157,15 +160,39 @@ fn nothing_moves_unless_the_person_allowed_it() {
     let mut case = Case::new();
     case.settings.auto_moves = false;
     assert_eq!(case.decide(), Err(Stay::Off));
-    case.settings = TeleportConfig {
-        auto_moves: true,
-        ..TeleportConfig::default()
-    };
-    // An empty list means none, never all.
-    assert_eq!(case.decide(), Err(Stay::NoAllowedHost));
+    case.settings = TeleportConfig::default();
+    // An empty list means none yet, never all.
+    assert_eq!(case.decide(), Err(unanswered("a")));
     // Nor is the host it is on somewhere to go.
     case.settings.auto_move_hosts = vec!["local".into()];
+    assert_eq!(case.decide(), Err(unanswered("a")));
+    case.settings.answer("a", false);
+    assert_eq!(case.decide(), Err(unanswered("b")));
+    case.settings.answer("b", false);
     assert_eq!(case.decide(), Err(Stay::NoAllowedHost));
+}
+
+fn unanswered(host: &str) -> Stay {
+    Stay::NotAnswered {
+        endpoint_id: host.into(),
+        host: host.into(),
+    }
+}
+
+/// The person is asked only when no answer they gave before will do, and
+/// only about a host the work would move to.
+#[test]
+fn a_host_is_asked_about_only_when_work_would_move_there() {
+    let mut case = Case::new();
+    case.settings.auto_move_hosts = vec!["b".into()];
+    assert_eq!(case.decide(), Ok("b".into()), "though a has more room");
+    case.host("b").load = host("b", 8, 7.).load;
+    assert_eq!(case.decide(), Err(unanswered("a")));
+    case.host("a").load = host("a", 16, 15.).load;
+    assert_eq!(case.decide(), Err(Stay::NoClearGain));
+    case.host("a").load = host("a", 16, 1.).load;
+    case.history = Some(vec![moved("feat", "a", "local", 2 * HOUR)]);
+    assert!(matches!(case.decide(), Err(Stay::WouldReturn { .. })));
 }
 
 #[test]
@@ -175,7 +202,7 @@ fn this_computer_takes_work_back_only_when_listed() {
     case.candidates = vec![host("a", 16, 40.), host("local", 10, 0.)];
     assert_eq!(case.decide(), Ok("local".into()));
     case.settings.auto_move_hosts = vec!["a".into(), "b".into()];
-    assert_eq!(case.decide(), Err(Stay::NoAllowedHost));
+    assert_eq!(case.decide(), Err(unanswered("local")));
 }
 
 #[test]
@@ -192,7 +219,7 @@ fn a_host_teleport_cannot_use_is_no_target() {
     let mut case = Case::new();
     case.blocked = "a";
     assert_eq!(case.decide(), Ok("b".into()));
-    case.settings.auto_move_hosts = vec!["a".into()];
+    case.settings.answer("b", false);
     assert_eq!(case.decide(), Err(Stay::NoAllowedHost));
 }
 
@@ -421,6 +448,7 @@ fn every_reason_to_stay_has_its_own_words() {
         Stay::WouldReturn { host: host() },
         Stay::HostTaken { host: host() },
         Stay::Unnamed,
+        unanswered("studio"),
     ]
     .iter()
     .map(Localize::localize)
@@ -431,5 +459,5 @@ fn every_reason_to_stay_has_its_own_words() {
         assert!(!text.contains("teleport-stay"), "{text}");
     }
     assert!(texts[2].contains('5') && texts[3].contains('3'));
-    assert!(texts[9].contains("studio") && texts[10].contains("studio"));
+    assert!([9, 10, 12].iter().all(|&at| texts[at].contains("studio")));
 }

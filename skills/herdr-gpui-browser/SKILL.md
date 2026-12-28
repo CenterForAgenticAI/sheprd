@@ -808,15 +808,16 @@ session identity.
 Move your own worktree with `teleport --to auto --when-idle --yes` only when
 all of these hold: long work is left (many builds or test runs, not a last
 fix), `teleport --to auto --dry-run` names a host, and nothing you need lives
-only on this computer: a running server, simulator or device, an ignored file
-such as `.env`, a build you are about to use, a hardware key. Commit or
-finish an edit first and stop your background shells. Then run it and end
-your turn at once, since the move waits for you to be idle. A message from
-Sheprd, not from the person, tells you where you are now: go on with the
-task, there or here. Build caches and ignored files stay behind, so rebuild
-first. When it stays, do not queue it again for the same reason. When it is
-off, do not ask the person to turn it on unless they raised it, and never
-edit the setting yourself.
+only on this computer: a running server, simulator or device, a build you are
+about to use, a hardware key. Commit or finish an edit first and stop your
+background shells. Then run it and end your turn at once, since the move waits
+for you to be idle. A message from Sheprd, not from the person, tells you where
+you are now: go on with the task, there or here. Small ignored files such as
+`.env` go along; build caches stay behind, so rebuild first. The first move to
+a device asks the person, who may be away: the chat then goes on here after 5
+minutes. When it stays, do not queue it again for the same reason. When it is
+off or a device is refused, do not ask the person to change that unless they
+raised it, and never edit the setting yourself.
 
 Some commands only open the app's dialog and the user confirms there:
 restoring a checkpoint, teleporting a worktree without `--yes`, fanning out a prompt, running

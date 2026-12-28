@@ -2,16 +2,23 @@ use super::*;
 use crate::config::preferences::Preference;
 
 #[test]
-fn automatic_moves_are_off_and_name_no_host_by_default() -> anyhow::Result<()> {
+fn agents_may_ask_by_default_and_no_host_is_allowed() -> anyhow::Result<()> {
     for config in [Config::default(), Config::parse(DEFAULT_CONFIG)?] {
-        assert!(!config.teleport.auto_moves);
-        assert!(config.teleport.auto_move_hosts.is_empty());
-        assert!(!config.teleport.allows("local"));
+        assert!(config.teleport.auto_moves);
+        assert!(!config.teleport.allows("local") && !config.teleport.answered("local"));
     }
-    // Turning moves on alone allows no host.
-    let config = Config::parse("[teleport]\nauto_moves = true\n")?;
-    assert!(config.teleport.auto_moves);
-    assert!(!config.teleport.allows("local"));
+    // Turning them off lasts, and says nothing about a host.
+    let config = Config::parse("[teleport]\nauto_moves = false\n")?;
+    assert!(!config.teleport.auto_moves && !config.teleport.answered("local"));
+    Ok(())
+}
+
+#[test]
+fn a_host_in_both_lists_is_refused() -> anyhow::Result<()> {
+    let config = Config::parse(
+        "[teleport]\nauto_move_hosts = [\"ssh:a\"]\nauto_move_refused_hosts = [\"ssh:a\"]\n",
+    )?;
+    assert!(config.teleport.refuses("ssh:a") && !config.teleport.allows("ssh:a"));
     Ok(())
 }
 
@@ -29,19 +36,38 @@ fn hosts_are_exact_ids_named_once() -> anyhow::Result<()> {
 }
 
 #[test]
-fn settings_saves_both_keys() -> anyhow::Result<()> {
+fn an_answer_is_saved_for_its_host_alone() -> anyhow::Result<()> {
     let temp = TempDirectory::new()?;
     let local = temp.0.join("config-gpui.local.toml");
+    let saved = || Ok::<_, anyhow::Error>(Config::parse(&fs::read_to_string(&local)?)?.teleport);
+    let answer = |id: &str, allowed, known: &TeleportConfig| {
+        let edit = Preference::TeleportAutoMoveHost {
+            id: id.into(),
+            allowed,
+            known: known.clone(),
+        };
+        Config::save_preference_path(edit, &local)
+    };
     Config::save_preference_path(Preference::TeleportAutoMoves(true), &local)?;
-    let hosts = TeleportConfig::default().hosts_with("ssh:a", true);
-    Config::save_preference_path(Preference::TeleportAutoMoveHosts(hosts), &local)?;
-    let saved = Config::parse(&fs::read_to_string(&local)?)?.teleport;
-    assert!(saved.auto_moves && saved.allows("ssh:a"));
+    // A window that does not know of the first answer yet keeps it.
+    let stale = TeleportConfig::default();
+    answer("ssh:a", true, &stale)?;
+    answer("ssh:b", false, &stale)?;
+    let both = saved()?;
+    assert!(both.auto_moves && both.allows("ssh:a") && both.refuses("ssh:b"));
 
-    let hosts = saved.hosts_with("ssh:a", false);
-    Config::save_preference_path(Preference::TeleportAutoMoveHosts(hosts), &local)?;
-    let saved = Config::parse(&fs::read_to_string(&local)?)?.teleport;
-    assert!(saved.auto_moves && saved.auto_move_hosts.is_empty());
+    answer("ssh:a", false, &both)?;
+    answer("ssh:b", true, &both)?;
+    let turned = saved()?;
+    assert_eq!(turned.auto_move_hosts, ["ssh:b"]);
+    assert_eq!(turned.auto_move_refused_hosts, ["ssh:a"]);
+
+    // What another file lists is not lost to a list that starts here.
+    fs::write(&local, "")?;
+    let mut elsewhere = TeleportConfig::default();
+    elsewhere.answer("ssh:c", true);
+    answer("ssh:a", true, &elsewhere)?;
+    assert_eq!(saved()?.auto_move_hosts, ["ssh:c", "ssh:a"]);
     Ok(())
 }
 
@@ -56,6 +82,7 @@ fn an_edit_by_key_never_changes_what_only_the_person_grants() -> anyhow::Result<
     for (key, value) in [
         ("teleport.auto_moves", "true"),
         ("teleport.auto_move_hosts", "[\"local\"]"),
+        ("teleport.auto_move_refused_hosts", "[]"),
         ("teleport", "{ auto_moves = true }"),
         ("teleport.auto_moves.deeper", "true"),
     ] {

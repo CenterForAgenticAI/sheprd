@@ -75,8 +75,13 @@ pub(crate) enum Preference {
     AutoPull(bool),
     /// `[teleport] auto_moves`: whether worktrees may move by themselves.
     TeleportAutoMoves(bool),
-    /// `[teleport] auto_move_hosts`: the endpoint IDs they may move to.
-    TeleportAutoMoveHosts(Vec<String>),
+    /// `[teleport] auto_move_hosts` and `auto_move_refused_hosts`: whether
+    /// they may move to the endpoint `id`. `known` is what the window has.
+    TeleportAutoMoveHost {
+        id: String,
+        allowed: bool,
+        known: TeleportConfig,
+    },
     ShowSystemLoad(bool),
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
@@ -380,11 +385,15 @@ impl Config {
                 Preference::TeleportAutoMoves(value) => {
                     (Some("teleport"), "auto_moves", Some(value.into()))
                 }
-                Preference::TeleportAutoMoveHosts(hosts) => (
-                    Some("teleport"),
-                    "auto_move_hosts",
-                    Some(toml_edit::Value::Array(hosts.into_iter().collect())),
-                ),
+                Preference::TeleportAutoMoveHost { id, allowed, known } => {
+                    let teleport = document
+                        .entry("teleport")
+                        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+                        .as_table_like_mut()
+                        .ok_or(crate::herdr_settings::Error::Table("teleport"))?;
+                    known.write_answer(teleport, &id, allowed);
+                    return write_config(path, &document.to_string());
+                }
                 Preference::ShowSystemLoad(value) => (None, "show_system_load", Some(value.into())),
                 Preference::ShowNetworkQuality(value) => {
                     (None, "show_network_quality", Some(value.into()))

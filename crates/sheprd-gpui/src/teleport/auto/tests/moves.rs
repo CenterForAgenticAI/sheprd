@@ -31,6 +31,7 @@ fn a_queued_move_waits_for_every_agent_then_tells_the_chat_there(cx: &mut TestAp
         host: "box".into(),
         from: scene.update(|view, _, _| view.endpoints[0].label.clone()),
         left: vec!["db".into()],
+        files: true,
     };
     let chat = chat_there(&scene.chats[0]);
     assert_eq!(told, [("ssh:box".to_owned(), chat, expected)]);
@@ -181,7 +182,7 @@ fn the_settings_that_count_are_those_when_it_would_move(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_named_host_taken_off_the_list_is_refused(cx: &mut TestAppContext) {
+fn a_named_host_the_person_refuses_meanwhile_is_refused(cx: &mut TestAppContext) {
     let mut scene = Scene::new(cx);
     scene.agents(["working", "idle"]);
     let terms = Terms {
@@ -192,7 +193,7 @@ fn a_named_host_taken_off_the_list_is_refused(cx: &mut TestAppContext) {
     scene.ask(0, terms).unwrap();
     scene.steps(3);
     scene.update(|view, _, _| {
-        view.config.teleport.auto_move_hosts = vec!["ssh:box".into()];
+        view.config.teleport.answer("ssh:farm", false);
     });
     scene.until_ended();
     let host = "farm".into();
