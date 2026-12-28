@@ -19,6 +19,7 @@ fn card_buttons_follow_keyboard_focus_and_activate_once(cx: &mut gpui::TestAppCo
             s.upsert(UpsertInteraction {
                 source: SourceKey {
                     window_id: Some(window.window_handle().window_id()),
+                    endpoint_id: None,
                     pane_id: None,
                 },
                 agent_label: "Agent".into(),
@@ -215,6 +216,7 @@ fn initial_snapshot_history_never_replays_saved_alerts_even_starting_at_entry_1(
     assert!(store.begin_pane_sync("p1", 1));
     assert!(!store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -238,6 +240,7 @@ fn initial_snapshot_history_never_replays_saved_alerts_even_starting_at_entry_1(
     assert!(!store.begin_pane_sync("p1", 1));
     assert!(!store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -274,6 +277,7 @@ fn streaming_chunks_update_in_place_and_never_reopen_dismissed_alerts() {
     // First streamed chunk creates modal.
     assert!(store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -297,6 +301,7 @@ fn streaming_chunks_update_in_place_and_never_reopen_dismissed_alerts() {
     let later = now + Duration::from_secs(2);
     assert!(store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -324,6 +329,7 @@ fn streaming_chunks_update_in_place_and_never_reopen_dismissed_alerts() {
     assert!(store.dismiss(&id));
     assert!(!store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -367,6 +373,7 @@ fn check_progress_completion(origin: InteractionOrigin, cue: Option<CueKind>) {
         let progress = parse::parse_block(BlockDirective::Progress, "Build", inner);
         store.sync_chat_entry(ChatEntrySync {
             window_id: WindowId::from(1u64),
+            endpoint_id: "local",
             pane_id: "p1",
             agent_label: "Claude",
             workspace_label: "repo",
@@ -408,6 +415,7 @@ fn checked_runbook_steps_survive_unchanged_polls_and_streamed_revisions() {
     );
     assert!(store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -433,6 +441,7 @@ fn checked_runbook_steps_survive_unchanged_polls_and_streamed_revisions() {
     // Subsequent poll with the same revision must NOT overwrite the local check.
     assert!(!store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -458,6 +467,7 @@ fn checked_runbook_steps_survive_unchanged_polls_and_streamed_revisions() {
     );
     assert!(store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -496,6 +506,7 @@ fn presence_routing_respects_in_chat_and_escalates_on_tab_or_app_switch() {
     // Arrives while user is actively looking at p1: stays InlineOnly (no HUD or window modal).
     assert!(store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -520,16 +531,16 @@ fn presence_routing_respects_in_chat_and_escalates_on_tab_or_app_switch() {
     };
 
     // User switches to another tab in the same window -> promotes to WindowModal.
-    assert!(store.refresh_presence(win, true, Some("p2"), true, now));
+    assert!(store.refresh_presence(win, true, |pane| pane == "p2", true, now));
     assert_eq!(store.for_window(win, now).len(), 1);
     assert!(store.global_hud_items(now).is_empty());
 
     // User switches to another app -> promotes to GlobalHud.
-    assert!(store.refresh_presence(win, false, Some("p2"), true, now));
+    assert!(store.refresh_presence(win, false, |pane| pane == "p2", true, now));
     assert_eq!(store.global_hud_items(now).len(), 1);
 
     // User returns to p1 -> drops back to InlineOnly.
-    assert!(store.refresh_presence(win, true, Some("p1"), true, now));
+    assert!(store.refresh_presence(win, true, |pane| pane == "p1", true, now));
     assert!(store.for_window(win, now).is_empty());
     assert!(store.global_hud_items(now).is_empty());
 
@@ -554,6 +565,7 @@ fn newer_entry_auto_clears_modals_but_preserves_progress_and_runbook() {
     let progress = parse::parse_block(BlockDirective::Progress, "Building", "percent: 40%");
     assert!(store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -576,6 +588,7 @@ fn newer_entry_auto_clears_modals_but_preserves_progress_and_runbook() {
     let later = now + Duration::from_secs(2);
     assert!(store.sync_chat_entry(ChatEntrySync {
         window_id: win,
+        endpoint_id: "local",
         pane_id: "p1",
         agent_label: "Claude",
         workspace_label: "repo",
@@ -727,6 +740,7 @@ fn hud_stays_on_its_space_unless_an_item_asks_for_every_space() {
         id: "id".to_owned(),
         source: SourceKey {
             window_id: None,
+            endpoint_id: None,
             pane_id: None,
         },
         agent_label: "Agent".to_owned(),

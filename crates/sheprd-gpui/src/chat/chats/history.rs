@@ -118,6 +118,22 @@ impl ChatPane {
         true
     }
 
+    /// [`Self::seek`] for an entry of any kind, which the outline may not
+    /// name. False when it is not before those held, or none can be loaded.
+    pub(crate) fn seek_older(&mut self, entry: EntryId) -> bool {
+        let older = self.list_keys.first().is_some_and(|(id, _)| entry < *id);
+        let loadable = matches!(
+            self.session.history_state(),
+            HistoryState::Available | HistoryState::Loading(_)
+        );
+        if !older || !loadable {
+            return false;
+        }
+        self.seek = Some(entry);
+        self.continue_seek();
+        true
+    }
+
     /// Gives the search up once the user scrolled away from the top, where
     /// [`Self::continue_seek`] keeps the list. Runs before new rows move it.
     pub(super) fn check_seek(&mut self) {
