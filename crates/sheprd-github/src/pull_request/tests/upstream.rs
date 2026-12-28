@@ -133,3 +133,36 @@ fn unsupported_upstream_and_config_errors_do_not_fall_back() {
         Err(Error::PullRequest(crate::pull_request::Error::Cancelled))
     ));
 }
+
+/// `git push -u URL` saves the URL where a remote's name usually is.
+#[test]
+fn an_upstream_saved_as_a_url_names_its_repository() {
+    let head = |remote: &str| {
+        super::super::fetch::upstream_head("feature", &crate::Server::GitHub, |key| {
+            Ok(match key {
+                "branch.feature.remote" => Some(remote.into()),
+                "branch.feature.merge" => Some("refs/heads/pushed".into()),
+                _ if remote.contains("github.com") => panic!("unexpected config read: {key}"),
+                _ => None,
+            })
+        })
+    };
+    for remote in [
+        "https://github.com/example/project.git",
+        "https://user:token@github.com/example/project.git",
+        "git@github.com:example/project.git",
+    ] {
+        let head = head(remote).unwrap().unwrap();
+        assert_eq!(
+            (&*head.owner, &*head.repo, &*head.branch),
+            ("example", "project", "pushed")
+        );
+    }
+    // Neither a URL on another server nor a missing remote falls back.
+    for remote in ["https://other.example/example/project.git", "gone", "."] {
+        assert!(matches!(
+            head(remote),
+            Err(Error::PullRequest(crate::pull_request::Error::Origin))
+        ));
+    }
+}
