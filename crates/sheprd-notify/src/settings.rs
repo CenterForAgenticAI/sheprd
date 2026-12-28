@@ -167,16 +167,23 @@ impl Settings {
     }
 }
 
-/// What the daemon reads of Sheprd's config: the notification settings and
-/// the language the user chose.
+/// What the daemon reads of Sheprd's config: the notification settings, the
+/// language the user chose, and whether it keeps the app running.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Config {
     pub notifications: Settings,
     pub language: Option<sheprd_i18n::Language>,
+    /// Whether the daemon starts the app again when it is not running.
+    pub keep_running: bool,
 }
 
 impl Config {
+    /// Whether the daemon has anything to do, so its service should run.
+    pub fn wants_service(&self) -> bool {
+        self.keep_running || self.notifications.background()
+    }
+
     /// The config in `dir`, Sheprd's configuration directory: the user's
     /// overrides, or the config file when it is not a copy Sheprd manages.
     /// Missing files leave the defaults; other keys are not checked here,
@@ -217,10 +224,10 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
-        // Only these two keys are read: the rest of the file is the app's.
+        // Only these keys are read: the rest of the file is the app's.
         let value: toml::Table = toml::from_str(text)?;
         let mut picked = toml::Table::new();
-        for key in ["notifications", "language"] {
+        for key in ["notifications", "language", "keep_running"] {
             if let Some(value) = value.get(key) {
                 picked.insert(key.to_owned(), value.clone());
             }

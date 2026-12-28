@@ -86,6 +86,8 @@ pub(crate) enum Preference {
     /// `sidebar_load`: each host's load in the Moonframe sidebar, compact or detailed.
     SidebarLoad(status_bar::Detail),
     AgentCheckpoints(bool),
+    /// `keep_running`: whether the app is started again when it is not running.
+    KeepRunning(bool),
     ShowListeningPorts(bool),
     /// `open_links_in`: whether web links open in the system browser or a Sheprd browser tab.
     OpenLinksIn(LinkTarget),
@@ -403,6 +405,7 @@ impl Config {
                 Preference::AgentCheckpoints(value) => {
                     (None, "agent_checkpoints", Some(value.into()))
                 }
+                Preference::KeepRunning(value) => (None, "keep_running", Some(value.into())),
                 Preference::ShowListeningPorts(value) => {
                     (None, "show_listening_ports", Some(value.into()))
                 }

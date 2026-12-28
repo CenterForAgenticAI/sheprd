@@ -111,8 +111,9 @@ mod instance;
 mod integrations;
 #[cfg(windows)]
 mod jump_list;
-mod keymap;
 #[cfg(any(windows, target_os = "linux"))]
+mod keep_running;
+mod keymap;
 mod launch_at_login;
 mod lenient;
 mod library;

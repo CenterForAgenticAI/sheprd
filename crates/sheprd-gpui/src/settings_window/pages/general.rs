@@ -288,15 +288,32 @@ impl SettingsWindow {
             .child(updates_card)
     }
 
-    /// **Launch at login** on Windows and Linux; macOS has no such setting yet.
+    /// **Launch at login** on Windows and Linux; macOS has no such setting
+    /// yet. **Keep Sheprd running** on Linux and macOS.
     fn startup_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![
+            ui::section(&self.theme, &fl!("settings-general-section-startup"), None)
+                .into_any_element(),
+        ];
         #[cfg(any(windows, target_os = "linux"))]
-        return self.launch_at_login_rows(cx);
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            let _ = cx;
-            Vec::new()
-        }
+        rows.push(self.launch_at_login_row(cx));
+        #[cfg(not(windows))]
+        rows.push(
+            ui::row(
+                &self.theme,
+                "general-keep-running",
+                fl!("settings-general-keep-running"),
+            )
+            .description(fl!("settings-general-keep-running-description"))
+            .switch(self.preference_toggle(
+                "general-keep-running-toggle",
+                self.config.keep_running,
+                Preference::KeepRunning(!self.config.keep_running),
+                cx,
+            ))
+            .into_any_element(),
+        );
+        rows
     }
 
     pub(in crate::settings_window) fn save_skill(

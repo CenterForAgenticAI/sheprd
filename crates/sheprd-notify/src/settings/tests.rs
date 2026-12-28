@@ -166,3 +166,12 @@ fn a_setup_from_before_delivery_keeps_what_herdr_chose() {
         Delivery::Off
     );
 }
+
+#[test]
+fn keeping_the_app_running_needs_the_service_without_notifications() {
+    let off = Config::parse("[notifications]\ndelivery = 'off'").unwrap();
+    assert!(!off.wants_service());
+    let kept = Config::parse("keep_running = true\n[notifications]\ndelivery = 'off'").unwrap();
+    assert!(kept.wants_service());
+    assert!(!kept.notifications.background());
+}
