@@ -59,6 +59,7 @@ mod resume;
 mod send_now;
 mod sent_notes;
 mod settings;
+mod sharing;
 mod steering;
 mod streaming;
 mod switch;

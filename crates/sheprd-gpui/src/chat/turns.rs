@@ -37,6 +37,11 @@ const MAX_BYTES: usize = 480;
 const MAX_TURNS: usize = 1_000;
 /// Points between ticks: a tight stack, as Moonframe's gallery draws the rail.
 const SPACING: f32 = 14.;
+/// The least points between ticks as a long chat packs them closer: any less
+/// and a tick is too thin to point at.
+const MIN_SPACING: f32 = 6.;
+/// The most of the gutter's height the stack takes, however many ticks.
+const MAX_SHARE: f32 = 0.6;
 /// The room the timeline keeps above and below its ticks.
 const MARGINS: f32 = 40.;
 /// The least height the timeline gets: its card under the pointer (three
@@ -205,14 +210,34 @@ pub(crate) fn reading(turns: &[Turn], top: usize, following: bool) -> Option<&Tu
         .or_else(|| turns.first())
 }
 
-/// The stack of `count` ticks centered in a gutter `height` tall: its top
-/// below the gutter's, and its height, never less than a card needs, and
-/// the whole gutter once they fill it (the timeline then scrolls).
-pub(crate) fn stack(count: usize, height: f32) -> (f32, f32) {
-    let wanted = (count as f32 * SPACING + MARGINS)
+/// Where a ruler's ticks go in its gutter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stack {
+    /// Below the gutter's own top.
+    top: f32,
+    height: f32,
+    /// Points between ticks.
+    spacing: f32,
+}
+
+/// The stack of `count` ticks centered in a gutter `height` tall, never
+/// shorter than a card needs nor taller than [`MAX_SHARE`] of the gutter:
+/// more ticks sit closer together, down to [`MIN_SPACING`], and past that
+/// the timeline scrolls.
+pub(crate) fn stack(count: usize, height: f32) -> Stack {
+    let most = (height * MAX_SHARE).floor().max(MIN_HEIGHT).min(height);
+    // Quarter points are exact, so rounding never costs the last tick.
+    let fitting = ((most - MARGINS) / count.max(1) as f32 * 4.).floor() / 4.;
+    let spacing = fitting.clamp(MIN_SPACING, SPACING);
+    let wanted = (count as f32 * spacing + MARGINS)
+        .ceil()
         .max(MIN_HEIGHT)
-        .min(height);
-    ((height - wanted) / 2., wanted)
+        .min(most);
+    Stack {
+        top: (height - wanted) / 2.,
+        height: wanted,
+        spacing,
+    }
 }
 
 /// The gutter left of a reading column at most `max_width` wide (0: no
@@ -375,7 +400,7 @@ impl SheprdWindow {
         let counted = hidden.is_none_or(|hidden| hidden.prompts.is_some());
         let numbered = turns.len() > 1 && counted && chat.session.prompts_known();
         let origin = self.chat_turns.origin.get();
-        let (offset, height) = stack(turns.len(), f32::from(spot.area.size.height));
+        let stack = stack(turns.len(), f32::from(spot.area.size.height));
         let entries: Vec<Value> = turns
             .iter()
             .map(|turn| {
@@ -404,10 +429,10 @@ impl SheprdWindow {
             "pane": pane,
             "interactive": self.chat_turns.history.as_ref().is_some_and(|h| h.stamp.pane == pane),
             "left": f32::from(spot.area.origin.x - origin.x),
-            "top": (f32::from(spot.area.origin.y - origin.y) + offset).floor(),
+            "top": (f32::from(spot.area.origin.y - origin.y) + stack.top).floor(),
             "width": width.floor(),
-            "height": height.floor(),
-            "spacing": SPACING,
+            "height": stack.height.floor(),
+            "spacing": stack.spacing,
             "selected": selected.map(|entry| entry.0.to_string()),
             "total": counted.then_some(total),
             "deleted": hidden.is_some_and(|hidden| hidden.deleted),

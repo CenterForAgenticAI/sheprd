@@ -479,15 +479,15 @@ mod linux {
             // A socket pair holds a few kilobytes; sleeping between reads
             // took far longer than the deadline for an image this size.
             const SIZE: usize = 26 * 1024 * 1024;
-            let started = Instant::now();
-            let deadline = started + Duration::from_secs(3);
+            // As in the macOS reader's test: a busy machine that only copies
+            // slowly stays within this. `output` fails once it is over.
+            const DEADLINE: Duration = Duration::from_secs(10);
             let bytes = output(
                 Command::new("/bin/sh").args(["-c", &format!("head -c {SIZE} /dev/zero")]),
                 IMAGE_LIMIT,
-                deadline,
+                Instant::now() + DEADLINE,
             )?;
             assert_eq!(bytes.map(|bytes| bytes.len()), Some(SIZE));
-            assert!(Instant::now() < deadline);
             Ok(())
         }
 

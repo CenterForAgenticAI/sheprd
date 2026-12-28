@@ -244,6 +244,16 @@ pub enum Command {
     SetVirtualPods {
         on: bool,
     },
+    /// Whether live share `share` lets guests read this chat now, and their
+    /// view includes its tool calls, so the agent can be told to keep
+    /// secrets out of it. Lasts until turned off or the connection ends.
+    /// Sent only by the remote control daemon; programs before it refuse it
+    /// as [`Rejection::Unsupported`].
+    SetShared {
+        share: Uuid,
+        on: bool,
+        tools: bool,
+    },
     /// Ends one running sub-agent or background shell the agent marked
     /// stoppable, leaving the turn and everything else running.
     StopActivity {
