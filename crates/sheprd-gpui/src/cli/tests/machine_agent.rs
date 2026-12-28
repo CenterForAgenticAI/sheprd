@@ -116,10 +116,16 @@ fn machine_type_and_screenshot_and_agent_take_their_words() {
             }
         );
     }
-    // Text on the command line or piped in, never both nor neither.
+    // Text on the command line or piped in, never both nor neither. It
+    // may be a secret, so the error for both does not repeat it.
+    for text in ["secret", "-secret"] {
+        assert_eq!(
+            LaunchOptions::parse(["machine", "type", "vm", text, "--stdin"]).unwrap_err(),
+            CliError::Conflicting("TEXT", "--stdin")
+        );
+    }
     for bad in [
-        &["machine", "type", "vm", "hello", "--stdin"][..],
-        &["machine", "type", "vm"],
+        &["machine", "type", "vm"][..],
         &["machine", "type", "--stdin"],
     ] {
         assert!(

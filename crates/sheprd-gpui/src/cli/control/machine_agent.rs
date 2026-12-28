@@ -80,14 +80,18 @@ pub(super) fn parse(verb: &str, args: &mut Args) -> Result<MachineCommand, CliEr
         }
         "type" => {
             let stdin = args.flag("--stdin");
-            MachineCommand::Type {
-                name: args.required_text("NAME")?,
-                text: if stdin {
-                    None
-                } else {
-                    Some(args.required_text("TEXT")?)
-                },
-            }
+            let name = args.required_text("NAME")?;
+            let text = if stdin {
+                // Never repeated, as an unexpected argument would be: it
+                // may be a secret, and errors are kept in logs.
+                if args.take_all().next().is_some() {
+                    return Err(CliError::Conflicting("TEXT", "--stdin"));
+                }
+                None
+            } else {
+                Some(args.required_text("TEXT")?)
+            };
+            MachineCommand::Type { name, text }
         }
         _ => {
             let name = args.required_text("NAME")?;
