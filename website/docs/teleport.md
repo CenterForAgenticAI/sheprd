@@ -113,14 +113,16 @@ Change your answers in **Settings > General > Automatic moves**:
 - **Allow automatic moves** turns all of it on or off. It starts on.
 - **Devices worktrees may move to** has a switch for each device. This computer is one of them: work comes back to it only when you allow that too.
 
-In `config-gpui.local.toml` these are `auto_moves`, `auto_move_hosts` and `auto_move_refused_hosts` under `[teleport]`. Devices are named by the IDs `sheprd host list` prints, with `local` for this computer:
+In `config-gpui.local.toml` these are `auto_moves`, `auto_move_allowed_hosts` and `auto_move_refused_hosts` under `[teleport]`. Devices are named by the IDs `sheprd host list` prints, with `local` for this computer:
 
 ```toml
 [teleport]
 auto_moves = true
-auto_move_hosts = ["ssh:0123456789abcdef0123456789abcdef", "local"]
+auto_move_allowed_hosts = ["ssh:0123456789abcdef0123456789abcdef", "local"]
 auto_move_refused_hosts = []
 ```
+
+An earlier version kept allowed devices in `auto_move_hosts` and left ignored files behind. That list no longer counts, so Sheprd asks about those devices again.
 
 Only you can allow a device. `sheprd config set` and `sheprd config unset` refuse these keys whoever runs them, because a command cannot tell an agent from you. That stops an agent from allowing itself with a command; it is not a sandbox. An agent with a shell runs as you and can still edit the file directly, as it can any other file of yours.
 

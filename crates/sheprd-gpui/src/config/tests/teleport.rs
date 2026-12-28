@@ -13,10 +13,22 @@ fn agents_may_ask_by_default_and_no_host_is_allowed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// It was allowed when no ignored file went along.
+#[test]
+fn a_host_listed_under_the_first_name_is_asked_about_again() -> anyhow::Result<()> {
+    for switch in ["", "auto_moves = true\n"] {
+        let config = Config::parse(&format!(
+            "[teleport]\n{switch}auto_move_hosts = [\"ssh:a\"]\n"
+        ))?;
+        assert!(config.teleport.auto_moves && !config.teleport.answered("ssh:a"));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_host_in_both_lists_is_refused() -> anyhow::Result<()> {
     let config = Config::parse(
-        "[teleport]\nauto_move_hosts = [\"ssh:a\"]\nauto_move_refused_hosts = [\"ssh:a\"]\n",
+        "[teleport]\nauto_move_allowed_hosts = [\"ssh:a\"]\nauto_move_refused_hosts = [\"ssh:a\"]\n",
     )?;
     assert!(config.teleport.refuses("ssh:a") && !config.teleport.allows("ssh:a"));
     Ok(())
@@ -24,9 +36,10 @@ fn a_host_in_both_lists_is_refused() -> anyhow::Result<()> {
 
 #[test]
 fn hosts_are_exact_ids_named_once() -> anyhow::Result<()> {
-    let config =
-        Config::parse("[teleport]\nauto_move_hosts = [\"ssh:a\", \"\", \"ssh:a\", \"*\"]\n")?;
-    assert_eq!(config.teleport.auto_move_hosts, ["ssh:a", "*"]);
+    let config = Config::parse(
+        "[teleport]\nauto_move_allowed_hosts = [\"ssh:a\", \"\", \"ssh:a\", \"*\"]\n",
+    )?;
+    assert_eq!(config.teleport.auto_move_allowed_hosts, ["ssh:a", "*"]);
     assert!(config.teleport.allows("ssh:a"));
     // No wildcard, prefix, or empty name stands for a host.
     for id in ["ssh:b", "ssh:", "local", ""] {
@@ -59,7 +72,7 @@ fn an_answer_is_saved_for_its_host_alone() -> anyhow::Result<()> {
     answer("ssh:a", false, &both)?;
     answer("ssh:b", true, &both)?;
     let turned = saved()?;
-    assert_eq!(turned.auto_move_hosts, ["ssh:b"]);
+    assert_eq!(turned.auto_move_allowed_hosts, ["ssh:b"]);
     assert_eq!(turned.auto_move_refused_hosts, ["ssh:a"]);
 
     // What another file lists is not lost to a list that starts here.
@@ -67,7 +80,7 @@ fn an_answer_is_saved_for_its_host_alone() -> anyhow::Result<()> {
     let mut elsewhere = TeleportConfig::default();
     elsewhere.answer("ssh:c", true);
     answer("ssh:a", true, &elsewhere)?;
-    assert_eq!(saved()?.auto_move_hosts, ["ssh:c", "ssh:a"]);
+    assert_eq!(saved()?.auto_move_allowed_hosts, ["ssh:c", "ssh:a"]);
     Ok(())
 }
 
@@ -77,11 +90,11 @@ fn an_edit_by_key_never_changes_what_only_the_person_grants() -> anyhow::Result<
     let temp = TempDirectory::new()?;
     let local = temp.0.join("config-gpui.local.toml");
     let daemon = temp.0.join("absent.toml");
-    let before = "[teleport]\nauto_moves = false\nauto_move_hosts = [\"ssh:a\"]\n";
+    let before = "[teleport]\nauto_moves = false\nauto_move_allowed_hosts = [\"ssh:a\"]\n";
     fs::write(&local, before)?;
     for (key, value) in [
         ("teleport.auto_moves", "true"),
-        ("teleport.auto_move_hosts", "[\"local\"]"),
+        ("teleport.auto_move_allowed_hosts", "[\"local\"]"),
         ("teleport.auto_move_refused_hosts", "[]"),
         ("teleport", "{ auto_moves = true }"),
         ("teleport.auto_moves.deeper", "true"),

@@ -87,7 +87,7 @@ impl Case {
         Self {
             settings: TeleportConfig {
                 auto_moves: true,
-                auto_move_hosts: vec!["a".into(), "b".into(), "local".into()],
+                auto_move_allowed_hosts: vec!["a".into(), "b".into(), "local".into()],
                 auto_move_refused_hosts: Vec::new(),
             },
             candidates: vec![
@@ -151,7 +151,7 @@ impl Case {
 fn a_busy_host_s_work_goes_to_the_allowed_host_with_the_most_room() {
     let mut case = Case::new();
     assert_eq!(case.decide(), Ok("a".into()));
-    case.settings.auto_move_hosts = vec!["b".into()];
+    case.settings.auto_move_allowed_hosts = vec!["b".into()];
     assert_eq!(case.decide(), Ok("b".into()));
 }
 
@@ -164,7 +164,7 @@ fn nothing_moves_unless_the_person_allowed_it() {
     // An empty list means none yet, never all.
     assert_eq!(case.decide(), Err(unanswered("a")));
     // Nor is the host it is on somewhere to go.
-    case.settings.auto_move_hosts = vec!["local".into()];
+    case.settings.auto_move_allowed_hosts = vec!["local".into()];
     assert_eq!(case.decide(), Err(unanswered("a")));
     case.settings.answer("a", false);
     assert_eq!(case.decide(), Err(unanswered("b")));
@@ -184,7 +184,7 @@ fn unanswered(host: &str) -> Stay {
 #[test]
 fn a_host_is_asked_about_only_when_work_would_move_there() {
     let mut case = Case::new();
-    case.settings.auto_move_hosts = vec!["b".into()];
+    case.settings.auto_move_allowed_hosts = vec!["b".into()];
     assert_eq!(case.decide(), Ok("b".into()), "though a has more room");
     case.host("b").load = host("b", 8, 7.).load;
     assert_eq!(case.decide(), Err(unanswered("a")));
@@ -201,7 +201,7 @@ fn this_computer_takes_work_back_only_when_listed() {
     case.source = "a";
     case.candidates = vec![host("a", 16, 40.), host("local", 10, 0.)];
     assert_eq!(case.decide(), Ok("local".into()));
-    case.settings.auto_move_hosts = vec!["a".into(), "b".into()];
+    case.settings.auto_move_allowed_hosts = vec!["a".into(), "b".into()];
     assert_eq!(case.decide(), Err(unanswered("local")));
 }
 

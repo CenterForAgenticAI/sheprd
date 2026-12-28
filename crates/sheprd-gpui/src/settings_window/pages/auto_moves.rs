@@ -79,7 +79,7 @@ impl SettingsWindow {
                 }
             }
         }
-        for id in &settings.auto_move_hosts {
+        for id in &settings.auto_move_allowed_hosts {
             if !hosts.iter().any(|(known, _)| known == id) {
                 hosts.push((
                     id.clone(),

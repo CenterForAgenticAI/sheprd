@@ -451,7 +451,7 @@ not take it either.
 | `diagnostics bundle PATH` | A redacted report for a bug, with the newest crash reports (no app needed) |
 
 `config set` and `config unset` refuse the `[teleport]` keys (`auto_moves`,
-`auto_move_hosts`, `auto_move_refused_hosts`), whoever runs them: only the
+`auto_move_allowed_hosts`, `auto_move_refused_hosts`), whoever runs them: only the
 person lets agents [move worktrees by
 themselves](../website/docs/teleport.md#automatic-moves), when a card asks or in
 **Settings > General > Automatic moves**. `config get` still reads them.

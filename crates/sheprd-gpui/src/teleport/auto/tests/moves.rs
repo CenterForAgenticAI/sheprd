@@ -251,7 +251,7 @@ fn nothing_starts_that_cannot_be_recorded(cx: &mut TestAppContext) {
     let id = format!("ssh:{}", "x".repeat(4096));
     scene.update(|view, _, _| {
         view.endpoints[1].id.clone_from(&id);
-        view.config.teleport.auto_move_hosts = vec![id.clone()];
+        view.config.teleport.auto_move_allowed_hosts = vec![id.clone()];
     });
     scene.queue();
     scene.until_ended();
@@ -322,7 +322,7 @@ fn work_moves_to_the_allowed_entry_of_a_host_saved_twice(cx: &mut TestAppContext
     let mut scene = Scene::new(cx);
     let offered = scene.update(|view, _, _| {
         view.endpoints[2].connection.target = target("box");
-        view.config.teleport.auto_move_hosts = vec!["ssh:farm".into()];
+        view.config.teleport.auto_move_allowed_hosts = vec!["ssh:farm".into()];
         let from = crate::teleport::host_for(&view.endpoints[0].connection.target).unwrap();
         view.teleport_destinations(0, &from).len()
     });

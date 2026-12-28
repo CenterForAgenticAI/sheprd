@@ -15,8 +15,11 @@ pub struct TeleportConfig {
     /// is the person's answer for each host, given once.
     pub auto_moves: bool,
     /// The endpoint IDs worktrees may move to by themselves, `local` being
-    /// this computer. Empty means none, never all.
-    pub auto_move_hosts: Vec<String>,
+    /// this computer. Empty means none, never all. Its first name,
+    /// `auto_move_hosts`, is not read: a host listed there was allowed before
+    /// small ignored files went along, with the switch off until turned on, so
+    /// the person is asked about it again.
+    pub auto_move_allowed_hosts: Vec<String>,
     /// Those they may not, so nobody is asked about them. A host in neither
     /// list is asked about once a move there is wanted.
     pub auto_move_refused_hosts: Vec<String>,
@@ -26,7 +29,7 @@ impl Default for TeleportConfig {
     fn default() -> Self {
         Self {
             auto_moves: true,
-            auto_move_hosts: Vec::new(),
+            auto_move_allowed_hosts: Vec::new(),
             auto_move_refused_hosts: Vec::new(),
         }
     }
@@ -34,7 +37,10 @@ impl Default for TeleportConfig {
 
 impl TeleportConfig {
     pub(super) fn resolved(mut self) -> Self {
-        for hosts in [&mut self.auto_move_hosts, &mut self.auto_move_refused_hosts] {
+        for hosts in [
+            &mut self.auto_move_allowed_hosts,
+            &mut self.auto_move_refused_hosts,
+        ] {
             let mut seen = std::collections::HashSet::new();
             hosts.retain(|id| !id.is_empty() && seen.insert(id.clone()));
             hosts.truncate(MAX_HOSTS);
@@ -44,7 +50,10 @@ impl TeleportConfig {
 
     /// Whether worktrees may move to `endpoint_id` by themselves.
     pub(crate) fn allows(&self, endpoint_id: &str) -> bool {
-        self.auto_move_hosts.iter().any(|id| id == endpoint_id) && !self.refuses(endpoint_id)
+        self.auto_move_allowed_hosts
+            .iter()
+            .any(|id| id == endpoint_id)
+            && !self.refuses(endpoint_id)
     }
 
     /// Whether the person said they may not.
@@ -62,7 +71,7 @@ impl TeleportConfig {
     /// Takes the person's answer for `endpoint_id`.
     pub(crate) fn answer(&mut self, endpoint_id: &str, allowed: bool) {
         for (hosts, holds) in [
-            (&mut self.auto_move_hosts, allowed),
+            (&mut self.auto_move_allowed_hosts, allowed),
             (&mut self.auto_move_refused_hosts, !allowed),
         ] {
             hosts.retain(|id| id != endpoint_id);
@@ -82,7 +91,11 @@ impl TeleportConfig {
         allowed: bool,
     ) {
         for (key, known, holds) in [
-            ("auto_move_hosts", &self.auto_move_hosts, allowed),
+            (
+                "auto_move_allowed_hosts",
+                &self.auto_move_allowed_hosts,
+                allowed,
+            ),
             (
                 "auto_move_refused_hosts",
                 &self.auto_move_refused_hosts,

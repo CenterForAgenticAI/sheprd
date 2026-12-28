@@ -2029,7 +2029,7 @@ auto_moves = true
 # list` prints, such as ["ssh:0123456789abcdef0123456789abcdef"]. "local" is
 # this computer. Small ignored files, such as .env, go along. A device in
 # neither list is asked about the first time work would move there.
-auto_move_hosts = []
+auto_move_allowed_hosts = []
 # Those they may not move to. Sheprd does not ask about them.
 auto_move_refused_hosts = []
 

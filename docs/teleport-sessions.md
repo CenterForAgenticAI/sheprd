@@ -136,7 +136,7 @@ read the review.
 - Moves are on by default and no host is allowed: `decide` prefers a host the
   person allowed, and only when none will do answers `Stay::NotAnswered` for the
   best one they have not answered for. `consent.rs` then asks on the move's
-  card. The answer goes to every window at once and to `auto_move_hosts` or
+  card. The answer goes to every window at once and to `auto_move_allowed_hosts` or
   `auto_move_refused_hosts`, and the decision is made again with the load of
   that moment. Without an answer the worktree stays after 5 minutes. The
   question stays on the card, and later moves do not wait for it again. A

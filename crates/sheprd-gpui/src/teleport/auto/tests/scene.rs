@@ -359,7 +359,7 @@ impl<'a> Scene<'a> {
                 }
                 view.config.teleport = TeleportConfig {
                     auto_moves: true,
-                    auto_move_hosts: vec!["ssh:box".into(), "ssh:farm".into()],
+                    auto_move_allowed_hosts: vec!["ssh:box".into(), "ssh:farm".into()],
                     auto_move_refused_hosts: Vec::new(),
                 };
             })

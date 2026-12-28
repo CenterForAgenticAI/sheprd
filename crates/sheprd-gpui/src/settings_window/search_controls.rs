@@ -126,7 +126,7 @@ impl SettingsWindow {
             "general-auto-pull" => c.auto_pull != d.auto_pull,
             "general-auto-moves" => c.teleport.auto_moves != d.teleport.auto_moves,
             "general-auto-move-hosts" => {
-                c.teleport.auto_move_hosts != d.teleport.auto_move_hosts
+                c.teleport.auto_move_allowed_hosts != d.teleport.auto_move_allowed_hosts
                     || c.teleport.auto_move_refused_hosts != d.teleport.auto_move_refused_hosts
             }
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,

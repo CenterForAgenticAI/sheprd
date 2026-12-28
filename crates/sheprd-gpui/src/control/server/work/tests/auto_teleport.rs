@@ -39,7 +39,7 @@ fn chat_window(
                 .push(crate::sidebar::layout_tests::fixture_remote());
             view.config.teleport = TeleportConfig {
                 auto_moves: true,
-                auto_move_hosts: vec!["ssh:test".into()],
+                auto_move_allowed_hosts: vec!["ssh:test".into()],
                 ..TeleportConfig::default()
             };
         })

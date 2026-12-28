@@ -65,7 +65,7 @@ fn the_person_allows_moves_and_each_host(cx: &mut TestAppContext) {
         assert!(!view.is_modified("general-auto-moves"));
         assert!(!view.is_modified("general-auto-move-hosts"));
         // A host allowed before that is no longer saved can be taken out.
-        view.config.teleport.auto_move_hosts = vec!["ssh:gone".into()];
+        view.config.teleport.auto_move_allowed_hosts = vec!["ssh:gone".into()];
         assert!(view.is_modified("general-auto-move-hosts"));
         cx.notify();
     });
@@ -81,7 +81,7 @@ fn the_person_allows_moves_and_each_host(cx: &mut TestAppContext) {
         Some(Preference::TeleportAutoMoves(false))
     );
     view.update(cx, |view, cx| {
-        view.config.teleport.auto_move_hosts.clear();
+        view.config.teleport.auto_move_allowed_hosts.clear();
         cx.notify();
     });
     let before = known(cx);

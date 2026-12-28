@@ -75,7 +75,7 @@ pub(crate) enum Preference {
     AutoPull(bool),
     /// `[teleport] auto_moves`: whether worktrees may move by themselves.
     TeleportAutoMoves(bool),
-    /// `[teleport] auto_move_hosts` and `auto_move_refused_hosts`: whether
+    /// `[teleport] auto_move_allowed_hosts` and `auto_move_refused_hosts`: whether
     /// they may move to the endpoint `id`. `known` is what the window has.
     TeleportAutoMoveHost {
         id: String,
