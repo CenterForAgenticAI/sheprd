@@ -11,7 +11,7 @@ use crate::{
     SheprdWindow,
     control::protocol::{
         Caller, ErrorCode, Response,
-        settings::{CliUpdateAgentInfo, IntegrationInfo, Reply, UpdatePassword},
+        settings::{CliUpdateAgentInfo, Download, IntegrationInfo, Reply, UpdatePassword},
     },
     updater::{Progress, State, Updater},
 };
@@ -51,6 +51,10 @@ fn reply(updater: &Updater) -> Response {
     Response::Settings {
         reply: Reply::Update {
             state: state.to_owned(),
+            download: match *updater.state() {
+                State::Downloading { received, total } => Some(Download { received, total }),
+                _ => None,
+            },
             latest: version.or(updater.latest_version()).map(str::to_owned),
             current: Some(crate::APP_VERSION.to_owned()),
             detail,

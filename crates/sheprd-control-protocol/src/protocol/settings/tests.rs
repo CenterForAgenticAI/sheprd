@@ -121,6 +121,17 @@ fn replies_round_trip() {
             seconds: Some(60),
         },
         Reply::Update {
+            download: Some(Download {
+                received: 12,
+                total: 24,
+            }),
+            state: "downloading".into(),
+            latest: Some("20261101.2".into()),
+            current: Some("20261101.1".into()),
+            detail: None,
+        },
+        Reply::Update {
+            download: None,
             state: "disabled".into(),
             latest: None,
             current: Some("20261101.1".into()),
@@ -217,6 +228,7 @@ fn an_update_reply_from_an_older_app_has_no_current_version() {
     assert_eq!(
         reply,
         Reply::Update {
+            download: None,
             state: "available".into(),
             latest: Some("20261101.2".into()),
             current: None,

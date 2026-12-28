@@ -5,7 +5,7 @@
 //!
 //! This app never copies a release onto the machine. It runs `sheprd update
 //! status --json` there over SSH (or the cloud provider's shell) on the
-//! background executor, at most every [`READ_EVERY`], and after the user
+//! background executor, normally every [`READ_EVERY`], and after the user
 //! confirms, `sheprd update install --confirmed --json`, which hands the
 //! update to that app's own updater: it downloads the release, checks it
 //! against the key it embeds, installs it, and restarts, as a paired phone's
@@ -17,17 +17,21 @@ mod dialog;
 mod error;
 mod fetch;
 mod password;
+mod status;
 #[cfg(test)]
 mod tests;
 mod window;
 
 pub(crate) use batch::{
     Batch, BatchItem, FleetHostStatus, FleetHostUpdateState, FleetUpdateSummary, Scope,
+    local_update_pending,
 };
+pub(crate) use dialog::batch_item_detail;
 pub use error::Error;
 /// The script that runs another machine's Sheprd command line.
 pub(crate) use fetch::script;
 pub(crate) use password::PasswordPrompt;
+pub(crate) use status::Activity;
 
 use crate::{automations::Machine, teleport::Host};
 use gpui::Task;
@@ -65,7 +69,7 @@ pub(crate) enum Phase {
     /// A newer release waits: to download, install, or restart into.
     Offered,
     /// Checking, downloading, installing, or restarting.
-    Working,
+    Working(Step),
     /// The package install waits for the machine's password.
     Authorizing,
     /// The password sent was not accepted; the install waits for another.
@@ -79,19 +83,33 @@ pub(crate) enum Phase {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Checking,
+    Downloading(Option<crate::control::protocol::settings::Download>),
+    Installing,
+    Upgrading,
+    Restarting,
+    Cancelling,
+}
+
 impl Phase {
     /// The updater is in the middle of something.
     fn busy(self) -> bool {
-        matches!(self, Self::Working | Self::Authorizing | Self::Rejected)
+        matches!(self, Self::Working(_) | Self::Authorizing | Self::Rejected)
     }
 
     /// The state's name as the command line prints it; an unknown name,
     /// from a newer app, is treated as nothing to show.
-    pub(crate) fn parse(state: &str) -> Self {
+    fn parse(state: &str, download: Option<crate::control::protocol::settings::Download>) -> Self {
         match state {
             "available" | "ready" | "homebrew" | "restart" => Self::Offered,
-            "checking" | "downloading" | "installing" | "upgrading" | "restarting"
-            | "cancelling" => Self::Working,
+            "checking" => Self::Working(Step::Checking),
+            "downloading" => Self::Working(Step::Downloading(download)),
+            "installing" => Self::Working(Step::Installing),
+            "upgrading" => Self::Working(Step::Upgrading),
+            "restarting" => Self::Working(Step::Restarting),
+            "cancelling" => Self::Working(Step::Cancelling),
             "authorizing" => Self::Authorizing,
             "rejected" => Self::Rejected,
             "current" => Self::Current,
@@ -245,6 +263,10 @@ impl HostUpdate {
         }
     }
 
+    pub(crate) fn refreshing(&self) -> bool {
+        self.task.is_some() || self.last.is_none()
+    }
+
     /// The last good answer.
     pub(crate) fn remote(&self) -> Option<&Remote> {
         self.read.as_ref()?.as_ref().ok()
@@ -269,6 +291,9 @@ impl HostUpdate {
             });
         }
         let remote = self.remote()?;
+        if matches!(remote.phase, Phase::Working(_)) {
+            return Some(Pill::Updating);
+        }
         (remote.phase == Phase::Offered).then(|| Pill::Offered {
             latest: remote.latest.clone(),
             current: remote.current.clone(),
@@ -290,7 +315,7 @@ impl HostUpdate {
                     Some(detail) => format!("its last update check failed: {detail}"), // i18n: data
                     None => "its last update check failed".into(),                     // i18n: data
                 }),
-                Phase::Idle | Phase::Working => Some("it has not finished checking".into()), // i18n: data
+                Phase::Idle | Phase::Working(_) => Some("it has not finished checking".into()), // i18n: data
                 Phase::Authorizing | Phase::Rejected => {
                     Some("it waits for its password to install the update".into()) // i18n: data
                 }
@@ -306,7 +331,12 @@ impl HostUpdate {
             .is_some_and(|install| install.failed.is_none())
     }
 
+    #[cfg(test)]
     fn due(&self, now: Instant) -> bool {
+        self.due_in_view(now, false)
+    }
+
+    fn due_in_view(&self, now: Instant, watching: bool) -> bool {
         if self.task.is_some()
             || self
                 .install
@@ -315,9 +345,12 @@ impl HostUpdate {
         {
             return false;
         }
-        let every = if self.following() {
+        let busy = self.remote().is_some_and(|remote| remote.phase.busy());
+        let every = if watching && (self.following() || busy) {
+            Duration::from_secs(2)
+        } else if self.following() {
             FOLLOW_EVERY
-        } else if self.remote().is_some_and(|remote| remote.phase.busy()) {
+        } else if busy {
             WORKING_EVERY
         } else if matches!(&self.read, Some(Err(error)) if matches!(**error, Error::Missing)) {
             MISSING_EVERY

@@ -40,7 +40,7 @@ fn an_old_state_right_after_the_request_does_not_end_it() {
     assert!(matches!(
         settle(
             &mut update,
-            &Ok(remote(Phase::Working, "20261101.1")),
+            &Ok(remote(Phase::Working(Step::Checking), "20261101.1")),
             start
         ),
         Settle::Running

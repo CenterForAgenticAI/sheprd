@@ -60,7 +60,7 @@ fn a_sent_password_is_given_time_before_asking_again() {
 #[test]
 fn a_machine_that_moved_on_asks_nothing() {
     let now = Instant::now();
-    let mut update = host(Phase::Working);
+    let mut update = host(Phase::Working(crate::remote_update::Step::Checking));
     update.install = Some(Install::new(None, now));
     assert!(!update.prompt_due(now));
     assert!(matches!(update.pill(), Some(Pill::Updating)));

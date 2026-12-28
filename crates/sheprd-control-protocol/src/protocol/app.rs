@@ -299,6 +299,17 @@ pub struct WindowInfo {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostUpdateStatus {
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<super::settings::Download>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostInfo {
     pub id: String,
     pub label: String,
@@ -315,6 +326,9 @@ pub struct HostInfo {
     /// asks to install: `"newer"` when it does not say which.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<String>,
+    /// Last known status of the remote app, including updates started elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_status: Option<HostUpdateStatus>,
     /// The transport currently used for a remote SSH host, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<HostRouteInfo>,
