@@ -310,12 +310,15 @@ impl<R: FnMut(Update)> Session<R> {
         {
             return Err(Rejection::NotReady);
         }
+        let stopped = self.stopped_by_person();
         let mut queued = self.transcript.queued.clone();
         let total: usize = queued.iter().map(|row| row.text.len()).sum();
         // A steered prompt is already with the agent, or prepared for it.
         if let Some(row) = queued.iter_mut().find(|row| {
             Some(row.id) == self.briefs.reports
                 && !row.steered
+                // One left held since goes nowhere by itself.
+                && (stopped || !row.held)
                 && !self.steering.contains_key(&row.id)
                 && row.text.len() + words.len() < MAX_GATHERED
         }) && total + words.len() + 2 <= MAX_QUEUED_TEXT
@@ -335,7 +338,7 @@ impl<R: FnMut(Update)> Session<R> {
         let text = format!("{header}\n\n{words}");
         // Known before it is sent, which marks it as it shows.
         let sum = self.know_report(&text, from);
-        let sent = if self.stopped_by_person() {
+        let sent = if stopped {
             if queued.len() >= MAX_QUEUED || total + text.len() > MAX_QUEUED_TEXT {
                 Err(Rejection::QueueFull)
             } else {
@@ -385,7 +388,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.turn.is_some() {
             return self.inbox.stopping;
         }
-        self.transcript.queued.iter().any(|row| row.held)
+        (!self.inbox.resumed && self.transcript.queued.iter().any(|row| row.held))
             || self
                 .transcript
                 .entries

@@ -156,6 +156,36 @@ fn the_persons_stop_stands_until_they_write_there() {
 }
 
 #[test]
+fn prompts_held_by_an_older_stop_do_not_keep_it_standing() {
+    let (mut harness, creator) = started();
+    let turn = prompt(&mut harness, 0, "Fix the relay");
+    harness.session.can_steer = false;
+    assert_eq!(tell(&mut harness, message(&creator, "Skip Windows.")), None);
+    harness.command(0, Command::Cancel);
+    end(&mut harness, turn, "cancelled");
+    assert!(harness.transcript().queued[0].held);
+    assert_eq!(
+        tell(&mut harness, message(&creator, "Go on.")),
+        Some(Rejection::StoppedByPerson)
+    );
+    // The person goes on without sending what the stop held.
+    let turn = prompt(&mut harness, 0, "Try another way");
+    end(&mut harness, turn, "end_turn");
+    assert!(harness.transcript().queued[0].held);
+    assert_eq!(tell(&mut harness, message(&creator, "And test.")), None);
+    let sent = harness.last_request("session/prompt");
+    assert!(sent.to_string().contains("And test."), "{sent}");
+    assert_eq!(harness.transcript().queued.len(), 1);
+    // A new stop stands again.
+    harness.command(0, Command::Cancel);
+    end(&mut harness, turn_of(&sent), "cancelled");
+    assert_eq!(
+        tell(&mut harness, message(&creator, "Go on.")),
+        Some(Rejection::StoppedByPerson)
+    );
+}
+
+#[test]
 fn a_refused_message_leaves_nothing_behind() {
     let (mut harness, creator) = started();
     let turn = prompt(&mut harness, 0, "Fix the relay");

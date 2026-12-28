@@ -476,3 +476,19 @@ fn a_worker_that_asks_or_was_stopped_reports_no_checks() {
     end(&mut harness, turn, "cancelled");
     assert_eq!(due(&mut harness, LATER).unwrap().proof, None);
 }
+
+#[test]
+fn a_report_after_the_person_goes_on_does_not_join_one_a_stop_held() {
+    let mut harness = ready();
+    let turn = prompt(&mut harness, 0, "Plan it");
+    harness.command(0, Command::Cancel);
+    end(&mut harness, turn, "cancelled");
+    assert_eq!(hear(&mut harness, report("First", "One.")), None);
+    assert!(harness.transcript().queued[0].held);
+    let turn = prompt(&mut harness, 0, "Go on");
+    end(&mut harness, turn, "end_turn");
+    assert_eq!(hear(&mut harness, report("Second", "Two.")), None);
+    let sent = harness.last_request("session/prompt").to_string();
+    assert!(sent.contains("Two.") && !sent.contains("One."), "{sent}");
+    assert_eq!(harness.transcript().queued.len(), 1);
+}

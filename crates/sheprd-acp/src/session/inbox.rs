@@ -12,6 +12,9 @@ mod recovery;
 #[derive(Default)]
 pub(super) struct Local {
     pub(super) stopping: bool,
+    /// A turn of the person's ran since prompts were last held: those still
+    /// held no longer mean the chat is stopped.
+    pub(super) resumed: bool,
     failure: Option<recovery::QuotaFailure>,
     confirmation: Option<recovery::Confirmation>,
     pub(super) next: Option<Instant>,

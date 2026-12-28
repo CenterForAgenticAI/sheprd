@@ -279,6 +279,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.save_queue(&queued, receipt)?;
         if changed {
+            self.inbox.resumed = false;
             self.queue_changed(queued);
         }
         Ok(())

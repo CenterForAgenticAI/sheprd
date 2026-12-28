@@ -544,6 +544,7 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         } = outgoing;
+        let by_person = guest.is_none();
         let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
@@ -579,6 +580,7 @@ impl<R: FnMut(Update)> Session<R> {
                 pod.recording = guest.is_none();
             }
             self.turn = Some(self.next_request);
+            self.inbox.resumed |= by_person;
             if recoverable {
                 self.recovery.start(request);
             }
