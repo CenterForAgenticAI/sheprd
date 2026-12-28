@@ -9,7 +9,7 @@ use crate::{
     herdr::Herdr, herdr_core::HerdrCore, settings::Settings, sheprd::SheprdDrive, tmux::TmuxDrive,
 };
 use sheprd_automation::report::Terminals;
-use sheprd_backend::TerminalBackend;
+use sheprd_backend::{SavedBackend, TerminalBackend};
 use std::{
     path::Path,
     sync::{Arc, atomic::AtomicBool},
@@ -131,13 +131,17 @@ fn settings_text(path: &Path) -> Option<String> {
 }
 
 /// What `terminal_backend` says in a settings file. A tmux choice holds even
-/// where this build of the app could not run it: the daemon can.
+/// where this build of the app could not run it: the daemon can. Herdr 1 saved
+/// before Herdr 2 became the default says nothing.
 fn backend_in(text: &str) -> Option<TerminalBackend> {
     #[derive(serde::Deserialize)]
     struct Choice {
-        terminal_backend: Option<TerminalBackend>,
+        terminal_backend: Option<SavedBackend>,
     }
-    toml::from_str::<Choice>(text).ok()?.terminal_backend
+    toml::from_str::<Choice>(text)
+        .ok()?
+        .terminal_backend?
+        .choice()
 }
 
 #[cfg(test)]

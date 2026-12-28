@@ -13,6 +13,12 @@ fn reads_the_desktop_choice_and_not_its_older_switch() {
         backend_in("terminal_backend = 'herdr-core'\nherdr_2_terminals = false"),
         Some(TerminalBackend::Core)
     );
+    assert_eq!(
+        backend_in("terminal_backend = 'herdr-1'"),
+        Some(TerminalBackend::Herdr)
+    );
+    // Herdr 1 selected before Herdr 2 became the default.
+    assert_eq!(backend_in("terminal_backend = 'herdr'"), None);
     assert_eq!(backend_in("herdr_2_terminals = false"), None);
     assert_eq!(backend_in("layout = 'compact'"), None);
     assert_eq!(backend_in("terminal_backend = 'other'"), None);

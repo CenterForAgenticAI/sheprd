@@ -2133,7 +2133,7 @@ Herdr 1 tabs, and nothing moves from one to the other.
 
 - **Opening one:** **New Herdr 2 Terminal** in the command palette, or
   `sheprd run new_core_terminal`. Unless another `terminal_backend` is chosen
-  (**Settings > Tabs > Terminal backend**), every new tab is one,
+  (**Settings > Tabs > Terminal backend**), every new tab is one, also where an older version saved Herdr 1 (`"herdr"`),
   on this computer and on an SSH, WSL, or cloud host, in that host's own
   herdr-core and folders. A host found to have no herdr-core keeps its new tabs
   in its Herdr; **Install Herdr 2** in the host's menu adds it.

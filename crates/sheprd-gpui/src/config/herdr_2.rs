@@ -3,6 +3,7 @@
 //! keeps in the app to scroll back through. The app emulates herdr-core's
 //! terminals itself, so this is the app's to bound, as Herdr 1 bounds its own.
 use super::TerminalBackend;
+use sheprd_backend::SavedBackend;
 use std::ops::RangeInclusive;
 
 /// The backend for new terminals when none is chosen. The App Store build
@@ -15,8 +16,9 @@ pub(super) const DEFAULT_BACKEND: TerminalBackend = if cfg!(feature = "mas") {
 
 /// The backend `configured` asks for, else the default, as for one this
 /// build cannot run.
-pub(super) fn backend(configured: Option<TerminalBackend>) -> TerminalBackend {
+pub(super) fn backend(configured: Option<SavedBackend>) -> TerminalBackend {
     configured
+        .and_then(SavedBackend::choice)
         .filter(|backend| backend.available(cfg!(feature = "tmux")))
         .unwrap_or(DEFAULT_BACKEND)
 }

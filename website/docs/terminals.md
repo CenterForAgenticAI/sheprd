@@ -26,7 +26,7 @@ For example, set this at the top level of `config-gpui.local.toml`:
 terminal_backend = "tmux"
 ```
 
-The other values are `"herdr"` and `"herdr-core"`. The older `herdr_2_terminals` is no longer read; set `terminal_backend = "herdr"` to keep new terminals in Herdr 1.
+The other values are `"herdr-1"`, `"herdr-core"` (Herdr 2) and `"sheprd"`. `"herdr"`, which older versions saved for Herdr 1, now means Herdr 2, or Herdr 1 on a host without herdr-core. To keep new terminals in Herdr 1, choose **Herdr 1** again or set `terminal_backend = "herdr-1"`. A saved tmux or Sheprd choice is kept. The older `herdr_2_terminals` is no longer read.
 
 On macOS or Linux, tmux can run locally. Saved POSIX SSH hosts, WSL distributions and cloud hosts run tmux on the host itself. With tmux selected, Add Device recognizes it when probing an SSH host or WSL distribution.
 

@@ -101,7 +101,7 @@ pub(super) struct Settings {
     pub(super) tab_layout: TabLayoutMode,
     pub(super) tabs: FontSettings,
     pub(super) terminal: FontSettings,
-    pub(super) terminal_backend: Option<TerminalBackend>,
+    pub(super) terminal_backend: Option<sheprd_backend::SavedBackend>,
     pub(super) theme: Option<String>,
     pub(super) traces: sheprd_traces::Settings,
     pub(super) ui: FontSettings,

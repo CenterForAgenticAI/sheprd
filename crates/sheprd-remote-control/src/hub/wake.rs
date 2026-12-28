@@ -184,9 +184,10 @@ fn read_settings(path: &std::path::Path) -> (Option<toml::Table>, Option<toml::T
 }
 
 /// The backend the settings at `path` choose for new terminals: the user's
-/// overrides first, then the file itself, Herdr 2 when neither says.
+/// overrides first, then the file itself, Herdr 2 when neither says or the
+/// choice is Herdr 1 from before Herdr 2 was the default.
 pub(super) fn chosen(path: &std::path::Path) -> sheprd_backend::TerminalBackend {
-    use sheprd_backend::TerminalBackend;
+    use sheprd_backend::{SavedBackend, TerminalBackend};
     let (overrides, settings) = read_settings(path);
     let backend = overrides
         .as_ref()
@@ -196,7 +197,8 @@ pub(super) fn chosen(path: &std::path::Path) -> sheprd_backend::TerminalBackend 
                 .as_ref()
                 .and_then(|table| table.get("terminal_backend"))
         })
-        .and_then(|value| value.clone().try_into().ok());
+        .and_then(|value| value.clone().try_into::<SavedBackend>().ok())
+        .and_then(SavedBackend::choice);
     TerminalBackend::selected(backend, cfg!(feature = "tmux"))
 }
 
