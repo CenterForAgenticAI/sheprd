@@ -142,6 +142,8 @@ pub(crate) struct Picker {
     probed_chats: Option<Vec<Agent>>,
     /// `[chat] agents`: the chats offered among those the host has.
     allowed: ChatAgents,
+    /// The `[chat] pi_program` the host is looked at for, once it is.
+    pi_program: Option<PiProgram>,
     host: Host,
     /// Set when the dialog closes, ending a lookup still running.
     cancelled: Arc<AtomicBool>,
@@ -165,6 +167,7 @@ impl Picker {
             installed: None,
             probed_chats: None,
             allowed: ChatAgents::default(),
+            pi_program: None,
             host,
             cancelled: Arc::new(AtomicBool::new(false)),
             prompt: None,
@@ -450,6 +453,8 @@ impl SheprdWindow {
             .clone();
         let mut picker =
             Picker::new(host.clone(), chosen, self.landing_chats_at(index)).allowing(allowed);
+        let pi_program = Some(self.config.chat.pi_program);
+        picker.pi_program = pi_program;
         if let Some(agents) = self.probed_chat_agents_at(index) {
             picker.offer_chats(agents);
         }
@@ -463,7 +468,6 @@ impl SheprdWindow {
             self.probe_chat_agents_for(&id, false, cx);
         }
         let cancelled = picker.cancelled.clone();
-        let pi_program = Some(self.config.chat.pi_program);
         let lookup = cx.background_executor().spawn({
             let cancelled = cancelled.clone();
             async move { installed_on(&host, pi_program, &cancelled) }
@@ -484,6 +488,30 @@ impl SheprdWindow {
         })
         .detach();
         Some(picker)
+    }
+
+    /// Follow a changed `[chat] pi_program` while the dialog is open: its
+    /// agents were looked up for the old build, so look at the host again.
+    pub(crate) fn refresh_landing_pi(&mut self, cx: &mut Context<Self>) {
+        self.with_worktree(|this| {
+            let Some(index) = this.worktree_host_index() else {
+                return;
+            };
+            let current = this.config.chat.pi_program;
+            // Dropping the old picker cancels its lookup.
+            let Some(mut old) = this
+                .menu
+                .landing
+                .take_if(|picker| picker.pi_program.is_some_and(|checked| checked != current))
+            else {
+                return;
+            };
+            let mut landing = this.landing_on(index, old.chosen, cx);
+            if let Some(picker) = &mut landing {
+                picker.prompt = old.prompt.take();
+            }
+            this.menu.landing = landing;
+        });
     }
 
     /// Brings the open dialog's chat row up to date with whether a chat can
