@@ -201,9 +201,10 @@ pub(crate) struct FanOut {
     pub(super) lanes: Vec<LaneView>,
     /// The commit every lane branched from, once the first one resolved it.
     base: Option<String>,
-    /// The pi build each lane's Pi agent launches under. Chosen at launch,
-    /// saved to the journal, and used by resume and removal so they recognize
-    /// the build the lane was actually saved as, not the current setting.
+    /// The pi build each lane's Pi agent launches under. Fixed when composing
+    /// starts, as the agents on offer were checked against it, then saved to
+    /// the journal at launch. Resume and removal use it to recognize the build
+    /// the lane was actually saved as, not the current setting.
     pi_program: Option<PiProgram>,
     pub(super) error: Option<String>,
     sender: mpsc::Sender<Event>,
@@ -507,7 +508,6 @@ impl FanOut {
         prompt: &str,
         seed: u64,
         destination: impl Fn(&str) -> Option<HostRepositories>,
-        pi_program: Option<PiProgram>,
     ) -> bool {
         if self.not_ready(prompt).is_some() {
             return false;
@@ -539,9 +539,8 @@ impl FanOut {
             })
             .collect();
         self.id = seed;
-        self.pi_program = pi_program;
         let mut record = Record::new(seed, &self.origin, &self.prompt, &lanes);
-        record.pi_program = pi_program;
+        record.pi_program = self.pi_program;
         let begun = self.journal.begin(record).unwrap_or_else(|error| {
             tracing::warn!(%error, "fan-out not journaled");
             self.error = Some(error.localize());
@@ -553,7 +552,7 @@ impl FanOut {
             base: self.origin.base.clone(),
             prompt: self.prompt.clone(),
             lanes,
-            pi_program,
+            pi_program: self.pi_program,
             hosts,
         };
         let (sender, cancelled) = (self.sender.clone(), self.work.clone());

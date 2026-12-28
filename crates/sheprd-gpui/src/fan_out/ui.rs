@@ -259,12 +259,7 @@ impl SheprdWindow {
                         .find(|found| found.place.endpoint_id == endpoint)
                         .cloned()
                 };
-                if fan_out.launch(
-                    &prompt,
-                    crate::worktree::branch_seed(),
-                    destination,
-                    Some(self.config.chat.pi_program),
-                ) {
+                if fan_out.launch(&prompt, crate::worktree::branch_seed(), destination) {
                     // The prompt is sent; the comparison takes the keyboard.
                     self.menu.input = None;
                 }
