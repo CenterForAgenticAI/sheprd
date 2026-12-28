@@ -1,5 +1,5 @@
 //! The right sidebar's own chrome: the compact `Context` topbar with its
-//! `Sections` toggle (the header's panel button closes the rail), the inline `Sections` visibility &
+//! `Sections` toggle (the panel button above it closes the rail), the inline `Sections` visibility &
 //! reset-order panel, and the calm empty state shown when opened on a fresh
 //! chat.
 
@@ -8,6 +8,75 @@ use crate::{SheprdWindow, chat::chats::ChatPane, config::corners, i18n::fl};
 use gpui::{prelude::*, *};
 
 impl SheprdWindow {
+    /// The button that shows and hides the rail, sized by the bar it sits in.
+    pub(super) fn chat_rail_toggle(
+        &self,
+        chat: &ChatPane,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = &self.theme;
+        let pane_id = chat.target.pane_id.clone();
+        let label = if shown {
+            fl!("chat-rail-hide")
+        } else {
+            fl!("chat-rail-show")
+        };
+        div()
+            .id("chat-rail-toggle")
+            .debug_selector(|| "chat-rail-toggle".into())
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(shown)
+            .tooltip(self.chat_hint(label))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|button| button.bg(rgb(theme.active)))
+            .child(
+                svg()
+                    .path("icons/panel-right.svg")
+                    .size(px(13.))
+                    .text_color(rgb(if shown { theme.foreground } else { theme.muted })),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                if let Some(pane) = this.chats.pane_mut(&pane_id) {
+                    pane.rail = !shown;
+                    pane.rail_state.pinned_open = !shown;
+                    if shown {
+                        pane.rail_state.customize_open = false;
+                    }
+                }
+                cx.notify();
+            }))
+    }
+
+    /// The rail's controls at the end of `group`'s tab strip, above the rail,
+    /// so the button stays put as the rail opens and closes. Only for a chat
+    /// that shares the window's controls.
+    pub(crate) fn strip_rail_controls(
+        &self,
+        group: crate::browser::GroupId,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if self
+            .group_slots()
+            .first()
+            .is_none_or(|slot| slot.id != group)
+        {
+            return Vec::new();
+        }
+        self.header_chat(cx)
+            .map(|(chat, bounds)| {
+                self.render_chat_rail_controls(chat, super::fits(bounds), true, cx)
+            })
+            .unwrap_or_default()
+    }
+
     pub(super) fn render_chat_rail_topbar(
         &self,
         chat: &ChatPane,
