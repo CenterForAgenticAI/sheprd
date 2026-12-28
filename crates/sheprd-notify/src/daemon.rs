@@ -3,10 +3,14 @@
 //! finished, and posts each change, by the app's rules, once it waited out
 //! the delay, unless the app is running then: the app posts its own.
 //!
+//! It also starts the app again when the user wants it kept running
+//! ([`keep`]).
+//!
 //! It joins a running core and never starts one, keeps nothing of its own
 //! beyond a status report, and reads the app's settings, mutes, and saved
 //! tabs again whenever they change.
 
+mod keep;
 pub(crate) mod lock;
 mod report;
 
@@ -118,6 +122,7 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
     let mut next_daemon_connect = Instant::now();
     let mut heard = Heard::<()>::default();
     let mut seen = String::new();
+    let mut keeper = keep::Keeper::new(paths, &app);
     loop {
         if let Some(watcher) = shutdown.as_ref() {
             if let Some(signal) = watcher.wait_timeout(TICK) {
@@ -145,6 +150,7 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             heard = Heard::default();
             continue;
         };
+        keeper.tick(config.keep_running(), Instant::now());
         let settings = config.notifications;
         if !settings.background() {
             // Off: let go of the core and daemon and start afresh when turned on.

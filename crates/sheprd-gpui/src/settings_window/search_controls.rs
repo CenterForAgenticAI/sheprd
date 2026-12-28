@@ -117,6 +117,7 @@ impl SettingsWindow {
             "general-language" => c.language != d.language,
             "browser-open-links" => c.open_links_in != d.open_links_in,
             "general-ports" => c.show_listening_ports != d.show_listening_ports,
+            "general-keep-running" => c.keep_running != d.keep_running,
             "general-checkpoints" => c.agent_checkpoints != d.agent_checkpoints,
             "general-smooth-scroll" => c.smooth_scroll != d.smooth_scroll,
             "general-copy-on-select" => shared.is_some_and(|s| !s.copy_on_select),
@@ -259,6 +260,9 @@ impl SettingsWindow {
                         c.show_listening_ports,
                         Preference::ShowListeningPorts(!c.show_listening_ports),
                     ),
+                    "general-keep-running" => {
+                        (c.keep_running, Preference::KeepRunning(!c.keep_running))
+                    }
                     "general-checkpoints" => (
                         c.agent_checkpoints,
                         Preference::AgentCheckpoints(!c.agent_checkpoints),

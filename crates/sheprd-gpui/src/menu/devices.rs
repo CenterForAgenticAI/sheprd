@@ -34,7 +34,7 @@ pub(crate) use add_window::{
     is_open as add_device_window_open, test_window as add_device_test_window,
 };
 pub(crate) use error::Error;
-pub(crate) use host_menu::HostMenu;
+pub(crate) use host_menu::{HostApp, HostMenu};
 pub(super) use nearby::NearbySetup;
 pub(crate) use pause::{Outcome as PauseOutcome, Pauses, Ticket as PauseTicket};
 pub(crate) use picker::LineAction;

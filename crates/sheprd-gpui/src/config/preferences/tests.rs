@@ -17,6 +17,7 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
         Preference::ShowSystemLoad(false),
         Preference::ShowNetworkQuality(true),
         Preference::AgentCheckpoints(false),
+        Preference::KeepRunning(false),
         Preference::ShowListeningPorts(false),
         Preference::ShowChangesPanel(true),
         Preference::ShowSidebarSearch(false),
@@ -55,6 +56,7 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
     assert_eq!(table["show_system_load"].as_bool(), Some(false));
     assert_eq!(table["show_network_quality"].as_bool(), Some(true));
     assert_eq!(table["agent_checkpoints"].as_bool(), Some(false));
+    assert_eq!(table["keep_running"].as_bool(), Some(false));
     assert_eq!(table["show_listening_ports"].as_bool(), Some(false));
     assert_eq!(table["show_changes_panel"].as_bool(), Some(true));
     assert_eq!(table["show_sidebar_search"].as_bool(), Some(false));
