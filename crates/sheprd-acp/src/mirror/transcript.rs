@@ -261,11 +261,17 @@ impl Projection {
     /// when no prompt came before it.
     fn skipped(&mut self) {
         self.transcript.truncated = true;
+        // A note Sheprd sent on its own is hidden later, so it is no prompt.
         self.cut |= !self
             .transcript
             .entries
             .iter()
-            .any(|entry| matches!(entry.kind, EntryKind::User { .. }));
+            .any(|entry| match &entry.kind {
+                EntryKind::User { text, .. } => {
+                    crate::context::split(text).is_none_or(|(_, words)| !words.is_empty())
+                }
+                _ => false,
+            });
     }
 
     /// `text` cut to `limit` bytes, noting in the transcript when it was cut.

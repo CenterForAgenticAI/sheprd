@@ -1,6 +1,9 @@
 use super::*;
 
-use crate::session::entry_size;
+use crate::{
+    context::{Context, Facts, Prompts},
+    session::entry_size,
+};
 
 #[test]
 fn a_mirrored_transcript_keeps_no_more_than_a_live_chat() {
@@ -55,6 +58,19 @@ fn only_what_came_before_the_first_prompt_loses_the_start() {
         "a cut message is not a lost one"
     );
     assert!(holds(&[prompt("first"), skipped.clone()], 0));
-    assert!(!holds(&[skipped, prompt("second")], 0));
+    assert!(!holds(&[skipped.clone(), prompt("second")], 0));
+    let note = Context::new(
+        Prompts::with_instructions("Be brief."),
+        Facts::default(),
+        Default::default(),
+    )
+    .before(None)
+    .unwrap();
+    assert!(
+        !holds(&[prompt(&note), skipped.clone(), prompt("second")], 0),
+        "a note on its own is not a prompt"
+    );
+    let noted = prompt(&format!("{note}\nfirst"));
+    assert!(holds(&[noted, skipped], 0));
     assert!(!holds(&[prompt("later")], 100));
 }
