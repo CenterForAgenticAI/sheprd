@@ -79,13 +79,7 @@ pub(crate) fn session_workspace_input(
     if let Some(tree) = worktree {
         return key_input_on(&tree.key, Some(branch), origin).ok();
     }
-    (*origin == Origin::Local && std::path::Path::new(&workspace.cwd).is_absolute()).then(|| {
-        Input {
-            checkout: Some(workspace.cwd.clone()),
-            repo_key: None,
-            branch: branch.to_owned(),
-        }
-    })
+    directory_input(&workspace.cwd, Some(branch), origin).ok()
 }
 
 /// Alternate PR lookup key for a Herdr 1 workspace when the primary
@@ -94,7 +88,7 @@ pub(crate) fn session_workspace_input(
 ///   workspace's saved `worktree.key` (covering a main checkout whose focused
 ///   pane wandered off while another tab stayed in the kept repository, which
 ///   `snapshot_workspace_input` keeps under `tree.key`).
-/// - Otherwise on `Origin::Local`, falls back to `cwd` if the PR was cached
+/// - Otherwise falls back to `cwd` if the PR was cached
 ///   by directory before repository metadata arrived.
 pub(crate) fn session_workspace_fallback_input(
     workspace: &sheprd_session::Workspace,
@@ -108,13 +102,7 @@ pub(crate) fn session_workspace_fallback_input(
         !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
     })?;
     let candidate = if primary.is_some_and(|input| input.repo_key.is_some()) {
-        (*origin == Origin::Local && std::path::Path::new(&workspace.cwd).is_absolute()).then(
-            || Input {
-                checkout: Some(workspace.cwd.clone()),
-                repo_key: None,
-                branch: branch.to_owned(),
-            },
-        )
+        directory_input(&workspace.cwd, Some(branch), origin).ok()
     } else {
         workspace
             .worktree
