@@ -97,6 +97,9 @@ fn hosts_rank_by_room_from_the_callers_host(cx: &mut TestAppContext) {
     let (view, cx) = ranked_window(cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
+            // With Herdr 2 the pickers count a host online only once its core
+            // is joined, which these hosts never are; a ranking does not wait.
+            view.choose_herdr_1_for_test();
             record(view, "local", 8, 7.);
             record(view, "box", 16, 2.);
             record(view, "farm", 16, 10.);

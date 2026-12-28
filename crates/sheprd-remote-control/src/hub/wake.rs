@@ -127,8 +127,8 @@ impl Hub {
 }
 
 /// The program to start this machine's core with: when Herdr 1 neither
-/// `answering` nor installed here, or the user chose Herdr 2 for new
-/// terminals. Blocking: it reads settings and the login shell's PATH.
+/// `answering` nor installed here, or new terminals use Herdr 2, as they do
+/// unless the user chose otherwise. Blocking: it reads settings and the login shell's PATH.
 fn core_program(answering: bool) -> Option<PathBuf> {
     let selected = settings_path().map(|path| chosen(&path));
     if selected == Some(sheprd_backend::TerminalBackend::Tmux) {
@@ -159,23 +159,24 @@ pub(super) fn settings_path() -> Option<PathBuf> {
     Some(dir.join("config-gpui.toml"))
 }
 
-/// Whether the settings at `path` say new terminals use Herdr 2: the
-/// user's overrides first, then the file itself, off when neither says.
+/// The backend the settings at `path` choose for new terminals: the user's
+/// overrides first, then the file itself, Herdr 2 when neither says or the
+/// choice is Herdr 1 from before Herdr 2 was the default.
 pub(super) fn chosen(path: &std::path::Path) -> sheprd_backend::TerminalBackend {
-    use sheprd_backend::TerminalBackend;
+    use sheprd_backend::{SavedBackend, TerminalBackend};
     // A file that cannot be read says nothing; the other still counts.
     let (overrides, settings) = sheprd_client::settings_files::readable_tables(path);
-    let value = |key| {
-        overrides
-            .as_ref()
-            .and_then(|table| table.get(key))
-            .or_else(|| settings.as_ref().and_then(|table| table.get(key)))
-    };
-    let backend = value("terminal_backend").and_then(|value| value.clone().try_into().ok());
-    let legacy = value("herdr_2_terminals")
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(false);
-    TerminalBackend::selected(backend, legacy, cfg!(feature = "tmux"))
+    let backend = overrides
+        .as_ref()
+        .and_then(|table| table.get("terminal_backend"))
+        .or_else(|| {
+            settings
+                .as_ref()
+                .and_then(|table| table.get("terminal_backend"))
+        })
+        .and_then(|value| value.clone().try_into::<SavedBackend>().ok())
+        .and_then(SavedBackend::choice);
+    TerminalBackend::selected(backend, cfg!(feature = "tmux"))
 }
 
 /// Configured scrollback lines from `path` (overrides first, then settings),

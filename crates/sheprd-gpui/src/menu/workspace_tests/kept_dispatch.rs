@@ -63,6 +63,7 @@ fn window_on(
             } else {
                 remote.live.snapshot = None;
             }
+            view.choose_herdr_1_for_test();
             view.endpoints.push(remote);
             view.endpoints[0].connection.target = target;
             view.live.snapshot = None;

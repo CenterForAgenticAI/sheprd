@@ -67,11 +67,14 @@ fn a_remembered_chat_shows_while_looking_and_falls_back_when_missing() {
 #[test]
 fn a_chat_is_remembered_apart_from_its_agent_in_the_terminal() {
     let saved = serde_json::to_vec(&Saved::from(Landing::Chat(Agent::Opencode))).unwrap();
-    assert_eq!(saved, br#"{"agent":"opencode","chat":true}"#);
+    assert_eq!(
+        saved,
+        br#"{"agent":"opencode","chat":true,"herdr_2_default":true}"#
+    );
     assert_eq!(parse(&saved).unwrap(), Landing::Chat(Agent::Opencode));
-    // A terminal agent's file reads as older versions wrote it.
+    // A terminal agent's file names no chat.
     let saved = serde_json::to_vec(&Saved::from(Landing::Agent(AgentKind::Opencode))).unwrap();
-    assert_eq!(saved, br#"{"agent":"opencode"}"#);
+    assert_eq!(saved, br#"{"agent":"opencode","herdr_2_default":true}"#);
     assert_eq!(
         parse(br#"{"agent":"someday-agent","chat":true}"#).unwrap(),
         Landing::Terminal

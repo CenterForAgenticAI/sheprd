@@ -42,6 +42,8 @@ pub(super) struct Settings {
     pub(super) greptile: Option<sheprd_review::LegacyGreptileConfig>,
     pub(super) header_layout: HeaderLayout,
     pub(super) herdr_2_scrollback: Option<usize>,
+    /// Older files hold it; `terminal_backend` alone chooses now.
+    #[allow(dead_code)]
     pub(super) herdr_2_terminals: Option<bool>,
     pub(super) inbox: crate::inbox::InboxConfig,
     pub(super) keep_selection_after_copy: Option<bool>,
@@ -100,7 +102,7 @@ pub(super) struct Settings {
     pub(super) tabs: FontSettings,
     pub(super) teleport: TeleportConfig,
     pub(super) terminal: FontSettings,
-    pub(super) terminal_backend: Option<TerminalBackend>,
+    pub(super) terminal_backend: Option<sheprd_backend::SavedBackend>,
     pub(super) theme: Option<String>,
     pub(super) traces: sheprd_traces::Settings,
     pub(super) ui: FontSettings,

@@ -1,8 +1,10 @@
 use super::*;
 
 /// A window on a scriptable local daemon showing `snapshot(7)`, with a
-/// second connected host, "Box", that has the same repository open.
+/// second connected host, "Box", that has the same repository open. Both
+/// make checkouts in Herdr 1.
 fn two_hosts(view: &mut SheprdWindow) {
+    view.choose_herdr_1_for_test();
     let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
     snapshot.workspaces = sidebar::layout_tests::snapshot(7).workspaces;
     view.live.status = crate::state::ConnectionStatus::Connected;
