@@ -151,6 +151,9 @@ pub(crate) fn warning_with(warning: &Warning, error: impl Fn(&Error) -> String) 
         Warning::GitHubAccess { source } => {
             fl!("teleport-warning-github", error = error(source))
         }
+        Warning::IgnoredFilesStayed { source } => {
+            fl!("teleport-warning-ignored-files", error = error(source))
+        }
         Warning::NoHandoffNote {
             pane: Some(pane),
             source,

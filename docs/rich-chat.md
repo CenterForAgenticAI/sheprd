@@ -319,6 +319,27 @@ On all hosts, an idle chat releases the replay log and cached image copies
 after five minutes. Reconnecting clients can request a snapshot or delta.
 The live transcript and image locations remain available.
 
+### Moving to an installed update
+
+A chat runs the `sheprd-acp` it was started with. When a Sheprd update on
+Linux replaces that file, a native Claude or Codex chat moves to the new
+program once it is idle: it rests for two to four minutes, its agent goes to
+sleep as above, and the new program takes the chat over in the same pane. The
+conversation, pictures, panels, pull requests and settings stay, clients
+reconnect by themselves, and the agent starts with the next prompt.
+
+A chat waits on the old program while it could lose something: everything that
+keeps an agent awake, and also a watched pull request or CPU wait, unsent text
+in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
+has not reported to the chat that started it. Chats that never sleep stay on
+the program they were started with until they are closed: those with
+`SHEPRD_CHAT_HIBERNATE_MINUTES=0`, with extra agent arguments or MCP servers,
+and chats on macOS and Windows. So does one started from a folder named after
+its version, where an update replaces no file. Local builds never move, so
+rebuilding a working copy restarts nothing. The new program must first answer
+`--version`; if it cannot read what the chat left, it continues the agent's
+session as a restored chat does.
+
 ## Resuming an earlier session
 
 Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…**
@@ -1033,6 +1054,8 @@ and a choice from slash completion replaces the query. Next chips send in one
 click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
 keeps the **+** menu open. Cmd/Ctrl-Enter does the same for a selected shortcut
 above **Attach files** or in the **Text shortcuts** submenu.
+While the agent works, commands stay in the list, marked **Queued until this
+turn finishes**: send one and it waits in the queue, then runs in a turn of its own.
 When the agent offers a model picker and no `/model` command, that row
 opens the native picker while idle.
 

@@ -163,6 +163,8 @@ pub struct Outcome {
     /// The chats that went on there, each confirmed. Empty after recovery,
     /// which has no chat to tell anything.
     pub chats: Vec<ChatArrival>,
+    /// How many ignored files went along.
+    pub ignored_files: usize,
 }
 
 /// A chat that moved with its history.
@@ -282,7 +284,15 @@ pub fn run(
     }
 
     report(Step::Capture);
-    let ignored = review.ignored.capture(from, &review.checkout, cancelled)?;
+    // Files nobody chose are no reason to fail the move.
+    let ignored = match review.ignored.capture(from, &review.checkout, cancelled) {
+        Err(source) if review.ignored.takes_small() && !matches!(source, Error::Cancelled) => {
+            warnings.push(Warning::IgnoredFilesStayed { source });
+            None
+        }
+        captured => captured?,
+    };
+    let mut ignored_files = 0;
     let dest = git::destination_branch(to, key, &review.branch, cancelled)?;
     // Coming back, the branch is checked out in the very checkout being
     // reclaimed, which is backed up rather than refused.
@@ -331,7 +341,13 @@ pub fn run(
         )?;
         // Restore private files outside Git, before any moved program starts.
         if let Some(files) = ignored {
-            files.install(to, &landing.checkout, cancelled)?;
+            let fills = files.fills();
+            match files.install(to, &landing.checkout, cancelled) {
+                Err(source) if fills && !matches!(source, Error::Cancelled) => {
+                    warnings.push(Warning::IgnoredFilesStayed { source });
+                }
+                installed => ignored_files = installed?,
+            }
         }
         let rebuilt = rebuild_tabs(to, &landing, review, &mut spawned, &mut report, cancelled)?;
         Ok((landing, rebuilt))
@@ -493,6 +509,7 @@ pub fn run(
         warnings,
         core_tabs,
         chats,
+        ignored_files,
     };
     // Commit point: failures before this keep the source and clean up new
     // terminals. After this, the destination is recoverable even if retirement

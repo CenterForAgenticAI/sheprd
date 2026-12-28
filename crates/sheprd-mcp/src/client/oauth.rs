@@ -5,11 +5,13 @@ mod page;
 mod token;
 pub use super::credential::ClientAuth;
 use super::{
-    Error, Result, SavedCredential, challenge::scopes, destination::Destination, http::read_bounded,
+    Error, Owner, Result, SHEPRD, SavedCredential, challenge::scopes, destination::Destination,
+    http::read_bounded,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use callback::validate_callback_url;
 use callback::{Expected, Listener};
+pub(super) use page::LOGO;
 use page::Outcome;
 pub use page::{PageText, ReturnPage};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -31,7 +33,7 @@ const ERROR_GRACE: Duration = Duration::from_secs(15);
 /// document instead of registering clients. Published from
 /// `website/site/oauth/client.json`; its redirect URI has no port because
 /// RFC 8252 servers accept any port on loopback.
-const CLIENT_METADATA_URL: &str = "https://sheprd.org/oauth/client.json";
+pub(super) const CLIENT_METADATA_URL: &str = "https://sheprd.org/oauth/client.json";
 
 /// Discovered OAuth authorization server endpoints and the scopes to ask for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +134,16 @@ fn filled(value: &Option<String>) -> Option<&str> {
 /// Starts a browser sign-in for the MCP server at `endpoint`. `step_up` holds
 /// scopes to request beside the usual ones.
 pub fn sign_in(endpoint: &str, app: &App, step_up: Option<&str>) -> Result<PendingOAuth> {
+    sign_in_for(&SHEPRD, endpoint, app, step_up)
+}
+
+/// [`sign_in`] on behalf of the app `owner`.
+pub fn sign_in_for(
+    owner: &'static Owner,
+    endpoint: &str,
+    app: &App,
+    step_up: Option<&str>,
+) -> Result<PendingOAuth> {
     let client = filled(&app.client_id)
         .map(|id| Identity::new(id, app.client_auth, app.client_secret.clone()))
         .transpose()?;
@@ -169,7 +181,7 @@ pub fn sign_in(endpoint: &str, app: &App, step_up: Option<&str>) -> Result<Pendi
         if offline { "offline_access" } else { "" },
         step_up.unwrap_or(""),
     ]);
-    open(metadata, &resource, true, client, listener)
+    open(owner, metadata, &resource, true, client, listener)
 }
 
 /// Gets a token for the app itself. The credential has no refresh token: ask
@@ -274,6 +286,7 @@ pub fn start(
         .filter(|id| !id.is_empty())
         .map(Identity::public);
     open(
+        &SHEPRD,
         metadata,
         resource,
         custom_server,
@@ -283,6 +296,7 @@ pub fn start(
 }
 
 fn open(
+    owner: &'static Owner,
     metadata: OAuthMetadata,
     resource: &str,
     custom_server: bool,
@@ -293,11 +307,19 @@ fn open(
         .check_browser(&metadata.authorization_endpoint, HTTP_TIMEOUT)?;
     let client = match client {
         Some(client) => client,
-        // The published document lists one callback path.
-        None if metadata.client_metadata_document && listener.published() => {
-            Identity::public(CLIENT_METADATA_URL)
-        }
-        None => token::register(resource, &metadata, &listener.redirect_uri, custom_server)?,
+        None => match owner.client_metadata {
+            // The published document lists one callback path.
+            Some(document) if metadata.client_metadata_document && listener.published() => {
+                Identity::public(document)
+            }
+            _ => token::register(
+                owner.name,
+                resource,
+                &metadata,
+                &listener.redirect_uri,
+                custom_server,
+            )?,
+        },
     };
     let verifier = random_token(32)?;
     let state = random_token(24)?;
@@ -328,7 +350,7 @@ fn open(
         token_endpoint: metadata.token_endpoint,
         custom_server,
         scope: metadata.scope,
-        page: ReturnPage::default(),
+        page: ReturnPage::of(owner),
         error_grace: ERROR_GRACE,
     })
 }

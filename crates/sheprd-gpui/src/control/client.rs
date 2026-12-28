@@ -19,6 +19,7 @@ mod notes;
 mod open;
 mod phone;
 mod rail;
+mod relay;
 mod remote;
 mod reviews;
 mod secret;
@@ -282,7 +283,7 @@ pub(crate) fn relay() -> Option<Via> {
 fn send(request: &Request) -> crate::Result<Response> {
     let path = socket_path()?;
     let Some(via) = RELAY.with(|relay| relay.borrow().clone()) else {
-        return Ok(socket::call(&path, request)?);
+        return relay::or_else(request, socket::call(&path, request));
     };
     let mut relayed = request.clone();
     relayed.set_via(Some(via));

@@ -31,5 +31,5 @@ chat-shortcuts-palette-results = { $count ->
 }
 chat-shortcuts-palette-skills = Skills
 chat-shortcuts-palette-model = Change model
-chat-shortcuts-palette-wait = Available when this turn finishes
+chat-shortcuts-palette-wait = Queued until this turn finishes
 chat-shortcuts-palette-standalone = Send or clear your draft and attachments first

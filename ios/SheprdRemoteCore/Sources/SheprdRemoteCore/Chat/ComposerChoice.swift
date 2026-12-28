@@ -13,6 +13,10 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
     public var shortcut: TextShortcut?
     public var id: String { tab.rawValue + ":" + (shortcut?.id ?? title) }
     public var opensSession: Bool { insertion.isEmpty }
+    /// While a turn runs, the chat queues a command until it finishes.
+    public var queuedDetail: String {
+        detail.isEmpty ? "Queued until this turn finishes" : "Queued until this turn finishes · " + detail
+    }
 
     public static func choices(commands: [SlashCommand], shortcuts: [TextShortcut],
                                session: Bool, model: Bool) -> [Self] {

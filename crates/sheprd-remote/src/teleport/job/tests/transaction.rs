@@ -355,3 +355,48 @@ fn only_selected_ignored_files_arrive_outside_git() {
     git(destination, &["check-ignore", "-q", "config/master.key"]);
     assert_eq!(fs::read(root.join(".env")).unwrap(), b"stays here");
 }
+
+/// An automatic move takes the small ones along, and one it cannot read does
+/// not keep the work here.
+#[test]
+fn small_ignored_files_go_along_and_never_fail_the_move() {
+    for readable in [true, false] {
+        let mut fixture = Fixture::new();
+        let root = Path::new(&fixture.review.checkout).to_owned();
+        write(&root.join(".gitignore"), ".env\nbuild/\n");
+        write(&root.join(".env"), "A=1");
+        write(&root.join("build/output"), "ignored directory");
+        fixture.review.ignored = crate::teleport::ignored::Files::small();
+        if !readable {
+            script(
+                &fixture.source_home,
+                "python3",
+                "#!/bin/sh\ncase \"$*\" in *\" gather \"*) exit 1;; esac\nPATH=${PATH#*:}\nexec python3 \"$@\"\n",
+            );
+        }
+        let outcome = run(
+            &fixture.source,
+            &fixture.destination,
+            &fixture.review,
+            |_| {},
+            |_| Ok(()),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let Landed::New { checkout, .. } = &outcome.workspace else {
+            panic!("expected a new worktree");
+        };
+        assert!(!Path::new(checkout).join("build").exists());
+        assert_eq!(Path::new(checkout).join(".env").exists(), readable);
+        assert_eq!(outcome.ignored_files, usize::from(readable));
+        assert_eq!(
+            matches!(
+                outcome.warnings.as_slice(),
+                [Warning::IgnoredFilesStayed { .. }]
+            ),
+            !readable,
+            "{:?}",
+            outcome.warnings
+        );
+    }
+}

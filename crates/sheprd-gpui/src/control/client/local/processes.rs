@@ -178,7 +178,7 @@ fn chosen(
 
 /// The core a terminal belongs to: the one a herdr-core terminal names in
 /// `HC_TERMINAL_SOCKET`, else the one `hc` would reach from here.
-fn core_endpoint() -> crate::Result<sheprd_core_client::Endpoint> {
+pub(in crate::control::client) fn core_endpoint() -> crate::Result<sheprd_core_client::Endpoint> {
     let terminal = std::env::var_os("HC_TERMINAL_SOCKET").filter(|socket| !socket.is_empty());
     sheprd_core_client::Endpoint::resolve(|name| match name {
         "HC_SOCKET" => terminal.clone().or_else(|| std::env::var_os(name)),

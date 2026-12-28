@@ -139,7 +139,7 @@ fn reports_the_command_that_continues_the_session() {
 fn keeps_thread_and_view_choices() {
     let thread = ThreadId::random();
     let mut resumer = build(
-        &["--headless", "--no-attach", "codex"],
+        &["--headless", "--no-attach", "--no-gateway", "codex"],
         false,
         &abs("/w"),
         Some(thread),
@@ -157,6 +157,7 @@ fn keeps_thread_and_view_choices() {
             &thread.to_string(),
             "--headless",
             "--no-attach",
+            "--no-gateway",
             "codex",
         ]
     );

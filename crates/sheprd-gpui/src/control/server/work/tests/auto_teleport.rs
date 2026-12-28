@@ -39,7 +39,8 @@ fn chat_window(
                 .push(crate::sidebar::layout_tests::fixture_remote());
             view.config.teleport = TeleportConfig {
                 auto_moves: true,
-                auto_move_hosts: vec!["ssh:test".into()],
+                auto_move_allowed_hosts: vec!["ssh:test".into()],
+                ..TeleportConfig::default()
             };
         })
     });
@@ -111,13 +112,21 @@ fn yes_never_replaces_the_persons_setting(cx: &mut gpui::TestAppContext) {
             let off = message(now(ask(view, &caller, queued(), cx)));
             assert!(off.contains("Settings"), "{off}");
             view.config.teleport.auto_moves = true;
-            view.config.teleport.auto_move_hosts.clear();
+            view.config.teleport.answer("ssh:test", false);
             let named = AutoTeleport {
                 host: Some("Remote".into()),
                 ..queued()
             };
             let unlisted = message(now(ask(view, &caller, named, cx)));
             assert!(unlisted.contains("Remote"), "{unlisted}");
+            // One nobody answered for is taken on: the person is asked.
+            view.config.teleport.auto_move_refused_hosts.clear();
+            let named = AutoTeleport {
+                host: Some("Remote".into()),
+                ..queued()
+            };
+            let response = now(ask(view, &caller, named, cx));
+            assert_eq!(error_code(&response), None, "{response:?}");
         })
     });
 }

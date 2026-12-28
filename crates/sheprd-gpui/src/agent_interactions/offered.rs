@@ -153,7 +153,7 @@ impl SheprdWindow {
         } = answer;
         let root = workspace_root.or_else(|| {
             pane.as_deref()
-                .and_then(|pane| self.workspace_path_for_pane(pane))
+                .and_then(|pane| self.workspace_path_for_pane(pane, cx))
         });
         let withdrawn = store.update(cx, |s, cx| {
             let withdrawn = s.withdraw(&item_id);

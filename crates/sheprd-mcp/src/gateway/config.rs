@@ -1,6 +1,6 @@
 //! The gateway owns its settings file. Fleet updates never edit unrelated preferences.
 use super::{Error, Result};
-use crate::client::{oauth::ClientAuth, validate_mcp_url};
+use crate::client::{Owner, SHEPRD, oauth::ClientAuth, validate_mcp_url};
 use serde::{Deserialize, Serialize};
 use sheprd_client::{local_path, settings_files};
 use std::{
@@ -354,14 +354,22 @@ impl Settings {
 pub struct Config {
     pub(super) broker: Option<std::sync::Arc<dyn super::Broker>>,
     pub(super) directory: PathBuf,
+    pub(super) owner: &'static Owner,
 }
 impl Config {
     pub fn local() -> Result<Self> {
         Ok(Self::at(local_path::config_dir()?))
     }
+    /// Sheprd's list, kept in `directory`.
     pub fn at(directory: PathBuf) -> Self {
+        Self::of(&SHEPRD, directory)
+    }
+    /// The list of the app `owner`, kept in `directory`, which must be the
+    /// app's own: it holds the list, its locks and its gateway's socket.
+    pub fn of(owner: &'static Owner, directory: PathBuf) -> Self {
         Self {
             directory,
+            owner,
             broker: None,
         }
     }

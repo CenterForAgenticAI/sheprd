@@ -5,6 +5,7 @@
 
 use super::{
     History, Move, Stay,
+    consent::asked_host,
     drive::epoch,
     ledger::{Entry, Ledger},
     mover::{Ending, Hosts, Mover, Note, Order, Running, stay_later, stop},
@@ -14,6 +15,7 @@ use crate::{browser::Scope, dispatch::Sampling, teleport::Place, teleport::unatt
 use gpui::{App, Global, WindowId};
 use sheprd_chat_protocol::{CommandId, EndpointId};
 use std::{
+    collections::HashSet,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
@@ -26,7 +28,8 @@ use std::{
 pub(super) const WAIT: Duration = Duration::from_secs(30 * 60);
 /// Moves queued in all: more agents than one app shows work in at once.
 const MAX_QUEUED: usize = 16;
-/// Ended moves kept for the person to read; the oldest make room.
+/// Ended moves kept for the person to read; the oldest make room, except for
+/// the last one that asks about a host.
 const MAX_ENDED: usize = 8;
 
 /// The worktree to move, and the chat that asked.
@@ -98,6 +101,15 @@ pub(super) struct Saving {
     pub(super) until: Instant,
 }
 
+/// A host the person has not answered for.
+#[derive(Clone, Debug)]
+pub(super) struct Question {
+    pub(super) endpoint_id: String,
+    pub(super) host: String,
+    /// The worktree stays without an answer then.
+    pub(super) until: Instant,
+}
+
 pub(super) enum State {
     Waiting {
         /// Since when every agent has been idle.
@@ -110,6 +122,8 @@ pub(super) enum State {
         window: WindowId,
         check: Check,
     },
+    /// The person is asked whether work may move to this host by itself.
+    Asking(Question),
     /// Decided and recorded; it starts once the record is on disk.
     Saving(Saving),
     Moving(Running),
@@ -149,6 +163,12 @@ pub(crate) struct Queue {
     pub(super) ended: Vec<Ended>,
     pub(super) mover: Arc<dyn Mover>,
     pub(super) ledger: Ledger,
+    /// Hosts whose question went without an answer. It stays on the card, and
+    /// no other move waits for it.
+    pub(super) unanswered: HashSet<String>,
+    /// Tests keep the answers rather than write the user's settings.
+    #[cfg(test)]
+    pub(super) saved: Vec<crate::config::preferences::Preference>,
 }
 
 impl Default for Queue {
@@ -167,6 +187,9 @@ impl Queue {
             ended: Vec::new(),
             mover,
             ledger: Ledger::default(),
+            unanswered: HashSet::new(),
+            #[cfg(test)]
+            saved: Vec::new(),
         }
     }
 
@@ -256,8 +279,15 @@ impl Queue {
             subject,
             ending,
         });
-        let excess = self.ended.len().saturating_sub(MAX_ENDED);
-        self.ended.drain(..excess);
+        // Nobody is asked about a host twice, so its question must not go
+        // before it is answered or dismissed.
+        for at in (0..self.ended.len().saturating_sub(MAX_ENDED)).rev() {
+            let host = asked_host(&self.ended[at].ending);
+            let again = |later: &Ended| asked_host(&later.ending) == host;
+            if host.is_none() || self.ended[at + 1..].iter().any(again) {
+                self.ended.remove(at);
+            }
+        }
     }
 
     /// Drops a move that waits, or stops one under way before it commits.

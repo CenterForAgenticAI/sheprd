@@ -109,7 +109,7 @@ pub(super) fn serve(call: Call<ModalOp>, cx: &mut App) -> Response {
                     .read(cx)
                     .map(|view| {
                         let (label, root) = if let Some(pane) = pane.as_deref() {
-                            view.workspace_info_for_pane(pane)
+                            view.workspace_info_for_pane(pane, cx)
                         } else if let Some(ws_id) = caller.workspace_id.as_deref() {
                             (ws_id.to_owned(), view.workspace_path_for_id(ws_id))
                         } else {
@@ -139,8 +139,13 @@ pub(super) fn serve(call: Call<ModalOp>, cx: &mut App) -> Response {
                             None,
                         )
                     });
+            let endpoint_id = pane.as_deref().and_then(|pane| {
+                let view = target_window.read(cx).ok()?;
+                Some(view.chat_endpoint_id(pane).to_owned())
+            });
             let source = SourceKey {
                 window_id,
+                endpoint_id,
                 pane_id: pane,
             };
             let parsed = match into_parsed(other) {

@@ -19,6 +19,12 @@ pub const MOVED_FOOTER: &str = "Build caches and ignored files stayed on the ear
 as did background commands and everything outside the worktree, so rebuild or look again before \
 you rely on any of it. The worktree's folder may have another path here: ask your shell for it. \
 Continue your task here.";
+/// The same when small ignored files went along.
+pub const MOVED_WITH_FILES_FOOTER: &str = "Small ignored files, such as local settings, were \
+copied too. Build caches and other ignored files stayed on the earlier computer, as did \
+background commands and everything outside the worktree, so rebuild or look again before you rely \
+on any of it. The worktree's folder may have another path here: ask your shell for it. Continue \
+your task here.";
 /// The same for a chat that was not moved.
 pub const STAYED_FOOTER: &str = "Everything here runs as before. Continue your task here; asking \
 again at once would get the same answer.";
@@ -43,6 +49,10 @@ pub enum MoveNews {
         /// The MCP servers given to this chat alone, which do not move.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         left: Vec<String>,
+        /// Whether small ignored files went along. Which ones is not said:
+        /// their names are not Sheprd's words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        files: bool,
     },
     /// The chat hearing this is the one that asked, where it was.
     Stayed { host: String, reason: String },
@@ -52,14 +62,23 @@ pub enum MoveNews {
 impl fmt::Display for MoveNews {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Moved { host, from, left } => {
+            Self::Moved {
+                host,
+                from,
+                left,
+                files,
+            } => {
                 let (host, from) = (one_line(host, MAX_HOST), one_line(from, MAX_HOST));
                 write!(f, "{MOVED}{host}{MOVED_FROM}{from}.\n\n")?;
                 if !left.is_empty() {
                     let left = one_line(&left.join(", "), MAX_REASON);
                     write!(f, "{LEFT}{left}.\n\n")?;
                 }
-                f.write_str(MOVED_FOOTER)
+                f.write_str(if *files {
+                    MOVED_WITH_FILES_FOOTER
+                } else {
+                    MOVED_FOOTER
+                })
             }
             Self::Stayed { host, reason } => {
                 let (host, reason) = (one_line(host, MAX_HOST), one_line(reason, MAX_REASON));
@@ -91,6 +110,7 @@ impl MoveNews {
 
     /// Whether `line` is one of the others this news is made of.
     pub(crate) fn extra(line: &str) -> bool {
-        line == MOVED_FOOTER || line == STAYED_FOOTER || line.starts_with(LEFT)
+        [MOVED_FOOTER, MOVED_WITH_FILES_FOOTER, STAYED_FOOTER].contains(&line)
+            || line.starts_with(LEFT)
     }
 }

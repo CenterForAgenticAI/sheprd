@@ -64,6 +64,7 @@ teleport-cancel = 취소
 teleport-warning-started-afresh = { $program }을(를) 새로 시작했습니다: { $error }
 teleport-warning-envrc = 저장소가 .envrc를 추적해서 GH_TOKEN을 넣지 않았습니다. git pull과 push는 그래도 동작합니다
 teleport-warning-github = GitHub 접근을 설정하지 못했습니다: { $error }
+teleport-warning-ignored-files = 무시된 파일을 복사하지 못했습니다: { $error }
 teleport-warning-no-note-from = { $pane }에서 인계 메모가 없습니다: { $error }
 teleport-warning-no-note = 인계 메모가 없습니다: { $error }
 teleport-warning-missing = { $host }에 { $program }이(가) 설치되어 있지 않습니다
@@ -90,14 +91,15 @@ teleport-change-host = 호스트 변경
 
 # Why a worktree an agent asked to move by itself stays where it is. $host is
 # a device's name.
-teleport-stay-off = 자동 이동이 꺼져 있습니다. 사용자가 설정 > 일반 > 자동 이동에서 허용할 수 있습니다.
+teleport-stay-off = 자동 이동이 꺼져 있습니다. 사용자가 설정 > 일반 > 자동 이동에서 켤 수 있습니다.
+teleport-stay-not-answered = { $host }에 여유가 확실히 더 많지만, 워크트리가 그곳으로 자동 이동해도 되는지 사용자가 아직 답하지 않았습니다. 질문은 화면에 남아 있으며, 답변은 다음 이동부터 적용됩니다.
 teleport-stay-history = 이전 자동 이동 기록을 읽거나 저장할 수 없어 아무것도 옮기지 않습니다. 사용자가 Sheprd의 상태 폴더에 쓸 수 있는지 확인할 수 있습니다. 그 안의 automatic-moves.json이 손상되었다면 Sheprd를 종료하고 이 파일을 삭제해 새 기록을 시작할 수 있지만, 지난 24시간 동안의 이동 제한도 함께 지워집니다.
 teleport-stay-unnamed = 저장소, 브랜치 또는 기기의 이름이 없거나 너무 길어 Sheprd가 이 워크트리의 이동을 구분할 수 없습니다. 이동 제한을 지킬 수 없으므로 자동으로 옮기지 않습니다.
 teleport-stay-cooldown = 조금 전에 이 워크트리의 자동 이동이 시작되었습니다(완료 여부와 무관). { $minutes }분 후에 다시 시작할 수 있습니다.
 teleport-stay-daily-limit = 지난 24시간 동안 이 워크트리의 자동 이동이 완료되지 않은 것을 포함해 이미 { $moves }번 시작되었습니다.
 teleport-stay-source-unknown = 이 기기의 부하를 아직 알 수 없습니다.
 teleport-stay-source-not-busy = 이 기기는 바쁘지 않으므로 워크트리가 여기에 남습니다.
-teleport-stay-no-allowed-host = 자동 이동이 허용된 다른 기기 중 지금 이 워크트리를 받을 수 있는 것이 없습니다.
+teleport-stay-no-allowed-host = 자동 이동에 쓸 수 있는 다른 기기 중 지금 이 워크트리를 받을 수 있는 것이 없습니다.
 teleport-stay-target-unknown = 허용된 기기의 부하를 아직 알 수 없습니다.
 teleport-stay-no-clear-gain = 이 기기보다 여유가 확실히 많은 허용된 기기가 없습니다.
 teleport-stay-would-return = { $host }에 여유가 있지만, 지난 24시간 안에 그 기기로 또는 그 기기에서 이 워크트리의 자동 이동이 시작되었습니다(완료 여부와 무관).
@@ -106,10 +108,23 @@ teleport-stay-host-taken = { $host }에 여유가 있지만, 다른 워크트리
 teleport-auto-queued = { $worktree }이(가) 자동으로 이동할 예정입니다
 teleport-auto-queued-detail = 에이전트가 끝나기를 기다리는 중입니다. Sheprd를 종료하면 이동이 취소됩니다.
 teleport-auto-checking = 여유가 있는 기기를 확인하는 중…
+# 기기마다 한 번 묻습니다. 버튼은 취소, 허용 안 함, 허용입니다.
+teleport-auto-ask = { $worktree }을(를) { $host }(으)로 자동 이동할까요?
+teleport-auto-ask-detail = 에이전트가 이동을 요청했고, { $host }에 여유가 확실히 더 많습니다. 허용하면 Sheprd는 { $host }에 대해 다시 묻지 않으며, 모든 에이전트가 자신의 워크트리를 그곳으로 옮길 수 있습니다. .env 같은 작은 무시된 파일도 비밀번호와 키를 포함해 함께 복사됩니다.
+# 이동이 더 기다리지 않게 된 후 설명 위에 표시됩니다.
+teleport-auto-ask-late = 워크트리는 일단 그대로 남았습니다. 답변은 다음 이동부터 적용됩니다.
+teleport-auto-allow = 허용
+teleport-auto-refuse = 허용 안 함
+# 에이전트가 대기 중인 이동에 대해 읽는 내용입니다.
+teleport-auto-asking = 워크트리가 { $host }(으)로 자동 이동해도 되는지 사용자의 답변을 기다리는 중입니다.
 teleport-auto-moving = { $worktree }을(를) { $host }(으)로 이동 중
 teleport-auto-stopping = 이동을 중지하는 중…
 teleport-auto-moved = { $worktree }이(가) 이제 { $host }에서 실행됩니다
 teleport-auto-moved-detail = 빌드 캐시와 무시된 파일은 { $host }에 남아 있습니다.
+# $count는 함께 옮겨진 .env 같은 작은 무시된 파일의 수, $host는 워크트리가 떠난 기기입니다.
+teleport-auto-moved-files = { $count ->
+   *[other] 작은 무시된 파일 { $count }개도 복사했습니다. 빌드 캐시와 다른 무시된 파일은 { $host }에 남아 있습니다.
+}
 teleport-auto-untold = 채팅에 이동 사실을 알리지 못했습니다. 채팅을 열어 에이전트에게 계속하라고 요청하세요.
 teleport-auto-went-on = 이동하는 동안 { $host }의 채팅에서 작업이 계속되어 두 사본이 모두 열려 있습니다. 새 기기의 에이전트에게는 계속하라고 요청하지 않았습니다.
 teleport-auto-unsure = Sheprd가 { $host }의 채팅에서 작업이 계속되었는지 확인하지 못해 두 사본이 모두 열려 있을 수 있습니다. 새 기기의 에이전트에게는 계속하라고 요청하지 않았습니다. 둘 다 확인한 후 한쪽에서 계속하세요.
@@ -129,3 +144,4 @@ teleport-auto-failed-step = 다음 단계에서 이동하지 못했습니다: { 
 teleport-auto-copy-left = { $error } 사용되지 않는 새 워크트리가 { $host }에 남아 있을 수 있습니다.
 teleport-auto-would-move = { $host }에 여유가 확실히 더 많아 워크트리가 그곳으로 이동합니다.
 teleport-auto-would-move-idle = { $host }에 여유가 확실히 더 많아 에이전트가 유휴 상태가 되면 워크트리가 그곳으로 이동합니다.
+teleport-auto-would-ask = { $host }에 여유가 확실히 더 많아 사용자가 허용하면 워크트리가 그곳으로 이동합니다. 이동을 요청하면 Sheprd가 사용자에게 묻습니다.
