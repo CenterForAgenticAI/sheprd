@@ -218,6 +218,11 @@ impl SettingsWindow {
                 fl!("settings-webhooks-how-zone"),
                 fl!("settings-webhooks-how-zone-text"),
             ))
+            .child(part(
+                theme,
+                fl!("settings-webhooks-how-stop"),
+                fl!("settings-webhooks-how-stop-text"),
+            ))
             .child(
                 div().row().justify_end().child(
                     ui::primary_button(

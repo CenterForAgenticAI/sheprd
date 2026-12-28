@@ -23,6 +23,8 @@ settings-webhooks-how-never = What it never sees
 settings-webhooks-how-never-text = Your chats, your terminals, and your GitHub sign-in.
 settings-webhooks-how-zone = Keeping it private
 settings-webhooks-how-zone-text = Run your own relay, or use one with its own web zone, which passes webhooks on without being able to read them.
+settings-webhooks-how-stop = Turning it off
+settings-webhooks-how-stop-text = GitHub keeps sending to the relay until you also remove each repository under Webhooks in the activity bar.
 settings-webhooks-how-close = Done
 # How it stands, under the switch: a title, then one of the lines below.
 settings-webhooks-status = Status

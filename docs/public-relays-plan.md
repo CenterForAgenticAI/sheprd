@@ -118,20 +118,22 @@ sizes, never content) and where to report abuse.
   Then on the droplet, as root:
 
   ```sh
+  region=sfo3; host=$region.relay.sheprd.org
   cd /opt/sheprd-relay
   cp -p compose.env compose.env.before && cp -p .env .env.before
   cp -p Caddyfile Caddyfile.before
   diff Caddyfile Caddyfile.new          # the log filter, and /metrics compressed
   cat Caddyfile.new > Caddyfile && rm Caddyfile.new
   docker compose --env-file compose.env up -d --force-recreate caddy
-  grep -q '^RELAY_WEBHOOKS=' .env || echo 'RELAY_WEBHOOKS=on' >> .env
+  { grep -v '^RELAY_WEBHOOKS=' .env.before; echo 'RELAY_WEBHOOKS=on'; } > .env
   ./start.sh
-  curl -fsS https://<REGION>.relay.sheprd.org/v1/info | jq '{pin: .quic.pin, webhooks}'
+  curl -fsS "https://$host/v1/info" | jq '{pin: .quic.pin, webhooks}'
   ```
 
   `webhooks` must be `true` and the pin the one from before. To turn them
   off, remove the line from `.env` and run `start.sh`: computers then say
-  that the relay takes no webhooks, and GitHub's deliveries to it fail.
+  that the relay takes no webhooks, and GitHub's deliveries to it fail, but
+  still arrive until people remove their repositories.
 
 ## Later
 

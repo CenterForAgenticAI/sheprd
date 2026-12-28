@@ -61,7 +61,7 @@ With **Settings > Remote control > Receive webhooks** on, GitHub tells your comp
 
 A service like GitHub cannot encrypt for your computer, so a webhook reaches the relay readable. This is the one difference from your paired devices' sessions, which no relay can read, and it applies to Sheprd's public relays as to any other.
 
-| | Webhooks off | Webhooks on |
+| | No repository connected | A repository connected |
 | --- | --- | --- |
 | Your chats, terminals, and files on your computer | Cannot read | Cannot read |
 | Your GitHub sign-in, and the secret that signs webhooks | Never sent to it | Never sent to it |
@@ -79,7 +79,11 @@ A webhook of your own for an [automation](automations.md) sends whatever that se
 
 The relay hands each delivery to your computer and forgets it: it stores none and logs none, and when your computer is off it holds nothing for later. It could not make one up either, since Sheprd refuses any that GitHub did not sign. That is how Sheprd's relays run; on a relay someone else runs, you are trusting them to run it unchanged.
 
-To keep a relay from reading any of this, use one you run yourself, or one with its own web zone, which passes webhooks on unread. Or leave the switch off: Sheprd then checks GitHub on a timer, straight from your computer.
+To keep a relay from reading any of this, use one you run yourself, or one with its own web zone, which passes webhooks on unread. Or connect no repository: Sheprd then checks GitHub on a timer, straight from your computer.
+
+### Stopping webhooks
+
+Turning **Receive webhooks** off stops your computer from taking them, but GitHub does not know that: it keeps sending to the relay for every repository still connected. To stop that too, remove each repository under **Webhooks** in the activity bar, or run `sheprd-automate hooks github disconnect --repo OWNER/NAME --yes`. A webhook you made for an automation goes on sending until you delete it at the service that sends it.
 
 ## Deploy on DigitalOcean in one click
 
