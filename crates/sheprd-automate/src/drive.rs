@@ -2,14 +2,14 @@
 //! line, herdr-core through its socket, or Sheprd's tmux server. `terminals`
 //! in `config.toml` chooses; without it, the terminal backend the Sheprd
 //! desktop on this host is set to, so scheduled agents land where the user's
-//! own do; without that either, Herdr 1 when it is installed, as Sheprd
-//! leaves a user's Herdr 1 sessions where they are, else herdr-core.
+//! own do; without that either, herdr-core, or Herdr 1 where it is installed
+//! and herdr-core is not.
 
 use crate::{
     herdr::Herdr, herdr_core::HerdrCore, settings::Settings, sheprd::SheprdDrive, tmux::TmuxDrive,
 };
 use sheprd_automation::report::Terminals;
-use sheprd_backend::TerminalBackend;
+use sheprd_backend::{SavedBackend, TerminalBackend};
 use std::{
     path::Path,
     sync::{Arc, atomic::AtomicBool},
@@ -29,15 +29,12 @@ impl Drive {
         Self::choose(
             settings,
             desktop_backend(),
-            crate::herdr::find().is_absolute(),
+            // Only a host without herdr-core keeps to its Herdr 1.
+            crate::herdr_core::find().is_none() && crate::herdr::find().is_absolute(),
         )
     }
 
-    fn choose(
-        settings: &Settings,
-        desktop: Option<TerminalBackend>,
-        herdr_installed: bool,
-    ) -> Self {
+    fn choose(settings: &Settings, desktop: Option<TerminalBackend>, herdr_alone: bool) -> Self {
         let herdr = || Herdr::new(settings.herdr.clone(), settings.herdr_session.clone());
         let core = || HerdrCore::new(settings.herdr_core.clone());
         let chosen = settings.terminals.or(desktop.map(|backend| match backend {
@@ -51,7 +48,7 @@ impl Drive {
             Some(Terminals::HerdrCore) => Self::HerdrCore(core()),
             Some(Terminals::Tmux) => Self::Tmux(TmuxDrive::new()),
             Some(Terminals::Sheprd) => Self::Sheprd(SheprdDrive::new()),
-            None if settings.herdr.is_some() || herdr_installed => Self::Herdr(herdr()),
+            None if settings.herdr.is_some() || herdr_alone => Self::Herdr(herdr()),
             None => Self::HerdrCore(core()),
         }
     }
@@ -133,19 +130,18 @@ fn settings_text(path: &Path) -> Option<String> {
     )
 }
 
-/// What `terminal_backend`, or the older `herdr_2_terminals`, says in a
-/// settings file, as the app resolves the two. A tmux choice holds even
-/// where this build of the app could not run it: the daemon can.
+/// What `terminal_backend` says in a settings file. A tmux choice holds even
+/// where this build of the app could not run it: the daemon can. Herdr 1 saved
+/// before Herdr 2 became the default says nothing.
 fn backend_in(text: &str) -> Option<TerminalBackend> {
     #[derive(serde::Deserialize)]
     struct Choice {
-        terminal_backend: Option<TerminalBackend>,
-        herdr_2_terminals: Option<bool>,
+        terminal_backend: Option<SavedBackend>,
     }
-    let choice = toml::from_str::<Choice>(text).ok()?;
-    choice.terminal_backend.or(choice
-        .herdr_2_terminals
-        .map(|core| TerminalBackend::selected(None, core, true)))
+    toml::from_str::<Choice>(text)
+        .ok()?
+        .terminal_backend?
+        .choice()
 }
 
 #[cfg(test)]

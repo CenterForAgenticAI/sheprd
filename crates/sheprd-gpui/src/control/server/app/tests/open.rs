@@ -18,6 +18,7 @@ fn open_waits_for_the_local_herdr_and_leaves_no_palette_behind(cx: &mut gpui::Te
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.choose_herdr_1_for_test();
             let response = open_in(view, "/work/herdr".into(), window, cx);
             // The fixture has no local Herdr behind it: the caller may try
             // again, and the window is left as it was.

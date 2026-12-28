@@ -326,6 +326,8 @@ enum CreateNowStep {
         rx: Receiver<bool>,
         probe: Probe,
     },
+    /// Waiting to learn whether the host has herdr-core.
+    AwaitingCore(Pending),
     /// Made on another host by a dispatch job.
     Elsewhere(Box<elsewhere::Dispatching>),
 }
@@ -335,6 +337,7 @@ enum Advance {
     Discover(Box<Discovery>),
     Resolved(Pending, target::Resolved),
     Probed(Probe, bool),
+    AwaitedCore(Pending),
     Arrived(Box<elsewhere::Dispatching>, crate::dispatch::Dispatched),
 }
 
@@ -407,6 +410,9 @@ impl Creating {
                 )),
                 Ok(tmux_ok) => self.advance(start(Advance::Probed(probe, tmux_ok))),
             },
+            CreateNowStep::AwaitingCore(pending) => {
+                self.advance(start(Advance::AwaitedCore(pending)))
+            }
             CreateNowStep::Elsewhere(mut dispatching) => match dispatching.poll() {
                 None => {
                     self.0 = Some(CreateNowStep::Elsewhere(dispatching));
@@ -447,7 +453,7 @@ fn advance_creation(
     };
     let pending = match &advance {
         Advance::Discover(wait) => &wait.pending,
-        Advance::Resolved(pending, _) => pending,
+        Advance::Resolved(pending, _) | Advance::AwaitedCore(pending) => pending,
         Advance::Probed(probe, _) => &probe.pending,
         Advance::Arrived(..) => unreachable!(),
     };
@@ -489,19 +495,8 @@ fn advance_creation(
             prepare(view, index, pending, cx)
         }
         Advance::Arrived(..) => unreachable!(),
-        Advance::Probed(probe, _) => {
-            let backend = view.cli_worktree_backend(index, probe.pending.keeper, cx);
-            let pending = probe.pending;
-            start_worktree_create(
-                view,
-                index,
-                &pending.id,
-                pending.branch,
-                pending.base.as_deref(),
-                backend,
-                cx,
-            )
-            .map(CreateNowStep::Creating)
+        Advance::Probed(Probe { pending, .. }, _) | Advance::AwaitedCore(pending) => {
+            start_on_backend(view, index, pending, cx)
         }
     }
 }
@@ -686,9 +681,28 @@ fn prepare(
         }
         view.core_terminals.record_tmux_state(&host, false);
     }
+    start_on_backend(view, index, pending, cx)
+}
+
+/// Starts `pending` on its backend, or the one to use when it names none,
+/// once it is known whether the shown host has the herdr-core that would be.
+fn start_on_backend(
+    view: &mut SheprdWindow,
+    index: usize,
+    pending: Pending,
+    cx: &mut Context<SheprdWindow>,
+) -> Result<CreateNowStep, Response> {
     let backend = pending
         .backend
         .unwrap_or_else(|| view.cli_worktree_backend(index, pending.keeper, cx));
+    // Another host's Herdr 1 makes no worktree, so there is nothing to wait for.
+    if pending.backend.is_none()
+        && backend == sheprd_backend::WorktreeBackend::CORE
+        && index == view.selected_endpoint
+        && view.awaits_core_check(index, cx)
+    {
+        return Ok(CreateNowStep::AwaitingCore(pending));
+    }
     start_worktree_create(
         view,
         index,

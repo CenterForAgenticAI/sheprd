@@ -423,9 +423,11 @@ impl Config {
                 Preference::ShowChangesPanel(value) => {
                     (None, "show_changes_panel", Some(value.into()))
                 }
-                Preference::TerminalBackend(value) => {
-                    (None, "terminal_backend", Some(value.name().into()))
-                }
+                Preference::TerminalBackend(value) => (
+                    None,
+                    "terminal_backend",
+                    Some(sheprd_backend::SavedBackend::name(value).into()),
+                ),
                 Preference::Herdr2Scrollback(lines) => {
                     (None, "herdr_2_scrollback", Some(i64::from(lines).into()))
                 }

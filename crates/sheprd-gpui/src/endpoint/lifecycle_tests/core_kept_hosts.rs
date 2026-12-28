@@ -1,6 +1,6 @@
 //! A workspace the app keeps on a saved host whose herdr-core turns out to
-//! be missing: it has no Herdr to fall back to, so it goes once empty, and
-//! the host keeps new workspaces in its Herdr from then on.
+//! be missing: it goes once empty, and the host keeps new workspaces in its
+//! Herdr from then on.
 
 use super::*;
 use crate::{

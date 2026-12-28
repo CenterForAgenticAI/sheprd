@@ -92,6 +92,7 @@ fn name_prompts_follow_shared_config_and_label_creations(cx: &mut gpui::TestAppC
         let (endpoint, mut server) = connected_endpoint("ssh:fixture");
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
+                view.choose_herdr_1_for_test();
                 view.endpoints.truncate(1);
                 view.endpoints.push(endpoint);
                 view.selected_endpoint = 1;

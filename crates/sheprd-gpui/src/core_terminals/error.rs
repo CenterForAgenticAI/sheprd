@@ -57,9 +57,17 @@ impl Error {
         matches!(self, Self::Core(error) if error.stale_core())
     }
 
+    /// Whether nothing answered at this computer's core socket.
+    pub(super) fn core_not_running(&self) -> bool {
+        matches!(self, Self::Core(sheprd_core_client::Error::Connect { .. }))
+    }
+
     /// Whether the host has no herdr-core installed, so its tabs stay with
     /// its Herdr until one is.
     pub(crate) fn core_missing(&self) -> bool {
+        if matches!(self, Self::NotBundled) {
+            return true;
+        }
         let Self::Bridge(error) = self else {
             return false;
         };

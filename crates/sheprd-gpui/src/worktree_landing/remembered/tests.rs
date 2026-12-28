@@ -105,3 +105,29 @@ fn the_landing_and_backend_are_recorded_apart(cx: &mut gpui::TestAppContext) {
         assert_eq!(Remembered::landing(cx), Landing::Agent(AgentKind::Codex));
     });
 }
+
+#[test]
+fn herdr_1_recorded_before_herdr_2_was_the_default_is_forgotten() {
+    assert_eq!(
+        parse_saved(br#"{"agent":"codex","backend":"herdr","space_backend":"herdr"}"#).unwrap(),
+        (Landing::Agent(AgentKind::Codex), None, None)
+    );
+    assert_eq!(
+        parse_saved(br#"{"backend":"tmux","space_backend":"herdr"}"#).unwrap(),
+        (
+            Landing::Terminal,
+            Some(Backend::TMUX),
+            Some(TerminalBackend::Tmux)
+        )
+    );
+    // Chosen since, it is kept.
+    let since = Remembered {
+        space_backend: Some(TerminalBackend::Herdr),
+        ..Remembered::default()
+    };
+    let saved = serde_json::to_vec(&since.saved()).unwrap();
+    assert_eq!(
+        parse_saved(&saved).unwrap(),
+        (Landing::Terminal, None, Some(TerminalBackend::Herdr))
+    );
+}

@@ -131,12 +131,18 @@ impl Availability {
 /// The available backend with the most open spaces, breaking ties by the
 /// caller's workspace backend, then the configured terminal backend, then
 /// `ORDER`. Returns `None` when no available backend has any open space.
+/// Herdr 1's spaces do not count where new terminals use Herdr 2: they stay
+/// from before, and would keep every new space on Herdr 1.
 pub(crate) fn most_used(
     counts: Counts,
     caller: Option<TerminalBackend>,
     configured: TerminalBackend,
     available: Availability,
 ) -> Option<TerminalBackend> {
+    let mut counts = counts;
+    if configured == TerminalBackend::Core && available.supports_auto(TerminalBackend::Core) {
+        counts.herdr = 0;
+    }
     let best = ORDER
         .into_iter()
         .filter(|&backend| available.supports_auto(backend))
@@ -371,9 +377,37 @@ impl SheprdWindow {
     }
 
     /// Records `backend` as the terminal backend last used to create a space
-    /// or terminal.
+    /// or terminal. Herdr 1 standing in on a host without herdr-core was not
+    /// chosen, so it does not follow the user to other hosts.
     pub(crate) fn record_space_backend(&self, backend: TerminalBackend, cx: &mut App) {
+        if self.herdr_1_stands_in(backend) {
+            return;
+        }
         crate::worktree_landing::Remembered::record_space_backend(backend, cx);
+    }
+
+    /// Chooses Herdr 1 for new terminals, for tests of what its daemon does.
+    #[cfg(test)]
+    pub(crate) fn choose_herdr_1_for_test(&mut self) {
+        self.config.terminal_backend = TerminalBackend::Herdr;
+        self.config.herdr_2_terminals = false;
+    }
+
+    /// Chooses Herdr 2 for new terminals, which is not every build's default.
+    #[cfg(test)]
+    pub(crate) fn choose_herdr_2_for_test(&mut self) {
+        self.config.terminal_backend = TerminalBackend::Core;
+        self.config.herdr_2_terminals = true;
+    }
+
+    /// Whether `backend` is Herdr 1 used on the shown host only because that
+    /// host has no herdr-core.
+    fn herdr_1_stands_in(&self, backend: TerminalBackend) -> bool {
+        backend == TerminalBackend::Herdr
+            && self.config.terminal_backend == TerminalBackend::Core
+            && self
+                .core_terminals
+                .lacks_core(&Host::of(&scope(&self.endpoints[self.selected_endpoint])))
     }
 
     /// Default terminal transport for a space the app keeps, including T3.

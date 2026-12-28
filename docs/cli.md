@@ -235,7 +235,7 @@ opened a network socket.
 | `machine drag NAME FROM_X FROM_Y TO_X TO_Y [--right]` | Drag with a mouse button held between two screen points |
 | `machine move NAME X Y` | Move the pointer to a screen point without clicking |
 | `machine wait NAME [--timeout S]` | Wait up to `S` seconds (default 10, at most 600) until two consecutive screen frames match. Exits 7 on timeout |
-| `machine type NAME TEXT` | Type text in the machine as from a keyboard, at most 4096 characters at once |
+| `machine type NAME TEXT\|--stdin` | Type text in the machine as from a keyboard, at most 4096 characters at once. With `--stdin`, type the text piped in, as it is: a line ending at its end presses Return, so send it with `printf %s`. Pipe a secret, such as a password, rather than putting it on the command line, which other users of the computer can list; a terminal on standard input is refused |
 | `machine key NAME KEY` | Press a key in the machine, with modifiers: `return`, `escape`, `tab`, `cmd+q`, `cmd+shift+4` |
 | `machine --host HOST VERB ...` | `open`, `start`, `claim`, `release`, `list`, `suspend`, `agent`, `exec`, `screenshot`, `click`, `scroll`, `drag`, `move`, `wait`, `type`, or `key` run by the Sheprd on another Mac this window reaches (a host ID or label), when both slots here are busy (see [Virtual Macs on other computers](#virtual-macs-on-other-computers)). Exits 6 when the user declines, 8 when HOST has no Sheprd running, is too old, or cannot be reached |
 | `orchestrator [--repo PATH]` | Show the Issues section narrowed to your checkout's project, or PATH's |
@@ -943,6 +943,7 @@ sheprd machine exec test-1 -- xcodebuild -scheme App test
 sheprd machine screenshot test-1 /tmp/screen.png
 sheprd machine click test-1 1280 812
 sheprd machine type test-1 "hello"
+printf %s "$PASSWORD" | sheprd machine type test-1 --stdin
 sheprd machine key test-1 cmd+s
 ```
 

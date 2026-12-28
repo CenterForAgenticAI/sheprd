@@ -268,6 +268,8 @@ async fn a_card_link_names_its_card_to_link_previewers_while_it_is_held() {
     let (status, headers, body) = get(format!("/v1/card/{encoded}")).await;
     assert_eq!(status, 200);
     assert_eq!(headers["content-type"], "image/png");
+    // A card holds real conversation text, so it is never shared-cached.
+    assert_eq!(headers["cache-control"], "no-store");
     assert_eq!(&body[..], b"\x89PNG card");
 
     // Unknown, malformed, or gone: the plain page, and no card.
