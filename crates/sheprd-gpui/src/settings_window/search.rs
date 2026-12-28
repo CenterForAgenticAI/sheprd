@@ -95,6 +95,13 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// Whether the window shows `entry` right now, and so may list it.
+    pub(super) fn lists(&self, entry: &catalog::Entry) -> bool {
+        self.offers(entry.section)
+            && self.offers_row(entry.id)
+            && self.available(entry.availability)
+    }
+
     /// Whether the page renders a row needing `availability` right now.
     pub(super) fn available(&self, availability: catalog::Availability) -> bool {
         match availability {
@@ -116,9 +123,7 @@ impl SettingsWindow {
         let default = default_config();
         catalog::CATALOG
             .iter()
-            .filter(|entry| {
-                self.available(entry.availability) && self.is_modified_against(entry.id, default)
-            })
+            .filter(|entry| self.lists(entry) && self.is_modified_against(entry.id, default))
             .count()
     }
 
@@ -134,7 +139,7 @@ impl SettingsWindow {
             .into_iter()
             .filter(|index| {
                 catalog::CATALOG.get(*index).is_some_and(|entry| {
-                    self.available(entry.availability)
+                    self.lists(entry)
                         && match self.search_filter {
                             Filter::All => true,
                             Filter::Modified => {

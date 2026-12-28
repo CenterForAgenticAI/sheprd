@@ -28,7 +28,10 @@ pub enum WindowCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiCommand {
-    Settings(Option<String>),
+    Settings {
+        page: Option<String>,
+        host: Option<String>,
+    },
     Guide {
         text: Option<String>,
         highlight: Option<String>,
@@ -109,7 +112,10 @@ pub(super) fn ui(args: &mut Args) -> Result<UiCommand, CliError> {
         what: "sidebar|statusbar|menubar|font-size|panel|agent-group|traces|tour",
     })?;
     Ok(match verb.to_str() {
-        Some("settings") => UiCommand::Settings(args.optional_text()?),
+        Some("settings") => UiCommand::Settings {
+            host: args.text_option("--host")?,
+            page: args.optional_text()?,
+        },
         Some("highlight") => UiCommand::Guide {
             text: None,
             highlight: Some(args.required_text("ROW_ID")?),

@@ -1,7 +1,6 @@
 //! The editor a herdr-core pane runs: the program's words, not a typed line.
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 /// Runs `argv` as herdr-core would, with a fake `editor` as `$EDITOR`, and
 /// returns the arguments that editor got.
@@ -9,15 +8,17 @@ fn ran(argv: &[String]) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("args");
     let program = dir.path().join("vim");
-    std::fs::write(
+    // Not written by this process: a sibling test's fork would keep it open
+    // and Linux refuses to run a file open for writing.
+    crate::test_executable::write(
         &program,
         format!(
             "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n",
             out.display()
         ),
+        0o755,
     )
     .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let status = std::process::Command::new(&argv[0])
         .args(&argv[1..])
         .env_remove("VISUAL")

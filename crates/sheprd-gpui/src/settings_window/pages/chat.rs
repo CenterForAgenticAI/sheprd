@@ -22,17 +22,14 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let page = div().flex().flex_col();
-        let drill_section = div()
-            .flex()
-            .flex_col()
-            .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
-            .child(self.drill_card(
-                &[(
-                    "chat-drill-text-shortcuts",
-                    super::super::Section::TextShortcuts,
-                )],
-                cx,
-            ));
+        let shortcuts = super::super::Section::TextShortcuts;
+        let drill_section = self.offers(shortcuts).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
+                .child(self.drill_card(&[("chat-drill-text-shortcuts", shortcuts)], cx))
+        });
         if !self.config.features.acp_chats {
             return page
                 .child(
@@ -40,7 +37,7 @@ impl SettingsWindow {
                         .debug_selector(|| "chat-off".into())
                         .child(self.control_note(fl!("settings-chat-off"))),
                 )
-                .child(drill_section);
+                .children(drill_section);
         }
         let enabled = !self.quitting && self.closing.is_none();
         let chat = &self.config.chat;
@@ -354,7 +351,7 @@ impl SettingsWindow {
             .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
             .child(code_card)
             .child(self.long_text_controls(cx))
-            .child(drill_section)
+            .children(drill_section)
             .children(self.render_chat_env_controls(cx))
     }
 

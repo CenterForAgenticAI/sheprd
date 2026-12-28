@@ -778,7 +778,8 @@ Keep text brief: the banner has at most three lines including its source.
 `phone highlight TARGET --device ID` just points out a control.
 
 On desktop, `ui settings --json` opens Settings and lists its available page
-names and row IDs. Use `ui settings PAGE`, `ui highlight ROW_ID`, and
+names and row IDs. `ui settings [PAGE] --host HOST` shows the settings saved on
+that SSH or WSL host instead. Use `ui settings PAGE`, `ui highlight ROW_ID`, and
 `ui guide TEXT --highlight ROW_ID` for the same flow; repeat `ui guide TEXT`
 to update it and `ui guide --clear` when finished. Guidance belongs to the
 caller's window. These commands navigate and explain; they do not change

@@ -2,7 +2,7 @@
 //! The sidebar host header's context menu. Saved SSH devices and cloud devices
 //! have this one, each with the actions its kind supports; a WSL
 //! distribution's only offers its removal (see `wsl`). Local is always
-//! present, so it offers only its grouping and mute, and an explicit socket is
+//! present, so it offers only its grouping, settings, and mute, and an explicit socket is
 //! not in the catalog.
 use super::setup;
 use crate::i18n::fl;
@@ -343,6 +343,18 @@ impl SheprdWindow {
                 return;
             }
             Action::Theme => self.open_device_theme(window, cx),
+            Action::Settings => {
+                let place = self
+                    .menu
+                    .host
+                    .as_ref()
+                    .and_then(|host| self.settings_place(&host.id));
+                self.dismiss_menu(window, cx);
+                if let Some(place) = place {
+                    crate::settings_window::open_place(cx.entity().downgrade(), place, cx);
+                }
+                return;
+            }
             Action::Tags(mode) => self.open_device_tags(mode, window, cx),
             #[cfg(feature = "cloud")]
             Action::ProviderSettings => {
@@ -387,6 +399,16 @@ impl SheprdWindow {
             }
         }
         cx.notify();
+    }
+
+    /// Whose settings the endpoint `id` has: this computer's, or its host's.
+    pub(crate) fn settings_place(&self, id: &str) -> Option<crate::settings_window::Place> {
+        let endpoint = self.endpoints.iter().find(|endpoint| endpoint.id == id)?;
+        if endpoint.connection.target.is_remote() {
+            crate::settings_window::endpoint_place(endpoint)
+        } else {
+            Some(crate::settings_window::Place::Here)
+        }
     }
 
     /// Saves the other choice. The reload that follows the save applies it, in

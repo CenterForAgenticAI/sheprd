@@ -58,9 +58,14 @@ impl SettingsWindow {
         items: &[(&'static str, super::Section)],
         cx: &mut Context<Self>,
     ) -> Div {
+        let items: Vec<_> = items
+            .iter()
+            .copied()
+            .filter(|&(_, target)| self.offers(target))
+            .collect();
         let total = items.len();
         let mut card = ui::flush_card(&self.theme);
-        for (index, &(id, target)) in items.iter().enumerate() {
+        for (index, (id, target)) in items.into_iter().enumerate() {
             card = card.child(self.drill_row(id, target, None, index == 0, index + 1 == total, cx));
         }
         card

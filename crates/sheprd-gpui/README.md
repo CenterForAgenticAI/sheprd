@@ -1095,6 +1095,19 @@ explicitly with `HERDR_CONFIG_PATH` when needed. These are local preferences,
 not a remote daemon's configuration: a socket does not expose the daemon's config
 path or effective settings. General displays the shared file and reload control.
 
+Settings can also edit the files saved **on another host**: choose it under
+**Settings for** above the section list, or **Settings…** in a host header's
+right-click menu, or run `sheprd ui settings --host HOST`. The pages then show
+that host's own `config-gpui.toml` and `config.toml`, read over SSH (or `wsl`),
+and each change is written back to them. The window edits a private copy, so
+controls answer at once; the footer says when the change reached the host. A
+file someone changed on the host meanwhile is never overwritten: the window
+shows the host's version and says the change was not saved. Changing Herdr's
+file asks the host's daemon to reload it. Nothing here changes how this app
+looks or behaves. Pages about this computer, such as Providers and Remote
+control, are left out, and hosts reached through a cloud provider are not
+offered.
+
 This follows Herdr's own client/server split, which `herdr --remote` uses too.
 Selecting a different device does not change which settings apply:
 
@@ -1120,7 +1133,8 @@ Keybindings stay local on an SSH device, as with Herdr's default
 `--remote-keybindings local`. **Use server keybindings** in a device's
 right-click menu is the equivalent of `--remote-keybindings server`: that
 device's published `[keys]` profile applies while it is selected (see
-Supported below). The GUI never reads a remote host's `config.toml`.
+Supported below). The GUI applies nothing from a remote host's `config.toml`;
+it reads the file only to show it in Settings.
 
 Shared saves preserve comments and unknown keys, reject conflicting external
 edits and unsafe paths, and run off the UI thread. A symlinked `config.toml`, or

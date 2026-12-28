@@ -19,7 +19,7 @@ fn failures_show_their_ssh_cause_once() {
         crate::herdr_settings::Error::Remote(sheprd_client::Error::ScriptTimeout).into();
     assert_eq!(
         describe(&error),
-        "could not reach the host's Herdr config: host script made no progress before its deadline"
+        "could not reach the host's settings: host script made no progress before its deadline"
     );
 }
 
@@ -84,7 +84,7 @@ fn saves_start_only_from_a_settled_read_and_survive_reload() -> anyhow::Result<(
     ));
     assert!(matches!(
         &remote.hosts()[0].state,
-        HostState::Failed(text) if text == "the host's Herdr config changed; reload before saving"
+        HostState::Failed(text) if text == "the host's settings changed; reload before saving"
     ));
     assert!(
         remote.begin_save("a").is_none(),

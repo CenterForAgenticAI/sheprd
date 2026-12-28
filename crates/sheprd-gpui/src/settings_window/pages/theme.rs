@@ -272,6 +272,9 @@ impl SettingsWindow {
     /// A button that opens the saved theme when it is a file.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn theme_open_file(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.host.is_some() {
+            return None;
+        }
         let path = theme_file(self.edited_theme())?;
         Some(
             div().mt(px(8.)).flex().child(

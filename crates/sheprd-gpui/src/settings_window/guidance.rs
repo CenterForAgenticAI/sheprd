@@ -6,7 +6,8 @@ use crate::{
         app::{Reply, SettingsTarget, UiOp},
     },
     settings_window::{
-        Section, SettingsWindow, SettingsWindowHandle, catalog, open_now, search::RowBounds,
+        Place, Section, SettingsWindow, SettingsWindowHandle, catalog, open::once_switched,
+        open_now, search::RowBounds,
     },
 };
 use gpui::{prelude::*, *};
@@ -36,12 +37,16 @@ fn apply_settled(
         Ok(shown) => shown,
         Err(response) => return respond(response),
     };
-    open_now(source.clone(), cx);
-    crate::opening::settled(move |cx| respond(show(&source, shown, cx)), cx);
+    open_now(source.clone(), shown.place.clone(), cx);
+    crate::opening::settled(
+        move |cx| once_switched(move |cx| respond(show(&source, shown, cx)), cx),
+        cx,
+    );
 }
 
 /// What Settings shows once it is open.
 struct Shown {
+    place: Place,
     #[cfg(feature = "mcp")]
     review: Option<(String, crate::control::protocol::app::McpAction)>,
     guide: Entity<agent_guidance::State>,
@@ -59,6 +64,7 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
     let guide = owner.read(cx).agent_guidance.clone();
     #[cfg(feature = "mcp")]
     let mut review = None;
+    let mut place = Place::Here;
     let (page, text, target) = match op {
         #[cfg(feature = "mcp")]
         UiOp::Mcp { name, action } if sheprd_mcp::gateway::valid_name(&name) => {
@@ -104,7 +110,18 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
             }
             (None, text, target)
         }
-        UiOp::Settings { page } => {
+        UiOp::Settings { page, host } => {
+            if let Some(host) = host {
+                let view = owner.read(cx);
+                let id = crate::control::server::named_host(view, &host)?.id.clone();
+                place = view.settings_place(&id).ok_or_else(|| {
+                    Response::error(
+                        ErrorCode::Unsupported,
+                        // i18n: data
+                        "Settings can only be read from SSH and WSL hosts",
+                    )
+                })?;
+            }
             let section = match page {
                 Some(page) => match Section::ALL
                     .iter()
@@ -122,6 +139,15 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
                 },
                 None => None,
             };
+            if matches!(place, Place::Host(_))
+                && section.is_some_and(|section| !section.for_hosts())
+            {
+                return Err(Response::error(
+                    ErrorCode::Unsupported,
+                    // i18n: data
+                    "That page is about this computer; leave out --host",
+                ));
+            }
             (section, None, None)
         }
         _ => {
@@ -133,6 +159,7 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
         }
     };
     Ok(Shown {
+        place,
         #[cfg(feature = "mcp")]
         review,
         guide,
@@ -144,6 +171,7 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
 
 fn show(source: &WeakEntity<SheprdWindow>, shown: Shown, cx: &mut App) -> Response {
     let Shown {
+        place,
         #[cfg(feature = "mcp")]
         review,
         guide,
@@ -161,9 +189,17 @@ fn show(source: &WeakEntity<SheprdWindow>, shown: Shown, cx: &mut App) -> Respon
                 // i18n: data
                 return Response::error(ErrorCode::Busy, "Settings is busy in another window");
             }
+            if !view.place().same(&place) {
+                // i18n: data
+                return Response::error(
+                    ErrorCode::Busy,
+                    // i18n: data
+                    "Settings could not save what it shows; look at its window",
+                );
+            }
             if let Some(index) = target {
                 let entry = &catalog::CATALOG[index];
-                if !view.available(entry.availability) {
+                if !view.lists(entry) {
                     return Response::error(
                         ErrorCode::Unsupported,
                         // i18n: data
@@ -190,11 +226,12 @@ fn show(source: &WeakEntity<SheprdWindow>, shown: Shown, cx: &mut App) -> Respon
                     reply: Reply::SettingsTargets {
                         pages: Section::ALL
                             .iter()
+                            .filter(|page| view.offers(**page))
                             .map(|page| page.name().to_owned())
                             .collect(),
                         rows: catalog::CATALOG
                             .iter()
-                            .filter(|entry| view.available(entry.availability))
+                            .filter(|entry| view.lists(entry))
                             .map(|entry| SettingsTarget {
                                 id: entry.id.to_owned(),
                                 page: entry.section.name().to_owned(),
@@ -218,9 +255,7 @@ impl SettingsWindow {
         let target = guide?.read(cx).target?;
         if self.showing_search()
             || !catalog::CATALOG.iter().any(|entry| {
-                entry.id == target
-                    && entry.section == self.section
-                    && self.available(entry.availability)
+                entry.id == target && entry.section == self.section && self.lists(entry)
             })
         {
             return None;

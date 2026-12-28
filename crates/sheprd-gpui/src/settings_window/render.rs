@@ -21,7 +21,10 @@ impl Render for SettingsWindow {
             self.section.label()
         };
         self.viewport_width = f32::from(window.viewport_size().width);
-        let content = if searching {
+        let waiting = self.host_waiting(cx);
+        let content = if let Some(waiting) = waiting {
+            waiting
+        } else if searching {
             self.render_search_results(cx)
         } else {
             match self.section {
@@ -94,7 +97,7 @@ impl Render for SettingsWindow {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .text_font(&self.config.ui)
+            .text_font(self.ui_font())
             .text_size(px(12.))
             .line_height(px(18.))
             .bg(rgb(theme.background))

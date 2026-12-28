@@ -140,6 +140,7 @@ impl SettingsWindow {
             .map(|mode| self.layout_operation(mode));
         let code = self.take_shutdown_code_url();
         let sidebar = self.take_shutdown_sidebar();
+        let mirror = self.mirror();
         let completion = self.save_completion.take();
         let executor = cx.background_executor().clone();
         cx.background_executor().spawn(async move {
@@ -164,21 +165,30 @@ impl SettingsWindow {
                     }
                 }
             }
-            let sizes = if pending.is_empty() {
-                Ok(())
-            } else {
-                write(pending)
+            let finish = move || {
+                let sizes = if pending.is_empty() {
+                    Ok(())
+                } else {
+                    write(pending)
+                };
+                let theme = theme.map_or(Ok(()), |theme| theme(shared));
+                let layout = layout.map_or(Ok(()), |write| write());
+                let code = code.map_or(Ok(()), |write| write());
+                let sidebar = sidebar.map_or(Ok(()), |write| write());
+                preceding
+                    .and(sizes)
+                    .and(theme)
+                    .and(layout)
+                    .and(sidebar)
+                    .and(code)
             };
-            let theme = theme.map_or(Ok(()), |theme| theme(shared));
-            let layout = layout.map_or(Ok(()), |write| write());
-            let code = code.map_or(Ok(()), |write| write());
-            let sidebar = sidebar.map_or(Ok(()), |write| write());
-            preceding
-                .and(sizes)
-                .and(theme)
-                .and(layout)
-                .and(sidebar)
-                .and(code)
+            match mirror {
+                Some(mirror) => {
+                    let saved = mirror.edit(finish);
+                    saved.and(mirror.push().map(drop))
+                }
+                None => finish(),
+            }
         })
     }
 
@@ -205,7 +215,12 @@ impl SettingsWindow {
         );
         let text_system = cx.text_system().clone();
         let installed = self.installed_fonts.clone();
+        // A host's settings neither pick this window's theme nor its fonts.
+        let host = self.mirror().map(|mirror| (mirror, self.theme.clone()));
         move || {
+            if let Some((mirror, theme)) = host {
+                return mirror.load(theme);
+            }
             let mut config = Config::load()?;
             config.resolve_fonts(|| {
                 installed
@@ -241,6 +256,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn apply_loaded(&mut self, loaded: crate::Result<Loaded>, cx: &mut Context<Self>) {
+        if self.host.is_some() {
+            return self.apply_host_loaded(loaded, cx);
+        }
         self.load_revision = self.load_revision.wrapping_add(1);
         // A released slider's save has reloaded, or a reload with no save
         // replaced a drag that never ended: either way show the file.
@@ -323,6 +341,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.host.is_some() {
+            return self.reload_host(cx);
+        }
         let load = self.loader(cx);
         self.reload_everything(load, cx);
     }
@@ -415,6 +436,15 @@ impl SettingsWindow {
         if self.busy() {
             return;
         }
+        let mirror = self.mirror();
+        if self.host.is_some() && mirror.is_none() {
+            // Not read yet: there is nothing to change.
+            return;
+        }
+        let operation = move || match mirror {
+            Some(mirror) => mirror.edit(operation),
+            None => operation(),
+        };
         self.saving = true;
         self.error = None;
         let retained = cx.entity();
@@ -460,6 +490,7 @@ impl SettingsWindow {
                 let sidebar_save = this.sidebar_saving.take();
                 if saved.is_err() {
                     this.closing = None;
+                    this.next = None;
                     this.flushing = false;
                     // A failed write keeps its draft for close or Save now,
                     // rather than retrying on every completion.
@@ -479,6 +510,9 @@ impl SettingsWindow {
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 this.finish_external_mcp_save(saved.is_ok(), cx);
                 this.apply_loaded(loaded, cx);
+                if saved.is_ok() {
+                    this.push_to_host(cx);
+                }
                 if sidebar_saved {
                     this.broadcast_sidebar(cx);
                 }
@@ -502,10 +536,11 @@ impl SettingsWindow {
                 if let Err(error) = &saved {
                     this.error = Some(fl!("settings-error-save", error = error.localize()));
                 }
+                let here = this.host.is_none();
                 let _ = this.source.update(cx, |source, _| {
                     // The source's guarded file watcher owns applying changes.
                     // Direct loads here can overwrite its active picker preview.
-                    if shared && saved.is_ok() {
+                    if shared && here && saved.is_ok() {
                         // Use the existing connection, without stealing its response
                         // lane. While another device is shown the reload waits for
                         // this computer's to be shown again.
