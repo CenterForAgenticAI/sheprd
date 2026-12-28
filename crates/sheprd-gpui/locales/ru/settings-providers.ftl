@@ -29,6 +29,23 @@ settings-providers-github-token-description = Вставьте персонал�
 settings-providers-github-token-placeholder = ghp_… или github_pat_…
 settings-providers-github-token-save = Сохранить токен
 settings-providers-github-env-notice = Используется токен из GH_TOKEN или GITHUB_TOKEN в окружении.
+settings-providers-github-limits-section = Лимиты запросов API
+settings-providers-github-limits-ok = Без ограничений
+settings-providers-github-limits-blocked = Лимит исчерпан
+settings-providers-github-limits-unknown = GitHub ещё не сообщил об использовании.
+settings-providers-github-limits-points = Использовано единиц GraphQL: { $used } из { $limit } · осталось { $remaining }
+settings-providers-github-limits-requests = Использовано запросов: { $used } из { $limit } · осталось { $remaining }
+settings-providers-github-limits-reset = { $usage } · сброс в { $time }
+settings-providers-github-limits-retry = GitHub отклоняет запросы этого аккаунта. Повтор через { $minutes } мин.
+settings-providers-github-limits-updates = Проверка обновлений (без аккаунта)
+settings-providers-github-limits-updates-blocked = GitHub отклоняет проверки обновлений из этой сети до сброса. У ваших аккаунтов свои лимиты.
+settings-providers-github-limits-updates-note = Sheprd проверяет обновления без входа в аккаунт. GitHub считает эти запросы по публичному IP-адресу, общему для всей вашей сети.
+settings-providers-github-unused-title = Неиспользуемые входы
+settings-providers-github-unused-note = Не использовались в запросах не менее часа: { $names }. При выходе сохранённые данные входа удаляются с этого компьютера, а их репозитории читаются через основной аккаунт.
+settings-providers-github-unused-place = @{ $login } ({ $place })
+settings-providers-github-unused-sign-out = Выйти из неиспользуемых ({ $count })
+settings-providers-github-unused-confirm = Подтвердить выход ({ $count })
+settings-providers-github-unused-cancel = Отмена
 
 ## GitLab
 settings-providers-gitlab-section = Инстансы GitLab

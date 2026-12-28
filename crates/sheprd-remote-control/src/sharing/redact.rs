@@ -64,7 +64,7 @@ fn is_private_field(line: &str) -> bool {
 /// A code fence: its marker, backtick or tilde, and how long a run of it
 /// opened the fence, as Markdown readers of a reply see it.
 #[derive(Clone, Copy)]
-struct Fence {
+pub(super) struct Fence {
     marker: char,
     length: usize,
 }
@@ -73,7 +73,7 @@ impl Fence {
     /// The fence `line` opens: three or more backticks or tildes, indented
     /// by three spaces at most. A backtick run with another backtick after
     /// it is inline code, not a fence.
-    fn open(line: &str) -> Option<Self> {
+    pub(super) fn open(line: &str) -> Option<Self> {
         let trimmed = line.trim_start_matches(' ');
         if line.len() - trimmed.len() > 3 {
             return None;
@@ -88,7 +88,7 @@ impl Fence {
     /// (`chat/rich/fence.rs`): at most three spaces, then at least as many
     /// of its marker, then only spaces or tabs. Reading a fence as closed
     /// where the owner's chat does not would end a private block early.
-    fn closes(self, line: &str) -> bool {
+    pub(super) fn closes(self, line: &str) -> bool {
         let close = line.trim_end_matches([' ', '\t', '\r', '\n']);
         let run = close.trim_start_matches(' ');
         close.len() - run.len() <= 3

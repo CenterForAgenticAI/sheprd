@@ -1183,6 +1183,10 @@ desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
 sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
 pull request's description, never runs: it shows as code.
 
+A web page of a shared session runs components too, and draws their diagrams
+with the same crate and caps, in the page's light or dark palette. Its
+**Source** button shows the code, as does a diagram that does not draw.
+
 ```sheprd-luau
 local ui = require("@sheprd/ui")
 return sheprd.mod {
@@ -1393,6 +1397,12 @@ The rule for a line
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
+
+A [shared page](session-sharing-plan.md) shows a suggested text shortcut by
+its title, or by the start of its text when it has none, as the owner's chip
+does. The computer sharing the chat writes the title in place of the id, so
+the rest of the shortcut's text is never sent. A shortcut it does not hold is
+left out.
 
 When a reply ends with a question, the agent gives its likely answers as
 `::next` lines, the one it recommends first, such as `::next Yes, start with

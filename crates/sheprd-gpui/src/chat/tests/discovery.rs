@@ -353,7 +353,7 @@ fn the_remote_script_prefers_the_new_name_then_folders_then_path() {
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &remote_program_script("connect \"a b\"")])
             .env("HOME", home.path())
-            // Alone, as a package installed here would answer from `/usr/bin`.
+            // Only the test's folder: `/usr/bin` may hold an installed Sheprd.
             .env("PATH", &on_path)
             .output()
             .unwrap();

@@ -11,12 +11,13 @@ use crate::{
         ShareCard, ShareCreated, ShareHistory, ShareLink, ShareMode, SharePreview, ShareSource,
         ShareSummary,
     },
+    control::shortcuts::TextShortcuts,
     hub::{Chat, Event, Hub},
     relay::Relays,
     sharing::{
         Content, Error, GrantId, History, MAX_LIFETIME, Result, ShareId,
         gateway::{Publish, Route},
-        link, remote, static_share,
+        link, remote, shortcuts, static_share,
         worker::{Feed, Owner, Snapshot},
     },
     web::now_ms,
@@ -156,6 +157,8 @@ pub(crate) struct Service {
     live: Mutex<BTreeMap<ShareId, LiveShare>>,
     static_shares: Mutex<static_share::StaticStore>,
     approved: approved::Approved,
+    /// The owner's text shortcuts, whose titles guests read.
+    shortcuts: watch::Receiver<TextShortcuts>,
 }
 
 impl Service {
@@ -186,7 +189,18 @@ impl Service {
             live: Mutex::new(BTreeMap::new()),
             static_shares: Mutex::new(static_shares),
             approved: approved::Approved::default(),
+            shortcuts: watch::channel(TextShortcuts::default()).1,
         })
+    }
+
+    /// Names the shortcuts replies suggest by their titles in `shortcuts`.
+    pub(crate) fn with_shortcuts(mut self, shortcuts: watch::Receiver<TextShortcuts>) -> Self {
+        self.shortcuts = shortcuts;
+        self
+    }
+
+    fn named(&self, transcript: Transcript) -> Arc<Transcript> {
+        shortcuts::named(Arc::new(transcript), &self.shortcuts.borrow())
     }
 
     /// Non-secret summaries of currently active live and static shares.
@@ -252,7 +266,7 @@ impl Service {
         self.approve(
             pane,
             policy.card,
-            project_preview(&transcript, policy, expires_ms),
+            project_preview(&self.named(transcript), policy, expires_ms),
         )
     }
 
@@ -276,7 +290,7 @@ impl Service {
         self.approve(
             pane,
             policy.card,
-            project_preview(&transcript, policy, expires_ms),
+            project_preview(&self.named(transcript), policy, expires_ms),
         )
     }
 
@@ -344,7 +358,7 @@ impl Service {
             return self
                 .create_static_with(
                     request.pane,
-                    &transcript,
+                    &self.named(transcript),
                     &relay,
                     relays.pin(&relay),
                     connection,
@@ -361,7 +375,7 @@ impl Service {
             chat: Arc::clone(&chat),
             remote: remote_chat.is_some(),
         };
-        let (feed, feed_task) = feed_from_chat(endpoint_id, chat);
+        let (feed, feed_task) = feed_from_chat(endpoint_id, chat, self.shortcuts.clone());
         if feed.borrow().is_none() {
             feed_task.abort();
             close_remote(remote_chat);
@@ -857,16 +871,21 @@ fn to_history(history: ShareHistory) -> History {
 
 /// Bridges a live `Hub` chat into the coalesced `watch::Receiver<Option<Snapshot>>`
 /// expected by `sharing::worker::Owner`.
-pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, JoinHandle<()>) {
+fn feed_from_chat(
+    endpoint: EndpointId,
+    chat: Arc<Chat>,
+    shortcuts: watch::Receiver<TextShortcuts>,
+) -> (Feed, JoinHandle<()>) {
+    let snapshot = move |cursor, transcript| Snapshot {
+        endpoint: endpoint.clone(),
+        cursor,
+        transcript: shortcuts::named(transcript, &shortcuts.borrow()),
+    };
     let (view, mut events) = chat.subscribe();
     let (mut current, mut current_cursor) = chat.base();
     let initial = current_cursor
         .filter(|_| view.connected && !chat.is_closed())
-        .map(|cursor| Snapshot {
-            endpoint: endpoint.clone(),
-            cursor,
-            transcript: Arc::new(current.clone()),
-        });
+        .map(|cursor| snapshot(cursor, Arc::new(current.clone())));
     let (tx, rx) = watch::channel(initial);
     let handle = tokio::spawn(async move {
         loop {
@@ -874,11 +893,7 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
                 Ok(Event::Reset { transcript, cursor }) => {
                     current = (*transcript).clone();
                     current_cursor = Some(cursor);
-                    let _ = tx.send(Some(Snapshot {
-                        endpoint: endpoint.clone(),
-                        cursor,
-                        transcript,
-                    }));
+                    let _ = tx.send(Some(snapshot(cursor, transcript)));
                 }
                 Ok(Event::Change { change, cursor }) => {
                     if let Some(prev) = current_cursor
@@ -897,11 +912,7 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
                         current_cursor = base_cursor;
                     }
                     if let Some(cursor) = current_cursor {
-                        let _ = tx.send(Some(Snapshot {
-                            endpoint: endpoint.clone(),
-                            cursor,
-                            transcript: Arc::new(current.clone()),
-                        }));
+                        let _ = tx.send(Some(snapshot(cursor, Arc::new(current.clone()))));
                     }
                 }
                 Ok(Event::Connection) => {
@@ -915,11 +926,8 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
                     let (base, base_cursor) = chat.base();
                     current = base;
                     current_cursor = base_cursor;
-                    let snap = current_cursor.map(|cursor| Snapshot {
-                        endpoint: endpoint.clone(),
-                        cursor,
-                        transcript: Arc::new(current.clone()),
-                    });
+                    let snap =
+                        current_cursor.map(|cursor| snapshot(cursor, Arc::new(current.clone())));
                     let _ = tx.send(snap);
                 }
                 Err(RecvError::Closed) => {

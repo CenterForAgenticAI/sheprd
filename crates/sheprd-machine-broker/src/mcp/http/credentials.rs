@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn only_selected_saved_keys_survive_expiry_and_restart() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::private_dir();
         let temp = dir.path().join("temporary.json");
         let control = TokenStore::new(dir.path().join("control.json"));
         let view = TokenStore::new(dir.path().join("view.json"));

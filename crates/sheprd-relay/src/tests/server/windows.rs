@@ -87,11 +87,9 @@ async fn small_phone(relay: &Relay) -> Connection {
         .unwrap()
 }
 
-/// How much more than the small window a distant phone gets in flight as it
-/// uploads, or downloads: the first time that is over `enough`, or the most
-/// it was in a while. What is in flight is the speed times the round trip as
-/// it really is, so a slow machine or a coarse timer does not count.
-async fn gain(seed: u8, uploads: bool, enough: f64) -> f64 {
+/// How many times faster than the small window could ever be a distant
+/// phone uploads, or downloads.
+async fn gain(seed: u8, uploads: bool) -> f64 {
     let relay = start_both(&options(Limits {
         session_bandwidth: 0,
         total_bandwidth: 0,
@@ -107,6 +105,9 @@ async fn gain(seed: u8, uploads: bool, enough: f64) -> f64 {
     let ((dialed, to_computer, from_computer), (to_phone, from_phone)) =
         tokio::join!(quic_dial(&phone, route), quic_accept(listener));
     assert_eq!(dialed, Status::Ok);
+    // What the small window is held to is the round trip there is, read while
+    // nothing queues: a coarse timer, as on Windows, delays datagrams longer.
+    let round_trip = phone.rtt().max(2 * DELAY);
     let (mut send, mut recv, _open) = if uploads {
         (to_computer, from_phone, (to_phone, from_computer))
     } else {
@@ -116,30 +117,30 @@ async fn gain(seed: u8, uploads: bool, enough: f64) -> f64 {
         let chunk = vec![1; 64 * 1024];
         while send.write_all(&chunk).await.is_ok() {}
     });
+    // Past the first seconds, which the windows take to grow.
     let mut buffer = vec![0; 256 * 1024];
-    let mut most = 0.0_f64;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while most <= enough && Instant::now() < deadline {
-        let (started, mut moved) = (Instant::now(), 0);
-        while started.elapsed() < Duration::from_secs(1) {
-            moved += recv.read(&mut buffer).await.unwrap().unwrap();
-        }
-        let round_trips = started.elapsed().as_secs_f64() / phone.rtt().as_secs_f64();
-        let gain = moved as f64 / (f64::from(BASE + SESSION) * round_trips);
-        println!("uploads: {uploads}, {moved} bytes in a second, gain {gain:.1}");
-        most = most.max(gain);
+    let settled = Instant::now() + Duration::from_millis(2_500);
+    while Instant::now() < settled {
+        recv.read(&mut buffer).await.unwrap().unwrap();
+    }
+    let (started, mut moved) = (Instant::now(), 0);
+    while started.elapsed() < Duration::from_secs(1) {
+        moved += recv.read(&mut buffer).await.unwrap().unwrap();
     }
     writer.abort();
-    most
+    let round_trips = started.elapsed().as_secs_f64() / round_trip.as_secs_f64();
+    let gain = moved as f64 / (f64::from(BASE + SESSION) * round_trips);
+    println!("uploads: {uploads}, {moved} bytes in a second over {round_trip:?}, gain {gain:.1}");
+    gain
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distant_session_outgrows_the_small_window() {
-    // One after the other, so neither takes the machine from the other.
-    for (seed, uploads) in [(61, true), (63, false)] {
-        let gain = gain(seed, uploads, 1.5).await;
-        assert!(gain > 1.5, "uploads: {uploads}, {gain:.1}");
-    }
+    // One at a time: together they compete for the processor, not the windows.
+    let up = gain(61, true).await;
+    let down = gain(63, false).await;
+    assert!(up > 1.5, "{up:.1}");
+    assert!(down > 1.5, "{down:.1}");
 }
 
 /// A computer listening that takes hardly any bytes it has not read.
