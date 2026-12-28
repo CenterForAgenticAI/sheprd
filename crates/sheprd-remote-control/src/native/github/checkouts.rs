@@ -200,6 +200,10 @@ fn tracked(cwd: &Path, branch: &str, checkout: &Checkout) -> Option<Repository> 
     )
     .ok()?;
     let remote = remote.trim();
+    // Before the limit on names: a URL holding a token is often longer.
+    if let Some(repository) = remote::parse(remote) {
+        return Some(repository);
+    }
     match remote {
         "origin" => checkout.origin.clone(),
         "upstream" => checkout.upstream.clone(),
@@ -211,11 +215,11 @@ fn tracked(cwd: &Path, branch: &str, checkout: &Checkout) -> Option<Repository> 
         {
             None
         }
-        _ => remote::parse(remote).or_else(|| {
+        _ => {
             let url = git(cwd, &["config", "--get", &format!("remote.{remote}.url")]).ok()?;
             // `--get` prints the last value, as Git itself uses.
             remote::parse(url.trim())
-        }),
+        }
     }
 }
 
