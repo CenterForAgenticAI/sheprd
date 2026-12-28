@@ -831,6 +831,7 @@ fn install(
         if let Some(pane) = view.chats.pane_mut(PANE) {
             pane.composer = Some(input);
             pane.attachments = options.attach.clone();
+            pane.sync_markers(cx);
         }
     }
     if options.case == "resume" {

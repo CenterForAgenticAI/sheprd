@@ -474,9 +474,17 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let mut images = Vec::new();
         let mut by_path = Vec::new();
-        for (path, item) in prepared {
+        let markers = sheprd_chat_protocol::file_markers(attachments.iter().map(Attachment::name));
+        for ((path, item), marker) in prepared.into_iter().zip(markers) {
             if item.image.is_none() {
                 by_path.push(std::path::PathBuf::from(path));
+            }
+            // A picture goes out as bytes alone, so one the text points at
+            // is named by its place among the pictures: some agents take
+            // those apart from the text.
+            if item.image.is_some() && text.contains(&marker) {
+                let label = format!("Attached picture {} is {marker}.", images.len() + 1);
+                blocks.push(wire::ContentBlock::Text(wire::TextContent::new(label)));
             }
             images.extend(item.image);
             if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {

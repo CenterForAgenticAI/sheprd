@@ -22,6 +22,7 @@ use std::{
 
 /// One drop's files on their way to a host.
 pub(crate) struct Upload {
+    id: u64,
     names: Vec<String>,
     progress: Arc<Progress>,
 }
@@ -59,10 +60,17 @@ impl Upload {
                     .into_owned()
             })
             .collect();
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             names,
             progress: Arc::default(),
         }
+    }
+
+    /// Tells it from every other upload of this run.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
     }
 
     pub(crate) fn reporter(&self) -> Reporter {
