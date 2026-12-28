@@ -294,15 +294,11 @@ fn a_generated_worktree_workspace_is_renamed_once_on_first_prompt() {
 }
 
 #[test]
-fn files_never_name_a_generated_worktree_workspace() {
+fn a_prompt_without_words_leaves_a_generated_workspace_to_the_next() {
     let (fake, reporter) = with_workspace("Claude", "worktree-green-meadow-54ab", true, 0);
-    // Files alone name nothing: the next prompt does.
-    reporter
-        .handle()
-        .prompt("[shot.png]\n\u{1f4ce} shot.png".to_owned());
-    reporter
-        .handle()
-        .prompt("fix [shot.png] the tab\n\u{1f4ce} shot.png".to_owned());
+    // What a prompt of files alone reports.
+    reporter.handle().prompt(String::new());
+    reporter.handle().prompt("fix the tab".to_owned());
     fake.until("workspace.rename");
     assert_eq!(fake.label(), "fix the tab");
     assert_eq!(fake.workspace_label(), "fix the tab");

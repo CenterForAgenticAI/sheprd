@@ -546,11 +546,12 @@ pub(crate) fn terminal_title(transcript: &Transcript) -> Option<String> {
         .iter()
         .rev()
         .find_map(|entry| match &entry.kind {
-            sheprd_chat_protocol::EntryKind::User { text, .. }
+            sheprd_chat_protocol::EntryKind::User { text, files, .. }
                 if sheprd_chat_protocol::Automatic::of(text).is_none()
                     && !text.starts_with(sheprd_chat_protocol::WorkerMessage::HEADER) =>
             {
-                crate::herdr::naming::title(text).map(|title| crate::herdr::naming::label(&title))
+                let words = sheprd_chat_protocol::naming::without_files(text, *files);
+                crate::herdr::naming::title(&words).map(|title| crate::herdr::naming::label(&title))
             }
             _ => None,
         });

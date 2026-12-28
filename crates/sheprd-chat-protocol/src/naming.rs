@@ -1,6 +1,9 @@
 //! Bounded prompts and names for isolated naming sessions.
 
-use crate::{ATTACHED, EntryKind, Status, Transcript, TurnEnd, assist, file_markers};
+use crate::{
+    ATTACHED, EntryKind, MAX_ATTACHMENTS, Status, Transcript, TurnEnd, assist, file_markers,
+};
+use std::borrow::Cow;
 
 /// The longest name kept, in characters; a tab or a phone's title bar
 /// shows about this many.
@@ -99,16 +102,31 @@ pub fn caption(text: &str) -> Option<&str> {
     (!body.is_empty() && body != "…").then_some(body)
 }
 
-/// The words of a prompt as the transcript shows it: without the lines
-/// naming its files at the end, and without those files' markers
-/// (`[shot.png]`) between the words. Empty for a prompt of files alone.
-pub fn without_files(shown: &str) -> String {
-    let typed = assist::typed(shown, usize::MAX);
-    let mut words = typed.to_owned();
+/// The most of a prompt with files read for a name or excerpt, in bytes: far
+/// more than either keeps.
+const READ: usize = 64 * 1024;
+
+/// The words of a prompt as the transcript shows it: without the lines at the
+/// end naming the `files` it carried, and without those files' markers
+/// (`[shot.png]`) between the words. Empty for a prompt of files alone; only
+/// the start of a long one. A prompt that carried none is `shown` itself.
+///
+/// The text and count can come from a peer, so only the names of as many files
+/// as a prompt carries are looked for: numbering equal names is not linear.
+pub fn without_files(shown: &str, files: usize) -> Cow<'_, str> {
+    let typed = assist::typed(shown, files);
+    if typed.len() == shown.len() {
+        return Cow::Borrowed(shown);
+    }
+    let mut words = Cow::Borrowed(&typed[..typed.floor_char_boundary(READ)]);
     let names = shown[typed.len()..]
         .lines()
-        .filter_map(|line| line.strip_prefix(ATTACHED));
+        .filter_map(|line| line.strip_prefix(ATTACHED))
+        .take(MAX_ATTACHMENTS);
     for marker in file_markers(names) {
+        if !words.contains(&marker) {
+            continue;
+        }
         let mut parts = words.split(marker.as_str());
         let mut kept = parts.next().unwrap_or_default().to_owned();
         for part in parts {
@@ -118,18 +136,17 @@ pub fn without_files(shown: &str) -> String {
             }
             kept.push_str(part);
         }
-        words = kept;
+        words = Cow::Owned(kept);
     }
     words
 }
 
-/// `prompt` as a one-line title of at most `max` characters, stripping its
-/// files and control characters and cutting at a word boundary with an
-/// ellipsis when it leaves most of the room used. `None` when `prompt` has
-/// no words of its own.
+/// `prompt` as a one-line title of at most `max` characters, stripping
+/// control characters and cutting at a word boundary with an ellipsis when
+/// it leaves most of the room used. `None` when `prompt` has no text. A prompt
+/// that carried files goes through [`without_files`] first.
 pub fn prompt_title(prompt: &str, max: usize) -> Option<String> {
-    let words = without_files(prompt);
-    let text = caption(&words)?;
+    let text = caption(prompt)?;
     let line = text
         .split_whitespace()
         .map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>())

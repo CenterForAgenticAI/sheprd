@@ -11,7 +11,7 @@ use crate::{
     sidebar::agents::{listed::Listed, state_label_in, status_text},
 };
 use sheprd_chat_protocol::{
-    EntryKind, PlanStatus, Status, Tool, ToolKind, ToolStatus, Transcript, TurnEnd,
+    ATTACHED, EntryKind, PlanStatus, Status, Tool, ToolKind, ToolStatus, Transcript, TurnEnd,
     naming::{self, shorten},
 };
 use sheprd_client::{
@@ -162,9 +162,8 @@ fn accept_title(
     agent: &Listed<'_>,
     transcript: Option<&Transcript>,
 ) -> Option<String> {
-    // A row is named by words, never by a prompt's files.
-    let words = naming::without_files(raw?);
-    let cleaned = clean_line(caption(&words)?, MAX_TITLE)?;
+    let unwrapped = caption(raw?)?;
+    let cleaned = clean_line(unwrapped, MAX_TITLE)?;
     (!is_vendor_name(&cleaned, agent, transcript)).then_some(cleaned)
 }
 
@@ -173,7 +172,10 @@ fn first_user_prompt(agent: &Listed<'_>, transcript: &Transcript) -> Option<Stri
         .entries
         .iter()
         .find_map(|entry| match &entry.kind {
-            EntryKind::User { text, .. } => accept_title(Some(text), agent, Some(transcript)),
+            EntryKind::User { text, files, .. } => {
+                let words = naming::without_files(text, *files);
+                accept_title(Some(&words), agent, Some(transcript))
+            }
             _ => None,
         })
 }
@@ -184,8 +186,10 @@ fn resolve_title(
     transcript: Option<&Transcript>,
 ) -> Option<String> {
     let session_title = transcript.and_then(|t| {
+        // Codex calls a chat of files alone by their names; a row is not.
+        let title = t.session.as_ref().and_then(|s| s.title.as_deref());
         accept_title(
-            t.session.as_ref().and_then(|s| s.title.as_deref()),
+            title.filter(|title| !title.trim_start().starts_with(ATTACHED)),
             agent,
             Some(t),
         )

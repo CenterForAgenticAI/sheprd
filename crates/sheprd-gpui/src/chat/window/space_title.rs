@@ -99,7 +99,9 @@ pub(in crate::chat) fn first_prompt_label(transcript: &Transcript) -> Option<Str
         .entries
         .iter()
         .find_map(|entry| match &entry.kind {
-            EntryKind::User { text, .. } => naming::prompt_label(text),
+            EntryKind::User { text, files, .. } => {
+                naming::prompt_label(&naming::without_files(text, *files))
+            }
             _ => None,
         })
 }

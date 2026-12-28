@@ -42,6 +42,27 @@ fn a_sent_prompt_is_passed_on_for_herdr() {
 }
 
 #[test]
+fn a_prompt_is_passed_on_without_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shot.md");
+    std::fs::write(&path, "notes").unwrap();
+    for (text, words) in [("fix [shot.md] the tab", "fix the tab"), ("", "")] {
+        let mut harness = ready();
+        harness.command(
+            0,
+            Command::Prompt {
+                origin: None,
+                text: text.to_owned(),
+                attachments: vec![sheprd_chat_protocol::Attachment {
+                    path: path.display().to_string(),
+                }],
+            },
+        );
+        assert_eq!(*harness.prompts.borrow(), [words]);
+    }
+}
+
+#[test]
 fn a_queued_prompt_is_passed_on_when_it_is_sent() {
     let mut harness = ready();
     let id = prompt(&mut harness, 0, "first");

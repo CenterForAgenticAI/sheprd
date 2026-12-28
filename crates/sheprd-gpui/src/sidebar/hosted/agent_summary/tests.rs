@@ -229,6 +229,11 @@ fn an_agent_is_never_titled_by_its_files() {
         user_entry(1, "\u{1f4ce} a.png"),
         user_entry(2, "Fix [b.png] now\n\u{1f4ce} b.png"),
     ];
+    for entry in &mut transcript.entries {
+        if let EntryKind::User { files, .. } = &mut entry.kind {
+            *files = 1;
+        }
+    }
     let listed = Listed::Core(CoreAgent {
         agent: &session.agents[0],
         core: Some("core-1"),

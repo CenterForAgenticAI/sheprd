@@ -29,8 +29,8 @@ pub fn transcript(transcript: &Transcript) -> String {
     for entry in transcript.entries.iter().rev() {
         let (who, text) = match &entry.kind {
             // A file's name says little, and would end up in the title.
-            EntryKind::User { text, .. } => {
-                ("Person", Cow::Owned(crate::naming::without_files(text)))
+            EntryKind::User { text, files, .. } => {
+                ("Person", crate::naming::without_files(text, *files))
             }
             EntryKind::Agent { text } => ("Agent", Cow::Borrowed(text.as_str())),
             _ => continue,
