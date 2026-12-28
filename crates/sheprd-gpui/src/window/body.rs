@@ -46,6 +46,7 @@ impl SheprdWindow {
             .min_h_0()
             .relative()
             .child(crate::tour::probe(&self.tour.anchors.body))
+            .on_drag_move(super::file_drop::drag_wakes_pointer)
             .drag_over::<gpui::ExternalPaths>(move |style, _, window, cx| {
                 let view = drag_view.clone();
                 window.defer(cx, move |window, cx| {

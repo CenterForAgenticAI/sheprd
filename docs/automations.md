@@ -368,10 +368,12 @@ The built-in `pr-fix-ci` sample is the first of the two above.
 
 `sheprd.on_webhook` fires when a service such as GitHub posts to the
 trigger's own URL. The delivery reaches this computer through remote
-control's relay, which forwards it still encrypted
-([plan](webhooks-plan.md)), so remote control needs `webhooks = true`
-under `[remote]`. Its `Webhooks:` line in `sheprd remote status` gives the
-address the URLs start with.
+control's first relay ([plan](webhooks-plan.md)), so remote control needs
+`webhooks = true` under `[remote]`, and the relay must take webhooks
+(`RELAY_WEBHOOKS=on`) or have a web zone. Without a web zone the relay can
+read what it passes on, though not forge what the sender signed, so keep
+`verify` on. The `Webhooks:` line in `sheprd remote status` gives the
+address the URLs start with, and says when the relay can read them.
 
 ```lua
 sheprd.on_webhook({

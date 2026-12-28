@@ -3,6 +3,7 @@
 chat-automatic-pull-requests = Pull request update
 # The same, for a report from a chat this one's agent started.
 chat-automatic-workers = Agent report
+chat-automatic-creator = The chat that started this one
 # The same, for CPU use falling below what the chat waited for.
 chat-automatic-cpu = CPU update
 # The same, for how the automatic Teleport move the agent asked for ended.

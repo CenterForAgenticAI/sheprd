@@ -90,6 +90,7 @@ fn missing_listen_token_is_refused_before_dialing_quic() {
         share_viewer: false,
         static_share_max_secs: None,
         install_links: false,
+        webhooks: false,
         listen_token: false,
         protocol: 1,
         quic: None,

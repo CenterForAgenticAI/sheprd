@@ -11,6 +11,7 @@ mod diagrams;
 mod history;
 mod input;
 mod launcher;
+mod markers;
 mod media;
 mod menu;
 mod origin_pull;
