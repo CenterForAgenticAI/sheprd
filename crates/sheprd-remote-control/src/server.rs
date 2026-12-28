@@ -254,8 +254,9 @@ pub async fn run(options: Options) -> Result<()> {
     // A second daemon on this state directory stops here, before it
     // changes anything the running one keeps.
     let keys = auth.ssh_access().ok().map(|access| &access.keys);
+    let shortcuts = web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir));
     let sharing = match crate::sharing::service::Service::open(&options.state_dir.join("sharing")) {
-        Ok(service) => Some(Arc::new(service)),
+        Ok(service) => Some(Arc::new(service.with_shortcuts(shortcuts.subscribe()))),
         Err(error) => {
             tracing::warn!(%error, "Could not open the session sharing store");
             None
@@ -321,7 +322,7 @@ pub async fn run(options: Options) -> Result<()> {
         recent_workspace: web::RecentWorkspaces::load(crate::app::recent_workspace::file(
             &options.state_dir,
         )),
-        shortcuts: web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir)),
+        shortcuts,
         signing: crate::signing::Signing::new(&options.state_dir),
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),
