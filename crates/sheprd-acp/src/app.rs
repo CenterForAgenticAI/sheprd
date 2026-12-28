@@ -569,16 +569,23 @@ pub(crate) fn run_owned(
     if options.thread.is_some() && thread.is_none() {
         anyhow::bail!("The continued conversation cannot acquire its private thread lock");
     }
-    let keeper = crate::restore::keeper(
-        target.as_ref(),
-        attach.reserved_endpoint(),
-        &options.agent,
-        adapter(&options),
-        &cwd,
-        agent_process.id(),
-        thread_id,
-    )
-    .map(|keeper| crate::restore::SharedKeeper::new(keeper, agent_process.id()));
+    // A restore record names no MCP servers, so it would bring this chat back
+    // with Sheprd's and without its starter's. Its starter restarts it.
+    let keeper = options
+        .gateway
+        .then(|| {
+            crate::restore::keeper(
+                target.as_ref(),
+                attach.reserved_endpoint(),
+                &options.agent,
+                adapter(&options),
+                &cwd,
+                agent_process.id(),
+                thread_id,
+            )
+        })
+        .flatten()
+        .map(|keeper| crate::restore::SharedKeeper::new(keeper, agent_process.id()));
     let resumer = crate::resume::from_env(&options, adapter(&options), &cwd, thread_id);
     let session_resumer = resumer.clone();
     if let Some(keeper) = &keeper

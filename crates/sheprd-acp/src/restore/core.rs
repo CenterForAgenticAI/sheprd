@@ -235,6 +235,7 @@ pub(crate) fn run(endpoint: EndpointId) -> anyhow::Result<()> {
             choose: true,
             cwd: Some(record.cwd),
             find_file: None,
+            // One started without it keeps no record.
             gateway: true,
             headless: false,
             load: Some(record.session),
