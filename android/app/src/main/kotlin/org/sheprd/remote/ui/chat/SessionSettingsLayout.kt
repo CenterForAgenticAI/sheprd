@@ -1,7 +1,6 @@
 package org.sheprd.remote.ui.chat
 
 import org.sheprd.model.ChatCommand
-import org.sheprd.model.Choice
 import org.sheprd.model.ConfigOption
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
@@ -17,9 +16,6 @@ internal data class ModePicker(
     val command: (String) -> ChatCommand,
 )
 
-/** The thinking setting, shown as a segmented row. */
-internal data class ThinkingPicker(val option: ConfigOption, val choices: List<Choice>, val current: String)
-
 /**
  * Where each of a chat's settings goes in the session sheet. The agent's mode
  * setting wins over its older mode list, as on the desktop, so the sheet never
@@ -27,7 +23,6 @@ internal data class ThinkingPicker(val option: ConfigOption, val choices: List<C
  */
 internal data class SessionSettingsLayout(
     val mode: ModePicker?,
-    val thinking: ThinkingPicker?,
     val rows: List<ConfigOption>,
 ) {
     companion object {
@@ -49,12 +44,8 @@ internal data class SessionSettingsLayout(
                     command = { ChatCommand.SetMode(it) },
                 )
             }
-            val thinkingOption = transcript.options.firstOrNull { it.category == OptionCategory.THOUGHT_LEVEL }
-            val thinking = (thinkingOption?.kind as? OptionKind.Select)
-                ?.takeIf { it.choices.size > 1 }
-                ?.let { ThinkingPicker(thinkingOption, it.choices, it.current) }
-            val rows = transcript.options.filter { it !== modeOption && (thinking == null || it !== thinking.option) }
-            return SessionSettingsLayout(mode, thinking, rows)
+            val rows = transcript.options.filter { it !== modeOption }
+            return SessionSettingsLayout(mode, rows)
         }
     }
 }

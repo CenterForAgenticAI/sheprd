@@ -113,15 +113,25 @@ class ChatCreditShots {
     fun `the settings show a factor beside every other choice`() {
         val sent = ArrayList<ChatCommand>()
         draw(AppAppearance.DARK) { SessionSettingsContent(transcript, null, null, false, false, {}, { sent += it }, credit = credit) }
+        // Closed rows show only their current choice.
+        compose.onNodeWithText("High").assertExists()
+        compose.onAllNodesWithContentDescription("times the credit", substring = true).assertCountEquals(0)
         // Thinking: Low and Max have factors, High is current.
+        compose.onNodeWithText("Thinking").performClick()
         compose.onNodeWithContentDescription("about 0.6 times the credit").assertExists()
         compose.onNodeWithContentDescription("about 1.7 times the credit").assertExists()
         compose.onNodeWithText("Model").performClick()
         compose.onNodeWithContentDescription("about 0.4 times the credit").assertExists()
         compose.onNodeWithContentDescription("about 0.03 times the credit").assertExists()
-        compose.onAllNodesWithContentDescription("times the credit", substring = true).assertCountEquals(4)
+        compose.onAllNodesWithContentDescription("times the credit", substring = true).assertCountEquals(2)
         compose.onNodeWithText("Sonnet").performClick()
-        assertEquals(listOf<ChatCommand>(ChatCommand.SetOptionChoice("model", "sonnet")), sent)
+        compose.onNodeWithText("Thinking").performClick()
+        compose.onNodeWithText("Max").performClick()
+        compose.onAllNodesWithContentDescription("times the credit", substring = true).assertCountEquals(0)
+        assertEquals(
+            listOf<ChatCommand>(ChatCommand.SetOptionChoice("model", "sonnet"), ChatCommand.SetOptionChoice("effort", "max")),
+            sent,
+        )
     }
 
     @Test
@@ -146,6 +156,8 @@ class ChatCreditShots {
             compose.waitForIdle()
             compose.onNodeWithText("Model").performClick()
             compose.shoot("credit-settings-${shown.name.lowercase()}")
+            compose.onNodeWithText("Thinking").performClick()
+            compose.shoot("thinking-settings-${shown.name.lowercase()}")
         }
     }
 }
