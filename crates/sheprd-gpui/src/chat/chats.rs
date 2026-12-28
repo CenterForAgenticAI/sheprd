@@ -111,6 +111,7 @@ pub(crate) struct ChatPane {
     pub(crate) error: Option<String>,
     /// Thoughts shown in full.
     pub(crate) expanded: HashSet<EntryId>,
+    pub(crate) updates: super::updates::Updates,
     /// The queued prompt opened above the composer.
     pub(crate) queue_open: Option<super::view::QueueOpen>,
     failures: u32,
@@ -320,6 +321,7 @@ impl ChatPane {
             effects: Default::default(),
             error: None,
             expanded: HashSet::new(),
+            updates: Default::default(),
             queue_open: None,
             failures: 0,
             thumb: Default::default(),

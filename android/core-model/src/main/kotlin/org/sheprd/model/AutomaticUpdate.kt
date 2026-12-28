@@ -20,6 +20,8 @@ data class AutomaticUpdate(
     val kind: String,
     /** The news on one line, when it tells some. */
     val headline: String? = null,
+    /** The same shorter, with a mark, for the line it draws in the chat. */
+    val digest: UpdateDigest? = null,
     val news: List<News> = emptyList(),
 ) {
     /** What it says of one pull request, worker, the computer, or a move. */

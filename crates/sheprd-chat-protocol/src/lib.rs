@@ -63,7 +63,7 @@ pub use agent_manage::{
 };
 pub use agents::{Agent, PI_PROGRAM_ENV, PiProgram, UnknownAgent};
 pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
-pub use automatic::{Automatic, News};
+pub use automatic::{Automatic, Digest, Mark, News, Passing};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
 pub use delta::{DeltaSnapshot, TranscriptMeta};

@@ -398,7 +398,8 @@ fun ChatScreen(
         val archive = if (promptsOnly) history?.olderPrompts.orEmpty() else emptyList()
         if (prefix.isEmpty() && archive.isEmpty()) live else archive + prefix + live
     }
-    val flatItems = rememberChatRows(fleet, key, listState, displayed, promptsOnly, history?.entries?.firstOrNull()?.id, headerCount)
+    val openedRuns = remember(key) { mutableStateOf(emptySet<Long>()) }
+    val flatItems = rememberChatRows(fleet, key, listState, displayed, promptsOnly, history?.entries?.firstOrNull()?.id, headerCount, openedRuns)
 
     // Components whose message went stop; "prompts only" hides them without ending them.
     LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
@@ -608,6 +609,10 @@ fun ChatScreen(
                             items(flatItems, key = { it.key }, contentType = { it.contentType }) { row ->
                                 when (row) {
                                     is ChatListItem.Prompt -> ChatPrompt(row.text, row.guest)
+
+                                    is ChatListItem.Update -> ChatPrompt(row.text, line = row.line, onRun = { show ->
+                                        openedRuns.value = if (show) openedRuns.value + row.turnId else openedRuns.value - row.line.run
+                                    })
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 

@@ -144,6 +144,7 @@ impl ChatPane {
         let row = if arrived { row } else { 0 };
         // Each page may bring a fold over what it loaded, closed.
         self.reveal(row);
+        let row = self.standing_row(row);
         if arrived || ended {
             self.seek = None;
         } else {
