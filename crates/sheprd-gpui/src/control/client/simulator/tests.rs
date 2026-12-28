@@ -1,8 +1,9 @@
+#![allow(clippy::unwrap_used)]
 use super::{
     devices::{self, Device},
-    server::{Host, PACKAGE},
+    server::{Host, PACKAGE, Served},
 };
-use std::{os::unix::fs::PermissionsExt as _, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 const A: &str = "AAAAAAAA-0000-4000-8000-000000000001";
 const B: &str = "BBBBBBBB-0000-4000-8000-000000000002";
@@ -20,14 +21,27 @@ fn device(udid: &str, name: &str, state: &str) -> Device {
 /// A host whose `npx` is `script`.
 fn host(dir: &Path, script: &str) -> Host {
     let npx = dir.join("npx");
-    std::fs::write(&npx, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Written by another process: a file this one had open for writing could
+    // still be so in a child a parallel test starts, and then not run.
+    let written = sheprd_client::new_command("sh")
+        .args(["-c", r#"printf '%s\n' "$2" > "$1" && chmod 700 "$1""#, "sh"])
+        .arg(&npx)
+        .arg(format!("#!/bin/sh\n{script}"))
+        .status()
+        .unwrap();
+    assert!(written.success());
     Host {
         xcrun: dir.join("xcrun"),
         npx,
         dir: dir.join("state"),
         start_limit: Duration::from_secs(20),
     }
+}
+
+/// Shows `device` to a caller whose page always opens.
+fn serve(host: &Host, device: &Device) -> crate::Result<(Served, bool)> {
+    host.show(device, |_| Ok(()))
+        .map(|(served, fresh, ())| (served, fresh))
 }
 
 /// Serves a page as serve-sim does, on the port it was given.
@@ -83,11 +97,11 @@ fn two_simulators_are_served_reused_and_stopped_apart() {
     let host = host(dir.path(), SERVES);
     let (a, b) = (device(A, "One", "Booted"), device(B, "Two", "Booted"));
 
-    let (first, fresh) = host.serve(&a).unwrap();
+    let (first, fresh) = serve(&host, &a).unwrap();
     assert!(fresh);
-    let (second, _) = host.serve(&b).unwrap();
+    let (second, _) = serve(&host, &b).unwrap();
     assert_ne!(first.port, second.port);
-    assert_eq!(host.serve(&a).unwrap(), (first.clone(), false));
+    assert_eq!(serve(&host, &a).unwrap(), (first.clone(), false));
     assert_eq!(host.served().unwrap(), [A, B]);
 
     let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
@@ -106,16 +120,38 @@ fn two_simulators_are_served_reused_and_stopped_apart() {
 }
 
 #[test]
+fn a_page_nobody_can_show_ends_only_the_server_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host(dir.path(), SERVES);
+    let one = device(A, "One", "Booted");
+    let refuse = |_| -> crate::Result<()> { Err(std::io::Error::other("no window").into()) };
+
+    // While it opens, the lock keeps every other caller from sharing it.
+    let held = host.show(&one, |_| {
+        let lock = std::fs::File::open(host.dir.join(format!("{A}.lock")))?;
+        assert!(lock.try_lock().is_err());
+        refuse(0)
+    });
+    assert!(held.is_err());
+    assert_eq!(host.running(A).unwrap(), None);
+
+    let (served, _) = serve(&host, &one).unwrap();
+    assert!(host.show(&one, refuse).is_err());
+    assert_eq!(host.running(A).unwrap(), Some(served));
+    assert!(host.stop(A).unwrap());
+}
+
+#[test]
 fn a_failed_start_says_why_and_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host(dir.path(), "echo 'No framebuffer ports' >&2; exit 1");
     let one = device(A, "One", "Booted");
-    let error = host.serve(&one).unwrap_err().to_string();
+    let error = serve(&host, &one).unwrap_err().to_string();
     assert!(error.contains("No framebuffer ports"), "{error}");
     assert!(host.served().unwrap().is_empty());
 
     host.npx = dir.path().join("missing");
-    let error = host.serve(&one).unwrap_err().to_string();
+    let error = serve(&host, &one).unwrap_err().to_string();
     assert!(error.contains("Node.js"), "{error}");
 }
 
@@ -124,7 +160,7 @@ fn a_server_that_never_answers_is_ended() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host(dir.path(), "sleep 60");
     host.start_limit = Duration::from_millis(300);
-    let error = host.serve(&device(A, "One", "Booted")).unwrap_err();
+    let error = serve(&host, &device(A, "One", "Booted")).unwrap_err();
     assert!(error.to_string().contains("in time"), "{error}");
     assert!(host.served().unwrap().is_empty());
 }
@@ -133,7 +169,7 @@ fn a_server_that_never_answers_is_ended() {
 fn a_reused_process_id_is_never_signalled() {
     let dir = tempfile::tempdir().unwrap();
     let host = host(dir.path(), "exit 1");
-    let mut other = std::process::Command::new("sleep")
+    let mut other = sheprd_client::new_command("sleep")
         .arg("60")
         .spawn()
         .unwrap();

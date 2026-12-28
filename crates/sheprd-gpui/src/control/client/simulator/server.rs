@@ -110,11 +110,32 @@ impl Host {
         Ok(file)
     }
 
-    /// The server of `device`, and whether this call started it. Returns
-    /// once its page answers.
-    pub(super) fn serve(&self, device: &Device) -> crate::Result<(Served, bool)> {
+    /// Serves `device` and opens its page with `open`: the server, whether
+    /// this call started it, and what `open` answered. When nothing could
+    /// show the page, a server started here is ended. The lock is held until
+    /// then, so no other caller can have begun to share that server.
+    pub(super) fn show<T>(
+        &self,
+        device: &Device,
+        open: impl FnOnce(u16) -> crate::Result<T>,
+    ) -> crate::Result<(Served, bool, T)> {
+        let _lock = self.lock(&device.udid)?;
+        let (served, fresh) = self.serve(device)?;
+        match open(served.port) {
+            Ok(answer) => Ok((served, fresh, answer)),
+            Err(error) => {
+                if fresh {
+                    self.end(&device.udid)?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// The server of `device`, and whether this call started it, once its
+    /// page answers. The caller holds the lock.
+    fn serve(&self, device: &Device) -> crate::Result<(Served, bool)> {
         let udid = &device.udid;
-        let _lock = self.lock(udid)?;
         if let Some(served) = self.running(udid)? {
             if answers(served.port) {
                 return Ok((served, false));
@@ -208,6 +229,11 @@ impl Host {
             return Ok(false);
         }
         let _lock = self.lock(udid)?;
+        self.end(udid)
+    }
+
+    /// [`Self::stop`] for a caller that holds the lock.
+    fn end(&self, udid: &str) -> crate::Result<bool> {
         let running = self.running(udid)?;
         if let Some(served) = &running {
             end_group(served.pid, udid)?;

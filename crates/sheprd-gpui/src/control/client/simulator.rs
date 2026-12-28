@@ -52,19 +52,10 @@ fn on_mac(
                 if !context.json {
                     eprintln!("Starting the live view of {}…", device.name);
                 }
-                let (served, fresh) = host.serve(device)?;
-                let url = format!("http://localhost:{}/", served.port);
-                let shown = super::browser::open(&url, None, focus, placement, context);
-                let answer = match shown {
-                    Ok(answer) => answer,
-                    Err(error) => {
-                        // Nobody can see it, so nothing is left running.
-                        if fresh {
-                            host.stop(&device.udid)?;
-                        }
-                        return Err(error);
-                    }
-                };
+                let (served, fresh, answer) = host.show(device, |port| {
+                    let url = format!("http://localhost:{port}/");
+                    super::browser::open(&url, None, focus, placement, context)
+                })?;
                 opened.push((device, served.port, fresh, answer));
             }
             let text = opened
