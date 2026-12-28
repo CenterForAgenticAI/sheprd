@@ -85,13 +85,7 @@ impl SheprdWindow {
                 .as_ref()
                 .ok_or(crate::Error::StaleWorkspace)?;
             let origin = self.pr_origin();
-            // Only this machine can stand a workspace's directory in for
-            // missing daemon metadata; see `workspace_input`.
-            let has_repository = target.worktree.is_some()
-                || matches!(target.source, super::workspace::Source::Repository { .. });
-            if target.branch.as_deref().is_none_or(str::is_empty)
-                || (!has_repository && origin != Some(Origin::Local))
-            {
+            if target.branch.as_deref().is_none_or(str::is_empty) {
                 return Err(sheprd_github::pull_request::Error::Metadata.into());
             }
             let origin = origin.ok_or(sheprd_github::pull_request::Error::UntrustedEndpoint)?;

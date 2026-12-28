@@ -8,7 +8,13 @@ mod en_xa;
 fn metadata_priority_alternates_with_round_robin_and_skips_ineligible_workspaces() {
     let mut snapshot = crate::sidebar::layout_tests::ssh_snapshot(6);
     snapshot.focused_workspace_id = Some("w5".into());
-    // A saved device requires daemon metadata, so only metadata decides here.
+    // Spaces without metadata are looked up by directory, but never without a
+    // branch, so only those with metadata are eligible here.
+    for workspace in &mut snapshot.workspaces {
+        if workspace.worktree.is_none() {
+            workspace.branch = None;
+        }
+    }
     let origin = Origin::Ssh("device".into());
     let branches = |snapshot: &super::ClientShellSnapshot, open, cursor| {
         super::workspace_pr_inputs(snapshot, &origin, open, cursor)

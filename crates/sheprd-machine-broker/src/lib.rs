@@ -27,3 +27,6 @@ pub use engine::BrokerEngine;
 pub use error::{Error, Result};
 pub use mcp::http::{HttpMcpConfig, HttpMcpHandle};
 pub use server::ServerHandle;
+
+#[cfg(test)]
+mod test_dir;

@@ -176,9 +176,9 @@ async fn outgrows(seed: u8, uploads: bool) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distant_session_outgrows_the_small_window() {
-    let (up, down) = tokio::join!(outgrows(61, true), outgrows(63, false));
-    assert!(up, "uploading");
-    assert!(down, "downloading");
+    // One at a time: together they compete for the processor, not the windows.
+    assert!(outgrows(61, true).await, "uploading");
+    assert!(outgrows(63, false).await, "downloading");
 }
 
 /// A computer listening that takes hardly any bytes it has not read.
