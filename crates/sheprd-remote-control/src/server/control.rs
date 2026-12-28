@@ -154,7 +154,11 @@ pub(crate) fn answer(state: &Shared, stop: &watch::Sender<bool>, request: Reques
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
         Request::ShownPullRequests => {
-            return Response::ShownPullRequests(state.github.report(&state.pull_requests.borrow()));
+            return Response::ShownPullRequests(
+                state
+                    .github
+                    .report(&state.pull_requests.borrow(), &state.hub.layout()),
+            );
         }
         Request::RelayInfo => {
             let Some(info) = state

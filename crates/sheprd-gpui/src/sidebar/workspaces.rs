@@ -557,7 +557,7 @@ pub(super) fn workspace_badge_with_saved_pr(
         Some(crate::pull_request::CheckoutStatus::Unopened(_)) => (None, true),
         None => (
             saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request),
-            false,
+            uncommitted.is_some_and(|source| source.reported_unopened(workspace)),
         ),
     };
     let counts = match counts {
