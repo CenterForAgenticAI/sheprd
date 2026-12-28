@@ -223,14 +223,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
             Command::Restart => self.restart_stopped(),
-            Command::Wake => {
-                self.wake();
-                Ok(())
-            }
-            Command::SetIdleSleep { minutes } => {
-                self.set_idle_sleep(minutes);
-                Ok(())
-            }
+            command @ (Command::Wake | Command::SetIdleSleep { .. }) => self.idle_command(&command),
             Command::ShowComponent { id, source } => self.show_component(&id, &source),
             command @ (Command::WriteRailTab { .. }
             | Command::CloseRailTab { .. }

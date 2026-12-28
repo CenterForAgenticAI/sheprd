@@ -47,6 +47,9 @@ fn frame_interval(status: &str, remote_clients: u32) -> Option<Duration> {
     })
 }
 
+/// How long the view of a sleeping agent stays ready to draw.
+const REST_AFTER: Duration = Duration::from_secs(10);
+
 /// Why the view closed without an error.
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
@@ -179,28 +182,34 @@ fn event_loop(
     let mut tick = 0_usize;
     let mut reported = None;
     let mut reported_title = None;
+    let mut rest_at: Option<Instant> = None;
     loop {
         let status = view::program_status(&view.transcript);
-        let title = view::terminal_title(&view.transcript);
-        if reported != Some(status) || reported_title != title {
-            let mut out = stdout();
-            if reported != Some(status) {
-                reported = Some(status);
-                let _ = write!(out, "\x1b]7501;state={status}:app=herdr-acp\x1b\\");
-            }
-            if reported_title != title {
-                if let Some(title) = &title {
-                    let _ = write!(out, "\x1b]2;{title}\x1b\\");
+        if !view.resting {
+            let title = view::terminal_title(&view.transcript);
+            if reported != Some(status) || reported_title != title {
+                let mut out = stdout();
+                if reported != Some(status) {
+                    reported = Some(status);
+                    let _ = write!(out, "\x1b]7501;state={status}:app=herdr-acp\x1b\\");
                 }
-                reported_title = title;
+                if reported_title != title {
+                    if let Some(title) = &title {
+                        let _ = write!(out, "\x1b]2;{title}\x1b\\");
+                    }
+                    reported_title = title;
+                }
+                let _ = out.flush();
             }
-            let _ = out.flush();
+            terminal.draw(|frame| render::draw(frame, &mut view, tick))?;
         }
-        terminal.draw(|frame| render::draw(frame, &mut view, tick))?;
         let timer = match frame_interval(status, view.transcript.clients) {
             Some(interval) => crossbeam_channel::after(interval),
             None => never(),
         };
+        rest_at = (view.transcript.asleep && !view.resting)
+            .then(|| rest_at.unwrap_or_else(|| Instant::now() + REST_AFTER));
+        let rest = rest_at.map_or_else(never, crossbeam_channel::at);
         select! {
             recv(session) -> message => {
                 let Ok(message) = message else {
@@ -221,7 +230,17 @@ fn event_loop(
                     next = session.try_recv().ok();
                 }
             }
-            recv(events) -> event => match terminal_event(event)? {
+            recv(rest) -> _ => {
+                view.rest();
+                crate::memory::release();
+            }
+            recv(events) -> event => {
+                let event = terminal_event(event)?;
+                rest_at = None;
+                if view.resting {
+                    session = attach(inputs, None);
+                }
+                match event {
                 Event::Key(key) => match view.key(key) {
                     Some(Out::Quit(quit)) => return Ok(Ended::Key(quit)),
                     Some(Out::Command(command)) => {
@@ -233,6 +252,7 @@ fn event_loop(
                 Event::Paste(text) => view.paste(&text),
                 Event::Mouse(mouse) => view.mouse(mouse.kind),
                 _ => {}
+                }
             },
             recv(timer) -> _ => tick = tick.wrapping_add(1),
         }

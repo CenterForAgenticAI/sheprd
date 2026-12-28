@@ -1,0 +1,74 @@
+//! The view lets its copy of the conversation go while the agent sleeps.
+
+use sheprd_chat_protocol::{Change, Cursor, Entry, EntryId, EntryKind, NoticeLevel, Transcript};
+
+use super::*;
+
+fn cursor(seq: u64) -> Cursor {
+    Cursor {
+        epoch: Default::default(),
+        seq,
+    }
+}
+
+fn entry(id: u64) -> Entry {
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::Notice {
+            level: NoticeLevel::Info,
+            text: "note".into(),
+            answers: Default::default(),
+            details: Default::default(),
+        },
+    }
+}
+
+fn snapshot(seq: u64) -> ServerMessage {
+    let transcript = Transcript {
+        entries: vec![entry(1)],
+        asleep: true,
+        ..Transcript::default()
+    };
+    ServerMessage::Snapshot {
+        cursor: cursor(seq),
+        transcript: Box::new(transcript),
+    }
+}
+
+fn resting() -> View {
+    let mut view = View::default();
+    assert!(matches!(view.receive(snapshot(1)), Received::Applied));
+    view.rest();
+    assert!(view.transcript.entries.is_empty());
+    view
+}
+
+fn change(change: Change) -> ServerMessage {
+    ServerMessage::Change {
+        change,
+        cursor: cursor(2),
+    }
+}
+
+#[test]
+fn a_resting_view_asks_for_the_conversation_before_it_changes_or_wakes() {
+    for news in [
+        Change::Asleep { on: false },
+        Change::Push { entry: entry(2) },
+    ] {
+        let mut view = resting();
+        assert!(matches!(view.receive(change(news)), Received::Resync));
+        assert!(view.resting);
+        assert!(matches!(view.receive(snapshot(2)), Received::Applied));
+        assert!(!view.resting);
+        assert_eq!(view.transcript.entries.len(), 1);
+    }
+}
+
+#[test]
+fn a_resting_view_follows_what_no_entry_is_part_of() {
+    let mut view = resting();
+    let news = change(Change::IdleSleep { minutes: 5 });
+    assert!(matches!(view.receive(news), Received::Applied));
+    assert!(view.resting);
+}

@@ -174,6 +174,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
         .name("chat-writer".to_owned())
         .spawn(move || {
             const WRITE_BATCH: usize = 64;
+            const KEPT: usize = 64 * 1024;
             let mut scratch = Vec::with_capacity(4096);
             'write: while let Ok(first) = queue.recv() {
                 let mut current = Some(first);
@@ -192,6 +193,10 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
                 }
                 if writer.flush().is_err() {
                     break;
+                }
+                // One large snapshot must not hold its size from then on.
+                if scratch.capacity() > KEPT {
+                    scratch = Vec::with_capacity(4096);
                 }
             }
             // The session dropped this client, or the client went away; either

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use sheprd_chat_protocol::{Agent, Change, Command, Settings, Status, TurnEnd};
+use sheprd_chat_protocol::{Agent, Change, Command, Rejection, Settings, Status, TurnEnd};
 
 use super::{HarnessId, Session, Update};
 
@@ -74,8 +74,17 @@ impl<R: FnMut(Update)> Session<R> {
         });
     }
 
+    pub(super) fn idle_command(&mut self, command: &Command) -> Result<(), Rejection> {
+        match command {
+            Command::Wake => self.wake(),
+            Command::SetIdleSleep { minutes } => self.set_idle_sleep(*minutes),
+            _ => return Err(Rejection::Unsupported),
+        }
+        Ok(())
+    }
+
     /// Takes a client's setting, counted from when the chat was last used.
-    pub(super) fn set_idle_sleep(&mut self, minutes: u32) {
+    fn set_idle_sleep(&mut self, minutes: u32) {
         if self
             .transcript
             .idle_sleep
@@ -122,6 +131,7 @@ impl<R: FnMut(Update)> Session<R> {
         now: Instant,
         saved_and_quiet: impl FnOnce(Agent, &str) -> bool,
     ) -> bool {
+        self.shelve_at(now);
         if self.idle.deadline().is_none_or(|at| now < at) {
             return false;
         }
@@ -138,6 +148,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.keep.as_ref().is_some_and(super::keep::Keep::kept),
         );
         self.idle.trim = None;
+        crate::memory::release();
         if self.idle.sleep.is_none_or(|at| now < at) {
             return false;
         }
@@ -172,6 +183,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.idle.sleep = None;
         self.ready = false;
         self.emit(Change::Asleep { on: true });
+        self.shelve_later(now);
         // `completed` stands: waking continues this very session, or fails.
         // A chat only looked at must be able to sleep again.
         true

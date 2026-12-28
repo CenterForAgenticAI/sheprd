@@ -312,8 +312,12 @@ to connect or change it decides. `SHEPRD_CHAT_HIBERNATE_MINUTES` in the
 environment of `sheprd-acp` fixes the time for that chat instead.
 `sheprd chat list` shows such chats as `frozen`, and `--json` as `asleep`.
 
-Only the agent and its helpers stop. The chat's own `sheprd-acp` keeps running,
-holding the transcript, so some memory stays in use.
+The agent and its helpers stop. The chat's own `sheprd-acp` keeps running, so
+the pane, draft, watches, and side panels stay. Ten seconds after the last
+request to a frozen chat, it moves the conversation from memory to a private,
+already deleted file in the thread folder and returns the memory to the system. The next
+request, prompt, or news from a watch reads it back first. If the file cannot
+be written, the conversation stays in memory.
 
 On all hosts, an idle chat releases the replay log and cached image copies
 after five minutes. Reconnecting clients can request a snapshot or delta.

@@ -275,6 +275,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn continue_once(&mut self, mut s: State) -> Result<(), Rejection> {
+        self.unshelve();
         let ticket = self.inbox.ticket.take();
         s.scheduled = false;
         s.attempted = true;
