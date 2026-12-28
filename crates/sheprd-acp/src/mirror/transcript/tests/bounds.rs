@@ -38,3 +38,23 @@ fn every_cut_shown_text_marks_the_transcript_truncated() {
         assert!(transcript.truncated, "{record}");
     }
 }
+
+#[test]
+fn only_what_came_before_the_first_prompt_loses_the_start() {
+    let prompt = |text: &str| json!({"type":"user","message":{"content":text}});
+    let holds = |records: &[Value], offset| {
+        let (transcript, cut) =
+            super::super::parse(TranscriptAgent::Claude, &lines(records), offset);
+        assert!(transcript.truncated);
+        !cut
+    };
+    let long = prompt(&"a".repeat(TEXT + 1));
+    let skipped = prompt(&"a".repeat(RECORD + 1));
+    assert!(
+        holds(&[prompt("first"), long], 0),
+        "a cut message is not a lost one"
+    );
+    assert!(holds(&[prompt("first"), skipped.clone()], 0));
+    assert!(!holds(&[skipped, prompt("second")], 0));
+    assert!(!holds(&[prompt("later")], 100));
+}

@@ -146,6 +146,36 @@ fn outlined(
     gap: Option<OutlineGap>,
     cx: &mut VisualTestContext,
 ) -> Peer {
+    outlined_with(
+        view,
+        program,
+        gap,
+        Some("prompt 1, and all the rest of it"),
+        cx,
+    )
+}
+
+fn send_first(stream: &mut Peer, id: CommandId, text: &str) {
+    send(
+        stream,
+        &ServerMessage::History {
+            id,
+            entries: vec![user(1, text)],
+            has_more: false,
+            trimmed: false,
+        },
+    );
+    send(stream, &ServerMessage::Ack { id, rejected: None });
+}
+
+/// [`outlined`], whose first prompt is `first`, or not yet answered.
+fn outlined_with(
+    view: &Entity<SheprdWindow>,
+    program: &Program,
+    gap: Option<OutlineGap>,
+    first: Option<&str>,
+    cx: &mut VisualTestContext,
+) -> Peer {
     view.update(cx, |view, _| {
         view.hosted = true;
         view.config.features.moonframe_tools = true;
@@ -173,19 +203,11 @@ fn outlined(
         })
     });
     poll(view, program, cx);
+    let Some(first) = first else { return stream };
     // Named by the outline, the first prompt is asked for on its own.
     let (id, before) = page_asked(&mut stream);
     assert_eq!(before, EntryId(2));
-    send(
-        &mut stream,
-        &ServerMessage::History {
-            id,
-            entries: vec![user(1, "prompt 1, and all the rest of it")],
-            has_more: false,
-            trimmed: false,
-        },
-    );
-    send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    send_first(&mut stream, id, first);
     wait_until(|| {
         poll(view, program, cx);
         redraw(view, cx);
@@ -688,4 +710,38 @@ fn go_to_chat_pages_back_to_a_reply_and_keeps_the_card_of_a_lost_one(cx: &mut Te
 
     // Nothing older can be loaded, so no message could hold this card.
     assert!(matches!(go(0, cx), EntryModalState::Open(_)));
+}
+
+#[gpui::test]
+fn the_first_prompts_card_copies_all_of_it_once_it_is_here(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let text = format!("Fix it\n{}", "all of it ".repeat(4_000));
+    let mut stream = outlined_with(&view, &program, None, None, cx);
+    let (id, _) = page_asked(&mut stream);
+    let strip = cx.debug_bounds("chat-first-prompt").unwrap();
+    cx.simulate_mouse_move(strip.center(), None, gpui::Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    redraw(&view, cx);
+    assert!(cx.debug_bounds("chat-first-prompt-card").is_some());
+    assert!(
+        cx.debug_bounds("chat-first-prompt-copy").is_none(),
+        "only its first words are known"
+    );
+
+    send_first(&mut stream, id, &text);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            first(&view.chats.pane(PANE).unwrap().session).is_some_and(|(_, held)| held == text)
+        })
+    });
+    redraw(&view, cx);
+    let copy = cx.debug_bounds("chat-first-prompt-copy").unwrap();
+    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        text.trim(),
+    );
 }

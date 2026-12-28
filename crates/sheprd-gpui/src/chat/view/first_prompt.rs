@@ -69,6 +69,12 @@ fn whole(text: &str) -> String {
     shown
 }
 
+/// The first prompt of `pane`, while it is still the entry `id`.
+fn first_of<'a>(owner: &'a SheprdWindow, pane: &str, id: EntryId) -> Option<FirstPrompt<'a>> {
+    let first = owner.chats.pane(pane)?.session.first_prompt()?;
+    (first.id() == id).then_some(first)
+}
+
 impl SheprdWindow {
     /// The line over the pinned prompt `pinned`, unless that is the first.
     pub(super) fn render_chat_first_prompt(
@@ -141,18 +147,12 @@ impl SheprdWindow {
                     this.go_to_chat_turn(&pane, id.0, cx);
                 }))
                 .hoverable_tooltip(move |_, cx| {
-                    let text = owner
-                        .upgrade()
-                        .and_then(|owner| {
-                            let chat = owner.read(cx).chats.pane(&card_pane)?;
-                            Some(whole(&asked(&chat.session.first_prompt()?)))
-                        })
-                        .unwrap_or_default();
                     cx.new(|_| Card {
                         id,
+                        named: true,
                         owner: owner.clone(),
                         pane: card_pane.clone(),
-                        text: text.into(),
+                        text: SharedString::default(),
                     })
                     .into()
                 })
@@ -168,6 +168,9 @@ struct Card {
     id: EntryId,
     owner: WeakEntity<SheprdWindow>,
     pane: String,
+    /// Whether `text` is only the outline's first words, or not read yet.
+    named: bool,
+    /// The prompt as shown, up to [`MAX_WHOLE`]; Copy takes all of it.
     text: SharedString,
 }
 
@@ -177,6 +180,13 @@ impl Render for Card {
             return div();
         };
         let owner = owner.read(cx);
+        // Read once whole: the entry may come after the card opens.
+        if self.named
+            && let Some(first) = first_of(owner, &self.pane, self.id)
+        {
+            self.named = matches!(first, FirstPrompt::Named(_));
+            self.text = whole(&asked(&first)).into();
+        }
         let theme = owner.theme.clone();
         let size = owner.chat_text_size();
         let button = |id: &'static str, label: String| {
@@ -234,21 +244,29 @@ impl Render for Card {
                                 });
                             })),
                     )
-                    .child(button("chat-first-prompt-copy", fl!("chat-copy")).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            crate::window::clipboard::write::write_item(
-                                ClipboardItem::new_string(this.text.to_string()),
-                                cx,
-                            );
-                            let _ = this.owner.update(cx, |owner, cx| {
-                                owner.show_flash(
-                                    Flash::success(fl!("chat-first-prompt-copied")),
+                    // Its first words alone are not the prompt to copy.
+                    .children((!self.named).then(|| {
+                        button("chat-first-prompt-copy", fl!("chat-copy")).on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                let text = this.owner.upgrade().and_then(|owner| {
+                                    let first = first_of(owner.read(cx), &this.pane, this.id)?;
+                                    Some(asked(&first).into_owned())
+                                });
+                                let Some(text) = text else { return };
+                                crate::window::clipboard::write::write_item(
+                                    ClipboardItem::new_string(text),
                                     cx,
                                 );
-                            });
-                        }),
-                    )),
+                                let _ = this.owner.update(cx, |owner, cx| {
+                                    owner.show_flash(
+                                        Flash::success(fl!("chat-first-prompt-copied")),
+                                        cx,
+                                    );
+                                });
+                            },
+                        ))
+                    })),
             )
     }
 }
