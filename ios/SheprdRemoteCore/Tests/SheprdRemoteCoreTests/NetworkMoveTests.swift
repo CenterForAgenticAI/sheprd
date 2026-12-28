@@ -5,22 +5,21 @@ import Testing
 /// Leaving Wi-Fi with a chat open: the socket to the computer's local
 /// address looks open, and what the person sends goes nowhere.
 struct NetworkMoveTests {
-    @Test func onlyAnotherNetworkOrOneThatCameBackIsAMove() {
+    /// What each update in turn said. `#expect` cannot call a mutating
+    /// method itself.
+    private func moves(_ interfaces: [String?]) -> [Bool] {
         var network = NetworkMove()
-        #expect(!network.moved(to: "en0"))
-        #expect(!network.moved(to: "en0"))
-        #expect(network.moved(to: "pdp_ip0"))
-        #expect(!network.moved(to: "pdp_ip0"))
-        #expect(!network.moved(to: nil))
-        #expect(!network.moved(to: nil))
-        #expect(network.moved(to: "pdp_ip0"))
-        #expect(network.moved(to: "en0"))
+        return interfaces.map { network.moved(to: $0) }
+    }
+
+    @Test func onlyAnotherNetworkOrOneThatCameBackIsAMove() {
+        #expect(
+            moves(["en0", "en0", "pdp_ip0", "pdp_ip0", nil, nil, "pdp_ip0", "en0"])
+                == [false, false, true, false, false, false, true, true])
     }
 
     @Test func aLaunchWithoutANetworkMovesOnceThereIsOne() {
-        var network = NetworkMove()
-        #expect(!network.moved(to: nil))
-        #expect(network.moved(to: "en0"))
+        #expect(moves([nil, "en0"]) == [false, true])
     }
 
     @Test func aRestartAfterLeavingWiFiGoesFromTheLocalAddressToTheRelay() async {
