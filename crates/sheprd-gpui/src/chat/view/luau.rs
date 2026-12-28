@@ -5,7 +5,7 @@ use super::super::{
     page::PageKey,
     prepared::tool::Code,
     visual::Visuals,
-    widgets::luau::{Key, Polled, Shown},
+    widgets::luau::{Key, Shown},
 };
 use crate::{
     SheprdWindow,
@@ -204,9 +204,14 @@ impl SheprdWindow {
         }
     }
 
-    /// Runs `line`, which a click in a component asked for, where the chat
-    /// runs; a chat that runs none is asked to by a message to send.
-    fn run_chat_component_line(&mut self, pane_id: &str, line: String, cx: &mut Context<Self>) {
+    /// Runs `line`, which a component's button shows and a click pressed,
+    /// where the chat runs.
+    pub(crate) fn run_chat_component_line(
+        &mut self,
+        pane_id: &str,
+        line: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.chats.pane(pane_id) else {
             return;
         };
@@ -222,25 +227,20 @@ impl SheprdWindow {
     pub(crate) fn poll_chat_components(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = false;
         let mut results = Vec::new();
-        let mut commands = Vec::new();
         for pane in self.chats.panes_mut() {
-            let Polled { drawn, sent, lines } = pane.widgets.luau.poll();
+            let (drawn, sent) = pane.widgets.luau.poll();
             for entry in drawn {
                 pane.remeasure(entry);
                 changed = true;
             }
             let pane_id = &pane.target.pane_id;
             results.extend(sent.into_iter().map(|text| (pane_id.clone(), text)));
-            commands.extend(lines.into_iter().map(|line| (pane_id.clone(), line)));
         }
         if changed {
             cx.notify();
         }
         for (pane_id, result) in results {
             self.add_chat_result(&pane_id, result, window, cx);
-        }
-        for (pane_id, line) in commands {
-            self.run_chat_component_line(&pane_id, line, cx);
         }
     }
 }

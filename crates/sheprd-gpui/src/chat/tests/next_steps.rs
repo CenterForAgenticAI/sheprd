@@ -397,6 +397,8 @@ mod window {
         let mut stream = attach_with(&view, &program, offered, cx);
         poll(&view, &program, cx);
         let chip = cx.debug_bounds("chat-next-0").unwrap();
+        let command = cx.debug_bounds("chat-next-runs-0").unwrap();
+        assert!(chip.contains(&command.center()), "it shows what it runs");
         cx.simulate_click(chip.center(), Modifiers::default());
         match read(&mut stream) {
             Some(ClientMessage::Command {

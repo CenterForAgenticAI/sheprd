@@ -2,8 +2,7 @@
 //! holding a mod's main chunk, `sheprd.mod { init, update, view }`, run in
 //! the mods' sandbox on a worker thread and drawn with the mods' elements.
 //! A control's message goes to the component's `update`, and `sheprd.send`
-//! puts a result in the chat's message box for the person to send, while
-//! `sheprd.shell` runs a command where the chat runs.
+//! puts a result in the chat's message box for the person to send.
 //!
 //! The component is the agent's, so it is untrusted: it sees no app state,
 //! cannot run the app's commands, and runs under tighter CPU, memory, node,
@@ -68,17 +67,6 @@ struct Slot {
     /// what shows.
     sent: u64,
     heard: u64,
-}
-
-/// What a chat's components did since the last poll.
-#[derive(Debug, Default)]
-pub(crate) struct Polled {
-    /// Messages whose components drew anew or answered.
-    pub(crate) drawn: Vec<EntryId>,
-    /// Results they sent, as text for the chat's message box.
-    pub(crate) sent: Vec<String>,
-    /// Commands clicks in them run.
-    pub(crate) lines: Vec<String>,
 }
 
 /// One chat's components.
@@ -188,13 +176,12 @@ impl Components {
         run
     }
 
-    /// Applies what the components did since the last poll.
-    pub(crate) fn poll(&mut self) -> Polled {
-        let Polled {
-            mut drawn,
-            mut sent,
-            mut lines,
-        } = Polled::default();
+    /// Applies what the components did since the last poll: the messages
+    /// whose components drew anew or answered, and the results they sent, as text for
+    /// the chat's message box.
+    pub(crate) fn poll(&mut self) -> (Vec<EntryId>, Vec<String>) {
+        let mut drawn = Vec::new();
+        let mut sent = Vec::new();
         let slots = self.slots.get_mut();
         for outcome in self.outcomes.try_iter() {
             let current = |(key, run): Run| slots.get(&key).is_some_and(|slot| slot.run == run);
@@ -210,12 +197,6 @@ impl Components {
                     }
                     continue;
                 }
-                Outcome::Ran { run, line } => {
-                    if current(run) {
-                        lines.push(line);
-                    }
-                    continue;
-                }
             };
             if let Some(slot) = slots.get_mut(&key)
                 && (slot.shown != shown || slot.heard < heard)
@@ -227,7 +208,7 @@ impl Components {
                 }
             }
         }
-        Polled { drawn, sent, lines }
+        (drawn, sent)
     }
 
     /// Keeps only the components `shows` says the chat still draws with

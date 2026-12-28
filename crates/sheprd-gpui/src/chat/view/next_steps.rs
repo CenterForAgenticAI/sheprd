@@ -15,6 +15,7 @@ use crate::i18n::fl;
 use crate::{
     SheprdWindow,
     config::{corners, mix},
+    fonts::StyledFont,
     motion,
     notifications::safe_text,
 };
@@ -251,19 +252,20 @@ impl SheprdWindow {
                             .text_color(rgb(ink)),
                     )
                 })
-                .child(div().min_w_0().child(safe_text(&chip.label, 200)))
-                .when_some(chip.run.clone(), |button, line| {
-                    // What a click runs, word for word.
-                    let (foreground, surface) = (theme.foreground, theme.surface);
-                    button.tooltip(move |_, cx| {
-                        cx.new(|_| crate::usage::Hint {
-                            text: safe_text(&line, run_step::MAX_LINE).into(),
-                            foreground,
-                            surface,
-                        })
-                        .into()
-                    })
-                });
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(safe_text(&chip.label, 200))
+                        // What a click runs, word for word.
+                        .children(chip.run.as_ref().map(|line| {
+                            div()
+                                .debug_selector(move || format!("chat-next-runs-{index}"))
+                                .text_font(&self.config.terminal)
+                                .text_size(px(f32::from(small) - 1.))
+                                .opacity(0.8)
+                                .child(safe_text(line, run_step::MAX_LINE))
+                        })),
+                );
             NextButton {
                 runs: chip.run.is_some(),
                 button,

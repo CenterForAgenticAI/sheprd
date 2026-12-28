@@ -300,6 +300,21 @@ local elements: { [string]: (props: any, at: string, depth: number) -> Map } = {
 		if not drawn.label and not drawn.icon then
 			fail(`{at}.label`, "missing")
 		end
+		-- A command to run where the chat runs, which the app draws under the
+		-- label, so that a tap runs what it shows.
+		local line = optional(props.shell, `{at}.shell`, 500)
+		if line then
+			if not string.find(line, "%S") or string.find(line, "%c") then
+				fail(`{at}.shell`, "expected a command on one line")
+			end
+			if not drawn.label then
+				fail(`{at}.label`, "missing")
+			end
+			if props.msg ~= nil or props.open_url ~= nil then
+				fail(`{at}.shell`, "expected only one action key")
+			end
+			drawn.shell = line
+		end
 		action(props, at, drawn)
 		return drawn
 	end,
@@ -533,9 +548,6 @@ sheprd = table.freeze({
 	send = function(summary: any, value: any)
 		return effect("send", { summary = summary, data = value })
 	end,
-	shell = function(line: any)
-		return effect("shell", { line = line })
-	end,
 	timer = function(after: any, msg: any)
 		return effect("timer", { after = after, msg = msg })
 	end,
@@ -604,12 +616,6 @@ function kit.update(msg: any): { Map }
 				fail(`{at}.summary`, "missing")
 			end
 			table.insert(asked, { effect = "send", summary = summary, data = data(found.data, `{at}.data`) })
-		elseif kind == "shell" then
-			local line = optional(found.line, `{at}.line`, 4096) or ""
-			if not string.find(line, "%S") then
-				fail(`{at}.line`, "missing")
-			end
-			table.insert(asked, { effect = "shell", line = line })
 		elseif kind == "timer" then
 			local after = number(found.after, `{at}.after`)
 			if after < 1 or after > 86400 then
@@ -617,7 +623,7 @@ function kit.update(msg: any): { Map }
 			end
 			table.insert(asked, { effect = "timer", after = after, msg = data(found.msg, `{at}.msg`) })
 		elseif kind ~= "none" then
-			fail(at, "expected sheprd.send, sheprd.shell, or sheprd.timer")
+			fail(at, "expected sheprd.send or sheprd.timer")
 		end
 	end
 	return asked

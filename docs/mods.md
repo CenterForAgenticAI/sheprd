@@ -130,8 +130,6 @@ return sheprd.mod({
     agent draws in a chat message has a chat to send to, and only after a
     click (see `sheprd-luau` in
     [Rich chat](rich-chat.md)); in a mod it is ignored and logged.
-  - `sheprd.shell(line)` runs a command in the chat's folder, also only for a
-    component an agent draws in a chat message and after a click.
 - `view(state, app)` returns the tree to draw, or `nil` to draw nothing. It runs when a watched topic
   changes or `update` ran, at most ten times a second.
 - `sheprd.log(...)` writes a line that `sheprd mod logs <name>` shows, and
@@ -173,7 +171,7 @@ Unknown keys are refused, so a typo is reported where it is.
 | `list` | children, divided by lines |
 | `text` | `text`, `tone`, `size` (`small`, `normal`, `large`), `weight` (`normal`, `bold`), `truncate`, `strike` |
 | `badge` | `text`, `tone` |
-| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `filled` (the view's main action), `disabled`, optional `id`, `aria_label` |
+| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, `open_url`, or, only in a component an agent draws in a chat message, `shell` (a one-line command of at most 500 characters to run in the chat's folder, drawn under the `label` it needs); `tone`, `filled` (the view's main action), `disabled`, optional `id`, `aria_label` |
 | `icon` | `name` (an app icon, such as `chevron-right`), `tone` |
 | `toggle` | `label`, `on`, `msg`, optional `id` |
 | `progress` | `value` from 0 to 1, or none while unknown; `tone` |

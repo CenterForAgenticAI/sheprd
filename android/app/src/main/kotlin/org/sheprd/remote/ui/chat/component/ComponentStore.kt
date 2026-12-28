@@ -59,8 +59,8 @@ internal class ComponentSlot(val source: String, internal val run: Long, showsCo
  * Their states live on a [ComponentWorker]; this holds what they last drew.
  * Used from the main thread.
  *
- * [onLine] takes the command a component asks to run after a tap, and [onSent]
- * the text it offers.
+ * [onLine] takes the command a tapped button shows, and [onSent] the text a
+ * component offers after a tap.
  */
 internal class ComponentStore(
     private val onLine: (ComponentKey, String) -> Unit = { _, _ -> },
@@ -86,7 +86,6 @@ internal class ComponentStore(
             }
         },
         onSent = { key, run, text -> current(key, run) { onSent(key, text) } },
-        onLine = { key, run, line -> current(key, run) { onLine(key, line) } },
     )
 
     /** What [key] shows, or null before [show] gave it [source]. */
@@ -108,6 +107,9 @@ internal class ComponentStore(
         slot.waiting += 1
         worker.send(key, msg)
     }
+
+    /** Runs [line], which the tapped button of the component at [key] shows. */
+    fun run(key: ComponentKey, line: String) = onLine(key, line)
 
     /** A screen shows [chat] now, so its components' timers run. */
     fun enter(chat: PaneKey) {

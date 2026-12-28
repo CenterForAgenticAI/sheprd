@@ -165,7 +165,6 @@ fn effect(effect: &Effect) -> Json {
         Effect::Timer { after, msg } => {
             json!({ "effect": "timer", "after": after.as_secs(), "msg": plain(msg) })
         }
-        Effect::Shell { line } => json!({ "effect": "shell", "line": line }),
         other => panic!("{other:?}"),
     };
     found
@@ -173,33 +172,6 @@ fn effect(effect: &Effect) -> Json {
         .unwrap()
         .retain(|_, value| !value.is_null());
     found
-}
-
-#[test]
-fn both_ask_to_run_the_same_command() {
-    let source = "local ui = require(\"@sheprd/ui\")\n\
-         return sheprd.mod { update = function(state, msg)\n\
-           return state, { sheprd.shell(msg) } end,\n\
-           view = function() return ui.spacer() end }";
-    let mut desktop = Component::load(source, SystemTime::UNIX_EPOCH).unwrap();
-    let phone = Phone::load(source).unwrap();
-    let line = Data::String("just test".into());
-    let effects = desktop
-        .module
-        .update(&line, SystemTime::UNIX_EPOCH)
-        .unwrap();
-    assert_eq!(
-        phone.update(&json!("just test")).unwrap(),
-        json!(effects.iter().map(effect).collect::<Vec<_>>())
-    );
-    assert!(phone.update(&json!("  ")).is_err());
-    let blank = Data::String("  ".into());
-    assert!(
-        desktop
-            .module
-            .update(&blank, SystemTime::UNIX_EPOCH)
-            .is_err()
-    );
 }
 
 /// What the desktop refuses, a phone refuses too, rather than draw it wrong.

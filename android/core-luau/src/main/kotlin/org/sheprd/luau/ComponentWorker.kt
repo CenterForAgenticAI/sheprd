@@ -30,7 +30,7 @@ sealed interface Shown {
  * together: they run one for [maxUntouched] nanoseconds at most between two
  * taps, and only while [show] says it is on screen.
  *
- * [onShown], [onSent], and [onLine] are called on that thread, with the owner and the
+ * [onShown] and [onSent] are called on that thread, with the owner and the
  * number of the load they come from, so a caller can tell a reload's from
  * an earlier one's. A view `answers` its load or a message sent to it, rather
  * than a timer.
@@ -38,7 +38,6 @@ sealed interface Shown {
 class ComponentWorker<Owner : Any>(
     private val onShown: (owner: Owner, run: Long, shown: Shown, answers: Boolean) -> Unit,
     private val onSent: (owner: Owner, run: Long, text: String) -> Unit,
-    private val onLine: (owner: Owner, run: Long, line: String) -> Unit,
     private val maxUntouched: Long = MAX_UNTOUCHED,
 ) : AutoCloseable {
     private class Running(val component: Component, val run: Long) {
@@ -136,7 +135,6 @@ class ComponentWorker<Owner : Any>(
         val started = System.nanoTime()
         val shown = try {
             var sent = false
-            var ran = false
             for (effect in held.component.update(msg)) {
                 when (effect) {
                     // Only a tap sends, so a timer cannot fill the message box or open the
@@ -145,11 +143,6 @@ class ComponentWorker<Owner : Any>(
                     is Effect.Send -> if (tapped && !sent) {
                         sent = true
                         onSent(owner, held.run, sentText(effect.summary, effect.data))
-                    }
-                    // Only a tap runs a command, and one each.
-                    is Effect.Shell -> if (tapped && !ran) {
-                        ran = true
-                        onLine(owner, held.run, effect.line)
                     }
                     // A spare timer is dropped.
                     is Effect.Timer -> if (held.timer == null && held.late == null) {

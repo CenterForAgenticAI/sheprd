@@ -60,6 +60,7 @@ impl Element {
                 "inspect",
                 "stop",
                 "open_url",
+                "shell",
                 "draft_review",
                 "draft_all_reviews",
                 "refresh_reviews",
@@ -247,6 +248,10 @@ pub enum Action {
     ChatStop(String),
     /// Open an `https://` URL in the user's browser.
     OpenUrl(String),
+    /// Run this command with `sh` where the chat runs, without its agent.
+    /// Only a button takes it, drawn with the command under its label, and
+    /// only in a component an agent drew in a chat message.
+    Shell(String),
     /// Draft a safe fix prompt for review finding `finding_id` in the active chat.
     ChatDraftReview(String),
     /// Draft one fix prompt for every open finding in the active chat.

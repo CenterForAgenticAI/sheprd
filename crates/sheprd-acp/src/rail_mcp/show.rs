@@ -29,7 +29,7 @@ const TRIED: &str = "The component is not tried out on this machine: the person 
 
 const GUIDE: &str = r#"Call again with the same `id` to update the view in place until the person's next prompt.
 
-`source` is Luau. `view` returns elements; clicks go to `update`; `sheprd.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. `sheprd.shell(line)`, returned the same way, runs a command with `sh` in the chat's folder at once, without asking the person or telling you: only for a button whose label says exactly what it does, such as merging a pull request, never one that deletes or discards work. It has no files, network, or app state, so write the data into the source.
+`source` is Luau. `view` returns elements; clicks go to `update`; `sheprd.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. It has no files, network, or app state, so write the data into the source.
 
 Elements, each `ui.NAME { key = value, child, child }`:
 - card { title, icon, look, footer = { elements }, children }: wrap the view in one. look: "card" (default), "quiet" (no frame, for something small), "tiles" (leads with big numbers), "instrument" (dense, monospaced data). Put the main button in footer. Leave look out unless one clearly suits.
@@ -40,7 +40,7 @@ Elements, each `ui.NAME { key = value, child, child }`:
 - chart { kind = "bar|column|line", label, unit, points = { { label, value, tone } } }
 - diagram { source = "graph LR\n  a --> b", language = "mermaid|dot" }; code { text, language }
 - progress { value }, meter { value, label }: value from 0 to 1
-- button { label, name = "icon", msg, tone, filled, disabled }; toggle { label, on, msg }: msg is any plain value and reaches update as is
+- button { label, name = "icon", msg, tone, filled, disabled }: instead of msg, shell = "command" (one line, 500 characters at most) runs that command with sh in the chat's folder at one press, without asking the person or telling you, and shows it under the label: for an action such as merging a pull request, never one that deletes or discards work; toggle { label, on, msg }: msg is any plain value and reaches update as is
 - input { id, label, value, placeholder }; select and tabs { id, label, value, options = { "A", "B" } }; slider { id, label, value, min, max, step }: these send update { id = id, value = new value }; keep it in state and pass it back as value
 Tones: normal, muted, accent, success, warning, danger, attention. Icons: check, close, pull-request, git-branch, issue, chart, code, file, terminal, search, sparkles, shield, refresh, play, more.
 

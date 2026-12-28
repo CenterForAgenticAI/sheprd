@@ -158,6 +158,8 @@ sealed interface Node {
         val spoken: String? = null,
         override val msg: JsonElement? = null,
         override val url: String? = null,
+        /** A command a tap runs where the chat runs, drawn whole under the label. */
+        val shell: String? = null,
     ) : Node, Tappable
 
     @Serializable
@@ -283,11 +285,6 @@ sealed interface Effect {
     @Serializable
     @SerialName("send")
     data class Send(val summary: String, val data: JsonElement? = null) : Effect
-
-    /** A command to run where the chat runs, without its agent. */
-    @Serializable
-    @SerialName("shell")
-    data class Shell(val line: String) : Effect
 
     /** Hands [msg] to `update` after [after] seconds. */
     @Serializable

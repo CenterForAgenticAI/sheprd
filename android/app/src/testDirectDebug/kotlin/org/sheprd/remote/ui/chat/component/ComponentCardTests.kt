@@ -63,7 +63,8 @@ class ComponentCardTests {
     private val key = ComponentKey(PaneKey("a", "b"), "1")
     private var sent: String? = null
     private var opened: String? = null
-    private val store = ComponentStore { _, text -> sent = text }
+    private var ran: String? = null
+    private val store = ComponentStore(onLine = { _, line -> ran = line }) { _, text -> sent = text }
     private var source by mutableStateOf("")
     private var visible by mutableStateOf(true)
 
@@ -94,6 +95,19 @@ class ComponentCardTests {
         settle()
         row.assertIsOn()
         compose.onNodeWithText("Merge 3").assertExists()
+    }
+
+    @Test
+    fun aButtonRunsTheCommandItShows() {
+        show(
+            """
+            local ui = require("@sheprd/ui")
+            return sheprd.mod { view = function() return ui.button { label = "Test", shell = "just test" } end }
+            """,
+        )
+        compose.onNodeWithText("just test").assertExists()
+        compose.onNodeWithContentDescription("Test: just test").performClick()
+        assertEquals("just test", ran)
     }
 
     @Test

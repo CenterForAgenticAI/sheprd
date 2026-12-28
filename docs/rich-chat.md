@@ -1122,9 +1122,11 @@ error). Timers may keep a component running for 5 seconds altogether; after
 that they need a click to run again. `sheprd.send(summary, data)` returned from `update` after a click puts
 one result per click in the chat's message box for the person to send (with
 data over 8 KB as JSON left out); one returned after a timer is dropped.
-`sheprd.shell(line)` returned from `update` after a click runs one command per
-click where the chat runs, as a [suggestion](#suggested-next-message) with a
-command does; the web viewer of a shared chat ignores it.
+`ui.button { label = "Run the tests", shell = "just test" }` runs its command
+where the chat runs, as a [suggestion](#suggested-next-message) with a command
+does. The app draws the whole command under the label, and one press runs
+exactly that; nothing `update` returns can run one. The web viewer of a shared
+chat draws such a button disabled.
 A component runs in the mods' sandbox under tighter budgets than
 user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
 and at most 400 elements), on one shared thread, and sees no app state;
@@ -1400,9 +1402,8 @@ A suggestion that ends in a command as a shell shows it, in backticks after
 ::next Merge PR #830 `$ gh pr merge 830 --repo acme/api --merge`
 ```
 
-The button says the label and has a terminal icon. On a phone the whole
-command shows under the label, as in the desktop inbox; in a desktop chat it
-is in the tooltip. One click
+The button shows the whole command under its label, in a chat, the desktop
+inbox, and on a phone, and has a terminal icon in a chat. One click
 runs it with `sh` in the chat's folder, without asking again, without a
 prompt, and without tokens. It shows in the chat as a tool call with its output, which fails with its exit code. The
 command cannot ask questions, stops after 30 minutes or when the chat

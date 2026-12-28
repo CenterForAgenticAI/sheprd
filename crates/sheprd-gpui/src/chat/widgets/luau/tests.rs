@@ -28,7 +28,7 @@ fn settle(components: &mut Components, key: Key) -> (Shown, Vec<String>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut results = Vec::new();
     loop {
-        let sent = components.poll().sent;
+        let (_, sent) = components.poll();
         results.extend(sent);
         let slots = components.slots.borrow();
         let shown = slots.get(&key).map(|slot| slot.shown.clone());
@@ -181,7 +181,7 @@ fn a_reload_ignores_what_the_earlier_run_still_reports() {
     assert_eq!(text_of(&shown), "count 0");
     assert!(sent.is_empty(), "{sent:?}");
     std::thread::sleep(Duration::from_millis(50));
-    let sent = components.poll().sent;
+    let (_, sent) = components.poll();
     assert!(sent.is_empty(), "{sent:?}");
     assert_eq!(text_of(&settle(&mut components, key(0)).0), "count 0");
 }
@@ -205,7 +205,7 @@ return sheprd.mod {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut sent = Vec::new();
     loop {
-        let more = components.poll().sent;
+        let (_, more) = components.poll();
         sent.extend(more);
         let ticked = matches!(
             &components.slots.borrow()[&key(0)].shown,
@@ -229,38 +229,4 @@ fn chat_components_run_under_tighter_budgets_than_user_mods() {
     assert!(chat.nodes < mods.nodes);
     const { assert!(worker::MAX_TIMERS == 1) };
     const { assert!(worker::MAX_RUNNING <= 16) };
-}
-
-#[test]
-fn only_a_click_runs_a_command_and_one_each() {
-    let source: Arc<str> = r#"local ui = require("@sheprd/ui")
-return sheprd.mod {
-  update = function(state, msg)
-    if msg == "start" then return state, { sheprd.timer(1, "tick") } end
-    state.said = msg
-    return state, { sheprd.shell("echo " .. msg), sheprd.shell("echo again") }
-  end,
-  view = function(state) return ui.text(state.said or "idle") end,
-}"#
-    .into();
-    let mut components = Components::default();
-    components.show(key(0), &source);
-    settle(&mut components, key(0));
-    components.send(key(0), Data::String("start".into()));
-    components.send(key(0), Data::String("click".into()));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut lines = Vec::new();
-    loop {
-        lines.extend(components.poll().lines);
-        let ticked = matches!(
-            &components.slots.borrow()[&key(0)].shown,
-            Shown::Drawn(Some(Node::Text(text))) if text.text == "tick"
-        );
-        if ticked {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the timer never fired");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(lines, ["echo click"]);
 }
