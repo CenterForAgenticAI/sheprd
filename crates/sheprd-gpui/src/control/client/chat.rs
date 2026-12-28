@@ -551,49 +551,50 @@ fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Re
     )
 }
 
+/// What `chat watch` lists.
+pub(super) fn watching(watching: &pull_requests::Watching) -> crate::Result<Output> {
+    let pull_requests::Watching { pulls, loads, disk } = watching;
+    let rows: Vec<_> = pulls
+        .iter()
+        .map(|watch| {
+            serde_json::json!({
+                "url": watch.url,
+                "status": watch.status,
+                "outside": watch.outside,
+            })
+        })
+        .collect();
+    let mut json = serde_json::json!({ "watching": rows });
+    for load in loads {
+        json[load.metric.id()] = serde_json::json!({ "below": load.below, "status": load.status });
+    }
+    if let Some(disk) = disk {
+        json["disk"] = serde_json::json!({ "free_gb": disk.free_gb, "status": disk.status });
+    }
+    if pulls.is_empty() && loads.is_empty() && disk.is_none() {
+        return Ok(Output::data("This chat watches nothing", &json)?.nothing());
+    }
+    let lines: Vec<String> = pulls
+        .iter()
+        .map(|watch| match watch.outside {
+            0 => format!("{}  {}", watch.url, watch.status),
+            outside => format!(
+                "{}  {}, {outside} from outside the project not sent",
+                watch.url, watch.status
+            ),
+        })
+        .chain(loads.iter().map(LoadListed::line))
+        .chain(disk.iter().map(DiskListed::line))
+        .collect();
+    Output::data(lines.join("\n"), &json)
+}
+
 /// `chat watch`, against the chat the caller is the agent of.
 fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
     let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
     let chat = pull_requests::address(env.as_deref())?;
     match command {
-        ChatWatchCommand::List => {
-            let pull_requests::Watching { pulls, loads, disk } = pull_requests::watches(&chat)?;
-            let rows: Vec<_> = pulls
-                .iter()
-                .map(|watch| {
-                    serde_json::json!({
-                        "url": watch.url,
-                        "status": watch.status,
-                        "outside": watch.outside,
-                    })
-                })
-                .collect();
-            let mut json = serde_json::json!({ "watching": rows });
-            for load in &loads {
-                json[load.metric.id()] =
-                    serde_json::json!({ "below": load.below, "status": load.status });
-            }
-            if let Some(disk) = &disk {
-                json["disk"] =
-                    serde_json::json!({ "free_gb": disk.free_gb, "status": disk.status });
-            }
-            if pulls.is_empty() && loads.is_empty() && disk.is_none() {
-                return Ok(Output::data("This chat watches nothing", &json)?.nothing());
-            }
-            let lines: Vec<String> = pulls
-                .iter()
-                .map(|watch| match watch.outside {
-                    0 => format!("{}  {}", watch.url, watch.status),
-                    outside => format!(
-                        "{}  {}, {outside} from outside the project not sent",
-                        watch.url, watch.status
-                    ),
-                })
-                .chain(loads.iter().map(LoadListed::line))
-                .chain(disk.iter().map(DiskListed::line))
-                .collect();
-            Output::data(lines.join("\n"), &json)
-        }
+        ChatWatchCommand::List => watching(&pull_requests::watches(&chat)?),
         ChatWatchCommand::PullRequest { url, each } => {
             let pull = pull_requests::watch(&chat, &url, each)?;
             let what = if each {

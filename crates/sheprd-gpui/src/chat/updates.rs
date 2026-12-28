@@ -265,7 +265,8 @@ impl UpdateLine {
             (Mark::Failed, _) => "icons/close.svg",
             (Mark::Note, Automatic::PullRequests) => "icons/pull-request.svg",
             (Mark::Note, Automatic::Workers) => "icons/fan-out.svg",
-            (Mark::Note, Automatic::Cpu | Automatic::Memory | Automatic::Disk) => "icons/cpu.svg",
+            (Mark::Note, Automatic::Cpu | Automatic::Memory) => "icons/cpu.svg",
+            (Mark::Note, Automatic::Disk) => "icons/disk.svg",
             (Mark::Note, Automatic::Move) => "icons/teleport.svg",
         }
     }

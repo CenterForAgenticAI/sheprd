@@ -1929,7 +1929,10 @@ are separate watches, and each wakes the agent on its own.
 read every 30 seconds without averaging: `Free disk space is now 62 GB: at
 least the 50 GB this chat waited for.` A gigabyte is 1,000,000,000 bytes. It
 too gives up after a day, and is reported as `disk`, with `free_gb` and
-`status`.
+`status`. On a Mac this is the space free right now, without what macOS could
+still purge, such as local snapshots; Sheprd's own disk gauge counts that too, so
+it can show more. While a volume does not answer, the rail says `cannot read disk
+space` and the watch goes on.
 
 Every chat waits on its own, so several agents waiting for the same percentage
 can be woken together. The prompt tells them to check again before

@@ -22,6 +22,10 @@ use super::{CHECK, load::LIFETIME};
 
 /// How often free space is read.
 pub(super) const EVERY: Duration = Duration::from_secs(30);
+/// How long a reading may take before the rail says there is none.
+pub(super) const STUCK: Duration = Duration::from_secs(30);
+/// How often one that takes longer is looked for.
+pub(super) const STUCK_CHECK: Duration = Duration::from_secs(5);
 
 /// Reads the bytes free to the user on the volume holding a folder; `None`
 /// when the system does not say.
@@ -63,9 +67,15 @@ pub(crate) struct DiskWatch {
     waiting: Option<Waiting>,
     /// The reading under way. It outlives a watch that ends or is replaced,
     /// so a volume that stopped answering holds one thread, not one a watch.
-    answer: Option<Receiver<Option<u64>>>,
+    reading: Option<Reading>,
     /// News the chat has yet to take, and when to offer it.
     pending: Option<(Instant, DiskNews)>,
+}
+
+/// A reading on its thread, and since when.
+struct Reading {
+    since: Instant,
+    answer: Receiver<Option<u64>>,
 }
 
 struct Waiting {
@@ -81,7 +91,7 @@ impl DiskWatch {
         Self {
             read,
             waiting: None,
-            answer: None,
+            reading: None,
             pending: None,
         }
     }
@@ -91,8 +101,8 @@ impl DiskWatch {
     pub(crate) fn watch(&mut self, wanted: u32, now: Instant) {
         self.pending = None;
         // One that is done says what was free before this watch.
-        self.answer
-            .take_if(|answer| !matches!(answer.try_recv(), Err(TryRecvError::Empty)));
+        self.reading
+            .take_if(|reading| !matches!(reading.answer.try_recv(), Err(TryRecvError::Empty)));
         self.waiting = Some(Waiting {
             wanted: wanted.clamp(*FREE_GB.start(), *FREE_GB.end()),
             since: now,
@@ -118,7 +128,7 @@ impl DiskWatch {
     pub(crate) fn poll(&mut self, folder: &Path, now: Instant) -> Option<DiskNews> {
         if let Some(waiting) = &mut self.waiting
             && now >= waiting.next
-            && let Some(news) = waiting.look(&mut self.answer, &self.read, folder, now)
+            && let Some(news) = waiting.look(&mut self.reading, &self.read, folder, now)
         {
             self.waiting = None;
             self.pending = Some((now, news));
@@ -154,7 +164,7 @@ impl Waiting {
     /// news that ends the watch, if any.
     fn look(
         &mut self,
-        under_way: &mut Option<Receiver<Option<u64>>>,
+        under_way: &mut Option<Reading>,
         read: &Read,
         folder: &Path,
         now: Instant,
@@ -163,13 +173,23 @@ impl Waiting {
         let expired = now.saturating_duration_since(self.since) >= LIFETIME;
         let full = expired.then_some(DiskNews::StayedFull { wanted });
         self.next = now + CHECK;
-        let Some(answer) = under_way else {
-            *under_way = Some(start(read, folder));
+        let Some(reading) = under_way else {
+            *under_way = Some(Reading {
+                since: now,
+                answer: start(read, folder),
+            });
             return full;
         };
-        let free = match answer.try_recv() {
+        let free = match reading.answer.try_recv() {
             Ok(free) => free,
-            Err(TryRecvError::Empty) => return full,
+            Err(TryRecvError::Empty) => {
+                if now.saturating_duration_since(reading.since) >= STUCK {
+                    // The figure from before it says nothing of now.
+                    self.shown = Some(None);
+                    self.next = now + STUCK_CHECK;
+                }
+                return full;
+            }
             Err(TryRecvError::Disconnected) => None,
         };
         *under_way = None;

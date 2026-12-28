@@ -10,7 +10,7 @@ use sheprd_chat_protocol::{
 };
 
 use crate::watch::{
-    disk::{DiskWatch, EVERY, system},
+    disk::{DiskWatch, EVERY, STUCK, STUCK_CHECK, system},
     load::LIFETIME,
 };
 
@@ -151,4 +151,42 @@ fn a_new_watch_takes_no_reading_from_before_it() {
     watch.watch(50, now);
     assert_eq!(look(&mut watch, &mut now), None);
     assert_eq!(watch.listed().unwrap().status, "now 10 GB");
+}
+
+#[test]
+fn a_reading_that_hangs_replaces_the_figure_until_it_answers() {
+    let (answer, answers) = std::sync::mpsc::channel::<u64>();
+    let answers = Mutex::new(answers);
+    let mut watch = DiskWatch::new(Arc::new(move |_: &Path| {
+        answers.lock().unwrap().recv().ok()
+    }));
+    let folder = Path::new("/");
+    let mut now = Instant::now();
+    watch.watch(50, now);
+    answer.send(23 * GB).unwrap();
+    assert_eq!(look(&mut watch, &mut now), None);
+    // The next one hangs.
+    assert_eq!(watch.poll(folder, now), None);
+    let just_before = now + STUCK - Duration::from_millis(1);
+    assert_eq!(watch.poll(folder, just_before), None);
+    assert_eq!(watch.listed().unwrap().status, "now 23 GB");
+    let stuck = now + STUCK;
+    now = watch.deadline().unwrap().max(stuck);
+    assert_eq!(watch.poll(folder, now), None);
+    let listed = watch.listed().unwrap();
+    assert_eq!(listed.status, "cannot read disk space");
+    assert_eq!(listed.tone, RailTone::Warning);
+    assert_eq!(
+        watch.deadline(),
+        Some(now + STUCK_CHECK),
+        "looks less often"
+    );
+    // Once it answers, the wait goes on where it was.
+    answer.send(60 * GB).unwrap();
+    now += STUCK_CHECK;
+    let freed = DiskNews::Freed {
+        free: 60,
+        wanted: 50,
+    };
+    assert_eq!(look(&mut watch, &mut now), Some(freed));
 }

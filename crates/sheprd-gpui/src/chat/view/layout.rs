@@ -57,7 +57,8 @@ impl Sender<'_> {
             Self::Guest(_) => "icons/user.svg",
             Self::Sheprd(Automatic::PullRequests) => "icons/pull-request.svg",
             Self::Sheprd(Automatic::Workers) | Self::Creator => "icons/fan-out.svg",
-            Self::Sheprd(Automatic::Cpu | Automatic::Memory | Automatic::Disk) => "icons/cpu.svg",
+            Self::Sheprd(Automatic::Cpu | Automatic::Memory) => "icons/cpu.svg",
+            Self::Sheprd(Automatic::Disk) => "icons/disk.svg",
             Self::Sheprd(Automatic::Move) => "icons/teleport.svg",
         }
     }
