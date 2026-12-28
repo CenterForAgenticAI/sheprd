@@ -21,6 +21,7 @@ fn reviewed_session_flags_directory_and_provenance_must_still_match() {
                     value: "session-1".into(),
                 },
                 flags: vec!["--model=selected".into()],
+                plain: false,
             },
         };
         assert!(unchanged(&expected, &expected.work, Some("/checkout")).is_ok());
@@ -32,6 +33,7 @@ fn reviewed_session_flags_directory_and_provenance_must_still_match() {
             agent,
             session,
             flags,
+            ..
         } = &expected.work
         else {
             unreachable!()
@@ -44,11 +46,13 @@ fn reviewed_session_flags_directory_and_provenance_must_still_match() {
                 agent: *agent,
                 session: changed,
                 flags: flags.clone(),
+                plain: false,
             },
             Work::Session {
                 agent: *agent,
                 session: session.clone(),
                 flags: Vec::new(),
+                plain: false,
             },
         ] {
             assert!(matches!(

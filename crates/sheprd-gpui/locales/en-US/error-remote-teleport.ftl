@@ -101,6 +101,7 @@ error-remote-teleport-ignored-files = Invalid ignored file list or transfer size
 # Why a move no person reviews does not start. $host is the destination and
 # $program a program's name.
 error-remote-teleport-unattended-arguments = { $program } was started with extra arguments, which would go along to { $host }. A person decides that in the Teleport dialog.
+error-remote-teleport-unattended-arguments-lost = { $program } may have been started with extra arguments, which would not go along to { $host }. A person decides that in the Teleport dialog.
 error-remote-teleport-unattended-asker = The chat that asked would not go along, so nobody could go on with the work there.
 error-remote-teleport-unattended-command = { $program } would start again on { $host }. A person decides that in the Teleport dialog.
 error-remote-teleport-unattended-github = { $host } cannot reach the repository on GitHub.

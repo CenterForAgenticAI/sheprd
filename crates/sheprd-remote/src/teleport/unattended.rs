@@ -23,6 +23,11 @@ pub enum Refusal {
         "{program} was started with extra arguments, which would go along to {host}. A person decides that in the Teleport dialog."
     )]
     Arguments { program: String, host: String },
+    /// They may be what restricts it, so it must not go on alone without them.
+    #[error(
+        "{program} may have been started with extra arguments, which would not go along to {host}. A person decides that in the Teleport dialog."
+    )]
+    ArgumentsLost { program: String, host: String },
     #[error("The chat that asked would not go along, so nobody could go on with the work there.")]
     AskerStays,
     #[error("{program} would start again on {host}. A person decides that in the Teleport dialog.")]
@@ -90,6 +95,12 @@ pub fn check(destination: &Candidate, review: &Review, asker: &EndpointId) -> Re
         );
         if starts && !arguments.is_empty() {
             return Err(Refusal::Arguments {
+                program: program(),
+                host: host(),
+            });
+        }
+        if starts && matches!(&pane.work, Work::Session { plain: false, .. }) {
+            return Err(Refusal::ArgumentsLost {
                 program: program(),
                 host: host(),
             });

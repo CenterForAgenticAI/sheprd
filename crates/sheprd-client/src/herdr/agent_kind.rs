@@ -374,6 +374,23 @@ impl AgentKind {
         kept
     }
 
+    /// Whether `argv` holds nothing but the program and what names its session,
+    /// folder or one-shot mode, so that resuming loses no choice made there.
+    /// Every option counts wherever it stands, also as another's value or in
+    /// a prompt: one too many only means asking a person.
+    pub fn started_plainly(self, argv: &[String]) -> bool {
+        !argv.is_empty()
+            && argv
+                .iter()
+                .skip(1)
+                .filter(|arg| arg.starts_with('-'))
+                .all(|arg| {
+                    let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+                    // Another configuration folder holds other permissions.
+                    name != "--config-dir" && self.replaced(name).is_some()
+                })
+    }
+
     /// The command that reopens `reference` (an id, or the session file's
     /// destination path), with `flags` from the original command line.
     pub fn resume_argv(self, reference: &str, flags: &[String]) -> Vec<String> {

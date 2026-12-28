@@ -133,7 +133,7 @@ An allowed worktree still stays where it is when:
 
 A move counts from the moment it begins, so one that was refused or failed counts too. A device listed twice, such as once for each of its Herdr sessions, counts as one.
 
-Nobody reads the review of an automatic move, so Sheprd also refuses one when you would have something to decide: an agent started with extra arguments or flags, an agent that would lose its conversation, a program missing there, a command that would start again, a GitHub token to copy, several matching projects or one that matches by name only, or a checkout this work left there earlier. Use the Teleport dialog for those, including to bring work back.
+Nobody reads the review of an automatic move, so Sheprd also refuses one when you would have something to decide: an agent that was, or may have been, started with extra arguments or flags, an agent that would lose its conversation, a program missing there, a command that would start again, a GitHub token to copy, several matching projects or one that matches by name only, or a checkout this work left there earlier. Use the Teleport dialog for those, including to bring work back.
 
 ### What happens
 

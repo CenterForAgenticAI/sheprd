@@ -126,6 +126,10 @@ fn everything_a_person_would_decide_has_a_message() {
             program: program(),
             host: host(),
         },
+        Refusal::ArgumentsLost {
+            program: program(),
+            host: host(),
+        },
         Refusal::AskerStays,
         Refusal::CommandAgain {
             program: program(),

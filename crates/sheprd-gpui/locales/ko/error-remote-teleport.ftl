@@ -89,6 +89,7 @@ error-remote-teleport-cancelled = Teleport를 취소했습니다
 error-remote-teleport-ignored-files = 무시된 파일 목록 또는 전송 크기가 올바르지 않습니다.
 
 error-remote-teleport-unattended-arguments = { $program }이(가) 추가 인수로 시작되었으며, 이 인수가 { $host }(으)로 함께 전달됩니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.
+error-remote-teleport-unattended-arguments-lost = { $program }이(가) 추가 인수로 시작되었을 수 있으며, 이 인수는 { $host }(으)로 함께 전달되지 않습니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.
 error-remote-teleport-unattended-asker = 요청한 채팅이 함께 이동하지 않아 그곳에서 작업을 이어갈 수 없습니다.
 error-remote-teleport-unattended-command = { $host }에서 { $program }이(가) 다시 시작됩니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.
 error-remote-teleport-unattended-github = { $host }에서 GitHub 저장소에 연결할 수 없습니다.

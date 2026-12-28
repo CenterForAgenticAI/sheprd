@@ -110,7 +110,7 @@ fn arguments_nobody_saw_start_nothing_on_another_host() {
     assert_eq!(refused(&with(fixture(), afresh)), refusal);
 
     // A terminal agent beside the chat, whose flags would go along too.
-    let beside = |flags: &[&str]| {
+    let beside = |flags: &[&str], plain: bool| {
         let mut fixture = Fixture::prepared(chat).unwrap();
         let mut pane = fixture.review.tabs[0].panes[0].clone();
         pane.work = Work::Session {
@@ -122,13 +122,22 @@ fn arguments_nobody_saw_start_nothing_on_another_host() {
                 value: "session-2".into(),
             },
             flags: flags.iter().map(|flag| (*flag).to_owned()).collect(),
+            plain,
         };
         pane.action = Action::Resume(AgentKind::Codex);
         fixture.review.tabs[0].panes.push(pane);
         fixture
     };
-    assert_eq!(refused(&beside(&["--yolo"])), refusal);
-    let bare = beside(&[]);
+    assert_eq!(refused(&beside(&["--yolo"], false)), refusal);
+    // Nor may it start there without the ones it had here.
+    assert_eq!(
+        refused(&beside(&[], false)),
+        Refusal::ArgumentsLost {
+            program: "codex".into(),
+            host: "Destination".into(),
+        }
+    );
+    let bare = beside(&[], true);
     check(&bare.destination, &bare.review, &asker()).unwrap();
 }
 

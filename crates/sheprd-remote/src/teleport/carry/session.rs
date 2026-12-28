@@ -65,6 +65,7 @@ pub fn session_review(destination: Place, cwd: &str, agent: AgentKind) -> Review
                 agent,
                 session,
                 flags: Vec::new(),
+                plain: true,
             },
         },
     }))
@@ -230,6 +231,7 @@ pub(super) fn run(
         agent,
         session,
         flags,
+        ..
     } = &review.source.work
     else {
         return Err(Error::SessionRequired);
@@ -386,6 +388,7 @@ impl SessionReview {
                         value: "session-603".into(),
                     },
                     flags: Vec::new(),
+                    plain: true,
                 },
             },
         }

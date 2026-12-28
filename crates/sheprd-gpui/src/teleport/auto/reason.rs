@@ -160,6 +160,7 @@ fn plain_refusal(refusal: &Refusal) -> Refusal {
     let mut refusal = refusal.clone();
     match &mut refusal {
         Refusal::Arguments { program, .. }
+        | Refusal::ArgumentsLost { program, .. }
         | Refusal::CommandAgain { program, .. }
         | Refusal::HistoryLost { program, .. }
         | Refusal::ProgramMissing { program, .. } => *program = word(program),

@@ -100,6 +100,7 @@ error-remote-teleport-cancelled = Перенос Teleport отменён
 error-remote-teleport-ignored-files = Неверный список игнорируемых файлов или размер передачи
 
 error-remote-teleport-unattended-arguments = { $program } запущен с дополнительными аргументами, которые перейдут на { $host }. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-arguments-lost = { $program }, возможно, запущен с дополнительными аргументами, которые не перейдут на { $host }. Это решает человек в окне телепортации.
 error-remote-teleport-unattended-asker = Чат, который попросил о перемещении, не переместится, и продолжить там работу будет некому.
 error-remote-teleport-unattended-command = { $program } запустится заново на { $host }. Это решает человек в окне телепортации.
 error-remote-teleport-unattended-github = { $host } не может подключиться к репозиторию на GitHub.

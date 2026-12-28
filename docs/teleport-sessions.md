@@ -134,7 +134,9 @@ read the review.
   and its record taken back. A move that started keeps counting, also when
   its review refuses it.
 - `unattended::check` refuses what a person decides: an agent started with extra
-  arguments or flags, which only the dialog shows, a handoff, a new chat for
+  arguments or flags, which only the dialog shows, a session that would resume
+  without ones it had or whose start could not be read (`Work::Session::plain`),
+  since they may be what restricts it, a handoff, a new chat for
   one with history, a missing program, a command that would start again, a
   GitHub token to copy, GitHub out of reach, several repositories, a match by
   name only, and taking back a checkout this work left on the destination.

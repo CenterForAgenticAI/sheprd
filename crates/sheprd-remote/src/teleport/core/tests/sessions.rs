@@ -59,6 +59,7 @@ fn a_record_of_the_running_process_names_its_session() {
             agent: AgentKind::Claude,
             session: session.clone(),
             flags: vec!["--dangerously-skip-permissions".into()],
+            plain: false,
         }
     );
     // Without a session it is an agent to hand off, as before.

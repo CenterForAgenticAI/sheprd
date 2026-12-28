@@ -19,6 +19,7 @@ fn session(agent: AgentKind) -> Work {
             value: "id".into(),
         },
         flags: vec![],
+        plain: true,
     }
 }
 

@@ -66,6 +66,7 @@ fn classification_prefers_sessions_then_agents_then_commands() {
             agent: AgentKind::Claude,
             session: session("claude", SessionKind::Id, "abc"),
             flags: strings(&["--dangerously-skip-permissions", "--model", "opus"]),
+            plain: false,
         }
     );
     // A session reported by anything but Herdr's integration is not trusted.
@@ -115,6 +116,7 @@ fn only_carried_agents_resume_on_another_host() {
             agent: AgentKind::Copilot,
             session: session("copilot", SessionKind::Id, "c-1"),
             flags: strings(&["--yolo"]),
+            plain: false,
         }
     );
     assert!(matches!(
@@ -129,6 +131,17 @@ fn only_carried_agents_resume_on_another_host() {
             agent: AgentKind::Letta,
             ..
         }
+    ));
+    // How it started is not known, which is not the same as without options.
+    assert!(matches!(
+        Work::classify(
+            &pane(
+                Some("claude"),
+                Some(session("claude", SessionKind::Id, "abc"))
+            ),
+            &ProcessInfo::default()
+        ),
+        Work::Session { plain: false, .. }
     ));
     // Droid's session storage is unconfirmed, so its session stays put.
     assert_eq!(
