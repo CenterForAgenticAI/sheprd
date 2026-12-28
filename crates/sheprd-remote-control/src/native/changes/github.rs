@@ -1,6 +1,10 @@
-//! Host-local, explicitly enabled GitHub reads. No desktop credential is
+//! Host-local GitHub reads: phones' only when explicitly enabled, badges
+//! also while Sheprd is away ([`badges`]). No desktop credential is
 //! imported, persisted, or returned. One blocking reader bounds concurrency
 //! across background badges and all paired phones; cache misses are paced.
+
+mod badges;
+pub(crate) use badges::badges;
 
 use crate::control::changes::{Answer, Check, CheckLog, Checks, Failure, MAX_CHECKS, Wanted};
 use sheprd_github::{
@@ -20,7 +24,12 @@ const LIMIT: usize = 128;
 
 #[derive(Default)]
 pub(crate) struct Reader {
+    /// Phones may read with this computer's sign-in, and the daemon always
+    /// looks up badges itself.
     enabled: bool,
+    /// The daemon may look up badges while Sheprd is away.
+    badges: bool,
+    upkeep: badges::Upkeep,
     cache: Mutex<Cache>,
 }
 
@@ -43,8 +52,15 @@ impl Reader {
     pub(crate) fn new(enabled: bool) -> Self {
         Self {
             enabled,
-            cache: Mutex::default(),
+            badges: enabled,
+            ..Self::default()
         }
+    }
+
+    /// The same, looking up badges while Sheprd is away.
+    pub(crate) fn standing_in(mut self, badges: bool) -> Self {
+        self.badges |= badges;
+        self
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -54,6 +70,9 @@ impl Reader {
     /// Blocking; callers must use the blocking pool. Busy requests are
     /// refused rather than accumulating threads behind a slow GitHub read.
     pub(crate) fn answer(&self, cwd: &str, wanted: &Wanted) -> Result<Answer, Failure> {
+        if !self.enabled {
+            return Err(Failure::GitHubSignIn);
+        }
         self.answer_using(
             cwd,
             wanted,
@@ -154,7 +173,7 @@ impl Reader {
         load: impl FnOnce(&Input) -> sheprd_github::Result<Option<PullRequest>>,
         read: impl FnOnce(&mut Cache, usize) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
-        if !self.enabled {
+        if !self.badges {
             return Err(Failure::GitHubSignIn);
         }
         if cwd.is_empty() || cwd.len() > 4096 {
@@ -297,121 +316,6 @@ fn failure(error: sheprd_github::Error) -> Failure {
         Error::Status(404 | 410) => Failure::NoLog,
         Error::CheckLog(check_log::Error::TooLong) => Failure::LogTooLong,
         _ => Failure::Unreadable,
-    }
-}
-
-/// Incremental prefetch: at most one checkout per tick, shared with on-demand
-/// reads. Publish only against the current boot, folder and branch identity.
-pub(crate) async fn badges(state: crate::web::Shared) {
-    use crate::control::pull_requests::{
-        AbsentPullRequest, Details, MAX_PULL_REQUESTS, MAX_TITLE, PullRequests,
-        WorkspacePullRequest, reported_oid,
-    };
-    use std::sync::Arc;
-    let mut cursor = 0_usize;
-    let mut tick = tokio::time::interval(PACE);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        tick.tick().await;
-        let layout = state.hub.layout();
-        let workspaces: Vec<_> = layout
-            .workspaces
-            .iter()
-            .filter(|workspace| !workspace.cwd.is_empty() && workspace.branch.is_some())
-            .take(MAX_PULL_REQUESTS)
-            .collect();
-        if workspaces.is_empty() {
-            continue;
-        }
-        cursor %= workspaces.len();
-        let workspace = workspaces[cursor].clone();
-        cursor += 1;
-        let worker = state.clone();
-        let cwd = workspace.cwd.clone();
-        let branch = workspace.branch.clone().unwrap_or_default();
-        let result =
-            tokio::task::spawn_blocking(move || worker.github.pull_request(&cwd, &branch)).await;
-        let current = state.hub.layout();
-        if current.boot != layout.boot
-            || current
-                .workspace(&workspace.id)
-                .is_none_or(|now| now.cwd != workspace.cwd || now.branch != workspace.branch)
-        {
-            continue;
-        }
-        let previous = state.pull_requests.borrow().clone();
-        let mut snapshot = if previous.boot_id == current.boot {
-            (*previous).clone()
-        } else {
-            PullRequests {
-                boot_id: current.boot.clone(),
-                ..Default::default()
-            }
-        };
-        let replace = replaces_badge(&result);
-        let kept = |id: &str, cwd: &str, branch: &str| {
-            (!replace || id != workspace.id)
-                && current
-                    .workspace(id)
-                    .is_some_and(|now| now.cwd == cwd && now.branch.as_deref() == Some(branch))
-        };
-        snapshot
-            .entries
-            .retain(|entry| kept(&entry.workspace_id, &entry.cwd, &entry.branch));
-        snapshot
-            .absent
-            .retain(|entry| kept(&entry.workspace_id, &entry.cwd, &entry.branch));
-        if let Ok(Ok(None)) = result {
-            // Looked up and found none, unlike a workspace not reached yet.
-            let entry = AbsentPullRequest {
-                workspace_id: workspace.id.clone(),
-                cwd: workspace.cwd.clone(),
-                branch: workspace.branch.clone().unwrap_or_default(),
-            };
-            if entry.valid() {
-                snapshot.absent.push(entry);
-            }
-        }
-        if let Ok(Ok(Some(pr))) = result {
-            let entry = WorkspacePullRequest {
-                workspace_id: workspace.id,
-                cwd: workspace.cwd,
-                branch: workspace.branch.unwrap_or_default(),
-                number: pr.number,
-                tone: pr.tone(),
-                title: pr
-                    .title
-                    .chars()
-                    .filter(|ch| !ch.is_control())
-                    .take(MAX_TITLE)
-                    .collect(),
-                state: pr.state,
-                details: Details::of(&pr),
-                facts: crate::control::recommendations::PrFacts::of(&pr),
-                head_oid: reported_oid(&pr.head_ref_oid),
-                url: pr.url,
-            };
-            if entry.valid() {
-                snapshot.entries.push(entry);
-            }
-        }
-        if snapshot.valid() && snapshot != *previous {
-            state.pull_requests.send_if_modified(|current| {
-                // Desktop hints can arrive on the control thread while this
-                // worker assembles badges; retain the latest same-boot hints.
-                if current.boot_id == snapshot.boot_id {
-                    snapshot.recap_seen = current.recap_seen;
-                    snapshot.unopened.clone_from(&current.unopened);
-                    snapshot.uncommitted.clone_from(&current.uncommitted);
-                    snapshot.rail.clone_from(&current.rail);
-                }
-                if current.as_ref() == &snapshot {
-                    return false;
-                }
-                *current = Arc::new(snapshot.clone());
-                true
-            });
-        }
     }
 }
 
