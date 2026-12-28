@@ -609,6 +609,7 @@ impl Session {
                     == sheprd_chat_protocol::Status::Working)
                     .then(super::now_ms);
                 let preserved = self.preserve_loaded_history(cursor, &mut transcript);
+                self.idle.snapshot();
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
                 self.revisions.clear();
@@ -698,6 +699,7 @@ impl Session {
                     self.history_state = HistoryState::Available;
                 }
                 self.cursor = Some(delta.cursor);
+                self.idle.snapshot();
                 Ok(true)
             }
             ServerMessage::Change { change, cursor } => {

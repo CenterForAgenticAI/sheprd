@@ -7,8 +7,11 @@ use sheprd_chat_protocol::{ClientMessage, Command, CommandId};
 
 #[derive(Debug, Default)]
 pub(super) struct Idle {
-    /// The setting this connection has sent.
-    sent: Option<u32>,
+    /// The setting this connection has settled: sent, or found in place.
+    settled: Option<u32>,
+    /// The chat's whole state came over this connection. Until then what is
+    /// known may be from before it, and be out of date.
+    current: bool,
     engaged: bool,
     /// The person came to the chat and its agent has not been seen awake.
     returned: bool,
@@ -17,7 +20,13 @@ pub(super) struct Idle {
 impl Idle {
     /// A new connection knows no setting yet.
     pub(super) fn begin(&mut self) {
-        self.sent = None;
+        self.settled = None;
+        self.current = false;
+    }
+
+    /// A snapshot arrived.
+    pub(super) fn snapshot(&mut self) {
+        self.current = true;
     }
 }
 
@@ -39,17 +48,19 @@ impl Session {
         if !self.live() || self.transcript.read_only {
             return;
         }
-        if self.idle.sent != Some(minutes)
-            && self
-                .transcript
-                .idle_sleep
-                .is_some_and(|known| known != minutes)
-            && self.send_quietly(Command::SetIdleSleep { minutes }, &mut send)
+        // Both commands change nothing where the chat already is as asked, so
+        // they also go out while its state may be out of date.
+        let current = self.idle.current;
+        if self.idle.settled != Some(minutes)
+            && let Some(known) = self.transcript.idle_sleep
+            && ((current && known == minutes)
+                || self.send_quietly(Command::SetIdleSleep { minutes }, &mut send))
         {
-            self.idle.sent = Some(minutes);
+            // Another desktop may change it from here on, and its choice stands.
+            self.idle.settled = Some(minutes);
         }
         if self.idle.returned
-            && (!self.transcript.asleep || self.send_quietly(Command::Wake, &mut send))
+            && ((current && !self.transcript.asleep) || self.send_quietly(Command::Wake, &mut send))
         {
             self.idle.returned = false;
         }

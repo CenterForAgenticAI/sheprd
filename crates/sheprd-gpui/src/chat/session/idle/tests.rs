@@ -95,3 +95,36 @@ fn an_older_programs_refusal_is_not_shown() {
     }
     assert!(session.rejection.is_none());
 }
+
+/// Reconnects with nothing but the greeting so far.
+fn greet_again(session: &mut Session) {
+    session.begin();
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "Claude".into(),
+            pane: None,
+            version: VERSION,
+        })
+        .unwrap();
+}
+
+#[test]
+fn another_desktops_later_choice_stands() {
+    let mut session = live(false);
+    assert!(commands(&mut session, 45, false).is_empty());
+    session.transcript.idle_sleep = Some(60);
+    assert!(commands(&mut session, 45, false).is_empty());
+    let set = vec![Command::SetIdleSleep { minutes: 30 }];
+    assert_eq!(commands(&mut session, 30, false), set);
+}
+
+#[test]
+fn a_return_is_not_spent_on_what_was_known_before_a_reconnect() {
+    let mut session = live(false);
+    assert!(commands(&mut session, 45, false).is_empty());
+    greet_again(&mut session);
+    // It may have slept, or been set otherwise, while the link was down.
+    let both = [Command::SetIdleSleep { minutes: 45 }, Command::Wake];
+    assert_eq!(commands(&mut session, 45, true), both);
+    assert!(commands(&mut session, 45, true).is_empty());
+}
