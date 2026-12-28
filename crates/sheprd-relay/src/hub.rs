@@ -77,6 +77,8 @@ pub struct Hub {
     /// New QUIC connections, per address and wide block.
     connects: PerAddress,
     dials: PerAddress,
+    /// What webhooks each route has under way.
+    pub(crate) deliveries: crate::hooks::serve::Lanes,
     /// Refused dials past `dials` on a private relay ([`Hub::may_prove_past_rate`]).
     forged: PerAddress,
     /// Owners' dials past `dials` since the last warning about them, and
@@ -322,6 +324,7 @@ impl Hub {
             bans: tokio::sync::broadcast::channel(16).0,
             connects: PerAddress::new(limits.connections_per_minute, origin),
             dials: PerAddress::new(limits.dials_per_minute, origin),
+            deliveries: crate::hooks::serve::Lanes::new(limits.max_sessions_per_key),
             owner_bursts: Mutex::default(),
             forged: PerAddress::new(REFUSED_PER_MINUTE, origin),
             guard: Guard::new(limits.auto_ban, limits.max_transfer_per_hour),
@@ -574,10 +577,16 @@ impl Hub {
     /// lookup only, cheap enough to run before any proof is checked.
     #[must_use]
     pub fn names_dial_key(&self, route: RouteId, key: &Key) -> bool {
+        self.naming(route, key).is_some()
+    }
+
+    /// Where the listener on `route` listens from, if it names `key`.
+    pub(crate) fn naming(&self, route: RouteId, key: &Key) -> Option<IpAddr> {
         self.state()
             .listeners
             .get(&route)
-            .is_some_and(|listener| listener.dial_keys.contains(key))
+            .filter(|listener| listener.dial_keys.contains(key))
+            .map(|listener| listener.address)
     }
 
     pub fn dial(

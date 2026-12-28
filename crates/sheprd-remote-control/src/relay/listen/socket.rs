@@ -1,9 +1,10 @@
 //! Listening over a relay's WebSocket API, on TCP 443, where QUIC does not
 //! get through because the network blocks UDP. Paired devices and fleet
-//! computers dial in as over QUIC. Web shares and install links stay on
-//! QUIC, so this tries it again every [`QUIC_RETRY`] and gives way to it.
+//! computers dial in as over QUIC, and webhooks a relay takes at its own name
+//! come too. Web shares and install links stay on QUIC, so this tries it
+//! again every [`QUIC_RETRY`] and gives way to it.
 
-use super::{WebFailure, dial_keys, reach};
+use super::{RelayHooks, WebFailure, dial_keys, reach};
 use crate::control::WebShareState;
 use crate::relay::{Error, Relays, Result, Served, Status, serve};
 use sheprd_relay::{
@@ -51,6 +52,7 @@ pub(super) async fn session(
     endpoint: &Endpoint,
     served: &Served,
     wait: &mut Duration,
+    info: &Info,
 ) -> Result<(quinn::Connection, Info)> {
     let state = &served.state;
     let mut config = ListenerConfig::new(endpoint.clone(), relays.keys.route.clone());
@@ -72,14 +74,19 @@ pub(super) async fn session(
             return Err(client::Error::ListenEnded.into());
         }
     }
-    name_keys(relays, served, &listener).await?;
+    let hooks = RelayHooks::start(relays, endpoint, info, share_off());
+    let hooks_key = hooks.as_ref().map(|hooks| hooks.key);
+    name_keys(relays, served, &listener, hooks_key).await?;
     add_pairing(relays, &listener).await;
     relays.set_install_links(endpoint, Some(false));
     relays.set_static_max(endpoint, None);
     relays.set_status(endpoint, Status::Listening { rtt_ms: None });
     tracing::info!(relay = %endpoint, "listening on a relay over a WebSocket: QUIC did not get through");
     *wait = super::FIRST;
-    let _web = web_share_off(relays, endpoint);
+    let _web = hooks
+        .is_none()
+        .then(|| web_share_off(relays, endpoint))
+        .flatten();
     // Trying QUIC takes seconds where it is blocked: it runs beside the
     // listener, which keeps serving dials.
     let mut quic = std::pin::pin!(quic_again(relays, endpoint));
@@ -114,8 +121,8 @@ pub(super) async fn session(
                     }
                 }
             }
-            _ = changed.changed() => name_keys(relays, served, &listener).await?,
-            _ = revoked.changed() => name_keys(relays, served, &listener).await?,
+            _ = changed.changed() => name_keys(relays, served, &listener, hooks_key).await?,
+            _ = revoked.changed() => name_keys(relays, served, &listener, hooks_key).await?,
             _ = pairing.changed() => add_pairing(relays, &listener).await,
             reached = &mut quic => {
                 tracing::info!(relay = %endpoint, "QUIC gets through to a relay again; leaving its WebSocket");
@@ -163,9 +170,14 @@ fn standing(status: &ListenerStatus) -> Result<Standing> {
 /// Names who may dial in. While the socket is lost, the listener keeps the
 /// keys and names them once it is back. Install links stay on QUIC, so
 /// their keys are left out.
-async fn name_keys(relays: &Relays, served: &Served, listener: &Listener) -> Result<()> {
+async fn name_keys(
+    relays: &Relays,
+    served: &Served,
+    listener: &Listener,
+    hooks: Option<wire::Key>,
+) -> Result<()> {
     let install = relays.install_keys();
-    let mut keys = dial_keys(relays, &served.state);
+    let mut keys = dial_keys(relays, &served.state, hooks);
     keys.retain(|key| !install.contains(key));
     match listener.set_dial_keys(keys).await {
         Ok(Applied::Queued | Applied::Answered(wire::Status::Ok)) => Ok(()),
@@ -189,16 +201,21 @@ async fn add_pairing(relays: &Relays, listener: &Listener) {
     }
 }
 
+/// Why the web share is off over a WebSocket.
+fn share_off() -> WebShareState {
+    WebShareState::Failed {
+        url: None,
+        error: "web shares need QUIC (UDP), which does not get through to the relay from here"
+            .into(),
+    }
+}
+
 /// Says why the web share is off while its relay is listened on this way.
 fn web_share_off(relays: &Relays, endpoint: &Endpoint) -> Option<WebFailure> {
     let web = relays
         .web_share()
         .filter(|_| relays.serves_web_share(endpoint))?;
-    let generation = web.begin(WebShareState::Failed {
-        url: None,
-        error: "web shares need QUIC (UDP), which does not get through to the relay from here"
-            .into(),
-    });
+    let generation = web.begin(share_off());
     Some(WebFailure {
         web: Arc::clone(web),
         generation,

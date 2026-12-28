@@ -240,6 +240,7 @@ fn a_client_ip_header_names_the_caller() {
         public_host: None,
         share_viewer: false,
         install_links: false,
+        webhooks: false,
         quic: None,
         source,
     };

@@ -1,15 +1,16 @@
 # Settings > Remote control: webhooks (`[remote] webhooks`), GitHub telling
-# this computer what changed through its first relay's web zone.
+# this computer what changed through its first relay.
 
 settings-webhooks-title = Receive webhooks
 settings-webhooks-description = Let GitHub tell this computer what changed, through your relay, to start automations and refresh pull requests.
-settings-webhooks-note = GitHub can reach this computer through your relay. It passes on what GitHub sends without reading it.
-# How it stands, under the switch.
+settings-webhooks-note = GitHub can reach this computer through your relay. Unless the relay has its own web zone, it can read what it passes on: pull request titles, descriptions, comments and commit messages. It keeps none of it, and Sheprd refuses anything GitHub did not sign.
+# How it stands, under the switch: a title, then one of the lines below.
+settings-webhooks-status = Status
 settings-webhooks-off = Off. Sheprd checks GitHub on a timer.
 settings-webhooks-not-running = Starts with remote control.
 settings-webhooks-waiting = Waiting for the relay…
 # $relay is the relay's address.
-settings-webhooks-no-zone = Relay { $relay } has no web zone, so GitHub can't reach this computer through it.
+settings-webhooks-no-zone = Relay { $relay } does not take webhooks, so GitHub can't reach this computer through it. Whoever runs the relay can turn them on.
 settings-webhooks-issuing = Getting a certificate. This can take a minute.
 # $count is how many repositories have a webhook to this computer.
 settings-webhooks-ready = { $count ->

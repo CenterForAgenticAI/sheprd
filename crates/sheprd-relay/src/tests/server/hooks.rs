@@ -1,0 +1,222 @@
+//! Webhooks at the relay's own name: off unless turned on, handed only to a
+//! computer that named the address, and refused without a ban.
+
+use super::*;
+use crate::{
+    hooks::{Answer, Delivery, read_delivery, write_answer},
+    hub::{Accepted, Registration},
+    route::hooks_dial_key,
+    splice::Peer,
+};
+use axum::{body::Body, extract::connect_info::MockConnectInfo, http::Request};
+use http_body_util::BodyExt;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+use tower::ServiceExt;
+
+const SECRET: [u8; 32] = [7; 32];
+
+fn relay(on: bool) -> (axum::Router, Arc<Hub>) {
+    let options = Options {
+        webhooks: on,
+        public_host: Some("relay.example".into()),
+        ..Options::default()
+    };
+    let (app, hub) = app(&options, None).unwrap();
+    (
+        app.layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 443)))),
+        hub,
+    )
+}
+
+fn address(route: &RouteId) -> String {
+    format!(
+        "/hooks/{route}/{}/h/{}",
+        URL_SAFE_NO_PAD.encode(SECRET),
+        "k".repeat(43)
+    )
+}
+
+fn post(path: &str, content_type: &str, body: Vec<u8>) -> Request<Body> {
+    Request::post(path)
+        .header("content-type", content_type)
+        .header("content-length", body.len())
+        .header("x-github-event", "ping")
+        .header("cookie", "a=b")
+        .header("x-forwarded-for", "203.0.113.9")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+async fn send(app: &axum::Router, request: Request<Body>) -> u16 {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(status >= 400 || body.is_empty());
+    status
+}
+
+/// A computer listening on `route` that named its webhooks address.
+fn listening(hub: &Arc<Hub>, route: RouteId) -> Registration {
+    let listener = hub.register(route, "127.0.0.2".parse().unwrap()).unwrap();
+    listener.set_dial_keys(&[public(&hooks_dial_key(&SECRET))]);
+    listener
+}
+
+/// Accepts the next delivery and reads it whole.
+async fn accept(hub: &Arc<Hub>, listener: &mut Registration) -> (DuplexStream, Delivery, Vec<u8>) {
+    let incoming = listener.incoming.recv().await.unwrap();
+    let accepted = hub.accept(incoming.session).unwrap();
+    let (mut computer, relay_end) = tokio::io::duplex(64);
+    let sent = accepted.send(Accepted {
+        peer: Peer::Pipe(relay_end),
+        permit: None,
+        window: None,
+    });
+    assert!(sent.is_ok());
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        let length = computer.read_u32().await.unwrap();
+        bytes.extend_from_slice(&length.to_be_bytes());
+        let start = bytes.len();
+        bytes.resize(start + length as usize, 0);
+        computer.read_exact(&mut bytes[start..]).await.unwrap();
+    }
+    let (delivery, body) = read_delivery(&mut bytes.as_slice()).unwrap();
+    (computer, delivery, body)
+}
+
+async fn reply(mut computer: DuplexStream, status: u16) {
+    let mut bytes = Vec::new();
+    write_answer(&mut bytes, Answer { status }).unwrap();
+    computer.write_all(&bytes).await.unwrap();
+    computer.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn webhooks_are_off_unless_turned_on() {
+    let route = RouteId::from_bytes([1; 32]);
+    for on in [false, true] {
+        let (app, _hub) = relay(on);
+        let request = Request::get("/v1/info").body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let info: crate::endpoint::Info = serde_json::from_slice(&body).unwrap();
+        assert_eq!(info.webhooks, on);
+        // A computer that is off, or never was: the sender may try again.
+        let request = post(&address(&route), "application/json", b"{}".to_vec());
+        assert_eq!(send(&app, request).await, if on { 503 } else { 404 });
+    }
+}
+
+#[tokio::test]
+async fn a_webhook_reaches_the_computer_that_named_its_address() {
+    let (app, hub) = relay(true);
+    let route = RouteId::from_bytes([1; 32]);
+    let mut listener = listening(&hub, route);
+    let body = vec![b'x'; 300 * 1024];
+    let sent = tokio::spawn({
+        let request = post(
+            &format!("{}?source=test", address(&route)),
+            "application/json",
+            body.clone(),
+        );
+        let app = app.clone();
+        async move { send(&app, request).await }
+    });
+    let (computer, delivery, read) = accept(&hub, &mut listener).await;
+    assert_eq!(delivery.token, "k".repeat(43));
+    assert_eq!(delivery.query.as_deref(), Some("source=test"));
+    assert!(delivery.sender.is_some());
+    let has = |name: &str| delivery.headers.iter().any(|(key, _)| key == name);
+    assert!(has("x-github-event") && has("content-type"));
+    assert!(!has("cookie") && !has("x-forwarded-for"));
+    assert_eq!(read, body);
+    reply(computer, 202).await;
+    assert_eq!(sent.await.unwrap(), 202);
+
+    // A computer that answers what no webhook gets, or nothing, is a bad
+    // gateway, which Sheprd asks GitHub about again.
+    for status in [Some(302), None] {
+        let sent = tokio::spawn({
+            let request = post(&address(&route), "application/json", b"{}".to_vec());
+            let app = app.clone();
+            async move { send(&app, request).await }
+        });
+        let (computer, _, _) = accept(&hub, &mut listener).await;
+        match status {
+            Some(status) => reply(computer, status).await,
+            None => drop(computer),
+        }
+        assert_eq!(sent.await.unwrap(), 502);
+    }
+}
+
+#[tokio::test]
+async fn only_well_formed_webhooks_are_handed_over_and_none_earns_a_ban() {
+    let (app, hub) = relay(true);
+    let route = RouteId::from_bytes([1; 32]);
+    let mut listener = listening(&hub, route);
+    let path = address(&route);
+    let json = "application/json";
+    let other = path.replace(&URL_SAFE_NO_PAD.encode(SECRET), &"A".repeat(43));
+    let mut unsized_body = post(&path, json, b"{}".to_vec());
+    unsized_body.headers_mut().remove("content-length");
+    let mut heavy = post(&path, json, b"{}".to_vec());
+    heavy
+        .headers_mut()
+        .insert("x-heavy", "h".repeat(17 * 1024).parse().unwrap());
+    for (request, expected) in [
+        (post(&other, json, b"{}".to_vec()), 503),
+        (post(&format!("{path}x"), json, b"{}".to_vec()), 404),
+        (post("/hooks/nope/nope/h/nope", json, b"{}".to_vec()), 404),
+        (post(&path, "text/html", b"{}".to_vec()), 415),
+        (post(&path, json, vec![b'x'; 1024 * 1024 + 1]), 413),
+        (unsized_body, 411),
+        (heavy, 431),
+        (Request::get(&path).body(Body::empty()).unwrap(), 405),
+    ] {
+        assert_eq!(send(&app, request).await, expected);
+    }
+    for _ in 0..700 {
+        send(&app, post(&path, "text/html", Vec::new())).await;
+    }
+    // This computer's own allowance is spent; another's is not.
+    assert_eq!(send(&app, post(&path, json, Vec::new())).await, 429);
+    let second = RouteId::from_bytes([2; 32]);
+    let _second = listening(&hub, second);
+    let request = post(&address(&second), "text/html", Vec::new());
+    assert_eq!(send(&app, request).await, 415);
+    assert!(!hub.is_banned("127.0.0.1".parse().unwrap()));
+    assert!(listener.incoming.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_oversized_webhook_is_read_whole_so_a_proxy_passes_its_refusal_on() {
+    let options = Options {
+        webhooks: true,
+        public_host: Some("relay.example".into()),
+        ..Options::default()
+    };
+    let (app, hub) = app(&options, None).unwrap();
+    let route = RouteId::from_bytes([1; 32]);
+    let _listener = listening(&hub, route);
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address_here = tcp.local_addr().unwrap();
+    tokio::spawn(async move {
+        let service = app.into_make_service_with_connect_info::<SocketAddr>();
+        axum::serve(tcp, service).await.unwrap();
+    });
+    let body = vec![b'x'; 8 * 1024 * 1024];
+    let mut sender = TcpStream::connect(address_here).await.unwrap();
+    let head = format!(
+        "POST {} HTTP/1.1\r\nhost: relay.example\r\ncontent-type: application/json\r\n\
+         content-length: {}\r\nconnection: close\r\n\r\n",
+        address(&route),
+        body.len()
+    );
+    sender.write_all(head.as_bytes()).await.unwrap();
+    sender.write_all(&body).await.unwrap();
+    let mut answer = Vec::new();
+    sender.read_to_end(&mut answer).await.unwrap();
+    assert!(answer.starts_with(b"HTTP/1.1 413 "));
+}

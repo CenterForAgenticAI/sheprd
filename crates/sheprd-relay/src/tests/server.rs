@@ -12,6 +12,7 @@ mod dashboard;
 mod guard;
 mod handshake;
 mod history;
+mod hooks;
 mod identity;
 mod install;
 mod keys;
