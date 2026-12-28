@@ -3,6 +3,7 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+pub(super) mod first_prompt;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -755,10 +756,11 @@ impl Session {
             }
             ServerMessage::History {
                 id,
-                entries,
+                mut entries,
                 has_more,
                 trimmed,
-            } => Ok(self.receive_history(id, entries, has_more, trimmed)),
+            } => Ok(self.outline.first.receive(id, &mut entries)
+                || self.receive_history(id, entries, has_more, trimmed)),
             ServerMessage::Media {
                 id,
                 media_id,

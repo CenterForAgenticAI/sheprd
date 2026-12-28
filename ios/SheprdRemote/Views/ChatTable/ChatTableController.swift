@@ -316,6 +316,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             nil
         }
         chrome?.updateLatest(prompt: latest?.pinned, full: latest?.full, turnId: snapshot.latestTurnId)
+        updateFirstPrompt(in: transcript) { cachedPrompt($0, brief: $1, guest: false) }
 
         var nextIDs: [String] = []
         var nextRows: [String: RowModel] = [:]

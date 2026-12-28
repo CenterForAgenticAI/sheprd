@@ -46,6 +46,8 @@ fn every_layout_pins_the_prompt_it_scrolled_past(cx: &mut TestAppContext) {
         redraw(&view, cx);
         assert!(cx.debug_bounds("chat-pinned").is_some(), "{mode:?}");
         assert!(cx.debug_bounds("chat-pinned-text").is_some(), "{mode:?}");
+        // Already the first prompt, it is not named twice.
+        assert!(cx.debug_bounds("chat-first-prompt").is_none(), "{mode:?}");
     }
 }
 

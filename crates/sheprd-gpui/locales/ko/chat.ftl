@@ -39,6 +39,9 @@ chat-show-chat = 채팅
 chat-jump-to-end = 최신 메시지로 스크롤
 chat-jump-waiting = 아래에 새 출력이 있습니다
 chat-pinned-prompt = 이 프롬프트로 이동
+chat-first-prompt = 첫 프롬프트
+chat-first-prompt-go = 첫 프롬프트로 이동
+chat-first-prompt-copied = 첫 프롬프트를 복사했습니다
 
 # 입력창입니다.
 chat-composer-placeholder = 에이전트에게 메시지 보내기 — /로 명령, Shift-Enter로 줄 바꿈

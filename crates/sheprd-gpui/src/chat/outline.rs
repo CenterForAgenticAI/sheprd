@@ -2,6 +2,7 @@
 //! names of them without sending their entries, so the timeline in the left
 //! gutter shows the whole conversation before any of it is paged back.
 
+use super::session::first_prompt::Fetch;
 use std::collections::BTreeMap;
 
 use sheprd_chat_protocol::{
@@ -21,6 +22,8 @@ enum State {
 
 #[derive(Debug, Default)]
 pub(crate) struct Outline {
+    /// The first prompt's entry, fetched on its own.
+    pub(super) first: Fetch,
     /// What the program does not name after the first prompt.
     gap: Option<OutlineGap>,
     revision: u64,
@@ -31,6 +34,7 @@ pub(crate) struct Outline {
 impl Outline {
     /// Forgets everything: the conversation may be another one now.
     pub(super) fn clear(&mut self) {
+        self.first = Fetch::default();
         self.gap = None;
         self.turns.clear();
         self.state = State::Unknown;
@@ -39,6 +43,7 @@ impl Outline {
 
     /// The connection ended: a request without its answer is made again.
     pub(super) fn lost(&mut self) {
+        self.first.lost();
         if matches!(self.state, State::Asked(_)) {
             self.state = State::Unknown;
         }
@@ -80,7 +85,7 @@ impl Outline {
         if asked {
             self.state = State::Refused;
         }
-        asked
+        asked || self.first.refused(id)
     }
 
     /// `entries` are about to lose those before `before`: their prompts stay.

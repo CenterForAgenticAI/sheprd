@@ -28,6 +28,9 @@ use std::{
 use tokio::sync::{broadcast, oneshot};
 
 mod continuation;
+mod first_prompt;
+
+pub(crate) use first_prompt::FirstPrompt;
 
 /// Revision 8 adds private history replies. Keep projecting guest names
 /// and handoffs for phones that still read revision 4.
@@ -459,7 +462,16 @@ impl Chat {
     }
 
     pub(crate) async fn history(&self, epoch: uuid::Uuid, before: EntryId) -> Result<HistoryPage> {
-        let command = Command::LoadHistory { before, limit: 100 };
+        self.history_page(epoch, before, 100).await
+    }
+
+    async fn history_page(
+        &self,
+        epoch: uuid::Uuid,
+        before: EntryId,
+        limit: u32,
+    ) -> Result<HistoryPage> {
+        let command = Command::LoadHistory { before, limit };
         let reply = self
             .request(CommandId::random(), command, Some(&epoch.to_string()))
             .await?;
