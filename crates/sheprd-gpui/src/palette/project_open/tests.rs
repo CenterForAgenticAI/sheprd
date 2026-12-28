@@ -349,8 +349,7 @@ fn a_project_open_in_herdr_1_is_focused_with_herdr_2_chosen(cx: &mut TestAppCont
             Arc::make_mut(view.live.snapshot.as_mut().unwrap()).panes[0].cwd =
                 Some(path.to_string_lossy().into_owned());
             attach_local(view, &peer);
-            view.config.terminal_backend = crate::config::TerminalBackend::Core;
-            view.config.herdr_2_terminals = true;
+            view.choose_herdr_2_for_test();
             assert!(view.local_workspaces_use_core());
             select_remote_fixture(view);
             view.open_palette(Filter::All, window, cx);
@@ -388,8 +387,7 @@ fn a_herdr_1_workspace_closed_meanwhile_does_not_swallow_the_project(cx: &mut Te
             Arc::make_mut(view.live.snapshot.as_mut().unwrap()).panes[0].cwd =
                 Some(path.to_string_lossy().into_owned());
             attach_local(view, &peer);
-            view.config.terminal_backend = crate::config::TerminalBackend::Core;
-            view.config.herdr_2_terminals = true;
+            view.choose_herdr_2_for_test();
             view.open_palette(Filter::All, window, cx);
             view.activate_palette(
                 Action::Project(projects::Project {

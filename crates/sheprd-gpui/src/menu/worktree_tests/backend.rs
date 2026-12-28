@@ -433,6 +433,7 @@ fn herdr_1_on_a_destination_without_core_is_not_remembered(cx: &mut gpui::TestAp
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             use crate::worktree_landing::Remembered;
+            view.choose_herdr_2_for_test();
             // The shown host may well have herdr-core: the destination lacks it.
             assert!(view.worktree_backend_serves(Backend::CORE, None));
             view.remember_worktree_backend(Backend::HERDR, cx);

@@ -393,6 +393,13 @@ impl SheprdWindow {
         self.config.herdr_2_terminals = false;
     }
 
+    /// Chooses Herdr 2 for new terminals, which is not every build's default.
+    #[cfg(test)]
+    pub(crate) fn choose_herdr_2_for_test(&mut self) {
+        self.config.terminal_backend = TerminalBackend::Core;
+        self.config.herdr_2_terminals = true;
+    }
+
     /// Whether `backend` is Herdr 1 used on the shown host only because that
     /// host has no herdr-core.
     fn herdr_1_stands_in(&self, backend: TerminalBackend) -> bool {

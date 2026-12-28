@@ -265,7 +265,8 @@ fn herdr_1_standing_in_for_a_missing_core_is_not_remembered(cx: &mut gpui::TestA
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            assert!(view.new_workspaces_use_core(), "Herdr 2 is the default");
+            view.choose_herdr_2_for_test();
+            assert!(view.new_workspaces_use_core());
             view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
             assert!(!view.new_workspaces_use_core());
             assert!(!view.new_tabs_use_core());
