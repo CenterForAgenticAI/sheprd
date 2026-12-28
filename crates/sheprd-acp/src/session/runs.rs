@@ -86,6 +86,10 @@ impl Runs {
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.next_poll
     }
+
+    pub(super) fn any(&self) -> bool {
+        !self.running.is_empty()
+    }
 }
 
 type Started = (OwnedAgent, Arc<Mutex<Output>>, Receiver<Option<i32>>);
@@ -253,7 +257,11 @@ impl<R: FnMut(Update)> Session<R> {
                 self.runs.running.push(run);
             }
         }
-        self.runs.next_poll = (!self.runs.running.is_empty()).then(|| now + POLL);
+        self.runs.next_poll = self.runs.any().then(|| now + POLL);
+        if !self.runs.any() {
+            // They kept the conversation in memory.
+            self.shelve_later(now);
+        }
     }
 }
 

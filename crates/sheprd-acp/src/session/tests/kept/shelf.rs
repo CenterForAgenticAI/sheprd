@@ -201,3 +201,55 @@ fn a_conversation_that_cannot_be_read_back_says_so_and_spares_what_was_saved() {
         assert!(now.contains(&entry), "{entry:?} is gone");
     }
 }
+
+#[cfg(unix)]
+fn run(chat: &mut Harness, line: &str) {
+    chat.session.config.cwd = std::env::temp_dir();
+    chat.input(Input::Command {
+        conn: ConnId(1),
+        id: CommandId::random(),
+        command: Command::RunCommand { line: line.into() },
+    });
+}
+
+/// The conversation stays while a command the person ran writes to it, and
+/// goes away again once the command ended.
+#[cfg(unix)]
+#[test]
+fn a_command_run_in_a_sleeping_chat_keeps_the_conversation_until_it_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, before) = shelved(dir.path(), ThreadId::random());
+    run(&mut chat, "sleep 0.3; echo merged");
+    assert!(chat.transcript().asleep, "it needs no agent");
+    chat.session.shelve_at(later(60 * 60));
+    assert!(!chat.session.shelf.holds());
+    let limit = later(20);
+    while chat.session.runs.any() {
+        assert!(Instant::now() < limit, "the command never ended");
+        std::thread::sleep(Duration::from_millis(20));
+        chat.session.tick(Instant::now());
+    }
+    let entries = chat.transcript().entries.clone();
+    assert_eq!(entries[..before.entries.len()], before.entries);
+    let EntryKind::Tool(tool) = &entries.last().unwrap().kind else {
+        panic!("the command")
+    };
+    assert_eq!(tool.status, sheprd_chat_protocol::ToolStatus::Completed);
+    assert!(chat.session.next_tick().is_some_and(|due| due <= later(11)));
+    chat.session.shelve_at(later(11));
+    assert!(chat.session.shelf.holds());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_does_not_sleep_while_a_command_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut chat = kept(dir.path(), ThreadId::random(), None);
+    chat.session.configure_idle(30);
+    chat.session.config.given = crate::mcp::Given::Launched { reads: true };
+    let turn = prompt(&mut chat, 1, "first");
+    chat.respond(turn, json!({"stopReason": "end_turn"}));
+    run(&mut chat, "sleep 30");
+    assert!(!chat.session.idle_at(later(31 * 60), |_, _| true));
+    assert!(!chat.transcript().asleep);
+}

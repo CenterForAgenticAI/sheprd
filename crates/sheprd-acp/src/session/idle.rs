@@ -116,7 +116,8 @@ impl<R: FnMut(Update)> Session<R> {
     /// Whether the chat went unused long enough to let go of what it can
     /// read back.
     pub(super) fn rests(&self) -> bool {
-        self.transcript.asleep || (self.idle.trimmed() && self.quiet())
+        // A running command writes to its entry, over and over.
+        !self.runs.any() && (self.transcript.asleep || (self.idle.trimmed() && self.quiet()))
     }
 
     fn quiet(&self) -> bool {
@@ -131,6 +132,7 @@ impl<R: FnMut(Update)> Session<R> {
             && self.steering.is_empty()
             && self.pending_switch.is_none()
             && self.auth_runner.is_none()
+            && !self.runs.any()
             && self.transcript.auth.is_none()
             && !self.carrying()
     }
