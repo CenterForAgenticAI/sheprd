@@ -57,6 +57,14 @@ fn rest_after(view: &View, status: &str) -> Option<Duration> {
     }
 }
 
+/// Since when nothing happened that the view shows and nobody used its
+/// terminal, given the last answer; `None` while the chat is busy.
+fn quiet_since(last: Option<Instant>, view: &mut View, status: &str) -> Option<Instant> {
+    let stirred = std::mem::take(&mut view.stirred);
+    rest_after(view, status)?;
+    Some(last.filter(|_| !stirred).unwrap_or_else(Instant::now))
+}
+
 /// Why the view closed without an error.
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
@@ -206,7 +214,6 @@ fn event_loop(
     let mut tick = 0_usize;
     let mut reported = None;
     let mut reported_title = None;
-    // Since when the chat is idle and nobody used its terminal.
     let mut quiet: Option<Instant> = None;
     loop {
         let status = view::program_status(&view.transcript);
@@ -236,10 +243,9 @@ fn event_loop(
             Some(interval) => crossbeam_channel::after(interval),
             None => never(),
         };
-        let rest_after = rest_after(&view, status);
-        quiet = rest_after.map(|_| quiet.unwrap_or_else(Instant::now));
+        quiet = quiet_since(quiet, &mut view, status);
         let rest = quiet
-            .zip(rest_after)
+            .zip(rest_after(&view, status))
             .filter(|_| !view.resting)
             .map_or_else(never, |(since, after)| crossbeam_channel::at(since + after));
         select! {

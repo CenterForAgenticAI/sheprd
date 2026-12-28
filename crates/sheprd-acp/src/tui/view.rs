@@ -171,6 +171,8 @@ pub(crate) struct View {
     pub scroll: usize,
     /// The settings panel, open on the selected setting.
     pub settings: Option<usize>,
+    /// Something the view shows arrived since the loop last looked.
+    pub stirred: bool,
     pub transcript: Transcript,
 }
 
@@ -197,6 +199,7 @@ impl View {
                 self.cursor = Some(cursor);
                 self.cache.clear();
                 self.resting = false;
+                self.stirred = true;
             }
             ServerMessage::DeltaSnapshot(delta) => {
                 let valid = self.cursor.is_some_and(|known| {
@@ -209,6 +212,7 @@ impl View {
                     return Received::Resync;
                 }
                 self.cursor = Some(delta.cursor);
+                self.stirred = true;
                 if delta.truncated_before.is_some() {
                     let entries = &self.transcript.entries;
                     self.cache
@@ -222,22 +226,22 @@ impl View {
                 let follows = self.cursor.is_some_and(|known| {
                     known.epoch == cursor.epoch && known.seq + 1 == cursor.seq
                 });
+                let shown = !matches!(
+                    change,
+                    Change::Asleep { on: true }
+                        | Change::Clients { .. }
+                        | Change::IdleSleep { .. }
+                        | Change::RailPanelRemove { .. }
+                        | Change::RailPanelUpsert { .. }
+                        | Change::WorktreeRailPanels { .. }
+                );
                 // At rest it follows only what it does not show.
-                let needs_entries = self.resting
-                    && !matches!(
-                        change,
-                        Change::Asleep { on: true }
-                            | Change::Clients { .. }
-                            | Change::IdleSleep { .. }
-                            | Change::RailPanelRemove { .. }
-                            | Change::RailPanelUpsert { .. }
-                            | Change::WorktreeRailPanels { .. }
-                    );
-                if needs_entries || !follows || self.transcript.apply(&change).is_err() {
+                if (self.resting && shown) || !follows || self.transcript.apply(&change).is_err() {
                     self.cursor = None;
                     return Received::Resync;
                 }
                 self.cursor = Some(cursor);
+                self.stirred |= shown;
                 self.invalidate(&change);
             }
             ServerMessage::History { .. }

@@ -82,6 +82,36 @@ fn an_idle_view_rests_later_than_a_sleeping_one_and_a_busy_one_never() {
     assert!(rest_after(&view, "idle").unwrap() < idle);
 }
 
+/// A command that keeps printing, or a draft being typed, in an idle chat.
+#[test]
+fn news_keeps_the_view_from_resting_until_it_stops() {
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+    let mut view = resting();
+    let news = Change::Push { entry: entry(2) };
+    assert!(matches!(
+        view.receive(change(news.clone())),
+        Received::Resync
+    ));
+    assert!(matches!(view.receive(snapshot(1)), Received::Applied));
+    // Back from its rest, it does not go again at once.
+    let since = quiet_since(Some(long_ago), &mut view, "idle").unwrap();
+    assert!(since > long_ago);
+    assert_eq!(quiet_since(Some(since), &mut view, "idle"), Some(since));
+    // Nor while more arrives.
+    assert!(matches!(view.receive(change(news)), Received::Applied));
+    assert!(quiet_since(Some(long_ago), &mut view, "idle").unwrap() > long_ago);
+    // What it does not show changes nothing.
+    let hidden = ServerMessage::Change {
+        change: Change::IdleSleep { minutes: 5 },
+        cursor: cursor(3),
+    };
+    assert!(matches!(view.receive(hidden), Received::Applied));
+    assert_eq!(
+        quiet_since(Some(long_ago), &mut view, "idle"),
+        Some(long_ago)
+    );
+}
+
 #[test]
 fn the_first_key_after_a_rest_finds_the_prompts_before_it() {
     use crossterm::event::{KeyCode, KeyEvent};
