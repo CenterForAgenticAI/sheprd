@@ -127,6 +127,13 @@ impl ChatPane {
             .is_some_and(|since| now.saturating_duration_since(since) >= LOCAL_LOADING_GRACE)
     }
 
+    /// Starts [`LOCAL_LOADING_GRACE`] again at `now`: one ahead of the clock
+    /// keeps a test's draws inside it, however slow the machine.
+    #[cfg(test)]
+    pub(crate) fn restart_loading_grace(&mut self, now: Instant) {
+        self.loading_since = Some(now);
+    }
+
     pub(crate) fn loading(&self) -> bool {
         self.loading_at(Instant::now())
     }

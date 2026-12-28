@@ -95,6 +95,9 @@ pub fn watch_with_writer(
     )
 }
 
+/// The pause before trying a busy index again, after its own busy timeout.
+const BUSY_RETRY: Duration = Duration::from_millis(250);
+
 /// A desktop watcher can be woken immediately at quit. Reloading settings
 /// cancels the pending batch instead, so it cannot use the old sharing policy.
 #[derive(Default)]
@@ -119,6 +122,21 @@ impl WatchControl {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.shutdown();
+    }
+
+    /// Runs `watch` again while the index is busy. A helper process can hold
+    /// it for longer than a write waits, to upgrade or shrink it, and stopping
+    /// for that would leave new sessions out until Sheprd restarts.
+    pub fn while_busy(&self, mut watch: impl FnMut() -> Result<()>) -> Result<()> {
+        loop {
+            match watch() {
+                Err(error) if error.is_busy() && !self.stopped() => {
+                    tracing::info!(%error, "the Traces index is busy, trying again");
+                    std::thread::sleep(BUSY_RETRY);
+                }
+                result => return result,
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

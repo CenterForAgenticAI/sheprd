@@ -189,12 +189,6 @@ impl AgentKind {
             Self::Claude => &[
                 "--model",
                 "--permission-mode",
-                "--add-dir",
-                "--allowedTools",
-                "--allowed-tools",
-                "--disallowedTools",
-                "--disallowed-tools",
-                "--mcp-config",
                 "--settings",
                 "--append-system-prompt",
                 "--system-prompt",
@@ -237,6 +231,21 @@ impl AgentKind {
             _ => &[],
         };
         let (optional, many): (&[&str], &[&str]) = match self {
+            // `<values...>` in `claude --help`: losing all but the first
+            // would lift the restrictions the others name.
+            Self::Claude => (
+                &[],
+                &[
+                    "--add-dir",
+                    "--allowedTools",
+                    "--allowed-tools",
+                    "--betas",
+                    "--disallowedTools",
+                    "--disallowed-tools",
+                    "--mcp-config",
+                    "--tools",
+                ],
+            ),
             Self::Copilot => (
                 &["--alt-screen", "--bash-env", "--mouse"],
                 &[

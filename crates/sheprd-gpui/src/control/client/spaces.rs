@@ -1,4 +1,4 @@
-//! `space create`, `space list`, `space close`, and `space closed [list|forget]`.
+//! `space create`, `space list`, `space close`, `space rename`, and `space closed [list|forget]`.
 use super::{Context, Output, unexpected};
 use crate::{
     cli::control::SpaceCommand,
@@ -33,6 +33,7 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             force,
             dry_run,
         },
+        SpaceCommand::Rename(naming) => WorkOp::SpaceRename { naming },
         SpaceCommand::ClosedList(filter) => WorkOp::ClosedList { filter },
         SpaceCommand::ClosedForget(forget) => WorkOp::ClosedForget(forget),
     };
@@ -84,6 +85,16 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             } else {
                 output.failed()
             })
+        }
+        Response::Work {
+            reply: Reply::SpaceRenamed { space },
+        } => {
+            let clean =
+                |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
+            Output::data(
+                format!("{}\t{}", clean(&space.workspace), clean(&space.label)),
+                &space,
+            )
         }
         response => Err(unexpected(response)),
     }

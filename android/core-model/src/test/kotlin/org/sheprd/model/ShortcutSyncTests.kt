@@ -74,10 +74,13 @@ class ShortcutSyncTests {
     fun defaultsAreValidUneditedAndMergeMissingOnly() {
         val defaults = TextShortcuts.DEFAULTS
         assertEquals(0L, defaults.updatedMs)
-        assertEquals(10, defaults.shortcuts.size)
+        assertEquals(11, defaults.shortcuts.size)
         assertEquals(defaults.shortcuts, defaults.bounded().shortcuts)
         assertEquals("Review agent", defaults.shortcuts.first().trigger)
         assertTrue(defaults.shortcuts.all { it.isUsable && !it.isReserved })
+        val ready = defaults.shortcuts.single { it.id == "sheprd-default-get-prs-ready" }
+        assertTrue(ready.expansion.contains("all are.\n\nFirst, "))
+        assertTrue(ready.expansion.contains("open:\n- CI fails"))
 
         // Any edited computer copy replaces unedited defaults.
         val sync = ShortcutSync(defaults)

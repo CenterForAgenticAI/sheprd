@@ -50,18 +50,23 @@ pub enum ListenerStatus {
 }
 
 /// Why a listener is not on its route.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Unreachable {
     /// The relay banned this address.
+    #[error("this relay has banned your network address")]
     Banned,
     /// The relay closed the socket with this code (`socket::code`), or
     /// without one.
+    #[error("the relay closed the socket (code {0:?})")]
     Closed(Option<u16>),
     /// The relay answered HTTP with this status instead of a socket.
+    #[error("the relay answered HTTP {0}")]
     Http(u16),
     /// The relay could not be reached: DNS, TCP, TLS, or a timeout.
+    #[error("could not reach the relay")]
     Network,
     /// The relay said something that is not the protocol.
+    #[error("the relay sent something that is not its protocol")]
     Protocol,
 }
 

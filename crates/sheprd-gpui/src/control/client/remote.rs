@@ -295,6 +295,17 @@ fn relay_line(relay: &str, status: &sheprd_remote_control::control::RelayStatus)
         } => format!("listening, {rtt_ms} ms"),
         RelayState::Failed { error } => format!("failed: {error}"),
     };
+    let state = if status.websocket {
+        // Only QUIC checks a relay's pin; plain `http` checks nothing.
+        let checked = if relay.starts_with("https://") {
+            ", checking its web certificate but no pin"
+        } else {
+            ""
+        };
+        format!("{state}, over WebSockets as QUIC does not get through{checked}")
+    } else {
+        state
+    };
     let state = if status.token {
         format!("{state}, with a listen token")
     } else {

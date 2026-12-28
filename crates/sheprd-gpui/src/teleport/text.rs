@@ -49,6 +49,14 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
     match action {
         Action::Shell => fl!("teleport-pane-shell"),
         Action::Resume(agent) => fl!("teleport-pane-resume", agent = agent.binary()),
+        Action::ResumeChat(agent) => with_arguments(
+            work,
+            fl!("teleport-pane-resume-chat", agent = agent.display_name()),
+        ),
+        Action::NewChat(agent) => with_arguments(
+            work,
+            fl!("teleport-pane-new-chat", agent = agent.display_name()),
+        ),
         Action::Handoff { to, .. } if to.binary() == program => {
             fl!("teleport-pane-handoff-again", program = program)
         }
@@ -61,6 +69,29 @@ pub(crate) fn pane(work: &Work, action: &Action) -> String {
         Action::Run(argv) => fl!("teleport-pane-run", command = command_line(argv)),
         Action::Missing(program) => fl!("teleport-pane-missing", program = program.as_str()),
     }
+}
+
+/// A chat's `line` with the arguments its agent starts with, and the tools
+/// that stay behind, if any.
+fn with_arguments(work: &Work, mut line: String) -> String {
+    let Work::Chat(chat) = work else {
+        return line;
+    };
+    if !chat.arguments().is_empty() {
+        line = fl!(
+            "teleport-pane-chat-arguments",
+            chat = line,
+            arguments = command_line(chat.arguments())
+        );
+    }
+    if !chat.tools().is_empty() {
+        line = fl!(
+            "teleport-pane-chat-tools",
+            chat = line,
+            tools = chat.tools().join(", ")
+        );
+    }
+    line
 }
 
 /// The step a move is on, or that it is starting.

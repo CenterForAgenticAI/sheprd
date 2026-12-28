@@ -90,7 +90,8 @@ without starting or stopping the agent. See the [CLI guide](cli.md#existing-agen
 With Moonframe tools on, click a tick to the left of the conversation to jump
 to its prompt. The accent follows your reading position. Hover over the timeline
 to spread nearby ticks and see green dots on turns with linked worktree changes.
-Scroll over the ticks to browse longer conversations. Hover over a tick to
+Ticks sit closer together as a conversation grows, so the timeline never takes
+more than about 60% of the height; past that, scroll over it to browse the rest. Hover over a tick to
 preview the prompt and reply, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
@@ -1028,7 +1029,8 @@ delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot o
 the popover; `sheprd chat shortcuts` lists them. New installs start with a
 built-in set of starter shortcuts showcasing Sheprd workflows (such as starting
 a steerable review or security review agent tab, interactive explainers, sidebar
-panels, worktree agents, shared memory, and automations), and **Add defaults**
+panels, worktree agents, shared memory, automations, and getting pull requests
+ready to merge), and **Add defaults**
 in Settings merges any missing built-in shortcuts without changing your custom
 ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your
@@ -1575,6 +1577,13 @@ GitHub CLI's credentials rather than SSH, and stops rather than turning
 off signing when a commit needs a key (`phone.md` and `remote.md`; the
 iPhone and iPad app's `phone-app.md` follows `phone.md`, so says it once
 through it). An older program ignores the origin field, and an older client sends none.
+While the chat is [shared live](session-sharing/implementation.md), the note
+carries a `<sharing>` block (`context/sharing.rs`): guests read along, so the
+agent must not show secrets or ask for them in the chat, nor print them in
+tool output when guests see tool calls. It goes with the next prompt, once,
+and again when that changes; when sharing ends the agent hears that too. The
+remote control daemon says so with `Command::SetShared` on its own connection,
+which takes its shares with it. Antigravity gets this block as well.
 Antigravity receives direct prompts without these annotations or Sheprd's
 prompt templates and memory notes.
 A message the person said aloud carries `spoken` in its origin, which the

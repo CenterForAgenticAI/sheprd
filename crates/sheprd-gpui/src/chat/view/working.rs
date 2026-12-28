@@ -19,7 +19,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    EntryKind, Status, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
+    EntryKind, Status, Tool, ToolKind, ToolStatus, Transcript, display::unticked,
 };
 use std::time::Duration;
 
@@ -188,7 +188,7 @@ impl Working {
         let poll = running
             .first()
             .filter(|tool| matches!(tool.kind, ToolKind::Execute | ToolKind::Other))
-            .and_then(|tool| Poll::of(command(tool)));
+            .and_then(|tool| Poll::of(tool.command()));
         let step_ms = running
             .first()
             .and_then(|tool| tool.started_ms)
@@ -317,7 +317,7 @@ fn step_doing(tool: &Tool) -> String {
 /// so each line is cleaned on its own, which keeps the line breaks, and the
 /// title is cut before anything is done with it.
 fn step_text(tool: &Tool) -> String {
-    let title = plain(&tool.title);
+    let title = unticked(&tool.title);
     let title = title
         .char_indices()
         .nth(MAX_STEP_TEXT)
@@ -343,47 +343,12 @@ fn step_text(tool: &Tool) -> String {
 
 /// A step's title as one plain, clean line.
 fn step_title(title: &str) -> String {
-    let line = safe_text(plain(title.lines().next().unwrap_or_default()), MAX_LINE);
+    let line = safe_text(unticked(title.lines().next().unwrap_or_default()), MAX_LINE);
     if line.is_empty() {
         fl!("chat-working")
     } else {
         line
     }
-}
-
-/// The command a step runs, whole when its card keeps it: a bridge titles a
-/// command of many lines by its first, as "`first` (+2 more lines)", and
-/// puts the whole command first in the call's content.
-pub(super) fn command(tool: &Tool) -> &str {
-    let title = tool.title.trim();
-    let first = title.strip_prefix('`').and_then(|inner| {
-        let end = inner.rfind('`')?;
-        let more = inner[end + 1..].trim();
-        (more.starts_with("(+")
-            // i18n: data
-            && (more.ends_with(" more line)") || more.ends_with(" more lines)")))
-        .then(|| &inner[..end])
-    });
-    let Some(first) = first else {
-        return plain(title);
-    };
-    match tool.content.first() {
-        Some(ToolContent::Text { text })
-            if text.lines().next().map(str::trim_end) == Some(first.trim_end()) =>
-        {
-            text
-        }
-        _ => first,
-    }
-}
-
-/// `text` without the code ticks an agent often wraps a command in.
-fn plain(text: &str) -> &str {
-    let text = text.trim();
-    text.strip_prefix('`')
-        .and_then(|inner| inner.strip_suffix('`'))
-        .filter(|inner| !inner.contains('`'))
-        .unwrap_or(text)
 }
 
 /// The row's mark: a dot in the phase's color that pulses while the agent

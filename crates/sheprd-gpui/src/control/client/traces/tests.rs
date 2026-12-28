@@ -58,6 +58,17 @@ fn cli_parses_traces_subcommands() {
         })
     );
     assert_eq!(
+        parse_traces(&["runs", "--days", "3", "--remote"]).unwrap(),
+        ControlCommand::Traces(TracesCommand::Runs {
+            days: 3,
+            agent: None,
+            host: None,
+            remote: true,
+        })
+    );
+    assert!(parse_traces(&["runs", "--days", "31"]).is_err());
+    assert!(parse_traces(&["--limit", "3", "runs"]).is_err());
+    assert_eq!(
         parse_traces(&["src/a.rs", "src/b.rs", "--hours", "4"]).unwrap(),
         ControlCommand::Traces(TracesCommand::Files {
             paths: vec!["src/a.rs".into(), "src/b.rs".into()],

@@ -16,6 +16,10 @@ pub enum Error {
         crate::thread::MAX_MODEL
     )]
     Model,
+    #[error("this thread is moving, or moved, to another computer")]
+    Moving,
+    #[error("the thread received is not the one asked for")]
+    Other,
     #[error("a thread record's folder is not an absolute path")]
     Path,
     #[error(

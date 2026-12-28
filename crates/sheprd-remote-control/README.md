@@ -243,7 +243,9 @@ response per connection, as length-prefixed JSON frames
 
 With `[remote] relays = ["https://relay.example.org"]` (`--relay URL`), the
 daemon listens on each relay over QUIC (`relay`), so a paired phone reaches
-it from any network (`docs/relay-plan.md`). Its route key and tunnel keys
+it from any network (`docs/relay-plan.md`). Where QUIC does not get through,
+it listens over the relay's WebSocket API (`relay::listen::socket`) and
+tries QUIC again every five minutes. Its route key and tunnel keys
 live in `STATE_DIR/relay/` (0600). A signed-in phone reads
 `GET /api/relay` (the route, the relays, and the tunnel identity to pin)
 and sends its own keys with `POST /api/relay` (`{dial, tunnel}`, base64url),

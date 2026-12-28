@@ -51,7 +51,7 @@ A paired phone learns of a new relay the next time it reaches the computer direc
 
 On the iPhone, **Settings > Relays** lists the relays it keeps, each with a dot for whether it answers. The relays your computers named are filled in and kept. To reach a computer that moved to a relay while the phone was away, type that relay's address there and choose **Add Relay**: the phone then tries it for every computer it is paired with. A computer not paired yet is still paired nearby or on its network first.
 
-The computer listens on a relay over QUIC, so name a relay on a droplet or your own host. A relay on DigitalOcean App Platform offers no QUIC, and shows as failed.
+The computer listens on a relay over QUIC, on UDP 443. Where a network blocks UDP, or the relay offers no QUIC, it listens over WebSockets on TCP 443 instead, and tries QUIC again every five minutes. Your devices reach it the same way, but web shares, install links, and shared sessions still need QUIC. `sheprd remote status` says when a relay is used over WebSockets. A relay is then trusted by its web certificate alone, as only QUIC checks a certificate pin. What your devices and the computer say to each other stays encrypted between them either way. To keep a relay you pinned from ever being used this way, give it a listen token too.
 
 ## Deploy on DigitalOcean in one click
 
@@ -112,6 +112,8 @@ doctl compute ssh sheprd-relay-fra1 --ssh-command 'cat /root/sheprd-relay-login.
 
 Without an SSH key, open the droplet in DigitalOcean and choose **Access > Launch Droplet Console**. `https://ADDRESS/healthz` answers `ok`, for an uptime check.
 
+For Prometheus and Grafana, `https://ADDRESS/metrics` answers to the relay's own metrics token, in `/opt/sheprd-relay/metrics/token` on the droplet. See [the metrics and a scrape config](https://github.com/sheprd-labs/sheprd/blob/main/docs/metrics.md).
+
 ## Sessions and shared links
 
 One app can have several [sessions](https://sheprd.org/relay/#sessions) on one relay. A desktop can keep one QUIC connection open while a phone uses a separate WebSocket for each session. The dashboard counts sessions, not just devices.
@@ -137,13 +139,13 @@ doctl compute droplet delete sheprd-relay-fra1
 - **Still installing.** The first boot takes a few minutes. Its log is `/var/log/cloud-init-output.log` on the droplet; a line starting `sheprd-relay:` says why the relay did not start.
 - **Red in Settings with a certificate error.** With your own domain, the name must resolve to the droplet before Caddy can get its certificate. Check with `dig +short fra1.relay.example.org`.
 - **The relay's own log.** On the droplet: `cd /opt/sheprd-relay && docker compose --env-file compose.env logs relay`. It holds no addresses, routes, or payloads.
-- **Phones connect but the computer does not listen.** The computer needs QUIC, on UDP 443. A network that blocks outgoing UDP keeps the computer off the relay, though phones there still reach it over WebSockets.
+- **Phones connect but the computer does not listen.** Where outgoing UDP 443 is blocked, the computer listens over WebSockets after about 5 to 10 seconds, so a network must allow at least TCP 443. One case stays off the relay: a relay saved with both a certificate pin and a listen token, as only QUIC can check the pin that protects the token. Connecting from this computer to another one through a relay also still needs UDP.
 
 ## DigitalOcean App Platform (WebSockets only)
 
 [![Deploy to DigitalOcean](https://www.deploytodo.com/do-btn-blue.svg)](https://cloud.digitalocean.com/apps/new?repo=https://github.com/sheprd-labs/sheprd/tree/main)
 
-This button creates an App Platform app from the published image, with no server to manage. App Platform serves HTTPS but not UDP, so this relay offers only its WebSocket transport, and **computers cannot listen on it yet**: they listen over QUIC, and show it as failed. Use a droplet above for now.
+This button creates an App Platform app from the published image, with no server to manage. App Platform serves HTTPS but not UDP, so this relay offers only its WebSocket transport. Computers listen on it over WebSockets too, without web shares, install links, or shared sessions, and another computer cannot connect through it. Prefer a droplet above.
 
 Its address is the app's domain, such as `https://sheprd-relay-abc12.ondigitalocean.app`. For its dashboard, add a `RELAY_DASHBOARD_TOKEN` of 24 or more characters as an encrypted environment variable in the app's settings. App Platform cannot check the image's signature: it runs whatever `:latest` points at when it deploys.
 

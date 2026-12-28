@@ -158,11 +158,20 @@ streams. Eviction or an expired cursor starts a fresh handshake.
   consecutive sequence numbers. Protocol 3 requires consecutive logical
   clock advances, so large histories can need additional metadata-only
   batches before event delivery. Recovery restarts if the tail expires.
-- SQLite reclaims up to 64 free pages per incremental vacuum pass. Enabling
-  incremental vacuum on an older database without pointer maps requires a
-  one-time full SQLite rebuild on writable open. Allow temporary disk space
-  for that rebuild and migration. Failed journal conversions roll back and
-  retry on the next writable open.
+- SQLite reclaims up to 64 free pages per incremental vacuum pass. An older
+  database needs one full rebuild before it can shrink. The upgrade first
+  drops journal entries past the limits above without converting them, then
+  rebuilds what remains. The rebuild needs free disk space for two copies of
+  the remaining index plus 1 GiB; without it, the index keeps working at its
+  current size and the rebuild is tried again on the next writable open.
+- An index that already had that upgrade is rebuilt under the same conditions
+  when at least 256 MiB and a quarter of the file are empty. A write-ahead log
+  over 64 MiB is cut back when the index opens, and after later checkpoints.
+- A rebuild by another Sheprd process can hold the index longer than a write
+  waits. The app's watcher then keeps trying instead of stopping.
+- With `traces.enabled false`, starting Sheprd still upgrades and shrinks an
+  existing index. It keeps the history and does not index or share.
+  Failed journal conversions roll back and retry on the next writable open.
 
 Event text and titles pass through the diagnostics redactor before storage.
 Structured tool data and JSON-encoded arguments are scrubbed recursively before
@@ -219,6 +228,7 @@ The companion can maintain and query the same index without the GUI:
 sheprd traces [files] [PATH...] [--cwd DIR] [--hours 6] [--json]
 sheprd traces list [--cwd DIR | --all] [--agent claude] [--limit 20] [--json]
 sheprd traces overlap [--days 30] [--json]
+sheprd traces runs [--days 7] [--agent AGENT] [--host HOST_ID] [--remote] [--json]
 sheprd-acp traces index --json
 sheprd-acp traces watch --json
 sheprd-acp traces list --agent claude --limit 50 --json
@@ -238,6 +248,14 @@ sheprd ui traces --all
 with very large files. `list`, `activity`, and `overlap` read the existing index.
 `overlap` covers 1–365 UTC days. Its JSON contains `recent` and `daily` points
 with Unix millisecond `at` and session `count`, plus `recent_by_agent`. Pass a point’s `at` to list its sessions.
+`runs` tells when each session worked. Its JSON has `since` and `at` (Unix
+milliseconds) and `sessions`: the fields `list` gives, `local`, and `runs`, each
+with a `start` and an `end` that is `null` while the session is at work. A run
+goes from a prompt to the last event before the next one. Twenty silent minutes
+end it, or one minute when the last event is a reply. The times come from the
+index, so a computer that has not synchronized lately shows its last known work.
+One read returns at most the 5,000 sessions updated last; `truncated` is `true`
+when more matched, and fewer days, `--agent` or `--host` then reach the others.
 Without `--json`, the commands print human-readable summaries.
 `watch --json` emits a host record, changed session records, and quiet-rescan
 heartbeats as JSON lines. It runs until stopped or its output reader closes.

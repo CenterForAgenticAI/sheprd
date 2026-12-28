@@ -78,6 +78,7 @@ pub(crate) mod start;
 mod summary;
 pub(crate) mod switch;
 mod talk;
+pub(crate) mod team;
 mod terminal;
 mod text;
 mod tool_pane;

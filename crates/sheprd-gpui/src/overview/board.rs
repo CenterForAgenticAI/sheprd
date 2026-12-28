@@ -5,6 +5,8 @@
 //! shows it in the inspector, a double click opens it, and Shift or
 //! Cmd/Ctrl click selects it.
 
+mod lineage;
+
 use super::{
     Row, Sections, State, presets,
     row::place_parts,
@@ -52,7 +54,10 @@ impl SheprdWindow {
                 .cloned()
                 .collect()
         };
-        let columns = [
+        let (merged, ready): (Vec<Row>, Vec<Row>) = rows(Column::Ready, &sections.ready)
+            .into_iter()
+            .partition(|row| self.overview_merged(row));
+        let mut columns = vec![
             (
                 "overview-board-needs",
                 fl!("overview-needs-you"),
@@ -63,7 +68,7 @@ impl SheprdWindow {
                 "overview-board-ready",
                 fl!("overview-ready-for-review"),
                 AgentStatus::Done,
-                rows(Column::Ready, &sections.ready),
+                ready,
             ),
             (
                 "overview-board-working",
@@ -72,6 +77,16 @@ impl SheprdWindow {
                 rows(Column::Working, &sections.working),
             ),
         ];
+        // Merged work leaves the review column, which then lists only what
+        // still waits on the person.
+        if !merged.is_empty() {
+            columns.push((
+                "overview-board-merged",
+                fl!("overview-board-merged"),
+                AgentStatus::Idle,
+                merged,
+            ));
+        }
         let idle = sections.idle.len()
             + sections.long_idle.len()
             + sections
@@ -183,8 +198,19 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(row.title.clone()),
             )
+            .children(
+                self.overview_card_parent(look, row, cx)
+                    .map(|parent| parent.text_size(look.small())),
+            )
             .child(place_parts(look, row, false).text_size(look.small()))
-            .child(self.overview_what(look, row, true).text_size(look.small()))
+            .child(match self.overview_row_request(look, row, cx) {
+                Some(request) => request.text_size(look.small()),
+                None => self.overview_what(look, row, true).text_size(look.small()),
+            })
+            .children(
+                self.overview_card_proof(look, row)
+                    .map(|proof| proof.text_size(look.small())),
+            )
             .children(self.overview_reply_notes(look, row, cx).map(|notes| {
                 let selector = format!("overview-card-notes-{}", row.key.selector());
                 notes.debug_selector(move || selector.clone())

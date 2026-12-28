@@ -7,7 +7,7 @@ of them sends anything anywhere: Prometheus asks.
 | Service | Address | Who may read |
 | --- | --- | --- |
 | [App](#app) | `http://127.0.0.1:9464/metrics` | Anything on this computer. Off until turned on |
-| [Relay](#relay) | `127.0.0.1:9090/metrics`, and `https://DOMAIN/metrics` once it has a token | On the host, anyone while there is no token; over HTTPS, its metrics token |
+| [Relay](#relay) | `127.0.0.1:9090/metrics`, and `https://DOMAIN/metrics` once it has a token | Its metrics token, which `deploy/relay` makes for a new relay. Without one, anyone on the host |
 | [Push relay](#push-relay) | `https://DOMAIN/metrics` | Its metrics token |
 
 **What no metric carries:** an address, a user, device or session ID, a push
@@ -45,7 +45,8 @@ Cargo feature have no such setting.
 Give every relay a token of its own, used for nothing else.
 
 - Relay: `RELAY_METRICS_TOKEN_FILE` (or `RELAY_METRICS_TOKEN`), 16 or more
-  characters. Steps in
+  characters. A new relay set up from `deploy/relay` has one, in
+  `metrics/token` beside its `compose.yml`; for an older one, steps are in
   [deploy/relay/README.md](../deploy/relay/README.md#prometheus-over-https).
 - Push relay: `metrics-token` in its secrets directory, 24 or more characters.
   Steps in [deploy/push-relay/README.md](../deploy/push-relay/README.md#monitoring).
@@ -61,8 +62,7 @@ To scrape without a token, stay on the machine:
 
 - Relay: `--metrics 127.0.0.1:9090`, the default. On any other address with no
   token it refuses every scrape, unless `RELAY_METRICS_UNAUTHENTICATED=1` says
-  only a collector reaches that port. The `.env` that `deploy/relay` makes sets
-  it, because the container's port is published on the host's loopback only.
+  only a collector reaches that port.
 - Push relay: `--metrics 127.0.0.1:PORT`, off by default, loopback only.
 
 ## Prometheus

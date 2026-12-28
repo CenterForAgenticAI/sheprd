@@ -63,7 +63,7 @@ class CiChanges(GitFixture):
         for path in ("crates/sheprd-gpui/src/main.rs", "Cargo.lock", "Cargo.toml",
                      "assets/icon.png", "assets/icons/sheprd-icon-clean.png",
                      ".cargo/config.toml", "rust-toolchain.toml",
-                     "scripts/install-linux-deps.sh", "scripts/ci-test-runner.sh",
+                     "scripts/install-linux-deps.sh",
                      ".github/workflows/ci.yml"):
             self.base = self.git("rev-parse", "HEAD").strip()
             self.commit_path(path)
@@ -91,7 +91,6 @@ class CiChanges(GitFixture):
             self.base = self.git("rev-parse", "HEAD").strip()
             self.commit_path(path)
             self.assertEqual(self.outputs("push")["code"], "true", path)
-            self.assertEqual(self.outputs("merge_group")["code"], "true", path)
 
     def test_tooling_outside_releases_runs_no_native_jobs_on_main(self):
         for path in ("scripts/release/dispatch.sh", "scripts/release/tests/test_release.py",

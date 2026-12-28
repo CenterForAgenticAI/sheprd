@@ -24,6 +24,12 @@ class TermSwipeTests {
     }
 
     @Test
+    fun aPaneWithNoNameOrABlankOneGoesByItsNumber() {
+        val panes = listOf(null, "", " \n", "logs").mapIndexed { index, label -> TerminalRow.Pane(pane = "p$index", label = label) }
+        assertEquals(listOf("Pane 1", "Pane 2", "Pane 3", "logs"), panes.indices.map { TermStops.paneName(panes, it) })
+    }
+
+    @Test
     fun onlyASidewaysStartIsASwipe() {
         assertTrue(TermSwipe.isSideways(-20f, 10f))
         assertFalse(TermSwipe.isSideways(-20f, 11f))

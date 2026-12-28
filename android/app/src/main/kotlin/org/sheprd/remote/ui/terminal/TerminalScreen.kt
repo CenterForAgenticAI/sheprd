@@ -276,10 +276,11 @@ fun TerminalScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     items(panes, key = { it.pane }) { p ->
+                        val name = TermStops.paneName(panes, panes.indexOf(p))
                         FilterChip(
                             selected = p.pane == key.pane,
-                            onClick = { if (p.pane != key.pane) onSwitchPane(PaneKey(key.device, p.pane), p.label ?: p.pane) },
-                            label = { Text(p.label ?: "Pane ${panes.indexOf(p) + 1}") },
+                            onClick = { if (p.pane != key.pane) onSwitchPane(PaneKey(key.device, p.pane), name) },
+                            label = { Text(name) },
                         )
                     }
                 }

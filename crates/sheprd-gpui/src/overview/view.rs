@@ -113,7 +113,7 @@ impl SheprdWindow {
         let active_filter = self.overview.status_filter;
         let all_count = base.active_count();
         let needs_count = base.count_status(StatusFilter::Needs);
-        let ready_count = base.count_status(StatusFilter::Ready);
+        let ready_count = self.overview_ready_count(base);
         let working_count = base.count_status(StatusFilter::Working);
         let idle_count = base.count_status(StatusFilter::Idle);
 

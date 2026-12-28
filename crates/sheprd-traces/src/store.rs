@@ -4,11 +4,16 @@ mod activity;
 mod files;
 mod habits;
 mod overlap;
+mod rebuild;
 mod resume;
+mod runs;
 mod search;
 pub(crate) mod usage;
 pub use files::{FileActivityQuery, FileTouch, SessionFileActivity};
 pub use overlap::{Overlap, OverlapCache, OverlapPoint};
+#[cfg(test)]
+pub(crate) use runs::MOST as MOST_RUNS;
+pub use runs::{FoundRuns, Run, RunsQuery, SessionRuns};
 pub use search::{SearchQuery, SessionMatch};
 
 use crate::{
@@ -146,7 +151,7 @@ pub struct Store {
     pub(crate) replicate: bool,
 }
 
-fn is_busy(error: &rusqlite::Error) -> bool {
+pub(crate) fn is_busy(error: &rusqlite::Error) -> bool {
     matches!(
         error.sqlite_error_code(),
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
@@ -213,6 +218,7 @@ fn configure_connection(connection: &mut Connection, read_only: bool) -> Result<
     } else {
         connection.pragma_update(None, "foreign_keys", true)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "journal_size_limit", rebuild::WAL_LIMIT as i64)?;
         connection.pragma_update(None, "cache_size", -8000)?;
     }
     Ok(())
@@ -261,6 +267,17 @@ impl Store {
         Ok(self
             .connection
             .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
+    /// Brings an existing index up to date and returns its unused disk space,
+    /// for when Traces is off and nothing else opens it. Keeps its history,
+    /// creates nothing, and queues nothing for other computers.
+    pub fn tidy(path: &Path) -> Result<()> {
+        if path.is_file() {
+            sheprd_client::private_file::prepare(path)?;
+            Self::with(Connection::open(path)?, false)?;
+        }
+        Ok(())
     }
 
     /// Opens an existing, migrated index for reads without taking a write lock
@@ -381,17 +398,11 @@ impl Store {
             && activity::installed(&connection)?
         {
             connection.execute_batch(CURSOR_INDEX)?;
+            rebuild::run(&connection);
             return Ok(Self {
                 connection,
                 replicate,
             });
-        }
-        // SQLite needs one rebuild to install pointer maps on legacy files.
-        // Do it before advancing user_version so interruption can be retried.
-        if found < 5 && connection.query_row("PRAGMA auto_vacuum", [], |r| r.get::<_, i64>(0))? == 0
-        {
-            connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
-            connection.execute_batch("VACUUM;")?;
         }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -426,6 +437,8 @@ impl Store {
         }
         activity::install(&transaction)?;
         transaction.commit()?;
+        // After the migration, which can free most of an old index.
+        rebuild::run(&connection);
         crate::sync::retention::reclaim(&connection);
         Ok(Self {
             connection,

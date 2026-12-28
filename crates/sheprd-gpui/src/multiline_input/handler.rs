@@ -12,7 +12,7 @@ use gpui::{
     UTF16Selection, Window, point, px,
 };
 
-use super::{CaretSpot, Changed, MultilineInput, caret_position, row_left};
+use super::{CaretSpot, Changed, MultilineInput, caret_position, row_left, shape_lines};
 use crate::text_editing::{Newlines, byte_range, to_utf16};
 
 impl EventEmitter<Changed> for MultilineInput {}
@@ -182,13 +182,47 @@ impl EntityInputHandler for MultilineInput {
         &mut self,
         range: Range<usize>,
         _: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let bounds = self.bounds?;
-        let lines = self.lines.as_ref()?;
         let line_height = px(self.font.line_height());
         let range = byte_range(self.text(), range);
+        // An empty field's caret waits where text starts; the input
+        // method's box is there. A previous long text may have left a
+        // scroll behind until the next paint; the empty caret belongs at
+        // the field's top, not above it by that stale scroll.
+        if self.text().is_empty() {
+            let x = match crate::direction::is_rtl() {
+                false => bounds.left(),
+                true => (bounds.right() - px(1.)).max(bounds.left()),
+            };
+            return Some(Bounds::from_corners(
+                point(x, bounds.top()),
+                point(x, (bounds.top() + line_height).min(bounds.bottom())),
+            ));
+        }
+        // The platform can ask mid-composition, right after the marked
+        // text arrived and before the next frame relaid the field. Shape
+        // the current text then: the old lines would place the candidate
+        // window by the previous text, or give no answer, which the
+        // platform reads as the screen's origin. Keep the result, as
+        // Wayland asks once per composed character.
+        if self.lines_stale || self.lines.is_none() {
+            self.lines = Some(shape_lines(
+                &self.edit.text,
+                self.theme.foreground,
+                self.edit.marked.clone(),
+                &self.font,
+                bounds.size.width,
+                window,
+            )?);
+            self.lines_stale = false;
+        }
+        let lines = self.lines.as_ref()?;
+        // The scroll is the previous text's until the next paint: answer
+        // from the one that paint will use, given the field's height.
+        let scroll = self.scroll_for(lines, bounds.size.height);
         let start = caret_position(lines, line_height, range.start)?;
         let end = caret_position(lines, line_height, range.end)?;
         let abs_x = |spot: CaretSpot| {
@@ -196,19 +230,22 @@ impl EntityInputHandler for MultilineInput {
             let row = &line.rows[spot.row];
             row_left(bounds, row) + px(spot.x - row.start_x)
         };
-        let line_height_f = self.font.line_height();
-        let top = |spot: CaretSpot| bounds.top() + spot.y - self.scroll;
+        // A row away from the caret may be scrolled out of the field: keep a
+        // whole row on it, for the candidate window to open beside.
+        let last_top = (bounds.bottom() - line_height).max(bounds.top());
+        let top = |spot: CaretSpot| (bounds.top() + spot.y - scroll).clamp(bounds.top(), last_top);
+        let bottom = |spot: CaretSpot| (top(spot) + line_height).min(bounds.bottom());
         if start.line == end.line && start.row == end.row {
             return Some(Bounds::from_corners(
                 point(abs_x(start), top(start)),
-                point(abs_x(end), top(end) + px(line_height_f)),
+                point(abs_x(end), bottom(start)),
             ));
         }
         // A range across rows: box the whole thing; an input method's
         // candidate window is happy with a box.
         Some(Bounds::from_corners(
             point(bounds.left(), top(start)),
-            point(bounds.right(), top(end) + px(line_height_f)),
+            point(bounds.right(), bottom(end)),
         ))
     }
 

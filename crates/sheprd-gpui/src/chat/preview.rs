@@ -27,6 +27,7 @@ use super::{
 use crate::{SheprdWindow, config::ChatLayoutMode};
 
 mod attachments;
+mod board;
 mod capture;
 use capture::save;
 mod continued;
@@ -49,6 +50,8 @@ mod selection;
 mod sign_in;
 mod states;
 mod steps;
+
+pub(crate) use board::seed_overview as seed_overview_board;
 
 const PANE: &str = "rich-chat-preview";
 const WAIT: Duration = Duration::from_secs(20);
@@ -138,6 +141,9 @@ impl Options {
                 | "scroll-diagrams"
                 | "scroll-code"
                 | "effects"
+                | "board"
+                | "board-strip"
+                | "board-strip-open"
                 | "empty"
                 | "activity"
                 | "activity-open"
@@ -211,7 +217,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, board, board-strip, board-strip-open, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -609,6 +615,9 @@ fn install(
     if options.case.starts_with("rail-tabs") {
         rail_tabs::apply(&mut transcript);
     }
+    if options.case.starts_with("board") {
+        board::apply(&mut transcript);
+    }
     if options.case == "resume" {
         resume::transcript(&mut transcript);
     }
@@ -711,6 +720,9 @@ fn install(
         },
         transcript,
     )?;
+    if options.case.starts_with("board") {
+        board::seed(view, &options.case)?;
+    }
     if options.case == "loading"
         && let Some(pane) = view.chats.pane_mut(PANE)
     {

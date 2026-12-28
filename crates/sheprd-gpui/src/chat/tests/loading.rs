@@ -242,5 +242,13 @@ fn a_chat_run_by_its_own_program_keeps_its_terminal_while_it_connects(cx: &mut T
     assert!(!view.read_with(cx, |view, _| {
         view.chats.pane("w1:p1").unwrap().loading_at(started)
     }));
+    // Drawing asks the wall clock, so it is given a grace it cannot outlast.
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| {
+            let chat = view.chats.pane_mut("w1:p1").unwrap();
+            chat.restart_loading_grace(Instant::now() + Duration::from_secs(3_600));
+        });
+        full_draw(window, cx).clear(cx);
+    });
     assert!(cx.debug_bounds("chat-loading").is_none());
 }

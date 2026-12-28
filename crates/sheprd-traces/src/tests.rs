@@ -16,6 +16,7 @@ mod profile_roots;
 #[cfg(windows)]
 mod replaced;
 mod resume;
+mod runs;
 mod scan_links;
 mod search;
 mod structured_redaction;

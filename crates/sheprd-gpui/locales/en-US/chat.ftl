@@ -40,15 +40,13 @@ chat-status-exited = Exited
 # taken, such as "12s".
 chat-status-elapsed = { $status } { $elapsed }
 chat-needs-input = Needs input
-# $count is how many windows show this chat.
-chat-watching = { $count } watching
 chat-reconnecting = Reconnecting…
 # Shown in the header while a rested or cached transcript catches up to live.
 chat-syncing = Syncing…
 chat-header-actions = Chat controls
 chat-share = Share
-chat-sharing = Sharing
-chat-sharing-watching = Sharing · { $count } watching
+chat-sharing = Live
+chat-sharing-watching = Live · { $count } watching
 chat-vm-live = Live
 # $kb is the size of the latest compressed frame in kilobytes.
 chat-vm-live-size = Live · { $kb } KB
