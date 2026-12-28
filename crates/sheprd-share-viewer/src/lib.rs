@@ -2,6 +2,7 @@
 //! without I/O, on every target, for Sheprd's native `share-open`; the
 //! browser adapter wraps it for the viewer's dedicated worker. No Tokio or
 //! host services.
+pub mod diagram;
 mod error;
 pub mod guest;
 pub mod rich;

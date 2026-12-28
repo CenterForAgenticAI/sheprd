@@ -124,6 +124,8 @@ error-chat-rejection-invalid-guest = имя или инструмент гост
 error-chat-rejection-hidden-text = подсказка гостя содержит управляющие, невидимые или меняющие направление символы
 error-chat-rejection-not-creator = писать этому чату может только чат, который его запустил
 error-chat-rejection-stopped-by-person = человек остановил этот чат; он не принимает сообщений, пока человек сам туда не напишет
+error-chat-rejection-invalid-command = команда пуста, слишком длинная или содержит скрытые символы
+error-chat-rejection-too-many-commands = выполняется слишком много команд; дождитесь завершения одной из них
 error-chat-rejection-other = программа отклонила команду
 
 # Интерактивная карточка в ответе агента, чей JSON проверяет окно.

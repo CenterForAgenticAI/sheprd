@@ -41,6 +41,7 @@ pub mod proof;
 pub mod rail;
 pub mod rail_tab;
 pub mod restore;
+pub mod run_step;
 pub mod screen;
 mod settings;
 pub mod sharing;

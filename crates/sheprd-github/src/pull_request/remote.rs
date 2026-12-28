@@ -85,7 +85,7 @@ pub fn remote_repository(
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> crate::Result<Base> {
-    let directory = input.repo_key.as_deref().ok_or(super::Error::Metadata)?;
+    let directory = input.host_directory()?;
     let read = |key| {
         let timeout = deadline
             .checked_duration_since(Instant::now())

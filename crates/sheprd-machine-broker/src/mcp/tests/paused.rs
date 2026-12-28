@@ -36,7 +36,7 @@ fn take_over(engine: &BrokerEngine<MockBackend>) -> LeaseId {
 /// Over the real socket, where only a client that says hello gets `paused`.
 #[test]
 fn an_agent_waits_for_a_person_and_keeps_its_lease() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let socket = dir.path().join("broker.sock");
     let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));
     let _server = crate::server::serve_on(&socket, Arc::clone(&engine)).unwrap();

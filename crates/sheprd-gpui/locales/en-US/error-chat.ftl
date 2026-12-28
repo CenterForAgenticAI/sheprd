@@ -127,6 +127,8 @@ error-chat-rejection-invalid-guest = the guest's name or tool is empty, too long
 error-chat-rejection-hidden-text = the guest's prompt holds control, invisible, or direction-changing characters
 error-chat-rejection-not-creator = only the chat that started that one can message it
 error-chat-rejection-stopped-by-person = the person stopped that chat; it takes no messages until they write to it
+error-chat-rejection-invalid-command = the command is empty, too long, or holds hidden characters
+error-chat-rejection-too-many-commands = too many commands are running; wait for one to end
 error-chat-rejection-other = the program refused the command
 
 # An interactive card an agent's answer holds, whose JSON the window checks.

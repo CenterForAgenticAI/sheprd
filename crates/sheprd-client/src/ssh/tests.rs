@@ -157,6 +157,17 @@ fn origin_command_reads_only_the_named_repository() {
     let output = run();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"git@github.com:owner/repo.git\n");
+    // A folder inside the checkout reads the same repository.
+    let nested = git_dir.parent().unwrap().join("src/deep");
+    std::fs::create_dir_all(&nested).unwrap();
+    let inside = Command::new("/bin/sh")
+        .args([
+            "-c",
+            &config_command(nested.to_str().unwrap(), "remote.origin.url"),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(inside.stdout, output.stdout);
     // Both the repository path and branch-derived key are shell quoted.
     let key = "branch.pr/'$(false).merge";
     git(&["config", key, "refs/heads/feat/inline-ime-preedit"]);

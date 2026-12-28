@@ -5,10 +5,13 @@ import SwiftUI
 /// above the composer row: tapping it or its ↑ sends it as the send button
 /// would, a long press offers it for editing first, and ✕ puts it away.
 /// One naming a text shortcut (`shortcut`) shows the shortcut's label and
-/// sends its whole text.
+/// sends its whole text. One that runs a `command` shows it under its
+/// label, and a terminal in place of ↑ when the chat `runs` it.
 struct NextStepPill: View {
     let text: String
     var shortcut = false
+    var command: String?
+    var runs = false
     let send: () -> Void
     let edit: () -> Void
     let dismiss: () -> Void
@@ -18,13 +21,13 @@ struct NextStepPill: View {
             Button(action: send) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    SuggestionText(text: text)
+                    SuggestionText(text: text, command: command)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(SuggestionText.accessibilityLabel(text, shortcut: shortcut))
+            .accessibilityLabel(SuggestionText.accessibilityLabel(text, shortcut: shortcut, command: command, runs: runs))
             .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
             .accessibilityAction(named: "Add to draft", edit)
             .accessibilityAction(named: "Dismiss", dismiss)
@@ -36,7 +39,7 @@ struct NextStepPill: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss suggestion")
             Button(action: send) {
-                Image(systemName: "arrow.up").font(.body.bold()).frame(width: 32, height: 32)
+                Image(systemName: SuggestionText.icon(command: command, runs: runs)).font(.body.bold()).frame(width: 32, height: 32)
             }
             .buttonStyle(.glassProminent).buttonBorderShape(.circle)
             .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
@@ -55,6 +58,8 @@ struct NextStepPill: View {
 struct NextStepCard: View {
     let suggestions: [NextStep.Suggestion]
     var adding = false
+    /// Whether the chat runs commands itself (`Transcript.runsCommands`).
+    var runs = false
     let send: (NextStep.Suggestion) -> Void
     let edit: ([NextStep.Suggestion]) -> Void
     let dismiss: () -> Void
@@ -62,7 +67,7 @@ struct NextStepCard: View {
     var body: some View {
         if !adding, suggestions.count == 1, let one = suggestions.first {
             NextStepPill(
-                text: one.label, shortcut: one.shortcut != nil,
+                text: one.label, shortcut: one.shortcut != nil, command: one.run, runs: runs,
                 send: { send(one) }, edit: { edit([one]) }, dismiss: dismiss
             )
         } else {
@@ -102,16 +107,18 @@ struct NextStepCard: View {
         let hold = LongPressGesture().onEnded { _ in edit([text]) }
         return HStack(spacing: 8) {
             Button(action: activate) {
-                SuggestionText(text: text.label)
+                SuggestionText(text: text.label, command: text.run)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .simultaneousGesture(hold)
-            .accessibilityLabel(adding ? "Add to draft: \(text.label)" : SuggestionText.accessibilityLabel(text.label, shortcut: text.shortcut != nil))
+            .accessibilityLabel(adding ? "Add to draft: \(text.label)" : SuggestionText.accessibilityLabel(
+                text.label, shortcut: text.shortcut != nil, command: text.run, runs: runs
+            ))
             .accessibilityAction(named: "Add to draft") { edit([text]) }
             .accessibilityAction(named: "Dismiss suggestions", dismiss)
-            actionButton(main: main, action: activate)
+            actionButton(icon: adding ? "plus" : SuggestionText.icon(command: text.run, runs: runs), main: main, action: activate)
                 .simultaneousGesture(hold)
                 .accessibilityHidden(true)
         }
@@ -119,14 +126,14 @@ struct NextStepCard: View {
     }
 
     @ViewBuilder
-    private func actionButton(main: Bool, action: @escaping () -> Void) -> some View {
-        let arrow = Image(systemName: adding ? "plus" : "arrow.up").font(.body.bold()).frame(width: 32, height: 32)
+    private func actionButton(icon: String, main: Bool, action: @escaping () -> Void) -> some View {
+        let symbol = Image(systemName: icon).font(icon == "terminal" ? .footnote.bold() : .body.bold()).frame(width: 32, height: 32)
         if main {
-            Button(action: action) { arrow }
+            Button(action: action) { symbol }
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle)
         } else {
             Button(action: action) {
-                arrow.foregroundStyle(.tint).background(.tint.opacity(0.15), in: .circle)
+                symbol.foregroundStyle(.tint).background(.tint.opacity(0.15), in: .circle)
             }
             .buttonStyle(.plain)
         }
@@ -135,16 +142,32 @@ struct NextStepCard: View {
 
 /// A suggestion's words, whole and never truncated: a tap sends every word,
 /// so every word shows. One naming a text shortcut shows the shortcut's
-/// label, and VoiceOver says it is a shortcut.
+/// label, and VoiceOver says it is a shortcut. A command shows whole too:
+/// one tap runs all of it.
 private struct SuggestionText: View {
     let text: String
+    var command: String?
+    @Environment(\.appFont) private var appFont
 
     var body: some View {
-        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(text).font(.subheadline)
+            if let command {
+                // The app's font design would win over the code font's own.
+                Text(verbatim: command).font(appFont.codeFont(size: 12, relativeTo: .caption))
+                    .fontDesign(nil).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .multilineTextAlignment(.leading)
     }
 
-    static func accessibilityLabel(_ text: String, shortcut: Bool) -> String {
-        shortcut ? "Send suggested shortcut: \(text)" : "Send suggested next message: \(text)"
+    static func icon(command: String?, runs: Bool) -> String {
+        command != nil && runs ? "terminal" : "arrow.up"
+    }
+
+    static func accessibilityLabel(_ text: String, shortcut: Bool, command: String?, runs: Bool) -> String {
+        if let command, runs { return "Run suggested command: \(text). \(command)" }
+        return shortcut ? "Send suggested shortcut: \(text)" : "Send suggested next message: \(text)"
     }
 }

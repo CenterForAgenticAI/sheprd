@@ -29,6 +29,29 @@ struct OutboxRow: View {
     }
 }
 
+struct OutboxRows: View {
+    let rows: [PhonePrompt]
+    let sending: Bool
+    let edit: (PhonePrompt) -> Void
+    let remove: (PhonePrompt) -> Void
+
+    var body: some View {
+        ScrollView {
+            // Inside a DisclosureGroup, a scroll view draws loose rows on top of each other.
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { offset, item in
+                    Divider()
+                    OutboxRow(number: offset + 1, text: item.text, pictures: item.pictures.count,
+                              locked: item.uncertain || sending,
+                              edit: { edit(item) }, remove: { remove(item) })
+                }
+            }
+        }
+        .frame(maxHeight: 168)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
 /// The encrypted file covers all pairings. This must work even when
 /// there is no readable message to show in the chat or computer list.
 struct OutboxRecovery: View {
@@ -101,16 +124,9 @@ struct OutboxPanel: View {
                 if let head = rows.first, !LockState.shared.hidesNames {
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                         DisclosureGroup(isExpanded: $expanded) {
-                            ScrollView {
-                                ForEach(Array(rows.enumerated()), id: \.element.id) { offset, item in
-                                    Divider()
-                                    OutboxRow(number: offset + 1, text: item.text, pictures: item.pictures.count,
-                                              locked: item.uncertain || box.progress[key] != nil,
-                                              edit: { held = head.id; countdown = nil; editing = item }, remove: { held = head.id; countdown = nil; removing = item })
-                                }
-                            }
-                            .frame(maxHeight: 168)
-                            .scrollBounceBehavior(.basedOnSize)
+                            OutboxRows(rows: rows, sending: box.progress[key] != nil,
+                                       edit: { held = head.id; countdown = nil; editing = $0 },
+                                       remove: { held = head.id; countdown = nil; removing = $0 })
                         } label: {
                             Label("On this phone · \(rows.count)", systemImage: "iphone")
                                 .font(.subheadline.bold())

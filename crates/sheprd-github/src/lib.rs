@@ -20,6 +20,7 @@ mod http;
 mod installation;
 #[cfg(any(test, feature = "test-support"))]
 pub use http::fake_graphql;
+pub mod idle;
 mod log;
 pub mod pr_actions;
 pub mod pull_request;

@@ -293,7 +293,7 @@ pub(super) fn with_organizations(
 ) -> Profile {
     let mut cooldown = None;
     let memberships = match super::graphql(
-        "organizations",
+        crate::idle::ORGANIZATIONS,
         &profile.server_token(),
         ORGANIZATIONS,
         serde_json::json!({}),

@@ -14,6 +14,7 @@ fn suggestions_target_one_chat_and_return_labels_and_shortcut_ids() {
     let reply = Reply::Suggestions {
         pane_id: "core:t7".into(),
         suggestions: vec![SuggestionInfo {
+            run: None,
             label: "Ship it".into(),
             shortcut: Some("ship".into()),
             sent: true,

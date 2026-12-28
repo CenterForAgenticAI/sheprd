@@ -31,6 +31,7 @@ mod pull_requests;
 mod questions;
 mod rail;
 mod revisions;
+mod run_step;
 mod sent_notes;
 mod settings;
 mod shortcut_hints;

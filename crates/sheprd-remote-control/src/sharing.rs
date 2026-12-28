@@ -15,6 +15,7 @@ mod projection;
 mod redact;
 pub(crate) mod remote;
 pub(crate) mod service;
+mod shortcuts;
 pub(crate) mod static_share;
 mod storage;
 pub mod worker;
