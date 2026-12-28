@@ -5,6 +5,7 @@ use crate::{
     SheprdWindow,
     chat::{Route, chats::ChatInput},
     i18n::fl,
+    multiline_input::FileKey,
 };
 use gpui::{App, Context, PathPromptOptions, Window};
 use std::{path::PathBuf, sync::Arc};
@@ -22,21 +23,16 @@ impl crate::chat::chats::ChatPane {
         self.take_files(paths);
         // A file already attached is named again where it was dropped; one
         // there was no room for is not.
-        let placed = dropped.and_then(|(at, paths)| {
-            let markers = self.file_markers();
-            let named: Vec<_> = paths
-                .iter()
-                .filter_map(|path| {
-                    let index = self.attachments.iter().position(|held| held == path)?;
-                    markers.get(index).cloned()
-                })
-                .collect();
-            (!named.is_empty()).then_some((at, named))
+        let placed: Option<(_, Vec<_>)> = dropped.map(|(at, mut paths)| {
+            paths.retain(|path| self.attachments.contains(path));
+            (at, paths.into_iter().map(FileKey::Attached).collect())
         });
-        if let Some(((at, named), input)) = placed.zip(self.composer.as_ref()) {
+        let placed = placed.filter(|(_, files)| !files.is_empty());
+        if let Some(((at, dropped), input)) = placed.zip(self.composer.as_ref()) {
+            let names = self.file_names();
             let files = (before != self.attachments).then_some(before);
             input.update(cx, |field, cx| {
-                field.place_markers(at, &named, files, cx);
+                field.place_markers(at, &dropped, names, files, cx);
             });
         } else if before != self.attachments
             && let Some(input) = &self.composer
@@ -175,10 +171,12 @@ impl SheprdWindow {
         if let Some(pane) = self.chats.pane_mut(pane_id)
             && index < pane.attachments.len()
         {
-            let before = pane.file_markers();
             let files = pane.attachments.clone();
             pane.attachments.remove(index);
-            pane.markers_moved(before, index..index + 1, None, Some(files), None, cx);
+            if let Some(input) = &pane.composer {
+                let names = pane.file_names();
+                input.update(cx, |field, cx| field.detach_file(names, files, cx));
+            }
             self.redraw_terminal(cx);
             cx.notify();
         }

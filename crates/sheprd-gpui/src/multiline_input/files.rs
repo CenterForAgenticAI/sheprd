@@ -2,7 +2,11 @@
 //! markers the drop leaves there (`[shot.png]`), and keeping those in step
 //! with the files that go out with the prompt.
 
-use super::{DropId, LineShape, MultilineInput, caret_position, row_left};
+use super::{
+    DropId, FileKey, LineShape, MultilineInput, Names, caret_position,
+    names::{arrived, marker},
+    row_left,
+};
 use crate::text_editing::Editing;
 use gpui::{
     App, Bounds, Context, DragMoveEvent, ExternalPaths, Pixels, Point, Window, fill, point, px,
@@ -15,9 +19,6 @@ use std::{ops::Range, path::PathBuf};
 const REACH: Pixels = px(6.);
 /// The caret showing where a drop lands, wider than the typing one.
 const LANDING_WIDTH: Pixels = px(2.);
-
-/// A marker and what it reads now, or `None` once its file is gone.
-pub(crate) type Renamed = (String, Option<String>);
 
 impl MultilineInput {
     /// The place in the text a file dropped at `position` goes to, or
@@ -38,9 +39,8 @@ impl MultilineInput {
     /// `offset`, or the nearer end of the marker it falls inside: a file never
     /// lands in another's name.
     fn beside_marker(&self, offset: usize) -> usize {
-        self.markers
-            .iter()
-            .flat_map(|marker| self.edit.text.match_indices(marker.as_str()))
+        self.markers()
+            .flat_map(|marker| self.edit.text.match_indices(marker))
             .map(|(at, found)| at..at + found.len())
             .find(|range| range.start < offset && offset < range.end)
             .map_or(offset, |range| {
@@ -67,30 +67,69 @@ impl MultilineInput {
         }
     }
 
-    /// The markers of the prompt's files, tinted where the text has them.
-    pub(crate) fn set_markers(&mut self, markers: Vec<String>, cx: &mut Context<Self>) {
-        if self.markers != markers {
-            self.markers = markers;
-            cx.notify();
+    /// Follows the prompt's files as they change: their markers in the text
+    /// become those of `names`, or go with their file. An input method owns
+    /// the text it is composing, so then this waits for it.
+    pub(crate) fn set_names(&mut self, names: Names, cx: &mut Context<Self>) {
+        let Some(history) = &self.history else { return };
+        if *self.waiting.as_ref().unwrap_or(&history.names) == names {
+            return;
         }
+        self.waiting = Some(names);
+        if self.settle_names(false) {
+            self.did_edit(true, cx);
+        }
+        cx.notify();
     }
 
-    pub(crate) fn markers(&self) -> &[String] {
-        &self.markers
+    /// Writes the text with the names to come, unless it still is being
+    /// composed; whether it changed. `composed` says they waited for that.
+    pub(super) fn settle_names(&mut self, composed: bool) -> bool {
+        if self.is_composing() {
+            return false;
+        }
+        let Some(names) = self.waiting.take() else {
+            return false;
+        };
+        self.history
+            .as_mut()
+            .is_some_and(|history| history.rename(&mut self.edit, names, composed))
     }
 
-    /// Puts `markers` in the text at `offset`, spaced from the words around.
-    /// `files` is what the prompt held before the drop, for one undo to take
-    /// back both; `None` when the files join it later, which gives the drop's
-    /// name for [`Self::settle_drop`].
+    /// Takes a file off the prompt, which held `files` and now names those
+    /// of `names`: one step to undo.
+    pub(crate) fn detach_file(
+        &mut self,
+        names: Names,
+        files: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_composing() {
+            self.files_changed(files, None, cx);
+        } else {
+            self.checkpoint(Some(files));
+        }
+        self.set_names(names, cx);
+    }
+
+    /// Puts the markers of `dropped` in the text at `offset`, spaced from the
+    /// words around; `names` has them. `files` is what the prompt held before
+    /// the drop, for one undo to take back both; `None` when the files join it
+    /// later, which gives the drop's name for [`Self::join_drop`].
     pub(crate) fn place_markers(
         &mut self,
         offset: usize,
-        markers: &[String],
+        dropped: &[FileKey],
+        names: Names,
         files: Option<Vec<PathBuf>>,
         cx: &mut Context<Self>,
     ) -> Option<DropId> {
         self.landing = None;
+        let markers: Vec<_> = dropped
+            .iter()
+            .filter_map(|file| marker(&names, file))
+            .map(str::to_owned)
+            .collect();
         let drop = match (&mut self.history, files) {
             (Some(history), None) => Some(history.record_drop(self.edit.clone())),
             (_, files) => {
@@ -98,75 +137,52 @@ impl MultilineInput {
                 None
             }
         };
-        let text = &self.edit.text;
-        let mut at = offset.min(text.len());
-        while !text.is_char_boundary(at) {
+        let mut at = offset.min(self.edit.text.len());
+        while !self.edit.text.is_char_boundary(at) {
             at -= 1;
         }
-        let inserted = spaced(text, at, markers);
-        let cursor = at + inserted.len();
-        self.edit.text.insert_str(at, &inserted);
+        // The caret keeps the place if the drop renames a file before it.
         self.edit = Editing {
-            anchor: cursor,
-            cursor,
+            anchor: at,
+            cursor: at,
             text: std::mem::take(&mut self.edit.text),
             ..Editing::default()
         };
-        self.did_edit(!inserted.is_empty(), cx);
+        self.waiting = Some(names);
+        let renamed = self.settle_names(false);
+        let at = self.edit.cursor;
+        let inserted = spaced(&self.edit.text, at, &markers);
+        self.edit.text.insert_str(at, &inserted);
+        self.edit.cursor = at + inserted.len();
+        self.edit.anchor = self.edit.cursor;
+        self.did_edit(renamed || !inserted.is_empty(), cx);
         drop
     }
 
-    /// Makes the history read as if the files of `drop` had joined when they
-    /// were dropped, or never been there when `added` is empty.
-    pub(crate) fn settle_drop(&mut self, drop: DropId, renamed: &[Renamed], added: &[PathBuf]) {
+    /// The files of the batch `batch` are on the host, at `paths`: from here
+    /// they go by those, in the text and all of its history.
+    pub(crate) fn copies_arrived(&mut self, batch: u64, paths: &[PathBuf]) {
         if let Some(history) = &mut self.history {
-            history.settle_drop(drop, renamed, added);
+            history.copies_arrived(batch, paths);
+            if let Some(names) = &mut self.waiting {
+                arrived(names, batch, paths);
+            }
         }
     }
 
-    /// Makes the marker changes that waited for the input method, once it is
-    /// done; whether the text changed.
-    pub(super) fn settle_markers(&mut self) -> bool {
-        if self.is_composing() {
-            return false;
+    /// Makes one undo of `drop` take back its text and the files `added` to
+    /// the prompt just now.
+    pub(crate) fn join_drop(&mut self, drop: DropId, added: &[PathBuf]) {
+        if let Some(history) = &mut self.history {
+            history.join_drop(drop, added);
         }
-        let mut changed = false;
-        for renamed in std::mem::take(&mut self.unsettled) {
-            if let Some(edit) = rewrite(&self.edit, &renamed) {
-                self.edit = edit;
-                changed = true;
-            }
-        }
-        changed
     }
 
-    /// Follows the prompt's files as they change: each marker becomes its new
-    /// name, or goes with its file. `files` is the list before, when this is
-    /// a step to undo.
-    pub(crate) fn rename_markers(
-        &mut self,
-        renamed: &[Renamed],
-        files: Option<Vec<PathBuf>>,
-        cx: &mut Context<Self>,
-    ) {
-        // The input method owns the text it is composing.
-        if self.is_composing() {
-            self.unsettled.push(renamed.to_vec());
-        }
-        let rewritten = (!self.is_composing())
-            .then(|| rewrite(&self.edit, renamed))
-            .flatten();
-        let Some(edit) = rewritten else {
-            if let Some(files) = files {
-                self.files_changed(files, None, cx);
-            }
-            return;
-        };
-        if files.is_some() {
-            self.checkpoint(files);
-        }
-        self.edit = edit;
-        self.did_edit(true, cx);
+    fn markers(&self) -> impl Iterator<Item = &str> {
+        self.history
+            .iter()
+            .flat_map(|history| history.names.iter())
+            .map(|(_, marker)| marker.as_str())
     }
 
     /// Tints the markers, under the text.
@@ -177,8 +193,8 @@ impl MultilineInput {
         window: &mut Window,
     ) {
         let tint = rgb(self.theme.primary_wash());
-        for marker in &self.markers {
-            for (at, found) in self.edit.text.match_indices(marker.as_str()) {
+        for marker in self.markers() {
+            for (at, found) in self.edit.text.match_indices(marker) {
                 self.paint_range(at..at + found.len(), tint, shape, bounds, window);
             }
         }
@@ -293,59 +309,6 @@ fn spaced(text: &str, at: usize, markers: &[String]) -> String {
         out.push(' ');
     }
     out
-}
-
-/// `edit` with every marker renamed at once, so two can trade names, and the
-/// selection kept on the same words. `None` when nothing changes.
-pub(super) fn rewrite(edit: &Editing, renamed: &[Renamed]) -> Option<Editing> {
-    let text = edit.text.as_str();
-    let mut out = String::with_capacity(text.len());
-    let (mut anchor, mut cursor) = (edit.anchor, edit.cursor);
-    let mut copied = 0;
-    let mut from = 0;
-    let mut changed = false;
-    while let Some(start) = text[from..].find('[').map(|found| from + found) {
-        let Some((old, new)) = renamed
-            .iter()
-            .find(|(old, _)| text[start..].starts_with(old.as_str()))
-        else {
-            from = start + 1;
-            continue;
-        };
-        let mut end = start + old.len();
-        from = end;
-        if new.as_deref() == Some(old.as_str()) {
-            continue;
-        }
-        changed = true;
-        out.push_str(&text[copied..start]);
-        // A marker that goes takes one of the two spaces it leaves meeting.
-        if new.is_none()
-            && text[end..].starts_with(' ')
-            && out.chars().next_back().is_none_or(char::is_whitespace)
-        {
-            end += 1;
-        }
-        let new = new.as_deref().unwrap_or_default();
-        for (was, now) in [(edit.anchor, &mut anchor), (edit.cursor, &mut cursor)] {
-            if was > start {
-                // Inside the marker counts as after it.
-                *now = out.len() + new.len() + was.saturating_sub(end);
-            }
-        }
-        out.push_str(new);
-        copied = end;
-        from = end;
-    }
-    changed.then(|| {
-        out.push_str(&text[copied..]);
-        Editing {
-            text: out,
-            anchor,
-            cursor,
-            marked: None,
-        }
-    })
 }
 
 #[cfg(test)]

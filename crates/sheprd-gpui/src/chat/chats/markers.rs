@@ -2,17 +2,16 @@
 //! step with the files: attached ones first, then those being copied.
 
 use super::ChatPane;
-use crate::multiline_input::{DropId, Renamed};
+use crate::multiline_input::{FileKey, Names};
 use gpui::App;
 use sheprd_chat_protocol::{Attachment, file_markers};
-use std::{ops::Range, path::PathBuf};
 
 impl ChatPane {
-    /// Each file's marker, as the program will read them once the copies
-    /// have joined.
-    pub(in crate::chat) fn file_markers(&self) -> Vec<String> {
+    /// Each file with its marker, as the program will read them once the
+    /// copies have joined.
+    pub(in crate::chat) fn file_names(&self) -> Names {
         if self.attachments.is_empty() && self.uploads.is_empty() {
-            return Vec::new();
+            return Names::default();
         }
         let attached: Vec<_> = self
             .attachments
@@ -22,91 +21,40 @@ impl ChatPane {
             })
             .collect();
         let copying = self.uploads.iter().flat_map(|upload| upload.files());
-        file_markers(
+        let markers = file_markers(
             attached
                 .iter()
                 .map(Attachment::name)
                 .chain(copying.map(|(name, _)| name)),
-        )
+        );
+        let copying = self
+            .uploads
+            .iter()
+            .flat_map(|upload| (0..upload.len()).map(|index| FileKey::Copying(upload.id(), index)));
+        self.attachments
+            .iter()
+            .cloned()
+            .map(FileKey::Attached)
+            .chain(copying)
+            .zip(markers)
+            .collect()
     }
 
-    /// Tells the composer which markers to tint.
+    /// Tells the composer the names of the files, for its text to follow.
     pub(in crate::chat) fn sync_markers(&self, cx: &mut App) {
-        let Some(input) = &self.composer else { return };
-        let markers = self.file_markers();
-        if input.read(cx).markers() != markers {
-            input.update(cx, |field, cx| field.set_markers(markers, cx));
+        if let Some(input) = &self.composer {
+            let names = self.file_names();
+            input.update(cx, |field, cx| field.set_names(names, cx));
         }
     }
 
-    /// Rewrites the draft after its files changed from those of `before`:
-    /// the files at `moved` went to `to`, or away. `files` is the attachment
-    /// list before, when this is a step to undo; `drop` is the drop that put
-    /// the moved ones in the text, when they were still to come.
-    pub(in crate::chat) fn markers_moved(
-        &mut self,
-        before: Vec<String>,
-        moved: Range<usize>,
-        to: Option<usize>,
-        files: Option<Vec<PathBuf>>,
-        drop: Option<DropId>,
-        cx: &mut App,
-    ) {
-        let Some(input) = &self.composer else { return };
-        let after = self.file_markers();
-        let renamed: Vec<Renamed> = before
-            .into_iter()
-            .enumerate()
-            .map(|(index, marker)| {
-                let place = place_after(index, &moved, to);
-                (marker, place.and_then(|place| after.get(place).cloned()))
-            })
-            .collect();
-        let added = match (to, moved.len()) {
-            (Some(to), count) => self.attachments.get(to..to + count).unwrap_or_default(),
-            (None, _) => &[],
-        };
-        input.update(cx, |field, cx| {
-            if let Some(drop) = drop {
-                field.settle_drop(drop, &renamed, added);
-            }
-            field.rename_markers(&renamed, files, cx);
-        });
-        self.sync_markers(cx);
-    }
-}
-
-/// Where the file at `index` is once those at `moved` went to `to`.
-fn place_after(index: usize, moved: &Range<usize>, to: Option<usize>) -> Option<usize> {
-    if moved.contains(&index) {
-        return to.map(|to| to + index - moved.start);
-    }
-    let rest = if index < moved.start {
-        index
-    } else {
-        index - moved.len()
-    };
-    Some(match to {
-        Some(to) if rest >= to => rest + moved.len(),
-        _ => rest,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::place_after;
-
-    #[test]
-    fn files_keep_their_place_around_the_ones_that_moved() {
-        // Of [a, b, c, d], c and d finish copying before b does.
-        let places: Vec<_> = (0..4)
-            .map(|index| place_after(index, &(2..4), Some(1)))
-            .collect();
-        assert_eq!(places, [Some(0), Some(3), Some(1), Some(2)]);
-        // b is taken off.
-        let places: Vec<_> = (0..4)
-            .map(|index| place_after(index, &(1..2), None))
-            .collect();
-        assert_eq!(places, [Some(0), None, Some(1), Some(2)]);
+    /// Undoes the last change to the draft and its files, or makes it again.
+    pub(in crate::chat) fn restore_draft(&mut self, redo: bool, cx: &mut App) {
+        if let Some(input) = &self.composer {
+            input.update(cx, |input, cx| {
+                input.restore(redo, &mut self.attachments, cx)
+            });
+            self.sync_markers(cx);
+        }
     }
 }

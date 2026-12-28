@@ -28,9 +28,10 @@ mod files;
 mod handler;
 mod history;
 mod keys;
+mod names;
 
-pub(crate) use files::Renamed;
 pub(crate) use history::{DropId, MAX_HISTORY_BYTES};
+pub(crate) use names::{FileKey, Names};
 
 pub struct MultilineInput {
     pub focus: FocusHandle,
@@ -72,10 +73,9 @@ pub struct MultilineInput {
     fill: bool,
     /// Where files dragged over the text would land.
     landing: Option<usize>,
-    /// What the text names the prompt's files by, tinted where it does.
-    markers: Vec<String>,
-    /// Marker changes waiting for the input method to finish composing.
-    unsettled: Vec<Vec<Renamed>>,
+    /// The names of the prompt's files, for the text to take once the input
+    /// method is done composing.
+    waiting: Option<Names>,
 }
 
 /// Rows of text the field shows at once; past this it scrolls.
@@ -360,8 +360,7 @@ impl MultilineInput {
             killed: String::new(),
             fill: false,
             landing: None,
-            markers: Vec::new(),
-            unsettled: Vec::new(),
+            waiting: None,
         }
     }
 
@@ -484,7 +483,10 @@ impl MultilineInput {
         if changed {
             self.checkpoint(None);
         }
-        self.unsettled.clear();
+        // The new text is written with the names the prompt has now.
+        if let Some((history, names)) = self.history.as_mut().zip(self.waiting.take()) {
+            history.names = names;
+        }
         self.edit = Editing {
             anchor: cursor,
             cursor,
@@ -579,7 +581,7 @@ impl MultilineInput {
     }
 
     fn did_edit(&mut self, changed: bool, cx: &mut Context<Self>) {
-        let changed = self.settle_markers() || changed;
+        let changed = self.settle_names(true) || changed;
         self.goal_x = None;
         self.reveal_caret = true;
         self.lines_stale = true;

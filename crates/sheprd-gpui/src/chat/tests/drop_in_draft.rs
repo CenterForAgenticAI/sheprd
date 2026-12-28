@@ -5,7 +5,10 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
-use crate::{multiline_input::MultilineInput, upload_chips::Upload};
+use crate::{
+    multiline_input::{DropId, FileKey, MultilineInput},
+    upload_chips::Upload,
+};
 use gpui::{
     Entity, ExternalPaths, FileDropEvent, Modifiers, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
@@ -147,25 +150,13 @@ fn taking_a_file_off_takes_its_name_and_undo_brings_both_back(cx: &mut TestAppCo
     drop_at(over(&view, 0, cx), &["/two/a.png"], cx);
     assert_eq!(draft(&view, cx), format!("[a.png 2] {both}"));
     assert_eq!(attached(&view, cx).len(), 2);
-    let pane = view.read_with(cx, |view, _| {
-        view.chats.panes().next().unwrap().target.pane_id.clone()
-    });
-    view.update(cx, |view, cx| view.detach_chat_file(&pane, 0, cx));
+    detach(&view, 0, cx);
     assert_eq!(draft(&view, cx), "[a.png] Use sunrise [a.png] by day.");
-    let undo = |cx: &mut VisualTestContext| {
-        view.update(cx, |view, cx| {
-            let pane = view.chats.pane_mut(&pane).unwrap();
-            let input = pane.composer.clone().unwrap();
-            input.update(cx, |input, cx| {
-                input.restore(false, &mut pane.attachments, cx)
-            });
-        });
-    };
-    undo(cx);
+    undo(&view, cx);
     assert_eq!(draft(&view, cx), format!("[a.png 2] {both}"));
     assert_eq!(attached(&view, cx).len(), 2);
-    undo(cx);
-    undo(cx);
+    undo(&view, cx);
+    undo(&view, cx);
     assert_eq!(draft(&view, cx), DRAFT);
     assert!(attached(&view, cx).is_empty());
 }
@@ -193,39 +184,15 @@ fn names_follow_their_files_as_copies_to_a_host_finish_or_stop(cx: &mut TestAppC
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
-    let pane = view.read_with(cx, |view, _| {
-        view.chats.panes().next().unwrap().target.pane_id.clone()
-    });
     // Two files of one name are on their way, and named in the draft.
-    view.update(cx, |view, cx| {
-        let pane = view.chats.pane_mut(&pane).unwrap();
-        for _ in 0..2 {
-            pane.uploads.push(Upload::sample(&["a.png"], vec![1], 0));
-        }
-        let names = pane.file_markers();
-        let input = pane.composer.clone().unwrap();
-        input.update(cx, |input, cx| {
-            input.place_markers(0, &names, None, cx);
-        });
-        pane.sync_markers(cx);
-    });
+    let first = drop_copying(&view, cx);
+    let second = drop_copying(&view, cx);
     assert_eq!(draft(&view, cx), "[a.png] [a.png 2]");
     // The second arrives first, so the prompt lists it first.
-    view.update(cx, |view, cx| {
-        let pane = view.chats.pane_mut(&pane).unwrap();
-        let before = pane.file_markers();
-        pane.uploads.pop();
-        pane.receive_files(vec!["/host/a.png".into()], None, None, cx);
-        pane.markers_moved(before, 1..2, Some(0), None, None, cx);
-    });
+    settle(&view, second, 1, Some("/two/a.png"), cx);
     assert_eq!(draft(&view, cx), "[a.png 2] [a.png]");
     // The other is stopped, and its name goes.
-    view.update(cx, |view, cx| {
-        let pane = view.chats.pane_mut(&pane).unwrap();
-        let before = pane.file_markers();
-        pane.uploads.clear();
-        pane.markers_moved(before, 1..2, None, None, None, cx);
-    });
+    settle(&view, first, 0, None, cx);
     assert_eq!(draft(&view, cx), "[a.png]");
 }
 
@@ -257,18 +224,17 @@ fn a_file_dropped_right_after_typing_still_lands(cx: &mut TestAppContext) {
 }
 
 /// A drop at the draft's end whose file is still being copied.
-fn drop_copying(
-    view: &Entity<crate::SheprdWindow>,
-    cx: &mut VisualTestContext,
-) -> crate::multiline_input::DropId {
+fn drop_copying(view: &Entity<crate::SheprdWindow>, cx: &mut VisualTestContext) -> DropId {
     view.update(cx, |view, cx| {
         let pane = view.chats.panes_mut().next().unwrap();
-        pane.uploads.push(Upload::sample(&["a.png"], vec![1], 0));
-        let name = pane.file_markers().pop().unwrap();
+        let upload = Upload::sample(&["a.png"], vec![1], 0);
+        let file = FileKey::Copying(upload.id(), 0);
+        pane.uploads.push(upload);
+        let names = pane.file_names();
         let input = pane.composer.clone().unwrap();
         input
             .update(cx, |input, cx| {
-                input.place_markers(input.text().len(), &[name], None, cx)
+                input.place_markers(input.text().len(), &[file], names, None, cx)
             })
             .unwrap()
     })
@@ -277,30 +243,56 @@ fn drop_copying(
 /// The copy at `index` of those under way arrives as `path`, or stops.
 fn settle(
     view: &Entity<crate::SheprdWindow>,
-    drop: crate::multiline_input::DropId,
+    drop: DropId,
     index: usize,
     path: Option<&str>,
     cx: &mut VisualTestContext,
 ) {
     view.update(cx, |view, cx| {
         let pane = view.chats.panes_mut().next().unwrap();
-        let before = pane.file_markers();
-        let held = pane.attachments.len();
-        pane.uploads.remove(index);
-        if let Some(path) = path {
-            pane.receive_files(vec![path.into()], None, None, cx);
+        let input = pane.composer.clone().unwrap();
+        let batch = pane.uploads.remove(index).id();
+        match path {
+            Some(path) => {
+                let paths = vec![PathBuf::from(path)];
+                input.update(cx, |input, _| input.copies_arrived(batch, &paths));
+                pane.receive_files(paths.clone(), None, None, cx);
+                input.update(cx, |input, _| input.join_drop(drop, &paths));
+            }
+            None => pane.sync_markers(cx),
         }
-        let moved = held + index..held + index + 1;
-        pane.markers_moved(before, moved, path.map(|_| held), None, Some(drop), cx);
+    });
+}
+
+fn detach(view: &Entity<crate::SheprdWindow>, index: usize, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| {
+        let pane = view.chats.panes().next().unwrap().target.pane_id.clone();
+        view.detach_chat_file(&pane, index, cx);
+    });
+}
+
+fn restore(view: &Entity<crate::SheprdWindow>, redo: bool, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| {
+        let pane = view.chats.panes_mut().next().unwrap();
+        pane.restore_draft(redo, cx);
     });
 }
 
 fn undo(view: &Entity<crate::SheprdWindow>, cx: &mut VisualTestContext) {
-    view.update(cx, |view, cx| {
-        let pane = view.chats.panes_mut().next().unwrap();
-        let input = pane.composer.clone().unwrap();
+    restore(view, false, cx);
+}
+
+/// Types `text` with an input method, which still holds it unless `done`.
+fn compose(view: &Entity<crate::SheprdWindow>, text: &str, done: bool, cx: &mut VisualTestContext) {
+    use gpui::EntityInputHandler as _;
+    let input = composer(view, cx);
+    cx.update(|window, cx| {
         input.update(cx, |input, cx| {
-            input.restore(false, &mut pane.attachments, cx)
+            if done {
+                input.replace_text_in_range(None, text, window, cx);
+            } else {
+                input.replace_and_mark_text_in_range(None, text, None, window, cx);
+            }
         });
     });
 }
@@ -346,27 +338,66 @@ fn undo_does_not_bring_back_the_name_of_a_copy_that_stopped(cx: &mut TestAppCont
 
 #[gpui::test]
 fn names_change_once_the_input_method_is_done(cx: &mut TestAppContext) {
-    use gpui::EntityInputHandler as _;
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
     drop_copying(&view, cx);
     let second = drop_copying(&view, cx);
-    let input = composer(&view, cx);
-    let compose = |text: &str, done: bool, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            input.update(cx, |input, cx| {
-                if done {
-                    input.replace_text_in_range(None, text, window, cx);
-                } else {
-                    input.replace_and_mark_text_in_range(None, text, None, window, cx);
-                }
-            });
-        });
-    };
-    compose("n", false, cx);
+    compose(&view, "n", false, cx);
     settle(&view, second, 1, Some("/two/a.png"), cx);
     assert_eq!(draft(&view, cx), "[a.png] [a.png 2]n");
-    compose("に", true, cx);
+    compose(&view, "に", true, cx);
     assert_eq!(draft(&view, cx), "[a.png 2] [a.png]に");
+}
+
+#[gpui::test]
+fn undo_names_the_right_file_when_one_left_while_composing(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    drop_at(over(&view, 0, cx), &["/one/a.png", "/two/a.png"], cx);
+    let two = [PathBuf::from("/two/a.png")];
+    compose(&view, "n", false, cx);
+    detach(&view, 0, cx);
+    compose(&view, "に", true, cx);
+    assert_eq!(draft(&view, cx), "[a.png]に");
+    for _ in 0..2 {
+        undo(&view, cx);
+        assert_eq!(draft(&view, cx), "[a.png] [a.png 2]に");
+        assert_eq!(attached(&view, cx).len(), 2);
+        restore(&view, true, cx);
+        assert_eq!(draft(&view, cx), "[a.png]に");
+        assert_eq!(attached(&view, cx), two);
+    }
+}
+
+#[gpui::test]
+fn a_stopped_copy_takes_no_other_files_name_from_the_history(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    drop_at(over(&view, 0, cx), &["/one/a.png"], cx);
+    let copy = drop_copying(&view, cx);
+    assert_eq!(draft(&view, cx), "[a.png] [a.png 2]");
+    // The copy goes by the first one's name now, and stops.
+    detach(&view, 0, cx);
+    assert_eq!(draft(&view, cx), "[a.png]");
+    settle(&view, copy, 0, None, cx);
+    assert_eq!(draft(&view, cx), "");
+    undo(&view, cx);
+    assert_eq!(draft(&view, cx).trim(), "[a.png]");
+    assert_eq!(attached(&view, cx), [PathBuf::from("/one/a.png")]);
+}
+
+#[gpui::test]
+fn redo_does_not_name_a_copy_that_stopped(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    write(&view, "See", cx);
+    let copy = drop_copying(&view, cx);
+    undo(&view, cx);
+    settle(&view, copy, 0, None, cx);
+    restore(&view, true, cx);
+    assert_eq!(draft(&view, cx).trim(), "See");
 }

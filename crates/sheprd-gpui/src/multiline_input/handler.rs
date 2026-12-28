@@ -35,6 +35,8 @@ impl MultilineInput {
         !self.is_composing() && self.history.as_ref().is_some_and(|h| h.available(redo))
     }
 
+    /// Steps back, or forward, `files` with the text. The owner tells the
+    /// names those files have with [`Self::set_names`].
     pub(crate) fn restore(&mut self, redo: bool, files: &mut Vec<PathBuf>, cx: &mut Context<Self>) {
         if !self.is_composing()
             && let Some(history) = &mut self.history
@@ -150,7 +152,7 @@ impl EntityInputHandler for MultilineInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.edit.marked = None;
-        if self.settle_markers() {
+        if self.settle_names(true) {
             self.did_edit(true, cx);
         }
         cx.notify();
