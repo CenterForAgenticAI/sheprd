@@ -101,9 +101,32 @@ fn machine_type_and_screenshot_and_agent_take_their_words() {
         machine(&["machine", "type", "vm", "hello there"]),
         MachineCommand::Type {
             name: "vm".to_owned(),
-            text: "hello there".to_owned(),
+            text: Some("hello there".to_owned()),
         }
     );
+    for args in [
+        ["machine", "type", "vm", "--stdin"],
+        ["machine", "type", "--stdin", "vm"],
+    ] {
+        assert_eq!(
+            machine(&args),
+            MachineCommand::Type {
+                name: "vm".to_owned(),
+                text: None,
+            }
+        );
+    }
+    // Text on the command line or piped in, never both nor neither.
+    for bad in [
+        &["machine", "type", "vm", "hello", "--stdin"][..],
+        &["machine", "type", "vm"],
+        &["machine", "type", "--stdin"],
+    ] {
+        assert!(
+            LaunchOptions::parse(bad.iter().copied()).is_err(),
+            "{bad:?}"
+        );
+    }
     assert_eq!(
         machine(&["machine", "screenshot", "vm", "shot.png"]),
         MachineCommand::Screenshot {

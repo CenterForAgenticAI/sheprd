@@ -304,7 +304,7 @@ pub(super) const TOOLS: &[Spec] = &[
             }
             let command = MachineCommand::Type {
                 name: name(arguments)?,
-                text,
+                text: Some(text),
             };
             maybe_on(arguments, command)
         },

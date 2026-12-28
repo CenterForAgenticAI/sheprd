@@ -78,10 +78,17 @@ pub(super) fn parse(verb: &str, args: &mut Args) -> Result<MachineCommand, CliEr
                 timeout,
             }
         }
-        "type" => MachineCommand::Type {
-            name: args.required_text("NAME")?,
-            text: args.required_text("TEXT")?,
-        },
+        "type" => {
+            let stdin = args.flag("--stdin");
+            MachineCommand::Type {
+                name: args.required_text("NAME")?,
+                text: if stdin {
+                    None
+                } else {
+                    Some(args.required_text("TEXT")?)
+                },
+            }
+        }
         _ => {
             let name = args.required_text("NAME")?;
             let (key, modifiers) = combination(&args.required_text("KEY")?)?;
