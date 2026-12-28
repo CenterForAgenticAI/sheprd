@@ -18,6 +18,10 @@ struct CatalogControls: View {
     @State private var editing: QueueEdit?
     @State private var queueOpening = MessageOpening.closed
     @State private var updateOpening = MessageOpening.closed
+    @State private var lineOpening = MessageOpening.closed
+    @State private var runOpening = MessageOpening.closed
+    @State private var runShown = false
+    private static let sampleTime = Date(timeIntervalSince1970: 1_798_422_720)
     private static let sampleUpdate = AutomaticUpdate(
         kind: .pullRequests, headline: "#7: A check failed · Conflicts with main",
         news: [.init(subject: "acme/trails#7", url: "https://github.com/acme/trails/pull/7",
@@ -165,6 +169,18 @@ struct CatalogControls: View {
                 QuestionFileRow(name: "survey.csv", status: "Ready on computer") {}
                 QuestionFileRow(name: "map.csv", status: "Uploading…") {}
                 QuestionFileRow(name: "notes.txt", status: "Not uploaded") {}
+            }
+            CatalogSection(title: "Update line", note: "Starts a turn an update from Sheprd woke. A run of passing checks gathers in one line.") {
+                AutomaticUpdateLine(
+                    line: UpdateLine(digest: .init(kind: .pullRequests, mark: .passed, text: "#7 · 6 checks passed"), earlier: 5,
+                                     from: Self.sampleTime.addingTimeInterval(-660), to: Self.sampleTime),
+                    update: Self.sampleUpdate, text: "The whole text the agent gets.", opening: $runOpening, run: $runShown)
+                AutomaticUpdateLine(
+                    line: UpdateLine(digest: .init(kind: .pullRequests, mark: .failed, text: "#7 · A check failed"), to: Self.sampleTime),
+                    update: Self.sampleUpdate, text: "The whole text the agent gets.", opening: $lineOpening)
+                AutomaticUpdateLine(
+                    line: UpdateLine(digest: .init(kind: .workers, mark: .note, text: "“Fix the parser” finished"), to: Self.sampleTime),
+                    update: nil, text: "The whole text the agent gets.", opening: .constant(.closed))
             }
             CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})

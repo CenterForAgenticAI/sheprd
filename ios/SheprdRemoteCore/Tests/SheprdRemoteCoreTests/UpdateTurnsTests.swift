@@ -1,0 +1,95 @@
+import Foundation
+@testable import SheprdRemoteCore
+import Testing
+
+@Suite struct UpdateTurnsTests {
+    /// Stands in for the Rust reader: `passed`, `failed`, or the person's words.
+    private func digest(_ entry: Entry) -> UpdateDigest? {
+        guard case let .user(text, _) = entry.kind else { return nil }
+        let parts = text.split(separator: " ")
+        guard parts.count == 2, parts[0].hasPrefix("#") else { return nil }
+        let subject = String(parts[0])
+        return parts[1] == "passed"
+            ? .init(kind: .pullRequests, mark: .passed, text: "\(subject) · A check passed", passing: .init(subject: subject, count: 1))
+            : .init(kind: .pullRequests, mark: .failed, text: "\(subject) · A check failed")
+    }
+
+    private func turn(_ id: UInt64, _ prompt: String, _ reply: String = "Noted.", end: TurnEnd = .done, tool: Tool? = nil) -> [Entry] {
+        var entries = [Entry(id: EntryId(id), kind: .user(text: prompt, files: 0))]
+        if let tool { entries.append(Entry(id: EntryId(id + 1), kind: .tool(tool))) }
+        entries.append(Entry(id: EntryId(id + 2), kind: .agent(text: reply)))
+        entries.append(Entry(id: EntryId(id + 3), kind: .turn(TurnSummary(durationMs: 1000, endedMs: id * 60000, end: end))))
+        return entries
+    }
+
+    private func fold(_ entries: [Entry], opened: Set<EntryId> = []) -> UpdateTurns {
+        UpdateTurns(ChatTurns.split(entries), opened: opened, digest: digest)
+    }
+
+    @Test func passingChecksFoldIntoTheLastOfTheirRun() throws {
+        let entries = turn(10, "Fix it") + turn(20, "#7 passed") + turn(30, "#7 passed") + turn(40, "#7 passed")
+        let updates = fold(entries)
+        #expect(updates.turns.compactMap(\.first?.id) == [10, 40])
+        let line = try #require(updates.lines[40])
+        #expect(line.digest.text == "#7 · 3 checks passed")
+        #expect(line.earlier == 2)
+        #expect(line.from == Date(timeIntervalSince1970: 1200))
+        #expect(line.to == Date(timeIntervalSince1970: 2400))
+        #expect(updates.folded[22] == 40)
+
+        // Opened, each has its own line again; it stays open as it grows.
+        let opened = fold(entries + turn(50, "#7 passed"), opened: [40])
+        #expect(opened.turns.compactMap(\.first?.id) == [10, 20, 30, 40, 50])
+        #expect(opened.lines[50]?.isOpen == true)
+        #expect(opened.lines[50]?.digest.text == "#7 · A check passed")
+        #expect(opened.folded.isEmpty)
+    }
+
+    @Test func onlyTurnsWithNothingToSeeFold() throws {
+        let edit = try JSONDecoder().decode(Tool.self, from: Data(#"{"call_id":"e","title":"Edit","kind":"edit"}"#.utf8))
+        for turns in [
+            turn(20, "#7 failed") + turn(30, "#7 passed"),
+            turn(20, "#8 passed") + turn(30, "#7 passed"),
+            turn(20, "#7 passed", end: .failed) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", tool: edit) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Ready.\n::button[Open](https://example.com)") + turn(30, "#7 passed"),
+        ] {
+            #expect(fold(turns).turns.compactMap(\.first?.id) == [20, 30])
+        }
+        #expect(fold(turn(20, "#7 passed", "Ok.\n::next Merge it") + turn(30, "#7 passed")).turns.count == 1)
+    }
+
+    @Test func anUpdateThatJoinsThePersonsTurnKeepsItsFooter() {
+        let steered = Array(turn(10, "Fix it").dropLast()) + turn(20, "#7 passed") + turn(30, "#7 passed")
+        let updates = fold(steered)
+        #expect(updates.turns.compactMap(\.first?.id) == [10, 20, 30])
+        #expect(updates.plain == [30])
+    }
+
+    @Test func anUpdatesLineStandsForItsDividerAndFooterAndIsNeverPinned() {
+        let entries = turn(10, "Fix it") + turn(20, "#7 passed") + turn(30, "#7 failed", end: .failed)
+        let snapshot = ChatRowCache().snapshot(entries: entries, shownTurns: 5, filter: TurnFilterState(), digest: digest)
+        #expect(snapshot.rows.map(\.id) == [
+            .prompt(10), .markdownBlock(12, 0), .entry(13),
+            .prompt(20), .markdownBlock(22, 0),
+            .prompt(30), .markdownBlock(32, 0), .entry(33),
+        ])
+        #expect(snapshot.latestPrompt?.id == 10)
+        #expect(snapshot.latestTurnId == 30)
+    }
+
+    @Test func aRunOfUpdatesCountsAsOneShownTurn() {
+        let entries = turn(10, "Fix it") + turn(20, "#7 passed") + turn(30, "#7 passed")
+        let snapshot = ChatRowCache().snapshot(entries: entries, shownTurns: 2, filter: TurnFilterState(), digest: digest)
+        #expect(snapshot.hidden == 0)
+    }
+
+    @Test func aRowsUpdateReadsFromTheComputersWireForm() throws {
+        let json = ##"{"kind":"pull_requests","mark":"passed","text":"#7 · A check passed","passing":{"subject":"#7","count":1}}"##
+        let digest = try JSONDecoder().decode(UpdateDigest.self, from: Data(json.utf8))
+        #expect(digest == .init(kind: .pullRequests, mark: .passed, text: "#7 · A check passed", passing: .init(subject: "#7", count: 1)))
+        // One a newer computer words otherwise must not lose the whole list.
+        let newer = try JSONDecoder().decode(UpdateDigest.self, from: Data(#"{"kind":"moon","mark":"full","text":"Hi"}"#.utf8))
+        #expect(newer == .init(kind: .other, mark: .note, text: "Hi"))
+    }
+}

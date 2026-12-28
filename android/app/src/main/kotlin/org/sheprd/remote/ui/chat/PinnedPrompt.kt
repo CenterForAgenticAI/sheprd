@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.AutomaticUpdate
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.remote.ui.design.Tokens
@@ -60,9 +61,10 @@ internal object ChatTitle {
         return head.isNotEmpty() && oneLine(prompt).startsWith(head)
     }
 
-    /** The text of the latest prompt in [entries]; null before the first one. */
-    fun latestPrompt(entries: List<Entry>): String? =
-        (entries.lastOrNull { it.kind is EntryKind.User }?.kind as? EntryKind.User)?.text
+    /** The text of the latest prompt in [entries] that no update from Sheprd is; null before the first one. */
+    fun latestPrompt(entries: List<Entry>): String? = entries.asReversed().firstNotNullOfOrNull { entry ->
+        (entry.kind as? EntryKind.User)?.takeIf { it.guest != null || !AutomaticUpdate.mayBe(it.text) || AutomaticUpdates.of(it.text) == null }?.text
+    }
 
     /**
      * The prompt that owns the row at [firstVisibleIndex] once that prompt itself has scrolled
@@ -109,12 +111,7 @@ internal fun PinnedPromptBanner(
         modifier = modifier,
     ) {
         shown?.let { active ->
-            // An update Sheprd sent is pinned by its news, not its preamble.
-            val line = remember(active) {
-                val update = if (active.guest) null else AutomaticUpdates.of(active.text)
-                update?.headline ?: active.text
-            }
-            PinnedPromptCard(line, onReveal = { onReveal(active) })
+            PinnedPromptCard(active.text, onReveal = { onReveal(active) })
         }
     }
 }

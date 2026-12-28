@@ -45,7 +45,7 @@ import org.sheprd.model.AutomaticUpdate
  * header, opening in place to a line for each thing new, the pull request,
  * and the whole [text] the agent gets.
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AutomaticUpdateContent(
     update: AutomaticUpdate,
@@ -54,9 +54,7 @@ internal fun AutomaticUpdateContent(
     onLongClick: (() -> Unit)? = null,
 ) {
     var open by rememberSaveable(text) { mutableStateOf(false) }
-    var full by rememberSaveable(text) { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
-    val links = LocalUriHandler.current
     val only = update.news.singleOrNull()
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -87,14 +85,34 @@ internal fun AutomaticUpdateContent(
             )
             Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null)
         }
-        if (!open) return@Column
+        if (open) AutomaticUpdateDetails(update, text)
+    }
+}
+
+/**
+ * What an opened update tells: a line for each thing new, the pull request,
+ * and the whole [text] the agent gets. [named] names its one subject too,
+ * where nothing above does; [run] is a button for the updates gathered
+ * under it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AutomaticUpdateDetails(
+    update: AutomaticUpdate,
+    text: String,
+    named: Boolean = false,
+    run: Pair<String, () -> Unit>? = null,
+) {
+    var full by rememberSaveable(text) { mutableStateOf(false) }
+    val links = LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (news in update.news) {
-            if (only == null) {
+            if (named || update.news.size > 1) {
                 Text(news.subject, style = MaterialTheme.typography.titleSmall)
             }
             for (item in news.items) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.padding(top = 7.dp).size(6.dp).clip(CircleShape).background(accent))
+                    Box(Modifier.padding(top = 7.dp).size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                     Text(item, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -102,6 +120,7 @@ internal fun AutomaticUpdateContent(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             update.url?.let { url -> Button(onClick = { links.openUri(url) }) { Text("Open pull request") } }
             OutlinedButton(onClick = { full = !full }) { Text(if (full) "Hide full text" else "Full text") }
+            run?.let { (label, toggle) -> OutlinedButton(onClick = toggle) { Text(label) } }
         }
         if (full) {
             SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall) }

@@ -2,10 +2,10 @@
 //! reader so a phone never shows one as the person's words.
 
 use serde_json::{Value, json};
-use sheprd_chat_protocol::Automatic;
+use sheprd_chat_protocol::{Automatic, Digest};
 
-/// `{"update": {"kind", "headline", "news": [{"subject", "url", "items"}]}}`,
-/// with a `null` update for any other text. The answer itself is always an
+/// `{"update": {"kind", "headline", "digest", "news": [{"subject", "url",
+/// "items"}]}}`, `digest` in [`Digest`]'s wire form, with a `null` update for any other text. The answer itself is always an
 /// object, which Swift's bridge needs.
 pub(crate) fn read(text: &str) -> Value {
     let Some(kind) = Automatic::of(text) else {
@@ -22,6 +22,7 @@ pub(crate) fn read(text: &str) -> Value {
             Automatic::Cpu => "cpu",
         },
         "headline": Automatic::headline(text),
+        "digest": Digest::of(text),
         "news": news,
     } })
 }
@@ -41,6 +42,11 @@ mod tests {
             json!({ "update": {
                 "kind": "pull_requests",
                 "headline": "#7: A check failed",
+                "digest": {
+                    "kind": "pull_requests",
+                    "mark": "failed",
+                    "text": "#7 \u{b7} A check failed",
+                },
                 "news": [{
                     "subject": "acme/app#7",
                     "url": "https://github.com/acme/app/pull/7",
@@ -60,6 +66,7 @@ mod tests {
             json!({ "update": {
                 "kind": "cpu",
                 "headline": news,
+                "digest": { "kind": "cpu", "mark": "note", "text": news },
                 "news": [{ "subject": news, "url": null, "items": [] }],
             } })
         );

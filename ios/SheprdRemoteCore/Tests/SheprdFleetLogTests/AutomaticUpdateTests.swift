@@ -10,6 +10,7 @@ import Testing
         #expect(update.kind == .pullRequests)
         #expect(update.headline == "#7: A check failed")
         #expect(update.news.first?.items == ["A check failed"])
+        #expect(update.digest == .init(kind: .pullRequests, mark: .failed, text: "#7 · A check failed"))
         #expect(AutomaticUpdate.of("Fix the parser") == nil)
         #expect(AutomaticUpdate.of("Automatic update from Sheprd? Fix the parser") == nil)
     }
