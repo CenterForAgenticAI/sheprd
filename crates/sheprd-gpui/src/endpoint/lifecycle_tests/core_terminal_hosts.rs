@@ -198,6 +198,55 @@ fn a_new_space_on_a_host_without_herdr_core_is_created_by_its_herdr(cx: &mut gpu
     );
 }
 
+/// `space create` and `worktree create --yes` choose once the host is known
+/// to have herdr-core or not, so they never leave a checkout with no shell.
+#[gpui::test]
+fn an_automatic_backend_waits_to_learn_whether_the_host_has_herdr_core(
+    cx: &mut gpui::TestAppContext,
+) {
+    use sheprd_backend::{TerminalBackend, WorktreeBackend};
+    use sheprd_session::Keeper;
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let (mut endpoint, _server) = connected_endpoint("ssh:fixture");
+    endpoint.connection.target = ssh();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.push(endpoint);
+            view.selected_endpoint = 1;
+            view.reset_selected(cx);
+            view.choose_herdr_2_for_test();
+            assert!(!view.awaits_core_check(0, cx), "this computer needs none");
+            view.core_terminals
+                .set_remote_hub_for_test(scope(), ssh(), Hub::with_join(missing));
+            assert_eq!(
+                view.cli_worktree_backend(1, Keeper::Herdr1, cx),
+                WorktreeBackend::CORE
+            );
+            assert!(view.awaits_core_check(1, cx), "it starts looking");
+            assert!(view.awaits_core_check(1, cx), "and is still looking");
+            settle(view, &Host::Remote(scope()), window, cx);
+            assert!(!view.awaits_core_check(1, cx));
+            assert_eq!(
+                view.cli_worktree_backend(1, Keeper::Herdr1, cx),
+                WorktreeBackend::HERDR
+            );
+            assert_eq!(
+                view.space_backend_for(1, None, None, cx),
+                Some(TerminalBackend::Herdr)
+            );
+            // A host that did not answer is not waited for again and again.
+            view.core_terminals.set_remote_hub_for_test(
+                scope(),
+                ssh(),
+                Hub::with_join(unreachable),
+            );
+            assert!(view.awaits_core_check(1, cx));
+            settle(view, &Host::Remote(scope()), window, cx);
+            assert!(!view.awaits_core_check(1, cx));
+        })
+    });
+}
+
 /// Every host's stand-in workspace has the same ID, so one host's failure
 /// must not be taken for the shown host's.
 #[gpui::test]

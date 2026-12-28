@@ -137,6 +137,26 @@ impl SheprdWindow {
         asked
     }
 
+    /// Whether an automatic choice of Herdr 2 for the saved host at `index`
+    /// must wait: its herdr-core is still being looked for, and its Herdr 1
+    /// takes the work when there is none. Starts looking when nothing has.
+    /// This computer needs no wait: the app brings its own herdr-core.
+    pub(crate) fn awaits_core_check(&mut self, index: usize, cx: &gpui::App) -> bool {
+        if !self.endpoints[index].connection.target.is_remote()
+            || !self.space_backend_availability(index, cx).herdr
+        {
+            return false;
+        }
+        let host = Host::of(&crate::browser::scope(&self.endpoints[index]));
+        let Some(hub) = self.core_hub(&host) else {
+            return false;
+        };
+        if matches!(hub.state(), State::Idle) {
+            hub.connect(crate::core_terminals::Start::Join);
+        }
+        matches!(hub.state(), State::Connecting(_))
+    }
+
     /// Dials the shown host's herdr-core once while new terminals use Herdr
     /// 2, so a host without one is known before the user asks for a space
     /// there, and gets it in its Herdr 1 instead.
