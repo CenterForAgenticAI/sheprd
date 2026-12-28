@@ -10,19 +10,53 @@ pub(super) struct Credentials {
     saved: Option<Saved>,
 }
 
+/// What a key to a shared Mac is for. Only control includes another: the
+/// display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Access {
+    /// The main display, as pictures.
+    View,
+    /// The windows of apps, one at a time, while the person works on.
+    Apps,
+    /// The main display, with pointer and keyboard.
+    Control,
+}
+
+impl Access {
+    #[cfg(any(target_os = "macos", test))]
+    fn parse(scope: &str) -> Option<Self> {
+        match scope {
+            "view" => Some(Self::View),
+            "apps" => Some(Self::Apps),
+            "control" => Some(Self::Control),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Store {
     Temporary,
-    View,
-    Control,
+    Saved(Access),
 }
 
 struct Saved {
     view: TokenStore,
+    apps: TokenStore,
     control: TokenStore,
     // No new credentials can silently join a running sharing window.
     approved: HashMap<String, Store>,
     temporary_until: Instant,
+}
+
+impl Saved {
+    fn store(&self, access: Access) -> &TokenStore {
+        match access {
+            Access::View => &self.view,
+            Access::Apps => &self.apps,
+            Access::Control => &self.control,
+        }
+    }
 }
 
 impl Credentials {
@@ -34,7 +68,10 @@ impl Credentials {
     }
 
     #[cfg(any(target_os = "macos", test))]
-    pub(super) fn host(temp: &std::path::Path, args: &[String]) -> Result<(Self, Vec<String>)> {
+    pub(super) fn host(
+        temp: &std::path::Path,
+        args: &[String],
+    ) -> Result<(Self, HashMap<String, Access>)> {
         let mut credentials = Self::single(Arc::new(TokenStore::new(temp)));
         let [flag, dir, grants @ ..] = args else {
             return Err(Error::InvalidRequest("missing host grants".into()));
@@ -43,7 +80,7 @@ impl Credentials {
             return Err(Error::InvalidRequest("invalid host grants".into()));
         }
         let dir = std::path::Path::new(dir);
-        let mut controllers = Vec::new();
+        let mut granted = HashMap::new();
         let mut approved = HashMap::new();
         for grant in grants {
             let Some((scope, id)) = grant.split_once(':') else {
@@ -52,26 +89,28 @@ impl Credentials {
             if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(Error::InvalidRequest("invalid host grant ID".into()));
             }
-            let store = match scope {
-                "temporary-view" | "temporary-control" => Store::Temporary,
-                "control" => Store::Control,
-                "view" => Store::View,
-                _ => return Err(Error::InvalidRequest("unknown host grant scope".into())),
+            let temporary = scope.strip_prefix("temporary-");
+            let Some(access) = Access::parse(temporary.unwrap_or(scope)) else {
+                return Err(Error::InvalidRequest("unknown host grant scope".into()));
+            };
+            let store = if temporary.is_some() {
+                Store::Temporary
+            } else {
+                Store::Saved(access)
             };
             if approved.insert(id.to_owned(), store).is_some() {
                 return Err(Error::InvalidRequest("duplicate host grant".into()));
             }
-            if matches!(scope, "control" | "temporary-control") {
-                controllers.push(id.to_owned());
-            }
+            granted.insert(id.to_owned(), access);
         }
         credentials.saved = Some(Saved {
             view: TokenStore::new(dir.join("view.json")),
+            apps: TokenStore::new(dir.join("apps.json")),
             control: TokenStore::new(dir.join("control.json")),
             approved,
             temporary_until: Instant::now() + std::time::Duration::from_secs(3600),
         });
-        Ok((credentials, controllers))
+        Ok((credentials, granted))
     }
 
     pub(super) fn verify(&self, raw: &str) -> Result<Option<TokenSummary>> {
@@ -84,9 +123,9 @@ impl Credentials {
         {
             return Ok(Some(token));
         }
-        for (scope, store) in [(Store::View, &saved.view), (Store::Control, &saved.control)] {
-            if let Some(token) = store.verify(raw)?
-                && saved.approved.get(&token.id) == Some(&scope)
+        for access in [Access::View, Access::Apps, Access::Control] {
+            if let Some(token) = saved.store(access).verify(raw)?
+                && saved.approved.get(&token.id) == Some(&Store::Saved(access))
             {
                 return Ok(Some(token));
             }
@@ -97,8 +136,7 @@ impl Credentials {
     pub(super) fn is_active(&self, id: &str) -> Result<bool> {
         if let Some(saved) = &self.saved {
             match saved.approved.get(id) {
-                Some(Store::Control) => return saved.control.is_active(id),
-                Some(Store::View) => return saved.view.is_active(id),
+                Some(Store::Saved(access)) => return saved.store(*access).is_active(id),
                 Some(Store::Temporary) if Instant::now() < saved.temporary_until => {}
                 _ => return Ok(false),
             }
@@ -135,7 +173,9 @@ mod tests {
         duplicate[4] = format!("temporary-control:{}", viewer.id);
         assert!(Credentials::host(&temp, &duplicate).is_err());
         let (mut window, ids) = Credentials::host(&temp, &args).unwrap();
-        assert_eq!(ids, vec![agent.id.clone()]);
+        assert_eq!(ids[&agent.id], Access::Control);
+        assert_eq!(ids[&viewer.id], Access::View);
+        assert_eq!(ids[&short.id], Access::View);
         assert!(window.verify(&short_key).unwrap().is_some());
         let (_, late) = control.create("Late", OwnerKind::Agent).unwrap();
         assert!(window.verify(&late).unwrap().is_none());
@@ -161,5 +201,28 @@ mod tests {
         assert!(!next.is_active(&agent.id).unwrap());
         assert!(window.verify(&key).unwrap().is_none());
         assert!(next.verify(&key).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_saved_app_windows_key_opens_no_other_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temporary.json");
+        let apps = TokenStore::new(dir.path().join("apps.json"));
+        let (reader, key) = apps.create("Reader", OwnerKind::Agent).unwrap();
+        let window = |scope: &str| {
+            let grant = format!("{scope}:{}", reader.id);
+            let args = ["--saved".into(), dir.path().display().to_string(), grant];
+            Credentials::host(&temp, &args)
+        };
+        let (own, ids) = window("apps").unwrap();
+        assert_eq!(ids[&reader.id], Access::Apps);
+        assert!(own.verify(&key).unwrap().is_some());
+        for scope in ["view", "control", "temporary-apps"] {
+            let (other, _) = window(scope).unwrap();
+            assert!(other.verify(&key).unwrap().is_none(), "{scope}");
+        }
+        assert!(window("exec").is_err());
+        apps.revoke(&reader.id).unwrap();
+        assert!(!own.is_active(&reader.id).unwrap());
     }
 }

@@ -300,14 +300,13 @@ impl Fleet {
 pub(crate) fn host(state: &crate::web::State) -> Option<String> {
     use crate::control::WebShareState;
     let url = match state.relay.as_ref()?.web_share()?.hooks_status()? {
-        WebShareState::Ready { url, .. } | WebShareState::Issuing { url } => url,
+        WebShareState::Ready { url, .. }
+        | WebShareState::Issuing { url }
+        | WebShareState::Relayed { url } => url,
         WebShareState::Failed { url, .. } => url?,
         WebShareState::Waiting | WebShareState::NoZone { .. } => return None,
     };
-    let host = url
-        .strip_prefix("https://")?
-        .strip_suffix(crate::hooks::PATH_PREFIX)?;
-    Some(host.to_ascii_lowercase())
+    crate::hooks::base_host(&url)
 }
 
 /// Keeps the names current for the life of the daemon.

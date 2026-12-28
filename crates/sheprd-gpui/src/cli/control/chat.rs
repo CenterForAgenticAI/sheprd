@@ -30,6 +30,12 @@ pub enum ChatCommand {
         /// caller's.
         host: Option<String>,
     },
+    /// Tell a chat the caller's chat started something more.
+    Message {
+        /// The pane it runs in, or its endpoint id.
+        pane: String,
+        text: BriefSource,
+    },
     /// List the earlier sessions of a project a chat can continue, or
     /// continue one, by its session id, in a new chat tab.
     Resume {
@@ -279,6 +285,15 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 brief,
                 no_push,
             });
+        }
+        Some("message") => {
+            let missing = |what| CliError::MissingArgument {
+                command: "chat message",
+                what,
+            };
+            let pane = args.text_option("--pane")?.ok_or(missing("--pane ID"))?;
+            let text = brief(args)?.ok_or(missing("--prompt or --prompt-file"))?;
+            return Ok(ChatCommand::Message { pane, text });
         }
         Some("resume") => {
             let pane = args.text_option("--pane")?;

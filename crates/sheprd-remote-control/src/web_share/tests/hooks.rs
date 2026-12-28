@@ -194,3 +194,174 @@ async fn a_signed_sender_reaches_the_automation_daemon_and_nothing_else_does() {
     .await;
     assert_eq!(status, "HTTP/1.1 503 Service Unavailable");
 }
+
+/// A relay without a web zone, taking webhooks at its own name if `on`.
+async fn plain_relay(on: bool) -> std::net::SocketAddr {
+    let (http, _, _) = crate::relay::tests::relay_with(sheprd_relay::Options {
+        metrics: None,
+        public_host: Some("relay.example".into()),
+        webhooks: on,
+        ..sheprd_relay::Options::default()
+    })
+    .await;
+    http
+}
+
+/// What [`receiving`] starts: the share, what its automation daemon was
+/// handed, and what stops it.
+type Receiving = (
+    Arc<WebShare>,
+    mpsc::Receiver<(Delivery, Vec<u8>)>,
+    watch::Sender<bool>,
+);
+
+/// This computer listening on `endpoint` with webhooks on, handing them to
+/// a stand-in automation daemon; dropping the sender stops it.
+fn receiving(dir: &Path, endpoint: Endpoint, status: u16) -> Receiving {
+    receiving_with(dir, endpoint, status, state(dir)).0
+}
+
+/// As [`receiving`], for a computer whose state is `shared`, handed back.
+fn receiving_with(
+    dir: &Path,
+    endpoint: Endpoint,
+    status: u16,
+    mut shared: crate::web::Shared,
+) -> (Receiving, crate::web::Shared) {
+    let socket = dir.join("hooks.sock");
+    let _ = std::fs::remove_file(&socket);
+    let deliveries = automation(&socket, status);
+    let serves = Serves {
+        ui: false,
+        hooks: Some(socket),
+    };
+    let web = Arc::new(WebShare::serving(dir, unreachable_ca(), serves).unwrap());
+    let relays = Arc::new(
+        Relays::load(dir, vec![endpoint.into()])
+            .unwrap()
+            .with_web_share(Some(Arc::clone(&web))),
+    );
+    Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
+    let (stop, stopped) = watch::channel(false);
+    relays.start(served(dir, &shared).0, stopped);
+    ((web, deliveries, stop), shared)
+}
+
+async fn becomes(web: &WebShare, wanted: impl Fn(&WebShareState) -> bool) -> WebShareState {
+    for _ in 0..400 {
+        if let Some(state) = web.hooks_status().filter(&wanted) {
+            return state;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("webhooks never got there: {:?}", web.hooks_status());
+}
+
+/// Posts `body` to the relay in the clear, as its proxy would.
+async fn post_to_relay(http: std::net::SocketAddr, path: &str, body: &str) -> String {
+    let mut tcp = tokio::net::TcpStream::connect(http).await.unwrap();
+    tcp.write_all(&post("relay.example", path, "application/json", body))
+        .await
+        .unwrap();
+    let mut response = Vec::new();
+    let read = tcp.read_to_end(&mut response);
+    tokio::time::timeout(Duration::from_secs(15), read)
+        .await
+        .unwrap()
+        .unwrap();
+    let response = String::from_utf8_lossy(&response).into_owned();
+    response.lines().next().unwrap_or_default().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_without_a_zone_hands_webhooks_over_at_its_own_name() {
+    let http = plain_relay(true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&format!("http://{http}")).unwrap();
+    let (web, deliveries, stop) = receiving(dir.path(), endpoint.clone(), 202);
+    let relayed = |state: &WebShareState| matches!(state, WebShareState::Relayed { .. });
+    let WebShareState::Relayed { url } = becomes(&web, relayed).await else {
+        unreachable!()
+    };
+    assert_eq!(web.ui_status(), None);
+    let base = url.strip_prefix(&endpoint.to_string()).unwrap().to_owned();
+    let path = format!("{base}{}?source=test", "k".repeat(TOKEN_LEN));
+    // The keys are named just after the address is known.
+    let mut status = String::new();
+    for _ in 0..100 {
+        status = post_to_relay(http, &path, r#"{"zen":"x"}"#).await;
+        if !status.contains("503") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(status, "HTTP/1.1 202 Accepted");
+    let (delivery, body) = deliveries.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(delivery.token, "k".repeat(TOKEN_LEN));
+    assert_eq!(delivery.query.as_deref(), Some("source=test"));
+    assert!(
+        delivery
+            .headers
+            .contains(&("x-github-event".into(), "ping".into()))
+    );
+    assert_eq!(body, br#"{"zen":"x"}"#);
+
+    // Once remote control stops, the address answers "try again", and it is
+    // the same one when it is back.
+    let _ = stop.send(true);
+    becomes(&web, |state| *state == WebShareState::Waiting).await;
+    for _ in 0..100 {
+        status = post_to_relay(http, &path, "{}").await;
+        if status.contains("503") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(status.contains("503"), "{status}");
+    let (web, _deliveries, _stop) = receiving(dir.path(), endpoint, 202);
+    assert_eq!(becomes(&web, relayed).await, WebShareState::Relayed { url });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webhooks_say_so_while_paired_devices_take_every_dial_key() {
+    let http = plain_relay(true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&format!("http://{http}")).unwrap();
+    let shared = state(dir.path());
+    let max = u8::try_from(sheprd_relay::wire::MAX_DIAL_KEYS).unwrap();
+    let devices = crate::relay::tests::dial_keys::pair(&shared, max);
+    let ((web, _deliveries, _stop), shared) = receiving_with(dir.path(), endpoint, 202, shared);
+    let full = |state: &WebShareState| matches!(state, WebShareState::Failed { url: None, .. });
+    becomes(&web, full).await;
+    // Removing a device makes room, without listening again.
+    assert!(shared.auth().revoke(&devices[0]).unwrap());
+    becomes(&web, |state| matches!(state, WebShareState::Relayed { .. })).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_that_takes_no_webhooks_says_so() {
+    let http = plain_relay(false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&format!("http://{http}")).unwrap();
+    let relay = endpoint.to_string();
+    let (web, _deliveries, _stop) = receiving(dir.path(), endpoint, 202);
+    let no_zone = becomes(&web, |state| *state != WebShareState::Waiting).await;
+    assert_eq!(no_zone, WebShareState::NoZone { relay });
+}
+
+#[test]
+fn each_relay_gets_a_webhooks_address_of_its_own() {
+    use crate::web_share::hooks::Address;
+    let route = sheprd_relay::RouteId::from_bytes([1; 32]);
+    let at = |secret: u8, relay: &str| {
+        Address::new(&[secret; 32], &Endpoint::parse(relay).unwrap(), &route)
+    };
+    let first = at(7, "https://a.example");
+    assert_eq!(first, at(7, "https://a.example"));
+    for other in [at(7, "https://b.example"), at(8, "https://a.example")] {
+        assert_ne!(first.key, other.key);
+    }
+    // What the fleet is told names the route, never the secret.
+    let host = crate::hooks::base_host(&first.url).unwrap();
+    assert_eq!(host, format!("a.example/hooks/{route}"));
+}

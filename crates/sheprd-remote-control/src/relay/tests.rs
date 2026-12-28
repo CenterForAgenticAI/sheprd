@@ -24,7 +24,7 @@ use tokio::{
     net::TcpListener,
 };
 
-mod dial_keys;
+pub(crate) mod dial_keys;
 mod ended;
 mod forbidden;
 mod install;

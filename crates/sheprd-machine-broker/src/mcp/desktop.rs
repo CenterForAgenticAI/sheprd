@@ -32,6 +32,11 @@ fn invalid(reason: &str) -> Error {
 }
 
 impl Frame {
+    /// The picture's own width and height.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     pub fn parse(payload: Value, since: Option<&str>) -> Result<Self> {
         let frame: FrameReply = sheprd_machine_protocol::parse_value(payload)?;
         let screen = (frame.width, frame.height);

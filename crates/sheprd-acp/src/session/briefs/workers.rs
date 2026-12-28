@@ -76,6 +76,11 @@ impl Reporter {
         }
     }
 
+    /// Reports to `endpoint` from now on: its creator may run elsewhere since.
+    pub(super) fn address(&mut self, endpoint: EndpointId) {
+        self.endpoint = endpoint;
+    }
+
     fn end(&mut self, state: WorkerState) {
         if self.failed {
             return;
@@ -318,12 +323,15 @@ impl<R: FnMut(Update)> Session<R> {
         {
             return Err(Rejection::NotReady);
         }
+        let stopped = self.stopped_by_person();
         let mut queued = self.transcript.queued.clone();
         let total: usize = queued.iter().map(|row| row.text.len()).sum();
         // A steered prompt is already with the agent, or prepared for it.
         if let Some(row) = queued.iter_mut().find(|row| {
             Some(row.id) == self.briefs.reports
                 && !row.steered
+                // One left held since goes nowhere by itself.
+                && (stopped || !row.held)
                 && !self.steering.contains_key(&row.id)
                 && row.text.len() + words.len() < MAX_GATHERED
         }) && total + words.len() + 2 <= MAX_QUEUED_TEXT
@@ -343,7 +351,7 @@ impl<R: FnMut(Update)> Session<R> {
         let text = format!("{header}\n\n{words}");
         // Known before it is sent, which marks it as it shows.
         let sum = self.know_report(&text, from);
-        let sent = if self.stopped_by_person() {
+        let sent = if stopped {
             if queued.len() >= MAX_QUEUED || total + text.len() > MAX_QUEUED_TEXT {
                 Err(Rejection::QueueFull)
             } else {
@@ -372,7 +380,11 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Marks `text` as another agent's words once it shows.
-    fn know_report(&mut self, text: &str, from: Option<sheprd_chat_protocol::Agent>) -> u64 {
+    pub(super) fn know_report(
+        &mut self,
+        text: &str,
+        from: Option<sheprd_chat_protocol::Agent>,
+    ) -> u64 {
         let known = Known::of(text, from);
         let sum = known.sum;
         if self.briefs.known.len() >= MAX_KNOWN {
@@ -385,11 +397,11 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Whether the person stopped this chat and has not prompted it since.
-    fn stopped_by_person(&self) -> bool {
+    pub(super) fn stopped_by_person(&self) -> bool {
         if self.turn.is_some() {
             return self.inbox.stopping;
         }
-        self.transcript.queued.iter().any(|row| row.held)
+        self.holds_prompts()
             || self
                 .transcript
                 .entries

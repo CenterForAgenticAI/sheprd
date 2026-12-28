@@ -225,6 +225,9 @@ pub struct Slot {
     pub(super) route: RouteId,
     /// A web visitor's: counted against the route's web room, with no key.
     pub(super) web: bool,
+    /// A webhook's, whose dialer stands for the computer it is for: it counts
+    /// toward that address's sessions, but what it carries was sent by neither.
+    pub(crate) hook: bool,
 }
 
 impl Slot {
@@ -243,6 +246,7 @@ impl Slot {
             pairing,
             route,
             web: false,
+            hook: false,
         }
     }
 
@@ -375,6 +379,12 @@ impl Session {
     #[must_use]
     pub fn is_web(&self) -> bool {
         self.slot.web
+    }
+
+    /// Whether the relay dialed it for a webhook, so its dialer sent nothing.
+    #[must_use]
+    pub fn is_hook(&self) -> bool {
+        self.slot.hook
     }
 
     /// The dialer's address, in full.
