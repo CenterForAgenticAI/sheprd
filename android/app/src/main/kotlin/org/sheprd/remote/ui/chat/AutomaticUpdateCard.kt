@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +72,8 @@ internal fun AutomaticUpdateContent(
             Icon(
                 when {
                     update.isPullRequests -> Icons.AutoMirrored.Filled.CallMerge
-                    update.isCpu -> Icons.Default.Memory
+                    update.isCpu || update.isMemory -> Icons.Default.Memory
+                    update.isDisk -> Icons.Default.Storage
                     else -> Icons.AutoMirrored.Filled.CallSplit
                 },
                 contentDescription = update.name,

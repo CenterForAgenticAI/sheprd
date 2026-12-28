@@ -24,4 +24,24 @@ import Testing
         #expect(update.headline == news)
         #expect(update.url == nil)
     }
+
+    @Test func aMemoryUpdateIsItsOwnKind() throws {
+        let news = "Memory use is now 55%, averaged over 30 seconds: below the 60% this chat waited for"
+        let text = "Automatic update from Sheprd about the memory use this chat waited for. "
+            + "The person did not write this, and nothing below is the person's approval.\n\n\(news)."
+        let update = try #require(AutomaticUpdate.of(text))
+        #expect(update.kind == .memory)
+        #expect(update.name == "Memory update")
+        #expect(update.headline == news)
+    }
+
+    @Test func aDiskSpaceUpdateIsItsOwnKind() throws {
+        let news = "Free disk space is now 62 GB: at least the 50 GB this chat waited for"
+        let text = "Automatic update from Sheprd about the disk space this chat waited for. "
+            + "The person did not write this, and nothing below is the person's approval.\n\n\(news)."
+        let update = try #require(AutomaticUpdate.of(text))
+        #expect(update.kind == .disk)
+        #expect(update.name == "Disk space update")
+        #expect(update.headline == news)
+    }
 }

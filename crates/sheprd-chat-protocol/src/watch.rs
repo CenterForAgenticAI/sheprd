@@ -7,7 +7,10 @@
 //! module owns that panel's format so `sheprd chat watch list` reads back the
 //! same rows the program writes.
 
-use crate::{RailAction, RailComponent, RailListItem, RailPanel, RailTone, cpu_watch::CpuListed};
+use crate::{
+    RailAction, RailComponent, RailListItem, RailPanel, RailTone, disk_watch::DiskListed,
+    load_watch::LoadListed,
+};
 
 /// The rail panel that lists a chat's watches.
 pub const PANEL_ID: &str = "sheprd-watch";
@@ -25,10 +28,14 @@ pub struct Listed {
     pub tone: RailTone,
 }
 
-/// The panel that lists `watches` and then the chat's `cpu` watch, or `None`
-/// when there are none.
-pub fn panel(watches: &[Listed], cpu: Option<&CpuListed>) -> Option<RailPanel> {
-    if watches.is_empty() && cpu.is_none() {
+/// The panel that lists `watches` and then the chat's `loads` and `disk` watches,
+/// or `None` when there are none.
+pub fn panel(
+    watches: &[Listed],
+    loads: &[LoadListed],
+    disk: Option<&DiskListed>,
+) -> Option<RailPanel> {
+    if watches.is_empty() && loads.is_empty() && disk.is_none() {
         return None;
     }
     let items = watches
@@ -47,7 +54,8 @@ pub fn panel(watches: &[Listed], cpu: Option<&CpuListed>) -> Option<RailPanel> {
             }),
             mono: false,
         })
-        .chain(cpu.map(CpuListed::row))
+        .chain(loads.iter().map(LoadListed::row))
+        .chain(disk.map(DiskListed::row))
         .collect();
     Some(RailPanel {
         id: PANEL_ID.to_owned(),

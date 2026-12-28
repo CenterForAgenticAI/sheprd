@@ -20,6 +20,8 @@ pub(crate) fn read(text: &str) -> Value {
             Automatic::PullRequests => "pull_requests",
             Automatic::Workers => "workers",
             Automatic::Cpu => "cpu",
+            Automatic::Memory => "memory",
+            Automatic::Disk => "disk",
         },
         "headline": Automatic::headline(text),
         "news": news,
@@ -63,5 +65,20 @@ mod tests {
                 "news": [{ "subject": news, "url": null, "items": [] }],
             } })
         );
+    }
+    #[test]
+    fn a_memory_update_reads_as_its_own_kind() {
+        let news =
+            "Memory use is now 55%, averaged over 30 seconds: below the 60% this chat waited for";
+        let update = read(&format!("{}\n\n{news}.", Automatic::Memory.header()));
+        assert_eq!(update["update"]["kind"], "memory");
+        assert_eq!(update["update"]["headline"], news);
+    }
+    #[test]
+    fn a_disk_update_reads_as_its_own_kind() {
+        let news = "Free disk space is now 62 GB: at least the 50 GB this chat waited for";
+        let update = read(&format!("{}\n\n{news}.", Automatic::Disk.header()));
+        assert_eq!(update["update"]["kind"], "disk");
+        assert_eq!(update["update"]["headline"], news);
     }
 }

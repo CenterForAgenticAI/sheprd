@@ -293,7 +293,7 @@ pub enum Command {
     },
     /// Wakes the agent once, when CPU use on the chat's computer averages
     /// under `below` percent of all cores over `seconds`, or has not for a
-    /// day ([`crate::cpu_watch`]). Replaces the chat's earlier CPU watch.
+    /// day ([`crate::load_watch`]). Replaces the chat's earlier CPU watch.
     /// Programs before it refuse it as [`Rejection::Unsupported`].
     WatchCpu {
         below: u8,
@@ -301,8 +301,26 @@ pub enum Command {
     },
     /// Stops waiting for the CPU.
     UnwatchCpu,
-    /// Stops watching the pull request at `url`, or, when `None`, every one
-    /// and the CPU.
+    /// As [`Self::WatchCpu`], for the share of memory in use on the chat's
+    /// computer; the two wait side by side. Programs before it refuse it as
+    /// [`Rejection::Unsupported`].
+    WatchMemory {
+        below: u8,
+        seconds: u32,
+    },
+    /// Stops waiting for memory.
+    UnwatchMemory,
+    /// Wakes the agent once, when at least `free_gb` gigabytes are free on
+    /// the volume holding the chat's folder, or were not for a day
+    /// ([`crate::disk_watch`]). Replaces the chat's earlier disk watch.
+    /// Programs before it refuse it as [`Rejection::Unsupported`].
+    WatchDisk {
+        free_gb: u32,
+    },
+    /// Stops waiting for disk space.
+    UnwatchDisk,
+    /// Stops watching the pull request at `url`, or, when `None`, every one,
+    /// the CPU, memory, and disk space too.
     /// A stopped pull request is not watched again when the agent pushes to it.
     UnwatchPullRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]

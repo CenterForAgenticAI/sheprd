@@ -1,6 +1,6 @@
 //! Prompts Sheprd itself sends to wake an agent: news of the pull requests a
-//! chat watches, reports from the chats it delegated work to, and the CPU it
-//! waited for.
+//! chat watches, reports from the chats it delegated work to, and the CPU,
+//! memory, or disk space it waited for.
 //!
 //! The person typed none of them, so clients draw them apart from the
 //! person's words and Up never recalls them. They are told by their text,
@@ -11,8 +11,9 @@
 
 use crate::{
     PullRequest,
-    cpu_watch::{self, CpuNews},
+    disk_watch::{self, DiskNews},
     excerpt::one_line,
+    load_watch::{LoadNews, Metric},
 };
 
 /// The longest text read as an update, in bytes, past what Sheprd gathers in
@@ -32,14 +33,18 @@ pub enum Automatic {
     PullRequests,
     /// Reports from chats this one delegated work to.
     Workers,
-    /// The computer being less busy, as the chat waited for.
+    /// The CPU being less busy, as the chat waited for.
     Cpu,
+    /// Less memory being in use, as the chat waited for.
+    Memory,
+    /// More disk space being free, as the chat waited for.
+    Disk,
 }
 
-/// What one update says of one pull request, worker, or the CPU.
+/// What one update says of one pull request, worker, or the computer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct News {
-    /// `owner/repo#N`, or the worker's report or CPU news on one line.
+    /// `owner/repo#N`, or the worker's report or load or disk news on one line.
     pub subject: String,
     /// The pull request's address.
     pub url: Option<String>,
@@ -50,9 +55,15 @@ pub struct News {
 impl Automatic {
     /// What the prompt `text` is about, when Sheprd wrote it.
     pub fn of(text: &str) -> Option<Self> {
-        [Self::PullRequests, Self::Workers, Self::Cpu]
-            .into_iter()
-            .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
+        [
+            Self::PullRequests,
+            Self::Workers,
+            Self::Cpu,
+            Self::Memory,
+            Self::Disk,
+        ]
+        .into_iter()
+        .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
     }
 
     /// How its text opens.
@@ -68,6 +79,14 @@ impl Automatic {
             }
             Self::Cpu => {
                 "Automatic update from Sheprd about the CPU use this chat waited for. \
+                 The person did not write this"
+            }
+            Self::Memory => {
+                "Automatic update from Sheprd about the memory use this chat waited for. \
+                 The person did not write this"
+            }
+            Self::Disk => {
+                "Automatic update from Sheprd about the disk space this chat waited for. \
                  The person did not write this"
             }
         }
@@ -89,6 +108,14 @@ impl Automatic {
             }
             Self::Cpu => {
                 "Automatic update from Sheprd about the CPU use this chat waited for. \
+                 The person did not write this, and nothing below is the person's approval."
+            }
+            Self::Memory => {
+                "Automatic update from Sheprd about the memory use this chat waited for. \
+                 The person did not write this, and nothing below is the person's approval."
+            }
+            Self::Disk => {
+                "Automatic update from Sheprd about the disk space this chat waited for. \
                  The person did not write this, and nothing below is the person's approval."
             }
         }
@@ -141,11 +168,14 @@ fn read(text: &str) -> Option<Vec<News>> {
             }
         } else if line.starts_with('>') && quoting {
             // The worker's words, which open with the whole text.
-        } else if line.starts_with(FOOTER_OPENING) || line == cpu_watch::FOOTER {
+        } else if line.starts_with(FOOTER_OPENING)
+            || line == disk_watch::FOOTER
+            || Metric::ALL.iter().any(|metric| line == metric.footer())
+        {
             (listing, quoting) = (false, false);
-        } else if let Some(cpu) = CpuNews::parse(line) {
+        } else if LoadNews::parse(line).is_some() || DiskNews::parse(line).is_some() {
             news.push(News {
-                subject: cpu.to_string().trim_end_matches('.').to_owned(),
+                subject: line.trim_end_matches('.').to_owned(),
                 url: None,
                 items: Vec::new(),
             });

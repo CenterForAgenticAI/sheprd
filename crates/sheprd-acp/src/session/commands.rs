@@ -3,7 +3,7 @@
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
     Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
-    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn,
+    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn, load_watch::Metric,
 };
 
 use crate::project::STOP_METHOD;
@@ -217,8 +217,14 @@ impl<R: FnMut(Update)> Session<R> {
             Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
             Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
-            Command::WatchCpu { below, seconds } => self.watch_cpu(below, seconds),
-            Command::UnwatchCpu => self.unwatch_cpu(),
+            Command::WatchCpu { below, seconds } => self.watch_load(Metric::Cpu, below, seconds),
+            Command::UnwatchCpu => self.unwatch_load(Metric::Cpu),
+            Command::WatchMemory { below, seconds } => {
+                self.watch_load(Metric::Memory, below, seconds)
+            }
+            Command::WatchDisk { free_gb } => self.watch_disk(free_gb),
+            Command::UnwatchDisk => self.unwatch_disk(),
+            Command::UnwatchMemory => self.unwatch_load(Metric::Memory),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),

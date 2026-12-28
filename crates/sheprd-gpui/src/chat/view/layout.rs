@@ -52,7 +52,7 @@ impl Sender<'_> {
             Self::Guest(_) => "icons/user.svg",
             Self::Sheprd(Automatic::PullRequests) => "icons/pull-request.svg",
             Self::Sheprd(Automatic::Workers) => "icons/fan-out.svg",
-            Self::Sheprd(Automatic::Cpu) => "icons/cpu.svg",
+            Self::Sheprd(Automatic::Cpu | Automatic::Memory | Automatic::Disk) => "icons/cpu.svg",
         }
     }
 
@@ -63,7 +63,7 @@ impl Sender<'_> {
             Self::Guest(_) => hues.purple,
             Self::Sheprd(Automatic::PullRequests) => hues.blue,
             Self::Sheprd(Automatic::Workers) => hues.green,
-            Self::Sheprd(Automatic::Cpu) => hues.yellow,
+            Self::Sheprd(Automatic::Cpu | Automatic::Memory | Automatic::Disk) => hues.yellow,
         }
     }
 

@@ -5,6 +5,10 @@ chat-automatic-pull-requests = Pull request update
 chat-automatic-workers = Agent report
 # The same, for CPU use falling below what the chat waited for.
 chat-automatic-cpu = CPU update
+# The same, for memory use falling below what the chat waited for.
+chat-automatic-memory = Memory update
+# The same, for as much disk space being free as the chat waited for.
+chat-automatic-disk = Disk space update
 # Beside such a message, in small text: the person did not type it.
 chat-automatic-by = sent by Sheprd
 # Button: opens the pull request the message is about in the browser.

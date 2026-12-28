@@ -1,0 +1,118 @@
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use sheprd_chat_protocol::{
+    RailTone,
+    disk_watch::{DiskNews, GB},
+};
+
+use crate::watch::{
+    disk::{DiskWatch, EVERY, system},
+    load::LIFETIME,
+};
+
+/// A watch reading what the returned cell holds.
+fn reading(free: Option<u64>) -> (DiskWatch, Arc<Mutex<Option<u64>>>) {
+    let cell = Arc::new(Mutex::new(free));
+    let read = Arc::clone(&cell);
+    let watch = DiskWatch::new(Arc::new(move |_: &Path| *read.lock().unwrap()));
+    (watch, cell)
+}
+
+/// Starts the reading due at `now` and takes it once its thread answered.
+fn look(watch: &mut DiskWatch, now: &mut Instant) -> Option<DiskNews> {
+    let before = watch.deadline();
+    let give_up = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(news) = watch.poll(Path::new("/"), *now) {
+            return Some(news);
+        }
+        let next = watch.deadline().unwrap();
+        // Only a reading that was taken waits so long for the next.
+        if before != Some(next) && next == *now + EVERY {
+            *now = next;
+            return None;
+        }
+        assert!(Instant::now() < give_up, "no reading");
+        std::thread::sleep(Duration::from_millis(1));
+        *now = next;
+    }
+}
+
+#[test]
+fn it_tells_once_when_enough_is_free() {
+    let (mut watch, free) = reading(Some(23 * GB));
+    let mut now = Instant::now();
+    assert_eq!(watch.deadline(), None, "reads nothing until asked");
+    watch.watch(50, now);
+    assert_eq!(watch.listed().unwrap().status, "measuring\u{2026}");
+    assert_eq!(look(&mut watch, &mut now), None);
+    assert_eq!(watch.listed().unwrap().status, "now 23 GB");
+    *free.lock().unwrap() = Some(50 * GB - 1);
+    assert_eq!(look(&mut watch, &mut now), None, "a byte short");
+    *free.lock().unwrap() = Some(50 * GB);
+    let freed = DiskNews::Freed {
+        free: 50,
+        wanted: 50,
+    };
+    assert_eq!(look(&mut watch, &mut now), Some(freed));
+    assert_eq!(watch.listed(), None);
+    assert_eq!(watch.deadline(), None);
+}
+
+#[test]
+fn space_that_cannot_be_read_is_not_free() {
+    let (mut watch, _free) = reading(None);
+    let mut now = Instant::now();
+    watch.watch(1, now);
+    assert_eq!(look(&mut watch, &mut now), None);
+    let listed = watch.listed().unwrap();
+    assert_eq!(listed.status, "cannot read disk space");
+    assert_eq!(listed.tone, RailTone::Warning);
+}
+
+#[test]
+fn a_day_of_a_full_disk_is_told_even_when_a_reading_hangs() {
+    let (hold, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let mut watch = DiskWatch::new(Arc::new(move |_: &Path| {
+        let _ = held.lock().unwrap().recv();
+        None
+    }));
+    let start = Instant::now();
+    watch.watch(50, start);
+    assert_eq!(watch.poll(Path::new("/"), start), None);
+    assert_eq!(
+        watch.poll(Path::new("/"), start + LIFETIME),
+        Some(DiskNews::StayedFull { wanted: 50 })
+    );
+    drop(hold);
+}
+
+#[test]
+fn news_the_chat_could_not_take_is_offered_again_unless_stopped() {
+    let (mut watch, _free) = reading(Some(60 * GB));
+    let mut now = Instant::now();
+    watch.watch(50, now);
+    let news = look(&mut watch, &mut now).unwrap();
+    let later = now + Duration::from_secs(10);
+    watch.hold(news, later);
+    assert_eq!(watch.poll(Path::new("/"), now), None);
+    assert_eq!(watch.poll(Path::new("/"), later), Some(news));
+    watch.hold(news, later);
+    watch.stop();
+    assert_eq!(watch.poll(Path::new("/"), later), None);
+}
+
+#[test]
+fn the_system_says_what_is_free() {
+    let here = std::env::current_dir().unwrap();
+    assert!(system(&here).is_some());
+    assert_eq!(
+        system(&here.join("no such folder")).is_some(),
+        cfg!(windows)
+    );
+}
