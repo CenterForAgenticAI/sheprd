@@ -76,9 +76,6 @@ pub(super) fn launch_in_space(
                 .map(PathBuf::from)
                 .or_else(|| space.map(PathBuf::from).filter(|p| p.is_dir()))
                 .ok_or(Error::SpacesNeedHerdr)?;
-            let dir_name = dir
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned());
             let (started, chat_endpoint) = match acp {
                 None => (
                     core.start_agent_in_dir(&dir, harness, &label, space, until)?,
@@ -87,15 +84,7 @@ pub(super) fn launch_in_space(
                 Some(acp) => {
                     let endpoint = EndpointId::random();
                     let started = core.start_chat_in_dir(
-                        &dir,
-                        harness,
-                        agent_args,
-                        &label,
-                        space,
-                        dir_name.as_deref(),
-                        &acp,
-                        &endpoint,
-                        until,
+                        &dir, harness, agent_args, &label, space, &acp, &endpoint, until,
                     )?;
                     (started, Some(endpoint))
                 }
