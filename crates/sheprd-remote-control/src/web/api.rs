@@ -426,7 +426,9 @@ pub(super) async fn command(
             }
         }
         Command::BoundPrompt { .. } => return Err(ApiError::Invalid("local automation only")),
-        Command::ReportWorker { .. } | Command::MessageWorker { .. } => {
+        Command::ReportWorker { .. }
+        | Command::MessageWorker { .. }
+        | Command::SetShared { .. } => {
             return Err(ApiError::Invalid("local chats only"));
         }
         Command::DeliverPrompt { .. } => {

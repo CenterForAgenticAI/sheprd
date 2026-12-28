@@ -8,6 +8,7 @@ mod guest;
 mod launch;
 mod memory;
 mod phone_app;
+mod sharing;
 mod signing;
 mod spoken;
 mod starts;
@@ -107,6 +108,7 @@ fn a_note_names_where_the_person_is_and_reads_back() {
             memory: false,
             shortcuts: None,
             rail_tabs: None,
+            sharing: None,
         }
     );
 }
@@ -141,6 +143,7 @@ fn a_continued_chat_tells_only_what_the_agent_has_not_heard() {
         memory: false,
         shortcuts: None,
         rail_tabs: None,
+        sharing: None,
     };
     let mut context = Context::new(
         Prompts::with_instructions("Be brief."),
@@ -294,6 +297,7 @@ fn hiding_notes_keeps_them_apart_from_the_persons_words_and_drops_empty_messages
             memory: false,
             shortcuts: None,
             rail_tabs: None,
+            sharing: None,
         }
     );
     assert_eq!(

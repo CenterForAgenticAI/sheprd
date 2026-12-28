@@ -32,6 +32,7 @@ mod rail_panels;
 mod rail_tabs;
 mod repositories;
 mod reset;
+mod sharing;
 mod sign_in;
 mod steer;
 mod temporary;
@@ -269,6 +270,7 @@ struct Subscriber {
     floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
     media_budget: media::MediaBudget,
+    shares: sharing::Shares,
     virtual_pods: bool,
     outbox: Sender<ServerMessage>,
 }
@@ -876,8 +878,7 @@ impl<R: FnMut(Update)> Session<R> {
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
         // A prompt that left the queue, withdrawn or dropped, keeps nothing
         // it was prepared with.
-        self.steering
-            .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
+        self.keep_prepared(|id| queued.iter().any(|waiting| waiting.id == id));
         self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
     }
