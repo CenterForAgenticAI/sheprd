@@ -7,20 +7,15 @@ import Testing
 struct NetworkMoveTests {
     @Test func onlyAnotherNetworkOrOneThatCameBackIsAMove() {
         var network = NetworkMove()
-        #expect(!network.moved(to: "en0"))
-        #expect(!network.moved(to: "en0"))
-        #expect(network.moved(to: "pdp_ip0"))
-        #expect(!network.moved(to: "pdp_ip0"))
-        #expect(!network.moved(to: nil))
-        #expect(!network.moved(to: nil))
-        #expect(network.moved(to: "pdp_ip0"))
-        #expect(network.moved(to: "en0"))
+        // Apart from #expect, which can't call what changes its value.
+        let moves = ["en0", "en0", "pdp_ip0", "pdp_ip0", nil, nil, "pdp_ip0", "en0"].map { network.moved(to: $0) }
+        #expect(moves == [false, false, true, false, false, false, true, true])
     }
 
     @Test func aLaunchWithoutANetworkMovesOnceThereIsOne() {
         var network = NetworkMove()
-        #expect(!network.moved(to: nil))
-        #expect(network.moved(to: "en0"))
+        let moves = [nil, "en0"].map { network.moved(to: $0) }
+        #expect(moves == [false, true])
     }
 
     @Test func aRestartAfterLeavingWiFiGoesFromTheLocalAddressToTheRelay() async {
