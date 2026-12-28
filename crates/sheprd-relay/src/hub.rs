@@ -41,7 +41,7 @@ use crate::{
 };
 use buffers::Buffered;
 use busy::{BusyDials, BusyReason, log_milestone};
-use rates::PerAddress;
+pub(crate) use rates::PerAddress;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},

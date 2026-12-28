@@ -220,3 +220,74 @@ async fn an_oversized_webhook_is_read_whole_so_a_proxy_passes_its_refusal_on() {
     sender.read_to_end(&mut answer).await.unwrap();
     assert!(answer.starts_with(b"HTTP/1.1 413 "));
 }
+
+/// Waits until `hub` has `wanted` sessions open.
+async fn sessions(hub: &Hub, wanted: usize) {
+    for _ in 0..400 {
+        if hub.sessions().len() == wanted {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("{} sessions, not {wanted}", hub.sessions().len());
+}
+
+#[tokio::test]
+async fn a_computer_that_stops_reading_gets_its_turns_back() {
+    let (app, hub) = relay(true);
+    let route = RouteId::from_bytes([1; 32]);
+    let mut listener = listening(&hub, route);
+    let mut stalled = Vec::new();
+    for _ in 0..4 {
+        let app = app.clone();
+        let request = post(&address(&route), "application/json", vec![b'x'; 300 * 1024]);
+        let sent = tokio::spawn(async move { send(&app, request).await });
+        let incoming = listener.incoming.recv().await.unwrap();
+        let accepted = hub.accept(incoming.session).unwrap();
+        let (computer, relay_end) = tokio::io::duplex(64);
+        let peer = Peer::Pipe(relay_end);
+        assert!(
+            accepted
+                .send(Accepted {
+                    peer,
+                    permit: None,
+                    window: None
+                })
+                .is_ok()
+        );
+        stalled.push((sent, computer));
+    }
+    sessions(&hub, 4).await;
+    // The computer never reads: each sender gives up, as the deadline would.
+    for (sent, _) in &stalled {
+        sent.abort();
+    }
+    sessions(&hub, 0).await;
+    let request = post(&address(&route), "application/json", b"{}".to_vec());
+    let sent = tokio::spawn(async move { send(&app, request).await });
+    let (computer, ..) = accept(&hub, &mut listener).await;
+    reply(computer, 202).await;
+    assert_eq!(sent.await.unwrap(), 202);
+}
+
+#[tokio::test]
+async fn made_up_addresses_are_held_back_and_one_that_worked_is_not() {
+    let (app, hub) = relay(true);
+    let route = RouteId::from_bytes([1; 32]);
+    let _listener = listening(&hub, route);
+    let path = address(&route);
+    let html = || post(&path, "text/html", Vec::new());
+    assert_eq!(send(&app, html()).await, 415);
+    let mut made_up = Vec::new();
+    for seed in 0..200_u8 {
+        let secret = URL_SAFE_NO_PAD.encode([seed; 32]);
+        let other = path.replace(&URL_SAFE_NO_PAD.encode(SECRET), &secret);
+        if seed != SECRET[0] {
+            made_up.push(send(&app, post(&other, "text/html", Vec::new())).await);
+        }
+    }
+    assert_eq!(made_up[0], 503);
+    assert_eq!(made_up.last(), Some(&429));
+    assert_eq!(send(&app, html()).await, 415);
+    assert!(!hub.is_banned("127.0.0.1".parse().unwrap()));
+}

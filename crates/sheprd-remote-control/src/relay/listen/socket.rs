@@ -75,8 +75,7 @@ pub(super) async fn session(
         }
     }
     let hooks = RelayHooks::start(relays, endpoint, info, share_off());
-    let hooks_key = hooks.as_ref().map(|hooks| hooks.key);
-    name_keys(relays, served, &listener, hooks_key).await?;
+    name_keys(relays, served, &listener, hooks.as_ref()).await?;
     add_pairing(relays, &listener).await;
     relays.set_install_links(endpoint, Some(false));
     relays.set_static_max(endpoint, None);
@@ -121,8 +120,8 @@ pub(super) async fn session(
                     }
                 }
             }
-            _ = changed.changed() => name_keys(relays, served, &listener, hooks_key).await?,
-            _ = revoked.changed() => name_keys(relays, served, &listener, hooks_key).await?,
+            _ = changed.changed() => name_keys(relays, served, &listener, hooks.as_ref()).await?,
+            _ = revoked.changed() => name_keys(relays, served, &listener, hooks.as_ref()).await?,
             _ = pairing.changed() => add_pairing(relays, &listener).await,
             reached = &mut quic => {
                 tracing::info!(relay = %endpoint, "QUIC gets through to a relay again; leaving its WebSocket");
@@ -174,7 +173,7 @@ async fn name_keys(
     relays: &Relays,
     served: &Served,
     listener: &Listener,
-    hooks: Option<wire::Key>,
+    hooks: Option<&RelayHooks>,
 ) -> Result<()> {
     let install = relays.install_keys();
     let mut keys = dial_keys(relays, &served.state, hooks);

@@ -182,8 +182,7 @@ async fn quic(
             relay: endpoint.to_string(),
         },
     );
-    let hooks_key = hooks.as_ref().map(|hooks| hooks.key);
-    let keys = dial_keys(relays, state, hooks_key);
+    let keys = dial_keys(relays, state, hooks.as_ref());
     listener.set_dial_keys(keys.clone()).await?;
     add_pairing(relays, &mut listener).await;
     if info.install_links {
@@ -259,7 +258,7 @@ async fn quic(
                 web_state = next;
             }
             _ = changed.changed() => {
-                let keys = dial_keys(relays, state, hooks_key);
+                let keys = dial_keys(relays, state, hooks.as_ref());
                 listener.set_dial_keys(keys.clone()).await?;
                 if info.install_links {
                     relays.set_install_keys(endpoint, keys);
@@ -267,7 +266,7 @@ async fn quic(
             }
             _ = pairing.changed() => add_pairing(relays, &mut listener).await,
             _ = revoked.changed() => {
-                let keys = dial_keys(relays, state, hooks_key);
+                let keys = dial_keys(relays, state, hooks.as_ref());
                 listener.set_dial_keys(keys.clone()).await?;
                 if info.install_links {
                     relays.set_install_keys(endpoint, keys);
@@ -355,7 +354,7 @@ async fn start_web_share(
 struct RelayHooks {
     /// The dial key the relay hands them over with.
     key: Key,
-    _guard: WebFailure,
+    guard: WebFailure,
 }
 
 impl RelayHooks {
@@ -378,7 +377,7 @@ impl RelayHooks {
         tracing::info!(relay = %endpoint, "taking webhooks through a relay");
         Some(Self {
             key,
-            _guard: WebFailure {
+            guard: WebFailure {
                 web: Arc::clone(web),
                 generation,
             },
@@ -443,15 +442,18 @@ pub(super) fn any_dial_key(state: &Shared) -> bool {
 
 /// The dial keys of every paired device that gave one, of the fleet's
 /// other computers, of webhooks (`hooks`), and of the install links open
-/// now, within what a relay takes.
-fn dial_keys(relays: &Relays, state: &Shared, hooks: Option<Key>) -> Vec<Key> {
+/// now, within what a relay takes. Webhooks say so when they do not fit:
+/// a paired device goes first.
+fn dial_keys(relays: &Relays, state: &Shared, hooks: Option<&RelayHooks>) -> Vec<Key> {
     let (mut keys, left_out) = device_keys(state);
     if let Some(hooks) = hooks {
-        if keys.len() < MAX_DIAL_KEYS {
-            keys.push(hooks);
+        let fits = keys.len() < MAX_DIAL_KEYS;
+        if fits {
+            keys.push(hooks.key);
         } else {
             tracing::warn!("no room for webhooks beside the paired devices on a relay");
         }
+        hooks.guard.web.hooks_fit(hooks.guard.generation, fits);
     }
     // Links last only an hour and are few; they take what room is left.
     for key in relays.install_keys() {
@@ -489,11 +491,17 @@ fn device_keys(state: &crate::web::State) -> (Vec<Key>, usize) {
 }
 
 /// How many install links fit beside the devices' and fleet's dial keys, and
-/// the one webhooks may take.
+/// the one webhooks take while they are on. Whether this relay takes them is
+/// known only once it is listened on, which opening a link may start.
 pub(super) fn install_room(state: &crate::web::State) -> usize {
+    let hooks = state
+        .relay
+        .as_ref()
+        .and_then(|relays| relays.web_share())
+        .is_some_and(|web| web.takes_hooks());
     MAX_DIAL_KEYS
         .saturating_sub(device_keys(state).0.len())
-        .saturating_sub(1)
+        .saturating_sub(usize::from(hooks))
 }
 
 /// `paired` and `fleet` within [`MAX_DIAL_KEYS`], and how many paired

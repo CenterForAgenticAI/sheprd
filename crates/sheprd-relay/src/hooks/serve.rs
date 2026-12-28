@@ -7,12 +7,13 @@
 use super::{Answer, Delivery, MAX_ANSWER, MAX_BODY, MAX_HEADER_BYTES, MAX_HEADERS};
 use crate::{
     RouteId, broker,
-    bucket::{Limiter, Rate},
+    bucket::{Limiter, Outcome, Rate},
+    hub::PerAddress,
     metrics::RateLimited,
     route::hooks_dial_key,
-    splice::{Peer, splice},
+    splice::{Peer, splice_until},
     web::Shared,
-    wire::Status,
+    wire::{Key, Status},
 };
 use axum::{
     Router,
@@ -24,6 +25,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt as _;
+use sha2::{Digest as _, Sha256};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -32,7 +34,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream},
-    sync::{OwnedSemaphorePermit, Semaphore},
+    sync::{OwnedSemaphorePermit, Semaphore, oneshot},
 };
 
 /// How long a delivery may take in all. GitHub gives up after 10 seconds.
@@ -43,6 +45,11 @@ const READ: Duration = Duration::from_secs(5);
 const REFUSED: usize = 25 * 1024 * 1024;
 /// Deliveries a minute for one computer, as many as it takes itself.
 const PER_MINUTE: u32 = 600;
+/// Addresses not seen to work that one sender may try a minute, a quarter of
+/// it at once: each costs the relay a key derivation. Ones that worked cost
+/// none and are never held back by it, since GitHub's few addresses send for
+/// strangers too.
+const STRANGERS_PER_MINUTE: u32 = 600;
 /// Deliveries handed to one computer at once; the others wait their turn.
 const AT_ONCE: usize = 4;
 /// What bodies may take at once, in KiB: for one computer, and in all.
@@ -69,8 +76,13 @@ struct Lane {
 pub(crate) struct Lanes {
     at_once: usize,
     kib: Arc<Semaphore>,
+    /// The last address that worked on each route: its secret's SHA-256 and
+    /// the dial key it stands for.
+    known: Mutex<HashMap<RouteId, ([u8; 32], Key)>>,
     lanes: Mutex<HashMap<RouteId, (Arc<Lane>, Instant)>>,
     origin: Instant,
+    /// Tries at addresses not in `known`, per sender.
+    strangers: PerAddress,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -81,12 +93,41 @@ impl Lanes {
     /// Lanes that never want more sessions than `per_key`, what the relay
     /// allows one dial key.
     pub(crate) fn new(per_key: usize) -> Self {
+        let origin = Instant::now();
         Self {
             at_once: AT_ONCE.min(per_key),
             kib: Arc::new(Semaphore::new(TOTAL_KIB)),
+            known: Mutex::default(),
             lanes: Mutex::default(),
-            origin: Instant::now(),
+            origin,
+            strangers: PerAddress::new(STRANGERS_PER_MINUTE, origin),
         }
+    }
+
+    /// The dial key of the address with `secret`, by its SHA-256, if it last
+    /// worked on `route`.
+    fn known(&self, route: RouteId, secret: &[u8; 32]) -> Option<Key> {
+        lock(&self.known)
+            .get(&route)
+            .filter(|(known, _)| known == secret)
+            .map(|(_, key)| *key)
+    }
+
+    /// Notes that the address with `secret` stands for `key`, which `route`'s
+    /// listener names, and forgets those `named` says no listener does.
+    fn learn(
+        &self,
+        route: RouteId,
+        secret: [u8; 32],
+        key: Key,
+        named: impl Fn(RouteId, &Key) -> bool,
+    ) {
+        let mut known = lock(&self.known);
+        if known.get(&route) == Some(&(secret, key)) {
+            return;
+        }
+        known.retain(|route, (_, key)| named(*route, key));
+        known.insert(route, (secret, key));
     }
 
     /// `route`'s lane, spending one of its deliveries, or `None` when it has
@@ -174,16 +215,21 @@ async fn take(
     {
         return Err(StatusCode::NOT_FOUND);
     }
-    let mut key = [0; crate::wire::KEY_LEN];
-    key.copy_from_slice(
-        hooks_dial_key(&decoded)
-            .verifying_key()
-            .to_sec1_point(true)
-            .as_bytes(),
-    );
+    let secret: [u8; 32] = Sha256::digest(decoded).into();
+    let key = match hub.deliveries.known(route, &secret) {
+        Some(key) => key,
+        None if hub.deliveries.strangers.check(sender.ip()) != Outcome::Allowed => {
+            hub.metrics.signals.rate_limited(RateLimited::Webhook);
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        None => derived(&decoded),
+    };
     if !hub.names_dial_key(route, &key) {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
+    hub.deliveries.learn(route, secret, key, |route, key| {
+        hub.names_dial_key(route, key)
+    });
     let Some(lane) = hub.deliveries.enter(route) else {
         hub.metrics.signals.rate_limited(RateLimited::Webhook);
         return Err(StatusCode::TOO_MANY_REQUESTS);
@@ -240,9 +286,15 @@ async fn take(
     // The turn is over once the session is: the next one needs its place.
     let held = (turn, accepted.permit);
     let windows = [None, accepted.window];
+    // Dropped with this future, answered or out of time, which ends the
+    // session: a computer that stopped reading must not keep its turns.
+    let (_under_way, done) = oneshot::channel::<()>();
     tokio::spawn(async move {
         let _held = held;
-        splice(Peer::Pipe(theirs), accepted.peer, session, windows).await;
+        let done = async {
+            let _ = done.await;
+        };
+        splice_until(Peer::Pipe(theirs), accepted.peer, session, windows, done).await;
     });
     let given = exchange(ours, &bytes)
         .await
@@ -251,6 +303,18 @@ async fn take(
         return Err(StatusCode::BAD_GATEWAY);
     }
     StatusCode::from_u16(given.status).map_err(|_| StatusCode::BAD_GATEWAY)
+}
+
+/// The dial key the address holding `secret` stands for.
+fn derived(secret: &[u8; 32]) -> Key {
+    let mut key = [0; crate::wire::KEY_LEN];
+    key.copy_from_slice(
+        hooks_dial_key(secret)
+            .verifying_key()
+            .to_sec1_point(true)
+            .as_bytes(),
+    );
+    key
 }
 
 /// Reads `body` to nowhere, for as long as a sender may take. Refused before

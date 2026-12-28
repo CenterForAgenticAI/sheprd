@@ -116,9 +116,15 @@ GitHub ──TLS──▶ relay (reads SNI only) ══ relay session ══▶ 
    media type, and the size, then dials the computer and writes the delivery
    as `hooks.sock` takes it. Refusals never ban: GitHub sends for everyone
    from the same few addresses.
+   An address the relay has not seen work costs it a key derivation, so one
+   sender may try 600 of those a minute (then 429); the last one that worked
+   for a computer is remembered and never held back by that. A delivery that
+   runs out of time ends its session at once, giving its place to the next.
 3. Remote control knows the session by its key and serves it as one
    delivery, with no way to the API, the web app, or a terminal. It hands it
    to `hooks.sock` under the same limits and answers with a status alone.
+   When paired devices and fleet computers take all 64 dial keys, webhooks
+   are left out, and Settings and `sheprd remote status` say so.
 4. The relay returns that status with no body. It has 9 seconds for all of
    it, as GitHub waits 10.
 

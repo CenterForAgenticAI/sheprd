@@ -218,6 +218,8 @@ struct Active {
     /// Where they are sent instead on a relay that takes them at its own
     /// name, whatever the certificate's state.
     relayed: Option<hooks::Address>,
+    /// That relay has no dial key left for them.
+    relay_full: bool,
 }
 
 /// This computer's web share.
@@ -280,6 +282,7 @@ impl WebShare {
                 ct_warning: None,
                 hooks_url: None,
                 relayed: None,
+                relay_full: false,
             }),
             directory,
             ct_url,
@@ -355,6 +358,16 @@ impl WebShare {
     pub(crate) fn hooks_status(&self) -> Option<WebShareState> {
         self.serves.hooks.as_ref()?;
         let active = self.read();
+        if active.relayed.is_some() && active.relay_full {
+            return Some(WebShareState::Failed {
+                url: None,
+                error: format!(
+                    "the relay takes at most {} paired devices and computers here, which leaves \
+                     no room for webhooks; remove one",
+                    sheprd_relay::wire::MAX_DIAL_KEYS
+                ),
+            });
+        }
         if let Some(address) = &active.relayed {
             return Some(WebShareState::Relayed {
                 url: address.url.clone(),
@@ -388,6 +401,20 @@ impl WebShare {
         if active.generation == generation {
             active.relayed = Some(address);
         }
+    }
+
+    /// Whether the relay of the listener that began `generation` has a dial
+    /// key left for webhooks.
+    pub(crate) fn hooks_fit(&self, generation: u64, fit: bool) {
+        let mut active = self.write();
+        if active.generation == generation {
+            active.relay_full = !fit;
+        }
+    }
+
+    /// Whether webhooks are on.
+    pub(crate) fn takes_hooks(&self) -> bool {
+        self.serves.hooks.is_some()
     }
 
     /// This computer's webhooks address on `endpoint`, where it listens on
@@ -432,6 +459,7 @@ impl WebShare {
         active.ct_warning = None;
         active.hooks_url = None;
         active.relayed = None;
+        active.relay_full = false;
         active.status = status;
         active.generation
     }
@@ -521,6 +549,7 @@ impl WebShare {
         active.ct_warning = None;
         active.hooks_url = None;
         active.relayed = None;
+        active.relay_full = false;
         active.status = WebShareState::Waiting;
     }
 

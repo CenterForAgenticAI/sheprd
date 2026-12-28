@@ -218,6 +218,16 @@ type Receiving = (
 /// This computer listening on `endpoint` with webhooks on, handing them to
 /// a stand-in automation daemon; dropping the sender stops it.
 fn receiving(dir: &Path, endpoint: Endpoint, status: u16) -> Receiving {
+    receiving_with(dir, endpoint, status, state(dir)).0
+}
+
+/// As [`receiving`], for a computer whose state is `shared`, handed back.
+fn receiving_with(
+    dir: &Path,
+    endpoint: Endpoint,
+    status: u16,
+    mut shared: crate::web::Shared,
+) -> (Receiving, crate::web::Shared) {
     let socket = dir.join("hooks.sock");
     let _ = std::fs::remove_file(&socket);
     let deliveries = automation(&socket, status);
@@ -231,11 +241,10 @@ fn receiving(dir: &Path, endpoint: Endpoint, status: u16) -> Receiving {
             .unwrap()
             .with_web_share(Some(Arc::clone(&web))),
     );
-    let mut shared = state(dir);
     Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
     let (stop, stopped) = watch::channel(false);
     relays.start(served(dir, &shared).0, stopped);
-    (web, deliveries, stop)
+    ((web, deliveries, stop), shared)
 }
 
 async fn becomes(web: &WebShare, wanted: impl Fn(&WebShareState) -> bool) -> WebShareState {
@@ -311,6 +320,22 @@ async fn a_relay_without_a_zone_hands_webhooks_over_at_its_own_name() {
     assert!(status.contains("503"), "{status}");
     let (web, _deliveries, _stop) = receiving(dir.path(), endpoint, 202);
     assert_eq!(becomes(&web, relayed).await, WebShareState::Relayed { url });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webhooks_say_so_while_paired_devices_take_every_dial_key() {
+    let http = plain_relay(true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&format!("http://{http}")).unwrap();
+    let shared = state(dir.path());
+    let max = u8::try_from(sheprd_relay::wire::MAX_DIAL_KEYS).unwrap();
+    let devices = crate::relay::tests::dial_keys::pair(&shared, max);
+    let ((web, _deliveries, _stop), shared) = receiving_with(dir.path(), endpoint, 202, shared);
+    let full = |state: &WebShareState| matches!(state, WebShareState::Failed { url: None, .. });
+    becomes(&web, full).await;
+    // Removing a device makes room, without listening again.
+    assert!(shared.auth().revoke(&devices[0]).unwrap());
+    becomes(&web, |state| matches!(state, WebShareState::Relayed { .. })).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

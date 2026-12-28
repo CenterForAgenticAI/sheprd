@@ -81,6 +81,18 @@ struct Lane<'a> {
 /// what the dialer's and the listener's QUIC connections granted it, held
 /// until it is over.
 pub async fn splice(dialer: Peer, listener: Peer, session: Session, windows: [Option<Window>; 2]) {
+    splice_until(dialer, listener, session, windows, std::future::pending()).await;
+}
+
+/// As [`splice`], and over as soon as `done` is, even while a write waits on
+/// a peer or a throttle, which a dialer that only left does not interrupt.
+pub(crate) async fn splice_until(
+    dialer: Peer,
+    listener: Peer,
+    session: Session,
+    windows: [Option<Window>; 2],
+    done: impl Future<Output = ()>,
+) {
     let bounds = session.bounds();
     let flows = [Flow::default(), Flow::default()];
     let mut stretch = Stretch::new(windows);
@@ -130,6 +142,7 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session, windows: [Op
             end = watchdog(&session, &ledger, &last, started, &bounds, (&mut stretch, &flows)) => end,
             () = session.revoked() => End::Revoked,
             () = session.banned() => End::Banned,
+            () = done => End::Closed,
         }
     };
     settle(&session, &ledger);
