@@ -46,6 +46,12 @@ impl Shelf {
     pub(super) fn holds(&self) -> bool {
         self.file.is_some()
     }
+
+    /// Leaves nothing to read back.
+    #[cfg(test)]
+    pub(super) fn spoil(&mut self) {
+        self.file = tempfile::tempfile().ok();
+    }
 }
 
 fn write(dir: &Path, entries: &Entries) -> std::io::Result<File> {
@@ -116,7 +122,9 @@ impl<R: FnMut(Update)> Session<R> {
                 self.transcript.entries = entries.transcript;
             }
             Err(error) => {
-                // The thread still has it all, page by page.
+                // The thread still has it all, page by page. So does the
+                // saved history, which what is left here must not replace.
+                self.checkpoint = None;
                 self.transcript.truncated = true;
                 self.totals = super::totals::Totals::default();
                 self.notice(

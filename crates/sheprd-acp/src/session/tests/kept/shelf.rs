@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use sheprd_chat_protocol::ServerMessage;
+use sheprd_chat_protocol::{Entry, ServerMessage};
 
 use super::*;
 
@@ -171,4 +171,33 @@ fn a_chat_whose_conversation_is_away_can_still_go_to_sleep() {
     assert!(chat.session.idle_at(later(31 * 60), |_, _| true));
     assert!(chat.transcript().asleep);
     assert_eq!(chat.transcript().entries, before.entries);
+}
+
+#[test]
+fn a_conversation_that_cannot_be_read_back_says_so_and_spares_what_was_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let (mut chat, _) = idle(dir.path(), id);
+    let saved = contents(dir.path(), &id).entries;
+    chat.session.shelf.spoil();
+    chat.session.unshelve();
+    let transcript = chat.transcript();
+    assert!(transcript.truncated);
+    assert!(matches!(
+        transcript.entries.as_slice(),
+        [Entry {
+            kind: EntryKind::Notice {
+                level: NoticeLevel::Warning,
+                ..
+            },
+            ..
+        }]
+    ));
+    assert!(chat.session.checkpoint.is_none());
+    let turn = prompt(&mut chat, 1, "second");
+    chat.respond(turn, json!({"stopReason": "end_turn"}));
+    let now = contents(dir.path(), &id).entries;
+    for entry in saved {
+        assert!(now.contains(&entry), "{entry:?} is gone");
+    }
 }
