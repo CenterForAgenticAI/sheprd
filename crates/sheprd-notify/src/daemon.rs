@@ -150,7 +150,7 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             heard = Heard::default();
             continue;
         };
-        keeper.tick(config.keep_running, Instant::now());
+        keeper.tick(config.keep_running(), Instant::now());
         let settings = config.notifications;
         if !settings.background() {
             // Off: let go of the core and daemon and start afresh when turned on.

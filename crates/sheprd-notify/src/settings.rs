@@ -174,14 +174,19 @@ impl Settings {
 pub struct Config {
     pub notifications: Settings,
     pub language: Option<sheprd_i18n::Language>,
-    /// Whether the daemon starts the app again when it is not running.
-    pub keep_running: bool,
+    keep_running: Option<bool>,
 }
 
 impl Config {
+    /// Whether the daemon starts the app again when it is not running: unless
+    /// turned off, and never on Windows, where it cannot.
+    pub fn keep_running(&self) -> bool {
+        cfg!(not(windows)) && self.keep_running.unwrap_or(true)
+    }
+
     /// Whether the daemon has anything to do, so its service should run.
     pub fn wants_service(&self) -> bool {
-        self.keep_running || self.notifications.background()
+        self.keep_running() || self.notifications.background()
     }
 
     /// The config in `dir`, Sheprd's configuration directory: the user's

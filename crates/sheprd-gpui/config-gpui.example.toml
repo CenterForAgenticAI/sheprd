@@ -159,7 +159,7 @@ agent_checkpoints = true
 # once somebody is signed in to a desktop, and tries less often when Sheprd
 # keeps ending. Quitting Sheprd yourself keeps it closed until you open it or
 # restart the computer. Linux and macOS. Also under Settings > General.
-keep_running = false
+keep_running = true
 # Show the TCP ports each workspace's servers listen on, under its sidebar row
 # and in the status bar; click one to open it in a browser tab. Hosts are
 # scanned every five seconds with ss or lsof, a remote one over SSH; false

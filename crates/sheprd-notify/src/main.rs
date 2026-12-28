@@ -144,7 +144,7 @@ fn status(paths: &Paths, as_json: bool) -> ExitCode {
         "delivery": settings.delivery().name(),
         "when_closed": settings.when_closed(),
         "wanted": config.as_ref().map_or(settings.background(), |config| config.wants_service()),
-        "keep_running": config.as_ref().is_ok_and(|config| config.keep_running),
+        "keep_running": config.as_ref().is_ok_and(|config| config.keep_running()),
         "app_posting": app,
         "connected": pid.is_some() && report.connected,
         "started_at": report.started_at,

@@ -180,7 +180,7 @@ fn behaviour_pages_route_every_row_to_its_preference(cx: &mut TestAppContext) {
         (
             Section::General,
             "general-keep-running-toggle",
-            Preference::KeepRunning(true),
+            Preference::KeepRunning(false),
         ),
         #[cfg(target_os = "linux")]
         (

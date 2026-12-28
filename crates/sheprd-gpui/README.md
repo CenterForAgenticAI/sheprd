@@ -5918,7 +5918,7 @@ covers them.
 
 #### Keep Sheprd running
 
-**Settings > General > Keep Sheprd running** (`keep_running`, off by default,
+**Settings > General > Keep Sheprd running** (`keep_running`, on by default,
 Linux and macOS) has the `sheprd-notify` user service start Sheprd whenever it
 is not running: after a crash, a kill, or a login that did not open it. The
 service is installed while this or notifications while Sheprd is closed need

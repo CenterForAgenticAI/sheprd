@@ -502,7 +502,7 @@ impl Default for Config {
             herdr_2_terminals: false,
             icon_font_missing: false,
             inbox: crate::inbox::InboxConfig::default(),
-            keep_running: false,
+            keep_running: true,
             keep_selection_after_copy: true,
             keybinding_overrides: BTreeMap::new(),
             keybindings: Keymap::default(),
@@ -970,7 +970,7 @@ impl Config {
         config.remote = settings.remote;
         config.open_files_in = settings.open_files_in;
         config.editor_command = settings.editor_command;
-        config.keep_running = settings.keep_running.unwrap_or(false);
+        config.keep_running = settings.keep_running.unwrap_or(true);
         config.keep_selection_after_copy = settings.keep_selection_after_copy.unwrap_or(true);
         config.terminal_backend = TerminalBackend::selected(
             settings.terminal_backend,
