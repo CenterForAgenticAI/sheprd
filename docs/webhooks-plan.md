@@ -363,7 +363,9 @@ for those can use a sender with its own retries or keep the computer up.
   already reveal: the sender's address, timing, sizes, and which host label
   it reached; paths, headers, and bodies are inside TLS. At its own name it
   holds each delivery in memory while it hands it over, logs none of it, and
-  counts only refusals. A proxy in front of it must not log paths, which hold
+  counts only refusals, forwarded deliveries, and distinct hosts and
+  repositories (as keyed hashes in memory, never storing or logging names) in
+  `/metrics`. A proxy in front of it must not log paths, which hold
   the address's secret and the hook's token; the one in `deploy/relay` keeps
   no access log and leaves the address out of the errors it logs.
 - **Remote control:** nothing about a delivery beyond counters. Its log
