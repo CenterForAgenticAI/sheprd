@@ -52,6 +52,9 @@ remote-pair-nearby-allow = To pair nearby over Bluetooth, allow Sheprd to use Bl
 # A link to the page that has the current iPhone and iPad beta invite.
 # Enter opens it too, so keep the key name.
 remote-pair-get-app = Get the iPhone app (Enter)
+# A link to the page with the steps to join the Android beta. The A key
+# opens it too, so keep the key name.
+remote-pair-get-android-app = Get the Android app (A)
 
 ## Copy link: a pairing link for another computer running Sheprd on any
 ## network, pasted there in Add Device > Nearby Sheprd.

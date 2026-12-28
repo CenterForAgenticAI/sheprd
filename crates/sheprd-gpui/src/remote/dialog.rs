@@ -42,7 +42,9 @@ const RING: f32 = 14.;
 /// The longest device name shown; the daemon bounds it too.
 const NAME_LIMIT: usize = 64;
 /// The page that always carries the current iPhone and iPad beta invite.
-const IPHONE_APP: &str = "https://sheprd.org/testflight/";
+pub(crate) const IPHONE_APP: &str = "https://sheprd.org/testflight/";
+/// The page with the steps to join the Android beta on Google Play.
+pub(crate) const ANDROID_APP: &str = "https://sheprd.org/android/";
 /// The window's size when it opens, and the smallest it can be made.
 const SIZE: (f32, f32) = (480., 620.);
 const MIN_SIZE: (f32, f32) = (360., 360.);
@@ -417,6 +419,14 @@ impl PairingWindow {
         else {
             return;
         };
+        if key == "a" {
+            cx.stop_propagation();
+            window.prevent_default();
+            if !event.is_held && matches!(self.dialog.relays, relays::RelayAsk::Settled) {
+                cx.open_url(ANDROID_APP);
+            }
+            return;
+        }
         let count = offer.addresses.len();
         if count == 0 {
             return;

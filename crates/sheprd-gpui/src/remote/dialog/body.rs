@@ -62,7 +62,16 @@ impl PairingWindow {
                 }))
                 .children(self.nearby_hint(cx))
                 .children(self.pairing_link(cx))
-                .child(self.get_app_link()),
+                .child(self.get_app_link(
+                    "remote-pair-get-app",
+                    fl!("remote-pair-get-app"),
+                    IPHONE_APP,
+                ))
+                .child(self.get_app_link(
+                    "remote-pair-get-android-app",
+                    fl!("remote-pair-get-android-app"),
+                    ANDROID_APP,
+                )),
             None => div()
                 .flex()
                 .items_center()
@@ -124,20 +133,20 @@ impl PairingWindow {
         )
     }
 
-    /// A link to the page with the current iPhone and iPad beta invite, so a
-    /// user who has no app yet can find it from the dialog that asks for it.
-    pub(super) fn get_app_link(&self) -> Stateful<Div> {
+    /// A link to the page that offers a phone app's beta, so a user who has
+    /// no app yet can find it from the dialog that asks for it.
+    fn get_app_link(&self, id: &'static str, label: String, url: &'static str) -> Stateful<Div> {
         let theme = &self.theme;
         div()
-            .id("remote-pair-get-app")
-            .debug_selector(|| "remote-pair-get-app".into())
+            .id(id)
+            .debug_selector(move || id.into())
             .cursor_pointer()
             .text_color(crate::menu::accent(theme))
             .hover(|s| s.underline())
-            .child(fl!("remote-pair-get-app"))
-            .on_click(|_, _, cx| {
+            .child(label)
+            .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                cx.open_url(IPHONE_APP);
+                cx.open_url(url);
             })
     }
 

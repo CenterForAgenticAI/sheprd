@@ -35,6 +35,7 @@ remote-pair-nearby = 또는 가까운 iPhone에서 Sheprd를 여세요. Bluetoot
 remote-pair-nearby-allow-mac = Bluetooth로 가까이에서 페어링하려면 시스템 설정 > 개인정보 보호 및 보안 > Bluetooth에서 Sheprd를 허용하세요.
 remote-pair-nearby-allow = Bluetooth로 가까이에서 페어링하려면 시스템 설정에서 Sheprd의 Bluetooth 사용을 허용하세요.
 remote-pair-get-app = iPhone 앱 받기 (Enter)
+remote-pair-get-android-app = Android 앱 받기 (A)
 remote-pair-link-intro = 다른 네트워크에서 Sheprd를 실행 중인 컴퓨터에서 이 컴퓨터를 추가하나요? 페어링 링크를 복사해서 그 컴퓨터의 기기 추가 > 근처의 Sheprd에 붙여넣으세요.
 remote-pair-copy-link = 링크 복사
 remote-pair-link-copied = 복사했습니다. 앞으로 { $minutes }분 동안 한 번 쓸 수 있습니다
