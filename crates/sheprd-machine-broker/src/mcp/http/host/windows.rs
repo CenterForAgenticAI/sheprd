@@ -39,7 +39,7 @@ pub(super) fn catalog() -> Vec<Tool> {
     vec![
         tool(
             APPS,
-            "List the apps with windows on the shared Mac, front to back. Some apps are left out, such as password managers.",
+            "List the apps with windows on the shared Mac, front to back. Some apps are left out, such as password managers. complete is false when there were more windows than listed.",
             json!({}),
             json!([]),
         ),

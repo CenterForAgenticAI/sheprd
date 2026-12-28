@@ -62,12 +62,16 @@ private func numbers(_ frame: CGRect) -> [Int] {
     }
 }
 
+/// The most windows listed at once.
+private let mostWindows = 200
+
 /// The apps with windows, the one with the frontmost window first.
 func listApps() -> [String: Any] {
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     var order: [pid_t] = []
     var windows: [pid_t: [AppWindow]] = [:]
-    for window in AppWindow.all().prefix(200) {
+    let all = AppWindow.all()
+    for window in all.prefix(mostWindows) {
         if windows[window.pid] == nil { order.append(window.pid) }
         windows[window.pid, default: []].append(window)
     }
@@ -75,7 +79,7 @@ func listApps() -> [String: Any] {
         guard let own = windows[pid], let first = own.first else { return nil }
         return ["app": first.app, "bundle": first.bundle, "in_front": pid == front, "windows": own.map(\.fields)]
     }
-    return ["ok": true, "apps": apps]
+    return ["ok": true, "apps": apps, "complete": all.count <= mostWindows]
 }
 
 /// A JPEG of one window, also while others cover it.
@@ -105,10 +109,11 @@ func captureWindow(_ window: AppWindow, action: [String: Any]) async throws -> [
 
 // MARK: What a window shows
 
-/// How long one app has to answer a question, and a whole read: well within
-/// the eight seconds after which the broker gives up on this helper.
+/// How long an app has to answer one question, and when a read asks no more:
+/// with the last answers awaited, well within the eight seconds after which
+/// the broker gives up on this helper and sharing ends for everyone.
 private let answerTime: Float = 1
-private let readTime: TimeInterval = 5
+private let readTime: TimeInterval = 4
 /// The most elements looked at, how deep, and the most text told, in bytes.
 private let mostVisited = 20_000
 private let deepest = 80
@@ -123,18 +128,27 @@ private typealias WindowOf = @convention(c) (AXUIElement, UnsafeMutablePointer<C
 private let windowOf: WindowOf? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
     .map { unsafeBitCast($0, to: WindowOf.self) }
 
-private func attributes(_ element: AXUIElement, _ names: [String]) -> [Any?] {
+/// What `element` says of itself, an entry for each name; nothing if it gave
+/// no answer in time, or one that leaves something out for that reason.
+private func attributes(_ element: AXUIElement, _ names: [String]) -> [Any?]? {
+    AXUIElementSetMessagingTimeout(element, answerTime)
     var values: CFArray?
     guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &values) == .success,
-          let values = values as? [Any], values.count == names.count else {
-        return Array(repeating: nil, count: names.count)
-    }
-    // An attribute the element lacks comes back as an error in its place.
-    return values.map { value in
+          let values = values as? [Any], values.count == names.count else { return nil }
+    var told: [Any?] = []
+    for value in values {
         let value = value as CFTypeRef
-        guard CFGetTypeID(value) == AXValueGetTypeID() else { return value is NSNull ? nil : value }
-        return AXValueGetType(value as! AXValue) == .axError ? nil : value
+        guard CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError else {
+            told.append(value is NSNull ? nil : value)
+            continue
+        }
+        // An attribute the element lacks comes back as an error in its place.
+        var error = AXError.success
+        AXValueGetValue(value as! AXValue, .axError, &error)
+        if error == .cannotComplete { return nil }
+        told.append(nil)
     }
+    return told
 }
 
 private func rect(_ position: Any?, _ size: Any?) -> CGRect? {
@@ -146,13 +160,16 @@ private func rect(_ position: Any?, _ size: Any?) -> CGRect? {
     return frame
 }
 
-private func accessibility(of window: AppWindow) throws -> AXUIElement {
+private func accessibility(of window: AppWindow, until: Date) throws -> AXUIElement {
     let app = AXUIElementCreateApplication(window.pid)
     AXUIElementSetMessagingTimeout(app, answerTime)
     // Electron says what its windows hold only once it is asked to. Others
     // don't know the attribute, and refuse it.
     AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-    let answers = attributes(app, [kAXWindowsAttribute, kAXMainWindowAttribute, kAXFocusedWindowAttribute])
+    let slow = Refusal.failed("\(window.app) does not answer now. Try again, or take the window's picture instead.")
+    guard let answers = attributes(app, [kAXWindowsAttribute, kAXMainWindowAttribute, kAXFocusedWindowAttribute]) else {
+        throw slow
+    }
     let listed = answers[0] as? [AXUIElement] ?? []
     let named = answers.dropFirst().compactMap { value -> AXUIElement? in
         guard let value, CFGetTypeID(value as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
@@ -160,12 +177,15 @@ private func accessibility(of window: AppWindow) throws -> AXUIElement {
     }
     var placed: [AXUIElement] = []
     for element in listed + named {
+        guard Date() < until else { throw slow }
+        AXUIElementSetMessagingTimeout(element, answerTime)
         var id: CGWindowID = 0
         if let windowOf, windowOf(element, &id) == .success {
             if id == window.id { return element }
             continue
         }
-        let place = attributes(element, [kAXPositionAttribute, kAXSizeAttribute])
+        // One that can't be placed might be a second fit: then none is certain.
+        guard let place = attributes(element, [kAXPositionAttribute, kAXSizeAttribute]) else { throw slow }
         guard rect(place[0], place[1]) == window.frame, !placed.contains(where: { CFEqual($0, element) }) else { continue }
         placed.append(element)
     }
@@ -178,7 +198,7 @@ private func accessibility(of window: AppWindow) throws -> AXUIElement {
 /// values and places. Waits for the app, so never on the main thread.
 func readWindow(_ window: AppWindow, filter: ElementFilter) throws -> [String: Any] {
     let until = Date().addingTimeInterval(readTime)
-    let root = try accessibility(of: window)
+    let root = try accessibility(of: window, until: until)
     let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
                  kAXValueAttribute, kAXPlaceholderValueAttribute, kAXPositionAttribute, kAXSizeAttribute,
                  kAXEnabledAttribute, kAXFocusedAttribute, kAXSelectedAttribute, kAXChildrenAttribute]
@@ -192,8 +212,11 @@ func readWindow(_ window: AppWindow, filter: ElementFilter) throws -> [String: A
             break
         }
         visited += 1
-        AXUIElementSetMessagingTimeout(element, answerTime)
-        let told = attributes(element, names)
+        guard let told = attributes(element, names) else {
+            // What it holds is missing from the answer.
+            complete = false
+            continue
+        }
         let role = (told[0] as? String ?? "Unknown").replacingOccurrences(of: "AX", with: "", options: .anchored)
         let secret = told[1] as? String == kAXSecureTextFieldSubrole
         let frame = rect(told[6], told[7])

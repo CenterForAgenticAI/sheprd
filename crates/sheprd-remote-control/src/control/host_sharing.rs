@@ -26,6 +26,7 @@ pub struct Session {
     pub active: bool,
 }
 
+#[cfg(feature = "server")]
 impl Session {
     /// Whether it says one thing it is for.
     pub(crate) fn is_clear(&self) -> bool {
