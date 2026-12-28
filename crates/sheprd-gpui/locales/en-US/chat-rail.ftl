@@ -1,5 +1,7 @@
 chat-rail-context = Context
 chat-rail-sections = Sections
+chat-rail-show = Show side pane
+chat-rail-hide = Hide side pane
 # Pull requests the agent worked on or read that are not the one of the
 # branch the chat's checkout has out.
 chat-rail-mentioned = Mentioned

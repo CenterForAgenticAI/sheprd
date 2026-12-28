@@ -60,6 +60,8 @@ requires a separate explicit request from the user.
 3. For guest UI work, capture `sheprd machine screenshot NAME /tmp/vm.png`
    and inspect that image. Use `sheprd machine click NAME X Y`,
    `sheprd machine type NAME TEXT`, and `sheprd machine key NAME cmd+s`.
+   Pipe a secret in with `sheprd machine type NAME --stdin`: TEXT shows in
+   the process list.
    Coordinates are pixels of the original guest screenshot, not the host's
    VM tab or a scaled preview. Capture again to verify the result.
 4. If the agent is unavailable or a required guest permission is missing,
@@ -554,6 +556,13 @@ they ask for another. Choose the command by where the chat should run.
   stopped, or waits for the person. Do not poll it. Monitor workers on
   other hosts yourself. Restore with
   `on` or `enabled: true`. Keep the coordinating chat's alerts on.
+- **Telling a worker more**. Run
+  `sheprd chat message --pane ID --prompt TEXT` (or `--prompt-file PATH`) from
+  the chat that started it, to correct it while it works or give it more to do
+  after it finished. The pane is in its report and in `sheprd chat --json`. It
+  goes into the running turn when that agent takes prompts mid-turn, else after
+  it, and the worker wakes your chat again when done. A worker the person
+  stopped takes none (exit 1): leave it to them.
 - **You run in a terminal**: start the same CLI you run as, with the same
   options, such as the model and permission flags you were started with
   (`ps -o args= -p $PPID` from your shell usually shows your command line),
@@ -701,6 +710,7 @@ what Sheprd shows or keeps.
 | Start another agent like yourself, in a chat (see [Starting another agent](#starting-another-agent)) | `sheprd chat new --pane ID` from a chat, then `sheprd chat` for its status |
 | Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |
+| Tell a chat yours started something more, while it works or after | `sheprd chat message --pane ID --prompt TEXT` |
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |
 | Inspect a live chat's mobile inbox, organize it or cancel pending quota recovery | `sheprd chat inbox [--pane ID]` shows state. Supply settle, snooze --until-ms UNIX_MS, wake, reopen, undo or cancel before --pane. Scheduling recovery requires phone confirmation. |
 | Inspect available ACP providers and models for your chat, or switch its provider/agent or model (switches take effect at turn end when changing agents mid-turn) | `sheprd chat switch` lists providers and models; `sheprd chat switch claude`, `sheprd chat switch claude --model opus`, `sheprd chat switch --model MODEL` |
@@ -720,6 +730,7 @@ what Sheprd shows or keeps.
 | Block until something happens in the app | `sheprd wait tab-closed ID --timeout 600`, `sheprd events --follow` |
 | Find settings by key or description and see current file values | `sheprd config search WORDS --json`, `sheprd config list --json` |
 | Read or change a Sheprd setting | `sheprd config get KEY`, `sheprd config set KEY VALUE` |
+| Turn on this computer's Sheprd metrics for Prometheus or Grafana when the user asks for them, then read them (served without a password on 127.0.0.1 only; no names, paths or messages in them; needs the app running, not a restart) | `sheprd config set features.prometheus true`, `curl -s http://127.0.0.1:9464/metrics`; `sheprd config set prometheus.port PORT` when 9464 is taken. An unknown key means this Sheprd is older than 20261228.509 (`sheprd status` shows its version; tell the user to update) or was built without metrics, which an update to the same build does not change |
 | Install agents or rerun the setup script on a saved cloud machine | `sheprd config set cloud.agents '["claude"]'`, `sheprd cloud setup ID` |
 | Get cloud machines of your own (the user confirms once), and wait until they are ready | `sheprd cloud create coder --count 3 --json`, `sheprd cloud wait BATCH --timeout 600 --json` |
 | Run a command on a saved cloud machine (clone, build, commit, push) | `sheprd cloud exec ID --cwd ~/code/app -- git status` |
@@ -800,15 +811,16 @@ session identity.
 Move your own worktree with `teleport --to auto --when-idle --yes` only when
 all of these hold: long work is left (many builds or test runs, not a last
 fix), `teleport --to auto --dry-run` names a host, and nothing you need lives
-only on this computer: a running server, simulator or device, an ignored file
-such as `.env`, a build you are about to use, a hardware key. Commit or
-finish an edit first and stop your background shells. Then run it and end
-your turn at once, since the move waits for you to be idle. A message from
-Sheprd, not from the person, tells you where you are now: go on with the
-task, there or here. Build caches and ignored files stay behind, so rebuild
-first. When it stays, do not queue it again for the same reason. When it is
-off, do not ask the person to turn it on unless they raised it, and never
-edit the setting yourself.
+only on this computer: a running server, simulator or device, a build you are
+about to use, a hardware key. Commit or finish an edit first and stop your
+background shells. Then run it and end your turn at once, since the move waits
+for you to be idle. A message from Sheprd, not from the person, tells you where
+you are now: go on with the task, there or here. Small ignored files such as
+`.env` go along; build caches stay behind, so rebuild first. The first move to
+a device asks the person, who may be away: the chat then goes on here after 5
+minutes. When it stays, do not queue it again for the same reason. When it is
+off or a device is refused, do not ask the person to change that unless they
+raised it, and never edit the setting yourself.
 
 Some commands only open the app's dialog and the user confirms there:
 restoring a checkpoint, teleporting a worktree without `--yes`, fanning out a prompt, running

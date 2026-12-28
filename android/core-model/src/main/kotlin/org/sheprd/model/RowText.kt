@@ -86,6 +86,9 @@ object RowText {
         return agent.ifEmpty { "Chat" }
     }
 
+    /** The update that woke the agent last, over what it made of it; a waiting question matters more. */
+    fun update(item: ChatItem): UpdateDigest? = item.chat.summary?.update?.takeIf { item.question == null && it.text.isNotBlank() }
+
     /** Full-width preview line under a chat row's title. */
     fun chatDetail(item: ChatItem): ChatDetail {
         val summary = if (item.question == null) item.chat.summary?.rowSummary else null

@@ -20,8 +20,24 @@ impl SheprdWindow {
         index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (folded, quiet) = self
+            .chats
+            .pane(pane_id)
+            .and_then(|chat| {
+                let id = chat.session.transcript().entries.get(index)?.id;
+                Some((chat.updates.folded(id).is_some(), chat.updates.quiet(id)))
+            })
+            .unwrap_or_default();
         let shown = |cx: &mut Context<Self>| {
-            let entry = self.render_chat_entry_shown(pane_id, index, cx);
+            if folded {
+                return div().into_any_element();
+            }
+            // The calls of a turn stay in reach where its end is not drawn.
+            let entry = if quiet {
+                div().into_any_element()
+            } else {
+                self.render_chat_entry_shown(pane_id, index, cx)
+            };
             let Some(chat) = self.chats.pane(pane_id) else {
                 return entry;
             };
@@ -59,7 +75,7 @@ impl SheprdWindow {
                 .child(row)
                 .into_any_element();
         }
-        if let Some(source) = self.render_chat_webhook(pane_id, index, cx) {
+        if !folded && let Some(source) = self.render_chat_webhook(pane_id, index, cx) {
             row = div()
                 .w_full()
                 .flex()
@@ -69,7 +85,8 @@ impl SheprdWindow {
                 .into_any_element();
         }
         // A device or virtual machine the chat used shows under the call that
-        // used it.
+        // used it, also while that call is folded into an update's line: an
+        // open viewer never disappears.
         for viewer in [
             self.render_chat_machine_inline(pane_id, index, cx),
             self.render_chat_display_inline(pane_id, index, cx),
@@ -161,6 +178,8 @@ impl SheprdWindow {
                 previous: None,
                 previous_sender: None,
                 next: Some(Side::User),
+                last: false,
+                update: None,
                 agent: &agent,
                 live: false,
                 current: false,

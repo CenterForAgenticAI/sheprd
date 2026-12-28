@@ -90,7 +90,9 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          A chat you start on this computer with a prompt wakes this chat with one when it \
          finishes, fails, is stopped, or waits for the person: do not poll it, end your turn \
          when nothing else is left to do. When its report needs nothing more from you, say so \
-         in a line.\n\
+         in a line. To correct it or give it more to do, while it works or after, run \
+         `{sheprd} chat message --pane PANE --prompt TEXT` with the pane its report or `{sheprd} \
+         chat` names, rather than starting another; it wakes this chat again when done.\n\
          To inspect the ACP agents and models this chat can switch to, run `{sheprd} chat switch`. \
          To switch this chat's agent/provider or model (for example `{sheprd} chat switch claude` \
          or `{sheprd} chat switch --model MODEL`), run `{sheprd} chat switch [AGENT] [--model MODEL]` \

@@ -7,6 +7,9 @@ impl Localize for Stay {
     fn localize(&self) -> String {
         match self {
             Self::Off => fl!("teleport-stay-off"),
+            Self::NotAnswered { host, .. } => {
+                fl!("teleport-stay-not-answered", host = host.as_str())
+            }
             Self::HistoryUnavailable => fl!("teleport-stay-history"),
             Self::Unnamed => fl!("teleport-stay-unnamed"),
             Self::Cooldown { minutes_left } => {

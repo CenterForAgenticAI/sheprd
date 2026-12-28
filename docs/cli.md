@@ -77,8 +77,10 @@ sheprd COMMAND --help      # one command
 For app-kept work and tab commands from remote Herdr 2 terminals, the managed
 shim supports scoped `tab [list]` and `tab close-finished [ID...] [--dry-run]`,
 notes, mute/status, worktree dialogs/listing, `worktree create --yes`, setup/run scripts, checkpoint
-restore, Teleport, and fan-out with scoped replies and the same confirmation
-policy. See [the remote work contract](remote-core-work.md) for host/window
+restore, Teleport, `chat new`, and fan-out with scoped replies and the same confirmation
+policy. A full `sheprd` installed on that host sends the same commands the same
+way when no app there serves the caller, so `sheprd chat new` works in a chat
+whichever computer shows it. See [the remote work contract](remote-core-work.md) for host/window
 identity, bounds, cancellation, and the full-binary-only Git commands. Remote
 tab and notes listings are restricted to the caller's workspace/host.
 
@@ -235,7 +237,7 @@ opened a network socket.
 | `machine drag NAME FROM_X FROM_Y TO_X TO_Y [--right]` | Drag with a mouse button held between two screen points |
 | `machine move NAME X Y` | Move the pointer to a screen point without clicking |
 | `machine wait NAME [--timeout S]` | Wait up to `S` seconds (default 10, at most 600) until two consecutive screen frames match. Exits 7 on timeout |
-| `machine type NAME TEXT` | Type text in the machine as from a keyboard, at most 4096 characters at once |
+| `machine type NAME TEXT\|--stdin` | Type text in the machine as from a keyboard, at most 4096 characters at once. With `--stdin`, type the text piped in, as it is: a line ending at its end presses Return, so send it with `printf %s`. Pipe a secret, such as a password, rather than putting it on the command line, which other users of the computer can list; a terminal on standard input is refused |
 | `machine key NAME KEY` | Press a key in the machine, with modifiers: `return`, `escape`, `tab`, `cmd+q`, `cmd+shift+4` |
 | `machine --host HOST VERB ...` | `open`, `start`, `claim`, `release`, `list`, `suspend`, `agent`, `exec`, `screenshot`, `click`, `scroll`, `drag`, `move`, `wait`, `type`, or `key` run by the Sheprd on another Mac this window reaches (a host ID or label), when both slots here are busy (see [Virtual Macs on other computers](#virtual-macs-on-other-computers)). Exits 6 when the user declines, 8 when HOST has no Sheprd running, is too old, or cannot be reached |
 | `orchestrator [--repo PATH]` | Show the Issues section narrowed to your checkout's project, or PATH's |
@@ -304,8 +306,8 @@ that chat.
 | `scripts [list]` | The repository's `.herdr/worktree.toml` scripts (no app needed) |
 | `scripts setup\|run` | Run one in a new tab; an unseen script still asks first. Setup first copies the ignored files `.worktreeinclude` names from the main checkout. Archive removes the worktree, so it stays behind the app's delete dialog |
 | `teleport --to HOST` | Open the teleport dialog for your linked worktree, reviewing HOST. Choose a project if prompted, optionally select ignored files, then click to confirm or press F6 followed by Enter |
-| `teleport --to auto\|HOST --when-idle --yes` | Move your own linked worktree without the dialog, to the host with the most room or to HOST, when the person [allows it](../website/docs/teleport.md#automatic-moves). Only for an agent in a Sheprd chat, as the last thing of its turn: it answers at once, and the move waits until every agent in the worktree is idle. Then the load is read again and the settings, the load and the limits decide, not the answer you got. The chat goes on by itself on the other host, or here when the move is refused or fails, and is told which, once. One move waits per worktree, for 30 minutes at most; quitting Sheprd drops it, which the chat is told once Sheprd runs again. Without `--when-idle` a working chat refuses the move, and the move is dropped if the command stops waiting. Exits 1 with the reason when it is off, HOST is not allowed, or nobody could be told; 6 when the worktree has one already |
-| `teleport --to auto\|HOST --dry-run` | What would be decided now, and why; nothing moves or is recorded. `--json` gives `from`, `to` (`null` when it would stay) and `reason`. Waits up to 40 seconds for the hosts' load. `--to auto` alone opens the dialog on the host it picks |
+| `teleport --to auto\|HOST --when-idle --yes` | Move your own linked worktree without the dialog, to the host with the most room or to HOST, unless the person [turned it off](../website/docs/teleport.md#automatic-moves). The first time work would move to a host, a card asks the person, for 5 minutes at most; an answer counts from then on. Small ignored files, such as `.env`, go along. Only for an agent in a Sheprd chat, as the last thing of its turn: it answers at once, and the move waits until every agent in the worktree is idle. Then the load is read again and the settings, the load and the limits decide, not the answer you got. The chat goes on by itself on the other host, or here when the move is refused or fails, and is told which, once. One move waits per worktree, for 30 minutes at most; quitting Sheprd drops it, which the chat is told once Sheprd runs again. Without `--when-idle` a working chat refuses the move, and the move is dropped if the command stops waiting; it does not wait for the person's answer either, and leaves the question on the card. Exits 1 with the reason when it is off, the person refused HOST, or nobody could be told; 6 when the worktree has one already |
+| `teleport --to auto\|HOST --dry-run` | What would be decided now, and why; nothing moves or is recorded. `--json` gives `from`, `to` (`null` when it would stay) and `reason`, which says when the person has yet to allow the host. Waits up to 40 seconds for the hosts' load. `--to auto` alone opens the dialog on the host it picks |
 | `teleport status`, `teleport cancel` | Your worktree's automatic move (`queued`, `deciding`, `moving`), or how the last one ended (`moved`, `stayed`); exits 4 when there is none. `cancel` drops one that waits, or stops one under way before its work runs on the other host |
 | `fan-out PROMPT [--agent KIND[:N]]...` | Open the fan-out dialog prefilled; you start it there |
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
@@ -314,6 +316,7 @@ that chat.
 | `chat commands [--pane ID]` | List the agent's slash commands, including advertised `skill:` entries, for the caller's chat or the focused chat. `--json` includes names, descriptions, hints and `complete` (false if the reply was truncated). Exits 4 for an empty list and 5 for no chat. |
 | `chat suggestions [--pane ID]` | List up to 100 distinct prompt suggestions from the loaded chat, live rail actions first and then newest replies, as in [`/suggestions`](rich-chat.md#suggested-next-message). Defaults to the caller's pane, then the focused chat. `--json` returns `pane_id` and `suggestions` with each `label`, optional `shortcut` id, optional `run` command and `sent` flag for an exact match to the next prompt. Exits 4 for no suggestions and 5 for no available chat. Requires control protocol 36. |
 | `chat shortcuts` | Your text shortcuts, the prompts every chat's composer offers (type `/`, or click **+**), with pinned shortcuts first and the rest ordered by `most_used` (default) or `manual`: each label and its text. `--json` adds each one's `id`, `title`, `uses`, and `pinned`, the list's `sort` and `updated_ms`, and `complete`, false when the list holds more text than one answer carries. The list is the same on this computer, every connected SSH host with `sheprd-remote-control`, and the phones paired with them; Settings > Text Shortcuts edits it. The phones' issue worktree prompt template, kept in the same list, is left out. Exits 4 when there are none |
+| `chat message --pane ID (--prompt TEXT \| --prompt-file PATH)` | Run as a chat's agent: tell a chat yours started on this computer something more, while it works or after it finished. It shows there as another agent's words. It goes into the running turn when that agent takes prompts mid-turn, else after it, and never stops the turn. Your chat is woken when it is done, as after `chat new` with a brief. The words go straight to that chat's program, so Sheprd need not run. ID is a pane from `chat --json` or an endpoint id; `-` reads standard input; at most 96 KB. Exits 1 when your chat did not start that one, the person stopped it, or it ended, 5 when no running chat is in the pane, and 8 when it runs an older `sheprd-acp` |
 | `chat push [on\|off] [--pane ID]` | Read or change push alerts for the live agent chat on all paired devices. Omit the pane for your own chat or the focused chat. Use `sheprd chat --json` to find a worker's pane ID. JSON reports `inbox.push_enabled` when supported. Muting includes questions and errors. Changes require confirmation on the desktop within one minute. For unattended workers use `chat new --no-push` with a brief. See [mobile controls](mobile-inbox.md). |
 | `chat inbox [settle\|snooze --until-ms UNIX_MS\|wake\|reopen\|undo\|cancel] [--pane ID]` | Inspect or organize a live [mobile inbox](mobile-inbox.md) chat through the running app. With no action, print its state. Snooze takes an absolute Unix millisecond deadline within 366 days. Cancel withdraws a pending one-time resume. The CLI cannot schedule one. |
 | `chat inbox failover AGENT [--pane ID]` | After a confirmed Codex usage limit, request [one provider switch](acp-quota-failover.md). Confirm context sharing in the chat. The new agent waits for a fresh prompt. |
@@ -450,8 +453,9 @@ not take it either.
 | `diagnostics bundle PATH` | A redacted report for a bug, with the newest crash reports (no app needed) |
 
 `config set` and `config unset` refuse the `[teleport]` keys (`auto_moves`,
-`auto_move_hosts`), whoever runs them: only the person lets agents [move
-worktrees by themselves](../website/docs/teleport.md#automatic-moves), in
+`auto_move_allowed_hosts`, `auto_move_refused_hosts`), whoever runs them: only the
+person lets agents [move worktrees by
+themselves](../website/docs/teleport.md#automatic-moves), when a card asks or in
 **Settings > General > Automatic moves**. `config get` still reads them.
 
 Find a setting by what it does, then use its dotted key with `config get` or
@@ -769,6 +773,8 @@ open "$HOME/Applications/Sheprd Host Sharing.app"
    **Until revoked** saves that agent’s access across launches. For example,
    choose it for Moltis to reconnect without a prompt or an hourly cutoff.
    **View and control** adds keyboard and pointer input in any mode.
+   **Read app windows** gives neither the display nor input: see
+   [Read app windows](#read-app-windows-while-you-work).
    Treat control as access to your logged-in account. An agent can operate
    Terminal and other apps even without direct shell, file or clipboard tools.
 3. Copy the key into the client's private bearer-token setting and choose
@@ -796,16 +802,40 @@ One session can use the Mac at a time. After five idle minutes, call
 original view or control permission. Temporary keys expire together after
 one hour, even if a saved key keeps sharing open.
 
+#### Read app windows while you work
+
+An agent whose key has **Read app windows** looks at one window at a time,
+also behind others. It brings nothing to the front, and your typing and
+pointer do not stop it. **Stop sharing**, locking the Mac and sleep do.
+After `host_request` it has three tools:
+
+| Tool | Answers |
+| --- | --- |
+| `host_apps` | the apps with windows, front to back, and each window's number, title and frame |
+| `host_read_window` | a window's elements: role, label, value, states and frame. `role`, `query` and `limit` narrow it |
+| `host_window_screenshot` | a JPEG of the window |
+
+- It can't click, type, open an app or see the whole display.
+- Any app's windows can be read, such as mail, messages, Sheprd and password
+  managers. Give this key only to an agent you trust with all of it.
+- What a password field holds is never told, but a password shown as plain
+  text is. Left out are this helper's own window, which shows new keys, and
+  windows whose app keeps them out of screen capture.
+- Windows on other desktops can often be pictured but not read. A minimized
+  window may give neither.
+- Electron apps describe their windows only once asked, so the helper asks
+  them. They may run a little slower until they are reopened.
+
 **Stop sharing** disconnects everyone and discards all temporary keys.
 Use the red menu bar control or the selected iPhone. Detected local input
-during an active session, locking the Mac, sleep or closing the window
-also stops sharing. The VM broker is independent. Relaunching the helper
+during an active session that views or controls the display also stops
+sharing, as do locking the Mac, sleep and closing the window. The VM broker is independent. Relaunching the helper
 leaves sharing off until you confirm **Start sharing** on the Mac. That
 enables all listed keys again, including saved agents.
 
 **Revoke** on the Mac removes the selected key permanently. Revoke a lost
 key and issue a new one. The helper keeps only hashes and metadata for
-saved keys in private `view.json` and `control.json` files under
+saved keys in private `view.json`, `apps.json` and `control.json` files under
 `~/Library/Application Support/so.pen.sheprd.host-sharing/`. The original
 bearer key cannot be retrieved from those files. The private server identity
 in the same directory (`host-identity.pem`) stays on this Mac. Never share
@@ -818,7 +848,7 @@ reconnecting.
 #### Approve and watch from iPhone
 
 Use matching builds of the helper, Sheprd Remote Control daemon and iOS
-app. Pair your iPhone with the Mac in Sheprd first. Before starting the
+app. An older one can’t show a **Read app windows** request, and refuses it. Pair your iPhone with the Mac in Sheprd first. Before starting the
 helper's sharing window, click **Find phones** and choose one paired device
 under **Approve and watch**. Check the device name and ID. **This Mac only**
 is the default each time. No agent token goes on the phone.
@@ -841,13 +871,17 @@ connection or the selected device is unpaired. The iPhone going offline
 alone does not end a session.
 
 To test with a simulated desktop and temporary credentials, leave port
-7476 free and run these commands after building the broker.
+7476 free and run these commands after building the broker. `read-window`
+reads a small window of its own on the real desktop, and is skipped while the
+Mac is locked or the terminal lacks the two permissions.
 
 ```sh
 python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-broker
 testdir=$(mktemp -d)
-xcrun swiftc macos/sheprd-host-sharing/{Policy,tests/main}.swift -o "$testdir/policy"
+xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,tests/main}.swift -o "$testdir/policy"
 "$testdir/policy"
+xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{AppRules,AppWindows,tests/ReadWindow}.swift -o "$testdir/read-window"
+"$testdir/read-window"
 xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/sheprd-host-sharing/{Takeover,tests/InputStop}.swift -o "$testdir/input-stop"
 "$testdir/input-stop"
 xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
@@ -912,6 +946,7 @@ sheprd machine exec test-1 -- xcodebuild -scheme App test
 sheprd machine screenshot test-1 /tmp/screen.png
 sheprd machine click test-1 1280 812
 sheprd machine type test-1 "hello"
+printf %s "$PASSWORD" | sheprd machine type test-1 --stdin
 sheprd machine key test-1 cmd+s
 ```
 

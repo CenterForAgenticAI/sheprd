@@ -121,10 +121,11 @@ fn this_computer_lands_work_in_a_kept_workspace(cx: &mut TestAppContext) {
             }]
         );
 
-        // With Herdr 1 installed and not chosen for new tabs, new work goes
+        // With Herdr 1 installed and chosen for new tabs, new work goes
         // there, which knows none of the app's workspaces; the checkout work
         // left is still one to come back to, through its mark.
         view.live.missing_installation = false;
+        view.choose_herdr_1_for_test();
         let herdr_1 = view.teleport_host(0, host);
         assert_eq!(herdr_1.lands_in, Keeper::Herdr1);
         assert_eq!(herdr_1.retired.len(), 1);
@@ -142,6 +143,7 @@ fn another_host_lands_work_in_a_kept_workspace_with_tmux_chosen(cx: &mut TestApp
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let host = Host::new(&view.endpoints[1].connection.target).unwrap();
+            view.choose_herdr_1_for_test();
             let herdr_1 = view.teleport_host(1, host.clone());
             assert_eq!(herdr_1.lands_in, Keeper::Herdr1);
 

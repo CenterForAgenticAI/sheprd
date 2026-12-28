@@ -455,7 +455,7 @@ internal fun ControlsPage() {
             update = org.sheprd.model.AutomaticUpdate(
                 "pull_requests",
                 "#7: A check failed · Conflicts with main",
-                listOf(
+                news = listOf(
                     org.sheprd.model.AutomaticUpdate.News(
                         "acme/trails#7", "https://github.com/acme/trails/pull/7",
                         listOf("A check failed", "Conflicts with main"),
@@ -466,6 +466,40 @@ internal fun ControlsPage() {
         org.sheprd.remote.ui.design.QuestionFileRow("survey.csv", false, true, true) {}
         org.sheprd.remote.ui.design.QuestionFileRow("map.csv", true, false, false) {}
         org.sheprd.remote.ui.design.QuestionFileRow("notes.txt", false, false, true) {}
+    }
+    CatalogSection("Update line") {
+        val at = 1_798_422_720_000L
+        var shown by remember { mutableStateOf(false) }
+        for ((line, news) in listOf(
+            org.sheprd.model.UpdateLine(
+                org.sheprd.model.UpdateDigest("pull_requests", "passed", "#7 · 6 checks passed"),
+                earlier = 5, isOpen = shown, fromMs = at - 660_000, toMs = at,
+            ) to "A check passed",
+            org.sheprd.model.UpdateLine(
+                org.sheprd.model.UpdateDigest("pull_requests", "failed", "#7 · A check failed"), toMs = at,
+            ) to "A check failed",
+            org.sheprd.model.UpdateLine(
+                org.sheprd.model.UpdateDigest("workers", "note", "“Fix the parser” finished"), toMs = at,
+            ) to null,
+        )) {
+            org.sheprd.remote.ui.chat.AutomaticUpdateLine(
+                line,
+                org.sheprd.model.AutomaticUpdate(
+                    line.digest.kind,
+                    news = listOf(
+                        if (news == null) {
+                            org.sheprd.model.AutomaticUpdate.News(line.digest.text)
+                        } else {
+                            org.sheprd.model.AutomaticUpdate.News(
+                                "acme/trails#7", "https://github.com/acme/trails/pull/7", listOf(news),
+                            )
+                        },
+                    ),
+                ),
+                "The whole text the agent gets.",
+                onRun = { shown = it },
+            )
+        }
     }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})

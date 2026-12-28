@@ -46,12 +46,14 @@ fn find(
     servers: &[&OsStr],
     live: impl Fn(&EndpointId) -> Option<PathBuf>,
 ) -> Result<PathBuf> {
+    // The app puts `core:` before a Herdr 2 terminal's id; records do not.
+    let recorded = pane.strip_prefix("core:").unwrap_or(pane);
     // Herdr 2's terminals keep their records apart.
     let records = [dir.to_owned(), dir.join("core")]
         .into_iter()
         .flat_map(|dir| records(&dir));
     let mut found: Vec<(bool, PathBuf)> = records
-        .filter(|record| record.pane == pane)
+        .filter(|record| record.pane == recorded)
         .filter_map(|record| {
             let own = servers.contains(&record.socket.as_os_str());
             Some((own, live(&record.endpoint)?))

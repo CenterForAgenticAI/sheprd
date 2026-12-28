@@ -205,6 +205,11 @@ impl Plan {
         }
         true
     }
+
+    /// Whether queued prompt `id` goes once the plan is read.
+    pub(in crate::session) fn sends(&self, id: CommandId) -> bool {
+        self.sending.iter().any(|(_, waiting)| *waiting == id)
+    }
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -231,11 +236,10 @@ impl<R: FnMut(Update)> Session<R> {
         id: CommandId,
     ) -> Result<(), Rejection> {
         self.save_queue(&self.transcript.queued.clone(), Some(receipt))?;
-        let sending = &mut self.budget.plan.sending;
-        if sending.iter().any(|(_, waiting)| *waiting == id) {
+        if self.budget.plan.sends(id) {
             return Ok(());
         }
-        sending.push((receipt, id));
+        self.budget.plan.sending.push((receipt, id));
         self.notice(
             NoticeLevel::Info,
             format!(

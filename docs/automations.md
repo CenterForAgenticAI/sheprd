@@ -368,10 +368,12 @@ The built-in `pr-fix-ci` sample is the first of the two above.
 
 `sheprd.on_webhook` fires when a service such as GitHub posts to the
 trigger's own URL. The delivery reaches this computer through remote
-control's relay, which forwards it still encrypted
-([plan](webhooks-plan.md)), so remote control needs `webhooks = true`
-under `[remote]`. Its `Webhooks:` line in `sheprd remote status` gives the
-address the URLs start with.
+control's first relay ([plan](webhooks-plan.md)), so remote control needs
+`webhooks = true` under `[remote]`, and the relay must take webhooks
+(`RELAY_WEBHOOKS=on`) or have a web zone. Without a web zone the relay can
+read what it passes on, though not forge what the sender signed, so keep
+`verify` on. The `Webhooks:` line in `sheprd remote status` gives the
+address the URLs start with, and says when the relay can read them.
 
 ```lua
 sheprd.on_webhook({
@@ -826,10 +828,10 @@ once and is written once the slider rests.
 `terminals` chooses what runs the agents: `"herdr"` (Herdr 1, through the
 `herdr` command line), `"herdr-core"` (Herdr 2, through its socket) or
 `"tmux"` (Sheprd's own tmux server). Without it, the daemon follows the
-terminal backend Sheprd on the same host is set to (`terminal_backend`, or
-the older `herdr_2_terminals`, in `config-gpui.local.toml`), so scheduled
-agents land where your own do. With neither, it drives Herdr 1 when `herdr`
-is installed and Herdr 2 otherwise. The daemon reads the choice again with
+terminal backend Sheprd on the same host is set to (`terminal_backend` in
+`config-gpui.local.toml`), so scheduled agents land where your own do. With
+neither, it drives Herdr 2, or Herdr 1 where `herdr` is installed and
+`herdr-core` is not. The daemon reads the choice again with
 its settings, so a change applies from the next run, and its log says which
 when it starts or changes. Each step and agent keeps the one it ran on, so a
 run's page still opens an agent, and its use is still sampled, after the

@@ -256,9 +256,11 @@ settings-general-auto-pull = Automatically pull remote Git changes
 settings-general-auto-pull-description = Fetches remotes and fast-forwards the main branch and all other branches with an upstream when clean and idle. Applies commits pushed by anyone with write access to those remotes without asking.
 settings-general-section-auto-moves = Automatic moves
 settings-general-auto-moves = Allow automatic moves
-settings-general-auto-moves-description = Lets an agent move its own worktree to a less busy device with Teleport, without asking. Only you can turn this on: commands cannot change it.
+settings-general-auto-moves-description = Lets an agent ask to move its own worktree to a less busy device with Teleport. Sheprd asks you once for each device. Commands cannot change this.
 settings-general-auto-move-hosts = Devices worktrees may move to
-settings-general-auto-move-hosts-description = None until you choose. To let work come back to this computer, turn it on too.
+settings-general-auto-move-hosts-description = Turn a device on to let any agent move its worktree there without asking, with small ignored files such as .env. To let work come back to this computer, turn it on too.
+# Under a device the person has not allowed or refused yet.
+settings-general-auto-move-asks = Sheprd asks the first time
 # $id is a device's ID, for one the settings still name.
 settings-general-auto-move-gone = { $id } (no longer saved)
 settings-general-browser-skill = Teach local agents to use browser tabs
@@ -453,6 +455,12 @@ settings-remote-idle = Forget idle devices after
 settings-remote-idle-description = A day, a week, a month, or never: how long a paired device may stay away.
 settings-remote-pair-card = Pair device
 settings-remote-pair-card-description = Show a QR code to scan with a phone, or for a computer nearby to find, then approve it.
+settings-remote-mobile-apps = Get Sheprd on your phone
+settings-remote-mobile-apps-description = Install it on your phone before pairing: from TestFlight on iPhone and iPad, or the Google Play beta on Android. On the phone itself, open sheprd.org/testflight or sheprd.org/android.
+settings-remote-mobile-apps-ios = Get the iPhone app
+settings-remote-mobile-apps-ios-note = TestFlight beta, for iPad too
+settings-remote-mobile-apps-android = Get the Android app
+settings-remote-mobile-apps-android-note = Google Play beta
 settings-remote-devices = Paired devices
 settings-remote-devices-description = Devices that can control your chats, with when each was last seen. Revoke one here.
 settings-config-local = Sheprd settings

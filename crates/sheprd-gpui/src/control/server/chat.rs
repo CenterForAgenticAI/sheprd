@@ -696,6 +696,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
 mod brief_copy;
 mod convert;
 mod inbox;
+pub(super) mod remote;
 mod resume;
 mod switch;
 

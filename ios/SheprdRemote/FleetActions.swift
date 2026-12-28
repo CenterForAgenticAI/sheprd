@@ -1,4 +1,5 @@
 import Foundation
+import SheprdRelay
 import SheprdRemoteCore
 
 private struct ReadFailures: LocalizedError {
@@ -9,6 +10,16 @@ private struct ReadFailures: LocalizedError {
 /// What the phone asks a computer to do to its chats, tabs, and
 /// workspaces, each one call to the daemon at the address its link uses.
 extension Fleet {
+    /// The phone is on another network (`NetworkMove`): sockets that look
+    /// open are on the old one, so every computer is reached afresh. Waiting
+    /// for a socket's keepalive left a computer shown as Local, and what the
+    /// person sent unanswered, for up to 18 seconds after leaving Wi-Fi.
+    func networkMoved() {
+        // The phone's round trips to relays were for the old network.
+        Task { await RelayProbes.shared.forget() }
+        for link in links.values { Task { await link.restart() } }
+    }
+
     /// Waits briefly while `device`'s link is still connecting, so an answer
     /// tapped right after opening from a notification lands once the link is up.
     func waitWhileConnecting(_ device: String, timeout: Duration = .seconds(10)) async {

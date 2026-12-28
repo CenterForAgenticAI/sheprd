@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use sheprd_chat_protocol::{Agent, Change, Command, Rejection, Settings, Status, TurnEnd};
+use sheprd_chat_protocol::{Agent, Change, Command, EntryId, Rejection, Settings, Status, TurnEnd};
 
 use super::{HarnessId, Session, Update};
 
@@ -17,7 +17,10 @@ const MINUTES_ENV: &str = "SHEPRD_CHAT_HIBERNATE_MINUTES";
 pub(super) fn uses(command: &Command) -> bool {
     !matches!(
         command,
-        Command::SetIdleSleep { .. } | Command::SetVirtualPods { .. }
+        Command::SetIdleSleep { .. }
+            | Command::SetVirtualPods { .. }
+            // Asks only whether a client that reconnected is up to date.
+            | Command::LoadOutline { before: EntryId(0) }
     )
 }
 

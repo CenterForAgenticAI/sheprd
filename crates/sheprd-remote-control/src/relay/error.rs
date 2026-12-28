@@ -26,6 +26,8 @@ pub enum Error {
     StoredKey,
     #[error("the end-to-end tunnel failed")]
     Tunnel(#[from] sheprd_tunnel::Error),
+    #[error("could not take a webhook a relay handed over")]
+    Webhook(#[source] std::io::Error),
     // keep-sorted end
 }
 

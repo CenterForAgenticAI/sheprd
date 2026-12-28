@@ -121,6 +121,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
         ChatCommand::Watch(command) => return chat_watch(command),
+        ChatCommand::Message { pane, text } => return chat_message(&pane, text),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     let failover = match &op {
@@ -533,6 +534,20 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
             })
         }
     }
+}
+
+/// `chat message`, from the chat the caller is the agent of.
+fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Result<Output> {
+    let text = crate::control::brief::read(text)?;
+    let own = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    crate::chat::message::send(own.as_deref(), pane, text)?;
+    Output::data(
+        format!(
+            "{pane} has your message. Do not wait or poll: this chat is woken when it \
+             finishes, fails, is stopped, or waits for the person"
+        ),
+        &serde_json::json!({ "sent": true, "pane": pane }),
+    )
 }
 
 /// `chat watch`, against the chat the caller is the agent of.

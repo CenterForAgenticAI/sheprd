@@ -35,7 +35,13 @@ fn no_caller_grants_automatic_moves_by_command() {
     for caller in [None, Some("HERDR_PANE_ID"), Some("HC_TERMINAL_ID")] {
         for args in [
             &["config", "set", "teleport.auto_moves", "true"][..],
-            &["config", "set", "teleport.auto_move_hosts", "[\"local\"]"],
+            &[
+                "config",
+                "set",
+                "teleport.auto_move_allowed_hosts",
+                "[\"local\"]",
+            ],
+            &["config", "set", "teleport.auto_move_refused_hosts", "[]"],
             &["config", "set", "teleport", "{ auto_moves = true }"],
             &["config", "unset", "teleport.auto_moves"],
         ] {

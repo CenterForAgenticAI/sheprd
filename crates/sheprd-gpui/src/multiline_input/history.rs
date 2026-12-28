@@ -1,6 +1,7 @@
 //! Per-composer undo. Ordinary edits swap just the field. Only operations
 //! that also changed attachments swap the file list, in the same step.
 
+use super::names::{Names, arrived, rewrite};
 use crate::text_editing::{Editing, Newlines};
 use std::{
     collections::VecDeque,
@@ -26,7 +27,15 @@ enum Draft {
 struct Snapshot {
     draft: Draft,
     files: Option<Vec<PathBuf>>,
+    /// What `draft` names the prompt's files by.
+    names: Names,
+    /// The drop this step takes back, while its files are being copied.
+    drop: Option<DropId>,
 }
+
+/// A drop whose files join the prompt later.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DropId(u64);
 
 impl Snapshot {
     fn bytes(&self) -> usize {
@@ -78,9 +87,12 @@ impl Stack {
 
 #[derive(Default)]
 pub(super) struct History {
+    /// What the text names the prompt's files by.
+    pub(super) names: Names,
     undo: Stack,
     redo: Stack,
     typing: Option<(usize, Instant)>,
+    drops: u64,
 }
 
 impl History {
@@ -119,7 +131,89 @@ impl History {
         self.undo.push(Snapshot {
             draft: Draft::Restore(edit),
             files,
+            names: self.names.clone(),
+            drop: None,
         });
+    }
+
+    /// Records a drop whose files are still to come, and names it for
+    /// [`Self::join_drop`].
+    pub(super) fn record_drop(&mut self, edit: Editing) -> DropId {
+        self.drops += 1;
+        let drop = DropId(self.drops);
+        self.record(edit, None);
+        if let Some(step) = self.undo.steps.back_mut() {
+            step.drop = Some(drop);
+        }
+        drop
+    }
+
+    /// The files of `drop` joined the prompt as `added`: one undo takes back
+    /// both. Expects the step [`Self::files_changed`] just made for them,
+    /// which this replaces.
+    pub(super) fn join_drop(&mut self, drop: DropId, added: &[PathBuf]) {
+        let stack = &mut self.undo;
+        // Undone meanwhile, or too old to be kept.
+        let Some(index) = stack.steps.iter().position(|step| step.drop == Some(drop)) else {
+            return;
+        };
+        stack.steps[index].drop = None;
+        let fits = stack
+            .steps
+            .range(index..)
+            .filter_map(|step| step.files.as_ref())
+            .all(|files| files.len() + added.len() <= sheprd_chat_protocol::MAX_ATTACHMENTS);
+        if !added.is_empty()
+            && fits
+            && stack.steps.len() > index + 1
+            && let Some(joined) = stack
+                .steps
+                .pop_back_if(|step| matches!(step.draft, Draft::Unchanged) && step.files.is_some())
+        {
+            // What the prompt held at the drop: what the first change of
+            // files since then started from, or this one.
+            let mut before = joined.files;
+            for files in stack
+                .steps
+                .range_mut(index + 1..)
+                .rev()
+                .filter_map(|step| step.files.as_mut())
+            {
+                before = Some(files.clone());
+                files.extend_from_slice(added);
+            }
+            stack.steps[index].files = before;
+        }
+        stack.bytes = stack.steps.iter().map(Snapshot::bytes).sum();
+        stack.trim();
+    }
+
+    /// Writes `edit` with `names` from here on, which `waited` for the input
+    /// method to be done; whether that changed it.
+    pub(super) fn rename(&mut self, edit: &mut Editing, names: Names, waited: bool) -> bool {
+        let old = std::mem::replace(&mut self.names, names);
+        let Some(renamed) = rewrite(edit, &old, &self.names) else {
+            return false;
+        };
+        let before = std::mem::replace(edit, renamed);
+        // Files that changed during a composition left the text to it. Now
+        // that it is written, undoing them brings back what it read.
+        let since = self.undo.steps.iter_mut().rev();
+        for step in since.take_while(|step| waited && matches!(step.draft, Draft::Unchanged)) {
+            step.draft = Draft::Restore(before.clone());
+            step.names = old.clone();
+            self.undo.bytes += before.text.len();
+        }
+        self.undo.trim();
+        true
+    }
+
+    /// The files of the batch `batch` go by `paths` from here on.
+    pub(super) fn copies_arrived(&mut self, batch: u64, paths: &[PathBuf]) {
+        arrived(&mut self.names, batch, paths);
+        for step in self.undo.steps.iter_mut().chain(&mut self.redo.steps) {
+            arrived(&mut step.names, batch, paths);
+        }
     }
 
     /// Reserve the paste's place before the save starts. The next edit
@@ -133,7 +227,7 @@ impl History {
         stack.bytes = stack.steps.iter().map(Snapshot::bytes).sum();
         // If composition already started, place the paste immediately
         // before it, using the last committed selection.
-        let (index, edit) = if edit.marked.is_some() {
+        let (index, edit, names) = if edit.marked.is_some() {
             let Some(before) =
                 stack
                     .steps
@@ -141,7 +235,7 @@ impl History {
                     .enumerate()
                     .rev()
                     .find_map(|(i, step)| match &step.draft {
-                        Draft::Restore(edit) => Some((i, edit)),
+                        Draft::Restore(edit) => Some((i, edit, step.names.clone())),
                         _ => None,
                     })
             else {
@@ -149,7 +243,7 @@ impl History {
             };
             before
         } else {
-            (stack.steps.len(), edit)
+            (stack.steps.len(), edit, self.names.clone())
         };
         if edit.text.len() * 2 + text.len() <= MAX_HISTORY_BYTES {
             stack.bytes += edit.text.len();
@@ -158,6 +252,8 @@ impl History {
                 Snapshot {
                     draft: Draft::Pending(edit.clone(), Arc::downgrade(text)),
                     files: None,
+                    names,
+                    drop: None,
                 },
             );
             stack.trim();
@@ -181,6 +277,8 @@ impl History {
         self.undo.push(Snapshot {
             draft: Draft::Unchanged,
             files: Some(files),
+            names: self.names.clone(),
+            drop: None,
         });
     }
 
@@ -223,6 +321,8 @@ impl History {
         let inline = Snapshot {
             draft: Draft::Inline(edit.clone(), Arc::unwrap_or_clone(text)),
             files: Some(before.to_vec()),
+            names: slot.names.clone(),
+            drop: None,
         };
         for list in stack
             .steps
@@ -236,6 +336,8 @@ impl History {
             Snapshot {
                 draft: Draft::Restore(edit),
                 files: None,
+                names: slot.names,
+                drop: None,
             },
         );
         stack.steps.insert(index + 1, inline);
@@ -265,6 +367,11 @@ impl History {
             (&mut self.undo, &mut self.redo)
         };
         let Some(step) = from.pop() else { return false };
+        // Files alone leave the text, and so what it was written with.
+        let names = match step.draft {
+            Draft::Unchanged => self.names.clone(),
+            _ => std::mem::replace(&mut self.names, step.names),
+        };
         let draft = match step.draft {
             Draft::Unchanged => Draft::Unchanged,
             Draft::Restore(old) => Draft::Restore(std::mem::replace(edit, old)),
@@ -277,6 +384,9 @@ impl History {
         to.push(Snapshot {
             draft,
             files: step.files.map(|old| std::mem::replace(files, old)),
+            names,
+            // A drop taken back and made again still waits for its files.
+            drop: step.drop,
         });
         true
     }

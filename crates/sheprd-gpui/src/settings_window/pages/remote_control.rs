@@ -27,6 +27,7 @@ use gpui::{prelude::*, *};
 use sheprd_remote_control::control::{Device, DeviceId};
 use std::path::PathBuf;
 
+mod mobile_apps;
 mod push_relay;
 mod relays;
 mod test_push;
@@ -618,6 +619,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .child(self.remote_pair_card(enabled, cx))
+            .child(self.remote_mobile_apps())
             .child(ui::section(
                 theme,
                 &fl!("settings-remote-section-service"),

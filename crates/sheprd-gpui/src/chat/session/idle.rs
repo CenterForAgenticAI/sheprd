@@ -9,9 +9,6 @@ use sheprd_chat_protocol::{ClientMessage, Command, CommandId};
 pub(super) struct Idle {
     /// The setting this connection has settled: sent, or found in place.
     settled: Option<u32>,
-    /// The chat's whole state came over this connection. Until then what is
-    /// known may be from before it, and be out of date.
-    current: bool,
     engaged: bool,
     /// The person came to the chat and its agent has not been seen awake.
     returned: bool,
@@ -23,7 +20,6 @@ impl Idle {
     /// A new connection knows no setting yet.
     pub(super) fn begin(&mut self) {
         self.settled = None;
-        self.current = false;
         // One sent as the last connection dropped may never have arrived.
         self.returned |= self.waking.take().is_some();
     }
@@ -33,11 +29,6 @@ impl Idle {
         if self.waking == Some(id) {
             self.waking = None;
         }
-    }
-
-    /// A snapshot arrived.
-    pub(super) fn snapshot(&mut self) {
-        self.current = true;
     }
 }
 
@@ -62,7 +53,7 @@ impl Session {
         }
         // Both commands change nothing where the chat already is as asked, so
         // they also go out while its state may be out of date.
-        let current = self.idle.current;
+        let current = self.catch_up.current();
         if self.idle.settled != Some(minutes)
             && let Some(known) = self.transcript.idle_sleep
             && ((current && known == minutes)

@@ -16,6 +16,7 @@ use crate::{
     session::{Config, Flow, HarnessId, Input, Session, Update},
 };
 
+mod auth_method;
 mod resume_lock;
 
 /// Inputs waiting for the session thread.
@@ -59,7 +60,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                 options.load.as_deref(),
                 adapter(options),
                 Some(cwd),
-                servers,
+                (options.gateway, servers),
                 options.pi_program,
             );
             built.start.args.extend(extra.iter().cloned());
@@ -75,7 +76,11 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                     .map_or_else(|| "Agent".to_owned(), |n| n.to_string_lossy().into_owned())
             }),
             // A custom command speaks ACP; the chat keeps no thread for it.
-            given: in_session(&crate::mcp::with_gateway(servers, "custom")),
+            given: in_session(&crate::mcp::with_gateway(
+                options.gateway,
+                servers,
+                "custom",
+            )),
             history: None,
             login_hint: None,
             start: Start {
@@ -100,18 +105,19 @@ fn in_session(servers: &[crate::mcp::Server]) -> crate::mcp::Given {
 
 /// A built-in agent, continuing its session `load` when set, given
 /// `servers`, the one reading its thread among them, when its harness
-/// takes MCP servers. `pi_program` starts a Pi chat with the program a
+/// takes MCP servers, and with `gateway` those of Sheprd's own list.
+/// `pi_program` starts a Pi chat with the program a
 /// restore's record names, ahead of this process's environment.
 fn builtin(
     agent: crate::agents::Agent,
     load: Option<&str>,
     adapter: bool,
     history_dir: Option<&std::path::Path>,
-    servers: &[crate::mcp::Server],
+    (gateway, servers): (bool, &[crate::mcp::Server]),
     pi_program: Option<PiProgram>,
 ) -> Agent {
     use crate::mcp::Given;
-    let servers = &crate::mcp::with_gateway(servers, agent.name());
+    let servers = &crate::mcp::with_gateway(gateway, servers, agent.name());
     let path = search_path();
     let mut env = Vec::new();
     let mut history = None;
@@ -162,87 +168,6 @@ fn search_path() -> std::ffi::OsString {
         std::env::var_os("PATH").as_deref(),
         std::env::home_dir().as_deref(),
     )
-}
-
-fn has_saved_env(agent: crate::agents::Agent, key: &str) -> bool {
-    crate::agent_auth::saved_env(agent)
-        .iter()
-        .any(|(k, _)| k == key)
-}
-
-/// Authenticates Antigravity through the ACP method the person selected, or
-/// a credential explicitly present in the chat's environment or saved env file.
-fn antigravity_auth_method() -> String {
-    let requested = std::env::var("SHEPRD_ANTIGRAVITY_AUTH_METHOD").ok();
-    antigravity_auth_method_for(
-        requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some()
-            || has_saved_env(crate::agents::Agent::Antigravity, "GEMINI_API_KEY"),
-        std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
-            && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some(),
-    )
-}
-
-fn antigravity_auth_method_for(
-    requested: Option<&str>,
-    has_api_key: bool,
-    has_cloud_project: bool,
-) -> String {
-    if let Some(method) = requested.filter(|method| !method.is_empty()) {
-        return method.to_owned();
-    }
-    if has_api_key {
-        return "gemini-api-key".to_owned();
-    }
-    if has_cloud_project {
-        return "agent-platform".to_owned();
-    }
-    "oauth-personal".to_owned()
-}
-
-/// The ACP authentication method Gemini should try when a session asks for
-/// sign-in, from an explicit override or configured credentials.
-fn gemini_auth_method() -> String {
-    let requested = std::env::var("SHEPRD_GEMINI_AUTH_METHOD").ok();
-    let use_vertex = std::env::var("GOOGLE_GENAI_USE_VERTEXAI")
-        .ok()
-        .is_some_and(|value| {
-            !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "" | "0" | "false"
-            )
-        });
-    gemini_auth_method_for(
-        requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some()
-            || has_saved_env(crate::agents::Agent::Gemini, "GEMINI_API_KEY"),
-        use_vertex
-            || (std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
-                && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some())
-            || std::env::var_os("GOOGLE_API_KEY").is_some(),
-        std::env::var_os("GOOGLE_GEMINI_BASE_URL").is_some(),
-    )
-}
-
-fn gemini_auth_method_for(
-    requested: Option<&str>,
-    has_api_key: bool,
-    has_vertex: bool,
-    has_gateway: bool,
-) -> String {
-    if let Some(method) = requested.filter(|method| !method.is_empty()) {
-        return method.to_owned();
-    }
-    if has_api_key {
-        return "gemini-api-key".to_owned();
-    }
-    if has_vertex {
-        return "vertex-ai".to_owned();
-    }
-    if has_gateway {
-        return "gateway".to_owned();
-    }
-    "oauth-personal".to_owned()
 }
 
 /// The agents a `--choose` chat offers: those installed here, and the one
@@ -565,16 +490,23 @@ pub(crate) fn run_owned(
     if options.thread.is_some() && thread.is_none() {
         anyhow::bail!("The continued conversation cannot acquire its private thread lock");
     }
-    let keeper = crate::restore::keeper(
-        target.as_ref(),
-        attach.reserved_endpoint(),
-        &options.agent,
-        adapter(&options),
-        &cwd,
-        agent_process.id(),
-        thread_id,
-    )
-    .map(|keeper| crate::restore::SharedKeeper::new(keeper, agent_process.id()));
+    // A restore record names no MCP servers, so it would bring this chat back
+    // with Sheprd's and without its starter's. Its starter restarts it.
+    let keeper = options
+        .gateway
+        .then(|| {
+            crate::restore::keeper(
+                target.as_ref(),
+                attach.reserved_endpoint(),
+                &options.agent,
+                adapter(&options),
+                &cwd,
+                agent_process.id(),
+                thread_id,
+            )
+        })
+        .flatten()
+        .map(|keeper| crate::restore::SharedKeeper::new(keeper, agent_process.id()));
     let resumer = crate::resume::from_env(&options, adapter(&options), &cwd, thread_id);
     let session_resumer = resumer.clone();
     if let Some(keeper) = &keeper
@@ -661,12 +593,12 @@ pub(crate) fn run_owned(
     let picks_dir = settings_dir.clone();
     let settings = carried_settings(harness, options.load.is_some(), &mut notices);
     let config = Config {
-        antigravity_auth_method: Some(antigravity_auth_method()),
+        antigravity_auth_method: Some(auth_method::antigravity_auth_method()),
         agent: agent.display,
         choices: harness.filter(|_| options.choose).map(choices),
         cwd: cwd.clone(),
         exit_with_agent: options.headless,
-        gemini_auth_method: Some(gemini_auth_method()),
+        gemini_auth_method: Some(auth_method::gemini_auth_method()),
         given: agent.given,
         harness,
         history,
@@ -874,7 +806,7 @@ pub(crate) fn run_owned(
                             load.as_deref(),
                             adapter,
                             None, // The live chat already has its transcript.
-                            &servers,
+                            (options.gateway, &servers),
                             options.pi_program,
                         );
                         next.start.args.extend(relaunch.args(agent));

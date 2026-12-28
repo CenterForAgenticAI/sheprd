@@ -20,6 +20,7 @@ mod draft;
 mod endpoint;
 mod error;
 pub mod excerpt;
+mod file_marker;
 pub mod find;
 mod frame;
 mod guest;
@@ -61,7 +62,7 @@ pub use agent_manage::{
 };
 pub use agents::{Agent, PI_PROGRAM_ENV, PiProgram, UnknownAgent};
 pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
-pub use automatic::{Automatic, News};
+pub use automatic::{Automatic, Digest, Mark, News, Passing};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
 pub use delta::{DeltaSnapshot, TranscriptMeta};
@@ -71,6 +72,7 @@ pub use endpoint::{
     endpoint_dir_with, endpoint_path,
 };
 pub use error::{Error, Result};
+pub use file_marker::file_markers;
 pub use frame::{
     MAX_FRAME_SIZE, encode_frame, encode_frame_into, read_frame, write_frame, write_frame_buffered,
 };
@@ -98,7 +100,7 @@ pub use rail_tab::{RailTab, RailTabs};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;
-pub use worker::{MAX_WORKER_TEXT, WorkerReport, WorkerState};
+pub use worker::{MAX_WORKER_TEXT, WorkerMessage, WorkerReport, WorkerState};
 
 #[cfg(test)]
 mod tests;

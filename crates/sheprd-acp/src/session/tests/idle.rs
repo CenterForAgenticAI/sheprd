@@ -322,6 +322,9 @@ fn a_clients_idle_time_counts_from_the_last_use_and_is_no_use_itself() {
     let used = chat.session.idle.last_used;
     command(&mut chat, set(10));
     command(&mut chat, Command::SetVirtualPods { on: false });
+    // A client that reconnected asks whether it is up to date.
+    let before = sheprd_chat_protocol::EntryId(0);
+    command(&mut chat, Command::LoadOutline { before });
     assert_eq!(chat.session.idle.last_used, used);
     assert!(!chat.session.idle_at(later(9), |_, _| true));
     command(&mut chat, set(0));

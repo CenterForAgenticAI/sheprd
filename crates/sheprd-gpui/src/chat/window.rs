@@ -328,6 +328,7 @@ impl SheprdWindow {
                 Status::Exited { restarts: true, .. }
             )
             .then(|| pane.session.transcript().agent.clone());
+            pane.sync_markers(cx);
             // The selected command shows as ghost text after the typed name.
             let text = composer.read(cx).text();
             if pane.long_form.open {

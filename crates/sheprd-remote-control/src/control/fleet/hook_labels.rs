@@ -1,7 +1,8 @@
 //! Where each computer of the fleet takes webhooks
-//! (`docs/webhooks-plan.md`, Many computers): the names `HOOKS.HOST.ZONE`
-//! its hook URLs start with, so another computer can say whose a
-//! repository's webhook is. Never a hook's token or secret.
+//! (`docs/webhooks-plan.md`, Many computers): the names its hook URLs start
+//! with, `HOOKS.HOST.ZONE` or `RELAY/hooks/ROUTE`, so another computer can
+//! say whose a repository's webhook is. Never a hook's token or secret, nor
+//! the secret in a computer's address on a relay.
 //!
 //! Each computer signs its own with its fleet key, and any member may pass
 //! them on, so the tree the fleet syncs along carries them and none can

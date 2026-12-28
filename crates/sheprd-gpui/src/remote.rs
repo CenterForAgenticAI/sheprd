@@ -21,6 +21,8 @@ pub(crate) mod host_push;
 mod indicator;
 pub(crate) use indicator::MENU_WIDTH;
 pub(crate) mod links;
+mod mobile_app;
+pub(crate) use mobile_app::MobileApp;
 pub(crate) mod nearby;
 pub(crate) mod program;
 pub(crate) mod public_relays;

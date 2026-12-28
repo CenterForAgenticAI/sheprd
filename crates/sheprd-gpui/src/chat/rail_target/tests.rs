@@ -36,6 +36,11 @@ fn a_pane_names_its_live_chat_in_either_herdr() {
 
     assert_eq!(find(dir.path(), "w1:p2", &[], up).unwrap(), address(&live));
     assert_eq!(find(dir.path(), "t1c", &[], up).unwrap(), address(&core));
+    // As `sheprd chat` lists it.
+    assert_eq!(
+        find(dir.path(), "core:t1c", &[], up).unwrap(),
+        address(&core)
+    );
     assert!(matches!(
         find(dir.path(), "w9:p9", &[], up),
         Err(Error::NoPaneChat(pane)) if pane == "w9:p9"

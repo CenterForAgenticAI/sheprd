@@ -4,7 +4,7 @@ use sheprd_automation::report::Terminals;
 use sheprd_backend::TerminalBackend;
 
 #[test]
-fn reads_the_desktop_choice_and_its_older_setting() {
+fn reads_the_desktop_choice_and_not_its_older_switch() {
     assert_eq!(
         backend_in("terminal_backend = 'tmux'"),
         Some(TerminalBackend::Tmux)
@@ -14,13 +14,12 @@ fn reads_the_desktop_choice_and_its_older_setting() {
         Some(TerminalBackend::Core)
     );
     assert_eq!(
-        backend_in("herdr_2_terminals = true"),
-        Some(TerminalBackend::Core)
-    );
-    assert_eq!(
-        backend_in("herdr_2_terminals = false"),
+        backend_in("terminal_backend = 'herdr-1'"),
         Some(TerminalBackend::Herdr)
     );
+    // Herdr 1 selected before Herdr 2 became the default.
+    assert_eq!(backend_in("terminal_backend = 'herdr'"), None);
+    assert_eq!(backend_in("herdr_2_terminals = false"), None);
     assert_eq!(backend_in("layout = 'compact'"), None);
     assert_eq!(backend_in("terminal_backend = 'other'"), None);
 }
@@ -47,12 +46,12 @@ fn overrides_win_and_a_managed_file_is_never_read() {
 
     let personal = tempfile::tempdir().unwrap();
     let path = personal.path().join("config-gpui.toml");
-    std::fs::write(&path, "herdr_2_terminals = true\n").unwrap();
+    std::fs::write(&path, "terminal_backend = 'herdr-core'\n").unwrap();
     assert_eq!(settings_backend(&path), Some(TerminalBackend::Core));
 }
 
 #[test]
-fn the_daemon_setting_wins_over_the_desktop_then_herdr_1_is_the_fallback() {
+fn the_daemon_setting_wins_over_the_desktop_then_herdr_1_only_where_it_is_alone() {
     let pinned = Settings {
         terminals: Some(Terminals::HerdrCore),
         ..Settings::default()
@@ -61,7 +60,7 @@ fn the_daemon_setting_wins_over_the_desktop_then_herdr_1_is_the_fallback() {
     assert_eq!(drive.terminals(), Terminals::HerdrCore);
 
     let open = Settings::default();
-    for (desktop, installed, expected) in [
+    for (desktop, herdr_alone, expected) in [
         (Some(TerminalBackend::Sheprd), true, Terminals::Sheprd),
         (Some(TerminalBackend::Tmux), true, Terminals::Tmux),
         (Some(TerminalBackend::Core), true, Terminals::HerdrCore),
@@ -69,8 +68,8 @@ fn the_daemon_setting_wins_over_the_desktop_then_herdr_1_is_the_fallback() {
         (None, true, Terminals::Herdr),
         (None, false, Terminals::HerdrCore),
     ] {
-        let drive = Drive::choose(&open, desktop, installed);
-        assert_eq!(drive.terminals(), expected, "{desktop:?} {installed}");
+        let drive = Drive::choose(&open, desktop, herdr_alone);
+        assert_eq!(drive.terminals(), expected, "{desktop:?} {herdr_alone}");
     }
 }
 

@@ -5,10 +5,14 @@
 //! shade off the background with no border, its settings along the foot.
 
 use super::{
-    super::{Hues, agent_icon},
-    ChatLayout, ComposerParts, Look, Row, Sender, Side, sender_of, side, summary_row,
+    super::{Hues, agent_icon, automatic::update_color},
+    ChatLayout, ComposerParts, Look, Row, Side, sender_of, side, summary_row,
 };
-use crate::{config::corners, notifications::safe_text};
+use crate::{
+    chat::updates::UpdateLine,
+    config::{Theme, corners},
+    notifications::safe_text,
+};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Entry, EntryKind, NoticeLevel, ToolStatus};
 
@@ -25,8 +29,17 @@ impl ChatLayout for Timeline {
             return summary_row(row, look, SPACING + 4.);
         };
         let speaker = row.speaker();
+        let id = row.entry.id.0;
         let theme = look.theme;
         let line = rgb(crate::config::mix(theme.background, theme.foreground, 22));
+        // The reply right under an update's line goes on from it unmarked.
+        let answer = row.answers_update();
+        let speaker = speaker && !answer;
+        let mark = match row.update {
+            Some(update) => Some(update_mark(id, update, theme)),
+            None if answer && matches!(row.entry.kind, EntryKind::Agent { .. }) => None,
+            None => Some(mark(row.entry, speaker, row.agent, look)),
+        };
         let gutter = div()
             .flex_none()
             .w(px(GUTTER))
@@ -36,10 +49,10 @@ impl ChatLayout for Timeline {
             .child(
                 div()
                     .w(px(1.))
-                    .h(px(SPACING))
+                    .h(px(if answer { 0. } else { SPACING }))
                     .when(row.previous.is_some(), |segment| segment.bg(line)),
             )
-            .child(mark(row.entry, speaker, row.agent, look))
+            .children(mark)
             .child(
                 div()
                     .flex_1()
@@ -47,10 +60,8 @@ impl ChatLayout for Timeline {
                     .when(row.next.is_some(), |segment| segment.bg(line)),
             );
         let selector = row.speaker_selector();
-        // An update's own line says who sent it.
-        let update = matches!(row.sender(), Some(Sender::Sheprd(_)));
         let color = row.sender().map(|sender| sender.color(theme));
-        let label = (speaker && !update).then(|| {
+        let label = (speaker && row.update.is_none()).then(|| {
             let name = match this_side {
                 Side::User => row.user_name(),
                 Side::Agent => safe_text(row.agent, 80),
@@ -76,13 +87,17 @@ impl ChatLayout for Timeline {
                         .flex_col()
                         .gap(px(2.))
                         .pl(px(10.))
-                        .pt(px(SPACING))
+                        .pt(px(if answer { 0. } else { SPACING }))
                         .pb(px(2.))
                         .children(label)
                         .child(row.content),
                 ),
         )
         .into_any_element()
+    }
+
+    fn places_updates(&self) -> bool {
+        true
     }
 
     fn composer(&self, parts: ComposerParts, look: &Look<'_>) -> Div {
@@ -112,14 +127,33 @@ impl ChatLayout for Timeline {
     }
 }
 
+/// An update's mark: what its news comes to, on a wash of its color.
+fn update_mark(id: u64, update: &UpdateLine, theme: &Theme) -> Div {
+    let color = update_color(update, theme);
+    div()
+        .debug_selector(move || format!("chat-avatar-{id}"))
+        .flex_none()
+        .size(px(GUTTER))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgb(crate::config::mix(theme.background, color, 16)))
+        .child(
+            svg()
+                .path(update.icon())
+                .size(px(12.))
+                .text_color(rgb(color)),
+        )
+}
+
 /// The gutter's mark for an entry: an avatar where the speaker changes,
 /// else a dot colored by the entry's state.
 fn mark(entry: &Entry, speaker: bool, agent: &str, look: &Look<'_>) -> Div {
     let theme = look.theme;
     let hues = Hues::of(theme);
     let sender = sender_of(&entry.kind);
-    // Each update keeps its mark, which is all that tells its kind.
-    if speaker || matches!(sender, Some(Sender::Sheprd(_))) {
+    if speaker {
         let (icon, fill, ink) = match (sender, side(&entry.kind)) {
             (Some(sender), _) => (
                 sender.icon(),

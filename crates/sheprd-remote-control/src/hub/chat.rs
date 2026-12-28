@@ -103,6 +103,12 @@ pub(crate) struct Summary {
     /// The start of the first prompt sent, on one line: what a row calls a
     /// chat its agent has not titled.
     pub(crate) first_prompt: Option<String>,
+    /// The start of the person's latest prompt, for a chat whose title an
+    /// update took.
+    pub(crate) last_prompt: Option<String>,
+    /// The update Sheprd sent that woke the latest turn, when no words of
+    /// the person's are in it.
+    pub(crate) update: Option<sheprd_chat_protocol::Digest>,
     /// What the chat's agent last said of where it stands, when asked.
     pub(crate) row_summary: Option<crate::hub::RowSummary>,
     pub(crate) turn_started_ms: Option<u64>,
@@ -117,17 +123,24 @@ pub(crate) struct Summary {
 }
 
 /// The start of the first prompt in `transcript` that says anything, on
-/// one line.
+/// one line. What Sheprd itself wrote is not a prompt here.
 pub(crate) fn first_prompt(transcript: &Transcript) -> Option<String> {
-    transcript
-        .entries
-        .iter()
-        .find_map(|entry| match &entry.kind {
-            sheprd_chat_protocol::EntryKind::User { text, .. } => {
-                sheprd_client::text::caption(text).map(|body| excerpt(body, 80))
-            }
-            _ => None,
-        })
+    transcript.entries.iter().find_map(prompt)
+}
+
+/// The start of the latest one.
+pub(crate) fn last_prompt(transcript: &Transcript) -> Option<String> {
+    transcript.entries.iter().rev().find_map(prompt)
+}
+
+fn prompt(entry: &sheprd_chat_protocol::Entry) -> Option<String> {
+    let sheprd_chat_protocol::EntryKind::User { text, guest, .. } = &entry.kind else {
+        return None;
+    };
+    if guest.is_none() && sheprd_chat_protocol::Automatic::of(text).is_some() {
+        return None;
+    }
+    sheprd_client::text::caption(text).map(|body| excerpt(body, 80))
 }
 
 /// The first `limit` characters of `text` on one line.
@@ -415,6 +428,8 @@ impl Chat {
             questions: transcript.permissions.len(),
             last_text: crate::control::agent_rows::last_answer(transcript),
             first_prompt: first_prompt(transcript),
+            last_prompt: last_prompt(transcript),
+            update: sheprd_chat_protocol::Digest::of_latest_turn(transcript),
             row_summary: lock(&self.row_summary).clone(),
             turn_started_ms: transcript.turn.map(|turn| turn.started_ms),
             last_turn_ended_ms: transcript.last_turn_ended_ms(),

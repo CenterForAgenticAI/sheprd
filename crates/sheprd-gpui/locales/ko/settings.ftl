@@ -237,9 +237,11 @@ settings-general-auto-pull = 원격 Git 변경 사항 자동으로 가져오기
 settings-general-auto-pull-description = 저장소가 깨끗하고 유휴 상태일 때 원격을 fetch하고, main 브랜치와 업스트림이 있는 다른 모든 브랜치를 fast-forward합니다. 그 원격에 쓰기 권한이 있는 누구든 푸시한 커밋을 묻지 않고 적용합니다.
 settings-general-section-auto-moves = 자동 이동
 settings-general-auto-moves = 자동 이동 허용
-settings-general-auto-moves-description = 에이전트가 묻지 않고 Teleport로 자신의 워크트리를 덜 바쁜 기기로 옮길 수 있게 합니다. 직접 켜야만 하며, 명령으로는 바꿀 수 없습니다.
+settings-general-auto-moves-description = 에이전트가 Teleport로 자신의 워크트리를 덜 바쁜 기기로 옮기도록 요청할 수 있게 합니다. Sheprd는 기기마다 한 번 묻습니다. 명령으로는 바꿀 수 없습니다.
 settings-general-auto-move-hosts = 워크트리를 옮길 수 있는 기기
-settings-general-auto-move-hosts-description = 선택하기 전에는 없습니다. 작업이 이 컴퓨터로 돌아오게 하려면 이 컴퓨터도 켜세요.
+settings-general-auto-move-hosts-description = 기기를 켜면 모든 에이전트가 묻지 않고 .env 같은 작은 무시된 파일과 함께 워크트리를 그곳으로 옮길 수 있습니다. 작업이 이 컴퓨터로 돌아오게 하려면 이 컴퓨터도 켜세요.
+# 사용자가 아직 허용하거나 거부하지 않은 기기 아래에 표시됩니다.
+settings-general-auto-move-asks = 처음에 Sheprd가 묻습니다
 # $id is a device's ID, for one the settings still name.
 settings-general-auto-move-gone = { $id } (더 이상 저장되어 있지 않음)
 settings-general-browser-skill = 로컬 에이전트에게 브라우저 탭 쓰는 법 알려 주기
@@ -405,6 +407,12 @@ settings-remote-idle = 사용하지 않는 기기 잊기
 settings-remote-idle-description = 하루, 일주일, 한 달, 안 함 중에서 페어링한 기기가 얼마나 오래 연결하지 않아도 되는지 정합니다.
 settings-remote-pair-card = 기기 페어링
 settings-remote-pair-card-description = 휴대전화로 스캔하거나 근처 컴퓨터에서 찾을 수 있도록 QR 코드를 표시한 뒤 페어링을 승인합니다.
+settings-remote-mobile-apps = 휴대폰에서도 Sheprd 사용하기
+settings-remote-mobile-apps-description = 페어링하기 전에 휴대폰에 설치하세요. iPhone과 iPad는 TestFlight에서, Android는 Google Play 베타에서 받습니다. 휴대폰에서 직접 sheprd.org/testflight 또는 sheprd.org/android를 열어도 됩니다.
+settings-remote-mobile-apps-ios = iPhone 앱 받기
+settings-remote-mobile-apps-ios-note = TestFlight 베타, iPad도 지원
+settings-remote-mobile-apps-android = Android 앱 받기
+settings-remote-mobile-apps-android-note = Google Play 베타
 settings-remote-devices = 페어링한 기기
 settings-remote-devices-description = 채팅을 제어할 수 있는 기기와 각 기기를 마지막으로 본 때입니다. 여기에서 권한을 취소합니다.
 settings-config-local = Sheprd 설정

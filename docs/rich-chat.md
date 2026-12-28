@@ -37,6 +37,14 @@ muted until you point at them. **OpenCode** uses the terminal's font, draws
 prompts and open tool calls as tinted blocks behind a bar, folds finished calls
 to one line, and adds a status row under the composer.
 
+When Sheprd wakes the agent itself, with news of a pull request the chat
+watches or a report from an agent it started, the turn starts with one line
+rather than a message: an icon, `#7 · A check failed`, and when it ended.
+**Timeline** sets it on its line; the other layouts draw it as a divider.
+Updates that say only that more checks passed share one line with their count.
+Click a line for the replies, **Open pull request** and **Full text**. A turn
+that failed, changed files or shows a card never folds away.
+
 Once your prompt scrolls away, every layout pins it over the top of the
 conversation, drawn in that layout's style and cut to two lines. Reading back
 through earlier turns pins the prompt of the turn you are in. Click it to go to
@@ -1042,6 +1050,8 @@ and a choice from slash completion replaces the query. Next chips send in one
 click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
 keeps the **+** menu open. Cmd/Ctrl-Enter does the same for a selected shortcut
 above **Attach files** or in the **Text shortcuts** submenu.
+While the agent works, commands stay in the list, marked **Queued until this
+turn finishes**: send one and it waits in the queue, then runs in a turn of its own.
 When the agent offers a model picker and no `/model` command, that row
 opens the native picker while idle.
 
