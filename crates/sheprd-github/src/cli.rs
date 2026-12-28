@@ -21,7 +21,8 @@ const OUTPUT_LIMIT: usize = 16 * 1024;
 
 /// The GitHub CLI's token for github.com. Blocks on a subprocess: call it
 /// from a background worker.
-/// Call only after the user explicitly chose this host's GitHub CLI sign-in.
+/// Call only after the user explicitly chose this host's GitHub CLI sign-in,
+/// or for the daemon's own pull request badges while Sheprd is away.
 /// The credential stays in memory; callers must never forward it to a client.
 pub fn token() -> Result<SecretString> {
     if crate::transport::installed() {

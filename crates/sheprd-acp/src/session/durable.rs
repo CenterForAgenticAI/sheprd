@@ -41,7 +41,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.hold_queue();
             return;
         }
-        self.steering.clear();
+        self.keep_prepared(|_| false);
         self.hook_steer.clear_pending();
         if !self.transcript.queued.is_empty() {
             self.queue_changed(Vec::new());
@@ -245,7 +245,7 @@ impl<R: FnMut(Update)> Session<R> {
             return false;
         }
         self.hook_steer.clear_pending();
-        self.steering.clear();
+        self.keep_prepared(|_| false);
         let mut waiting = self.transcript.queued.clone();
         if let Some(active) = &self.journal.active {
             if let Some(origin) = active.origin.clone() {
@@ -259,6 +259,7 @@ impl<R: FnMut(Update)> Session<R> {
                 row.steered = false;
             }
             if self.commit_turns(&waiting, None, None).is_ok() {
+                self.stop_stands();
                 self.queue_changed(waiting);
                 self.review_notice();
             }

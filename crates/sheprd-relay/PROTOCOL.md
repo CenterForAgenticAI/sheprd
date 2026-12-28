@@ -60,6 +60,7 @@ from it but a stable pseudonym, so making one per relay is better still.
 | `web` | Optional, absent when off: `{"zone":"fra1.sheprd-relay.dev"}`, the zone the relay's web shares are reached under (Web shares) |
 | `static_share_max_secs` | Optional, absent when disabled: longest lifetime in seconds the relay keeps an encrypted [static snapshot](#static-snapshots) in memory (defaults to 3600 on public relays, 86400 on private relays, ceiling 604800) |
 | `install_links` | Optional, `false` when absent: the relay serves [install links](#install-links) |
+| `webhooks` | Optional, `false` when absent: the relay takes [webhooks](#webhooks) for its listeners |
 
 `GET /healthz` answers `ok`, for uptime checks.
 
@@ -459,6 +460,54 @@ answers 404. The listener answers that session in the clear, not end to
 end: the app's length as 8 bytes, big-endian (0 when it has nothing), then
 that many bytes, which the relay sends on as the response. Fetches count
 against the caller's dial rate.
+
+## Webhooks
+
+A relay whose operator turns them on (`--webhooks on`, which needs
+`--public-host`) takes webhooks for its listeners at its own name. A service
+such as GitHub posts over plain HTTPS, so the relay can read what it passes
+on; it keeps and logs none of it. A listener that can use a web share
+instead, on a relay with a zone, should.
+
+The address is a route and a 32-byte secret, base64url, then a token of 43
+base64url characters that is the listener's own business:
+
+```text
+POST /hooks/{route}/{secret}/h/{token}
+```
+
+The dial key comes from the secret as for install links, under the context
+`"sheprd-relay/hooks-dial/v1\0"`. The listener names its public half among
+its dial keys for as long as it takes webhooks. Use a secret per relay.
+
+The relay opens a session with that key, which counts against the listener's
+address, not the sender's. The listener must recognise the key and treat the
+session as one delivery and nothing else. It is in the clear, two frames
+from the relay and one back, each a length (4 bytes, big-endian) and that
+many bytes:
+
+```text
+relay    → {"token":"…","headers":[["x-github-event","ping"]],"query":"a=b","sender":"203.0.113.7:0","received_at":1798329600}
+relay    → the body, exactly as sent
+listener → {"status":202}
+```
+
+`query` and `sender` may be absent. Cookies and headers that belong to one
+connection or a proxy are left out. The status is one of 200, 202, 401, 404,
+413, 429 and 503; the relay returns it with no body.
+
+| Answer from the relay itself | Why |
+| --- | --- |
+| 404 | The address is malformed, or webhooks are off |
+| 503 | No listener names the key now (off, or never was), or it has too much under way |
+| 411, 413, 414, 415, 431 | No `Content-Length`; a body over 1 MiB; a query too long; a media type other than JSON or a form; over 64 headers or 16 KiB of them |
+| 429 | Over 600 a minute for one listener |
+| 408, 504 | The body took over 5 seconds; all of it over 9 |
+| 502 | The listener answered nothing the relay understands |
+
+None of these counts toward a ban, as many listeners share one sender's
+address. At most 4 deliveries reach a listener at once; others wait.
+
 ## Message framing (optional)
 
 A session carries bytes. Peers that want messages can use this framing,
@@ -530,7 +579,9 @@ that hits one gets `limited`, 429, or 503, and should back off and retry.
   - the `relay-banned` header (older relays send only
     `sheprd-relay-banned`);
   - web shares (older relays answer the messages `malformed` and close,
-    so read `web` in `/v1/info` before sending them).
+    so read `web` in `/v1/info` before sending them);
+  - webhooks (older relays answer the route 404, so read `webhooks` in
+    `/v1/info` before giving out an address).
 - A renamed context label would be a new protocol version, accepted beside
   the old one, never a replacement.
 
@@ -554,6 +605,10 @@ Route and session ids travel in URL paths (`/v1/dial/{route}`,
 
 With install links on, it also sees, and could keep, the apps fetched
 through them, and the links' secrets, which are in their URLs.
+
+With webhooks on, it also sees, and could keep, every webhook sent through
+it and its URL. It could then post to that URL itself, so a listener must
+check the sender's signature.
 
 ## Test vectors
 

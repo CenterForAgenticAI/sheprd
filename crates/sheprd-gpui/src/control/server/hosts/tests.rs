@@ -22,6 +22,7 @@ mod pr_create;
 mod pr_create_core;
 mod quota;
 mod quota_accounts;
+mod rank;
 mod remote_update;
 mod security;
 mod security_open;

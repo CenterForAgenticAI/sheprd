@@ -96,6 +96,7 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
+        let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {
             Command::BoundPrompt {
                 endpoint,
@@ -200,12 +201,14 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id: target } => self.unqueue(id, target),
             Command::SendNow { id: target } => self.send_now(id, target),
+            Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
                 self.set_auto_accept(on);
                 Ok(())
             }
             Command::StopActivity { call_id } => self.stop_activity(&call_id),
+            Command::RunCommand { line } => self.run_command(&line),
             Command::SetAgent { agent } => self.set_agent(agent),
             Command::SwitchAgent {
                 agent,
@@ -214,6 +217,8 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::ReportWorker { report } => self.hear_worker(id, &report),
+            Command::MessageWorker { message } => self.hear_creator(id, &message),
+            Command::HearMove { news } => self.hear_move(id, &news),
             Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
             Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
             Command::WatchCpu { below, seconds } => self.watch_cpu(below, seconds),
@@ -241,6 +246,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
+        self.person_prompted(theirs, turn);
         self.ack(conn, id, rejected);
     }
 
@@ -403,6 +409,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
             .running(crate::context::Running::of(&self.transcript));
+        self.context.shared(self.shared());
         self.context.rail_tabs(super::rail_tabs::note(
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),
@@ -470,9 +477,17 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let mut images = Vec::new();
         let mut by_path = Vec::new();
-        for (path, item) in prepared {
+        let markers = sheprd_chat_protocol::file_markers(attachments.iter().map(Attachment::name));
+        for ((path, item), marker) in prepared.into_iter().zip(markers) {
             if item.image.is_none() {
                 by_path.push(std::path::PathBuf::from(path));
+            }
+            // A picture goes out as bytes alone, so one the text points at
+            // is named by its place among the pictures: some agents take
+            // those apart from the text.
+            if item.image.is_some() && text.contains(&marker) {
+                let label = format!("Attached picture {} is {marker}.", images.len() + 1);
+                blocks.push(wire::ContentBlock::Text(wire::TextContent::new(label)));
             }
             images.extend(item.image);
             if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {
@@ -525,6 +540,7 @@ impl<R: FnMut(Update)> Session<R> {
     pub(super) fn send_outgoing(&mut self, outgoing: Outgoing) {
         let Some(session) = self.acp_session.clone() else {
             self.refund_budget();
+            self.context.unsent(outgoing.sent.as_deref());
             if let Some(handoff) = outgoing.handoff {
                 self.thread.restore_handoff(handoff);
             }
@@ -540,6 +556,7 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         } = outgoing;
+        let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
@@ -569,7 +586,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && !self.runs_command(&shown);
-            (self.report)(Update::Prompt(shown));
+            self.report_prompt(shown, guest.is_some());
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();
             }
@@ -586,6 +603,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.status(Status::Working);
         } else {
             self.refund_budget();
+            self.context.unsent(note.as_deref());
             if let Some(handoff) = handoff {
                 self.thread.restore_handoff(handoff);
             }
@@ -827,25 +845,6 @@ impl<R: FnMut(Update)> Session<R> {
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
-        }
-        Ok(())
-    }
-
-    fn upsert_worktree_rail_panel(
-        &mut self,
-        panel: sheprd_chat_protocol::WorktreeRailPanel,
-    ) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.upsert(&panel)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
-        Ok(())
-    }
-
-    fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.remove(id)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
         }
         Ok(())
     }

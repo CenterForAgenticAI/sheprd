@@ -27,6 +27,11 @@ pub struct PullRequests {
     /// out. An older app or daemon sends none.
     #[serde(default)]
     pub absent: Vec<AbsentPullRequest>,
+    /// Whether anything keeps these current: Sheprd open there, or the
+    /// daemon's own lookups. Told only to another computer; an older daemon
+    /// does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub rail: std::collections::BTreeMap<String, crate::control::recommendations::RailFacts>,
 }
@@ -134,6 +139,14 @@ pub struct UncommittedCheckout {
 }
 
 impl PullRequests {
+    /// Whether another computer may show these instead of its own lookups:
+    /// something keeps them current, and at least one lookup finished. A
+    /// daemon with neither would hide every pull request.
+    pub fn stands(&self) -> bool {
+        self.live != Some(false)
+            && !(self.entries.is_empty() && self.absent.is_empty() && self.unopened.is_empty())
+    }
+
     pub fn valid(&self) -> bool {
         !self.boot_id.is_empty()
             && self.boot_id.len() <= 128

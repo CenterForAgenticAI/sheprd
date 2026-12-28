@@ -7,7 +7,7 @@ import XCTest
 /// `design/components/fixtures`, which the desktop and Android replay too.
 @MainActor
 final class ChatComponentTests: XCTestCase {
-    private static let names = ["merge", "kit", "nothing"]
+    private static let names = ["merge", "kit", "nothing", "shell"]
     private var fixtures: URL {
         URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "design/components/fixtures")
@@ -69,6 +69,17 @@ final class ChatComponentTests: XCTestCase {
                 XCTAssertEqual(workspace.warnings, [:], "\(name) \(index)")
             }
         }
+    }
+
+    func testAButtonRunsTheCommandItShows() async throws {
+        let components = ChatComponents()
+        let component = components.component("md/1/0", source: try source("shell"))
+        let workspace = try await settled(component)
+        workspace.send(.fields(["shell": .string("just test")]), to: Workspace.shell)
+        try await settled(component)
+        XCTAssertNil(component.problem)
+        XCTAssertEqual(components.takeLines(), ["just test"])
+        XCTAssertEqual(components.results, [])
     }
 
     func testATapPutsItsResultInTheMessageBox() async throws {

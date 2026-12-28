@@ -364,7 +364,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.hook_steer.reset(false);
         // Prompts sent to the old agent go to the new one afresh, with the
         // conversation it is handed.
-        self.steering.clear();
+        self.keep_prepared(|_| false);
         self.legacy_model_option = false;
         self.cancel_sign_in();
         self.pending.clear();
@@ -385,6 +385,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut transcript = Transcript::new(self.config.agent.clone());
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
+        transcript.runs_commands = self.transcript.runs_commands;
         self.inbox = super::inbox::Local::default();
         transcript.inbox = Some(
             self.transcript

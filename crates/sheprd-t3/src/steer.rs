@@ -309,12 +309,16 @@ pub fn dispatch(
         Command::SetAutoAccept { .. }
         | Command::SetAgent { .. }
         | Command::SwitchAgent { .. }
+        | Command::RunCommand { .. }
         | Command::AddPullRequest { .. }
         | Command::ReportWorker { .. }
+        | Command::MessageWorker { .. }
+        | Command::HearMove { .. }
         | Command::WatchPullRequest { .. }
         | Command::UnwatchPullRequest { .. }
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
+        | Command::SetShared { .. }
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }

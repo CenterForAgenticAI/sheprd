@@ -83,6 +83,7 @@ fn shared(source: Source) -> Shared {
         public_host: None,
         share_viewer: false,
         install_links: false,
+        webhooks: false,
         quic: None,
         source,
     }

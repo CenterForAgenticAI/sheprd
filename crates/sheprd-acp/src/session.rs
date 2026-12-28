@@ -32,6 +32,8 @@ mod rail_panels;
 mod rail_tabs;
 mod repositories;
 mod reset;
+mod runs;
+mod sharing;
 mod sign_in;
 mod steer;
 mod temporary;
@@ -39,10 +41,12 @@ mod thread;
 mod totals;
 mod watch;
 mod watchdog;
+mod woken;
 mod worktree_rail;
 
 pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
+pub(crate) use pull_requests::ask;
 pub(crate) use totals::keep_from;
 
 use std::{
@@ -269,6 +273,7 @@ struct Subscriber {
     floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
     media_budget: media::MediaBudget,
+    shares: sharing::Shares,
     virtual_pods: bool,
     outbox: Sender<ServerMessage>,
 }
@@ -366,6 +371,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// for their words that comes next takes.
     replayed_note: Option<String>,
     report: R,
+    /// The person's own commands still running.
+    runs: runs::Runs,
     /// The repositories of the folders this turn's commands ran in.
     repositories: repositories::Repositories,
     seq: u64,
@@ -395,6 +402,7 @@ impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn new(mut config: Config, outbox: rpc::Outbox, report: R) -> Self {
         let mut transcript = Transcript::new(config.agent.clone());
         transcript.prompt_delivery_v1 = true;
+        transcript.runs_commands = cfg!(unix);
         transcript.inbox = Some(sheprd_chat_protocol::inbox::State::new());
         transcript.draft = Some(Draft::default());
         // The saved conversation keeps Sheprd's notes; the chat shows the
@@ -563,6 +571,7 @@ impl<R: FnMut(Update)> Session<R> {
             ready: false,
             replayed_note: None,
             report,
+            runs: runs::Runs::default(),
             repositories: repositories::Repositories::default(),
             seq: 0,
             shared: library::Shared::default(),
@@ -720,6 +729,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.watches.deadline())
             .chain(self.pictures.deadline())
             .chain(self.budget.deadline())
+            .chain(self.runs.deadline())
             .min()
     }
 
@@ -740,6 +750,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.poll_watches(now);
         self.poll_pictures(now);
+        self.poll_runs(now);
         self.poll_plan(now);
         self.poll_watchdog(now);
     }
@@ -876,8 +887,7 @@ impl<R: FnMut(Update)> Session<R> {
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
         // A prompt that left the queue, withdrawn or dropped, keeps nothing
         // it was prepared with.
-        self.steering
-            .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
+        self.keep_prepared(|id| queued.iter().any(|waiting| waiting.id == id));
         self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
     }

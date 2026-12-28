@@ -15,12 +15,13 @@ use crate::i18n::fl;
 use crate::{
     SheprdWindow,
     config::{corners, mix},
+    fonts::StyledFont,
     motion,
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{Command, EntryId};
-use sheprd_remote_control::control::autopilot::Phase;
+use sheprd_chat_protocol::{Command, EntryId, run_step};
+use sheprd_remote_control::control::{autopilot::Phase, recommendations::Recommendations};
 use std::time::Duration;
 
 const HOLD: Duration = Duration::from_millis(450);
@@ -32,6 +33,7 @@ struct NextButton {
     adding: bool,
     activate: Activate,
     index: usize,
+    runs: bool,
     fill: u32,
     hovered: u32,
     ink: u32,
@@ -108,6 +110,8 @@ impl RenderOnce for NextButton {
                     .flex_none()
                     .path(if adding {
                         "icons/plus.svg"
+                    } else if self.runs {
+                        "icons/terminal.svg"
                     } else {
                         "icons/arrow-up.svg"
                     })
@@ -248,8 +252,22 @@ impl SheprdWindow {
                             .text_color(rgb(ink)),
                     )
                 })
-                .child(div().min_w_0().child(safe_text(&chip.label, 200)));
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(safe_text(&chip.label, 200))
+                        // What a click runs, word for word.
+                        .children(chip.run.as_ref().map(|line| {
+                            div()
+                                .debug_selector(move || format!("chat-next-runs-{index}"))
+                                .text_font(&self.config.terminal)
+                                .text_size(px(f32::from(small) - 1.))
+                                .opacity(0.8)
+                                .child(safe_text(line, run_step::MAX_LINE))
+                        })),
+                );
             NextButton {
+                runs: chip.run.is_some(),
                 button,
                 adding,
                 activate: Box::new(cx.listener(move |this, edit: &bool, window, cx| {
@@ -369,6 +387,9 @@ impl SheprdWindow {
         {
             return;
         }
+        if let Some(line) = &chip.run {
+            return self.run_chat_next_step(pane_id, entry, line, live, cx);
+        }
         let text = chip.text.as_str();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
@@ -402,6 +423,26 @@ impl SheprdWindow {
             Err(error) => Some(crate::i18n::Localize::localize(&error)),
         };
         cx.notify();
+    }
+
+    /// Runs `line`, one of `entry`'s suggestions, where the chat runs. The
+    /// agent is not prompted; the chips go away as for one sent.
+    fn run_chat_next_step(
+        &mut self,
+        pane_id: &str,
+        entry: EntryId,
+        line: &str,
+        live: Recommendations,
+        cx: &mut Context<Self>,
+    ) {
+        let line = line.to_owned();
+        self.chat_send(pane_id, Command::RunCommand { line }, cx);
+        if let Some(pane) = self.chats.pane_mut(pane_id)
+            && pane.error.is_none()
+        {
+            pane.next.dismissed = Some(entry);
+            pane.next.hidden_hints = live.hints.into_iter().map(|hint| hint.key).collect();
+        }
     }
 
     fn add_chat_next_steps(

@@ -13,7 +13,7 @@ fn initialized(harness: &mut Harness) {
     let initialize = harness.last_request("initialize");
     harness.respond(
         initialize["id"].as_i64().unwrap(),
-        json!({"protocolVersion": 1, "agentCapabilities": {}}),
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
     );
 }
 
@@ -71,7 +71,7 @@ fn a_prompt_the_person_types_is_not_a_brief() {
 fn a_continued_session_marks_the_brief_its_log_replays() {
     let dir = tempfile::tempdir().unwrap();
     let creator = sheprd_chat_protocol::EndpointId::random().chat_target();
-    crate::briefs::save_creator(dir.path(), "s1", &creator, None).unwrap();
+    crate::briefs::save_creator(dir.path(), "s1", &creator, None, None).unwrap();
     let known = crate::briefs::Known::of(BRIEF, Some(Agent::Claude));
     crate::briefs::save(dir.path(), "s1", known).unwrap();
     let mut history = Transcript::new("Claude");
@@ -248,7 +248,7 @@ fn a_link_without_a_thread_is_traced_through_the_creators_restore_record() {
         (endpoint.chat_target(), Some(id)),
         (EndpointId::random().chat_target(), None),
     ] {
-        crate::briefs::save_creator(&dir, "s1", &creator, None).unwrap();
+        crate::briefs::save_creator(&dir, "s1", &creator, None, None).unwrap();
         let mut resumed = harness_with(Config {
             load: Some("s1".to_owned()),
             ..config()
@@ -256,5 +256,53 @@ fn a_link_without_a_thread_is_traced_through_the_creators_restore_record() {
         resumed.session.keep_briefs(dir.clone());
         let thread = resumed.transcript().creator_thread.as_ref();
         assert_eq!(thread.map(|thread| thread.id), found);
+    }
+}
+
+/// Its creator matches reports to the work it started by this name.
+#[test]
+fn a_resumed_worker_reports_under_the_task_it_was_started_with() {
+    use sheprd_chat_protocol::{EndpointId, WorkerMessage};
+    let dir = tempfile::tempdir().unwrap();
+    let creator = EndpointId::random();
+    let mut worker = harness_with(config());
+    worker.session.transcript.creator = Some(creator.chat_target());
+    worker
+        .session
+        .take_task(Some("Fix the relay".into()), Some(creator.clone()));
+    worker.session.keep_briefs(dir.path().to_owned());
+    initialized(&mut worker);
+    open(&mut worker, "session/new");
+
+    // Continuing it twice must not lose the name either.
+    for _ in 0..2 {
+        let mut resumed = harness_with(Config {
+            load: Some("s1".to_owned()),
+            ..config()
+        });
+        resumed.session.keep_briefs(dir.path().to_owned());
+        initialized(&mut resumed);
+        open(&mut resumed, "session/load");
+        let message = WorkerMessage {
+            from: creator.clone(),
+            thread: None,
+            agent: Some(Agent::Codex),
+            text: "Add a test too.".into(),
+        };
+        resumed.command(
+            0,
+            Command::MessageWorker {
+                message: Box::new(message),
+            },
+        );
+        let sent = resumed.last_request("session/prompt");
+        resumed.agent_says("Added.");
+        resumed.respond(
+            sent["id"].as_i64().unwrap(),
+            json!({"stopReason": "end_turn"}),
+        );
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let report = resumed.session.due_report(later).unwrap();
+        assert_eq!(report.label, "Fix the relay");
     }
 }

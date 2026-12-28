@@ -67,6 +67,7 @@ fn routes(
         share_viewer,
         hub: Arc::clone(&hub),
         install_links: options.install_links && options.public_host.is_some(),
+        webhooks: options.webhooks && options.public_host.is_some(),
         public_host: options.public_host.as_deref().map(Arc::from),
         quic,
         source: source(options),

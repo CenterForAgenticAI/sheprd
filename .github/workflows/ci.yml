@@ -298,7 +298,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_remote_work.py
       - name: Test share viewer Markdown and Luau runtime
-        run: node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs
+        run: node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs scripts/test-share-viewer-tools.mjs
 
   checks:
     if: >-
@@ -325,9 +325,9 @@ jobs:
         # checks macOS between it and main. The macOS all-features leg was
         # never the only one to fail in 50 failed pull request runs, so it waits for main,
         # leaving our Macs to other jobs; the `full-ci` label brings
-        # it back for members. A members' pull request runs its Linux legs on
-        # ARM64, which our own machines take; x86_64 Linux is left to
-        # main. Any other pull request runs x86_64 Linux,
+        # it back for members. A members' pull request runs one pair of Linux
+        # legs, named for ARM64, on whichever of our own machines
+        # CI_LINUX_PR_RUNNER allows; main checks both architectures. Any other pull request runs x86_64 Linux,
         # adding ARM64 when it needs every platform (scripts/ci-scope.py), and
         # never the macOS all-features leg, which would hold one of the
         # account's few hosted macOS runners. Main runs every leg.
@@ -341,7 +341,10 @@ jobs:
     # this repository opened by its owner, members, or collaborators. A
     # fork's pull request, or a bot's such as Dependabot's, which brings in
     # new dependencies' build scripts, stays on hosted runners.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}
+    # CI_LINUX_PR_RUNNER, such as '["self-hosted", "Linux"]', lets a pull
+    # request's Linux legs take a machine of either architecture; without it
+    # they follow CI_LINUX_ARM_RUNNER.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && (github.event_name == 'pull_request' && vars.CI_LINUX_PR_RUNNER || vars.CI_LINUX_ARM_RUNNER) || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}
     timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || (startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}
     permissions:
       contents: read

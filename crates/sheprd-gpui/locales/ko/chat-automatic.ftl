@@ -1,6 +1,8 @@
 chat-automatic-pull-requests = 풀 리퀘스트 업데이트
 chat-automatic-workers = 에이전트 보고
+chat-automatic-creator = 이 채팅을 시작한 채팅
 chat-automatic-cpu = CPU 업데이트
+chat-automatic-move = 이동 업데이트
 chat-automatic-by = Sheprd가 보냄
 chat-automatic-open = 풀 리퀘스트 열기
 chat-automatic-show = 전체 내용

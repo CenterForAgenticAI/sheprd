@@ -8,10 +8,12 @@ pub mod closed;
 pub mod naming;
 pub mod progress;
 pub mod remote;
+pub mod teleport;
 
 pub use closed::{ClosedFilter, ClosedForget, ClosedSpaceInfo, ClosedSpacePr};
 pub use naming::{MAX_SPACE_LABEL, SpaceNaming, SpaceRenameInfo};
 pub use progress::{Progress, ProgressInfo, ProgressState};
+pub use teleport::{AutoTeleport, TeleportDecision, TeleportMove, TeleportState};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -149,6 +151,12 @@ pub enum WorkOp {
     Teleport {
         host: String,
     },
+    /// Move the caller's worktree by itself, within the person's settings.
+    TeleportAuto(AutoTeleport),
+    /// The caller's worktree's automatic move: queued, under way, or ended.
+    TeleportStatus {},
+    /// Drop it while it is queued, or stop it before it has committed.
+    TeleportCancel {},
     /// Open the fan-out dialog with this prompt and these agents.
     FanOut(FanOutRequest),
     /// Read-only listing of tabs strictly in the caller's workspace and host.
@@ -246,6 +254,15 @@ pub enum Reply {
     },
     Progress {
         progress: ProgressInfo,
+    },
+    /// What `teleport --dry-run` decided.
+    TeleportDecision {
+        decision: TeleportDecision,
+    },
+    /// `teleport status`; absent when none was asked for.
+    TeleportMove {
+        #[serde(rename = "move")]
+        moving: Option<TeleportMove>,
     },
     /// Closed spaces listed, or those forgotten (or that would be, on a
     /// dry run).
@@ -397,6 +414,7 @@ impl WorkOp {
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
             Self::ClosedList { .. } | Self::ClosedForget(_) => closed::CHECK_WAIT_SECONDS,
             Self::SpaceCreate { .. } => SPACE_CREATE_WAIT_SECONDS,
+            Self::TeleportAuto(auto) if auto.waits() => teleport::DECIDE_WAIT_SECONDS,
             _ => 0,
         }
     }

@@ -1,5 +1,6 @@
 //! Where this computer's webhooks are reached: remote control's hooks
-//! address (`https://HOOKS.HOST.ZONE/h/`), which a token completes.
+//! address (`https://HOOKS.HOST.ZONE/h/`, or one on the relay's own name),
+//! which a token completes.
 
 use sheprd_remote_control::{
     control::{
@@ -9,7 +10,7 @@ use sheprd_remote_control::{
             sync::{Answer, Ask},
         },
     },
-    hooks::{PATH_PREFIX, url_host},
+    hooks::{base_host, url_host},
 };
 
 /// Why there is no address to give GitHub.
@@ -23,7 +24,7 @@ pub enum Unready {
     Waiting(String),
 }
 
-/// The address once remote control has its certificate.
+/// The address, once deliveries can reach it.
 pub fn base() -> Result<String, Unready> {
     let dir = sheprd_client::local_path::state_dir().ok_or(Unready::NotRunning)?;
     let address = control::address(&dir.join("remote"));
@@ -42,10 +43,10 @@ pub fn base() -> Result<String, Unready> {
 pub fn ready(state: Option<&WebShareState>) -> Result<String, Unready> {
     match state {
         None => Err(Unready::Off),
-        Some(WebShareState::Ready { url, .. }) => Ok(url.clone()),
+        Some(WebShareState::Ready { url, .. } | WebShareState::Relayed { url }) => Ok(url.clone()),
         Some(WebShareState::Waiting) => Err(Unready::Waiting("waiting for a relay".into())),
         Some(WebShareState::NoZone { relay }) => Err(Unready::Waiting(format!(
-            "relay {relay} offers no web shares"
+            "relay {relay} does not take webhooks; its operator can turn them on with RELAY_WEBHOOKS=on"
         ))),
         Some(WebShareState::Issuing { .. }) => {
             Err(Unready::Waiting("getting its certificate".into()))
@@ -99,11 +100,7 @@ impl Known {
         let Some(host) = url_host(url) else {
             return Owner::Other;
         };
-        let here = self.base.as_deref().is_some_and(|base| {
-            base.strip_prefix("https://")
-                .and_then(|rest| rest.strip_suffix(PATH_PREFIX))
-                .is_some_and(|mine| mine.eq_ignore_ascii_case(&host))
-        });
+        let here = self.base.as_deref().and_then(base_host).as_ref() == Some(&host);
         let Some(computers) = &self.computers else {
             return if here {
                 Owner::ThisComputer

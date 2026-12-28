@@ -6,7 +6,9 @@ use super::{
     plain::verdict,
     triggers::{sentences, this_turn_entries, workspace_name},
 };
-use sheprd_chat_protocol::{EntryKind, ToolContent, ToolKind, ToolStatus, Transcript};
+use sheprd_chat_protocol::{
+    Digest, EntryKind, Mark, ToolContent, ToolKind, ToolStatus, Transcript,
+};
 
 impl Notification {
     pub(super) fn finished(chat: &Chat<'_>, kind: Kind, task: &str, result: &str) -> Self {
@@ -26,6 +28,22 @@ impl Notification {
             title = sentences(&format!("{} finished", chat.agent));
         }
         Self::alert(chat, kind, title, body)
+    }
+
+    /// With the `update` that woke the turn over what its agent made of it,
+    /// so the lock screen says why it alerts.
+    pub(super) fn about(self, update: &Digest, result: &str) -> Self {
+        let mark = match update.mark {
+            Mark::Passed => "\u{2705} ",
+            Mark::Failed => "\u{274c} ",
+            Mark::Note => "",
+        };
+        let mut body = format!("{mark}{}", sentences(&update.text));
+        if !result.is_empty() {
+            body.push('\n');
+            body.push_str(&sentences(result));
+        }
+        Self { body, ..self }
     }
 }
 

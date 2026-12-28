@@ -262,7 +262,12 @@ fn web_line(what: &str, web: &sheprd_remote_control::control::WebShareState) -> 
     match web {
         WebShareState::Waiting => format!("{what}: waiting for the first relay"),
         WebShareState::NoZone { relay } => {
-            format!("{what}: {relay} offers no web shares")
+            let missing = if what == "Webhooks" {
+                "does not take webhooks"
+            } else {
+                "offers no web shares"
+            };
+            format!("{what}: {relay} {missing}")
         }
         WebShareState::Issuing { url } => format!("{what}: {url} — getting its certificate"),
         WebShareState::Ready {
@@ -271,6 +276,9 @@ fn web_line(what: &str, web: &sheprd_remote_control::control::WebShareState) -> 
             ..
         } => format!("{what}: {url} — warning: {warning}"),
         WebShareState::Ready { url, .. } => format!("{what}: {url}"),
+        WebShareState::Relayed { url } => {
+            format!("{what}: {url} — the relay can read them as it passes them on")
+        }
         WebShareState::Failed {
             url: Some(url),
             error,

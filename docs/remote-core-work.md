@@ -8,7 +8,7 @@ Sheprd window. It opens no socket or browser server on the remote host.
 Supported entrypoints are `tab [list]`, `tab close-finished [ID...] [--dry-run]`,
 `worktree status|mute|unmute|list|create|open|delete`,
 `notes list|get|set|clear`, `progress`, `scripts setup|run`, `checkpoint restore`,
-`teleport --to HOST`, and `fan-out`. `--json` and `--window ID` are honored.
+`teleport` in all its forms, and `fan-out`. `--json` and `--window ID` are honored.
 Arbitrary `tab focus` and `tab close` remain refused (exit 8) on the remote shim.
 Archive scripts remain behind the worktree deletion dialog. The shim does
 not implement the full CLI's local Git commands: checkpoint list/create/diff
@@ -31,6 +31,10 @@ and scripts list require the full binary on the host.
   host and any backend available there, and answers with the new workspace
   once it exists, or with the refusal. Scripts retain repository-content trust;
   a previously trusted script runs only on the caller's captured host.
+- `teleport --yes` moves the caller's own worktree without the dialog, within
+  what the person allowed in the desktop's Settings. The desktop holds the
+  queue, decides and runs the move; it need not show the caller's host.
+  The shim waits 45 seconds for a decision and never sends the request again.
 - `tab list` returns only tabs in the caller's workspace and host, with stable
   IDs, labels, per-pane authoritative agent/lifecycle state, and close-finished
   eligibility. `tab close-finished [ID...] [--dry-run]` re-reads live core state

@@ -93,10 +93,11 @@ Options:
                            directory instead, such as Let's Encrypt staging
   --acme-root FILE         Trust that directory's HTTPS with this PEM root,
                            for a private ACME CA
-  --webhooks               Take webhooks at a second public HTTPS address
-                           under the first relay's web zone, with the same
-                           certificate, and hand them to the automation
-                           daemon
+  --webhooks               Take webhooks through the first relay and hand
+                           them to the automation daemon: at a second public
+                           HTTPS address under the relay's web zone, with the
+                           same certificate, or else at the relay's own name,
+                           where the relay can read them
   --hooks-socket PATH      The automation daemon's webhook socket, when not
                            where it keeps it
   --no-bonjour             Do not advertise over Bonjour; phones then pair

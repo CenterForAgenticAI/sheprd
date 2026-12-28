@@ -13401,6 +13401,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
+ "moonframe-diagram",
  "p256 0.14.0",
  "serde",
  "serde_json",

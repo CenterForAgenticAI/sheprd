@@ -53,6 +53,8 @@ impl Cover {
 
 pub(crate) struct MenuState {
     pub page: Option<Page>,
+    /// Whether the app has automatic moves to show in the notice cards.
+    pub(crate) auto_teleport: bool,
     pub(crate) application: Option<crate::menus::in_window::OpenMenu>,
     pub(crate) application_bar: crate::menus::in_window::Geometry,
     /// How the open popup, or the dimming a closed dialog left, moves.
@@ -481,6 +483,7 @@ impl MenuState {
             remote_host_ask: None,
             remote_share: None,
             continue_share: None,
+            auto_teleport: false,
             machine_borrow: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             machine_settings_request: None,

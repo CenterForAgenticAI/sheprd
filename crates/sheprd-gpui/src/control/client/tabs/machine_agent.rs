@@ -1,17 +1,21 @@
 //! `machine agent`, `exec`, and `screenshot`: what comes back from inside a
 //! virtual Mac. `exec` prints as `cloud exec` does.
-use super::{Machines, Output, unexpected};
+use super::{Machines, Output, rejected, unexpected};
 use crate::{
     cli::control::ExecCommand,
     control::{
+        ErrorCode,
         client::hosts::exec,
         protocol::{
             Response,
-            tabs::{MachineAgentInfo, Reply, TabOp},
+            tabs::{MAX_MACHINE_TYPE_CHARS, MachineAgentInfo, Reply, TabOp},
         },
     },
 };
-use std::path::Path;
+use std::{
+    io::{IsTerminal as _, Read},
+    path::Path,
+};
 
 pub(super) fn agent(name: String, on: &Machines) -> crate::Result<Output> {
     let op = TabOp::MachineAgent { name: name.clone() };
@@ -85,6 +89,50 @@ pub(super) fn screenshot(name: String, path: &Path, on: &Machines) -> crate::Res
         }
         response => Err(unexpected(response)),
     }
+}
+
+/// The text piped in for `machine type --stdin`. A terminal is refused: what
+/// is typed there would be shown on screen, and a command waiting on it
+/// would look stuck.
+pub(super) fn piped_text() -> crate::Result<String> {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err(rejected(
+            ErrorCode::InvalidRequest,
+            "Pipe the text in: machine type --stdin reads standard input only from a pipe",
+        ));
+    }
+    read_text(stdin.lock())
+}
+
+/// The text in `input` as it is, a last line ending included. Nothing here
+/// repeats it, as it may be a secret.
+fn read_text(input: impl Read) -> crate::Result<String> {
+    let invalid = |message: String| rejected(ErrorCode::InvalidRequest, message);
+    // Characters, which the app counts, take at most 4 bytes each.
+    let most = MAX_MACHINE_TYPE_CHARS * 4;
+    let mut bytes = Vec::new();
+    input
+        .take(u64::try_from(most).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| invalid(format!("Could not read standard input: {error}")))?;
+    // Before UTF-8, which the cut may split a character of.
+    if bytes.len() > most {
+        return Err(invalid(too_long()));
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| invalid("The piped text is not UTF-8".to_owned()))?;
+    if text.is_empty() {
+        return Err(invalid("The piped text is empty".to_owned()));
+    }
+    if text.chars().count() > MAX_MACHINE_TYPE_CHARS {
+        return Err(invalid(too_long()));
+    }
+    Ok(text)
+}
+
+fn too_long() -> String {
+    format!("type takes at most {MAX_MACHINE_TYPE_CHARS} characters at once")
 }
 
 pub(super) fn wait(name: String, wait_seconds: u64, on: &Machines) -> crate::Result<Output> {

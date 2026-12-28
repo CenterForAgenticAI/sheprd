@@ -326,6 +326,12 @@ To undo the files too: `cp -p before/* before/.env . && ./start.sh`.
 
 ## Could webhooks go live before the PSL entry?
 
+**Yes, without a zone**: `RELAY_WEBHOOKS=on` takes them at the relay's own
+name, with no page, cookie, or certificate per computer, so nothing below
+applies to it. The relay can then read them
+([plan](webhooks-plan.md#decisions)). The rest of this section is about
+opening the web zone early for webhooks the relay cannot read.
+
 **Recommendation: no, not by opening the zone early.**
 
 - **What is true of a hooks origin.** It serves no page and no cookie, and
@@ -347,8 +353,8 @@ To undo the files too: `cp -p before/* before/.env . && ./start.sh`.
   but it is a side effect: the PSL refuses requests made to get around
   limits, and Let's Encrypt has its own form for more, which takes weeks.
 
-**If webhooks cannot wait**, there is one sound way, which needs a decision
-and is not built: a zone mode in which the relay accepts browsers only from
+**If unread webhooks cannot wait**, there is one sound way, which needs a
+decision and is not built: a zone mode in which the relay accepts browsers only from
 GitHub's published webhook ranges (`hooks` in `GET /meta`) and refuses every
 other address. No browser could then reach a page, so cookies and phishing
 do not arise, and the relay enforces it without reading anything. It would

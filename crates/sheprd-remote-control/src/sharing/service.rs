@@ -11,12 +11,13 @@ use crate::{
         ShareCard, ShareCreated, ShareHistory, ShareLink, ShareMode, SharePreview, ShareSource,
         ShareSummary,
     },
+    control::shortcuts::TextShortcuts,
     hub::{Chat, Event, Hub},
     relay::Relays,
     sharing::{
         Content, Error, GrantId, History, MAX_LIFETIME, Result, ShareId,
         gateway::{Publish, Route},
-        link, remote, static_share,
+        link, remote, shortcuts, static_share,
         worker::{Feed, Owner, Snapshot},
     },
     web::now_ms,
@@ -31,10 +32,11 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{broadcast::error::RecvError, watch},
+    sync::{broadcast::error::RecvError, oneshot, watch},
     task::JoinHandle,
 };
 
+use announce::Source;
 pub(crate) use preview::project_preview;
 
 #[derive(Debug, thiserror::Error)]
@@ -67,15 +69,14 @@ pub(crate) enum ServiceError {
 
 struct RouteCleanup {
     feed: tokio::task::AbortHandle,
-    remote_chat: Option<Arc<Chat>>,
+    /// Dropped with the route, however it ends: the announcer then tells the
+    /// chat's program and closes a chat attached for the share.
+    _announced: oneshot::Sender<()>,
 }
 
 impl Drop for RouteCleanup {
     fn drop(&mut self) {
         self.feed.abort();
-        if let Some(chat) = self.remote_chat.take() {
-            chat.close();
-        }
     }
 }
 
@@ -91,7 +92,6 @@ struct LiveShare {
     stop: watch::Sender<bool>,
     feed_task: JoinHandle<()>,
     route_task: JoinHandle<()>,
-    remote_chat: Option<Arc<Chat>>,
 }
 
 impl LiveShare {
@@ -99,9 +99,6 @@ impl LiveShare {
         let _ = self.stop.send(true);
         self.feed_task.abort();
         self.route_task.abort();
-        if let Some(chat) = self.remote_chat {
-            chat.close();
-        }
     }
 
     fn summary(&self, share: ShareId, viewers: usize) -> ShareSummary {
@@ -160,6 +157,8 @@ pub(crate) struct Service {
     live: Mutex<BTreeMap<ShareId, LiveShare>>,
     static_shares: Mutex<static_share::StaticStore>,
     approved: approved::Approved,
+    /// The owner's text shortcuts, whose titles guests read.
+    shortcuts: watch::Receiver<TextShortcuts>,
 }
 
 impl Service {
@@ -190,7 +189,18 @@ impl Service {
             live: Mutex::new(BTreeMap::new()),
             static_shares: Mutex::new(static_shares),
             approved: approved::Approved::default(),
+            shortcuts: watch::channel(TextShortcuts::default()).1,
         })
+    }
+
+    /// Names the shortcuts replies suggest by their titles in `shortcuts`.
+    pub(crate) fn with_shortcuts(mut self, shortcuts: watch::Receiver<TextShortcuts>) -> Self {
+        self.shortcuts = shortcuts;
+        self
+    }
+
+    fn named(&self, transcript: Transcript) -> Arc<Transcript> {
+        shortcuts::named(Arc::new(transcript), &self.shortcuts.borrow())
     }
 
     /// Non-secret summaries of currently active live and static shares.
@@ -256,7 +266,7 @@ impl Service {
         self.approve(
             pane,
             policy.card,
-            project_preview(&transcript, policy, expires_ms),
+            project_preview(&self.named(transcript), policy, expires_ms),
         )
     }
 
@@ -280,7 +290,7 @@ impl Service {
         self.approve(
             pane,
             policy.card,
-            project_preview(&transcript, policy, expires_ms),
+            project_preview(&self.named(transcript), policy, expires_ms),
         )
     }
 
@@ -348,7 +358,7 @@ impl Service {
             return self
                 .create_static_with(
                     request.pane,
-                    &transcript,
+                    &self.named(transcript),
                     &relay,
                     relays.pin(&relay),
                     connection,
@@ -361,7 +371,11 @@ impl Service {
                 )
                 .await;
         }
-        let (feed, feed_task) = feed_from_chat(endpoint_id, chat);
+        let source = Source {
+            chat: Arc::clone(&chat),
+            remote: remote_chat.is_some(),
+        };
+        let (feed, feed_task) = feed_from_chat(endpoint_id, chat, self.shortcuts.clone());
         if feed.borrow().is_none() {
             feed_task.abort();
             close_remote(remote_chat);
@@ -380,7 +394,7 @@ impl Service {
             request.pane,
             feed,
             feed_task,
-            remote_chat,
+            Some(source),
             &relay,
             connection,
             Support {
@@ -557,7 +571,7 @@ impl Service {
         pane: &str,
         feed: Feed,
         feed_task: JoinHandle<()>,
-        remote_chat: Option<Arc<Chat>>,
+        source: Option<Source>,
         relay: &Endpoint,
         connection: quinn::Connection,
         support: Support,
@@ -572,9 +586,9 @@ impl Service {
             include_tools,
             card,
         } = policy;
-        let close_remote = |remote_chat: Option<Arc<Chat>>| {
-            if let Some(chat) = remote_chat {
-                chat.close();
+        let close_remote = |source: Option<Source>| {
+            if let Some(source) = source {
+                source.close();
             }
         };
         let lifetime = lifetime.min(MAX_LIFETIME);
@@ -591,7 +605,7 @@ impl Service {
             Ok(id) => id,
             Err(error) => {
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -600,7 +614,7 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -609,7 +623,7 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -649,15 +663,19 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
-                close_remote(remote_chat);
+                close_remote(source);
                 return Err(ServiceError::Sharing(error));
             }
         };
         let (stop, stopped) = watch::channel(false);
+        let (announced, ended) = oneshot::channel();
         let route_cleanup = RouteCleanup {
             feed: feed_task.abort_handle(),
-            remote_chat: remote_chat.clone(),
+            _announced: announced,
         };
+        if let Some(source) = source {
+            tokio::spawn(source.announce(share.0, include_tools, ended));
+        }
         let route_task = tokio::spawn(async move {
             let _cleanup = route_cleanup;
             tokio::select! {
@@ -677,7 +695,6 @@ impl Service {
                 let _ = stop.send(true);
                 route_task.abort();
                 feed_task.abort();
-                close_remote(remote_chat);
                 let _ = self.owner.stop(share).await;
                 return Err(ServiceError::Sharing(error));
             }
@@ -693,7 +710,6 @@ impl Service {
                 let _ = stop.send(true);
                 route_task.abort();
                 feed_task.abort();
-                close_remote(remote_chat);
                 let _ = self.owner.stop(share).await;
                 return Err(ServiceError::Sharing(error));
             }
@@ -714,7 +730,6 @@ impl Service {
             stop,
             feed_task,
             route_task,
-            remote_chat,
         };
         let summary = entry.summary(share, 0);
         self.live
@@ -856,16 +871,21 @@ fn to_history(history: ShareHistory) -> History {
 
 /// Bridges a live `Hub` chat into the coalesced `watch::Receiver<Option<Snapshot>>`
 /// expected by `sharing::worker::Owner`.
-pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, JoinHandle<()>) {
+fn feed_from_chat(
+    endpoint: EndpointId,
+    chat: Arc<Chat>,
+    shortcuts: watch::Receiver<TextShortcuts>,
+) -> (Feed, JoinHandle<()>) {
+    let snapshot = move |cursor, transcript| Snapshot {
+        endpoint: endpoint.clone(),
+        cursor,
+        transcript: shortcuts::named(transcript, &shortcuts.borrow()),
+    };
     let (view, mut events) = chat.subscribe();
     let (mut current, mut current_cursor) = chat.base();
     let initial = current_cursor
         .filter(|_| view.connected && !chat.is_closed())
-        .map(|cursor| Snapshot {
-            endpoint: endpoint.clone(),
-            cursor,
-            transcript: Arc::new(current.clone()),
-        });
+        .map(|cursor| snapshot(cursor, Arc::new(current.clone())));
     let (tx, rx) = watch::channel(initial);
     let handle = tokio::spawn(async move {
         loop {
@@ -873,11 +893,7 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
                 Ok(Event::Reset { transcript, cursor }) => {
                     current = (*transcript).clone();
                     current_cursor = Some(cursor);
-                    let _ = tx.send(Some(Snapshot {
-                        endpoint: endpoint.clone(),
-                        cursor,
-                        transcript,
-                    }));
+                    let _ = tx.send(Some(snapshot(cursor, transcript)));
                 }
                 Ok(Event::Change { change, cursor }) => {
                     if let Some(prev) = current_cursor
@@ -896,11 +912,7 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
                         current_cursor = base_cursor;
                     }
                     if let Some(cursor) = current_cursor {
-                        let _ = tx.send(Some(Snapshot {
-                            endpoint: endpoint.clone(),
-                            cursor,
-                            transcript: Arc::new(current.clone()),
-                        }));
+                        let _ = tx.send(Some(snapshot(cursor, Arc::new(current.clone()))));
                     }
                 }
                 Ok(Event::Connection) => {
@@ -914,11 +926,8 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
                     let (base, base_cursor) = chat.base();
                     current = base;
                     current_cursor = base_cursor;
-                    let snap = current_cursor.map(|cursor| Snapshot {
-                        endpoint: endpoint.clone(),
-                        cursor,
-                        transcript: Arc::new(current.clone()),
-                    });
+                    let snap =
+                        current_cursor.map(|cursor| snapshot(cursor, Arc::new(current.clone())));
                     let _ = tx.send(snap);
                 }
                 Err(RecvError::Closed) => {
@@ -931,6 +940,7 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
     (rx, handle)
 }
 
+mod announce;
 mod approved;
 mod preview;
 

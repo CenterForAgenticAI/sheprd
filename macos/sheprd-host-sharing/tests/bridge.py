@@ -151,6 +151,68 @@ def check_restart(root):
     print("Saved credentials and scopes survived a restart. Temporary and revoked keys rejected.")
 
 
+def check_apps(root):
+    """An "App windows" key lists, reads and pictures windows, and nothing else."""
+    reader = issue(root / "apps.json", "Reader")
+    process = subprocess.Popen(
+        [binary, "host-bridge", str(root / "third.json"), "--saved", str(root), "apps:" + reader["id"]],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    seen = []
+    jpeg = bytes.fromhex("ffd8ffc00011080168028003012200021101031101ffd9")
+
+    def desktop():
+        for line in process.stdout:
+            action = json.loads(line)["action"]
+            seen.append(action)
+            reply = {
+                "request": dict(ok=True, status="active"),
+                "release": dict(ok=True),
+                "apps": dict(ok=True, apps=[dict(app="Notes", windows=[dict(window=7)])]),
+                "read_window": dict(ok=True, complete=True, elements=[dict(role="Button", label="Save")]),
+                "window_frame": dict(ok=True, width=640, height=360, hash="first",
+                                     jpeg=base64.b64encode(jpeg).decode()),
+            }[action["op"]]
+            if action.get("window") == 9:
+                reply = dict(ok=False, message="No such window. Call host_apps again.")
+            process.stdin.write(json.dumps(reply).encode() + b"\n")
+            process.stdin.flush()
+
+    try:
+        assert json.loads(process.stdout.readline()) == {"ready": True}
+        threading.Thread(target=desktop, daemon=True).start()
+        key = reader["token"]
+        sid, value = post(key, "initialize", {"protocolVersion": "2025-11-25"})
+        assert "untrusted" in value["result"]["instructions"]
+        tools = post(key, "tools/list", {}, sid)[1]["result"]["tools"]
+        assert {t["name"] for t in tools} == {
+            "host_request", "host_release", "host_apps", "host_read_window", "host_window_screenshot"}
+
+        def call(name, **kwargs):
+            return post(key, "tools/call", {"name": name, "arguments": kwargs}, sid)[1]
+
+        for other in ["host_screenshot", "host_click", "host_type", "vm_exec"]:
+            assert "error" in call(other)
+        assert call("host_apps")["result"]["isError"] and not seen
+        assert call("host_request")["result"]["content"][0]["text"] == "active"
+        assert call("host_apps")["result"]["structuredContent"]["apps"][0]["app"] == "Notes"
+        read = call("host_read_window", window=7, query="save")["result"]
+        assert read["structuredContent"]["elements"][0]["label"] == "Save"
+        assert seen[-1]["window"] == 7 and seen[-1]["query"] == "save"
+        picture = call("host_window_screenshot", window=7)["result"]["content"][0]
+        assert picture["type"] == "image" and base64.b64decode(picture["data"]) == jpeg
+        gone = call("host_read_window", window=9)["result"]
+        assert gone["isError"] and "host_apps" in gone["content"][0]["text"]
+        assert "result" in call("host_release")
+        assert call("host_apps")["result"]["isError"]
+        assert [a["op"] for a in seen] == [
+            "request", "apps", "read_window", "window_frame", "read_window", "release"]
+    finally:
+        process.terminate()
+        process.wait(timeout=4)
+    print("App window keys list, read and picture windows only.")
+
+
 def certificate(root):
     pem = subprocess.check_output([binary, "host-certificate", str(root)], text=True)
     assert "PRIVATE KEY" not in pem and pem.startswith("-----BEGIN CERTIFICATE-----")
@@ -163,3 +225,4 @@ with tempfile.TemporaryDirectory() as root:
     trusted.load_verify_locations(cadata=certificate(Path(root)))
     check(Path(root) / "host.json", Path(root) / "vm.json")
     check_restart(Path(root))
+    check_apps(Path(root))

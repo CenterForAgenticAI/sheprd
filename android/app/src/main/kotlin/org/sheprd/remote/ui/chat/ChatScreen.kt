@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -397,7 +398,8 @@ fun ChatScreen(
         val archive = if (promptsOnly) history?.olderPrompts.orEmpty() else emptyList()
         if (prefix.isEmpty() && archive.isEmpty()) live else archive + prefix + live
     }
-    val flatItems = rememberChatRows(fleet, key, listState, displayed, promptsOnly, history?.entries?.firstOrNull()?.id, headerCount)
+    val openedRuns = remember(key) { mutableStateOf(emptySet<Long>()) }
+    val flatItems = rememberChatRows(fleet, key, listState, displayed, promptsOnly, history?.entries?.firstOrNull()?.id, headerCount, openedRuns)
 
     // Components whose message went stop; "prompts only" hides them without ending them.
     LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
@@ -419,6 +421,18 @@ fun ChatScreen(
         ChatComponents.offered(key).collect {
             composerFocus.requestFocus()
             keyboard?.show()
+        }
+    }
+
+    // A command one asked for after a tap runs at once, where the chat runs.
+    val chatNow by rememberUpdatedState(transcript)
+    LaunchedEffect(key) {
+        ChatComponents.asked(key).collect { line ->
+            when {
+                chatNow?.readOnly != false -> sendError = "Reconnect to this chat before running a command."
+                chatNow?.runsCommands != true -> sendError = "This chat cannot run commands. Start a new chat to use that."
+                else -> fleet.runCommand(key, line)
+            }
         }
     }
 
@@ -595,6 +609,10 @@ fun ChatScreen(
                             items(flatItems, key = { it.key }, contentType = { it.contentType }) { row ->
                                 when (row) {
                                     is ChatListItem.Prompt -> ChatPrompt(row.text, row.guest)
+
+                                    is ChatListItem.Update -> ChatPrompt(row.text, line = row.line, onRun = { show ->
+                                        openedRuns.value = if (show) openedRuns.value + row.turnId else openedRuns.value - row.line.run
+                                    })
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
@@ -784,6 +802,7 @@ fun ChatScreen(
                         NextStepSuggestions(
                             suggestions = card.suggestions,
                             adding = card.adding,
+                            runs = transcript?.runsCommands == true,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions
                                 if (settings.haptics) {
@@ -791,6 +810,11 @@ fun ChatScreen(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
+                                }
+                                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
+                                    fleet.runCommand(key, line)
+                                    dismiss()
+                                    return@NextStepSuggestions
                                 }
                                 // A shortcut counts as used, as when picked in the composer.
                                 step.shortcut?.let { id ->

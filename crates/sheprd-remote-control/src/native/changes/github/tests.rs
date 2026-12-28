@@ -44,7 +44,7 @@ fn git(path: &Path, args: &[&str]) {
     );
 }
 
-fn pr() -> PullRequest {
+pub(super) fn pr() -> PullRequest {
     serde_json::from_value(serde_json::json!({
         "number": 42, "url": "https://github.com/example/project/pull/42",
         "id": "PR_fixture", "headRefOid": "0123456789abcdef0123456789abcdef01234567",

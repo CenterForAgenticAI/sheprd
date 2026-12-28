@@ -189,7 +189,7 @@ impl HookSteer {
 
 impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
-    fn steers_now(&self) -> bool {
+    pub(super) fn steers_now(&self) -> bool {
         self.can_steer
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
@@ -266,6 +266,8 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn save_hold(&mut self, receipt: Option<CommandId>) -> Result<(), Rejection> {
+        // Even when nothing is left to hold, or it cannot be saved.
+        self.stop_stands();
         self.hook_steer.clear_pending();
         self.budget.plan.sending.clear();
         let changed = self.transcript.queued.iter().any(|q| !q.held);
@@ -420,6 +422,19 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    /// Drops what prompts were prepared with unless `keep` holds for them:
+    /// their notes never reached the agent.
+    pub(super) fn keep_prepared(&mut self, keep: impl Fn(CommandId) -> bool) {
+        let context = &mut self.context;
+        self.steering.retain(|id, outgoing| {
+            let kept = keep(*id);
+            if !kept {
+                context.unsent(outgoing.sent.as_deref());
+            }
+            kept
+        });
+    }
+
     /// The agent took the prompt: it leaves the queue and shows in the
     /// conversation, after what the agent said before taking it.
     fn steered(&mut self, id: CommandId) {
@@ -432,6 +447,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.update_queue(queued);
         }
         self.recovery.progressed();
+        let guest = outgoing.guest.is_some();
         self.show_prompt(
             &outgoing.shown,
             outgoing.files,
@@ -439,7 +455,15 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.images,
             outgoing.guest,
         );
-        (self.report)(Update::Prompt(outgoing.shown));
+        self.report_prompt(outgoing.shown, guest);
+    }
+
+    /// Reports a prompt that went to the agent, which names the pane and its
+    /// tab. An update Sheprd wrote keeps the name the person's words gave.
+    pub(super) fn report_prompt(&mut self, shown: String, guest: bool) {
+        if guest || sheprd_chat_protocol::Automatic::of(&shown).is_none() {
+            (self.report)(Update::Prompt(shown));
+        }
     }
 
     /// The prompt did not reach the turn: it waits as an ordinary prompt,
@@ -447,7 +471,7 @@ impl<R: FnMut(Update)> Session<R> {
     fn unsteer(&mut self, id: CommandId) {
         let mut queued = self.transcript.queued.clone();
         let Some(waiting) = queued.iter_mut().find(|queued| queued.id == id) else {
-            self.steering.remove(&id);
+            self.keep_prepared(|kept| kept != id);
             return;
         };
         if !waiting.steered {

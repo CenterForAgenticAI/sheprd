@@ -47,6 +47,7 @@ mod discovery;
 mod dispatch_brief;
 mod drafts;
 mod drafts_popover;
+mod drop_in_draft;
 mod earlier;
 mod effects;
 mod embeds;

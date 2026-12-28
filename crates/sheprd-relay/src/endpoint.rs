@@ -160,6 +160,13 @@ impl Endpoint {
         self.http(&format!("install/{route}/{secret}/app.apk"))
     }
 
+    /// Where webhooks for `route` are sent ([`crate::hooks`]), which a
+    /// hook's token completes: `secret` is its 32 bytes, base64url.
+    #[must_use]
+    pub fn hooks(&self, route: &RouteId, secret: &str) -> Url {
+        self.http(&format!("hooks/{route}/{secret}/h/"))
+    }
+
     /// The listener's control socket.
     #[must_use]
     pub fn listen(&self) -> Url {
@@ -343,6 +350,10 @@ pub struct Info {
     /// its own public name.
     #[serde(default)]
     pub websocket: bool,
+    /// This relay takes webhooks for its listeners at its own name, reading
+    /// them on the way ([`crate::hooks`]).
+    #[serde(default)]
+    pub webhooks: bool,
     /// Where this relay's web shares are reached, when it offers them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<WebInfo>,

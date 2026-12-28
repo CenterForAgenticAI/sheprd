@@ -38,6 +38,7 @@ final class HomeRowCell: UITableViewCell {
     private let title = UILabel()
     private let time = UILabel()
     private let status = UILabel()
+    private let update = UILabel()
     private let detail = UILabel()
     private let place = UILabel()
     private let hostname = UILabel()
@@ -55,7 +56,7 @@ final class HomeRowCell: UITableViewCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         rail.cornerRadius = HomeRowStyle.railWidth / 2
-        for label in [title, status, detail, place, hostname] {
+        for label in [title, status, update, detail, place, hostname] {
             label.lineBreakMode = .byTruncatingTail
         }
         status.numberOfLines = 1
@@ -67,7 +68,7 @@ final class HomeRowCell: UITableViewCell {
         for sublayer in [rail, dashes, glyph, draft, pill, disclosure, separator] {
             layer.addSublayer(sublayer)
         }
-        for label in [title, time, status, detail, place, hostname] {
+        for label in [title, time, status, update, detail, place, hostname] {
             contentView.addSubview(label)
         }
         offline.contentMode = .scaleAspectFit
@@ -137,6 +138,8 @@ final class HomeRowCell: UITableViewCell {
         title.numberOfLines = style.titleLines
         labels.show(face.tags, in: contentView, style: style)
         showLine(face.line, style: style, now: now)
+        update.attributedText = content.updateText(style)
+        update.isHidden = face.update == nil
         detail.attributedText = text.detail
         detail.numberOfLines = style.detailLines
         place.attributedText = text.place
@@ -279,6 +282,7 @@ final class HomeRowCell: UITableViewCell {
         title.frame = layout.title
         draft.frame = layout.draft
         time.frame = layout.time
+        update.frame = layout.update
         detail.frame = layout.detail
         place.frame = layout.place
         hostname.frame = layout.hostname

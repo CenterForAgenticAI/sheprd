@@ -30,6 +30,12 @@ pub enum ChatCommand {
         /// caller's.
         host: Option<String>,
     },
+    /// Tell a chat the caller's chat started something more.
+    Message {
+        /// The pane it runs in, or its endpoint id.
+        pane: String,
+        text: BriefSource,
+    },
     /// List the earlier sessions of a project a chat can continue, or
     /// continue one, by its session id, in a new chat tab.
     Resume {
@@ -158,6 +164,12 @@ pub enum ChatPrCommand {
     Add {
         url: String,
     },
+    /// Print what was written on the pull request at `url` by those the
+    /// project trusts, or by everyone else when `outside`.
+    Comments {
+        url: String,
+        outside: bool,
+    },
 }
 
 pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
@@ -274,6 +286,15 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 no_push,
             });
         }
+        Some("message") => {
+            let missing = |what| CliError::MissingArgument {
+                command: "chat message",
+                what,
+            };
+            let pane = args.text_option("--pane")?.ok_or(missing("--pane ID"))?;
+            let text = brief(args)?.ok_or(missing("--prompt or --prompt-file"))?;
+            return Ok(ChatCommand::Message { pane, text });
+        }
         Some("resume") => {
             let pane = args.text_option("--pane")?;
             let cwd = args.text_option("--cwd")?;
@@ -362,14 +383,22 @@ fn pull_requests(args: &mut Args) -> Result<ChatPrCommand, CliError> {
     let Some(verb) = args.verb() else {
         return Ok(ChatPrCommand::List);
     };
+    let url = |args: &mut Args| {
+        let url = args.required_text("a pull request URL")?;
+        // Refused here, before anything reaches the chat or GitHub.
+        sheprd_chat_protocol::PullRequest::parse(url.trim())
+            .map(|_| url)
+            .ok_or(CliError::InvalidValue("URL"))
+    };
     match verb.to_str() {
         Some("list") => Ok(ChatPrCommand::List),
-        Some("add") => {
-            let url = args.required_text("a pull request URL")?;
-            // Refused here, before anything reaches the chat.
-            sheprd_chat_protocol::PullRequest::parse(url.trim())
-                .ok_or(CliError::InvalidValue("URL"))?;
-            Ok(ChatPrCommand::Add { url })
+        Some("add") => Ok(ChatPrCommand::Add { url: url(args)? }),
+        Some("comments") => {
+            let outside = args.flag("--outside");
+            Ok(ChatPrCommand::Comments {
+                url: url(args)?,
+                outside,
+            })
         }
         _ => Err(unknown("chat pr", verb)),
     }

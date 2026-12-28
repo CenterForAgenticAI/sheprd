@@ -58,12 +58,27 @@ fn the_request_answers_with_the_badges_shown_now() {
     let (stop, _) = watch::channel(false);
     assert_eq!(
         control::answer(&state, &stop, Request::ShownPullRequests),
-        Response::ShownPullRequests(PullRequests::default())
+        Response::ShownPullRequests(PullRequests {
+            live: Some(false),
+            ..PullRequests::default()
+        })
     );
+    // Badges nothing keeps current say so, so the asker reads its own.
     state.pull_requests.send_replace(Arc::new(shown()));
+    let told = |live| {
+        Response::ShownPullRequests(PullRequests {
+            live: Some(live),
+            ..shown()
+        })
+    };
     assert_eq!(
         control::answer(&state, &stop, Request::ShownPullRequests),
-        Response::ShownPullRequests(shown())
+        told(false)
+    );
+    state.github.published();
+    assert_eq!(
+        control::answer(&state, &stop, Request::ShownPullRequests),
+        told(true)
     );
 }
 
@@ -98,5 +113,7 @@ async fn the_running_daemon_answers_the_verb() {
         .await
         .unwrap()
         .expect("the daemon answers");
-    assert_eq!(answer, shown());
+    assert_eq!(answer.entries, shown().entries);
+    assert_eq!(answer.live, Some(false));
+    assert!(!answer.stands());
 }

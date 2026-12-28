@@ -367,3 +367,34 @@ fn terminal_title_uses_latest_prompt_without_agent_prefix() {
         Some("second ]0;evil prompt")
     );
 }
+
+#[test]
+fn news_and_another_agents_message_do_not_rename_the_terminal() {
+    use sheprd_chat_protocol::{Automatic, WorkerMessage};
+    let mut transcript = Transcript::new("Claude");
+    let news = format!(
+        "{}\n\nWorker \"Relay\" finished. Its last reply:\n\n> Done.",
+        Automatic::Workers.header()
+    );
+    let message = format!("{}\n\nAdd a test.", WorkerMessage::HEADER);
+    for (id, text) in [
+        (1, "fix the relay".to_owned()),
+        (2, news.clone()),
+        (3, message),
+    ] {
+        transcript.entries.push(Entry {
+            id: EntryId(id),
+            kind: EntryKind::User {
+                text,
+                files: 0,
+                note: None,
+                guest: None,
+            },
+        });
+    }
+    assert!(Automatic::of(&news).is_some());
+    assert_eq!(
+        terminal_title(&transcript).as_deref(),
+        Some("fix the relay")
+    );
+}

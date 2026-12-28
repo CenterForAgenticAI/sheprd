@@ -390,7 +390,7 @@ fn the_webhooks_row_says_whether_github_can_reach_this_computer() {
         }),
         None,
     );
-    assert!(no_zone.starts_with("Relay fra1.example.org has no web zone"));
+    assert!(no_zone.starts_with("Relay fra1.example.org does not take webhooks"));
     let ready = || WebShareState::Ready {
         url: "https://hooks.example.org/".into(),
         expires: 1,
@@ -405,4 +405,11 @@ fn the_webhooks_row_says_whether_github_can_reach_this_computer() {
         "Ready. No repository connected yet."
     );
     assert_eq!(with(Some(ready()), None), "Ready.");
+    let relayed = WebShareState::Relayed {
+        url: "https://relay.example.org/hooks/r/s/h/".into(),
+    };
+    assert_eq!(
+        with(Some(relayed), Some(1)),
+        "Ready. 1 repository connected."
+    );
 }

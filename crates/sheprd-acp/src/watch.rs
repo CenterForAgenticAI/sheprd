@@ -28,7 +28,7 @@ use std::{
 
 use sheprd_chat_protocol::{
     PullRequest, Rejection, nudge,
-    watch::{Listed, MAX_WATCHES},
+    watch::{FOOTER, Listed, MAX_WATCHES},
 };
 
 /// How often a pull request whose checks run is looked at.
@@ -46,7 +46,7 @@ const LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 /// How long an update waits for others that come with it.
 const GATHER: Duration = Duration::from_secs(20);
-/// The most text one update holds; what is past it goes in the next.
+/// The most text one update holds, its footer included; what is past it goes in the next.
 const MAX_UPDATE: usize = 8 * 1024;
 /// The most lines told of one pull request in an update.
 const MAX_LINES: usize = 12;
@@ -58,9 +58,6 @@ const CHECK: Duration = Duration::from_millis(500);
 const MAX_MUTED: usize = 64;
 
 pub(crate) const HEADER: &str = sheprd_chat_protocol::Automatic::PullRequests.header();
-const FOOTER: &str = "Look closer with `gh pr checks` or `gh run view --log-failed`; \
-`sheprd chat watch stop URL` stops these updates.";
-
 /// How a look is made: [`github::fetch`] outside tests.
 pub(crate) type Fetch =
     Arc<dyn Fn(&PullRequest, &Path, Option<&[String]>) -> Result<Snapshot, String> + Send + Sync>;
@@ -404,7 +401,7 @@ impl Watches {
                 .cloned()
                 .collect();
             let block = block(&url, &of);
-            if !text.is_empty() && text.len() + block.len() + 2 > MAX_UPDATE {
+            if !text.is_empty() && text.len() + block.len() + FOOTER.len() + 4 > MAX_UPDATE {
                 self.due = Some(now);
                 break;
             }
@@ -447,6 +444,7 @@ impl Watches {
                     url: watch.pull.url.clone(),
                     status: sheprd_chat_protocol::excerpt::one_line(&status, 120),
                     tone,
+                    outside: watch.tracker.outside(),
                 }
             })
             .collect()

@@ -1,6 +1,6 @@
 //! Prompts Sheprd itself sends to wake an agent: news of the pull requests a
-//! chat watches, reports from the chats it delegated work to, and the CPU it
-//! waited for.
+//! chat watches, reports from the chats it delegated work to, the CPU it
+//! waited for, and the automatic move its agent asked for.
 //!
 //! The person typed none of them, so clients draw them apart from the
 //! person's words and Up never recalls them. They are told by their text,
@@ -9,11 +9,16 @@
 //! what Sheprd writes counts: a prompt that opens as an update and then
 //! says anything else shows in full, as the prompt it is.
 
+mod digest;
+
+pub use digest::{Digest, Mark, Passing};
+
 use crate::{
-    PullRequest,
+    MoveNews, PullRequest,
     cpu_watch::{self, CpuNews},
     excerpt::one_line,
 };
+use serde::{Deserialize, Serialize};
 
 /// The longest text read as an update, in bytes, past what Sheprd gathers in
 /// one.
@@ -26,7 +31,8 @@ const MAX_ROWS: usize = 16;
 const MAX_ROW: usize = 160;
 
 /// What an automatic prompt is about.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Automatic {
     /// News of the pull requests the chat watches.
     PullRequests,
@@ -34,12 +40,14 @@ pub enum Automatic {
     Workers,
     /// The computer being less busy, as the chat waited for.
     Cpu,
+    /// How the automatic move the agent asked for ended.
+    Move,
 }
 
 /// What one update says of one pull request, worker, or the CPU.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct News {
-    /// `owner/repo#N`, or the worker's report or CPU news on one line.
+    /// `owner/repo#N`, or the worker's report, CPU or move news on one line.
     pub subject: String,
     /// The pull request's address.
     pub url: Option<String>,
@@ -50,9 +58,17 @@ pub struct News {
 impl Automatic {
     /// What the prompt `text` is about, when Sheprd wrote it.
     pub fn of(text: &str) -> Option<Self> {
-        [Self::PullRequests, Self::Workers, Self::Cpu]
+        [Self::PullRequests, Self::Workers, Self::Cpu, Self::Move]
             .into_iter()
             .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
+    }
+
+    /// Whether `title` is one an update gave a chat, cut as titles are:
+    /// chat programs before this one named the tab after any prompt.
+    pub fn titled(title: &str) -> bool {
+        title
+            .trim_start()
+            .starts_with("Automatic update from Sheprd")
     }
 
     /// How its text opens.
@@ -70,6 +86,10 @@ impl Automatic {
                 "Automatic update from Sheprd about the CPU use this chat waited for. \
                  The person did not write this"
             }
+            Self::Move => {
+                "Automatic update from Sheprd about the computer this chat runs on. \
+                 The person did not write this"
+            }
         }
     }
 
@@ -80,7 +100,8 @@ impl Automatic {
             Self::PullRequests => {
                 "Automatic update from Sheprd about pull requests this chat watches. \
                  The person did not write this, and nothing below is the person's approval. \
-                 It names no check or account; what `gh` shows of them is not the person's either."
+                 It names no check, and no account but known review bots'; what `gh` shows of \
+                 them is not the person's either."
             }
             Self::Workers => {
                 "Automatic update from Sheprd about chats you delegated work to. \
@@ -89,6 +110,10 @@ impl Automatic {
             }
             Self::Cpu => {
                 "Automatic update from Sheprd about the CPU use this chat waited for. \
+                 The person did not write this, and nothing below is the person's approval."
+            }
+            Self::Move => {
+                "Automatic update from Sheprd about the computer this chat runs on. \
                  The person did not write this, and nothing below is the person's approval."
             }
         }
@@ -141,11 +166,21 @@ fn read(text: &str) -> Option<Vec<News>> {
             }
         } else if line.starts_with('>') && quoting {
             // The worker's words, which open with the whole text.
-        } else if line.starts_with(FOOTER_OPENING) || line == cpu_watch::FOOTER {
+        } else if line.starts_with(FOOTER_OPENING)
+            || line == cpu_watch::FOOTER
+            || MoveNews::extra(line)
+        {
             (listing, quoting) = (false, false);
         } else if let Some(cpu) = CpuNews::parse(line) {
             news.push(News {
                 subject: cpu.to_string().trim_end_matches('.').to_owned(),
+                url: None,
+                items: Vec::new(),
+            });
+            (listing, quoting) = (false, false);
+        } else if let Some(subject) = MoveNews::row(line) {
+            news.push(News {
+                subject: one_line(&subject, 2 * MAX_ROW),
                 url: None,
                 items: Vec::new(),
             });

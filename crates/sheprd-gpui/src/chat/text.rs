@@ -87,6 +87,11 @@ fn finished_at(ms: u64) -> Option<DateTime<chrono::Utc>> {
     DateTime::from_timestamp_millis(i64::try_from(ms).ok()?)
 }
 
+/// The local time of day at `ms`, as the turn divider writes it.
+pub(super) fn clock(ms: u64) -> Option<String> {
+    finished_at(ms).map(|at| at.with_timezone(&Local).format("%H:%M").to_string())
+}
+
 /// The turn divider includes the local finish time when the transcript records it.
 pub(crate) fn turn(summary: &TurnSummary) -> String {
     let duration = duration(summary.duration_ms);
@@ -98,12 +103,8 @@ pub(crate) fn turn(summary: &TurnSummary) -> String {
         TurnEnd::Failed => fl!("chat-text-turn-failed", duration = duration),
         TurnEnd::Other => fl!("chat-text-turn-other", duration = duration),
     };
-    let ended = match summary.ended_ms.and_then(finished_at) {
-        Some(at) => fl!(
-            "chat-text-turn-time",
-            turn = ended,
-            time = at.with_timezone(&Local).format("%H:%M").to_string()
-        ),
+    let ended = match summary.ended_ms.and_then(clock) {
+        Some(time) => fl!("chat-text-turn-time", turn = ended, time = time),
         None => ended,
     };
     let Some(tokens) = &summary.tokens else {

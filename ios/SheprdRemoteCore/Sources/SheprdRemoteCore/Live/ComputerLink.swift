@@ -272,7 +272,8 @@ public actor ComputerLink {
         try? await connection?.send(.driven(id: id, outcome: outcome))
     }
 
-    /// The network changed: stop waiting and try every address again.
+    /// Stop waiting and try every address again; an open socket stays. After
+    /// a move to another network, `restart` leaves that one too.
     public func networkChanged() {
         attempt = 0
         cancelBanCheck()
@@ -280,7 +281,8 @@ public actor ComputerLink {
         wakeUp()
     }
 
-    /// Asked to reconnect, as an agent's `sheprd phone retry` does: leaves
+    /// Asked to reconnect, as an agent's `sheprd phone retry` does, or on
+    /// another network than the socket's (`NetworkMove`): leaves
     /// an open socket, which can look open over a path that stopped
     /// carrying traffic, and tries every address again now.
     public func restart() {

@@ -7,7 +7,7 @@ platforms: macOS, Linux, Windows
 
 # Relays
 
-A relay joins your phone, or another Sheprd, to your computer when they have no direct path: different networks, no Tailscale, a hotel Wi-Fi in between. Sheprd encrypts paired sessions end to end. The relay sees network addresses, public keys, timing and sizes, but cannot read your chats or terminals.
+A relay joins your phone, or another Sheprd, to your computer when they have no direct path: different networks, no Tailscale, a hotel Wi-Fi in between. Sheprd encrypts paired sessions end to end. The relay sees network addresses, public keys, timing and sizes, but cannot read your chats or terminals. The exception is what you ask it to take from outside: [webhooks](#webhooks), and apps you install over the air.
 
 Phones also keep reaching your computer [directly or over Tailscale](remote-control.md); a relay is only the path they take when that fails.
 
@@ -52,6 +52,12 @@ A paired phone learns of a new relay the next time it reaches the computer direc
 On the iPhone, **Settings > Relays** lists the relays it keeps, each with a dot for whether it answers. The relays your computers named are filled in and kept. To reach a computer that moved to a relay while the phone was away, type that relay's address there and choose **Add Relay**: the phone then tries it for every computer it is paired with. A computer not paired yet is still paired nearby or on its network first.
 
 The computer listens on a relay over QUIC, on UDP 443. Where a network blocks UDP, or the relay offers no QUIC, it listens over WebSockets on TCP 443 instead, and tries QUIC again every five minutes. Your devices reach it the same way, but web shares, install links, and shared sessions still need QUIC. `sheprd remote status` says when a relay is used over WebSockets. A relay is then trusted by its web certificate alone, as only QUIC checks a certificate pin. What your devices and the computer say to each other stays encrypted between them either way. To keep a relay you pinned from ever being used this way, give it a listen token too.
+
+## Webhooks
+
+With **Settings > Remote control > Receive webhooks** on, GitHub tells your computer about pull requests and builds within seconds, through the first relay in your list. The relay must take webhooks: on one you run, set `RELAY_WEBHOOKS=on`.
+
+A service like GitHub cannot encrypt for your computer, so the relay can read these deliveries as it passes them on: pull request titles, descriptions, comments, and commit messages. It keeps none of them, and Sheprd refuses any that GitHub did not sign. A relay with its own web zone passes them on unread. Leave the switch off to have Sheprd check GitHub on a timer instead.
 
 ## Deploy on DigitalOcean in one click
 

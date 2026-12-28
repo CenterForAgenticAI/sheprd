@@ -217,6 +217,7 @@ fn acting(action: Option<&Action>, mut props: Json) -> Json {
         None => {}
         Some(Action::Message(msg)) => props["msg"] = plain(msg),
         Some(Action::OpenUrl(url)) => props["url"] = json!(url),
+        Some(Action::Shell(line)) => props["shell"] = json!(line),
         Some(other) => panic!("no component has {other:?}"),
     }
     props

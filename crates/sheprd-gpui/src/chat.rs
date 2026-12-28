@@ -41,6 +41,7 @@ mod link;
 mod list;
 mod long_form;
 pub(crate) mod main_ci;
+pub(crate) mod message;
 pub(crate) mod modes;
 pub(crate) mod next_steps;
 #[cfg(feature = "mockup")]
@@ -84,6 +85,7 @@ mod text;
 mod tool_pane;
 mod tool_state;
 pub(crate) mod turns;
+mod updates;
 mod upload;
 mod user_text_file;
 pub(crate) mod view;
@@ -96,7 +98,7 @@ pub(crate) use auto_convert::Typed;
 pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 #[cfg(feature = "diagram")]
 pub(crate) use diagram::Chart;
-pub(crate) use discovery::holds_chat;
+pub(crate) use discovery::{endpoint as endpoint_of, holds_chat};
 pub(crate) use text::duration as format_duration;
 pub(crate) use view::autopilot::status as autopilot_status;
 #[cfg(feature = "diagram")]

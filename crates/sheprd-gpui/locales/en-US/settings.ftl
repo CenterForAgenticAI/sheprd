@@ -253,6 +253,13 @@ settings-general-merged-worktrees = Remove worktrees of merged PRs
 settings-general-merged-worktrees-description = Deletes a clean linked worktree and closes its workspace once its PR is merged. The focused workspace asks first.
 settings-general-auto-pull = Automatically pull remote Git changes
 settings-general-auto-pull-description = Fetches remotes and fast-forwards the main branch and all other branches with an upstream when clean and idle. Applies commits pushed by anyone with write access to those remotes without asking.
+settings-general-section-auto-moves = Automatic moves
+settings-general-auto-moves = Allow automatic moves
+settings-general-auto-moves-description = Lets an agent move its own worktree to a less busy device with Teleport, without asking. Only you can turn this on: commands cannot change it.
+settings-general-auto-move-hosts = Devices worktrees may move to
+settings-general-auto-move-hosts-description = None until you choose. To let work come back to this computer, turn it on too.
+# $id is a device's ID, for one the settings still name.
+settings-general-auto-move-gone = { $id } (no longer saved)
 settings-general-browser-skill = Teach local agents to use browser tabs
 settings-general-browser-skill-description = Installed in ~/.claude and ~/.agents, kept up to date.
 settings-general-launch-at-login = Launch at login

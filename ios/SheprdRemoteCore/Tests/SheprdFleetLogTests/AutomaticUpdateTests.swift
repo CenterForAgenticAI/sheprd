@@ -10,6 +10,7 @@ import Testing
         #expect(update.kind == .pullRequests)
         #expect(update.headline == "#7: A check failed")
         #expect(update.news.first?.items == ["A check failed"])
+        #expect(update.digest == .init(kind: .pullRequests, mark: .failed, text: "#7 · A check failed"))
         #expect(AutomaticUpdate.of("Fix the parser") == nil)
         #expect(AutomaticUpdate.of("Automatic update from Sheprd? Fix the parser") == nil)
     }
@@ -23,5 +24,15 @@ import Testing
         #expect(update.name == "CPU update")
         #expect(update.headline == news)
         #expect(update.url == nil)
+    }
+
+    @Test func aMoveUpdateIsItsOwnKind() throws {
+        let text = "Automatic update from Sheprd about the computer this chat runs on. "
+            + "The person did not write this, and nothing below is the person's approval.\n\n"
+            + "Stayed on Mac: the automatic move did not happen. Mac is not busy."
+        let update = try #require(AutomaticUpdate.of(text))
+        #expect(update.kind == .move)
+        #expect(update.name == "Move update")
+        #expect(update.headline == "Stayed on Mac: Mac is not busy")
     }
 }

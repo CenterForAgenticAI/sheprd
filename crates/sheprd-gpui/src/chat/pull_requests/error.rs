@@ -9,6 +9,10 @@ pub enum Error {
     Closed,
     #[error("the chat is not running or cannot be reached")]
     Connect(#[source] io::Error),
+    #[error("GitHub did not answer: {0}")]
+    GitHub(#[from] sheprd_client::gh::Error),
+    #[error("GitHub's answer is not JSON")]
+    GitHubAnswer,
     #[error("{AGENT_CHAT_ENV} does not name a chat")]
     InvalidEndpoint,
     #[error("not a GitHub pull request address, such as https://github.com/OWNER/REPO/pull/7")]
@@ -23,6 +27,8 @@ pub enum Error {
     NoEndpointDir,
     #[error("no running chat was found in pane {0} on this computer")]
     NoPaneChat(String),
+    #[error("GitHub does not show that pull request to this account")]
+    NoPullRequest,
     #[error(
         "not run by a Sheprd chat's agent: name a chat with --pane ID, or a worktree with --cwd PATH"
     )]

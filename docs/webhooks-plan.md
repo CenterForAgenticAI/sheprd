@@ -2,17 +2,31 @@
 
 An outside service, GitHub first, starts an automation on a computer by
 calling a public HTTPS address, with no tunnel, port forward, or hosted
-inbox. A delivery reaches the computer through a relay that relays it
-encrypted, so the relay keeps nothing it could read. The first use is the
+inbox. A delivery reaches the computer through a relay, one of two ways:
+
+- **At the relay's own name.** The relay ends TLS, hands the delivery to the
+  computer, and returns its status. It needs one setting on the relay and
+  nothing else, so it works for people who host nothing. The relay can read
+  what it passes on; it keeps none of it.
+- **At a name of the computer's own**, on a relay with a web zone. The relay
+  passes on ciphertext it cannot read. It needs a delegated DNS zone and,
+  for a relay strangers share, a Public Suffix List entry.
+
+A relay with a zone always uses the second. The first use is the
 one that started this plan: when CI fails on `main`, an agent works out the
 cause and proposes the fix within a minute, in a chat that stays open for
 the next failure.
 
 Read `AGENTS.md`, `docs/relay-plan.md`, `docs/web-share-plan.md`, and
-`docs/automations.md` first; their rules apply throughout. This plan adds
-no relay feature: it is a second use of web shares.
+`docs/automations.md` first; their rules apply throughout.
 
 ```text
+https://relay.example.org/hooks/<route>/<secret>/h/<token>
+                                 │       │         │
+                                 │       │         └─ one hook: 256 random bits
+                                 │       └─ this computer's address on this relay: 256 bits
+                                 └─ the computer's route on every relay
+
 https://q3n8v1kd.h4x8a2pf.fra1.sheprd-relay.dev/h/<token>
           │        │        │                     │
           │        │        │                     └─ one hook: 256 random bits
@@ -25,8 +39,10 @@ https://q3n8v1kd.h4x8a2pf.fra1.sheprd-relay.dev/h/<token>
 
 | Question | Decision |
 | --- | --- |
-| Transport | **Web shares, unchanged.** The relay routes by the TLS server name and passes ciphertext; `sheprd-remote-control` ends TLS with its existing `*.HOST.ZONE` certificate. The relay needs no new code and learns no path, header, or body. |
-| Why not end TLS on the relay | It would let the relay read, keep, and hold deliveries while the computer is offline, as T3 Connect's relay does. That breaks the rule the relay was built on (`docs/web-share-plan.md`, "Who ends TLS") and makes every relay operator a reader of every repository's events. We accept losing offline holding instead (Offline). |
+| Transport, with a web zone | **Web shares, unchanged.** The relay routes by the TLS server name and passes ciphertext; `sheprd-remote-control` ends TLS with its existing `*.HOST.ZONE` certificate. The relay needs no new code and learns no path, header, or body. |
+| Transport, without one | **The relay ends TLS** and hands each delivery over a relay session (`sheprd_relay::hooks`, `PROTOCOL.md`, Webhooks), when its operator set `--webhooks on` and says so in `/v1/info`. The address holds a secret whose dial key the computer names, as an install link's does, so only addresses a listening computer made reach one. |
+| Why end TLS on the relay at all | This plan first refused to: it makes the relay operator a possible reader of a repository's events. But a zone per relay and a Public Suffix List entry are out of reach for most people, and a webhook is not a session: it is signed by its sender, so a relay that reads one still cannot forge or change one. So it is offered, only where there is no zone, and said plainly in Settings, `sheprd remote status`, and the docs. Chats, terminals, and the web app never go this way. |
+| Holding while offline | No, either way. The relay could now, but then it would store what it can read. Catching up covers GitHub (Offline). |
 | Which address | A **hooks label** apart from the web UI's share label, under the same wildcard. Webhooks can be on while the UI is not on the web, and the hooks origin never serves a page, a cookie, or a script. |
 | Who receives | `sheprd-remote-control`, which already holds the relay listener and the certificate and runs while the GUI is closed. It only carries requests: it checks transport limits and forwards each request to the automation daemon. |
 | Who decides | `sheprd-automate`, which owns the hooks a script declares, their secrets, filters, dedupe, coalescing, and the runs. Policy lives in one place, inside a script's approved plan. |
@@ -87,6 +103,30 @@ GitHub ──TLS──▶ relay (reads SNI only) ══ relay session ══▶ 
    refused in its log, so its owner can see what was missed.
 5. A run starts like any other trigger, under the script's caps, budgets,
    and `max_agents`. The handler gets `fire.hook` (Scripts).
+
+### At the relay's own name
+
+1. On its first relay, when `/v1/info` says `webhooks` and names no `web`
+   zone, remote control derives the relay's secret from one it keeps
+   (`web-share/hooks-relay.json`, 0600) and the relay's address, and names
+   that secret's dial key. URLs survive restarts, and one relay's operator
+   cannot use the address on another.
+2. A sender posts to `/hooks/ROUTE/SECRET/h/TOKEN`. The relay checks the
+   shape, that a listening computer named the key (else 503), the rate, the
+   media type, and the size, then dials the computer and writes the delivery
+   as `hooks.sock` takes it. Refusals never ban: GitHub sends for everyone
+   from the same few addresses.
+   An address the relay has not seen work costs it a key derivation, so one
+   sender may try 600 of those a minute (then 429); the last one that worked
+   for a computer is remembered and never held back by that. A delivery that
+   runs out of time ends its session at once, giving its place to the next.
+3. Remote control knows the session by its key and serves it as one
+   delivery, with no way to the API, the web app, or a terminal. It hands it
+   to `hooks.sock` under the same limits and answers with a status alone.
+   When paired devices and fleet computers take all 64 dial keys, webhooks
+   are left out, and Settings and `sheprd remote status` say so.
+4. The relay returns that status with no body. It has 9 seconds for all of
+   it, as GitHub waits 10.
 
 ## Scripts
 
@@ -310,18 +350,22 @@ first phases.
 
 ## Offline
 
-A delivery needs the computer and its relay up: the relay cannot hold
-what it cannot read. When the listener is away, the relay ends the
-sender's TLS with `unrecognized_name`, and GitHub records a failed
-delivery. Catching up covers GitHub. Other senders lose what was sent
+A delivery needs the computer and its relay up: the relay holds none. When
+the listener is away, a relay with a zone ends the sender's TLS with
+`unrecognized_name` and one without answers 503, and GitHub records a
+failed delivery. Catching up covers GitHub. Other senders lose what was sent
 while the computer was off, and the docs say so. Someone who needs holding
 for those can use a sender with its own retries or keep the computer up.
 
 ## Storage
 
-- **Relay:** nothing beyond what web shares already reveal: the sender's
-  address, timing, sizes, and which host label it reached. Hook paths,
-  headers, and bodies are inside TLS.
+- **Relay:** nothing, either way. With a web zone it sees what web shares
+  already reveal: the sender's address, timing, sizes, and which host label
+  it reached; paths, headers, and bodies are inside TLS. At its own name it
+  holds each delivery in memory while it hands it over, logs none of it, and
+  counts only refusals. A proxy in front of it must not log paths, which hold
+  the address's secret and the hook's token; the one in `deploy/relay` keeps
+  no access log and leaves the address out of the errors it logs.
 - **Remote control:** nothing about a delivery beyond counters. Its log
   names the hooks label and status, never the path token.
 - **Automation daemon:** its SQLite store keeps, per hook, the last 100
@@ -352,14 +396,19 @@ for those can use a sender with its own retries or keep the computer up.
 | Coalescing window | 10 s to 1 h | the plan checker refuses it |
 
 The relay's own limits on browsers' connections per address and per
-listener apply first (`PROTOCOL.md`, Limits).
+listener apply first (`PROTOCOL.md`, Limits). At its own name it applies
+the first three rows itself, 600 a minute per computer, and hands at most
+four deliveries at once to a computer. An address sent more than
+`max-transfer-per-hour` of webhooks gets no more until the hour's window
+ends (429). They are never charged to it as bytes it sent, so they cannot
+slow its other sessions or ban it.
 
 ## Public and private relays
 
-The address works on any relay with a web zone:
-
-- **Private relays** with a delegated zone work as soon as the computer
-  side ships, which is the first target.
+- **Any relay**, private or public, takes webhooks at its own name once its
+  operator sets `RELAY_WEBHOOKS=on`. It serves no page and no cookie, so it
+  needs neither the Public Suffix List nor a certificate per computer.
+- **Private relays** with a delegated zone take them unread.
 - **Sheprd's public relays** turn web zones on only in web shares'
   Phase 4: the Public Suffix List entry for `*.sheprd-relay.dev`, an
   abuse contact and takedown process, and the per-host cap. Hooks need the
@@ -368,8 +417,10 @@ The address works on any relay with a web zone:
   hooks origin serves no pages or cookies, so it adds no phishing or
   cookie risk of its own, but the relay cannot tell a hooks label from a
   UI label, so there is no hooks-only switch on the relay side.
-- A relay with no zone: `sheprd remote status` says webhooks wait for a
-  relay with web shares, naming the relay.
+- A relay with neither: `sheprd remote status` says it does not take
+  webhooks, naming the relay.
+- A repository's webhook URL changes when the first relay does, or when that
+  relay gets a zone. `hooks github add` and `connect` repair it.
 
 ## Interface
 
@@ -380,11 +431,11 @@ sheprd-automate hooks list [--json]                     # name, script, URL stat
 sheprd-automate hooks show NAME [--json]                # URL and secret, for setting a sender by hand
 sheprd-automate hooks rotate NAME [--secret]            # new token (and secret); the old one stops at once
 sheprd-automate hooks github add|remove NAME [--yes]
-sheprd remote status                                    # adds "Webhooks: https://HOOKS.HOST.ZONE" or why not
+sheprd remote status                                    # adds "Webhooks: ADDRESS", whether the relay can read them, or why there are none
 ```
 
 - **Settings:** Remote control has a **Receive webhooks** switch and one line
-  saying where it stands (waiting for the relay, no web zone, getting a
+  saying where it stands (waiting for the relay, one that takes no webhooks, getting a
   certificate, ready with how many repositories are connected). **Show
   repositories** opens the section below.
 - **Webhooks, in the activity bar:** a card per repository, answering "is it
@@ -420,9 +471,10 @@ delivery's headers and body, which are not kept.
 | --- | --- |
 | A URL leaks | Without the secret it starts nothing (401). Rotate it. With `verify = "none"`, the URL is the credential, which the plan warns about. |
 | Forged or changed payload | HMAC over the exact body bytes, compared in constant time, before any parsing reaches a filter. |
-| Replay of a real delivery | Dedupe by delivery id for 7 days, and `max_age`. TLS end to end keeps the relay from capturing one. |
+| Replay of a real delivery | Dedupe by delivery id for 7 days, and `max_age`. With a web zone, TLS end to end keeps the relay from capturing one. |
 | Prompt injection through PR text | Data wrapping and neutralizing (Untrusted input), no hook values in shell steps, fork events never fire, the script's permission mode, and asking before outward actions. |
-| A malicious relay operator | Can deny service, and can get a certificate for the host label through its DNS and pose as the computer: it would then read deliveries but still could not forge one without the secret. The CT watch web shares built warns of a certificate this computer did not ask for. |
+| A malicious relay operator, at the relay's own name | Reads what passes: titles, descriptions, comments, commit messages, and the URLs. It cannot forge or change a signed delivery, and its key opens nothing but `hooks.sock`. A hook with `verify = "none"` is only as safe as the relay. Settings says so. |
+| A malicious relay operator, with a web zone | Can deny service, and can get a certificate for the host label through its DNS and pose as the computer: it would then read deliveries but still could not forge one without the secret. The CT watch web shares built warns of a certificate this computer did not ask for. |
 | Flooding | Relay limits, then per-hook and per-host limits, before any work; a filtered or duplicate delivery costs one lookup. |
 | An agent chasing a flake all night | The script's caps (`tokens_per_day`, `agents_per_run`, `wall_time`), coalescing, and one run at a time per script. |
 | Token guessing | 256-bit tokens, compared by hash; a wrong one looks like any unknown path. |
@@ -438,7 +490,8 @@ delivery's headers and body, which are not kept.
 | 3b. Nudges (built) | `hooks github connect\|disconnect\|status` for a repository's own webhook, in `gh` and the `hooks` table; signed deliveries no script takes become nudges (`sheprd-automate`'s `hooks/nudges.rs`, `sheprd_chat_protocol::nudge`) that wake `on_pr`, the PR cache, the PR rail, the default branch's CI, chats watching a PR, and Greptile's findings; `ping` marks a repository connected. | Tests per reader: a nudge brings its next read forward, one during a read asks once more, and a failure or rate limit keeps its wait. Not yet run against a real repository: a Greptile summary edited on a settled PR should show on the rail within seconds. |
 | 3c. Many computers (built) | Fleet members share the names they take webhooks at (`control::fleet::hook_labels`: signed by each, passed on over the open sessions as `Message::HookLabels`, level 6, kept in `fleet/hooks.json`, dropped with the member), answered as `Ask::Hooks`; `hooks github list` naming each computer, `hooks github remove --repo O/R ID` for any Sheprd one, `hooks github add` repairing what drifted, and `hooks rotate SCRIPT --trigger NAME [--secret]`. The plan check does not warn of the same script on another computer: the fleet shares no list of scripts. | Two computers registered on one repository: each is named on the other, removing one from either leaves the other working (`cli/tests/hooks.rs`, `fleet/tests/hook_labels.rs`). |
 | 4. Interface (built) | Settings switch and status, the activity bar's Webhooks section, a script page's webhooks and deliveries, the phones' read-only list, and the source line in chats (Interface). The status report carries each webhook with its last 20 deliveries (`WebhookStatus`), and a run the delivery it started for (`RunHook`, schema 8; schema 9 marks a chat whose pane closed). | Desktop drawing tests and native screenshots; the phone sections decode the shared fixture on both platforms. |
-| 5. Public relays | Rides web shares' Phase 4: the relay side is built, the ordered steps are in the [runbook](web-share-runbook.md), which also says why hooks should not go live there before the PSL entry. | The PSL entry has landed. |
+| 5. At the relay's own name (built) | `--webhooks on` and its route (`sheprd-relay`'s `hooks`), `webhooks` in `/v1/info`, the computer's side (`relay/listen.rs`, `web_share/hooks.rs`), and `WebShareState::Relayed`. | A delivery through a loopback relay reaches `hooks.sock` and its status comes back; a computer that is off answers 503; malformed, oversized, and too many are refused without a ban (`tests/server/hooks.rs`, `web_share/tests/hooks.rs`). |
+| 6. Web zones on public relays | Rides web shares' Phase 4: the relay side is built, the ordered steps are in the [runbook](web-share-runbook.md), which also says why hooks should not go live there before the PSL entry. | The PSL entry has landed. |
 
 ## Later
 
