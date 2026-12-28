@@ -17,7 +17,7 @@ use crate::{
     window::Flash,
 };
 use gpui::{App, Context, Window};
-use sheprd_chat_protocol::Command;
+use sheprd_chat_protocol::{Command, EntryId};
 use sheprd_control_protocol::protocol::modal::CueKind;
 use std::{path::PathBuf, time::Instant};
 
@@ -132,24 +132,53 @@ impl SheprdWindow {
             self.show_flash(Flash::warning(fl!("library-chat-closed")), cx);
             return;
         }
-        if let Some(entry) = item.entry_id {
-            let newest = self.chats.pane(pane_id).is_some_and(|chat| {
-                let entries = &chat.session.transcript().entries;
-                entries.last().is_some_and(|last| last.id == entry)
-            });
-            // The end shows the newest message and keeps following it.
-            if newest {
-                self.jump_chat_to_end(pane_id, cx);
-            } else {
-                self.go_to_chat_turn(pane_id, entry.0, cx);
-            }
+        // Turned to its terminal, the pane would hide the message.
+        if self.chats.raw(pane_id) {
+            self.set_chat_raw(pane_id, false, window, cx);
         }
-        InteractionStore::global(cx).update(cx, |store, cx| {
-            if store.return_to_chat(&item.id) {
-                cx.notify();
-            }
-        });
+        // A chat still attaching has no message to go to yet: its card stays.
+        if let Some(entry) = item.entry_id
+            && self.chats.pane(pane_id).is_some()
+        {
+            let reached = self.go_to_chat_entry(pane_id, entry, cx);
+            let global_modals = self.config.chat.global_modals;
+            InteractionStore::global(cx).update(cx, |store, cx| {
+                // Without its message to hold it, the card is all there is.
+                let moved = if reached {
+                    store.return_to_chat(&item.id)
+                } else {
+                    store.open_card(&item.id, global_modals)
+                };
+                if moved {
+                    cx.notify();
+                }
+            });
+        }
         cx.notify();
+    }
+
+    /// Scrolls the chat keyed `pane_id` to `entry`, paging back to it when it
+    /// is not loaded. False when it can no longer be.
+    fn go_to_chat_entry(&mut self, pane_id: &str, entry: EntryId, cx: &mut Context<Self>) -> bool {
+        let Some(chat) = self.chats.pane_mut(pane_id) else {
+            return false;
+        };
+        let transcript = chat.session.transcript();
+        if transcript
+            .entries
+            .last()
+            .is_some_and(|last| last.id == entry)
+        {
+            // The end shows the newest message and keeps following it.
+            self.jump_chat_to_end(pane_id, cx);
+        } else if transcript.entry(entry).is_some() {
+            self.go_to_chat_turn(pane_id, entry.0, cx);
+        } else if chat.seek_older(entry) {
+            self.redraw_terminal(cx);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// Shows the chat keyed `pane_id` with the keyboard in it, on the host

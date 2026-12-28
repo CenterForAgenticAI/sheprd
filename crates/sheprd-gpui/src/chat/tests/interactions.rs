@@ -318,7 +318,17 @@ fn a_card_goes_back_into_the_core_chat_that_shows_it(cx: &mut TestAppContext) {
             let window = window.window_handle().window_id();
             store.for_window(window, Instant::now())[0].clone()
         });
-        view.update(cx, |view, cx| view.go_to_interaction(&item, window, cx));
+        view.update(cx, |view, cx| {
+            // Turned to its terminal, the pane shows its chat again.
+            assert!(view.chats.set_raw("core:t1", true));
+            view.go_to_interaction(&item, window, cx);
+            assert!(view.chats.shown("core:t1"));
+            assert_eq!(
+                view.focused_core_chat(window, cx),
+                Some((tab, id.clone())),
+                "the chat takes the keyboard back from the terminal"
+            );
+        });
     });
     assert_eq!(state(cx), EntryModalState::InlineOnly(card));
 }
