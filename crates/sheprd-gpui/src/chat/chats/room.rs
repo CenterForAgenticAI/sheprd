@@ -132,6 +132,12 @@ pub(super) fn thread(pane: &ChatPane) -> Option<ThreadId> {
 }
 
 impl super::Chats {
+    /// Attaches the chat in `pane` before others in the background, as if it
+    /// had just been on screen: something waits for it.
+    pub(crate) fn prefer(&mut self, pane: &str) {
+        self.seen.note([pane]);
+    }
+
     /// A local conversation can still have a writer while the window is
     /// showing another host and has set the local chat aside.
     pub(in crate::chat) fn local_chats(&self) -> impl Iterator<Item = &ChatPane> {

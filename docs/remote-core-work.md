@@ -5,10 +5,16 @@ SSH, cloud, or WSL core terminal over the authenticated core connection the
 desktop already uses. It requires Python 3 and a driving tab in an open
 Sheprd window. It opens no socket or browser server on the remote host.
 
+The full `sheprd` binary on that host needs no shim: when no app there runs, or
+the one that does shows no such terminal, it sends work commands and `chat new`
+the same way. If no window claims the request within 15 seconds it takes the
+request back and reports what the local control socket said (exit 3 when no app
+runs there).
+
 Supported entrypoints are `tab [list]`, `tab close-finished [ID...] [--dry-run]`,
 `worktree status|mute|unmute|list|create|open|delete`,
 `notes list|get|set|clear`, `progress`, `scripts setup|run`, `checkpoint restore`,
-`teleport` in all its forms, and `fan-out`. `--json` and `--window ID` are honored.
+`teleport` in all its forms, `chat new`, and `fan-out`. `--json` and `--window ID` are honored.
 Arbitrary `tab focus` and `tab close` remain refused (exit 8) on the remote shim.
 Archive scripts remain behind the worktree deletion dialog. The shim does
 not implement the full CLI's local Git commands: checkpoint list/create/diff
@@ -31,6 +37,14 @@ and scripts list require the full binary on the host.
   host and any backend available there, and answers with the new workspace
   once it exists, or with the refusal. Scripts retain repository-content trust;
   a previously trusted script runs only on the caller's captured host.
+- `chat new` starts a background chat on the caller's host, beside the caller or
+  with `--new-space` in a space of its own. `--pane` names a pane of that host
+  only (`t7`, `core:t7`, or the key `chat new` prints) and `--host` is refused.
+  Other `chat` commands that need the app stay on its computer.
+  The new chat copies the caller's permission mode, model and thinking level, so
+  the desktop first loads the calling chat if it has not yet. If that takes over
+  20 seconds the request is refused and nothing starts, never a chat with
+  default permissions.
 - `teleport --yes` moves the caller's own worktree without the dialog, within
   what the person allowed in the desktop's Settings. The desktop holds the
   queue, decides and runs the move; it need not show the caller's host.
@@ -51,13 +65,17 @@ and scripts list require the full binary on the host.
 
 `sheprd-work-NONCE` contains JSON, where NONCE is a fresh 32-hex-digit value.
 `sheprd-work-reply-NONCE` contains the ordinary typed control response. This
-namespace is independent of browser requests. Requests are limited to 4 KiB,
-replies to 16 KiB, and a window retains at most eight pending requests.
+namespace is independent of browser requests. Requests are limited to 128 KiB
+(120,000 bytes from the shim), so a chat's brief fits; a Sheprd before this limit
+refuses more than 4 KiB. Replies are limited to 16 KiB, and a window retains at most eight pending requests.
 The shim bounds each core read to 1 MiB and ten seconds while streaming.
-It waits at most 30 seconds overall, 120 seconds for `worktree create --yes`,
+It waits at most 30 seconds overall, 150 seconds for `chat new`, 120 seconds for `worktree create --yes`,
 or 600 seconds when that creation also starts a chat with `--agent` and waits
 for worktree setup and prompt delivery. It prints one answer and removes its own
 request/reply labels on completion or cancellation. It never retries work.
+
+The caller's tab need not be on screen, nor have been since the app started: a
+request from a terminal in a saved tab takes that tab up in the background.
 
 A new or replaced connection ignores the first list requested after that
 connection was observed. Old labels, labels on undriven terminals, and labels

@@ -1033,6 +1033,8 @@ and a choice from slash completion replaces the query. Next chips send in one
 click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
 keeps the **+** menu open. Cmd/Ctrl-Enter does the same for a selected shortcut
 above **Attach files** or in the **Text shortcuts** submenu.
+While the agent works, commands stay in the list, marked **Queued until this
+turn finishes**: send one and it waits in the queue, then runs in a turn of its own.
 When the agent offers a model picker and no `/model` command, that row
 opens the native picker while idle.
 

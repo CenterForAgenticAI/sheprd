@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ComposerChoiceTest {
+    @Test fun aCommandSaysItWaitsForTheRunningTurn() {
+        val rows = ComposerChoice.choices(
+            listOf(SlashCommand("review", "Look it over"), SlashCommand("compact")), emptyList(), session = false, model = false,
+        )
+        assertEquals(
+            listOf("Queued until this turn finishes · Look it over", "Queued until this turn finishes"),
+            rows.map { it.queuedDetail },
+        )
+    }
+
     @Test fun onlyShortcutsSendIntoAnEmptyChatComposer() {
         val rows = ComposerChoice.choices(
             listOf(SlashCommand("review"), SlashCommand("skill:pdf")),

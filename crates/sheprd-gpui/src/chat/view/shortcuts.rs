@@ -174,7 +174,11 @@ impl SheprdWindow {
         };
         let reason = row.unavailable(chat, cx);
         let disabled = reason.is_some();
-        let detail = reason.unwrap_or(detail);
+        let detail = reason.unwrap_or_else(|| match row.waits(chat.session.transcript()) {
+            Some(waits) if detail.is_empty() => waits,
+            Some(waits) => format!("{waits} · {detail}"),
+            None => detail,
+        });
         let mark_color = if !browser && selected && !disabled {
             theme.primary()
         } else {

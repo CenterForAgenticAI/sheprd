@@ -208,6 +208,20 @@ impl SheprdWindow {
         )
     }
 
+    /// Whether the terminal `key` names runs a chat whose current transcript
+    /// this window has yet to receive. Never true of a plain terminal.
+    pub(crate) fn core_chat_loading(&mut self, key: &str) -> bool {
+        self.config.features.acp_chats
+            && self
+                .core_chat_targets()
+                .iter()
+                .any(|target| target.pane_id == key)
+            && !self
+                .chats
+                .pane_mut(key)
+                .is_some_and(|pane| pane.caught_up())
+    }
+
     pub(super) fn core_chat_route(&self, host: &crate::core_terminals::Host) -> Option<Route> {
         match host {
             crate::core_terminals::Host::Local => Some(Route::Local),
