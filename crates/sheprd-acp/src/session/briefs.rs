@@ -91,6 +91,7 @@ impl<R: FnMut(Update)> Session<R> {
             && let Some(task) = task
             && let Some(creator) = creator
         {
+            let task = sheprd_chat_protocol::brief::label(&task);
             self.briefs.task = Some(task.clone());
             self.briefs.reporter = Some(workers::Reporter::new(creator, task));
         }
@@ -121,6 +122,7 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(session) = &self.config.load {
             let file = briefs::load(&dir, session);
             self.briefs.known = file.briefs;
+            self.briefs.task = self.briefs.task.take().or(file.task);
             if self.transcript.creator.is_none() {
                 self.transcript.creator = file.creator;
                 self.transcript.creator_thread = file
@@ -166,6 +168,7 @@ impl<R: FnMut(Update)> Session<R> {
                     .creator_thread
                     .as_ref()
                     .map(|thread| thread.id),
+                self.briefs.task.as_deref(),
             )
         {
             self.notice(

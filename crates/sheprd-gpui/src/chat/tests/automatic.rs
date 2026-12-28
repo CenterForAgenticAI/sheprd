@@ -219,10 +219,19 @@ fn what_the_chat_that_started_this_one_adds_is_not_the_persons(cx: &mut TestAppC
         transcript: Box::new(transcript),
     };
     let _stream = attach_with(&view, &program, snapshot, cx);
-    view.update(cx, |view, cx| {
-        view.set_chat_layout_with(ChatLayoutMode::Timeline, |_| Ok(()), cx)
-    });
-    poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-creator-3").is_some());
-    assert!(cx.debug_bounds("chat-creator-1").is_none());
+    for mode in ChatLayoutMode::ALL {
+        view.update(cx, |view, cx| {
+            view.set_chat_layout_with(*mode, |_| Ok(()), cx)
+        });
+        poll(&view, &program, cx);
+        // Some layouts name the speaker, others head the row with its sender.
+        let named = |id: u64, cx: &mut gpui::VisualTestContext| {
+            ["creator", "sender"].iter().any(|kind| {
+                let selector: &'static str = format!("chat-{kind}-{id}").leak();
+                cx.debug_bounds(selector).is_some()
+            })
+        };
+        assert!(named(3, cx), "{mode:?}");
+        assert!(!named(1, cx), "{mode:?}");
+    }
 }

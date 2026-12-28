@@ -89,6 +89,15 @@ impl Sender<'_> {
         }
     }
 
+    /// What tests find its name by, over or beside entry `id`.
+    pub(super) fn selector(self, id: u64) -> String {
+        match self {
+            Self::Guest(_) => format!("chat-guest-{id}"),
+            Self::Creator => format!("chat-creator-{id}"),
+            Self::Sheprd(_) => "chat-speaker".into(),
+        }
+    }
+
     /// Its mark and name on one line, for layouts that set them over its
     /// words. Tests find it by `id`'s entry.
     pub(super) fn heading(self, id: u64, look: &Look<'_>) -> Div {
@@ -203,11 +212,10 @@ impl Row<'_> {
 
     /// What tests find the speaker's name by: the guest's own for a guest.
     pub(super) fn speaker_selector(&self) -> String {
-        match self.sender() {
-            Some(Sender::Guest(_)) => format!("chat-guest-{}", self.entry.id.0),
-            Some(Sender::Creator) => format!("chat-creator-{}", self.entry.id.0),
-            _ => "chat-speaker".into(),
-        }
+        self.sender().map_or_else(
+            || "chat-speaker".into(),
+            |sender| sender.selector(self.entry.id.0),
+        )
     }
 
     /// Who said the entry, for layouts that name the person's side: the
