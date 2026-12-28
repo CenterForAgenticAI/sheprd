@@ -8,6 +8,7 @@ use super::{Answer, Delivery, MAX_ANSWER, MAX_BODY, MAX_HEADER_BYTES, MAX_HEADER
 use crate::{
     RouteId, broker,
     bucket::{Limiter, Outcome, Rate},
+    guard::Guard,
     hub::PerAddress,
     metrics::RateLimited,
     route::hooks_dial_key,
@@ -81,6 +82,10 @@ pub(crate) struct Lanes {
     known: Mutex<HashMap<RouteId, ([u8; 32], Key)>>,
     lanes: Mutex<HashMap<RouteId, (Arc<Lane>, Instant)>>,
     origin: Instant,
+    /// What each computer's address was sent this hour. Apart from the hub's
+    /// own guard, and never asked for a ban: a computer sent too much is only
+    /// sent no more, on whichever route.
+    received: Guard,
     /// Tries at addresses not in `known`, per sender.
     strangers: PerAddress,
 }
@@ -91,8 +96,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Lanes {
     /// Lanes that never want more sessions than `per_key`, what the relay
-    /// allows one dial key.
-    pub(crate) fn new(per_key: usize) -> Self {
+    /// allows one dial key, and that let `received` count what each address
+    /// is sent.
+    pub(crate) fn new(per_key: usize, received: Guard) -> Self {
         let origin = Instant::now();
         Self {
             at_once: AT_ONCE.min(per_key),
@@ -100,6 +106,7 @@ impl Lanes {
             known: Mutex::default(),
             lanes: Mutex::default(),
             origin,
+            received,
             strangers: PerAddress::new(STRANGERS_PER_MINUTE, origin),
         }
     }
@@ -224,9 +231,9 @@ async fn take(
         }
         None => derived(&decoded),
     };
-    if !hub.names_dial_key(route, &key) {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    }
+    let computer = hub
+        .naming(route, &key)
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     hub.deliveries.learn(route, secret, key, |route, key| {
         hub.names_dial_key(route, key)
     });
@@ -234,6 +241,11 @@ async fn take(
         hub.metrics.signals.rate_limited(RateLimited::Webhook);
         return Err(StatusCode::TOO_MANY_REQUESTS);
     };
+    let received = &hub.deliveries.received;
+    if received.over_budget(computer, Instant::now()) {
+        hub.metrics.signals.rate_limited(RateLimited::Webhook);
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     if !accepted_type(request.headers()) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
@@ -282,6 +294,7 @@ async fn take(
                 Status::Timeout => StatusCode::GATEWAY_TIMEOUT,
                 _ => StatusCode::SERVICE_UNAVAILABLE,
             })?;
+    received.charge(computer, bytes.len() as u64, Instant::now());
     let (ours, theirs) = tokio::io::duplex(PIPE);
     // The turn is over once the session is: the next one needs its place.
     let held = (turn, accepted.permit);

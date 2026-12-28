@@ -398,7 +398,10 @@ for those can use a sender with its own retries or keep the computer up.
 The relay's own limits on browsers' connections per address and per
 listener apply first (`PROTOCOL.md`, Limits). At its own name it applies
 the first three rows itself, 600 a minute per computer, and hands at most
-four deliveries at once to a computer.
+four deliveries at once to a computer. An address sent more than
+`max-transfer-per-hour` of webhooks gets no more until the hour's window
+ends (429). They are never charged to it as bytes it sent, so they cannot
+slow its other sessions or ban it.
 
 ## Public and private relays
 

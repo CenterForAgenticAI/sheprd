@@ -244,7 +244,7 @@ pub async fn dial(
 /// ([`crate::hooks`]), which the relay derived itself, so there is no proof
 /// to check. The session counts against the computer that asked for the
 /// webhook, never against the sender, whose address many computers share.
-/// What it carries counts against neither: the computer did not send it.
+/// What it carries is no transfer of the computer's: it did not send it.
 pub async fn deliver(
     hub: &Arc<Hub>,
     route: RouteId,

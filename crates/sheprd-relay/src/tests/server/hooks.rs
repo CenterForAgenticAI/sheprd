@@ -293,7 +293,7 @@ async fn made_up_addresses_are_held_back_and_one_that_worked_is_not() {
 }
 
 #[tokio::test]
-async fn a_computer_is_not_charged_for_the_webhooks_it_is_sent() {
+async fn a_computer_sent_too_much_is_sent_no_more_but_not_charged_for_it() {
     let options = Options {
         webhooks: true,
         public_host: Some("relay.example".into()),
@@ -305,20 +305,34 @@ async fn a_computer_is_not_charged_for_the_webhooks_it_is_sent() {
     };
     let (app, hub) = app(&options, None).unwrap();
     let app = app.layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 443))));
-    let route = RouteId::from_bytes([1; 32]);
     let computer = "203.0.113.90".parse().unwrap();
-    let mut listener = hub.register(route, computer).unwrap();
-    listener.set_dial_keys(&[public(&hooks_dial_key(&SECRET))]);
-    // Six times its hourly budget, past what bans an address that sent it.
-    for _ in 0..2 {
+    let listen = |seed: u8, address| {
+        let route = RouteId::from_bytes([seed; 32]);
+        let listener = hub.register(route, address).unwrap();
+        listener.set_dial_keys(&[public(&hooks_dial_key(&SECRET))]);
+        (route, listener)
+    };
+    let (route, mut listener) = listen(1, computer);
+    let (second, _second) = listen(2, computer);
+    let (other, _other) = listen(3, "198.51.100.90".parse().unwrap());
+    let json = "application/json";
+    // Past what bans an address that sent it.
+    let request = post(&address(&route), json, vec![b'x'; 500 * 1024]);
+    let sent = tokio::spawn({
         let app = app.clone();
-        let request = post(&address(&route), "application/json", vec![b'x'; 300 * 1024]);
-        let sent = tokio::spawn(async move { send(&app, request).await });
-        let (end, ..) = accept(&hub, &mut listener).await;
-        reply(end, 202).await;
-        assert_eq!(sent.await.unwrap(), 202);
-        sessions(&hub, 0).await;
-    }
+        async move { send(&app, request).await }
+    });
+    let (end, ..) = accept(&hub, &mut listener).await;
+    reply(end, 202).await;
+    assert_eq!(sent.await.unwrap(), 202);
+    sessions(&hub, 0).await;
     assert!(!hub.over_budget(computer));
     assert!(!hub.is_banned(computer));
+    // No more this hour, nor on another route of the same address.
+    for route in [route, second] {
+        let request = post(&address(&route), json, b"{}".to_vec());
+        assert_eq!(send(&app, request).await, 429);
+    }
+    let request = post(&address(&other), "text/html", Vec::new());
+    assert_eq!(send(&app, request).await, 415);
 }

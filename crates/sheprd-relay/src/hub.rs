@@ -324,7 +324,10 @@ impl Hub {
             bans: tokio::sync::broadcast::channel(16).0,
             connects: PerAddress::new(limits.connections_per_minute, origin),
             dials: PerAddress::new(limits.dials_per_minute, origin),
-            deliveries: crate::hooks::serve::Lanes::new(limits.max_sessions_per_key),
+            deliveries: crate::hooks::serve::Lanes::new(
+                limits.max_sessions_per_key,
+                Guard::new(limits.auto_ban, limits.max_transfer_per_hour),
+            ),
             owner_bursts: Mutex::default(),
             forged: PerAddress::new(REFUSED_PER_MINUTE, origin),
             guard: Guard::new(limits.auto_ban, limits.max_transfer_per_hour),

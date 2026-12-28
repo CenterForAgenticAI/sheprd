@@ -259,7 +259,7 @@ async fn send(to: &mut Sink, bytes: Bytes) -> (bool, bool) {
 /// whether either side is now over its budget. Only the sender is charged:
 /// a computer is not banned for what a busy phone sends it, nor the phone
 /// for what it downloads. A webhook's sender is not on the session, so its
-/// bytes are charged to no one; `hooks::serve` bounds them per computer.
+/// bytes are not charged here: `hooks::serve` keeps a budget of its own.
 pub(crate) fn settle(session: &Session, ledger: &Ledger) {
     let hub = session.hub_arc();
     let sides = [
