@@ -34,6 +34,11 @@ pub fn parse(text: &str) -> Option<RunStep<'_>> {
         .then_some(RunStep { label, line })
 }
 
+/// `label` and `line` as the text of a suggestion, which [`parse`] reads.
+pub fn text(label: &str, line: &str) -> String {
+    format!("{label} `$ {line}`")
+}
+
 /// Whether a chat may run `line`: one line, not empty or over
 /// [`MAX_LINE`], with no character that hides what it does.
 pub fn valid_line(line: &str) -> bool {

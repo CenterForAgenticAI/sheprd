@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -419,6 +420,18 @@ fun ChatScreen(
         ChatComponents.offered(key).collect {
             composerFocus.requestFocus()
             keyboard?.show()
+        }
+    }
+
+    // A command one asked for after a tap runs at once, where the chat runs.
+    val chatNow by rememberUpdatedState(transcript)
+    LaunchedEffect(key) {
+        ChatComponents.asked(key).collect { line ->
+            when {
+                chatNow?.readOnly != false -> sendError = "Reconnect to this chat before running a command."
+                chatNow?.runsCommands != true -> sendError = "This chat cannot run commands. Start a new chat to use that."
+                else -> fleet.runCommand(key, line)
+            }
         }
     }
 

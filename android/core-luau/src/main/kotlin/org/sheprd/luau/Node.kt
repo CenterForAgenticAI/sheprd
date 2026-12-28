@@ -284,6 +284,11 @@ sealed interface Effect {
     @SerialName("send")
     data class Send(val summary: String, val data: JsonElement? = null) : Effect
 
+    /** A command to run where the chat runs, without its agent. */
+    @Serializable
+    @SerialName("shell")
+    data class Shell(val line: String) : Effect
+
     /** Hands [msg] to `update` after [after] seconds. */
     @Serializable
     @SerialName("timer")

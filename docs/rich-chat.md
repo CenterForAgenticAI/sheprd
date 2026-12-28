@@ -1401,7 +1401,8 @@ A suggestion that ends in a command as a shell shows it, in backticks after
 ```
 
 The button says the label and has a terminal icon. On a phone the whole
-command shows under the label; on desktop it is in the tooltip. One click
+command shows under the label, as in the desktop inbox; in a desktop chat it
+is in the tooltip. One click
 runs it with `sh` in the chat's folder, without asking again, without a
 prompt, and without tokens. It shows in the chat as a tool call with its output, which fails with its exit code. The
 command cannot ask questions, stops after 30 minutes or when the chat

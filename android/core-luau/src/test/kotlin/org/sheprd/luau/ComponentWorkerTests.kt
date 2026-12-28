@@ -13,6 +13,7 @@ class ComponentWorkerTests {
     private val outcomes = LinkedBlockingQueue<Any>()
     private val answered = LinkedBlockingQueue<Boolean>()
     private val sent = LinkedBlockingQueue<String>()
+    private val lines = LinkedBlockingQueue<String>()
     private val worker = ComponentWorker<String>(
         onShown = { owner, run, shown, answers ->
             // First, as a test reads it once the outcome is there.
@@ -20,6 +21,7 @@ class ComponentWorkerTests {
             outcomes.add(Triple(owner, run, shown))
         },
         onSent = { _, _, text -> sent.add(text) },
+        onLine = { _, _, line -> lines.add(line) },
     )
 
     @After
@@ -38,6 +40,8 @@ class ComponentWorkerTests {
             if msg == "later" then return state, { sheprd.timer(1, "fired"), sheprd.timer(1, "spare") } end
             if msg == "fired" then state.n += 10 return state, { sheprd.send("from a timer") } end
             if msg == "spare" then state.n += 100 return state end
+            if msg == "run" then return state, { sheprd.shell("just test"), sheprd.shell("just lint") } end
+            if msg == "run later" then return state, { sheprd.timer(1, "run") } end
             if msg == "boom" then error("boom") end
             state.n += 1
           end,
@@ -55,6 +59,19 @@ class ComponentWorkerTests {
         assertEquals("1", text(next()))
         assertEquals("The component sent a result: \"one\"", sent.poll(1, TimeUnit.SECONDS))
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun onlyATapRunsACommandAndOneEach() {
+        worker.load("a", 1, counter)
+        next()
+        worker.send("a", JsonPrimitive("run"))
+        assertEquals("0", text(next()))
+        assertEquals("just test", lines.poll(1, TimeUnit.SECONDS))
+        worker.send("a", JsonPrimitive("run later"))
+        assertEquals("0", text(next()))
+        assertEquals("the timer ran it", "0", text(next()))
+        assertTrue(lines.isEmpty())
     }
 
     @Test
@@ -90,7 +107,7 @@ class ComponentWorkerTests {
         next()
         worker.send("a", JsonPrimitive("boom"))
         val failed = (next() as Triple<*, *, *>).third as Shown.Failed
-        assertTrue(failed.error, failed.error.startsWith("main.luau:10: boom"))
+        assertTrue(failed.error, failed.error.startsWith("main.luau:12: boom"))
         worker.send("a", JsonPrimitive("add"))
         worker.load("a", 2, counter)
         assertEquals("0", text(next()))
@@ -134,6 +151,7 @@ class ComponentWorkerTests {
                 views.add(System.nanoTime())
             },
             onSent = { _, _, _ -> },
+            onLine = { _, _, _ -> },
             maxUntouched = most,
         ).use { worker ->
             // Works for a while each time, and always sets another timer.

@@ -344,12 +344,12 @@ pub(crate) fn current(
         let agent: Vec<Chip> = agent.collect();
         let hints: Vec<Chip> = hints
             .filter(|hint| !agent.iter().any(|chip| same(hint, chip)))
-            .map(|hint| hint_chip(hint, shortcuts))
+            .map(|hint| hint_chip(hint, shortcuts, transcript.runs_commands))
             .collect();
         agent.into_iter().chain(hints).collect()
     } else {
         hints
-            .map(|hint| hint_chip(hint, shortcuts))
+            .map(|hint| hint_chip(hint, shortcuts, transcript.runs_commands))
             .chain(agent.filter(|chip| !live.hints.iter().any(|hint| same(hint, chip))))
             .collect()
     };
@@ -368,17 +368,22 @@ pub(crate) fn current(
 }
 
 /// `hint` as its chip: a text shortcut it names shows its title and sends
-/// its text.
-pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts) -> Chip {
+/// its text, and a command it `runs` stays in the text, for editing.
+pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts, runs: bool) -> Chip {
     let shortcut = hint.shortcut.as_ref().and_then(|name| {
         shortcuts
             .visible()
             .find(|item| item.title.eq_ignore_ascii_case(name))
     });
+    let run = hint.run.clone().filter(|_| runs && shortcut.is_none());
     Chip {
         label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),
-        text: shortcut.map_or_else(|| hint.label.clone(), |item| item.text.clone()),
-        run: hint.run.clone().filter(|_| shortcut.is_none()),
+        text: match (shortcut, &run) {
+            (Some(item), _) => item.text.clone(),
+            (None, Some(line)) => run_step::text(&hint.label, line),
+            (None, None) => hint.label.clone(),
+        },
+        run,
         shortcut: shortcut.map(|item| item.id.clone()),
     }
 }
@@ -390,7 +395,7 @@ pub(crate) fn with_history(
 ) -> Vec<Suggestion> {
     let mut rows = history(transcript, shortcuts);
     for hint in live.hints.iter().rev() {
-        let chip = hint_chip(hint, shortcuts);
+        let chip = hint_chip(hint, shortcuts, transcript.runs_commands);
         rows.retain(|row| row.chip != chip);
         rows.insert(0, Suggestion { chip, sent: false });
     }

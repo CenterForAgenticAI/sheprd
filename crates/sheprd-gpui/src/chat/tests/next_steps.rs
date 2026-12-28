@@ -206,6 +206,12 @@ fn a_suggestion_with_a_command_runs_it_where_the_chat_can() {
             .map(|chip| (chip.label, chip.run))
             .collect::<Vec<_>>()
     };
+    let text = |transcript: &Transcript| {
+        let (_, chips) =
+            current(transcript, None, &[], &live, &TextShortcuts::default()).expect("offered");
+        chips[0].text.clone()
+    };
+    assert_eq!(text(&transcript), "Merge PR #8");
     // The agent's own words for the same merge are left out.
     assert_eq!(
         shown(&transcript),
@@ -222,10 +228,12 @@ fn a_suggestion_with_a_command_runs_it_where_the_chat_can() {
     assert_eq!(
         shown(&transcript),
         [
-            ("Merge PR #8".to_owned(), Some(merge)),
+            ("Merge PR #8".to_owned(), Some(merge.clone())),
             ("Run the tests".to_owned(), Some("just test".to_owned()))
         ]
     );
+    // Editing it keeps the command.
+    assert_eq!(text(&transcript), format!("Merge PR #8 `$ {merge}`"));
 }
 
 mod window {

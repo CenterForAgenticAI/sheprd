@@ -7,7 +7,7 @@ use crate::{
     overview::{Key, Open, Row, State},
 };
 use gpui::WindowId;
-use sheprd_chat_protocol::{Command, EndpointId, EntryId, PermissionId};
+use sheprd_chat_protocol::{Command, EndpointId, EntryId, PermissionId, run_step};
 use std::time::{Duration, SystemTime};
 
 // i18n: data
@@ -101,16 +101,16 @@ pub(super) fn samples(window: WindowId) -> Vec<Item> {
             item.row.state = State::Done;
             item.row.title = "Bump gpui-kit to 1.0.0".into(); // i18n: data
             item.context = Some("Two call sites needed the new focus API; 412 tests pass. Nothing is committed yet.".into()); // i18n: data
-            let chip = |label: &str| Chip {
-                run: None,
+            let chip = |label: &str, run: Option<&str>| Chip {
+                run: run.map(str::to_owned),
                 label: label.into(),
-                text: label.into(),
+                text: run.map_or_else(|| label.into(), |line| run_step::text(label, line)),
                 shortcut: None,
             };
             item.kind = Kind::Finished(Some(Steps {
                 target: target("p4"),
                 entry: EntryId(1),
-                chips: vec![chip("Commit and open a PR"), chip("Check it on Linux too")], // i18n: data
+                chips: vec![chip("Commit and open a PR", None), chip("Run the tests", Some("just test"))], // i18n: data
             }));
             item
         },
