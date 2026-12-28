@@ -288,9 +288,11 @@ and sizes in its place.
 
 On Linux, a native Claude or Codex agent can sleep after 30 idle minutes
 following a successful turn. The pane, worktree, transcript, and attach
-socket stay open. Reading history leaves the agent asleep. Sending a prompt
-or changing its model or mode starts the agent again with the same session
-ID. Sheprd waits for the old process to exit and restores the settings
+socket stay open, and the chat shows as **Frozen**. Coming back to the chat
+(focusing it, clicking in it, or typing), sending a prompt, or changing its
+model or mode starts the agent again with the same session ID. A chat that
+only stays open on screen, or a client that only attaches, leaves the agent
+asleep. An agent woken and not used sleeps again after the same time. Sheprd waits for the old process to exit and restores the settings
 before sending. A failed resume or a missing setting leaves the prompt held
 for you to review.
 
@@ -302,9 +304,16 @@ stays awake. A helper's in-memory state, such as a REPL variable, does not
 survive sleep. Custom commands, ACP adapters, headless sessions, and
 temporary search chats do not hibernate.
 
-Set `SHEPRD_CHAT_HIBERNATE_MINUTES` in the environment of `sheprd-acp`
-or in Settings → General under the chat environment for new chats.
-Use whole minutes, or `0` to disable automatic sleep.
+Set the time in Settings → Chat → **Freeze idle agents after**, or with
+`sheprd config set chat.sleep_after 60`: whole minutes up to a week, `0` for
+never. It applies at once to every attached chat whose `sheprd-acp` knows it,
+counted from the chat's last use; when several desktops attach, the last one
+to connect or change it decides. `SHEPRD_CHAT_HIBERNATE_MINUTES` in the
+environment of `sheprd-acp` fixes the time for that chat instead.
+`sheprd chat list` shows such chats as `frozen`, and `--json` as `asleep`.
+
+Only the agent and its helpers stop. The chat's own `sheprd-acp` keeps running,
+holding the transcript, so some memory stays in use.
 
 On all hosts, an idle chat releases the replay log and cached image copies
 after five minutes. Reconnecting clients can request a snapshot or delta.

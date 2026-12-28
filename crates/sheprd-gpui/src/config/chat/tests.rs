@@ -453,3 +453,23 @@ fn long_text_preferences_save_their_keys_and_refuse_limits_out_of_range() {
     }
     assert_eq!(std::fs::read_to_string(path).unwrap(), text);
 }
+
+#[test]
+fn sleep_after_defaults_to_half_an_hour_and_takes_zero_for_never() {
+    use crate::config::{Config, preferences::Preference};
+    let parse = |text: &str| Config::parse(text).map(|config| config.chat.sleep_after);
+    assert_eq!(parse("").unwrap(), DEFAULT_SLEEP_AFTER);
+    assert_eq!(parse("[chat]\nsleep_after = 0").unwrap(), 0);
+    for text in ["10081", "-1", "\"later\""] {
+        assert!(parse(&format!("[chat]\nsleep_after = {text}")).is_err());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.local.toml");
+    Config::save_preference_path(Preference::ChatSleepAfter(120), &path).unwrap();
+    assert_eq!(
+        parse(&std::fs::read_to_string(&path).unwrap()).unwrap(),
+        120
+    );
+    let over = Preference::ChatSleepAfter(MAX_SLEEP_AFTER + 1);
+    assert!(Config::save_preference_path(over, &path).is_err());
+}

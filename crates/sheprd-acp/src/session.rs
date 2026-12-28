@@ -652,7 +652,7 @@ impl<R: FnMut(Update)> Session<R> {
         if turning || matches!(input, Input::Command { .. }) {
             self.temporary.used(std::time::Instant::now());
         }
-        if matches!(&input, Input::Command { .. })
+        if matches!(&input, Input::Command { command, .. } if idle::uses(command))
             || matches!(&input, Input::Agent(id, _) if *id == self.harness)
         {
             self.idle.used(std::time::Instant::now());

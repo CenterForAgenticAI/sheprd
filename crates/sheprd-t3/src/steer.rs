@@ -316,6 +316,8 @@ pub fn dispatch(
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
         | Command::SetVirtualPods { .. }
+        | Command::Wake
+        | Command::SetIdleSleep { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }
         | Command::CloseRailTab { .. }

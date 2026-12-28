@@ -396,6 +396,8 @@ pub(crate) fn tail_snapshot(
     let mut slim = Transcript {
         activities: transcript.activities.clone(),
         agent: transcript.agent.clone(),
+        asleep: transcript.asleep,
+        idle_sleep: transcript.idle_sleep,
         prompt_delivery_v1: transcript.prompt_delivery_v1,
         auth: transcript.auth.clone(),
         auto_accept: transcript.auto_accept,

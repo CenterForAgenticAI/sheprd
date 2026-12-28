@@ -3,22 +3,33 @@
 
 use std::time::{Duration, Instant};
 
-use sheprd_chat_protocol::{Agent, Settings, Status, TurnEnd};
+use sheprd_chat_protocol::{Agent, Change, Command, Settings, Status, TurnEnd};
 
 use super::{HarnessId, Session, Update};
 
 const TRIM_AFTER: Duration = Duration::from_secs(5 * 60);
-const DEFAULT_MINUTES: u64 = 30;
+const DEFAULT_MINUTES: u32 = 30;
+const MINUTES_ENV: &str = "SHEPRD_CHAT_HIBERNATE_MINUTES";
+
+/// Whether `command` is the person using the chat. Clients send the others
+/// by themselves on every connection, so a flaky link must not keep an
+/// agent awake.
+pub(super) fn uses(command: &Command) -> bool {
+    !matches!(
+        command,
+        Command::SetIdleSleep { .. } | Command::SetVirtualPods { .. }
+    )
+}
 
 #[derive(Default)]
 pub(super) struct Idle {
     enabled: bool,
+    pub(super) last_used: Option<Instant>,
     trim: Option<Instant>,
     sleep: Option<Instant>,
     interval: Option<Duration>,
     // A completed turn on this particular harness, not history from another.
     completed: bool,
-    asleep: bool,
     pub(super) waking: Option<Settings>,
     // Never open a second writer on a session still owned by the retiring agent.
     pub(super) retiring: Option<HarnessId>,
@@ -33,6 +44,7 @@ impl Idle {
         if !self.enabled {
             return;
         }
+        self.last_used = Some(now);
         self.trim = Some(now + TRIM_AFTER);
         self.sleep = self.interval.and_then(|after| now.checked_add(after));
     }
@@ -43,20 +55,40 @@ impl Idle {
 
     pub(super) fn switched(&mut self) {
         self.completed = false;
-        self.asleep = false;
         self.waking = None;
     }
 }
 
 impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn enable_idle(&mut self) {
-        let minutes = std::env::var("SHEPRD_CHAT_HIBERNATE_MINUTES")
-            .map_or(DEFAULT_MINUTES, |s| s.parse().unwrap_or(0));
+        let set = std::env::var(MINUTES_ENV).ok();
+        // Clients may change it unless the environment fixes it, where this
+        // platform can tell what an agent still runs.
+        self.transcript.idle_sleep =
+            (cfg!(target_os = "linux") && set.is_none()).then_some(DEFAULT_MINUTES);
+        let minutes = set.map_or(u64::from(DEFAULT_MINUTES), |s| s.parse().unwrap_or(0));
         self.configure_idle(if cfg!(target_os = "linux") {
             minutes
         } else {
             0
         });
+    }
+
+    /// Takes a client's setting, counted from when the chat was last used.
+    pub(super) fn set_idle_sleep(&mut self, minutes: u32) {
+        if self
+            .transcript
+            .idle_sleep
+            .is_none_or(|known| known == minutes)
+        {
+            return;
+        }
+        self.emit(Change::IdleSleep { minutes });
+        let interval = (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60));
+        self.idle.interval = interval;
+        self.idle.sleep = interval
+            .zip(self.idle.last_used)
+            .and_then(|(after, used)| used.checked_add(after));
     }
 
     pub(super) fn configure_idle(&mut self, minutes: u64) {
@@ -138,22 +170,24 @@ impl<R: FnMut(Update)> Session<R> {
         self.idle.retiring = Some(self.harness);
         self.harness = HarnessId(self.harness.0 + 1);
         self.idle.sleep = None;
-        self.idle.asleep = true;
-        self.idle.completed = false;
         self.ready = false;
+        self.emit(Change::Asleep { on: true });
+        // `completed` stands: waking continues this very session, or fails.
+        // A chat only looked at must be able to sleep again.
         true
     }
 
-    /// Reading a sleeping chat is free. Prompts and agent settings start
-    /// the handshake, then follow the normal startup queue and deferred picks.
+    /// Attaching to a sleeping chat is free. The person returning to it, a
+    /// prompt, a draft, or an agent setting starts the handshake; prompts
+    /// then follow the normal startup queue and deferred picks.
     pub(super) fn wake(&mut self) {
-        if !self.idle.asleep {
+        if !self.transcript.asleep {
             return;
         }
         let Some(agent) = self.config.harness else {
             return;
         };
-        self.idle.asleep = false;
+        self.emit(Change::Asleep { on: false });
         // Auto-accept remains in the live transcript and may change even
         // during launch. Do not restore an old value over a newer choice.
         let mut settings = Settings::of(agent, &self.transcript);

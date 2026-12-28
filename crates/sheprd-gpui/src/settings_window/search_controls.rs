@@ -153,6 +153,7 @@ impl SettingsWindow {
             "chat-device-view" => c.chat.device_view != d.chat.device_view,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
+            "chat-sleep-after" => c.chat.sleep_after != d.chat.sleep_after,
             "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
             "chat-component-look" => c.chat.component_look != d.chat.component_look,
             "chat-agent-modals" => c.chat.agent_modals != d.chat.agent_modals,

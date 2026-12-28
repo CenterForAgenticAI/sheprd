@@ -63,6 +63,8 @@ pub(crate) enum Preference {
     ChatUsageSuggestions(bool),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
     ChatWrapCode(bool),
+    /// `[chat] sleep_after`: idle minutes before an agent sleeps.
+    ChatSleepAfter(u32),
     /// `[chat] wizz_shake`: how far a wizz shakes the chat, in percent.
     ChatWizzShake(u8),
     ConfirmCloseTab(bool),
@@ -353,6 +355,10 @@ impl Config {
                     (Some("chat"), "usage_suggestions", Some(value.into()))
                 }
                 Preference::ChatWrapCode(value) => (Some("chat"), "wrap_code", Some(value.into())),
+                Preference::ChatSleepAfter(value) => {
+                    chat::check_sleep_after(value)?;
+                    (Some("chat"), "sleep_after", Some(i64::from(value).into()))
+                }
                 Preference::ChatWizzShake(value) => {
                     chat::check_wizz_shake(value)?;
                     (Some("chat"), "wizz_shake", Some(i64::from(value).into()))
