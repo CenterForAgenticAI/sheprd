@@ -673,7 +673,7 @@
     actions.append(toggle, head.children[1]);
     head.appendChild(actions);
     let settled = false;
-    diagrams.draw(language, source, drawn => {
+    diagrams.draw(shown, language, source, drawn => {
       settled = true;
       shown.drawn = drawn;
       showDrawn(drawn);
@@ -954,7 +954,7 @@
       look: "card",
       send: options?.send || (() => {}),
       drafts: options?.drafts || null,
-      diagrams: options?.diagrams ? { ...options.diagrams, next: 0 } : null,
+      diagrams: options?.diagrams || null,
       answered: options?.answered !== false,
       beginDrag: options?.beginDrag || null,
       endDrag: options?.endDrag || null
@@ -1076,6 +1076,11 @@
       worker.postMessage({ type: "send", key: slot.key, run: slot.run, msg });
     }
 
+    // Drops the slot's diagrams from `from` on, and what they wait for.
+    function dropDiagrams(slot, from) {
+      for (const place of slot.diagrams.splice(from)) diagrams?.cancel(place);
+    }
+
     function cleanupDrag(slot) {
       if (slot.endDragCleanup) {
         slot.endDragCleanup();
@@ -1114,7 +1119,7 @@
       slot.sent = 0;
       slot.heard = 0;
       slot.drafts.clear();
-      slot.diagrams.length = 0;
+      dropDiagrams(slot, 0);
       slot.notice = null;
       paint(slot);
       paintNotice(slot);
@@ -1162,17 +1167,20 @@
           slot.pendingPaint = true;
           return;
         }
+        const drawing = diagrams && { draw: diagrams.draw, places: slot.diagrams, next: 0 };
         render(slot.stageEl, slot.tree, {
           send: msg => send(slot, msg),
           drafts: slot.drafts,
-          diagrams: diagrams && { draw: diagrams.draw, places: slot.diagrams },
+          diagrams: drawing,
           answered: slot.heard >= slot.sent,
           beginDrag: () => beginDrag(slot),
           endDrag: () => endDrag(slot)
         });
+        if (drawing) dropDiagrams(slot, drawing.next);
         return;
       }
 
+      dropDiagrams(slot, 0);
       const box = el("div", "luau-status-box");
       if (slot.status === "starting") {
         box.dataset.kind = "loading";
@@ -1311,6 +1319,7 @@
       for (const [key, slot] of Array.from(slots.entries())) {
         if (key.startsWith(prefix)) {
           cleanupDrag(slot);
+          dropDiagrams(slot, 0);
           slots.delete(key);
           worker?.postMessage({ type: "drop", key });
         }

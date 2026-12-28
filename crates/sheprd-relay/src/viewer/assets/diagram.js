@@ -72,7 +72,7 @@
       if (!job) return;
       kept.set(job.key, drawn);
       if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value);
-      for (const done of job.waiting) done(drawn);
+      for (const done of job.waiting.values()) done(drawn);
       next();
     }
 
@@ -98,8 +98,19 @@
       }
     }
 
+    // Forgets what `owner` waits for, and any drawing nobody waits for any
+    // more. The one being drawn finishes: it is bounded by its timeout.
+    function cancel(owner) {
+      current?.waiting.delete(owner);
+      for (const job of queue) job.waiting.delete(owner);
+      queue = queue.filter(job => job.waiting.size > 0);
+    }
+
     // Calls `done` with the drawing, or null; at once when it is known.
-    function draw(language, source, done) {
+    // `owner` is the place it shows in, which waits for one drawing at a
+    // time, so the queue never outgrows the diagrams on the page.
+    function draw(owner, language, source, done) {
+      cancel(owner);
       const key = `${language}\n${source}`;
       if (kept.has(key)) {
         done(kept.get(key));
@@ -107,10 +118,10 @@
       }
       const same = [current, ...queue].find(job => job?.key === key);
       if (same) {
-        same.waiting.push(done);
+        same.waiting.set(owner, done);
         return;
       }
-      queue.push({ key, language, source, waiting: [done] });
+      queue.push({ key, language, source, waiting: new Map([[owner, done]]) });
       next();
     }
 
@@ -122,7 +133,7 @@
       current = null;
     }
 
-    return { draw, clear };
+    return { draw, cancel, clear };
   }
 
   window.SheprdDiagrams = { create, picture };

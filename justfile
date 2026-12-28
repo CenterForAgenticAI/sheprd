@@ -727,7 +727,7 @@ test-announcements:
 
 # The share viewer's Markdown and sandboxed Luau WASM runtime tests.
 test-share-viewer-js:
-    node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs
+    node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs scripts/test-share-viewer-tools.mjs
 
 ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-terminal-themes check-artwork lint test test-mockup-wait test-pr-closure test-main-fix test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
 

@@ -91,6 +91,7 @@ pub(super) fn router() -> Router {
         "/share/rich.js" => ("rich.js", "text/javascript"),
         "/share/diagram.js" => ("diagram.js", "text/javascript"),
         "/share/diagram-worker.js" => ("diagram-worker.js", "text/javascript"),
+        "/share/tools.js" => ("tools.js", "text/javascript"),
         "/share/luau-ui.js" => ("luau-ui.js", "text/javascript"),
         "/share/luau-worker.js" => ("luau-worker.js", "text/javascript"),
         "/share/luau.js" => ("luau.js", "text/javascript"),

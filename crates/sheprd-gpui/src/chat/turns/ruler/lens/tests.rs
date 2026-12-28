@@ -1,5 +1,7 @@
 use super::*;
 
+const SPACING: f32 = 6.;
+
 #[test]
 fn hover_spreads_neighbors_and_reverses_without_jumping() {
     let mut lens = Lens::default();
@@ -27,11 +29,11 @@ fn hover_spreads_neighbors_and_reverses_without_jumping() {
 fn wheel_scrolls_visible_ticks_until_the_reading_position_changes() {
     let mut lens = Lens::default();
     let height = SPACING * 4.;
-    assert_eq!(lens.page(1000, height, Some(999)), 996..1000);
-    lens.scroll(SPACING / 2., 996);
-    lens.scroll(SPACING / 2., 996);
-    assert_eq!(lens.page(1000, height, Some(999)), 995..999);
-    assert_eq!(lens.page(1000, height, Some(10)), 8..12);
-    assert_eq!(lens.page(1000, SPACING, Some(10)), 10..11);
-    assert_eq!(lens.page(0, 0., None), 0..0);
+    assert_eq!(lens.page(1000, height, SPACING, Some(999)), 996..1000);
+    lens.scroll(SPACING / 2., SPACING, 996);
+    lens.scroll(SPACING / 2., SPACING, 996);
+    assert_eq!(lens.page(1000, height, SPACING, Some(999)), 995..999);
+    assert_eq!(lens.page(1000, height, SPACING, Some(10)), 8..12);
+    assert_eq!(lens.page(1000, SPACING, SPACING, Some(10)), 10..11);
+    assert_eq!(lens.page(0, 0., SPACING, None), 0..0);
 }

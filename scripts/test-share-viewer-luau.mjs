@@ -789,6 +789,24 @@ return sheprd.mod {
   diagramWorkers[1].answer();
   assert.ok(find("luau-diagram"));
 
+  // Redrawing while one draws leaves only the newest waiting, and dropping
+  // the component leaves none.
+  const { SheprdDiagrams } = createDomHarness(await wasmPromise).window;
+  const asked = [];
+  const slow = { postMessage: ({ source }) => asked.push(source), terminate() {} };
+  const diagrams = SheprdDiagrams.create(() => slow);
+  const seen = [];
+  const [place, other] = [{}, {}];
+  for (const n of [1, 2, 3, 4]) diagrams.draw(place, "dot", `s${n}`, () => seen.push(n));
+  diagrams.draw(other, "dot", "other", () => seen.push("other"));
+  slow.onmessage({ data: null });
+  assert.deepEqual(seen, []);
+  assert.deepEqual(asked, ["s1", "s4"]);
+  diagrams.cancel(other);
+  slow.onmessage({ data: null });
+  assert.deepEqual(seen, [4]);
+  assert.deepEqual(asked, ["s1", "s4"]);
+
   host.clear();
   assert.equal(diagramWorkers[1].terminated, true);
 });
