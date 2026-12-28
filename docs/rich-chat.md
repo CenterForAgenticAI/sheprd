@@ -1414,9 +1414,9 @@ A suggestion that ends in a command as a shell shows it, in backticks after
 ::next Merge PR #830 `$ gh pr merge 830 --repo acme/api --merge`
 ```
 
-The button shows the whole command under its label, in a chat, the desktop
-inbox, and on a phone, and has a terminal icon in a chat. One click
-runs it with `sh` in the chat's folder, without asking again, without a
+The button shows only the label and a terminal icon, in a chat, the desktop
+inbox, and on a phone. On desktop, hovering it shows the whole command. One
+click runs it with `sh` in the chat's folder, without asking again, without a
 prompt, and without tokens. It shows in the chat as a tool call with its output, which fails with its exit code. The
 command cannot ask questions, stops after 30 minutes or when the chat
 closes, and four run at once. The agent is not told. Holding the button

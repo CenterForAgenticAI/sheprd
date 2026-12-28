@@ -242,7 +242,7 @@ mod window {
         overlay::{attach_with, open, poll},
         *,
     };
-    use gpui::{Modifiers, TestAppContext};
+    use gpui::{Modifiers, TestAppContext, px};
     use sheprd_chat_protocol::Command;
     use sheprd_client::ConnectTarget;
 
@@ -397,8 +397,10 @@ mod window {
         let mut stream = attach_with(&view, &program, offered, cx);
         poll(&view, &program, cx);
         let chip = cx.debug_bounds("chat-next-0").unwrap();
-        let command = cx.debug_bounds("chat-next-runs-0").unwrap();
-        assert!(chip.contains(&command.center()), "it shows what it runs");
+        assert!(
+            chip.size.height < px(40.),
+            "the command is not on the button"
+        );
         cx.simulate_click(chip.center(), Modifiers::default());
         match read(&mut stream) {
             Some(ClientMessage::Command {
