@@ -36,6 +36,7 @@ fn settings_resolution_with_explicit_values() {
 fn settings_resolution_defaults() {
     let config = AzureConfig {
         subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
 
@@ -50,6 +51,7 @@ fn settings_resolution_defaults() {
 fn settings_invalid_subscription_guid() {
     let config = AzureConfig {
         subscription_id: Some("not-a-valid-guid".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
 
@@ -104,6 +106,7 @@ fn settings_resolution_with_auto_stop() {
     let config = AzureConfig {
         subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
         auto_stop: Some("1h".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
 
@@ -113,6 +116,7 @@ fn settings_resolution_with_auto_stop() {
     let config_never = AzureConfig {
         subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
         auto_stop: Some("never".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
 
