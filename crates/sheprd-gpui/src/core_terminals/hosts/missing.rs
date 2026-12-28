@@ -40,7 +40,12 @@ impl SheprdWindow {
             && crate::browser::is_kept_id(workspace)
         {
             let local = scope.is_local();
-            let new = (shell && self.kept_in_front() == Some(workspace.as_str()))
+            // Not the stand-in workspace, which nobody asked for and which has
+            // the same ID on every host.
+            let asked_here = workspace != crate::core_terminals::WORKSPACE
+                && *scope == crate::browser::scope(&self.endpoints[self.selected_endpoint])
+                && self.kept_in_front() == Some(workspace.as_str());
+            let new = (shell && asked_here)
                 .then(|| cx.try_global::<Store>()?.kept_workspace(scope, workspace))
                 .flatten()
                 .map(|kept| kept.custom.then(|| kept.label.clone()));

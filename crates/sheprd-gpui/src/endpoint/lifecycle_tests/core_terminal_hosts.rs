@@ -198,6 +198,67 @@ fn a_new_space_on_a_host_without_herdr_core_is_created_by_its_herdr(cx: &mut gpu
     );
 }
 
+/// Every host's stand-in workspace has the same ID, so one host's failure
+/// must not be taken for the shown host's.
+#[gpui::test]
+fn a_missing_core_never_opens_a_space_on_another_host(cx: &mut gpui::TestAppContext) {
+    use crate::{browser::Store, core_terminals::WORKSPACE};
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        Fixture(cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx)))
+    });
+    let view = fixture.update(cx, |fixture, _| fixture.0.clone());
+    let (mut lacking, _lacking_server) = connected_endpoint("ssh:fixture");
+    lacking.connection.target = ssh();
+    let (mut shown, _shown_server) = connected_endpoint("ssh:other");
+    let other_ssh = ConnectTarget::Ssh {
+        target: "other".into(),
+        session: "default".into(),
+    };
+    shown.connection.target = other_ssh.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.extend([lacking, shown]);
+            view.selected_endpoint = 2;
+            view.options = ConnectOptions::default();
+            view.reset_selected(cx);
+            view.activation_deadline = None;
+            view.choose_herdr_2_for_test();
+            let other = Scope::endpoint("ssh:other");
+            Store::update(cx, |store| {
+                store.keep_default(&scope(), WORKSPACE, "Terminals");
+                store.keep_default(&other, WORKSPACE, "Terminals")
+            });
+            view.refresh_core_session(cx);
+            assert!(view.focus_kept_workspace(WORKSPACE, cx));
+            assert!(view.space_backend_availability(2, cx).herdr);
+            view.core_terminals
+                .set_remote_hub_for_test(scope(), ssh(), Hub::with_join(missing));
+            view.core_terminals.set_remote_hub_for_test(
+                other,
+                other_ssh,
+                Hub::with_join(unreachable),
+            );
+            view.start_core_program(
+                crate::core_terminals::Purpose::Tab {
+                    focus: true,
+                    group: None,
+                    scope: scope(),
+                    workspace: WORKSPACE.into(),
+                },
+                sheprd_backend::Spawn::default(),
+                cx,
+            );
+            settle(view, &Host::Remote(scope()), window, cx);
+            let (flash, _) = view.flash.as_ref().unwrap();
+            assert_eq!(
+                flash.text,
+                crate::i18n::fl!("core-terminals-workspaces-need-core"),
+                "told, with no space opened here"
+            );
+        })
+    });
+}
+
 #[gpui::test]
 fn with_herdr_2_off_a_new_tab_on_an_ssh_host_is_created_by_its_herdr(
     cx: &mut gpui::TestAppContext,
