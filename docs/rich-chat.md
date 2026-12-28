@@ -90,7 +90,8 @@ without starting or stopping the agent. See the [CLI guide](cli.md#existing-agen
 With Moonframe tools on, click a tick to the left of the conversation to jump
 to its prompt. The accent follows your reading position. Hover over the timeline
 to spread nearby ticks and see green dots on turns with linked worktree changes.
-Scroll over the ticks to browse longer conversations. Hover over a tick to
+Ticks sit closer together as a conversation grows, so the timeline never takes
+more than about 60% of the height; past that, scroll over it to browse the rest. Hover over a tick to
 preview the prompt and reply, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
@@ -1168,6 +1169,10 @@ desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
 sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
 pull request's description, never runs: it shows as code.
 
+A web page of a shared session runs components too, and draws their diagrams
+with the same crate and caps, in the page's light or dark palette. Its
+**Source** button shows the code, as does a diagram that does not draw.
+
 ```sheprd-luau
 local ui = require("@sheprd/ui")
 return sheprd.mod {
@@ -1605,6 +1610,13 @@ GitHub CLI's credentials rather than SSH, and stops rather than turning
 off signing when a commit needs a key (`phone.md` and `remote.md`; the
 iPhone and iPad app's `phone-app.md` follows `phone.md`, so says it once
 through it). An older program ignores the origin field, and an older client sends none.
+While the chat is [shared live](session-sharing/implementation.md), the note
+carries a `<sharing>` block (`context/sharing.rs`): guests read along, so the
+agent must not show secrets or ask for them in the chat, nor print them in
+tool output when guests see tool calls. It goes with the next prompt, once,
+and again when that changes; when sharing ends the agent hears that too. The
+remote control daemon says so with `Command::SetShared` on its own connection,
+which takes its shares with it. Antigravity gets this block as well.
 Antigravity receives direct prompts without these annotations or Sheprd's
 prompt templates and memory notes.
 A message the person said aloud carries `spoken` in its origin, which the

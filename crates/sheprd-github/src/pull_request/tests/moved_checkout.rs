@@ -35,12 +35,13 @@ fn a_moved_main_checkout_is_looked_up_from_its_directory() {
             branch: "main".into(),
         }
     );
-    // A saved device's directory is not on this machine, so it has nothing
-    // left to look up rather than the wrong repository.
-    assert!(matches!(
-        workspace_input(&workspace, &Origin::Ssh("device".into())),
-        Err(Error::PullRequest(crate::pull_request::Error::Metadata))
-    ));
+    // A saved device's own Git reads the directory its shell moved to.
+    let mut workspace = workspace;
+    workspace.worktree.as_mut().unwrap().key = "/src/kept/.git".into();
+    workspace.new_workspace_cwd = "/src/moved".into();
+    let input = workspace_input(&workspace, &Origin::Ssh("device".into())).unwrap();
+    assert_eq!(input.repo_key, None);
+    assert_eq!(input.host_directory().unwrap(), "/src/moved");
 }
 
 /// A linked checkout's own path is not in the snapshot, so its metadata is

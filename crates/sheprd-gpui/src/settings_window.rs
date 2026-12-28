@@ -440,6 +440,11 @@ impl SettingsWindow {
         ) {
             cx.notify();
         }
+        if self.section == Section::Providers {
+            // Sign-in state and the accounts listed come from the window.
+            self.refresh_github_limits(cx);
+            cx.notify();
+        }
         if matches!(self.section, Section::General | Section::Tabs) {
             self.sync_remote_history(false, cx);
         }

@@ -191,7 +191,7 @@ mod suite {
 
     #[test]
     fn client_round_trip_lifecycle_preemption_and_disposable_guard() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = crate::test_dir::private_dir();
         let socket_path = dir.path().join("broker.sock");
         let engine = Arc::new(BrokerEngine::new(TestBackend::default()));
         let server = serve_on(&socket_path, Arc::clone(&engine)).expect("serve");
@@ -282,7 +282,7 @@ mod suite {
     /// got then.
     #[test]
     fn only_clients_that_know_paused_are_sent_it() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = crate::test_dir::private_dir();
         let socket_path = dir.path().join("broker.sock");
         let backend = TestBackend::default();
         let server = serve_on(&socket_path, Arc::new(BrokerEngine::new(backend))).expect("serve");
@@ -322,7 +322,7 @@ mod suite {
 
     #[test]
     fn custom_socket_in_existing_directory_preserves_parent_permissions() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = crate::test_dir::private_dir();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))
             .expect("set 0755");
         let socket_path = dir.path().join("custom.sock");

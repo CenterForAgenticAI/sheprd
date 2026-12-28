@@ -3,11 +3,10 @@
 use super::TokenStore;
 use sheprd_machine_broker_client::protocol::OwnerKind;
 use std::fs;
-use tempfile::TempDir;
 
 #[test]
 fn create_verify_and_revoke_tokens_without_storing_plaintext() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let path = dir.path().join("tokens.json");
     let store = TokenStore::new(&path);
 
@@ -39,7 +38,7 @@ fn create_verify_and_revoke_tokens_without_storing_plaintext() {
 
 #[test]
 fn revoke_all_invalidates_every_active_token() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let store = TokenStore::new(dir.path().join("tokens.json"));
 
     let (_, raw_a) = store.create("Cursor", OwnerKind::Agent).unwrap();
@@ -55,7 +54,7 @@ fn revoke_all_invalidates_every_active_token() {
 
 #[test]
 fn rejects_human_token_kind_and_empty_labels() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let store = TokenStore::new(dir.path().join("tokens.json"));
 
     assert!(store.create("Human", OwnerKind::Human).is_err());
@@ -65,7 +64,7 @@ fn rejects_human_token_kind_and_empty_labels() {
 
 #[test]
 fn separate_store_handles_preserve_revocations_under_concurrency() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let path = dir.path().join("tokens.json");
     let store_a = TokenStore::new(&path);
     let store_b = TokenStore::new(&path);
@@ -96,7 +95,7 @@ fn separate_store_handles_preserve_revocations_under_concurrency() {
 
 #[test]
 fn a_key_remembers_when_it_was_used_and_stays_revoked() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let store = TokenStore::new(dir.path().join("tokens.json"));
     let (summary, raw) = store.create("Codex", OwnerKind::Agent).unwrap();
     assert_eq!(store.list().unwrap()[0].last_used_unix, None);

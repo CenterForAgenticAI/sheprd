@@ -3,6 +3,8 @@
 //! access tokens, sign out, and jumping to the full multi-account GitHub menu.
 // i18n: migrated
 
+mod limits;
+
 use super::{
     action_row, clickable_button, feedback_banner, labeled_input, provider_input, status_pill,
 };
@@ -18,10 +20,14 @@ use gpui::{prelude::*, *};
 use secrecy::SecretString;
 
 #[derive(Default)]
-pub(super) struct GitHubProvider {
+pub(in crate::settings_window) struct GitHubProvider {
     token_input: Option<Entity<SearchInput>>,
     message: Option<String>,
     error: Option<String>,
+    pub(in crate::settings_window) limits: limits::Limits,
+    /// The next click signs the unused sign-ins out.
+    confirm_unused: bool,
+    limits_watch: Option<Task<()>>,
 }
 
 impl GitHubProvider {
@@ -239,7 +245,11 @@ impl SettingsWindow {
             card = card.child(banner);
         }
 
-        div().flex().flex_col().child(card)
+        div()
+            .flex()
+            .flex_col()
+            .child(card)
+            .children(self.render_github_limits(cx))
     }
 
     /// The one-time code a browser sign-in waits on, with Copy and a link to

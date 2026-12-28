@@ -25,8 +25,8 @@ pub use {
     lookup::Lookup,
     model::{
         CheckDetail, Input, MergeMethod, Origin, Outcome, PullRequest, ReviewDecision,
-        SavedPullRequest, Standing, State, Stopped, Tone, clean, fork_branch_number, key_input,
-        key_input_on, repository_input, workspace_input,
+        SavedPullRequest, Standing, State, Stopped, Tone, clean, directory_input,
+        fork_branch_number, key_input, key_input_on, repository_input, workspace_input,
     },
     remote::{Base, Remote, base_repository, remote_repository},
     reported::{Reported, ReportedDetails},

@@ -114,3 +114,38 @@ fn canonical_keys_parse_back_and_stand_in_for_unlisted_items() {
         ("#369", "unlisted")
     );
 }
+
+#[test]
+fn a_key_is_compared_as_it_is_written() {
+    let key = |host: &str, repository: &str, native_id: &str| ItemKey {
+        source: SourceKey {
+            provider: Provider::Github,
+            host: host.into(),
+            repository: repository.into(),
+        },
+        native_id: native_id.into(),
+    };
+    let keys = [
+        key("github.com", "o/r", "42"),
+        key("github.com", "o/r", "pr/42"),
+        key("github.com", "o/r", "4"),
+        key("github.com", "o/r2", "42"),
+        key("ghe.test:8443", "o/r", "42"),
+        key("ghe.test%3A8443", "o/r", "42"),
+        key("github.com", "o:r", "a%b:c"),
+        key("github.com", "o", "r:a%25b%3Ac"),
+        key("", "", ""),
+    ];
+    for left in &keys {
+        for right in &keys {
+            assert_eq!(left.is_canonical(&right.canonical()), left == right);
+        }
+        for other in ["", ":", "42", "github:github.com:42", "%", "github:::"] {
+            assert_eq!(left.is_canonical(other), left.canonical() == other);
+        }
+        let written = left.canonical();
+        assert!(!left.is_canonical(&format!("{written}0")));
+        assert!(!left.is_canonical(&format!("x:{written}")));
+        assert!(!left.is_canonical(&written.replacen("github", "gitlab", 1)));
+    }
+}
