@@ -280,7 +280,7 @@ private extension HostSharingStatus.Session {
     var warning: String {
         switch access {
         case .view: "Can see your main display, including private windows and notifications."
-        case .apps: "Can read the text and take pictures of windows in most apps, such as mail and messages, also hidden ones. Can’t click or type."
+        case .apps: "Can read the text and take pictures of windows in any app, such as mail, messages and password managers, also hidden ones. Can’t click or type."
         case .control: "Can see the main display and use your keyboard and mouse in any app, including Terminal."
         }
     }

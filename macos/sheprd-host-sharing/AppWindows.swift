@@ -4,7 +4,8 @@ import ScreenCaptureKit
 
 /// Reads the windows of other apps where they are: nothing here raises one,
 /// moves the pointer or sends input. Everything an agent may ask goes through
-/// `AppWindow.find` or `AppWindow.all`, which leave out the apps of `AppRules`.
+/// `AppWindow.find` or `AppWindow.all`: any app but this helper, whose window
+/// shows new keys, and windows whose app keeps them out of screen capture.
 struct AppWindow {
     let id: CGWindowID
     let pid: pid_t
@@ -35,9 +36,7 @@ struct AppWindow {
             guard onScreen || !title.isEmpty else { return nil }
             let app = apps[pid] ?? NSRunningApplication(processIdentifier: pid)
             apps[pid] = app
-            guard let app, app.activationPolicy != .prohibited, AppRules.readable(bundle: app.bundleIdentifier) else {
-                return nil
-            }
+            guard let app, app.activationPolicy != .prohibited else { return nil }
             return AppWindow(id: id, pid: pid, app: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "",
                              title: title, frame: frame, onScreen: onScreen)
         }

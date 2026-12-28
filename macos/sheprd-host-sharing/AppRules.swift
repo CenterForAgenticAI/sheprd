@@ -1,27 +1,8 @@
 import Foundation
 
-/// Which apps an agent with an "App windows" key may see, and how much of
-/// their text it is told. Pure, so tests need no desktop.
+/// How much of an app's text an agent with an "App windows" key is told. Pure,
+/// so tests need no desktop.
 enum AppRules {
-    /// Apps that approve what agents do, hold credentials or change this
-    /// Mac's permissions. Each covers its own ID and those below it.
-    private static let offLimits = [
-        // Sheprd, this helper, Moonframe and the apps bundled under its ID,
-        // such as Simple: their chats ask the person to approve an agent's work.
-        "so.pen", "dev.moonframe",
-        "com.apple.systempreferences", "com.apple.securityagent", "com.apple.loginwindow",
-        "com.apple.localauthentication", "com.apple.keychainaccess", "com.apple.passwords",
-        "com.1password", "com.agilebits", "com.bitwarden", "com.dashlane", "com.lastpass",
-        "org.keepassxc", "me.proton.pass",
-    ]
-
-    /// A program with no bundle ID can't be told from one of those above, such
-    /// as a development build, so it is left out too.
-    static func readable(bundle: String?) -> Bool {
-        guard let bundle = bundle?.lowercased(), !bundle.isEmpty else { return false }
-        return !offLimits.contains { bundle == $0 || bundle.hasPrefix($0 + ".") }
-    }
-
     /// `text` without the space around it, cut to `limit` characters; nothing
     /// if none is left.
     static func shown(_ text: String?, limit: Int) -> String? {

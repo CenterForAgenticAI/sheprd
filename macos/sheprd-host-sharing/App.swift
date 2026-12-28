@@ -69,7 +69,7 @@ struct SharingView: View {
                     }
                 }.pickerStyle(.segmented).disabled(model.busy || model.key != nil)
                 if access == .apps {
-                    Label("Reads the text and takes pictures of any app’s windows, also behind others, while you keep working. It can’t click or type. Sheprd, Moonframe, Simple, System Settings and common password managers are left out.", systemImage: "macwindow")
+                    Label("Reads the text and takes pictures of any app’s windows, also behind others, while you keep working. It can’t click or type. This includes password managers, but never what a password field holds.", systemImage: "macwindow")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 if model.key != nil {

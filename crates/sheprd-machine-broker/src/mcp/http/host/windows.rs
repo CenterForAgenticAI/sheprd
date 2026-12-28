@@ -1,7 +1,6 @@
 //! What an "App windows" key offers: the windows of a Mac's apps, listed,
 //! read as elements and pictured one at a time, while the person there works
-//! on. Nothing here sends input, and the helper leaves out the apps that
-//! approve an agent's work or keep passwords.
+//! on. Nothing here sends input.
 use super::super::super::{desktop::Frame, picture, tools};
 use crate::{Error, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -39,7 +38,7 @@ pub(super) fn catalog() -> Vec<Tool> {
     vec![
         tool(
             APPS,
-            "List the apps with windows on the shared Mac, front to back. Some apps are left out, such as password managers. complete is false when there were more windows than listed.",
+            "List the apps with windows on the shared Mac, front to back. complete is false when there were more windows than listed.",
             json!({}),
             json!([]),
         ),

@@ -121,17 +121,10 @@ for who in [trusted, observer] {
 }
 print("App window keys see no display and send no input, and survive local typing.")
 
-for bundle in ["com.apple.Safari", "com.apple.Notes", "com.apple.systempreferencesish"] {
-    precondition(AppRules.readable(bundle: bundle))
-}
-for bundle in [nil, "", "so.pen.herdr-gpui", "dev.moonframe.app.simple", "com.apple.SystemPreferences",
-               "com.apple.SecurityAgent", "com.1password.1password", "com.apple.Passwords"] {
-    precondition(!AppRules.readable(bundle: bundle))
-}
 precondition(AppRules.shown("  \n", limit: 5) == nil && AppRules.shown(nil, limit: 5) == nil)
 precondition(AppRules.shown(" abc ", limit: 3) == "abc" && AppRules.shown("abcdef", limit: 3) == "abc…")
 let filter = ElementFilter(role: "Button", query: "SAVE", limit: 9999)
 precondition(filter.limit == ElementFilter.most && ElementFilter(limit: -1).limit == 1)
 precondition(filter.keeps(role: "button", texts: [nil, "Don't save"]))
 precondition(!filter.keeps(role: "button", texts: ["Cancel"]) && !filter.keeps(role: "Link", texts: ["Save"]))
-print("Apps that approve, unlock or keep passwords stay out of reach. Text and filters are bounded.")
+print("Text and filters are bounded.")

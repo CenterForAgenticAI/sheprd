@@ -87,9 +87,8 @@ struct ReadWindow {
     }
 
     static func check(_ number: CGWindowID, pid: pid_t) async throws {
-        // Not one an agent may name: this program has no bundle ID.
-        precondition(!AppWindow.all().contains { $0.id == number })
-        precondition((try? AppWindow.find(Int(number))) == nil)
+        // Any app counts, also one with no bundle ID, as this program.
+        precondition((try? AppWindow.find(Int(number)))?.pid == pid)
         let window = try shown(number, pid: pid)
         let read = try readWindow(window, filter: ElementFilter())
         let elements = read["elements"] as? [[String: Any]] ?? []

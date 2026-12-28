@@ -802,10 +802,11 @@ After `host_request` it has three tools:
 | `host_window_screenshot` | a JPEG of the window |
 
 - It can't click, type, open an app or see the whole display.
-- Left out are Sheprd, Moonframe, Simple, System Settings, common password
-  managers, and programs without a bundle ID. What a password field
-  holds is never told.
-- Anything else a window shows can be read, such as mail and messages.
+- Any app's windows can be read, such as mail, messages, Sheprd and password
+  managers. Give this key only to an agent you trust with all of it.
+- What a password field holds is never told, but a password shown as plain
+  text is. Left out are this helper's own window, which shows new keys, and
+  windows whose app keeps them out of screen capture.
 - Windows on other desktops can often be pictured but not read. A minimized
   window may give neither.
 - Electron apps describe their windows only once asked, so the helper asks
