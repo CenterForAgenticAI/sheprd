@@ -78,6 +78,13 @@ pub(crate) fn still_reason(cx: &App) -> Option<Still> {
     cx.try_global::<Motion>().and_then(Motion::reason)
 }
 
+/// Whether animated pictures wait to be played: the person asked for less
+/// motion, of the system or here. On battery alone they play on, as they are
+/// what was sent rather than decoration.
+pub(crate) fn pictures_wait(cx: &App) -> bool {
+    matches!(still_reason(cx), Some(Still::System | Still::Always))
+}
+
 /// Sets the system's Reduce Motion, as `system` reads it.
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) fn set_system(reduced: bool, cx: &mut App) {
@@ -90,7 +97,7 @@ pub(crate) fn set_policy(policy: StillMotion, cx: &mut App) {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
-fn set_power(power: Power, cx: &mut App) {
+pub(crate) fn set_power(power: Power, cx: &mut App) {
     update(cx, |motion| motion.power = power);
 }
 

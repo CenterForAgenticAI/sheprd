@@ -9,6 +9,7 @@ use super::{
         visual::{Shown, Visuals},
     },
     activity,
+    gif::Gif,
     layout::Voice,
 };
 use crate::i18n::{Localize, fl};
@@ -280,13 +281,19 @@ impl SheprdWindow {
                 let (width, height) = fit(drawn.width, drawn.height);
                 let group =
                     SharedString::from(format!("chat-visual-{}-{}", picture.entry.0, picture.part));
-                // GPUI keeps the current GIF frame in the image's element state.
-                let image = img(drawn.texture.clone())
+                let gif = Gif::new(&drawn.texture, (width, height), px(0.), theme);
+                let image = div()
                     .id(group.clone())
                     .w(px(width))
                     .h(px(height))
                     .max_w_full()
-                    .object_fit(ObjectFit::Contain);
+                    .child(match gif {
+                        Some(gif) => gif.into_any_element(),
+                        None => img(drawn.texture.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Contain)
+                            .into_any_element(),
+                    });
                 let actions = drawn
                     .encoded
                     .clone()
