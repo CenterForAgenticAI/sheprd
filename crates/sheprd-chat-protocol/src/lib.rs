@@ -20,6 +20,7 @@ mod draft;
 mod endpoint;
 mod error;
 pub mod excerpt;
+mod file_marker;
 pub mod find;
 mod frame;
 mod guest;
@@ -68,6 +69,7 @@ pub use endpoint::{
     endpoint_dir_with, endpoint_path,
 };
 pub use error::{Error, Result};
+pub use file_marker::file_markers;
 pub use frame::{
     MAX_FRAME_SIZE, encode_frame, encode_frame_into, read_frame, write_frame, write_frame_buffered,
 };

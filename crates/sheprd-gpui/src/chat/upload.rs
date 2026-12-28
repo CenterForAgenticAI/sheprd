@@ -17,12 +17,13 @@ const REFRESH: Duration = Duration::from_millis(100);
 
 impl SheprdWindow {
     /// Copies files to `host` off the UI thread, then attaches the copies.
+    /// Files dropped at a place in the draft are named there at once.
     pub(super) fn upload_chat_files(
         &mut self,
         pane_id: &str,
         host: sheprd_client::ConnectTarget,
         paths: Vec<PathBuf>,
-        paste: Option<Arc<String>>,
+        (paste, at): (Option<Arc<String>>, Option<usize>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -48,6 +49,14 @@ impl SheprdWindow {
         pane.uploading += paths.len();
         pane.uploads.push(upload);
         let count = paths.len();
+        if let Some(at) = at
+            && let Some(input) = &pane.composer
+        {
+            let markers = pane.file_markers();
+            let named = &markers[markers.len() - count..];
+            input.update(cx, |field, cx| field.place_markers(at, named, None, cx));
+        }
+        pane.sync_markers(cx);
         let upload_host = host.clone();
         let worker = progress.clone();
         let upload = cx.background_spawn(async move {
@@ -80,6 +89,16 @@ impl SheprdWindow {
                     let Some(pane) = this.chats.chat_mut(&target) else {
                         return false;
                     };
+                    let before = pane.file_markers();
+                    let attachments = pane.attachments.len();
+                    let first = attachments
+                        + pane
+                            .uploads
+                            .iter()
+                            .take_while(|upload| !upload.is(&progress))
+                            .map(Upload::len)
+                            .sum::<usize>();
+                    let copied = first..first + count;
                     pane.uploads.retain(|upload| !upload.is(&progress));
                     pane.uploading = pane.uploading.saturating_sub(count);
                     match &uploaded {
@@ -87,6 +106,7 @@ impl SheprdWindow {
                         // report, and copies that arrived before the click
                         // are removed rather than attached.
                         _ if progress.was_cancelled() => {
+                            pane.markers_moved(before, copied, None, None, cx);
                             this.redraw_terminal(cx);
                             false
                         }
@@ -95,17 +115,22 @@ impl SheprdWindow {
                                 || remote.len().saturating_add(pane.attachments.len())
                                     > MAX_ATTACHMENTS
                             {
+                                pane.markers_moved(before, copied, None, None, cx);
                                 return false;
                             }
                             let remote = remote.iter().map(PathBuf::from).collect();
                             if attached {
-                                this.add_chat_files(&pane_id, remote, paste, window, cx);
+                                this.add_chat_files(&pane_id, remote, paste, None, window, cx);
                             } else {
-                                pane.receive_files(remote, paste, cx);
+                                pane.receive_files(remote, paste, None, cx);
+                            }
+                            if let Some(pane) = this.chats.chat_mut(&target) {
+                                pane.markers_moved(before, copied, Some(attachments), None, cx);
                             }
                             true
                         }
                         Err(error) => {
+                            pane.markers_moved(before, copied, None, None, cx);
                             pane.error =
                                 Some(fl!("chat-files-not-attached", error = error.localize()));
                             this.redraw_terminal(cx);

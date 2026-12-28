@@ -17,12 +17,31 @@ use crate::{
     connection::ConnectionBridge,
     terminal::{InputTarget, escape_into, escaped_len, wheel_target},
 };
-use gpui::{Context, ExternalPaths, Pixels, Point, Window};
+use gpui::{App, Context, DragMoveEvent, ExternalPaths, Pixels, PlatformInput, Point, Window};
 use sheprd_client::protocol::ClientPaneInputEvent;
 use std::path::PathBuf;
 
 pub(super) const MAX_PATHS: usize = 256;
 const MAX_PASTE_BYTES: usize = 64 * 1024;
+
+/// Lets files dragged in right after a key press land. GPUI ignores hover,
+/// and so drops, until the pointer moves after a key, and does not count a
+/// file drag as such a move: its first one is sent again as the mouse's.
+pub(crate) fn drag_wakes_pointer(
+    event: &DragMoveEvent<ExternalPaths>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !window.last_input_was_keyboard() {
+        return;
+    }
+    let moved = event.event.clone();
+    window.defer(cx, move |window, cx| {
+        if window.last_input_was_keyboard() && cx.has_active_drag() {
+            window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+        }
+    });
+}
 
 impl SheprdWindow {
     /// Handles a file drop that landed on the chat overlay over `pane_id`.
@@ -154,7 +173,7 @@ impl SheprdWindow {
             // file/image paste path; the rich transcript is only its output.
             return false;
         }
-        self.attach_chat_files(pane_id, paths.to_vec(), window, cx);
+        self.drop_files_in_chat(pane_id, paths.to_vec(), window, cx);
         true
     }
 

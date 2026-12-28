@@ -108,17 +108,18 @@ impl SheprdWindow {
                 }
                 let error = match saved {
                     Ok(path) if attached => {
-                        return this.attach_chat_files_with_paste(
+                        return this.attach_chat_files_from(
                             &pane_id,
                             vec![path],
                             text,
+                            None,
                             window,
                             cx,
                         );
                     }
                     // Nothing to copy to this computer's own chat.
                     Ok(path) if target.is_local() => {
-                        return pane.receive_files(vec![path], text, cx);
+                        return pane.receive_files(vec![path], text, None, cx);
                     }
                     // Its host is away: the file cannot be copied there yet.
                     Ok(_) => fl!("chat-reconnecting"),

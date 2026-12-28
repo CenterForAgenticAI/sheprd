@@ -14,16 +14,35 @@ impl crate::chat::chats::ChatPane {
         &mut self,
         paths: Vec<PathBuf>,
         paste: Option<Arc<String>>,
+        at: Option<usize>,
         cx: &mut App,
     ) {
         let before = self.attachments.clone();
+        let dropped = at.map(|at| (at, paths.clone()));
         self.take_files(paths);
-        if before != self.attachments
+        // A file already attached is named again where it was dropped; one
+        // there was no room for is not.
+        let placed = dropped.and_then(|(at, paths)| {
+            let markers = self.file_markers();
+            let named: Vec<_> = paths
+                .iter()
+                .filter_map(|path| {
+                    let index = self.attachments.iter().position(|held| held == path)?;
+                    markers.get(index).cloned()
+                })
+                .collect();
+            (!named.is_empty()).then_some((at, named))
+        });
+        if let Some(((at, named), input)) = placed.zip(self.composer.as_ref()) {
+            let files = (before != self.attachments).then_some(before);
+            input.update(cx, |field, cx| field.place_markers(at, &named, files, cx));
+        } else if before != self.attachments
             && let Some(input) = &self.composer
         {
             let paste = paste.zip(self.attachments.last().map(PathBuf::as_path));
             input.update(cx, |field, cx| field.files_changed(before, paste, cx));
         }
+        self.sync_markers(cx);
     }
 }
 
@@ -38,14 +57,35 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.attach_chat_files_with_paste(pane_id, paths, None, window, cx);
+        self.attach_chat_files_from(pane_id, paths, None, None, window, cx);
     }
 
-    pub(in crate::chat) fn attach_chat_files_with_paste(
+    /// Adds files dropped on the chat to its next prompt and, when they fell
+    /// on the draft's text, names them there, between the words they fell on.
+    pub(crate) fn drop_files_in_chat(
+        &mut self,
+        pane_id: &str,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // GPUI gives the drop's place as the window's mouse position.
+        let at = self
+            .chats
+            .pane(pane_id)
+            .and_then(|pane| pane.composer.as_ref())
+            .and_then(|input| input.read(cx).drop_offset(window.mouse_position()));
+        self.attach_chat_files_from(pane_id, paths, None, at, window, cx);
+    }
+
+    /// Adds files to the next prompt: pasted text saved as one (`paste`), or
+    /// files dropped at `at` in the draft.
+    pub(in crate::chat) fn attach_chat_files_from(
         &mut self,
         pane_id: &str,
         paths: Vec<PathBuf>,
         paste: Option<Arc<String>>,
+        at: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -63,11 +103,11 @@ impl SheprdWindow {
                 session: String::new(),
             },
             Some(Route::Local) => {
-                return self.add_chat_files(pane_id, paths, paste, window, cx);
+                return self.add_chat_files(pane_id, paths, paste, at, window, cx);
             }
             None => return,
         };
-        self.upload_chat_files(pane_id, host, paths, paste, window, cx);
+        self.upload_chat_files(pane_id, host, paths, (paste, at), window, cx);
     }
 
     /// Adds paths, as the program will read them, to the next prompt,
@@ -79,6 +119,7 @@ impl SheprdWindow {
         pane_id: &str,
         paths: Vec<PathBuf>,
         paste: Option<Arc<String>>,
+        at: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -88,7 +129,7 @@ impl SheprdWindow {
         if pane.input() != ChatInput::Composer {
             return;
         }
-        pane.receive_files(paths, paste, cx);
+        pane.receive_files(paths, paste, at, cx);
         if let Some(input) = pane.composer.clone() {
             let focus = input.read(cx).focus.clone();
             window.focus(&focus, cx);
@@ -132,12 +173,10 @@ impl SheprdWindow {
         if let Some(pane) = self.chats.pane_mut(pane_id)
             && index < pane.attachments.len()
         {
-            if let Some(input) = &pane.composer {
-                input.update(cx, |field, cx| {
-                    field.files_changed(pane.attachments.clone(), None, cx)
-                });
-            }
+            let before = pane.file_markers();
+            let files = pane.attachments.clone();
             pane.attachments.remove(index);
+            pane.markers_moved(before, index..index + 1, None, Some(files), cx);
             self.redraw_terminal(cx);
             cx.notify();
         }
