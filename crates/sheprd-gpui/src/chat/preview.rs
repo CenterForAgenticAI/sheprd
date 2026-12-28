@@ -50,6 +50,7 @@ mod selection;
 mod sign_in;
 mod states;
 mod steps;
+mod updates;
 
 pub(crate) use board::seed_overview as seed_overview_board;
 
@@ -150,6 +151,8 @@ impl Options {
                 | "attachments"
                 | "files"
                 | "guests"
+                | "updates"
+                | "updates-open"
                 | "sign-in"
                 | "sign-in-before"
                 | "sign-in-progress"
@@ -580,6 +583,9 @@ fn install(
     if options.case == "guests" {
         guests::apply(&mut transcript);
     }
+    if options.case.starts_with("updates") {
+        transcript.entries = updates::entries();
+    }
     if options.case.starts_with("sign-in") {
         sign_in::apply(&mut transcript, &options.case);
     }
@@ -735,10 +741,10 @@ fn install(
     {
         pane.text_focus = Some(cx.focus_handle());
     }
-    if options.case == "activity-open"
+    if matches!(&*options.case, "activity-open" | "updates-open")
         && let Some(pane) = view.chats.pane_mut(PANE)
     {
-        pane.expanded.insert(EntryId(1));
+        pane.expanded.extend([EntryId(1), updates::RUN]);
     }
     if options.case == "continued-open"
         && let Some(pane) = view.chats.pane_mut(PANE)

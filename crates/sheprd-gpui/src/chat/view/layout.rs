@@ -108,26 +108,7 @@ impl Sender<'_> {
                     .text_color(rgb(color))
                     .child(self.name()),
             )
-            .when(matches!(self, Self::Sheprd(_)), |line| {
-                line.child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::NORMAL)
-                        .text_size(px((look.text - 1.).max(10.)))
-                        .text_color(rgb(look.theme.subtext()))
-                        .child(crate::i18n::fl!("chat-automatic-by")),
-                )
-            })
     }
-}
-
-/// How much of an update Sheprd sent shows until it is opened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum UpdateFold {
-    /// Its news on one line, for layouts that keep steps to a line.
-    Line,
-    /// Its news as a list under its name, which the layout draws.
-    List,
 }
 
 /// Who an entry speaks for; a turn's summary speaks for neither.
@@ -167,6 +148,10 @@ pub(super) struct Row<'a> {
     /// anew.
     pub(super) previous_sender: Option<Sender<'a>>,
     pub(super) next: Option<Side>,
+    /// Nothing of the turn shows after it, and no row of its own says so.
+    pub(super) last: bool,
+    /// Its line, when Sheprd sent it.
+    pub(super) update: Option<&'a crate::chat::updates::UpdateLine>,
     /// The agent's display name, as the program reports it.
     pub(super) agent: &'a str,
     /// The entry is the last while a turn runs, so it may still grow.
@@ -187,6 +172,11 @@ impl Row<'_> {
 
     pub(super) fn side(&self) -> Option<Side> {
         side(&self.entry.kind)
+    }
+
+    /// Whether the entry before is an update this one answers.
+    pub(super) fn answers_update(&self) -> bool {
+        self.side() == Some(Side::Agent) && matches!(self.previous_sender, Some(Sender::Sheprd(_)))
     }
 
     /// Whether this entry starts what its speaker says.
@@ -345,10 +335,10 @@ pub(super) trait ChatLayout {
         ToolFold::Preview
     }
 
-    /// How much of an update Sheprd sent shows until it is opened: by
-    /// default one line.
-    fn update_fold(&self) -> UpdateFold {
-        UpdateFold::Line
+    /// Whether [`Self::row`] marks an update Sheprd sent in a gutter of its
+    /// own: by default its news divides one turn from the next.
+    fn places_updates(&self) -> bool {
+        false
     }
 
     /// Whether messages keep the row's terminal font rather than the
