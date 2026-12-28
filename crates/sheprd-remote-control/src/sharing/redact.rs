@@ -13,7 +13,6 @@
 //! messages themselves, so a share never leaks a live credential.
 
 use std::borrow::Cow;
-use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -147,15 +146,17 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 /// `Authorization` value is the token after `Bearer` or `Basic`, else the whole
 /// value with its quoted parameters (`Token token="a"`, Digest), to the end of
 /// the quotes around the header or value, or of the line. A value may sit on
-/// the line after its key; [`is_next_key`] tells it from another key there. The key branch matches a credential word
-/// even inside a longer identifier (`PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`),
-/// tolerates an optional quote (JSON/dict forms) and `:`, `=`, `:=`, or `=>`
-/// separators, and a quoted value may hold spaces (a passphrase) and need no
-/// closing quote (truncated/streaming); an unquoted value keeps a length floor
-/// to stay off ordinary words. `pass`, `pwd`, and `key` are too common to match
-/// anywhere (`--- PASS: TestFoo`, `PWD=/src`, `cache_key: a`), so they count only
-/// as `_pass`, `_pwd` or a connection string's `;Pwd`, an upper-case `X_KEY`, or
-/// a key named for a secret use.
+/// the line after its key; [`mask_pairs`] handles another key found there.
+///
+/// The key branch matches a credential word even inside a longer identifier
+/// (`PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`), tolerates an optional quote
+/// (JSON/dict forms) and `:`, `=`, `:=`, or `=>` separators, and a quoted value
+/// may hold spaces (a passphrase) and need no closing quote
+/// (truncated/streaming); an unquoted value keeps a length floor to stay off
+/// ordinary words. `pass`, `pwd`, and `key` are too common to match anywhere
+/// (`--- PASS: TestFoo`, `PWD=/src`, `cache_key: a`), so they count only as
+/// `_pass`, `_pwd` or a connection string's `;Pwd`, an upper-case `X_KEY`, or a
+/// key named for a secret use.
 // Constant, test-covered pattern; see the note on `TOKENS`.
 #[allow(clippy::expect_used)]
 static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
@@ -199,56 +200,48 @@ pub(super) fn secrets(text: &str) -> Cow<'_, str> {
 /// `text` with the value of each [`PAIRS`] match replaced by [`MASK`], keeping
 /// the text around it (key, separator, and any closing quote or `@`), or `None`
 /// when there is nothing to mask. An empty or obvious non-secret literal stays.
+///
+/// What reads as one key's value can hold another key whose own value runs past
+/// it: the line after an empty `A_KEY=`, or shell quotes read as escaped ones
+/// (`password='a\' API_TOKEN='b'`). So each search resumes at the start of the
+/// value just found, not its end, and overlapping values are masked as one.
 fn mask_pairs(text: &str) -> Option<String> {
     let mut out = String::new();
+    // Everything before `copied` is already in `out`, as written or masked.
     let mut copied = 0;
     let mut from = 0;
+    // Text built of nested unfinished quotes would rescan its tail for every
+    // key. Past this many bytes the rest is masked unread.
+    let mut budget = text.len().saturating_mul(16).saturating_add(64 * 1024);
     while let Some(caps) = PAIRS.captures_at(text, from) {
         let Some(whole) = caps.get(0) else { break };
         // Exactly one value group matches; if none somehow did, mask the whole
         // pair rather than leak it.
-        let value = (1..caps.len())
-            .find_map(|group| caps.get(group))
-            .unwrap_or(whole);
-        let next_line = text[whole.start()..value.start()].contains('\n');
-        if next_line && is_next_key(text, value.range()) {
-            // The key was empty: read the next line as a pair of its own.
-            from = value.start();
-            continue;
+        let value = (1..caps.len()).find_map(|group| caps.get(group));
+        let (start, mut end) = value.map_or((whole.start(), whole.end()), |v| (v.start(), v.end()));
+        let scanned = whole.end() - from;
+        let exhausted = scanned > budget;
+        budget = budget.saturating_sub(scanned);
+        if exhausted {
+            end = text.len();
         }
-        from = whole.end();
-        if !is_benign(value.as_str()) {
-            out.push_str(&text[copied..value.start()]);
-            out.push_str(MASK);
-            copied = value.end();
+        if exhausted || !is_benign(&text[start..end]) {
+            if start >= copied {
+                out.push_str(&text[copied..start]);
+                out.push_str(MASK);
+            }
+            copied = copied.max(end);
         }
+        if exhausted {
+            break;
+        }
+        from = if value.is_some() { start } else { end };
     }
     if copied == 0 {
         return None;
     }
     out.push_str(&text[copied..]);
     Some(out)
-}
-
-/// Whether what was captured on the line after a key is itself a key with its
-/// value still to come (`DB_PASSWORD="a b"`, `password: a`, `"password": "a"`),
-/// so masking it would strand that value. A lone trailing `=` ending the line is
-/// base64 padding or an empty key, both safe to mask.
-fn is_next_key(text: &str, value: Range<usize>) -> bool {
-    let rest = &text[value.end..];
-    if text[..value.start].ends_with(['"', '\'']) {
-        let rest = rest
-            .trim_start_matches(['"', '\''])
-            .trim_start_matches([' ', '\t']);
-        return rest.starts_with([':', '=']);
-    }
-    let rest = rest.trim_start_matches([' ', '\t']);
-    let captured = &text[value];
-    rest.starts_with([':', '='])
-        || (captured.ends_with([':', '='])
-            && !captured.ends_with("==")
-            && !rest.is_empty()
-            && !rest.starts_with(['\r', '\n']))
 }
 
 /// Whether a captured value is a literal common enough that masking it would
@@ -532,11 +525,38 @@ mod secret_tests {
             "A_KEY=\nB_KEY=\nDB_PASS=\"hunter2 secret\"",
             "STRIPE_KEY=\nDB_PASSWORD = \"hunter2 secret\"",
             "Authorization:\n\"password\": \"hunter2 secret\"",
+            "credentials:\n  password:\n    hunter2secret",
+            "API_TOKEN=\nDB_PASSWORD=\nhunter2secret",
+            "API_TOKEN=\nAuthorization:Bearer hunter2secret",
+            "API_TOKEN=\nAuthorization:ApiKey hunter2secret",
+            "API_TOKEN=\nAuthorization: Digest response=\"hunter2secret\"",
+            "API_TOKEN=\npassword=>\"hunter2 secret\"",
+            "API_TOKEN=\npassword=\\\"hunter2 secret\\\"",
         ] {
             let out = secrets(line);
             assert!(!out.contains("secret"), "{line:?} -> {out}");
             assert!(out.contains(MASK), "no mask for {line:?}: {out}");
         }
+    }
+
+    #[test]
+    fn masks_both_of_two_adjacent_shell_assignments() {
+        // A shell's single quotes take a backslash literally, so the first
+        // value ends at `\'`, where JSON or Python would read on.
+        let out = secrets(r"password='hunter2\' API_TOKEN='opaque-value-123' done");
+        assert!(!out.contains("hunter2"), "{out}");
+        assert!(!out.contains("opaque-value-123"), "{out}");
+        assert!(out.ends_with("' done"), "{out}");
+    }
+
+    #[test]
+    fn nested_unfinished_quotes_are_masked_in_bounded_work() {
+        // Every key opens a value reaching the end of the text.
+        let line = r#"a_pass=\""#.repeat(40_000) + "hunter2secret";
+        let started = std::time::Instant::now();
+        let out = secrets(&line);
+        assert!(!out.contains("hunter2secret"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]
