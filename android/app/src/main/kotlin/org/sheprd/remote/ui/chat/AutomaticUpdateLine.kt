@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.automirrored.filled.CallSplit
@@ -31,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +43,9 @@ import org.sheprd.model.UpdateDigest
 import org.sheprd.model.UpdateLine
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.current
+
+/** What an update's words leave for the rules beside them, and their gap. */
+private val RULE_ROOM = 48.dp
 
 /** The glyph that starts an update's line. */
 internal val UpdateDigest.icon: ImageVector
@@ -101,7 +104,7 @@ internal fun AutomaticUpdateLine(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
         ) {
-            HorizontalDivider(Modifier.weight(1f).widthIn(min = 12.dp))
+            HorizontalDivider(Modifier.weight(1f).testTag("update-rule"))
             Icon(line.digest.icon, contentDescription = null, tint = line.digest.color, modifier = Modifier.size(Tokens.Icon.sm))
             Text(
                 text = listOfNotNull(line.digest.text, time).joinToString(" · "),
@@ -109,9 +112,15 @@ internal fun AutomaticUpdateLine(
                 color = if (line.digest.failed) line.digest.color else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = if (open) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(6f, fill = false),
+                // As wide as its words, so the rules share all that is left
+                // and reach both edges; long words still leave them some.
+                modifier = Modifier.layout { measurable, constraints ->
+                    val room = (constraints.maxWidth - RULE_ROOM.roundToPx()).coerceAtLeast(0)
+                    val words = measurable.measure(constraints.copy(minWidth = 0, maxWidth = room))
+                    layout(words.width, words.height) { words.place(0, 0) }
+                },
             )
-            HorizontalDivider(Modifier.weight(1f).widthIn(min = 12.dp))
+            HorizontalDivider(Modifier.weight(1f).testTag("update-rule"))
         }
         if (open && update != null) {
             AutomaticUpdateDetails(

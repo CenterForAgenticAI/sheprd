@@ -1,10 +1,13 @@
 package org.sheprd.remote.ui.chat
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,5 +57,23 @@ class AutomaticUpdateTests {
         compose.onNodeWithText("acme/app#7").assertExists()
         compose.onNodeWithText("Show 2 earlier").performClick()
         assertEquals(listOf(true), shown)
+    }
+
+    @Test
+    fun `an update's rules are even and reach both edges`() {
+        val words = mutableStateOf("#7 · A check failed")
+        compose.setContent {
+            SheprdTheme { AutomaticUpdateLine(UpdateLine(UpdateDigest("pull_requests", "failed", words.value)), update, "The whole text") }
+        }
+        for (text in listOf(words.value, "A long one ".repeat(40))) {
+            words.value = text
+            compose.waitForIdle()
+            val line = compose.onNodeWithTag("update-line", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val (left, right) = compose.onAllNodesWithTag("update-rule", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+            assertEquals(line.left, left.left, 1f)
+            assertEquals(line.right, right.right, 1f)
+            assertEquals(left.width, right.width, 1f)
+            assertTrue(left.width >= 10f)
+        }
     }
 }
