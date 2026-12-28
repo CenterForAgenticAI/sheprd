@@ -174,7 +174,7 @@ fn a_file_there_is_no_room_for_is_not_named(cx: &mut TestAppContext) {
     let text = draft(&view, cx);
     assert_eq!(attached(&view, cx).len(), MAX_ATTACHMENTS);
     assert!(
-        text.ends_with(&format!("[{}.png]", MAX_ATTACHMENTS - 1)),
+        text.ends_with(&format!("[{}.png] ", MAX_ATTACHMENTS - 1)),
         "{text}"
     );
 }
@@ -187,13 +187,13 @@ fn names_follow_their_files_as_copies_to_a_host_finish_or_stop(cx: &mut TestAppC
     // Two files of one name are on their way, and named in the draft.
     let first = drop_copying(&view, cx);
     let second = drop_copying(&view, cx);
-    assert_eq!(draft(&view, cx), "[a.png] [a.png 2]");
+    assert_eq!(draft(&view, cx), "[a.png] [a.png 2] ");
     // The second arrives first, so the prompt lists it first.
     settle(&view, second, 1, Some("/two/a.png"), cx);
-    assert_eq!(draft(&view, cx), "[a.png 2] [a.png]");
+    assert_eq!(draft(&view, cx), "[a.png 2] [a.png] ");
     // The other is stopped, and its name goes.
     settle(&view, first, 0, None, cx);
-    assert_eq!(draft(&view, cx), "[a.png]");
+    assert_eq!(draft(&view, cx), "[a.png] ");
 }
 
 #[gpui::test]
@@ -208,7 +208,7 @@ fn a_file_dropped_on_a_name_lands_beside_it(cx: &mut TestAppContext) {
         &["/work/c.png"],
         cx,
     );
-    assert_eq!(draft(&view, cx), "[b.png] [first.png] [c.png]");
+    assert_eq!(draft(&view, cx), "[b.png] [first.png] [c.png] ");
 }
 
 #[gpui::test]
@@ -304,19 +304,19 @@ fn one_undo_takes_back_a_copied_file_with_its_name(cx: &mut TestAppContext) {
     let _stream = attach_with(&view, &program, idle(), cx);
     write(&view, "See", cx);
     let first = drop_copying(&view, cx);
-    composer(&view, cx).update(cx, |input, cx| input.paste(" and", cx));
+    composer(&view, cx).update(cx, |input, cx| input.paste("and", cx));
     let second = drop_copying(&view, cx);
-    assert_eq!(draft(&view, cx), "See [a.png] and [a.png 2]");
+    assert_eq!(draft(&view, cx), "See [a.png] and [a.png 2] ");
     settle(&view, second, 1, Some("/two/a.png"), cx);
     settle(&view, first, 0, Some("/one/a.png"), cx);
-    assert_eq!(draft(&view, cx), "See [a.png 2] and [a.png]");
+    assert_eq!(draft(&view, cx), "See [a.png 2] and [a.png] ");
     let one = [PathBuf::from("/one/a.png")];
     // Each step back leaves the names and the files of that moment.
     undo(&view, cx);
     assert_eq!(draft(&view, cx), "See [a.png] and");
     assert_eq!(attached(&view, cx), one);
     undo(&view, cx);
-    assert_eq!(draft(&view, cx), "See [a.png]");
+    assert_eq!(draft(&view, cx), "See [a.png] ");
     assert_eq!(attached(&view, cx), one);
     undo(&view, cx);
     assert_eq!(draft(&view, cx), "See");
@@ -330,7 +330,7 @@ fn undo_does_not_bring_back_the_name_of_a_copy_that_stopped(cx: &mut TestAppCont
     let _stream = attach_with(&view, &program, idle(), cx);
     write(&view, "See", cx);
     let drop = drop_copying(&view, cx);
-    composer(&view, cx).update(cx, |input, cx| input.paste(" now", cx));
+    composer(&view, cx).update(cx, |input, cx| input.paste("now", cx));
     settle(&view, drop, 0, None, cx);
     undo(&view, cx);
     assert!(!draft(&view, cx).contains("a.png"), "{}", draft(&view, cx));
@@ -345,9 +345,9 @@ fn names_change_once_the_input_method_is_done(cx: &mut TestAppContext) {
     let second = drop_copying(&view, cx);
     compose(&view, "n", false, cx);
     settle(&view, second, 1, Some("/two/a.png"), cx);
-    assert_eq!(draft(&view, cx), "[a.png] [a.png 2]n");
+    assert_eq!(draft(&view, cx), "[a.png] [a.png 2] n");
     compose(&view, "に", true, cx);
-    assert_eq!(draft(&view, cx), "[a.png 2] [a.png]に");
+    assert_eq!(draft(&view, cx), "[a.png 2] [a.png] に");
 }
 
 #[gpui::test]
@@ -360,13 +360,13 @@ fn undo_names_the_right_file_when_one_left_while_composing(cx: &mut TestAppConte
     compose(&view, "n", false, cx);
     detach(&view, 0, cx);
     compose(&view, "に", true, cx);
-    assert_eq!(draft(&view, cx), "[a.png]に");
+    assert_eq!(draft(&view, cx), "[a.png] に");
     for _ in 0..2 {
         undo(&view, cx);
-        assert_eq!(draft(&view, cx), "[a.png] [a.png 2]に");
+        assert_eq!(draft(&view, cx), "[a.png] [a.png 2] に");
         assert_eq!(attached(&view, cx).len(), 2);
         restore(&view, true, cx);
-        assert_eq!(draft(&view, cx), "[a.png]に");
+        assert_eq!(draft(&view, cx), "[a.png] に");
         assert_eq!(attached(&view, cx), two);
     }
 }
@@ -378,10 +378,10 @@ fn a_stopped_copy_takes_no_other_files_name_from_the_history(cx: &mut TestAppCon
     let _stream = attach_with(&view, &program, idle(), cx);
     drop_at(over(&view, 0, cx), &["/one/a.png"], cx);
     let copy = drop_copying(&view, cx);
-    assert_eq!(draft(&view, cx), "[a.png] [a.png 2]");
+    assert_eq!(draft(&view, cx), "[a.png] [a.png 2] ");
     // The copy goes by the first one's name now, and stops.
     detach(&view, 0, cx);
-    assert_eq!(draft(&view, cx), "[a.png]");
+    assert_eq!(draft(&view, cx), "[a.png] ");
     settle(&view, copy, 0, None, cx);
     assert_eq!(draft(&view, cx), "");
     undo(&view, cx);
