@@ -2,11 +2,13 @@
 
 use super::{scene::*, *};
 use crate::{
-    config::preferences::Preference, sidebar::layout_tests::full_draw,
-    teleport::auto::consent::ANSWER_WAIT,
+    config::preferences::Preference,
+    sidebar::layout_tests::full_draw,
+    teleport::auto::consent::{ANSWER_WAIT, asked_host},
 };
 use core::prelude::v1::test;
 use gpui::TestAppContext;
+use mover::Ending;
 use queue::{Queue, State};
 
 /// A scene whose person has answered for no host.
@@ -134,6 +136,41 @@ fn a_question_without_an_answer_holds_work_up_once(cx: &mut TestAppContext) {
     scene.queue();
     scene.until_ended();
     assert_eq!(scene.hosts.runs(), [BRANCH]);
+}
+
+/// Later results make room for each other, not for what is still asked.
+#[gpui::test]
+fn a_question_outlasts_later_results_until_it_is_answered(cx: &mut TestAppContext) {
+    let mut scene = unasked(cx);
+    let subject = scene.subject(0);
+    let ask = |host: &str| Stay::NotAnswered {
+        endpoint_id: format!("ssh:{host}"),
+        host: host.into(),
+    };
+    let asked = |scene: &mut Scene<'_>| {
+        scene.cx.update(|_, cx| {
+            let ended = &cx.global::<Queue>().ended;
+            let hosts = ended
+                .iter()
+                .filter_map(|ended| asked_host(&ended.ending).map(str::to_owned));
+            (hosts.collect::<Vec<_>>(), ended.len())
+        })
+    };
+    scene.cx.update(|_, cx| {
+        let queue = cx.default_global::<Queue>();
+        let asks = [ask("box"), ask("farm"), ask("box")];
+        for stay in asks.into_iter().chain((0..20).map(|_| Stay::NoAllowedHost)) {
+            queue.show(subject.clone(), Ending::Stayed(stay.into()));
+        }
+    });
+    // Each host once, besides the last eight results.
+    let both = vec!["ssh:farm".to_owned(), "ssh:box".to_owned()];
+    assert_eq!(asked(&mut scene), (both, 10));
+
+    scene.update(|view, window, cx| {
+        view.answer_auto_moves("ssh:box".into(), true, window, cx);
+    });
+    assert_eq!(asked(&mut scene), (vec!["ssh:farm".to_owned()], 9));
 }
 
 /// A command waits seconds, not minutes; a dry run names the host and says

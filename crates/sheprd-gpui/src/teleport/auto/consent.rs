@@ -71,6 +71,14 @@ pub(super) fn step_question(
     Some(Next::Keep)
 }
 
+/// The ID of the host an ended move stayed for want of an answer about.
+pub(super) fn asked_host(ending: &Ending) -> Option<&str> {
+    match ending {
+        Ending::Stayed(Reason::Stay(Stay::NotAnswered { endpoint_id, .. })) => Some(endpoint_id),
+        _ => None,
+    }
+}
+
 /// The host an ended move still has a question about, by ID and label.
 pub(super) fn open_question<'a>(
     ending: &'a Ending,
@@ -108,13 +116,9 @@ impl SheprdWindow {
         }
         let queue = cx.default_global::<Queue>();
         queue.unanswered.remove(&endpoint_id);
-        queue.ended.retain(|ended| {
-            !matches!(
-                &ended.ending,
-                Ending::Stayed(Reason::Stay(Stay::NotAnswered { endpoint_id: asked, .. }))
-                    if *asked == endpoint_id
-            )
-        });
+        queue
+            .ended
+            .retain(|ended| asked_host(&ended.ending) != Some(&*endpoint_id));
         self.save_auto_move_answer(
             Preference::TeleportAutoMoveHost {
                 id: endpoint_id,

@@ -5,6 +5,7 @@
 
 use super::{
     History, Move, Stay,
+    consent::asked_host,
     drive::epoch,
     ledger::{Entry, Ledger},
     mover::{Ending, Hosts, Mover, Note, Order, Running, stay_later, stop},
@@ -27,7 +28,8 @@ use std::{
 pub(super) const WAIT: Duration = Duration::from_secs(30 * 60);
 /// Moves queued in all: more agents than one app shows work in at once.
 const MAX_QUEUED: usize = 16;
-/// Ended moves kept for the person to read; the oldest make room.
+/// Ended moves kept for the person to read; the oldest make room, except for
+/// the last one that asks about a host.
 const MAX_ENDED: usize = 8;
 
 /// The worktree to move, and the chat that asked.
@@ -277,8 +279,15 @@ impl Queue {
             subject,
             ending,
         });
-        let excess = self.ended.len().saturating_sub(MAX_ENDED);
-        self.ended.drain(..excess);
+        // Nobody is asked about a host twice, so its question must not go
+        // before it is answered or dismissed.
+        for at in (0..self.ended.len().saturating_sub(MAX_ENDED)).rev() {
+            let host = asked_host(&self.ended[at].ending);
+            let again = |later: &Ended| asked_host(&later.ending) == host;
+            if host.is_none() || self.ended[at + 1..].iter().any(again) {
+                self.ended.remove(at);
+            }
+        }
     }
 
     /// Drops a move that waits, or stops one under way before it commits.
