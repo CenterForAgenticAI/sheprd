@@ -34,6 +34,28 @@ fn codex_title_uses_the_composer_text_or_the_attachment_name_alone() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn codex_title_drops_control_characters_from_a_file_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a\u{1b}]0;b\u{7}.md");
+    std::fs::write(&path, "notes").unwrap();
+    let mut harness = ready();
+    harness.session.config.harness = Some(Agent::Codex);
+    harness.command(
+        0,
+        Command::Prompt {
+            origin: None,
+            text: String::new(),
+            attachments: vec![sheprd_chat_protocol::Attachment {
+                path: path.display().to_string(),
+            }],
+        },
+    );
+    let params = &harness.last_request("session/prompt")["params"];
+    assert_eq!(params["_meta"]["sheprd.promptTitle"], "📎 a]0;b.md");
+}
+
 #[test]
 fn a_sent_prompt_is_passed_on_for_herdr() {
     let mut harness = ready();

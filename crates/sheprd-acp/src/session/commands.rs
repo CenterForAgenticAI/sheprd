@@ -566,7 +566,7 @@ impl<R: FnMut(Update)> Session<R> {
             let title = crate::herdr::naming::title(&sheprd_chat_protocol::naming::without_files(
                 &shown, files,
             ))
-            .or_else(|| (files > 0).then(|| sheprd_chat_protocol::excerpt::one_line(&shown, 80)));
+            .or_else(|| crate::herdr::naming::title(&shown));
             if let Some(title) = title {
                 let mut meta = serde_json::Map::new();
                 meta.insert(crate::codex::PROMPT_TITLE.to_owned(), title.into());
