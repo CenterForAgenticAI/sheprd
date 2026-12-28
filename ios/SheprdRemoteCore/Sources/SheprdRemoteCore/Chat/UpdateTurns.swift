@@ -75,6 +75,9 @@ public struct UpdateLine: Hashable, Sendable {
     /// this one line or, once `isOpen`, above it.
     public var earlier = 0
     public var isOpen = false
+    /// The prompts of every turn it gathers, its own too: what hiding them
+    /// again closes.
+    public var run: Set<EntryId> = []
     /// When the first and the last of its turns ended.
     public var from: Date?
     public var to: Date?
@@ -132,6 +135,7 @@ public struct UpdateTurns {
                 let isOpen = run.contains { opened.contains($0.first?.id ?? id) }
                 line.earlier = run.count - 1
                 line.isOpen = isOpen
+                line.run = Set(run.compactMap(\.first?.id))
                 line.from = run.lazy.compactMap { Self.end($0) }.first
                 if !isOpen {
                     let count = run.compactMap { $0.first.flatMap { lines[$0.id]?.digest.passing?.count } }.reduce(0, +)

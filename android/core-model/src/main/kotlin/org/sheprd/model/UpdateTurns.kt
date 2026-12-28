@@ -39,6 +39,8 @@ data class UpdateLine(
     /** Earlier turns that said only that more checks passed, under this one line or, once [isOpen], above it. */
     val earlier: Int = 0,
     val isOpen: Boolean = false,
+    /** Every turn it gathers, its own too: what hiding them again closes. */
+    val run: Set<Long> = emptySet(),
     /** When the first and the last of its turns ended, in Unix milliseconds. */
     val fromMs: Long? = null,
     val toMs: Long? = null,
@@ -80,6 +82,7 @@ class UpdateTurns(
                 val line = lines.getValue(last.id).copy(
                     earlier = run.size - 1,
                     isOpen = isOpen,
+                    run = run.mapTo(mutableSetOf()) { it.id },
                     fromMs = run.firstNotNullOfOrNull { it.summary?.endedMs },
                 )
                 if (isOpen) {

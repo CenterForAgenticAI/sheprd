@@ -43,6 +43,17 @@ import Testing
         #expect(opened.lines[50]?.isOpen == true)
         #expect(opened.lines[50]?.digest.text == "#7 · A check passed")
         #expect(opened.folded.isEmpty)
+        // Hiding them again forgets this run's opening, whichever turn led it.
+        #expect(opened.lines[50]?.run == [20, 30, 40, 50])
+    }
+
+    @Test func hidingOneRunLeavesAnotherOpen() throws {
+        let entries = turn(10, "#7 passed") + turn(20, "#7 passed") + turn(30, "Fix it") + turn(40, "#7 passed") + turn(50, "#7 passed")
+        let both: Set<EntryId> = [20, 50]
+        let run = try #require(fold(entries, opened: both).lines[20]?.run)
+        let left = fold(entries, opened: both.subtracting(run))
+        #expect(left.turns.compactMap(\.first?.id) == [20, 30, 40, 50])
+        #expect(left.lines[50]?.isOpen == true)
     }
 
     @Test func onlyTurnsWithNothingToSeeFold() throws {

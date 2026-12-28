@@ -49,6 +49,18 @@ class UpdateTurnsTests {
     }
 
     @Test
+    fun `hiding one run leaves another open`() {
+        val entries = turn(10, "#7 passed") + turn(20, "#7 passed") + turn(30, "Fix it") +
+            turn(40, "#7 passed") + turn(50, "#7 passed")
+        val both = setOf(20L, 50L)
+        val run = fold(entries, both).lines.getValue(20).run
+        assertEquals(setOf(10L, 20L), run)
+        val left = fold(entries, both - run)
+        assertEquals(listOf(20L, 30L, 40L, 50L), left.turns.map { it.id })
+        assertTrue(left.lines.getValue(50).isOpen)
+    }
+
+    @Test
     fun `only turns with nothing to see fold`() {
         val edit = EntryKind.ToolEntry("e", kind = ToolKind.EDIT, title = "Edit")
         val shot = edit.copy(kind = ToolKind.READ, content = listOf(ToolContent.Image(ChatImage("", "image/png"))))

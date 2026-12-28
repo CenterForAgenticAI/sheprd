@@ -20,7 +20,7 @@ extension ChatTableController {
                     openedRuns.insert(turnId)
                 } else {
                     // It may have been opened by a turn that led it before.
-                    openedRuns.removeAll()
+                    openedRuns.subtract(line.run)
                 }
                 follower.refresh()
             }

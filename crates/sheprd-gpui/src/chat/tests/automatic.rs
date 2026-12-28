@@ -149,6 +149,31 @@ fn passing_checks_share_one_line_that_opens_to_every_reply(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn an_open_device_viewer_stays_when_its_call_folds_away(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, passing(1), cx);
+    view.update(cx, |view, cx| {
+        // It draws under the last entry, 12.
+        let target = "android:test".to_owned();
+        view.open_chat_display_panel("w1:p1", Route::Local, target, cx);
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-display-panel").is_some());
+
+    send(&mut stream, &passing(2));
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            pane.updates.folded(EntryId(12)) == Some(EntryId(20))
+        })
+    });
+    assert!(cx.debug_bounds("chat-automatic-10").is_none());
+    assert!(cx.debug_bounds("chat-display-panel").is_some());
+}
+
+#[gpui::test]
 fn only_the_timeline_marks_an_update_in_its_gutter(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();

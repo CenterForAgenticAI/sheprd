@@ -85,14 +85,14 @@ impl SheprdWindow {
                 .into_any_element();
         }
         // A device or virtual machine the chat used shows under the call that
-        // used it.
+        // used it, also while that call is folded into an update's line: an
+        // open viewer never disappears.
         for viewer in [
             self.render_chat_machine_inline(pane_id, index, cx),
             self.render_chat_display_inline(pane_id, index, cx),
         ]
         .into_iter()
         .flatten()
-        .filter(|_| !folded)
         {
             row = div()
                 .w_full()

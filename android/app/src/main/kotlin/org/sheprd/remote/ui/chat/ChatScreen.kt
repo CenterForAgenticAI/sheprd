@@ -611,7 +611,7 @@ fun ChatScreen(
                                     is ChatListItem.Prompt -> ChatPrompt(row.text, row.guest)
 
                                     is ChatListItem.Update -> ChatPrompt(row.text, line = row.line, onRun = { show ->
-                                        openedRuns.value = if (show) openedRuns.value + row.turnId else emptySet()
+                                        openedRuns.value = if (show) openedRuns.value + row.turnId else openedRuns.value - row.line.run
                                     })
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
