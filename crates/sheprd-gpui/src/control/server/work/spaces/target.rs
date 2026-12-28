@@ -2,11 +2,24 @@
 use super::*;
 
 /// Target host and default folder captured when `space create` begins, so a
-/// host switch while probing tmux cannot redirect creation to another computer.
+/// host switch or edit while the host is probed cannot redirect creation to
+/// another computer.
 pub(super) struct CapturedTarget {
     pub(super) endpoint_id: String,
+    /// What the host was: one edited to point elsewhere is another computer.
+    connection: Box<sheprd_client::ConnectTarget>,
     pub(super) caller_ws: Option<(Keeper, String)>,
     pub(super) default_cwd: Option<String>,
+}
+
+impl CapturedTarget {
+    /// Where the host is in the window now, unless it was removed or pointed
+    /// elsewhere.
+    fn index(&self, view: &SheprdWindow) -> Option<usize> {
+        view.endpoints.iter().position(|endpoint| {
+            endpoint.id == self.endpoint_id && endpoint.connection.target == *self.connection
+        })
+    }
 }
 
 /// The host and default folder of a new space: the caller's own host and
@@ -26,6 +39,7 @@ pub(super) fn capture_target(
                 index,
                 CapturedTarget {
                     endpoint_id: view.endpoints[index].id.clone(),
+                    connection: Box::new(view.endpoints[index].connection.target.clone()),
                     caller_ws: None,
                     default_cwd: None,
                 },
@@ -49,6 +63,7 @@ pub(super) fn capture_target(
             found.index,
             CapturedTarget {
                 endpoint_id,
+                connection: Box::new(view.endpoints[found.index].connection.target.clone()),
                 caller_ws: Some((keeper, found.workspace.id)),
                 default_cwd,
             },
@@ -64,6 +79,7 @@ pub(super) fn capture_target(
             view.selected_endpoint,
             CapturedTarget {
                 endpoint_id: endpoint.id.clone(),
+                connection: Box::new(endpoint.connection.target.clone()),
                 caller_ws: None,
                 default_cwd,
             },
@@ -117,7 +133,7 @@ fn awaits_core(
     cx: &App,
 ) -> bool {
     let caller = (target.caller_ws.as_ref()).map(|(keeper, id)| (*keeper, id.as_str()));
-    let Some(index) = (view.endpoints.iter()).position(|host| host.id == target.endpoint_id) else {
+    let Some(index) = target.index(view) else {
         return false;
     };
     args.backend.is_none()
@@ -148,12 +164,8 @@ pub(super) fn prepare_for_target(
     args: CreateArgs,
     cx: &App,
 ) -> Result<(Plan, Option<String>), Response> {
-    let Some(index) = view
-        .endpoints
-        .iter()
-        .position(|endpoint| endpoint.id == target.endpoint_id)
-    else {
-        return Err(not_found("The host is no longer in the window"));
+    let Some(index) = target.index(view) else {
+        return Err(not_found("The host was removed or changed"));
     };
     let caller_ref = target
         .caller_ws

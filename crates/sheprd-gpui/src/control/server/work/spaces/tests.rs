@@ -700,7 +700,7 @@ fn prepare_or_probe_checks_unknown_tmux_and_falls_back_when_unavailable(
 fn a_named_host_takes_the_space_there(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|_, cx| {
-        view.update(cx, |view, _| {
+        view.update(cx, |view, cx| {
             view.endpoints.push(crate::endpoint::Endpoint::new(
                 "studio".into(),
                 "Studio".into(),
@@ -715,8 +715,32 @@ fn a_named_host_takes_the_space_there(cx: &mut gpui::TestAppContext) {
             assert_eq!(target.endpoint_id, "studio");
             assert!(target.caller_ws.is_none() && target.default_cwd.is_none());
             // A label works, ignoring case.
-            let (index, _) = capture_target(view, &Caller::default(), Some("STUDIO")).unwrap();
+            let (index, captured) =
+                capture_target(view, &Caller::default(), Some("STUDIO")).unwrap();
             assert_eq!(index, 1);
+            // The host is edited to another computer while the request waits.
+            let studio = std::mem::replace(
+                &mut view.endpoints[1].connection.target,
+                sheprd_client::ConnectTarget::Ssh {
+                    target: "replacement.invalid".into(),
+                    session: "default".into(),
+                },
+            );
+            let args = CreateArgs {
+                host: None,
+                cwd: None,
+                label: None,
+                backend: Some(TerminalBackend::Core),
+                focus: false,
+            };
+            let Err(Response::Error { code, .. }) =
+                prepare_for_target(view, captured, args.clone(), cx)
+            else {
+                panic!("a replaced host is refused");
+            };
+            assert_eq!(code, ErrorCode::NotFound);
+            view.endpoints[1].connection.target = studio;
+            assert!(prepare_for_target(view, target, args, cx).is_ok());
             let own = view.endpoints[0].id.clone();
             let (index, _) = capture_target(view, &Caller::default(), Some(&own)).unwrap();
             assert_eq!(index, 0, "the caller's own host, as without --host");
