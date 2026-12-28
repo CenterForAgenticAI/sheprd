@@ -413,3 +413,39 @@ fn the_webhooks_row_says_whether_github_can_reach_this_computer() {
         "Ready. 1 repository connected."
     );
 }
+
+#[gpui::test]
+fn how_webhooks_work_opens_over_the_page_and_closes(cx: &mut TestAppContext) {
+    const DIALOG: &str = "remote-webhooks-how-dialog";
+    let (view, cx, _) = page(cx);
+    draw(cx);
+    assert!(cx.debug_bounds(DIALOG).is_none());
+    for close in ["escape", "enter"] {
+        click(cx, "remote-webhooks-how");
+        draw(cx);
+        assert!(cx.debug_bounds(DIALOG).is_some());
+        assert!(cx.debug_bounds("remote-webhooks-how-way").is_some());
+        // Not the page's own: a dropdown or a search behind it stays as is.
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        assert!(cx.debug_bounds(DIALOG).is_some());
+        cx.simulate_keystrokes(close);
+        draw(cx);
+        assert!(cx.debug_bounds(DIALOG).is_none(), "{close}");
+    }
+    click(cx, "remote-webhooks-how");
+    draw(cx);
+    click(cx, "remote-webhooks-how-close");
+    draw(cx);
+    assert!(cx.debug_bounds(DIALOG).is_none());
+    // Leaving the page closes it, so coming back does not show it again.
+    click(cx, "remote-webhooks-how");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select_section(Section::General, window, cx);
+            view.select_section(Section::RemoteControl, window, cx);
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds(DIALOG).is_none());
+}

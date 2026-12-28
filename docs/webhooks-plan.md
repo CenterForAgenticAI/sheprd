@@ -439,7 +439,8 @@ sheprd remote status                                    # adds "Webhooks: ADDRES
 - **Settings:** Remote control has a **Receive webhooks** switch and one line
   saying where it stands (waiting for the relay, one that takes no webhooks, getting a
   certificate, ready with how many repositories are connected). **Show
-  repositories** opens the section below.
+  repositories** opens the section below. **How it works** opens a dialog
+  with the way a webhook takes and what the relay could read of it.
 - **Webhooks, in the activity bar:** a card per repository, answering "is it
   connected, and from which computers?". It says **Live · 2 min ago**,
   waiting for the first delivery, or how often it is checked, with

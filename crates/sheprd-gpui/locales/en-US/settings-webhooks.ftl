@@ -3,7 +3,27 @@
 
 settings-webhooks-title = Receive webhooks
 settings-webhooks-description = Let GitHub tell this computer what changed, through your relay, to start automations and refresh pull requests.
-settings-webhooks-note = GitHub reaches this computer through your first relay. Unless that relay has its own web zone, whoever runs it, Sheprd for its public relays, could read what GitHub sends about the repositories you connect, private ones too: pull request text, comments and the code they quote, commit messages, file names, check results, and people's names and emails. It never sees your chats, your terminals or your GitHub sign-in. The relay software keeps none of it, and Sheprd refuses anything GitHub did not sign.
+settings-webhooks-note = GitHub tells this computer what changed right away, through your first relay. Whoever runs that relay could read what GitHub sends.
+# "How it works": a dialog with the way a webhook takes, drawn as three
+# stops with an arrow between each, then what the relay between can read.
+settings-webhooks-how = How it works
+settings-webhooks-how-title = How webhooks reach this computer
+settings-webhooks-how-github-name = GitHub
+settings-webhooks-how-github = Signs each webhook
+settings-webhooks-how-relay-name = Sheprd relay
+settings-webhooks-how-relay = Passes it on, keeps nothing
+settings-webhooks-how-computer-name = This computer
+settings-webhooks-how-computer = Refuses what GitHub did not sign
+# On the arrows: what carries the webhook to the next stop.
+settings-webhooks-how-webhook = Webhook
+settings-webhooks-how-connection = QUIC or WebSocket
+settings-webhooks-how-reads = What the relay could read
+settings-webhooks-how-reads-text = What GitHub sends about the repositories you connect, private ones too: pull request text, comments and the code they quote, commit messages, file names, check results, and people's names and emails. Sheprd runs the public relays.
+settings-webhooks-how-never = What it never sees
+settings-webhooks-how-never-text = Your chats, your terminals, and your GitHub sign-in.
+settings-webhooks-how-zone = Keeping it private
+settings-webhooks-how-zone-text = Run your own relay, or use one with its own web zone, which passes webhooks on without being able to read them.
+settings-webhooks-how-close = Done
 # How it stands, under the switch: a title, then one of the lines below.
 settings-webhooks-status = Status
 settings-webhooks-off = Off. Sheprd checks GitHub on a timer.
