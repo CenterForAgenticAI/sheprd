@@ -59,7 +59,7 @@ permissions: {}
 
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
@@ -239,7 +239,8 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Builds take 21 to 30 minutes; a limit of 30 cut one off.
+    timeout-minutes: 45
     environment: android
     outputs:
       signed: ${{ steps.build.outputs.signed }}

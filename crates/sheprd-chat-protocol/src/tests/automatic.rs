@@ -1,4 +1,7 @@
-use crate::{Automatic, News};
+use crate::{
+    Automatic, Digest, Entry, EntryId, EntryKind, Mark, News, Passing, Transcript, TurnEnd,
+    TurnSummary,
+};
 
 fn pulls() -> String {
     format!(
@@ -120,6 +123,155 @@ fn every_pull_request_a_chat_may_watch_keeps_its_news() {
     assert_eq!(update(200).last().unwrap().subject, "\u{2026}");
 }
 
+fn about(items: &[&str]) -> String {
+    let items: String = items.iter().map(|item| format!("\n- {item}.")).collect();
+    format!(
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):{items}\n\nLook closer with `gh pr checks`.",
+        Automatic::PullRequests.header()
+    )
+}
+
+#[test]
+fn a_digest_is_short_and_says_what_failed_first() {
+    for (items, text, mark) in [
+        (&["A check passed"][..], "#7 · A check passed", Mark::Passed),
+        (
+            &["A check passed", "A check failed", "A check passed"],
+            "#7 · A check failed · 2 checks passed",
+            Mark::Failed,
+        ),
+        (
+            &["A check was cancelled", "A check was cancelled"],
+            "#7 · 2 checks were cancelled",
+            Mark::Failed,
+        ),
+        (
+            &["All 27 checks on 8bd5dff passed"],
+            "#7 · All 27 checks passed",
+            Mark::Passed,
+        ),
+        (
+            &["All 27 checks on 8bd5dff finished: 2 failed"],
+            "#7 · 2 of 27 checks failed",
+            Mark::Failed,
+        ),
+        (
+            &["A review bot gave confidence 5/5"],
+            "#7 · Review score 5/5",
+            Mark::Passed,
+        ),
+        (
+            &["A review bot updated its comment: confidence 3/5"],
+            "#7 · Review score 3/5",
+            Mark::Note,
+        ),
+        (
+            &["It was merged; Sheprd stopped watching it"],
+            "#7 · Merged",
+            Mark::Passed,
+        ),
+        (
+            &["New comment from a reviewer"],
+            "#7 · New comment from a reviewer",
+            Mark::Note,
+        ),
+    ] {
+        let digest = Digest::of(&about(items)).unwrap();
+        assert_eq!((digest.text.as_str(), digest.mark), (text, mark));
+    }
+    let workers = Digest::of(&worker()).unwrap();
+    assert_eq!(workers.mark, Mark::Note);
+    let failed = format!("{}\n\nWorker \"Docs\" failed.", Automatic::Workers.header());
+    assert_eq!(Digest::of(&failed).unwrap().mark, Mark::Failed);
+    assert_eq!(Digest::of("Fix it"), None);
+}
+
+#[test]
+fn only_checks_that_passed_with_others_running_are_quiet() {
+    let quiet = |items: &[&str]| Digest::of(&about(items)).unwrap().passing;
+    assert_eq!(
+        quiet(&["A check passed", "A check passed"]),
+        Some(Passing {
+            subject: "#7".into(),
+            about: "acme/app#7".into(),
+            count: 2,
+        })
+    );
+    for items in [
+        &["A check passed", "A check failed"][..],
+        &["All 3 checks on 8bd5dff passed"],
+        &["A check passed", "New review from a bot"],
+        // Past what a summary keeps, the rest is not known to have passed.
+        &["A check passed"; 17],
+    ] {
+        assert_eq!(quiet(items), None, "{items:?}");
+    }
+    assert_eq!(Digest::of(&worker()).unwrap().passing, None);
+}
+
+#[test]
+fn a_turn_the_person_wrote_in_is_not_an_updates() {
+    let user = |text: &str| EntryKind::User {
+        text: text.into(),
+        files: 0,
+        note: None,
+        guest: None,
+    };
+    let ended = || {
+        EntryKind::Turn(TurnSummary {
+            patch: None,
+            ended_ms: None,
+            duration_ms: 1,
+            end: TurnEnd::Done,
+            tokens: None,
+        })
+    };
+    let chat = |kinds: Vec<EntryKind>| {
+        let mut chat = Transcript::new("Claude");
+        chat.entries = (1..)
+            .zip(kinds)
+            .map(|(id, kind)| Entry {
+                id: EntryId(id),
+                kind,
+            })
+            .collect();
+        chat
+    };
+    let update = about(&["A check passed"]);
+    let running = chat(vec![user("Fix it"), ended(), user(&update)]);
+    assert!(Digest::of_running_turn(&running).is_some());
+    assert!(Digest::of_latest_turn(&running).is_some());
+
+    let over = chat(vec![user("Fix it"), ended(), user(&update), ended()]);
+    assert!(Digest::of_latest_turn(&over).is_some());
+    // The agent started again by itself: no update woke that turn.
+    assert_eq!(Digest::of_running_turn(&over), None);
+
+    // An update that joined the person's own turn leaves it theirs.
+    let steered = chat(vec![user("Fix it"), user(&update)]);
+    assert_eq!(Digest::of_running_turn(&steered), None);
+    let answered = chat(vec![user(&update), user("Merge it"), ended()]);
+    assert_eq!(Digest::of_latest_turn(&answered), None);
+
+    // Several that woke one turn count together.
+    let both = chat(vec![user(&update), user(&update)]);
+    assert_eq!(
+        Digest::of_running_turn(&both)
+            .unwrap()
+            .passing
+            .unwrap()
+            .count,
+        2
+    );
+}
+
+#[test]
+fn a_title_an_update_gave_is_known() {
+    let title = crate::naming::prompt_label(&about(&["A check failed"])).unwrap();
+    assert!(Automatic::titled(&title), "{title}");
+    assert!(!Automatic::titled("Automatic updates on Linux"));
+}
+
 #[test]
 fn a_move_reads_as_where_the_chat_runs_now() {
     let moved = crate::MoveNews::Moved {
@@ -134,6 +286,16 @@ fn a_move_reads_as_where_the_chat_runs_now() {
         Some("Moved to Build box from Mac")
     );
     assert!(moved.contains("Also left behind: bot."));
+    let digest = Digest::of(&moved).unwrap();
+    assert_eq!(
+        (digest.kind, digest.mark, &*digest.text, digest.passing),
+        (
+            Automatic::Move,
+            Mark::Note,
+            "Moved to Build box from Mac",
+            None
+        )
+    );
 
     // A reason on several lines cannot pass for anything but one.
     let stayed = crate::MoveNews::Stayed {

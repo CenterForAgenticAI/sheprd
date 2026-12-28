@@ -6,14 +6,19 @@ use crate::control::pull_requests::PullRequests;
 use model::{Home, Sources};
 
 fn title(named: bool, first_prompt: Option<&str>) -> String {
+    title_over("Tab 2", named, first_prompt)
+}
+
+fn title_over(tab: &str, named: bool, first_prompt: Option<&str>) -> String {
     let mut layout = layout(EndpointId::random());
-    layout.workspaces[0].chats[0].title = "Tab 2".into();
+    layout.workspaces[0].chats[0].title = tab.into();
     layout.workspaces[0].chats[0].named = named;
     let parent = EndpointId::random();
     let summary = Summary {
         creator: Some(parent.chat_target()),
         coordinator: Some(EndpointId::random().chat_target()),
         first_prompt: first_prompt.map(str::to_owned),
+        last_prompt: first_prompt.map(|_| "Now the logout".to_owned()),
         ..Summary::default()
     };
     let home = Home::project(Sources {
@@ -49,6 +54,17 @@ fn the_first_prompt_replaces_a_stand_in_title() {
 #[test]
 fn a_set_title_beats_the_first_prompt() {
     assert_eq!(title(true, Some("Fix the login")), "Tab 2");
+}
+
+/// Chat programs before updates left titles alone named the tab after them.
+#[test]
+fn a_title_an_update_gave_yields_to_the_persons_latest_prompt() {
+    let tab = "Automatic update from Sheprd about\u{2026}";
+    assert_eq!(
+        title_over(tab, true, Some("Fix the login")),
+        "Now the logout"
+    );
+    assert_eq!(title_over(tab, true, None), tab);
 }
 
 /// A creator resumed in another program listens under another target; its

@@ -9,11 +9,16 @@
 //! what Sheprd writes counts: a prompt that opens as an update and then
 //! says anything else shows in full, as the prompt it is.
 
+mod digest;
+
+pub use digest::{Digest, Mark, Passing};
+
 use crate::{
     MoveNews, PullRequest,
     cpu_watch::{self, CpuNews},
     excerpt::one_line,
 };
+use serde::{Deserialize, Serialize};
 
 /// The longest text read as an update, in bytes, past what Sheprd gathers in
 /// one.
@@ -26,7 +31,8 @@ const MAX_ROWS: usize = 16;
 const MAX_ROW: usize = 160;
 
 /// What an automatic prompt is about.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Automatic {
     /// News of the pull requests the chat watches.
     PullRequests,
@@ -55,6 +61,14 @@ impl Automatic {
         [Self::PullRequests, Self::Workers, Self::Cpu, Self::Move]
             .into_iter()
             .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
+    }
+
+    /// Whether `title` is one an update gave a chat, cut as titles are:
+    /// chat programs before this one named the tab after any prompt.
+    pub fn titled(title: &str) -> bool {
+        title
+            .trim_start()
+            .starts_with("Automatic update from Sheprd")
     }
 
     /// How its text opens.

@@ -10,51 +10,6 @@ import UIKit
 /// rendering, and exact cached row heights for all common blocks.
 @MainActor
 final class ChatTableController: UIViewController, UITableViewDelegate {
-    struct Actions {
-        var fork: (ResponsePoint) -> Void = { _ in }
-        var review: (EntryId) -> Void = { _ in }
-        var openURL: (URL) -> Void = { _ in }
-        var togglePeek: (EntryId) -> Void = { _ in }
-        var showFullHere: (EntryId, [ArraySlice<Entry>]) -> Void = { _, _ in }
-        var loadEarlier: () -> Void = {}
-        var sendNow: (Queued) -> Void = { _ in }
-        var editQueued: (Queued) -> Void = { _ in }
-        var unqueue: (Queued) -> Void = { _ in }
-        var sendChatReply: (@MainActor (String) async -> String?)?
-    }
-
-    struct Config: Equatable {
-        var shownTurns: Int
-        var filter: TurnFilterState
-        var problem: String?
-        var refreshing = false
-    }
-
-    /// One flattened row rendered in the chat table.
-    enum ItemKind {
-        case loadMore(nextCount: Int, hidden: Int)
-        case truncated
-        case divider
-        case prompt(turnId: EntryId, text: String, isLatest: Bool, collapsedMeta: String?, spoken: Bool, brief: Brief?, peeked: Bool)
-        case steps(turnId: EntryId, tools: [Tool], expanded: Bool)
-        case tool(Tool)
-        case markdownBlock(MarkdownBlock)
-        case changes(turnId: EntryId, files: [FileEdits], expanded: Bool)
-        case entry(Entry)
-        case agentMessage(id: EntryId, text: String, message: AgentMessage)
-        case showFullHere(turnId: EntryId)
-        case secret(Home.Secret, asked: Bool)
-        case queued(Queued)
-        case outgoing(Outgoing, computer: String, agent: String)
-        case problem(String)
-    }
-
-    struct RowModel {
-        let id: String
-        let kind: ItemKind
-        let signature: Int
-    }
-
     let key: PaneKey
     let store: ChatStore
     let model: AppModel
@@ -66,7 +21,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     let table = UITableView(frame: .zero, style: .plain)
     let follower = ModelFollower()
     private var dataSource: UITableViewDiffableDataSource<Int, String>?
-    private var config = Config(shownTurns: 5, filter: TurnFilterState(), problem: nil)
+    private(set) var config = Config(shownTurns: 5, filter: TurnFilterState(), problem: nil)
     private var currentStyle: ChatRowStyle?
 
     private var orderedIDs: [String] = []
@@ -83,8 +38,11 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var expandedSteps: Set<EntryId> = []
     private var expandedChanges: Set<EntryId> = []
     var openings: [String: MessageOpening] = [:]
-    /// Rows of prompts a guest wrote, never read as Sheprd's own.
-    var guestPromptRows: Set<String> = []
+    /// Runs of updates shown in full, by the prompt of one of their turns.
+    var openedRuns: Set<EntryId> = []
+    /// Entries folded into an update's line, to that line's prompt.
+    private var foldedEntries: [EntryId: EntryId] = [:]
+    private var standingEnds: [EntryId: EntryId] = [:]
 
     var cachedHeights: [String: CGFloat] = [:]
     var hostedHeights: [String: CGFloat] = [:]
@@ -254,7 +212,16 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
     func scrollToResponse(_ id: EntryId) -> Bool {
         guard table.window != nil, didInitialScroll, let dataSource else { return false }
-        let targets: [ChatTurnRow.ID] = [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        if let run = foldedEntries[id] {
+            // The next try finds it.
+            openedRuns.insert(run)
+            follower.refresh()
+            return false
+        }
+        // An update's turn whose line says it all has no row for its end.
+        let targets = [id, standingEnds[id]].compactMap(\.self).flatMap { id -> [ChatTurnRow.ID] in
+            [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        }
         guard let index = targets.lazy.compactMap({ dataSource.indexPath(for: Self.idString($0)) }).first
         else { return false }
         table.scrollToRow(at: index, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -290,32 +257,27 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         let outgoing = store.outgoing
         let computerName = model.shownComputers.first { $0.device == key.device }?.name ?? "your computer"
 
-        let snapshot = store.rowCache.snapshot(entries: transcript.entries, shownTurns: config.shownTurns, filter: config.filter)
+        let snapshot = store.rowCache.snapshot(entries: transcript.entries, shownTurns: config.shownTurns, filter: config.filter,
+                                               opened: openedRuns, digest: Self.updateDigest)
         allTurns = snapshot.turns
+        foldedEntries = snapshot.folded
+        standingEnds = snapshot.ends
         interactionStates = snapshot.interactionStates(queued: transcript.queued)
         chatPictures = transcript.pictures.map(GalleryPicture.init)
 
-        guestPromptRows = Set((store.history.olderPrompts + store.history.entries + transcript.entries)
-            .filter { $0.guest != nil }
-            .flatMap { ["prompt/\($0.id)", "archive/\($0.id)"] })
-
         var activePromptKeys: Set<PromptTextCache.Key> = []
-        func cachedPrompt(_ text: String, brief: Bool, guest: Bool) -> (pinned: String, full: String) {
+        func cachedPrompt(_ text: String, brief: Bool) -> (pinned: String, full: String) {
             activePromptKeys.insert(PromptTextCache.Key(text: text, isBrief: brief))
-            let resolved = promptTextCache.resolve(text, brief: brief)
-            guard !guest, let headline = AutomaticUpdate.of(text)?.headline else { return resolved }
-            return (pinned: headline, full: resolved.full)
+            return promptTextCache.resolve(text, brief: brief)
         }
 
-        let latest: (pinned: String, full: String)? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
-            cachedPrompt(
-                text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil,
-                guest: snapshot.turns.last?.first?.guest != nil
-            )
+        // The person's own latest prompt stays pinned while updates come in.
+        let latest: (pinned: String, full: String)? = if let prompt = snapshot.latestPrompt, case let .user(text, _) = prompt.kind {
+            cachedPrompt(text, brief: transcript.brief(prompt.id) != nil)
         } else {
             nil
         }
-        chrome?.updateLatest(prompt: latest?.pinned, full: latest?.full, turnId: snapshot.latestTurnId)
+        chrome?.updateLatest(prompt: latest?.pinned, full: latest?.full, turnId: snapshot.latestPrompt?.id)
 
         var nextIDs: [String] = []
         var nextRows: [String: RowModel] = [:]
@@ -346,6 +308,11 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         if config.filter.promptsOnly {
             for entry in store.history.olderPrompts {
                 guard case let .user(text, _) = entry.kind else { continue }
+                if let digest = Self.updateDigest(entry) {
+                    let id = "archive/\(entry.id)"
+                    append(id, .update(turnId: entry.id, text: text, line: UpdateLine(digest: digest)), signature: openings[id].hashValue)
+                    continue
+                }
                 append("archive/\(entry.id)", .prompt(
                     turnId: entry.id, text: text, isLatest: false, collapsedMeta: nil,
                     spoken: entry.spoken, brief: nil, peeked: false
@@ -365,7 +332,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = "prompt/\(turnId)"
                 let brief = transcript.brief(turnId)
                 if !config.filter.promptsOnly {
-                    let pinned = cachedPrompt(text, brief: brief != nil, guest: guestPromptRows.contains(id)).pinned
+                    let pinned = cachedPrompt(text, brief: brief != nil).pinned
                     nextPromptAnchors.append((rowID: id, turnId: turnId, text: pinned))
                 }
                 let peeked = config.filter.isPeeked(turnId)
@@ -374,6 +341,11 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 h.combine(config.filter.promptsOnly); h.combine(peeked); h.combine(brief != nil)
                 h.combine(openings[id])
                 append(id, .prompt(turnId: turnId, text: text, isLatest: isLatest, collapsedMeta: collapsedMeta, spoken: spoken, brief: brief, peeked: peeked), signature: h.finalize())
+            case let .update(turnId, text, line):
+                let id = "prompt/\(turnId)"
+                var h = Hasher()
+                h.combine(line); h.combine(text); h.combine(openings[id])
+                append(id, .update(turnId: turnId, text: text, line: line), signature: h.finalize())
             case let .steps(tools):
                 let turnId = Self.entryID(from: row.id)
                 let expanded = expandedSteps.contains(turnId)
@@ -578,12 +550,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                     BriefCard(text: text, brief: brief)
                 }
             }
-            if let update = automaticUpdate(id, text) {
-                let opening = opening(id)
-                return hostedCell(table, indexPath, id: id) {
-                    AutomaticPromptCard(update: update, text: text, opening: opening)
-                }
-            }
             let cell = table.dequeueReusableCell(withIdentifier: ChatPromptCell.reuseID, for: indexPath)
             (cell as? ChatPromptCell)?.show(
                 text: text,
@@ -596,6 +562,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 style: style
             )
             return cell
+
+        case let .update(turnId, text, line):
+            let opening = updateOpening(turnId, id)
+            let run = line.earlier > 0 ? openedRun(turnId, line) : nil
+            return hostedCell(table, indexPath, id: id) {
+                AutomaticUpdateLine(line: line, update: AutomaticUpdate.of(text), text: text, opening: opening, run: run)
+            }
 
         case let .steps(_, tools, expanded):
             let cell = table.dequeueReusableCell(withIdentifier: ChatStepsCell.reuseID, for: indexPath)
@@ -823,7 +796,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case .divider:
             computed = config.filter.promptsOnly ? 5 : 13
         case let .prompt(_, text, _, collapsedMeta, spoken, brief, _):
-            if brief != nil || automaticUpdate(id, text) != nil {
+            if brief != nil {
                 computed = nil
             } else {
                 computed = ChatPromptCell.height(
