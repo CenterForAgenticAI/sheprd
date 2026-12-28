@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class UpdateDigest(
-    /** `pull_requests`, `workers`, or `cpu`. */
+    /** `pull_requests`, `workers`, `cpu`, or `move`. */
     val kind: String = "",
     /** `passed`, `failed`, or `note`. */
     val mark: String = "",
@@ -19,7 +19,15 @@ data class UpdateDigest(
     val passing: Passing? = null,
 ) {
     @Serializable
-    data class Passing(val subject: String, val count: Int)
+    data class Passing(
+        val subject: String,
+        val count: Int,
+        /** The same with their repositories; empty from an older computer. */
+        val about: String = "",
+    ) {
+        /** Only updates about the same pull requests gather. */
+        internal val key: String get() = about.ifEmpty { subject }
+    }
 
     val passed: Boolean get() = mark == "passed"
     val failed: Boolean get() = mark == "failed"
@@ -61,7 +69,7 @@ class UpdateTurns(
         val plain = mutableSetOf<Long>()
         val turns = mutableListOf<ChatTurn>()
         val run = mutableListOf<ChatTurn>()
-        var subject: String? = null
+        var checks: UpdateDigest.Passing? = null
         // Whether the turn before ended, so the next prompt starts one of its own rather than joining it.
         var ended = true
 
@@ -80,7 +88,7 @@ class UpdateTurns(
                     val count = run.sumOf { lines[it.id]?.digest?.passing?.count ?: 0 }
                     val hidden = run.dropLast(1)
                     lines[last.id] = line.copy(
-                        digest = line.digest.copy(text = "$subject · $count checks passed"),
+                        digest = line.digest.copy(text = "${checks?.subject} · $count checks passed"),
                         folded = hidden.flatMapTo(mutableSetOf()) { turn -> turn.entries.map { it.id } + turn.id },
                     )
                     hidden.forEach { lines.remove(it.id) }
@@ -89,7 +97,7 @@ class UpdateTurns(
             }
             turns += run
             run.clear()
-            subject = null
+            checks = null
         }
 
         for (turn in source) {
@@ -111,8 +119,8 @@ class UpdateTurns(
                 turns += turn
                 continue
             }
-            if (subject != passing.subject) close()
-            subject = passing.subject
+            if (checks?.key != passing.key) close()
+            checks = passing
             run += turn
         }
         close()
@@ -129,17 +137,21 @@ class UpdateTurns(
         fun isPlain(turn: ChatTurn): Boolean = turn.entries.all { entry ->
             when (val kind = entry.kind) {
                 is EntryKind.User, is EntryKind.Thought -> true
-                is EntryKind.Agent -> !hasDirective(kind.text)
+                is EntryKind.Agent -> !drawsMore(kind.text)
                 is EntryKind.TurnEntry -> kind.end == TurnEnd.DONE && kind.patch == null
                 is EntryKind.ToolEntry -> kind.kind != ToolKind.EDIT && kind.content.none { it is ToolContent.Diff }
                 else -> false
             }
         }
 
-        /** Whether a line draws more than words; `::next` suggestions alone draw nothing in the chat. */
-        fun hasDirective(text: String): Boolean = "::" in text && text.lineSequence().any {
-            val line = it.trimStart()
-            line.startsWith("::") && !line.startsWith("::next ")
-        }
+        /**
+         * Whether [text] draws more than words: a fenced block, which may be a page or a component, a picture,
+         * a link alone on its line, which may be a video, a card, buttons, or an effect. `::next` suggestions alone draw nothing in the chat.
+         */
+        fun drawsMore(text: String): Boolean = listOf("```", "~~~", "![").any { it in text } ||
+            text.lineSequence().any {
+                val line = it.trim()
+                line.startsWith("::") && !line.startsWith("::next ") || line.startsWith("[") && line.endsWith(")")
+            }
     }
 }

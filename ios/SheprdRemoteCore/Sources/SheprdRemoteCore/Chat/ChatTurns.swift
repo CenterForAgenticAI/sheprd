@@ -397,6 +397,8 @@ public final class ChatRowCache {
         public let latestPrompt: Entry?
         /// Entries folded into an update's line, to that line's prompt.
         public let folded: [EntryId: EntryId]
+        /// Ends with no row of their own, to the entry that stands for them.
+        public let ends: [EntryId: EntryId]
         public let rows: [ChatTurnRow]
         /// Confirmed replies from `entries` for visible agent messages that
         /// hold an interaction block.
@@ -529,6 +531,7 @@ public final class ChatRowCache {
                 return updates.lines[first.id] == nil && updates.folded[first.id] == nil
             }?.first,
             folded: updates.folded,
+            ends: updates.ends,
             rows: rows,
             interactionReplies: interactionReplies,
             unansweredInteractions: unansweredInteractions

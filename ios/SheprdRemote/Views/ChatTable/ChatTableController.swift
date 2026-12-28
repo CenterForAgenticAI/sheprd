@@ -42,6 +42,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     var openedRuns: Set<EntryId> = []
     /// Entries folded into an update's line, to that line's prompt.
     private var foldedEntries: [EntryId: EntryId] = [:]
+    private var standingEnds: [EntryId: EntryId] = [:]
 
     var cachedHeights: [String: CGFloat] = [:]
     var hostedHeights: [String: CGFloat] = [:]
@@ -217,7 +218,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             follower.refresh()
             return false
         }
-        let targets: [ChatTurnRow.ID] = [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        // An update's turn whose line says it all has no row for its end.
+        let targets = [id, standingEnds[id]].compactMap(\.self).flatMap { id -> [ChatTurnRow.ID] in
+            [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        }
         guard let index = targets.lazy.compactMap({ dataSource.indexPath(for: Self.idString($0)) }).first
         else { return false }
         table.scrollToRow(at: index, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -257,6 +261,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                                                opened: openedRuns, digest: Self.updateDigest)
         allTurns = snapshot.turns
         foldedEntries = snapshot.folded
+        standingEnds = snapshot.ends
         interactionStates = snapshot.interactionStates(queued: transcript.queued)
         chatPictures = transcript.pictures.map(GalleryPicture.init)
 

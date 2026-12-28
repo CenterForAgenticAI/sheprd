@@ -56,11 +56,23 @@ class UpdateTurnsTests {
             turn(20, "#8 passed") + turn(30, "#7 passed"),
             turn(20, "#7 passed", end = TurnEnd.FAILED) + turn(30, "#7 passed"),
             turn(20, "#7 passed", tool = edit) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Pick:\n```html\n<b>A</b>\n```") + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Pick:\n~~~sheprd-luau\nreturn 1\n~~~") + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Look: ![the page](/tmp/a.png)") + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Watch:\n\n[the page](/tmp/a.mp4)") + turn(30, "#7 passed"),
             turn(20, "#7 passed", "Ready.\n::button[Open](https://example.com)") + turn(30, "#7 passed"),
         )) {
             assertEquals(listOf(20L, 30L), fold(entries).turns.map { it.id })
         }
         assertEquals(1, fold(turn(20, "#7 passed", "Ok.\n::next Merge it") + turn(30, "#7 passed")).turns.size)
+    }
+
+    @Test
+    fun `pull requests of two repositories with one number stay apart`() {
+        val updates = UpdateTurns(ChatTurns.split(turn(20, "acme/app") + turn(30, "other/lib"))) { user ->
+            UpdateDigest("pull_requests", "passed", "#7 · A check passed", UpdateDigest.Passing("#7", 1, "${user.text}#7"))
+        }
+        assertEquals(2, updates.turns.size)
     }
 
     @Test

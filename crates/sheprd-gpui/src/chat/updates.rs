@@ -7,7 +7,7 @@
 //! so an entry's index stays its row's.
 
 use sheprd_chat_protocol::{
-    Automatic, Digest, Entry, EntryId, EntryKind, Mark, Passing, ToolContent, ToolKind, TurnEnd,
+    Automatic, Digest, Entry, EntryId, EntryKind, Mark, ToolContent, ToolKind, TurnEnd,
     excerpt::one_line,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -48,7 +48,7 @@ pub(crate) struct Updates {
 
 /// A run of turns that say only that more checks passed.
 struct Run<'a> {
-    subject: String,
+    about: String,
     turns: Vec<&'a [Entry]>,
 }
 
@@ -193,11 +193,11 @@ impl Updates {
                 continue;
             };
             match &mut run {
-                Some(run) if run.subject == passing.subject => run.turns.push(turn),
+                Some(run) if run.about == passing.about => run.turns.push(turn),
                 _ => {
                     self.close(run.take());
                     run = Some(Run {
-                        subject: passing.subject,
+                        about: passing.about,
                         turns: vec![turn],
                     });
                 }
@@ -208,7 +208,7 @@ impl Updates {
 
     /// Folds `run` into the line of its last turn.
     fn close(&mut self, run: Option<Run<'_>>) {
-        let Some(Run { subject, turns }) = run else {
+        let Some(Run { turns, .. }) = run else {
             return;
         };
         let Some((last, earlier)) = turns
@@ -231,9 +231,10 @@ impl Updates {
             }
         }
         if let Some(line) = self.lines.get_mut(&id) {
-            let passing = Passing { subject, count };
-            line.digest.text = passing.line();
-            line.digest.passing = Some(passing);
+            if let Some(passing) = &mut line.digest.passing {
+                passing.count = count;
+                line.digest.text = passing.line();
+            }
             line.from_ms = turns.iter().find_map(|turn| ended_ms(turn));
             line.to_ms = turns.iter().rev().find_map(|turn| ended_ms(turn));
             line.replies = turns
@@ -298,7 +299,7 @@ fn is_plain(turn: &[Entry]) -> bool {
     turn[1..].iter().all(|entry| match &entry.kind {
         EntryKind::User { .. } | EntryKind::Thought { .. } => true,
         EntryKind::Notice { .. } | EntryKind::Image { .. } | EntryKind::Handoff(_) => false,
-        EntryKind::Agent { text } => !has_directive(text),
+        EntryKind::Agent { text } => !draws_more(text),
         EntryKind::Turn(summary) => summary.end == TurnEnd::Done && summary.patch.is_none(),
         EntryKind::Tool(tool) => {
             tool.kind != ToolKind::Edit
@@ -310,12 +311,15 @@ fn is_plain(turn: &[Entry]) -> bool {
     })
 }
 
-/// Whether a line of `text` draws more than words: a card, buttons, or an
-/// effect. `::next` suggestions alone draw nothing in the chat.
-fn has_directive(text: &str) -> bool {
-    text.lines()
-        .map(str::trim_start)
-        .any(|line| line.starts_with("::") && !line.starts_with("::next "))
+/// Whether `text` draws more than words: a fenced block, which may be a page
+/// or a component, a picture, a link alone on its line, which may be a
+/// video, a card, buttons, or an effect. `::next` suggestions alone draw nothing in the chat.
+fn draws_more(text: &str) -> bool {
+    ["```", "~~~", "!["].iter().any(|mark| text.contains(mark))
+        || text.lines().map(str::trim).any(|line| {
+            line.starts_with("::") && !line.starts_with("::next ")
+                || line.starts_with('[') && line.ends_with(')')
+        })
 }
 
 impl super::chats::ChatPane {

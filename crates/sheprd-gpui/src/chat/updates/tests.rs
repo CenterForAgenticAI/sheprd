@@ -39,8 +39,12 @@ fn turn(id: u64, prompt: &str, reply: &str) -> Vec<Entry> {
 }
 
 fn news(pull: u64, item: &str) -> String {
+    news_of("acme/app", pull, item)
+}
+
+fn news_of(repo: &str, pull: u64, item: &str) -> String {
     format!(
-        "{}\n\nacme/app#{pull} (https://github.com/acme/app/pull/{pull}):\n- {item}\n\nLook closer with `gh pr checks`.",
+        "{}\n\n{repo}#{pull} (https://github.com/{repo}/pull/{pull}):\n- {item}\n\nLook closer with `gh pr checks`.",
         Automatic::PullRequests.header()
     )
 }
@@ -110,6 +114,39 @@ fn a_turn_that_did_something_never_folds_and_keeps_its_end() {
     let updates = read(&[worked, shown, turn(30, &news(7, PASSED), "Ok.")].concat());
     for id in 10..=22 {
         assert!(!updates.hides(EntryId(id)), "{id}");
+    }
+}
+
+#[test]
+fn a_reply_that_draws_more_than_words_never_folds() {
+    for reply in [
+        "Pick one:\n```html\n<b>A</b>\n```",
+        "Pick one:\n~~~sheprd-luau\nreturn 1\n~~~",
+        "Look: ![the page](/tmp/a.png)",
+        "Watch:\n\n[the page](/tmp/a.mp4)",
+    ] {
+        let entries = [
+            turn(10, &news(7, PASSED), reply),
+            turn(20, &news(7, PASSED), "Ok."),
+        ]
+        .concat();
+        let updates = read(&entries);
+        assert!(updates.line(EntryId(10)).is_some(), "{reply}");
+        assert!(!updates.hides(EntryId(11)), "{reply}");
+    }
+}
+
+#[test]
+fn pull_requests_of_two_repositories_with_one_number_stay_apart() {
+    let entries = [
+        turn(10, &news_of("acme/app", 7, PASSED), "One."),
+        turn(20, &news_of("other/lib", 7, PASSED), "Two."),
+    ]
+    .concat();
+    let updates = read(&entries);
+    for id in [10, 20] {
+        let line = updates.line(EntryId(id)).unwrap();
+        assert_eq!(line.digest.text, "#7 \u{b7} A check passed");
     }
 }
 

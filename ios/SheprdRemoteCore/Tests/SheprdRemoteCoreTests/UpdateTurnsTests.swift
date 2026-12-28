@@ -52,6 +52,10 @@ import Testing
             turn(20, "#8 passed") + turn(30, "#7 passed"),
             turn(20, "#7 passed", end: .failed) + turn(30, "#7 passed"),
             turn(20, "#7 passed", tool: edit) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Pick:\n```html\n<b>A</b>\n```") + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Pick:\n~~~sheprd-luau\nreturn 1\n~~~") + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Look: ![the page](/tmp/a.png)") + turn(30, "#7 passed"),
+            turn(20, "#7 passed", "Watch:\n\n[the page](/tmp/a.mp4)") + turn(30, "#7 passed"),
             turn(20, "#7 passed", "Ready.\n::button[Open](https://example.com)") + turn(30, "#7 passed"),
         ] {
             #expect(fold(turns).turns.compactMap(\.first?.id) == [20, 30])
@@ -74,8 +78,20 @@ import Testing
             .prompt(20), .markdownBlock(22, 0),
             .prompt(30), .markdownBlock(32, 0), .entry(33),
         ])
+        // A link to an end no row draws leads to the reply before it.
+        #expect(snapshot.ends == [23: 22])
         #expect(snapshot.latestPrompt?.id == 10)
         #expect(snapshot.latestTurnId == 30)
+    }
+
+    @Test func pullRequestsOfTwoRepositoriesWithOneNumberStayApart() {
+        let entries = turn(20, "acme/app") + turn(30, "other/lib")
+        let updates = UpdateTurns(ChatTurns.split(entries)) { entry in
+            guard case let .user(repo, _) = entry.kind else { return nil }
+            return .init(kind: .pullRequests, mark: .passed, text: "#7 · A check passed",
+                         passing: .init(subject: "#7", count: 1, about: "\(repo)#7"))
+        }
+        #expect(updates.turns.count == 2)
     }
 
     @Test func aRunOfUpdatesCountsAsOneShownTurn() {

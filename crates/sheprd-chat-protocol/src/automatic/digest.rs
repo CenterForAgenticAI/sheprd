@@ -20,8 +20,12 @@ pub enum Mark {
 /// Checks that passed while others still run: no news to act on.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Passing {
-    /// The pull requests, as `#7`: only updates about the same ones gather.
+    /// The pull requests, as `#7`.
     pub subject: String,
+    /// The same with their repositories, as `acme/app#7`: only updates about
+    /// the same ones gather.
+    #[serde(default)]
+    pub about: String,
     pub count: usize,
 }
 
@@ -230,6 +234,7 @@ fn summed_up(rest: &str) -> Option<(String, Mark)> {
 /// The passing checks `news` tells of, when it tells nothing else.
 fn passing(news: &[News]) -> Option<Passing> {
     let mut subjects: Vec<String> = Vec::new();
+    let mut about: Vec<&str> = Vec::new();
     let mut count = 0;
     for news in news {
         if news.items.is_empty() || news.items.iter().any(|item| item != PASSED) {
@@ -240,9 +245,13 @@ fn passing(news: &[News]) -> Option<Passing> {
         if !subjects.contains(&subject) {
             subjects.push(subject);
         }
+        if !about.contains(&&*news.subject) {
+            about.push(&news.subject);
+        }
     }
     (count > 0).then(|| Passing {
         subject: subjects.join(", "),
+        about: about.join(", "),
         count,
     })
 }

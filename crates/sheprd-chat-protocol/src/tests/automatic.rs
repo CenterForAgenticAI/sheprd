@@ -193,6 +193,7 @@ fn only_checks_that_passed_with_others_running_are_quiet() {
         quiet(&["A check passed", "A check passed"]),
         Some(Passing {
             subject: "#7".into(),
+            about: "acme/app#7".into(),
             count: 2,
         })
     );

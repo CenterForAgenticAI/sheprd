@@ -28,9 +28,15 @@ public struct UpdateDigest: Codable, Hashable, Sendable {
         /// The pull requests, as `#7`.
         public var subject: String
         public var count: Int
+        /// The same with their repositories; nil from an older computer.
+        public var about: String?
 
-        public init(subject: String, count: Int) {
+        /// Only updates about the same pull requests gather.
+        var key: String { about ?? subject }
+
+        public init(subject: String, count: Int, about: String? = nil) {
             self.subject = subject
+            self.about = about
             self.count = count
         }
     }
@@ -101,6 +107,9 @@ public struct UpdateTurns {
     public var lines: [EntryId: UpdateLine] = [:]
     /// Turns whose line says all their footer would.
     public var plain: Set<EntryId> = []
+    /// Ends drawn as no row of their own, to the last reply before them or
+    /// else the prompt whose line stands for them.
+    public var ends: [EntryId: EntryId] = [:]
     /// Each entry folded away, to the prompt whose line opens it.
     public var folded: [EntryId: EntryId] = [:]
 
@@ -151,13 +160,23 @@ public struct UpdateTurns {
             let end = Self.end(turn)
             lines[prompt.id] = UpdateLine(digest: digest, to: end)
             let isPlain = startsTurn && Self.isPlain(turn)
-            if isPlain { plain.insert(prompt.id) }
+            if isPlain {
+                plain.insert(prompt.id)
+                var said = prompt.id
+                for entry in turn {
+                    switch entry.kind {
+                    case let .agent(text) where !text.allSatisfy(\.isWhitespace): said = entry.id
+                    case .turn: ends[entry.id] = said
+                    default: break
+                    }
+                }
+            }
             guard folds, isPlain, let checks = digest.passing else {
                 close()
                 self.turns.append(turn)
                 continue
             }
-            if passing?.subject != checks.subject { close() }
+            if passing?.key != checks.key { close() }
             passing = checks
             run.append(turn)
         }
@@ -178,7 +197,7 @@ public struct UpdateTurns {
             switch entry.kind {
             case .user, .thought: true
             case .notice, .image: false
-            case let .agent(text): !hasDirective(text)
+            case let .agent(text): !drawsMore(text)
             case let .turn(summary): summary.end == .done && summary.patch == nil
             case let .tool(tool):
                 tool.kind != .edit && !tool.content.contains { if case .diff = $0 { true } else { false } }
@@ -186,12 +205,15 @@ public struct UpdateTurns {
         }
     }
 
-    /// Whether a line of `text` draws more than words: a card, buttons, or
-    /// an effect. `::next` suggestions alone draw nothing in the chat.
-    private static func hasDirective(_ text: String) -> Bool {
-        text.contains("::") && text.split(whereSeparator: \.isNewline).contains { line in
-            let line = line.drop(while: \.isWhitespace)
-            return line.hasPrefix("::") && !line.hasPrefix("::next ")
+    /// Whether `text` draws more than words: a fenced block, which may be a
+    /// page or a component, a picture, a link alone on its line, which may
+    /// be a video, a card, buttons, or an effect.
+    /// `::next` suggestions alone draw nothing in the chat.
+    private static func drawsMore(_ text: String) -> Bool {
+        if ["```", "~~~", "!["].contains(where: text.contains) { return true }
+        return text.split(whereSeparator: \.isNewline).contains { line in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            return line.hasPrefix("::") && !line.hasPrefix("::next ") || line.hasPrefix("[") && line.hasSuffix(")")
         }
     }
 }
