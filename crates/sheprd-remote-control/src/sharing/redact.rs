@@ -112,7 +112,7 @@ impl Fence {
 /// Credential shapes masked whole: provider token prefixes, JWTs, and PEM
 /// private-key blocks. Each alternative is a self-contained secret, so the
 /// entire match is replaced. The leading `(?s)` lets the PEM branch's `.`
-/// span the body's newlines; no other branch uses `.`. A PEM block with no
+/// span the body's newlines, as the PuTTY branch's does. A PEM block with no
 /// `END` marker (truncated or still streaming) is masked to end of text, so a
 /// cut key body cannot leak.
 // A constant pattern exercised by this module's tests, so it always compiles;
@@ -124,12 +124,16 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
         r".*?(?:-----END[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)",
         r"|gh[opsur]_[A-Za-z0-9]{36,}",               // GitHub tokens
         r"|github_pat_[A-Za-z0-9_]{40,}",             // GitHub fine-grained PAT
-        r"|xox[baprs]-[A-Za-z0-9-]{10,}",             // Slack
+        r"|(?:xox[baprs]|xapp)-[A-Za-z0-9-]{10,}",    // Slack
         r"|sk-[A-Za-z0-9_-]{20,}",                    // OpenAI / Anthropic
         r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}", // Stripe secret keys
         r"|glpat-[A-Za-z0-9_-]{20}",                  // GitLab PAT
         r"|AIza[A-Za-z0-9_-]{35}",                    // Google API key
         r"|A(?:KIA|SIA|GPA|IDA|ROA)[A-Z0-9]{16}",     // AWS access-key id
+        r"|hf_[A-Za-z0-9]{30,}",                      // Hugging Face
+        r"|npm_[A-Za-z0-9]{36,}",                     // npm
+        r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}", // SendGrid
+        r"|PuTTY-User-Key-File-[0-9].*?(?:Private-MAC:[^\r\n]*|\z)", // PuTTY .ppk
         r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", // JWT
     ))
     .expect("static token regex compiles")
@@ -139,24 +143,32 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 /// value is a credential. The surrounding text is kept and only the value is
 /// masked, so a guest still sees that a secret was set, not its value. The
 /// value is one of these capture groups, of which exactly one matches:
-/// 1 the `Authorization` token, 2/3 a double/single-quoted value, 4 an
-/// unquoted value, 5 a URL password. The key branch matches a credential word
+/// 1 the `Authorization` token after a known scheme, 2/3 a double/single-quoted value, 4 an
+/// unquoted value, 5 a URL password, 6 the rest of an `Authorization` line with
+/// no scheme or an unknown one. The key branch matches a credential word
 /// even inside a longer identifier (`PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`),
 /// tolerates an optional quote (JSON/dict forms) and `:`, `=`, `:=`, or `=>`
 /// separators, and a quoted value may hold spaces (a passphrase) and need no
 /// closing quote (truncated/streaming); an unquoted value keeps a length floor
-/// to stay off ordinary words.
+/// to stay off ordinary words. `pass`, `pwd`, and `key` are too common to match
+/// anywhere (`--- PASS: TestFoo`, `PWD=/src`, `cache_key: a`), so they count only
+/// as `_pass`, `_pwd` or a connection string's `;Pwd`, an upper-case `X_KEY`, or
+/// a key named for a secret use.
 // Constant, test-covered pattern; see the note on `TOKENS`.
 #[allow(clippy::expect_used)]
 static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?i)\\?["']?(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?"#,
         r#"(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{8,})"#,
-        r#"|(?i)[a-z0-9_]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key"#,
-        r#"|client[_-]?secret|private[_-]?key|credentials?|auth[_-]?token)[a-z0-9_]*"#,
+        r#"|(?i)[a-z0-9_]*(?:(?:password|passwd|pass[_-]?phrase|secret|token|api[_-]?key"#,
+        r#"|access[_-]?key|client[_-]?secret|private[_-]?key|credentials?"#,
+        r#"|auth[_-]?token)[a-z0-9_]*"#,
+        r#"|_pass|_pwd|;\s*pwd|(?-i:[A-Z0-9]_KEY)"#,
+        r#"|(?:signing|encryption|master|account|shared|service|webhook|hmac|jwt)[_-]?key)"#,
         r#"\\?["']?\s*(?::=|=>|[:=])\s*\\?"#,
         r#"(?:"((?:(?s:\\.)|[^"\\])+\\?)|'((?:(?s:\\.)|[^'\\])+\\?)|([^\s"']{6,}))"#,
         r#"|[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/]+)@"#,
+        r#"|(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?([^\r\n"']{8,})"#,
     ))
     .expect("static pair regex compiles")
 });
@@ -188,7 +200,7 @@ fn mask_pair_value(caps: &Captures<'_>) -> String {
     };
     // Exactly one value group matches; if none somehow did, mask the whole
     // pair rather than leak it.
-    let Some(value) = (1..=5).find_map(|group| caps.get(group)) else {
+    let Some(value) = (1..=6).find_map(|group| caps.get(group)) else {
         return MASK.to_owned();
     };
     if value.as_str().is_empty() || is_benign(value.as_str()) {
@@ -327,6 +339,14 @@ mod secret_tests {
             joined(&["glpat-", "ABCDEFGHIJ1234567890"]),
             joined(&["AIza", "SyA0123456789abcdefghijklmnopqrstuvw"]),
             joined(&["AKIA", "IOSFODNN7EXAMPLE"]),
+            joined(&["xapp-", "1-A0123456789-abcdef"]),
+            joined(&["hf_", "abcdefghijklmnopqrstuvwxyzABCDEFGH"]),
+            joined(&["npm_", "0123456789abcdefghijklmnopqrstuvwxyz"]),
+            joined(&["SG.", "abcdefghijklmnop0123.", "abcdefghijklmnop0123456789"]),
+            joined(&[
+                "PuTTY-User-Key-File-3: ssh-ed25519\n",
+                "AAAAprivate\nPrivate-MAC: 0a1b",
+            ]),
             joined(&[
                 "eyJhbGciOiJIUzI1NiJ9",
                 ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefGHIJKLmnop",
@@ -428,6 +448,33 @@ mod secret_tests {
     }
 
     #[test]
+    fn masks_short_credential_key_names_and_bare_authorization() {
+        for (line, gone) in [
+            ("DB_PASS=hunter2secret", "hunter2secret"),
+            ("MYSQL_PWD=sup3rs3cret", "sup3rs3cret"),
+            ("Server=db;Uid=sa;Pwd=sup3rs3cret;", "sup3rs3cret"),
+            ("STRIPE_KEY=abc123def456", "abc123def456"),
+            ("signing_key: deadbeefcafe1234", "deadbeefcafe1234"),
+            ("SSH_PASSPHRASE='correct horse'", "correct horse"),
+            ("Authorization: abcdef12345678", "abcdef12345678"),
+            ("Authorization: Negotiate YIIabcdef123", "YIIabcdef123"),
+            (r#"{"Authorization": "abcdef12345678"}"#, "abcdef12345678"),
+        ] {
+            let out = secrets(line);
+            assert!(!out.contains(gone), "value survived in {line:?}: {out}");
+            assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn masks_every_credential_in_a_value_holding_a_masked_token() {
+        let pat = joined(&["ghp_", "0123456789abcdefghijklmnopqrstuvwxyz"]);
+        let line = format!(r#"credentials='{{"pat":"{pat}","db":"hunter2hunter"}}'"#);
+        let out = secrets(&line);
+        assert!(!out.contains("hunter2hunter"), "password survived: {out}");
+    }
+
+    #[test]
     fn masks_only_the_value_of_a_secret_named_pair() {
         let cases = [
             (
@@ -514,6 +561,11 @@ mod secret_tests {
             "sha256: e3b0c44298fc1c149afbf4c8996fb924",
             "tokens used: 1234 of 200000",
             "password required: false",
+            "--- PASS: TestShareWorker (0.00s)",
+            "tests_passed: everything",
+            "PWD=/Users/alice/code",
+            "cache_key: user-profile-42",
+            "primary_key: account_id",
             "cloning https://github.com/org/repo.git",
         ] {
             assert!(
