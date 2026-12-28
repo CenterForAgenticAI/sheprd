@@ -132,14 +132,34 @@ impl Chat {
         }
     }
 
-    /// The programs that can run the agent, of which the destination must
-    /// have one: any pi build runs a Pi chat, and its `sheprd-acp` picks.
-    pub(super) fn programs(&self) -> Vec<&'static str> {
-        if self.agent == Agent::Pi {
-            PiProgram::ALL.iter().map(|build| build.name()).collect()
+    /// What the chat needs on the destination: one program of each group.
+    /// Any pi build runs a native Pi chat, and its `sheprd-acp` picks. An
+    /// `--acp` chat runs an adapter, which starts the agent's own program.
+    fn needs(&self) -> Vec<Vec<&'static str>> {
+        let own = vec![self.program()];
+        if self.launch.adapter {
+            let adapters = self.agent.candidates().iter();
+            vec![own, adapters.map(|(program, _)| *program).collect()]
+        } else if self.agent == Agent::Pi {
+            vec![PiProgram::ALL.iter().map(|build| build.name()).collect()]
         } else {
-            vec![self.program()]
+            vec![own]
         }
+    }
+
+    /// The programs to look for on the destination, to tell what is
+    /// [`Self::missing`].
+    pub(super) fn programs(&self) -> Vec<&'static str> {
+        self.needs().concat()
+    }
+
+    /// The first program the chat needs that the destination lacks, named
+    /// by the one preferred when several would do.
+    pub(super) fn missing(&self, has: impl Fn(&str) -> bool) -> Option<&'static str> {
+        self.needs()
+            .into_iter()
+            .find(|any| !any.iter().any(|program| has(program)))
+            .and_then(|any| any.first().copied())
     }
 
     /// The agent's own program, which names it.

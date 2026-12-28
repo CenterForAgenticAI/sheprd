@@ -179,3 +179,47 @@ fn a_pi_chat_moves_where_any_pi_build_is_installed() {
         Action::Missing("codex".to_owned())
     );
 }
+
+/// `--acp` runs an adapter, which starts the stock pi: neither another
+/// build nor the agent alone is enough.
+#[test]
+fn an_adapter_chat_needs_its_agent_and_its_adapter() {
+    use crate::teleport::{
+        job::plan::{Action, plan_action, probe_programs},
+        launch::Work,
+    };
+    let work = |agent: Agent| {
+        let launch = launch(&["sheprd-acp", "--acp", agent.name()]).unwrap();
+        let live = Live {
+            agent: Some(agent),
+            idle: true,
+            last: None,
+            session: Some("s".into()),
+            thread: Some(ThreadId::random()),
+        };
+        Work::Chat(Box::new(Chat::new(EndpointId::random(), launch, &live)))
+    };
+    let action = |agent: Agent, installed: &[&str]| {
+        let installed: Vec<String> = installed.iter().map(|&name| name.to_owned()).collect();
+        plan_action(&work(agent), &installed, String::new)
+    };
+    let missing = |program: &str| Action::Missing(program.to_owned());
+    assert_eq!(action(Agent::Pi, &["pi-bolt", "pi-acp"]), missing("pi"));
+    assert_eq!(action(Agent::Pi, &["pi"]), missing("pi-acp"));
+    for adapter in ["pi-acp", "npx"] {
+        assert_eq!(
+            action(Agent::Pi, &["pi", adapter]),
+            Action::ResumeChat(Agent::Pi)
+        );
+    }
+    assert_eq!(
+        action(Agent::Claude, &["claude"]),
+        missing("claude-agent-acp")
+    );
+    // Everything the check asks about is looked for.
+    let pi = work(Agent::Pi);
+    let probed = probe_programs([&pi]);
+    for program in ["pi", "pi-acp", "npx"] {
+        assert!(probed.contains(&program), "{program}");
+    }
+}

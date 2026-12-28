@@ -73,7 +73,8 @@ impl Work {
         }
     }
 
-    /// The programs to look for on the destination, any of which can run it.
+    /// The programs to look for on the destination, to tell whether it can
+    /// run this.
     pub(super) fn programs(&self) -> Vec<&str> {
         match self {
             Self::Chat(chat) => chat.programs(),

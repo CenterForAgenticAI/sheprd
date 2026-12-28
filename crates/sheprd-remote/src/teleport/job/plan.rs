@@ -208,11 +208,11 @@ pub(in crate::teleport) fn plan_action(
                 ),
             }
         }
-        Work::Chat(chat) if !chat.programs().into_iter().any(has) => {
-            Action::Missing(chat.program().to_owned())
-        }
-        Work::Chat(chat) if chat.carries() => Action::ResumeChat(chat.agent),
-        Work::Chat(chat) => Action::NewChat(chat.agent),
+        Work::Chat(chat) => match chat.missing(has) {
+            Some(program) => Action::Missing(program.to_owned()),
+            None if chat.carries() => Action::ResumeChat(chat.agent),
+            None => Action::NewChat(chat.agent),
+        },
         Work::Command(argv) => Action::Run(argv.clone()),
     }
 }
