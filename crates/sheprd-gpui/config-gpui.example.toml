@@ -2018,17 +2018,20 @@ replicate = true
 # [prometheus]
 # port = 9464
 
-# Let agents move their own worktree to a less busy computer with Teleport,
-# without asking. Off by default. Set both keys in Settings > General >
-# Automatic moves, or here: `sheprd config set` and `unset` refuse them, so an
-# agent cannot grant itself permission with a command. An agent with a shell
-# can still edit this file, as it can any file of yours.
+# Let agents ask to move their own worktree to a less busy computer with
+# Teleport. Sheprd asks you once for each computer. Set these keys in Settings >
+# General > Automatic moves, or here: `sheprd config set` and `unset` refuse
+# them, so an agent cannot grant itself permission with a command. An agent with
+# a shell can still edit this file, as it can any file of yours.
 [teleport]
-auto_moves = false
+auto_moves = true
 # The saved devices worktrees may move to by themselves, by the ids `sheprd host
 # list` prints, such as ["ssh:0123456789abcdef0123456789abcdef"]. "local" is
-# this computer: work moves back here only when it is listed. Empty means none.
-auto_move_hosts = []
+# this computer. Small ignored files, such as .env, go along. A device in
+# neither list is asked about the first time work would move there.
+auto_move_allowed_hosts = []
+# Those they may not move to. Sheprd does not ask about them.
+auto_move_refused_hosts = []
 
 [locks]
 # Automatically claim path-scoped file locks from managed agent PreToolUse hooks

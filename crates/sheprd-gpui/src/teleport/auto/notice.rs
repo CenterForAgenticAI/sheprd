@@ -2,6 +2,7 @@
 //! Cancel, then where the work went or why it stayed.
 
 use super::{
+    consent::open_question,
     mover::{Ending, Moved, Untold},
     queue::{Queue, State, Subject},
 };
@@ -26,12 +27,37 @@ impl SheprdWindow {
         let theme = &self.theme;
         let queue = cx.try_global::<Queue>()?;
         let mut rows = Vec::new();
+        // One question for a host, however many moves wait for its answer.
+        let mut asked: Vec<&str> = Vec::new();
         for queued in &queue.moves {
             let id = queued.id;
+            let question = match &queued.state {
+                State::Asking(question) if !asked.contains(&&*question.endpoint_id) => {
+                    asked.push(&question.endpoint_id);
+                    Some(question)
+                }
+                _ => None,
+            };
             let (title, detail, share, stopping) = match &queued.state {
                 State::Waiting { .. } => (
                     fl!("teleport-auto-queued", worktree = name(&queued.subject)),
                     fl!("teleport-auto-queued-detail"),
+                    None,
+                    false,
+                ),
+                State::Asking(waits) if question.is_none() => (
+                    fl!("teleport-auto-queued", worktree = name(&queued.subject)),
+                    fl!("teleport-auto-asking", host = waits.host.as_str()),
+                    None,
+                    false,
+                ),
+                State::Asking(question) => (
+                    fl!(
+                        "teleport-auto-ask",
+                        worktree = name(&queued.subject),
+                        host = question.host.as_str()
+                    ),
+                    fl!("teleport-auto-ask-detail", host = question.host.as_str()),
                     None,
                     false,
                 ),
@@ -57,20 +83,39 @@ impl SheprdWindow {
                     (title, detail, Some(share), stopping)
                 }
             };
+            let label = fl!("teleport-cancel");
             let cancel = self
-                .auto_button("auto-teleport-cancel", fl!("teleport-cancel"), !stopping)
+                .auto_button("auto-teleport-cancel", label, Tone::Plain, !stopping)
                 .when(!stopping, |button| {
                     button.on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.cancel_auto_move(id, cx);
                     }))
                 });
-            rows.push(self.auto_row(id, title, detail, share, vec![cancel]));
+            let mut buttons = vec![cancel];
+            if let Some(question) = question {
+                buttons.extend(self.auto_answers(&question.endpoint_id, cx));
+            }
+            rows.push(self.auto_row(id, title, detail, share, buttons));
         }
         for ended in queue.ended.iter().rev() {
             let id = ended.id;
             let worktree = name(&ended.subject);
+            let question = open_question(&ended.ending, &self.config.teleport)
+                .filter(|(endpoint_id, _)| !asked.contains(endpoint_id));
+            if let Some((endpoint_id, _)) = question {
+                asked.push(endpoint_id);
+            }
             let (title, detail, shown) = match &ended.ending {
+                Ending::Stayed(_) if let Some((_, host)) = question => (
+                    fl!("teleport-auto-ask", worktree = worktree, host = host),
+                    [
+                        fl!("teleport-auto-ask-late"),
+                        fl!("teleport-auto-ask-detail", host = host),
+                    ]
+                    .join("\n"),
+                    false,
+                ),
                 Ending::Moved(moved) => (
                     fl!(
                         "teleport-auto-moved",
@@ -86,16 +131,21 @@ impl SheprdWindow {
                     false,
                 ),
             };
+            let label = fl!("teleport-auto-dismiss");
             let mut buttons = vec![
-                self.auto_button("auto-teleport-dismiss", fl!("teleport-auto-dismiss"), true)
+                self.auto_button("auto-teleport-dismiss", label, Tone::Plain, true)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.dismiss_auto_move(id, cx);
                     })),
             ];
+            if let Some((endpoint_id, _)) = question {
+                buttons.extend(self.auto_answers(endpoint_id, cx));
+            }
             if shown {
+                let label = fl!("teleport-auto-show");
                 buttons.push(
-                    self.auto_button("auto-teleport-show", fl!("teleport-auto-show"), true)
+                    self.auto_button("auto-teleport-show", label, Tone::Plain, true)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.show_auto_move(id, cx);
@@ -135,9 +185,41 @@ impl SheprdWindow {
         Some(card.into_any_element())
     }
 
-    fn auto_button(&self, id: &'static str, label: String, enabled: bool) -> Stateful<Div> {
-        button(&self.theme, id, label, Tone::Plain, enabled)
+    fn auto_button(
+        &self,
+        id: &'static str,
+        label: String,
+        tone: Tone,
+        enabled: bool,
+    ) -> Stateful<Div> {
+        button(&self.theme, id, label, tone, enabled)
             .map(|control| self.chrome_stop(Region::Notices, control))
+    }
+
+    /// The two answers for a host the person is asked about.
+    fn auto_answers(&self, endpoint_id: &str, cx: &Context<Self>) -> [Stateful<Div>; 2] {
+        [
+            (
+                "auto-teleport-refuse",
+                fl!("teleport-auto-refuse"),
+                Tone::Plain,
+                false,
+            ),
+            (
+                "auto-teleport-allow",
+                fl!("teleport-auto-allow"),
+                Tone::Primary,
+                true,
+            ),
+        ]
+        .map(|(id, label, tone, allowed)| {
+            let endpoint_id = endpoint_id.to_owned();
+            self.auto_button(id, label, tone, true)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.answer_auto_moves(endpoint_id.clone(), allowed, window, cx);
+                }))
+        })
     }
 
     fn auto_row(
@@ -165,7 +247,14 @@ impl SheprdWindow {
                 )
             }))
             .child(div().text_color(rgb(theme.muted)).child(detail))
-            .child(div().flex().justify_end().gap(px(6.)).children(buttons))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(6.))
+                    .children(buttons),
+            )
     }
 }
 
@@ -175,7 +264,10 @@ fn name(subject: &Subject) -> &str {
 
 /// What stayed behind, and what the person has to look at.
 pub(super) fn moved_detail(moved: &Moved, from: &str, error: impl Fn(&Error) -> String) -> String {
-    let mut lines = vec![fl!("teleport-auto-moved-detail", host = from)];
+    let mut lines = vec![match moved.files {
+        0 => fl!("teleport-auto-moved-detail", host = from),
+        files => fl!("teleport-auto-moved-files", count = files, host = from),
+    }];
     match moved.untold {
         None => {}
         Some(Untold::Failed) => lines.push(fl!("teleport-auto-untold")),
