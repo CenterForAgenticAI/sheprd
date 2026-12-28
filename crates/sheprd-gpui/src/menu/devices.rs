@@ -118,6 +118,8 @@ pub(crate) struct SettingsHint {
 impl Render for SettingsHint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            // A command or a path wraps rather than running off the screen.
+            .max_w(px(480.))
             .px(px(8.))
             .py(px(4.))
             .rounded(px(crate::config::corners::CONTROL))
