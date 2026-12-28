@@ -30,6 +30,8 @@ pub(super) struct Gif {
     corners: Pixels,
     foreground: Hsla,
     surface: Hsla,
+    #[cfg(test)]
+    name: Option<&'static str>,
 }
 
 impl Gif {
@@ -46,7 +48,16 @@ impl Gif {
             corners,
             foreground: rgb(theme.foreground).into(),
             surface: rgba((theme.surface << 8) | 0xeb).into(),
+            #[cfg(test)]
+            name: None,
         })
+    }
+
+    /// Names this GIF in debug selectors when a test renders more than one.
+    #[cfg(test)]
+    pub(super) fn named(mut self, name: &'static str) -> Self {
+        self.name = Some(name);
+        self
     }
 }
 
@@ -109,6 +120,8 @@ impl RenderOnce for Gif {
             playback.follow(&self.texture, plays, cx);
         });
         let frame = playback.read(cx).frame;
+        #[cfg(test)]
+        let name = self.name;
         let (texture, corners) = (self.texture, self.corners);
         let picture = canvas(
             |_, _, _| {},
@@ -131,7 +144,13 @@ impl RenderOnce for Gif {
             };
             div()
                 .id("chat-gif-button")
-                .debug_selector(|| "chat-gif-button".into())
+                .debug_selector(move || {
+                    #[cfg(test)]
+                    if let Some(name) = name {
+                        return format!("chat-gif-button-{name}");
+                    }
+                    "chat-gif-button".into()
+                })
                 .role(Role::Button)
                 .aria_label(label)
                 .size(px(self.button))
@@ -165,7 +184,13 @@ impl RenderOnce for Gif {
                 )
         });
         div()
-            .debug_selector(move || format!("chat-gif-frame-{frame}"))
+            .debug_selector(move || {
+                #[cfg(test)]
+                if let Some(name) = name {
+                    return format!("chat-gif-frame-{name}-{frame}");
+                }
+                format!("chat-gif-frame-{frame}")
+            })
             .group(GROUP)
             .relative()
             .size_full()
