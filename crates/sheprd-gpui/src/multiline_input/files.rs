@@ -22,10 +22,11 @@ const LANDING_WIDTH: Pixels = px(2.);
 
 impl MultilineInput {
     /// The place in the text a file dropped at `position` goes to, or
-    /// `None` when it is not over the text, or the field takes no files: only
-    /// a chat's draft, which keeps a history, does.
+    /// `None` when it is not over the text, there are no words yet to place it
+    /// between, or the field takes no files: only a chat's draft, which keeps
+    /// a history, does.
     pub(crate) fn drop_offset(&self, position: Point<Pixels>) -> Option<usize> {
-        if self.history.is_none() || self.is_composing() {
+        if self.history.is_none() || self.is_composing() || self.edit.text.trim().is_empty() {
             return None;
         }
         self.bounds?
