@@ -214,6 +214,7 @@ opened a network socket.
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
+| `simulator [list]`, `simulator open [DEVICE...] [--beside] [--focus]`, `simulator stop DEVICE...\|--all` | Show this Mac's iOS Simulators live in tabs, one or several (see [Live iOS Simulators](#live-ios-simulators-simulator)) |
 | `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running. On Apple silicon Macs it also keeps running while Sheprd quits, restarts, or updates; on Linux KVM hosts quitting saves or gracefully shuts it down |
 | `machine start NAME` | Start it without a tab, resuming it if it was saved; `machine agent` tells when it is ready |
 | `machine claim NAME [--wait S]` | Atomically reserve for the calling pane/terminal for 15 idle minutes; repeat to renew. Busy exits 6. `--wait` (1–600 seconds) retries with progress on stderr every five seconds, preserving JSON stdout |
@@ -700,6 +701,45 @@ The existing display commands work separately.
   for file locations, automatic stops and format limits.
 - `screenshot` captures one scaled JPEG frame and writes it to `PATH` on this
   computer.
+
+### Live iOS Simulators (`simulator`)
+
+```sh
+sheprd simulator list [--json]
+sheprd simulator open "iPhone 17" "iPad Pro 13-inch" --beside
+sheprd simulator stop "iPhone 17"
+sheprd simulator stop --all
+```
+
+Run it on the Mac that has the simulators, in a terminal or chat there. It
+needs Xcode and Node.js 20 or newer. Each simulator gets its own tab, opened
+in the background, where you can tap, swipe, and type. `--beside` splits the
+view next to your terminal. When the window is on another computer, the page
+goes through Sheprd's port forward, in a plain tab, as for `browser open`.
+
+- **Which device.** An id, or an exact name. Two devices with one name are
+  told apart by the running one, else the command refuses and lists their ids.
+  Without a name it takes the only running simulator, and never picks among
+  several. A named device that is shut down is started.
+- **What runs.** [serve-sim](https://github.com/EvanBacon/serve-sim), a
+  third-party tool (Apache-2.0), at a version Sheprd pins. `npx` downloads it
+  from npm on first use. It reads the simulator's picture directly, so
+  neither Simulator.app nor Device Hub has to be open.
+- **Access.** It listens on `127.0.0.1` only, with its host shell off. It has
+  no password there, so any program on that Mac can see and drive the
+  simulator while it is shown.
+- **Sharing.** Opening a device again, from any chat, reuses its server.
+- **Ending.** `stop` ends the live view and leaves the simulator running. It
+  also ends by itself when the simulator shuts down. Closing the tab does not
+  end it. If nothing could show the page, a server just started is stopped.
+- **Typing on Xcode 27 with iOS 27** reaches a simulator only while its
+  window has the focus in Device Hub, an Apple change serve-sim works within.
+  Taps and swipes do not need it.
+
+Exits 4 when there is nothing to list or stop, 5 for an unknown device, 7 when
+the page did not answer within three minutes, and 8 off a Mac or without
+Xcode or `npx`. This is separate from
+[watching a simulator from a phone](mobile-devices.md).
 
 ### Standalone VM broker over MCP
 

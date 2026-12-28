@@ -32,7 +32,7 @@ fn page(target: &str) -> crate::Result<(Page, String)> {
     Ok((Page::Url(url.as_str().to_owned()), url.as_str().to_owned()))
 }
 
-fn open(
+pub(super) fn open(
     target: &str,
     workspace: Option<String>,
     focus: bool,
