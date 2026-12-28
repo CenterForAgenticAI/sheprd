@@ -287,8 +287,8 @@ impl MultilineInput {
     }
 }
 
-/// `markers` as they read at `at` in `text`: a space apart, and one from a
-/// word they would touch.
+/// `markers` as they read at `at` in `text`: a space apart, one from a word
+/// they would touch, and one to type after at the end of a line.
 fn spaced(text: &str, at: usize, markers: &[String]) -> String {
     let mut out = markers.join(" ");
     if out.is_empty() {
@@ -304,7 +304,7 @@ fn spaced(text: &str, at: usize, markers: &[String]) -> String {
     if text[at..]
         .chars()
         .next()
-        .is_some_and(|ch| !ch.is_whitespace())
+        .is_none_or(|ch| ch == '\n' || !ch.is_whitespace())
     {
         out.push(' ');
     }
