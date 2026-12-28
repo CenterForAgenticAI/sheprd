@@ -96,7 +96,7 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
-        let goes_on = super::inbox::goes_on(&command);
+        let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {
             Command::BoundPrompt {
                 endpoint,
@@ -244,9 +244,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
-        if goes_on && rejected.is_none() {
-            self.person_went_on();
-        }
+        self.person_prompted(theirs, turn);
         self.ack(conn, id, rejected);
     }
 

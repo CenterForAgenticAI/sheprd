@@ -26,13 +26,14 @@ pub(super) struct Local {
     continuing: bool,
 }
 
-/// Whether `command` is the person's prompt. What automations, guests, and
-/// other agents send never lifts the person's stop.
-pub(super) const fn goes_on(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Prompt { .. } | Command::DeliverPrompt { .. } | Command::SendNow { .. }
-    )
+/// The prompt the person sends with `command`, whose id is `id`. What
+/// automations, guests, and other agents send never lifts the person's stop.
+pub(super) const fn prompt_of(id: CommandId, command: &Command) -> Option<CommandId> {
+    match command {
+        Command::Prompt { .. } | Command::DeliverPrompt { .. } => Some(id),
+        Command::SendNow { id } => Some(*id),
+        _ => None,
+    }
 }
 
 fn wakes(change: &Change) -> bool {
@@ -62,10 +63,16 @@ fn eligible(at: u64, now: u64) -> bool {
 }
 
 impl<R: FnMut(Update)> Session<R> {
-    /// The person's prompt was taken; one Sheprd answers itself, such as a
-    /// budget command, starts nothing.
-    pub(super) fn person_went_on(&mut self) {
-        if self.turn.is_some() || self.transcript.queued.iter().any(|row| !row.held) {
+    /// Lifts the person's stop when `prompt` of theirs started a turn after
+    /// `before`, or waits for one. One Sheprd answers itself, such as
+    /// `/budget`, does neither.
+    pub(super) fn person_prompted(&mut self, prompt: Option<CommandId>, before: Option<i64>) {
+        let Some(prompt) = prompt else {
+            return;
+        };
+        let started = self.turn.is_some() && self.turn != before;
+        let mut queued = self.transcript.queued.iter();
+        if started || queued.any(|row| row.id == prompt && !row.held) {
             self.inbox.resumed = true;
         }
     }

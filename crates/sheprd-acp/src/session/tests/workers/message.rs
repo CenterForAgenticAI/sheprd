@@ -193,6 +193,36 @@ fn prompts_held_by_an_older_stop_do_not_keep_it_standing() {
     );
 }
 
+/// The agent may have finished before it heard of the stop, so the turn
+/// ends as any other and only the stop itself says it stands.
+#[test]
+fn asking_for_the_budget_after_a_stop_does_not_lift_it() {
+    for (words, answer) in [
+        ("/budget", Some(Rejection::StoppedByPerson)),
+        ("Go on", None),
+    ] {
+        let (mut harness, creator) = started();
+        let turn = prompt(&mut harness, 0, "Fix the relay");
+        harness.session.can_steer = false;
+        assert_eq!(tell(&mut harness, message(&creator, "Skip Windows.")), None);
+        harness.command(0, Command::Cancel);
+        harness.command(
+            0,
+            Command::Prompt {
+                text: words.into(),
+                attachments: Vec::new(),
+                origin: None,
+            },
+        );
+        end(&mut harness, turn, "end_turn");
+        assert_eq!(
+            tell(&mut harness, message(&creator, "And test.")),
+            answer,
+            "{words}"
+        );
+    }
+}
+
 #[test]
 fn a_refused_message_leaves_nothing_behind() {
     let (mut harness, creator) = started();
