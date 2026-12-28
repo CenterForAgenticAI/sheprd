@@ -105,8 +105,8 @@ fn inline_images_preserve_their_source_without_loading_or_linking() {
     assert_eq!(visible, source);
 }
 
-/// Each run of the only paragraph `text` parses to, with its link.
-fn linked_runs(text: &str) -> Vec<(String, Option<String>)> {
+/// Each run of the only paragraph `text` parses to, with its style.
+fn styled_runs(text: &str) -> Vec<(String, Style)> {
     let blocks = parse(text, &mut Visuals::default()).unwrap();
     let [Block::Paragraph { content, .. }] = &blocks[..] else {
         panic!("one paragraph: {text}")
@@ -114,11 +114,19 @@ fn linked_runs(text: &str) -> Vec<(String, Option<String>)> {
     content
         .iter()
         .map(|part| match part {
-            Inline::Text(text, style) => (text.clone(), style.link.clone()),
+            Inline::Text(text, style) => (text.clone(), style.clone()),
             _ => panic!("only text: {text}"),
         })
         // An address that fills its token leaves empty runs around it.
         .filter(|(text, _)| !text.is_empty())
+        .collect()
+}
+
+/// [`styled_runs`], with only each run's link.
+fn linked_runs(text: &str) -> Vec<(String, Option<String>)> {
+    styled_runs(text)
+        .into_iter()
+        .map(|(text, style)| (text, style.link))
         .collect()
 }
 
@@ -146,15 +154,42 @@ fn bare_addresses_keep_the_characters_markdown_uses_for_marks() {
 #[test]
 fn marks_around_a_bare_address_still_style_it() {
     let url = "https://example.com/a_/b";
-    for text in [format!("**{url}**"), format!("*{url}*")] {
-        assert_eq!(linked_runs(&text), [(url.to_owned(), Some(url.to_owned()))]);
-    }
     let snake = "https://example.com/a_b";
-    assert_eq!(
-        linked_runs(&format!("_{snake}_")),
-        [(snake.to_owned(), Some(snake.to_owned()))]
-    );
-    let runs = linked_runs(&format!("[a_b_ {url}](https://herdr.dev) and *x*"));
-    assert_eq!(runs[0].1.as_deref(), Some("https://herdr.dev/"));
-    assert!(runs[1..].iter().all(|(_, link)| link.is_none()));
+    for (text, address, bold, italic) in [
+        (format!("**{url}**"), url, true, false),
+        (format!("*{url}*"), url, false, true),
+        (format!("_{snake}_"), snake, false, true),
+    ] {
+        let runs = styled_runs(&text);
+        let [(shown, style)] = &runs[..] else {
+            panic!("one run: {runs:?}")
+        };
+        assert_eq!(shown, address);
+        assert_eq!(style.link.as_deref(), Some(address));
+        assert_eq!((style.bold, style.italic), (bold, italic), "{text}");
+    }
+    let runs = styled_runs(&format!("[a_b_ {url}](https://herdr.dev) and *x*"));
+    assert_eq!(runs[0].1.link.as_deref(), Some("https://herdr.dev/"));
+    assert!(runs[1..].iter().all(|(_, style)| style.link.is_none()));
+    let (last, style) = runs.last().unwrap();
+    assert_eq!((last.as_str(), style.italic), ("x", true));
+}
+
+#[test]
+fn an_address_ends_where_a_label_or_code_does() {
+    for before in [
+        "![https://example.com/](plot.png)",
+        "[https://example.com/](https://herdr.dev)",
+        "https://example.com/`code`",
+    ] {
+        let runs = styled_runs(&format!("{before}**bold**"));
+        let (last, style) = runs.last().unwrap();
+        assert_eq!((last.as_str(), style.bold), ("bold", true), "{before}");
+    }
+    // A mark put back as text at its start is put back at its end too.
+    let shown: String = styled_runs("https://example.com/_a`b`c_/d")
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert_eq!(shown, "https://example.com/_ab".to_owned() + "c_/d");
 }

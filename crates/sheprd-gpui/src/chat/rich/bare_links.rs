@@ -16,16 +16,29 @@ pub(super) fn join<'a>(source: &'a str, events: Vec<Spanned<'a>>) -> Vec<Spanned
     let mut span = 0..0;
     // Where the last bare address seen starts and ends in `source`.
     let mut address = 0..0;
-    let mut links = 0_usize;
+    // Links and images open here; an address in their label is not bare.
+    let mut labels = 0_usize;
+    // Whether each mark open here was put back as text, so its end is too.
+    let mut marks = Vec::new();
     for (event, range) in events {
-        let inside = links == 0 && address.start <= range.start && range.end <= address.end;
-        let event = if inside {
+        let inside = labels == 0 && address.start <= range.start && range.end <= address.end;
+        let written = match &event {
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => {
+                marks.push(inside);
+                inside
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {
+                marks.pop().unwrap_or(false)
+            }
+            _ => inside,
+        };
+        let event = if written {
             literal(source, event, &range)
         } else {
             event
         };
         if let Event::Text(text) = event {
-            if links == 0
+            if labels == 0
                 && range.start >= address.end
                 && let Some(found) = last_address(source, &range)
             {
@@ -38,9 +51,11 @@ pub(super) fn join<'a>(source: &'a str, events: Vec<Spanned<'a>>) -> Vec<Spanned
             run.push_str(&text);
             continue;
         }
+        // Anything but text ends the prose an address is read from.
+        address = 0..0;
         match event {
-            Event::Start(Tag::Link { .. }) => links += 1,
-            Event::End(TagEnd::Link) => links = links.saturating_sub(1),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => labels += 1,
+            Event::End(TagEnd::Link | TagEnd::Image) => labels = labels.saturating_sub(1),
             _ => {}
         }
         if !run.is_empty() {
