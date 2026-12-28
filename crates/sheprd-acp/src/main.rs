@@ -47,6 +47,7 @@ mod session;
 mod session_helpers;
 mod signing;
 mod steer_hook;
+mod successor;
 mod t3;
 mod terminal_ux;
 mod thread_mcp;
