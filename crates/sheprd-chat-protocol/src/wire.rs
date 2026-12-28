@@ -292,6 +292,13 @@ pub enum Command {
     ReportWorker {
         report: Box<crate::WorkerReport>,
     },
+    /// The chat that started this one has more to say to it. Sent only over
+    /// the local attach socket; refused with [`Rejection::NotCreator`] from
+    /// any other chat, and by programs before it as
+    /// [`Rejection::Unsupported`].
+    MessageWorker {
+        message: Box<crate::WorkerMessage>,
+    },
     /// How the automatic move this chat's agent asked for ended: wakes the
     /// agent to go on. Sent only over the local attach socket; programs
     /// before it refuse it as [`Rejection::Unsupported`].
@@ -589,6 +596,12 @@ pub enum Rejection {
     /// A guest's prompt holds characters that do not show as themselves.
     #[error("the guest's prompt holds control, invisible, or direction-changing characters")]
     HiddenText,
+    /// Only the chat that started another one messages it.
+    #[error("only the chat that started that one can message it")]
+    NotCreator,
+    /// The person's stop stands until they write there themselves.
+    #[error("the person stopped that chat; it takes no messages until they write to it")]
+    StoppedByPerson,
     #[error("the command is empty, too long, or holds hidden characters")]
     InvalidCommand,
     #[error("too many commands are running; wait for one to end")]

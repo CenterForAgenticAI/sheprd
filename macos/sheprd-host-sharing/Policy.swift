@@ -10,8 +10,35 @@ struct Grant: Identifiable {
         case hour = "Trust for one hour"
         case permanent = "Until revoked"
     }
+    /// What a key is for. Only control includes another: the display.
+    enum Access: String, CaseIterable {
+        case view, apps, control
+
+        var title: String {
+            switch self {
+            case .view: "View main display"
+            case .apps: "Read app windows"
+            case .control: "View and control"
+            }
+        }
+
+        /// As a question asks for it: "Allow Moltis to … this Mac?"
+        var asked: String {
+            switch self {
+            case .view: "view"
+            case .apps: "read app windows on"
+            case .control: "view and control"
+            }
+        }
+
+        /// Whether a key for this may do what `needed` covers. Someone who
+        /// controls the Mac also looks at its display.
+        func allows(_ needed: Access) -> Bool {
+            self == needed || (self == .control && needed == .view)
+        }
+    }
     let approval: Approval
-    let control: Bool
+    let access: Access
     var saved: Bool { approval == .permanent }
 
     static func validLabel(_ label: String) -> Bool {
@@ -21,8 +48,7 @@ struct Grant: Identifiable {
     }
 
     var bridgeScope: String {
-        if saved { return (control ? "control:" : "view:") + id }
-        return (control ? "temporary-control:" : "temporary-view:") + id
+        (saved ? "" : "temporary-") + access.rawValue + ":" + id
     }
 }
 
@@ -42,8 +68,12 @@ struct SharingPolicy {
     func phoneSession(now: TimeInterval) -> [String: Any]? {
         guard running, !needsExpiry(now: now), let who = active ?? pending,
               let grant = grants[who.token] else { return nil }
-        return ["id": requestID.uuidString, "label": grant.label,
-                "control": grant.control, "active": active != nil]
+        var session: [String: Any] = ["id": requestID.uuidString, "label": grant.label, "active": active != nil]
+        // A phone that knows only viewing and control must not show this as
+        // either: without `control` it refuses the request.
+        if grant.access == .apps { session["access"] = grant.access.rawValue }
+        else { session["control"] = grant.access == .control }
+        return session
     }
 
     func canWatch(_ id: UUID, now: TimeInterval) -> Bool {
@@ -137,10 +167,16 @@ struct SharingPolicy {
         if pending == who { pending = nil }
     }
 
-    mutating func authorize(_ who: Principal, input: Bool, now: TimeInterval) -> Bool {
+    /// Whether the person's own typing and pointer end the session. An agent
+    /// that reads app windows shares neither with them, so they work on.
+    var endsOnLocalInput: Bool {
+        active.flatMap { grants[$0.token] }.map { $0.access != .apps } ?? false
+    }
+
+    mutating func authorize(_ who: Principal, for needed: Grant.Access, now: TimeInterval) -> Bool {
         expire(now: now)
         guard running, active == who, let grant = grants[who.token],
-              !input || grant.control else { return false }
+              grant.access.allows(needed) else { return false }
         idleUntil = now + 300
         return true
     }

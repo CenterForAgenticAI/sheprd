@@ -40,6 +40,8 @@ pub(in crate::settings_window) fn web_share_line(on: bool, health: &Health) -> S
             "settings-web-share-ready",
             url = crate::notifications::safe_text(url, 300)
         ),
+        // Webhooks alone: a web share never says it.
+        Some(WebShareState::Relayed { .. }) => fl!("settings-web-share-waiting"),
         Some(WebShareState::Failed { error, .. }) => fl!(
             "settings-web-share-failed",
             error = crate::notifications::safe_text(error, 400)

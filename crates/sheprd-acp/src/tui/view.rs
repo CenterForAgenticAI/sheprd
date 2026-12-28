@@ -538,14 +538,18 @@ pub(crate) fn program_status(transcript: &Transcript) -> &'static str {
 }
 
 /// The terminal title this view reports (OSC 2): the latest prompt sent to the
-/// agent, or the agent's display name before any prompt.
+/// agent, or the agent's display name before any prompt. News from Sheprd and
+/// what the chat that started this one adds later do not rename it.
 pub(crate) fn terminal_title(transcript: &Transcript) -> Option<String> {
     let prompt = transcript
         .entries
         .iter()
         .rev()
         .find_map(|entry| match &entry.kind {
-            sheprd_chat_protocol::EntryKind::User { text, files, .. } => {
+            sheprd_chat_protocol::EntryKind::User { text, files, .. }
+                if sheprd_chat_protocol::Automatic::of(text).is_none()
+                    && !text.starts_with(sheprd_chat_protocol::WorkerMessage::HEADER) =>
+            {
                 let body = assist::typed(text, *files);
                 let source = if body.trim().is_empty() {
                     text.as_str()

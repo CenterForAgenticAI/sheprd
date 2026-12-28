@@ -838,6 +838,9 @@ pub enum WebShareState {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
+    /// Webhooks only (`Status::hooks`): they reach this computer at `url`, on
+    /// the relay's own name, and the relay can read them on the way.
+    Relayed { url: String },
     /// The last attempt failed; another follows.
     Failed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
