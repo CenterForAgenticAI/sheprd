@@ -89,6 +89,7 @@ pub(super) fn router() -> Router {
         "/share/" => ("index.html", "text/html; charset=utf-8"),
         "/share/viewer.js" => ("viewer.js", "text/javascript"),
         "/share/rich.js" => ("rich.js", "text/javascript"),
+        "/share/tools.js" => ("tools.js", "text/javascript"),
         "/share/luau-ui.js" => ("luau-ui.js", "text/javascript"),
         "/share/luau-worker.js" => ("luau-worker.js", "text/javascript"),
         "/share/luau.js" => ("luau.js", "text/javascript"),

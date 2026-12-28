@@ -27,6 +27,7 @@ mod markdown;
 mod menu_dismiss;
 mod menu_placement;
 mod non_projects;
+mod origin_hosts;
 mod outside_git;
 mod pills;
 mod pr_empty;

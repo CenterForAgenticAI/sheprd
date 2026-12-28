@@ -103,12 +103,39 @@ fn the_turn_read_is_the_last_prompt_at_or_above_the_top() {
 
 #[test]
 fn the_ticks_stack_tightly_in_the_gutter_s_middle() {
+    let placed = |count, height| {
+        let stack = stack(count, height);
+        (stack.top, stack.height, stack.spacing)
+    };
     // Ten ticks: 10 x 14 + 40 points, centered in 600.
-    assert_eq!(stack(10, 600.), (210., 180.));
+    assert_eq!(placed(10, 600.), (210., 180., 14.));
     // Three would leave no room for a card: as tall as one needs.
-    assert_eq!(stack(3, 600.), (252., 96.));
-    // More than fit: the whole gutter, from its top.
-    assert_eq!(stack(100, 600.), (0., 600.));
+    assert_eq!(placed(3, 600.), (252., 96., 14.));
+    // More sit closer together: 40 x 8 + 40 points.
+    assert_eq!(placed(40, 600.), (120., 360., 8.));
+    // More than fit at the closest: the rest scrolls, the gutter never full.
+    assert_eq!(placed(1000, 600.), (120., 360., MIN_SPACING));
+    // A gutter shorter than a card is all there is.
+    assert_eq!(placed(40, 60.), (0., 60., MIN_SPACING));
+}
+
+#[test]
+fn packing_ticks_closer_hides_none_until_the_closest() {
+    for height in [400., 777.5, 1000.] {
+        let mut last = SPACING;
+        for count in 1..200 {
+            let stack = stack(count, height);
+            assert!(stack.height <= (height * MAX_SHARE).max(MIN_HEIGHT));
+            assert!(stack.spacing <= last, "{count} in {height}");
+            last = stack.spacing;
+            // As both the turns mod and the ruler count what fits.
+            let fit = ((stack.height.floor() - MARGINS) / stack.spacing).floor() as usize;
+            assert!(
+                fit >= count || stack.spacing == MIN_SPACING,
+                "{fit} of {count} in {height}"
+            );
+        }
+    }
 }
 
 #[test]

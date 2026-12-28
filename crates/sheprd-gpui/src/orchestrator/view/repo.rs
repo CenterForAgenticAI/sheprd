@@ -244,7 +244,7 @@ impl Repo {
             .items
             .iter()
             .chain(&self.stand_ins)
-            .find(|item| item.key.canonical() == key)
+            .find(|item| item.key.is_canonical(key))
     }
 
     /// Remembers `branch` as attempted for this repository, bounded to

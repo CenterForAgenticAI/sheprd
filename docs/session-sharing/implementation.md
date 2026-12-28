@@ -74,6 +74,13 @@ content; individual text blocks are capped at 16 KiB on UTF-8 boundaries. Older
 content is marked truncated. Revoked grants count toward the grant limit until
 that share ends. No replay archive or transcript is written to disk.
 
+Since text is not redacted, the agent is asked for care: while a live share runs,
+`sharing::service::announce` tells the chat's program, which puts it in the
+[agent's next note](../rich-chat.md#what-the-agent-is-told). A turn already
+running when sharing starts does not hear of it. A static snapshot, an observed
+CLI session, and a program that predates the command tell the agent nothing;
+sharing goes on without it. This lowers the chance of a leak and guarantees nothing.
+
 ## Opening a browser link
 
 The dialog and CLI call the same host service. It selects a trusted HTTPS relay,
@@ -108,6 +115,14 @@ destination to the page: the host takes a sign-in or 2FA block's `url:` and
 reply before any guest copy of it is built (`sharing/redact.rs`), wherever in
 the block they sit, so live and static shares, history pages, link cards, and
 the reply text a guest copies never hold them.
+
+Tool calls gather in the same [tool activity pane](../rich-chat.md#tool-calls)
+as the desktop chat (`tools.js`): above the footer while the agent works, then
+folded to its count where the turn ends, with **Timeline** and **By tool**.
+Selecting a call shows its card at its place in the conversation, and selecting
+it again hides it. The host shares no start times or file locations, so rows
+show neither. Titles are read in the page with the desktop's rules for naming a
+command's program and folder (`chat/tool_pane/command.rs`); change both together.
 
 **Continue in Sheprd** in the page's header opens
 `sheprd://share?link=…` with the whole link, fragment included. To offer it

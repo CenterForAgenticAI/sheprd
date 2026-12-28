@@ -277,7 +277,10 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
             "ssh:m4max/w1:p1",
             feed,
             feed_task,
-            Some(Arc::clone(&remote_chat)),
+            Some(Source {
+                chat: Arc::clone(&remote_chat),
+                remote: true,
+            }),
             &relay,
             host_conn,
             Support {
@@ -311,6 +314,7 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
     .expect("expired fallback share should close remote_chat and abort feed_task automatically");
 }
 
+mod announce;
 mod browser;
 
 #[tokio::test]
