@@ -4,7 +4,7 @@
 
 use crate::i18n::{errors::Localize, fl};
 use crate::teleport::{
-    Step, Warning,
+    Error, Step, Warning,
     job::{Action, Candidate, Destination},
     launch::{Work, command_line},
     provision::Arrival,
@@ -132,19 +132,24 @@ pub(crate) fn step(step: Option<Step>) -> String {
 
 /// What did not carry over in a move that otherwise finished.
 pub(crate) fn warning(warning: &Warning) -> String {
+    warning_with(warning, Localize::localize)
+}
+
+/// [`warning`], with the failure it wraps in the words of `error`.
+pub(crate) fn warning_with(warning: &Warning, error: impl Fn(&Error) -> String) -> String {
     match warning {
         Warning::AgentStartedAfresh { program, source } => fl!(
             "teleport-warning-started-afresh",
             program = program.name(),
-            error = source.localize()
+            error = error(source)
         ),
         Warning::EnvrcTracked => fl!("teleport-warning-envrc"),
         Warning::DestinationTabsOpen { source } => fl!(
             "error-teleport-session-destination-tabs-open",
-            error = source.localize()
+            error = error(source)
         ),
         Warning::GitHubAccess { source } => {
-            fl!("teleport-warning-github", error = source.localize())
+            fl!("teleport-warning-github", error = error(source))
         }
         Warning::NoHandoffNote {
             pane: Some(pane),
@@ -152,10 +157,10 @@ pub(crate) fn warning(warning: &Warning) -> String {
         } => fl!(
             "teleport-warning-no-note-from",
             pane = pane.as_str(),
-            error = source.localize()
+            error = error(source)
         ),
         Warning::NoHandoffNote { pane: None, source } => {
-            fl!("teleport-warning-no-note", error = source.localize())
+            fl!("teleport-warning-no-note", error = error(source))
         }
         Warning::ProgramMissing { program, host } => fl!(
             "teleport-warning-missing",
@@ -163,7 +168,7 @@ pub(crate) fn warning(warning: &Warning) -> String {
             host = host.as_str()
         ),
         Warning::SourcePaneOpen { source } => {
-            fl!("teleport-warning-pane-open", error = source.localize())
+            fl!("teleport-warning-pane-open", error = error(source))
         }
     }
 }

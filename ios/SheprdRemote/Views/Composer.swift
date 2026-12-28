@@ -220,7 +220,7 @@ struct Composer: View {
             if !chrome.typing || !draft.isEmpty, let nextStep, case let suggestions = remaining(nextStep), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
-                    adding: !draft.isEmpty,
+                    adding: !draft.isEmpty, runs: transcript.runsCommands,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { dismissNext(nextStep) }
@@ -333,7 +333,7 @@ struct Composer: View {
             saveDraft()
             model.fleet.composerClosed(id, in: key)
         }
-        .onChange(of: store.components.results, initial: true) { takeComponentResults() }
+        .modifier(ComponentRequests(components: store.components, results: takeComponentResults, lines: runComponentLines))
         .onChange(of: model.fleet.outbox.loaded) { _, loaded in if loaded { observeSharedDraft() } }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
@@ -603,6 +603,17 @@ struct Composer: View {
         draft = ([draft].filter { !$0.isEmpty } + results).joined(separator: "\n\n")
     }
 
+    /// Runs what taps in the chat's components asked for.
+    private func runComponentLines() {
+        guard destination == .chat, !store.components.lines.isEmpty else { return }
+        let lines = store.components.takeLines()
+        guard transcript.runsCommands else {
+            problem = "This chat cannot run commands. Start a new chat to use that."
+            return
+        }
+        lines.forEach(run)
+    }
+
     // MARK: Shared draft
 
     /// Takes the chat's shared draft into the composer when another client
@@ -673,9 +684,25 @@ struct Composer: View {
         // A long press may be followed by the button's release.
         guard draft.isEmpty, let offer = nextStep, remaining(offer).contains(suggestion) else { return }
         dismissNext(offer)
+        if let line = suggestion.run, transcript.runsCommands {
+            sends += 1
+            run(line)
+            return
+        }
         if let shortcut = suggestion.shortcut { model.shortcuts.recordUse(shortcut) }
         draft = suggestion.text
         sendPrompt()
+    }
+
+    /// Runs `line` where the chat runs, without the agent.
+    private func run(_ line: String) {
+        guard online, !readOnly else {
+            problem = "Reconnect to this chat before running a command."
+            return
+        }
+        Task {
+            if let failure = await model.fleet.send(.runCommand(line: line), to: key) { problem = failure }
+        }
     }
 
     private func editNext(_ choices: [NextStep.Suggestion], of offer: NextStep.Offer) {

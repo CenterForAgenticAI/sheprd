@@ -70,7 +70,7 @@ error-remote-teleport-tmux-missing = tmux недоступен на { $host }, �
 error-remote-teleport-tab-too-large = Вкладку из { $panes } панелей нельзя открыть в Herdr 2: в одной вкладке поддерживается не более { $most }
 error-remote-teleport-pane-gone = Панель больше не открыта на своём хосте
 error-remote-teleport-repository-not-open = Репозиторий не открыт на { $host }
-error-remote-teleport-source-moved = В рабочей копии здесь появились новые коммиты после проверки; проверьте перенос ещё раз
+error-remote-teleport-source-moved = Рабочая копия здесь изменилась после проверки; проверьте перенос ещё раз
 error-remote-teleport-outside-checkout = Панель находится в { $path }, вне рабочей копии этого пространства; сначала вернитесь в неё
 error-remote-teleport-destination-directory-missing = Каталог { $path } отсутствует на месте назначения; создайте его там перед переносом (файлы не копируются)
 error-remote-teleport-outside-home = Панель находится в { $path }, вне домашнего каталога хоста; переносить можно только пути относительно домашнего каталога
@@ -98,3 +98,15 @@ error-remote-teleport-invalid-token = GitHub CLI вернул неожиданн
 error-remote-teleport-cancelled = Перенос Teleport отменён
 
 error-remote-teleport-ignored-files = Неверный список игнорируемых файлов или размер передачи
+
+error-remote-teleport-unattended-arguments = { $program } запущен с дополнительными аргументами, которые перейдут на { $host }. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-asker = Чат, который попросил о перемещении, не переместится, и продолжить там работу будет некому.
+error-remote-teleport-unattended-command = { $program } запустится заново на { $host }. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-github = { $host } не может подключиться к репозиторию на GitHub.
+error-remote-teleport-unattended-history = { $program } потеряет свою беседу на { $host }.
+error-remote-teleport-unattended-missing = { $program } не установлен на { $host }.
+error-remote-teleport-unattended-name = На { $host } совпадает только имя репозитория, это может быть другой проект.
+error-remote-teleport-unattended-reclaim = На { $host } осталась рабочая копия, из которой ушла эта работа, и перемещение заменит её. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-several = На { $host } подходит несколько репозиториев. Человек выбирает один из них в окне телепортации.
+error-remote-teleport-unattended-token = На { $host } нужно скопировать токен GitHub. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-terminal-agent = { $program } работает в терминале и запустился бы на { $host }, но Sheprd не может точно узнать, с какими параметрами он был запущен. Это решает человек в окне телепортации.

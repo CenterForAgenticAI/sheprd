@@ -183,6 +183,16 @@ impl Herdr {
         answer(&name, &self.output(args)?)
     }
 
+    /// Runs a `herdr ARGS` that prints nothing when it succeeds, and its
+    /// error on stderr as every other command does.
+    fn call_silent(&self, args: &[&str]) -> Result<()> {
+        let output = self.output(args)?;
+        if output.status.success() {
+            return Ok(());
+        }
+        answer(&command_name(args), &output).map(drop)
+    }
+
     /// Runs `herdr ARGS` to its end, or, bounded, until the step's stop
     /// request or deadline, which kill it.
     fn output(&self, args: &[&str]) -> Result<Output> {
@@ -397,7 +407,7 @@ impl Herdr {
 
     /// Runs a command line in `pane` (text + Enter in one call).
     pub fn run_in_pane(&self, pane: &str, command: &str) -> Result<()> {
-        self.call(&["pane", "run", pane, command]).map(drop)
+        self.call_silent(&["pane", "run", pane, command])
     }
 
     /// Starts a native `sheprd-acp` chat inside `pane` with a pre-assigned

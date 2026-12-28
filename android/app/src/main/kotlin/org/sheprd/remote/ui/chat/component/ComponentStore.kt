@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonElement
 import org.sheprd.luau.ComponentWorker
 import org.sheprd.luau.Shown
@@ -58,9 +59,13 @@ internal class ComponentSlot(val source: String, internal val run: Long, showsCo
  * Their states live on a [ComponentWorker]; this holds what they last drew.
  * Used from the main thread.
  *
- * [onSent] takes the text a component offers after a tap.
+ * [onLine] takes the command a tapped button shows, and [onSent] the text a
+ * component offers after a tap.
  */
-internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit) : AutoCloseable {
+internal class ComponentStore(
+    private val onLine: (ComponentKey, String) -> Unit = { _, _ -> },
+    private val onSent: (ComponentKey, String) -> Unit,
+) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val slots = mutableStateMapOf<ComponentKey, ComponentSlot>()
 
@@ -102,6 +107,9 @@ internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit
         slot.waiting += 1
         worker.send(key, msg)
     }
+
+    /** Runs [line], which the tapped button of the component at [key] shows. */
+    fun run(key: ComponentKey, line: String) = onLine(key, line)
 
     /** A screen shows [chat] now, so its components' timers run. */
     fun enter(chat: PaneKey) {
@@ -160,15 +168,19 @@ internal class ComponentStore(private val onSent: (ComponentKey, String) -> Unit
 /** The chats' components, for the life of the app process, as [ChatDrafts]. */
 internal object ChatComponents {
     private val offered = MutableSharedFlow<PaneKey>(extraBufferCapacity = 8)
+    private val asked = MutableSharedFlow<Pair<PaneKey, String>>(extraBufferCapacity = 8)
 
     /** Puts what a component offers in its chat's message box: the person sends it. */
-    val store = ComponentStore { key, text ->
+    val store = ComponentStore(onLine = { key, line -> asked.tryEmit(key.chat to line) }) { key, text ->
         ChatDrafts.update(key.chat) { it.copy(text = withResult(it.text, text)) }
         offered.tryEmit(key.chat)
     }
 
     /** Emits each time a result joins [chat]'s message box. */
     fun offered(chat: PaneKey): Flow<PaneKey> = offered.filter { it == chat }
+
+    /** Emits each command a tap in [chat] asks to run. With no screen showing the chat, it is dropped, never run later. */
+    fun asked(chat: PaneKey): Flow<String> = asked.filter { it.first == chat }.map { it.second }
 }
 
 /** [draft] with [result] after it. */

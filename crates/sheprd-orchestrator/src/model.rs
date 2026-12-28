@@ -47,6 +47,23 @@ fn component(value: &str) -> String {
     value.replace('%', "%25").replace(':', "%3A")
 }
 
+/// Whether `escaped` is what [`component`] makes of `value`, without building it.
+fn escapes_to(value: &str, escaped: &str) -> bool {
+    let mut rest = escaped.as_bytes();
+    for byte in value.bytes() {
+        let next = match byte {
+            b'%' => rest.strip_prefix(b"%25"),
+            b':' => rest.strip_prefix(b"%3A"),
+            _ => rest.strip_prefix(&[byte]),
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        rest = next;
+    }
+    rest.is_empty()
+}
+
 /// Reverses [`component`]: `%3A` first, so an escaped `%253A` stays `%3A`.
 fn uncomponent(value: &str) -> String {
     value.replace("%3A", ":").replace("%25", "%")
@@ -84,6 +101,24 @@ pub struct ItemKey {
 impl ItemKey {
     pub fn canonical(&self) -> String {
         format!("{}:{}", self.source.canonical(), component(&self.native_id))
+    }
+
+    /// Whether [`Self::canonical`] is `key`. Lists are searched by key while
+    /// rendering, so this allocates nothing, and tries the ID first: a
+    /// repository's items share the rest.
+    pub fn is_canonical(&self, key: &str) -> bool {
+        let Some((source, native_id)) = key.rsplit_once(':') else {
+            return false;
+        };
+        let mut parts = source.splitn(3, ':');
+        escapes_to(&self.native_id, native_id)
+            && parts.next() == Some(self.source.provider.as_str())
+            && parts
+                .next()
+                .is_some_and(|host| escapes_to(&self.source.host, host))
+            && parts
+                .next()
+                .is_some_and(|repository| escapes_to(&self.source.repository, repository))
     }
 }
 

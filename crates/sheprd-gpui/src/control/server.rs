@@ -25,7 +25,7 @@ mod suggest;
 mod tabs;
 mod work;
 
-pub(crate) use work::{RemoteCreation, RemoteServed};
+pub(crate) use work::{RemoteAsking, RemoteCreation, RemoteServed};
 
 use super::{
     Target, main_windows, plain,

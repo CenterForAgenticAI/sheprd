@@ -110,7 +110,7 @@ fn a_path_is_refused_as_a_project_before_anything_is_claimed() {
 
 #[test]
 fn http_sessions_of_one_key_carry_their_own_projects() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let tokens = Arc::new(TokenStore::new(dir.path().join("tokens.json")));
     let (_, token) = tokens.create("Moltis", OwnerKind::Agent).unwrap();
     let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));

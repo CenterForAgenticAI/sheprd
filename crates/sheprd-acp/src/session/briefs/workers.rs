@@ -106,6 +106,9 @@ impl super::Briefs {
 impl<R: FnMut(Update)> Session<R> {
     /// Notes what `change` means for the chat that delegated this one.
     pub(in crate::session) fn observe_worker(&mut self, change: &Change) {
+        // A prompt's turn is still open as its end lands. A reply to a
+        // background task has none, and is no news of the delegated work.
+        let prompted = self.transcript.turn.is_some();
         let Some(reporter) = &mut self.briefs.reporter else {
             return;
         };
@@ -115,7 +118,7 @@ impl<R: FnMut(Update)> Session<R> {
                 reporter.failed = false;
             }
             Change::Push { entry } => {
-                if let EntryKind::Turn(turn) = &entry.kind {
+                if prompted && let EntryKind::Turn(turn) = &entry.kind {
                     reporter.end(match turn.end {
                         TurnEnd::Cancelled => WorkerState::Stopped,
                         TurnEnd::Failed | TurnEnd::Limit | TurnEnd::Refused => WorkerState::Failed,
@@ -284,6 +287,16 @@ impl<R: FnMut(Update)> Session<R> {
         report: &WorkerReport,
     ) -> Result<(), Rejection> {
         self.wake_with(id, HEADER, &words(report), report.agent)
+    }
+
+    /// Takes how the automatic move this chat's agent asked for ended.
+    pub(in crate::session) fn hear_move(
+        &mut self,
+        id: CommandId,
+        news: &sheprd_chat_protocol::MoveNews,
+    ) -> Result<(), Rejection> {
+        let header = sheprd_chat_protocol::Automatic::Move.header();
+        self.wake_with(id, header, &news.to_string(), None)
     }
 
     /// Wakes this chat with `words`, an automatic update `from` another

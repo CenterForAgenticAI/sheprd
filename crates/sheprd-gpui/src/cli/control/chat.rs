@@ -158,6 +158,12 @@ pub enum ChatPrCommand {
     Add {
         url: String,
     },
+    /// Print what was written on the pull request at `url` by those the
+    /// project trusts, or by everyone else when `outside`.
+    Comments {
+        url: String,
+        outside: bool,
+    },
 }
 
 pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
@@ -362,14 +368,22 @@ fn pull_requests(args: &mut Args) -> Result<ChatPrCommand, CliError> {
     let Some(verb) = args.verb() else {
         return Ok(ChatPrCommand::List);
     };
+    let url = |args: &mut Args| {
+        let url = args.required_text("a pull request URL")?;
+        // Refused here, before anything reaches the chat or GitHub.
+        sheprd_chat_protocol::PullRequest::parse(url.trim())
+            .map(|_| url)
+            .ok_or(CliError::InvalidValue("URL"))
+    };
     match verb.to_str() {
         Some("list") => Ok(ChatPrCommand::List),
-        Some("add") => {
-            let url = args.required_text("a pull request URL")?;
-            // Refused here, before anything reaches the chat.
-            sheprd_chat_protocol::PullRequest::parse(url.trim())
-                .ok_or(CliError::InvalidValue("URL"))?;
-            Ok(ChatPrCommand::Add { url })
+        Some("add") => Ok(ChatPrCommand::Add { url: url(args)? }),
+        Some("comments") => {
+            let outside = args.flag("--outside");
+            Ok(ChatPrCommand::Comments {
+                url: url(args)?,
+                outside,
+            })
         }
         _ => Err(unknown("chat pr", verb)),
     }

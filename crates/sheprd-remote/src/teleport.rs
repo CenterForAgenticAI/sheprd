@@ -27,6 +27,7 @@ pub mod remote;
 mod sessions;
 mod terminals;
 mod tmux;
+pub mod unattended;
 pub use sheprd_client::herdr::snapshot;
 mod warning;
 
@@ -39,7 +40,9 @@ pub use {
     },
     git::resolve_commit,
     host::{Host, installed_programs_script},
-    job::{HostRepositories, Keeping, Landed, Place, Retired, Source, open_repositories},
+    job::{
+        ChatArrival, HostRepositories, Keeping, Landed, Place, Retired, Source, open_repositories,
+    },
     launch::{AgentKind, AgentRun},
     marks::{Mark, Marks},
     snapshot::{

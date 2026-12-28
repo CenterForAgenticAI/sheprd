@@ -15,6 +15,7 @@ use serde::Deserialize;
 use sheprd_backend::TerminalId;
 use sheprd_client::ScriptLimits;
 use sheprd_client::shell_quote;
+use sheprd_core_client::wire::TerminalState;
 use sheprd_session::panes::{Axis, Node as PaneNode, Panes, Share};
 use std::{collections::HashMap, sync::atomic::AtomicBool, time::Duration};
 
@@ -50,6 +51,9 @@ pub(super) struct Terminal {
     pub labels: HashMap<String, String>,
     #[serde(default)]
     pub pid: Option<u32>,
+    /// Whether its program still runs; tmux's terminals carry none.
+    #[serde(default)]
+    pub state: Option<TerminalState>,
     #[serde(default)]
     pub status: Option<Status>,
 }
@@ -96,6 +100,16 @@ impl Terminal {
             .as_ref()
             .and_then(|foreground| foreground.cwd.clone())
             .or_else(|| self.cwd.clone())
+    }
+
+    /// Whether its backend said what runs in it, or that its program ended.
+    /// Without that, the shell [`Self::work`] answers is only a guess.
+    pub(super) fn known(&self) -> bool {
+        self.state == Some(TerminalState::Finished)
+            || self
+                .foreground
+                .as_ref()
+                .is_some_and(|front| !front.argv.is_empty())
     }
 
     /// What the terminal runs, as a Herdr 1 pane's process info would say.

@@ -684,3 +684,35 @@ fn a_space_keeps_its_ignored_files() {
     assert_eq!(git(&f.destination, &["rev-parse", "HEAD"]), head);
     assert!(!log(&f.source_home).contains("pane close"));
 }
+
+#[test]
+fn a_pane_that_cannot_be_read_is_not_an_idle_shell() {
+    let fixture = fixture(|fixture| fixture.linked.clone());
+    let process = fixture.source_home.join("process.json");
+    // No answer at all, and ones without the foreground program.
+    for answer in [
+        "",
+        r#"{"result":{"process_info":{"shell_pid":7}}}"#,
+        r#"{"result":{"process_info":{"foreground_process_group_id":42,"shell_pid":7}}}"#,
+    ] {
+        fs::write(&process, answer).unwrap();
+        let error = review(
+            &fixture.origin,
+            &fixture.hosts,
+            &Choice::NewWorktree,
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::Decode {
+                    step: Step::Review,
+                    ..
+                }
+            ),
+            "{answer}: {error:?}"
+        );
+    }
+    assert!(!log(&fixture.source_home).contains("pane close"));
+}

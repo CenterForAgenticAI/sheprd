@@ -830,6 +830,15 @@ class FleetController(
     suspend fun stopActivity(key: PaneKey, callId: String): String? =
         scope.async { sendChatCommand(key, ChatCommand.StopActivity(callId)) }.await()
 
+    /** Runs [line] where the chat runs, without its agent, and shows a refusal as a notice. */
+    fun runCommand(key: PaneKey, line: String) {
+        scope.launch {
+            sendChatCommand(key, ChatCommand.RunCommand(line))?.let { error ->
+                _state.update { it.copy(notice = "Could not run the command: $error") }
+            }
+        }
+    }
+
     /**
      * Starts a failed chat's agent again; returns why it could not, or null,
      * and shows a refusal as a notice. Sent in the fleet's scope, so

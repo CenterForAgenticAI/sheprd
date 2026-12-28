@@ -242,7 +242,14 @@ impl SheprdWindow {
                 fl!("worktree-source-no-issues"),
             ),
         };
-        let message = self.menu.error.as_ref().or(message);
+        // A listing that failed counted nothing: its error stands where the
+        // rows would, rather than a claim that the repository has none.
+        let failed = message.filter(|_| total == 0 && !loading && source.pending.is_none());
+        let message = self
+            .menu
+            .error
+            .as_ref()
+            .or(message.filter(|_| failed.is_none()));
         let status = if let Some(pending) = &source.pending {
             // Dismissing only closes the panel; the daemon keeps queued work,
             // as the branch tab's own waiting note says.
@@ -272,16 +279,32 @@ impl SheprdWindow {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(
-                div()
-                    .debug_selector(|| "worktree-count".into())
-                    .flex_none()
-                    .px(px(16.))
-                    .pt(px(8.))
-                    .text_color(rgb(theme.muted))
-                    .child(count),
-            )
-            .when(rows == 0, |panel| {
+            .when(failed.is_none(), |panel| {
+                panel.child(
+                    div()
+                        .debug_selector(|| "worktree-count".into())
+                        .flex_none()
+                        .px(px(16.))
+                        .pt(px(8.))
+                        .text_color(rgb(theme.muted))
+                        .child(count),
+                )
+            })
+            .when_some(failed.filter(|_| rows == 0), |panel, error| {
+                panel.child(
+                    div()
+                        .id("worktree-failed")
+                        .debug_selector(|| "worktree-failed".into())
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(16.))
+                        .py(px(12.))
+                        .text_color(crate::menu::danger(theme))
+                        .child(error.clone()),
+                )
+            })
+            .when(rows == 0 && failed.is_none(), |panel| {
                 panel.child(
                     div()
                         .debug_selector(|| "worktree-empty".into())

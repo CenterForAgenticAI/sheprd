@@ -16,7 +16,7 @@ use super::{
 };
 use sheprd_backend::TerminalBackend;
 use sheprd_chat_protocol::{
-    Agent, EndpointId, EntryId, PiProgram, TOKEN,
+    Agent, CommandId, EndpointId, EntryId, MoveNews, PiProgram, TOKEN,
     thread::{ThreadId, transfer::Live},
 };
 use sheprd_client::{ScriptLimits, herdr::sessions::reference, shell_quote};
@@ -154,6 +154,15 @@ impl Chat {
         }
     }
 
+    pub(super) fn endpoint(&self) -> &EndpointId {
+        &self.endpoint
+    }
+
+    /// Whether anything was said in it.
+    pub(super) fn has_history(&self) -> bool {
+        self.thread.is_some()
+    }
+
     /// The arguments its agent starts with again, for the review.
     pub fn arguments(&self) -> &[String] {
         &self.launch.args
@@ -209,9 +218,14 @@ fn moved(arg: &str, from: &str, to: &str) -> String {
     remap(arg, from, to).unwrap_or_else(|| arg.to_owned())
 }
 
-/// Finds this host's `sheprd-acp` that can carry chats and runs `command`
-/// with it as `$chat`; exits 127 without one.
-fn with_program(host: &Host, command: &str) -> String {
+/// The subcommand of a `sheprd-acp` that can carry chats, and the later one
+/// of those that can also tell a chat how an automatic move ended.
+const CARRIES: &str = "chat-import";
+const TELLS: &str = "chat-tell";
+
+/// Finds this host's `sheprd-acp` that knows the subcommand `able` and runs
+/// `command` with it as `$chat`; exits 127 without one.
+fn with_program(host: &Host, able: &str, command: &str) -> String {
     let dirs: String = PROGRAM_DIRS
         .iter()
         // A test host has only what its own home holds.
@@ -222,7 +236,7 @@ fn with_program(host: &Host, command: &str) -> String {
     format!(
         "( {exports}for chat in {bundled} \"$(command -v sheprd-acp 2>/dev/null)\"{dirs}; do\n\
          [ -x \"$chat\" ] || continue\n\
-         if \"$chat\" --help </dev/null 2>/dev/null | grep -F chat-import >/dev/null; then\n\
+         if \"$chat\" --help </dev/null 2>/dev/null | grep -F {able} >/dev/null; then\n\
          {command}\n\
          fi\n\
          done\n\
@@ -240,12 +254,23 @@ fn call(
     input: &[u8],
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>> {
+    call_able(place, step, CARRIES, command, input, cancelled)
+}
+
+fn call_able(
+    place: &Place,
+    step: Step,
+    able: &str,
+    command: &str,
+    input: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     let limits = ScriptLimits {
         output: TRANSFER_OUTPUT,
         idle: TRANSFER_IDLE,
     };
-    let body = with_program(&place.host, command);
+    let body = with_program(&place.host, able, command);
     match place
         .host
         .run(step, &body, input, &mut output, limits, cancelled)
@@ -272,7 +297,35 @@ pub(super) fn program(place: &Place, step: Step, cancelled: &AtomicBool) -> Resu
         })
 }
 
-fn live(place: &Place, step: Step, endpoint: &EndpointId, cancelled: &AtomicBool) -> Result<Live> {
+/// Fails unless `place` has a `sheprd-acp` that can tell a chat how an
+/// automatic move ended.
+pub(super) fn teller(place: &Place, cancelled: &AtomicBool) -> Result<()> {
+    call_able(place, Step::Discover, TELLS, "exit 0", &[], cancelled).map(drop)
+}
+
+/// Tells the chat at `endpoint` the news, once for `id`.
+pub(super) fn tell(
+    place: &Place,
+    endpoint: &EndpointId,
+    id: CommandId,
+    news: &MoveNews,
+    cancelled: &AtomicBool,
+) -> Result<()> {
+    let input = serde_json::to_vec(news).map_err(decode(Step::Launch))?;
+    let command = format!(
+        "exec \"$chat\" {TELLS} {} {}",
+        shell_quote(endpoint.as_str()),
+        id.0
+    );
+    call_able(place, Step::Launch, TELLS, &command, &input, cancelled).map(drop)
+}
+
+pub(super) fn live(
+    place: &Place,
+    step: Step,
+    endpoint: &EndpointId,
+    cancelled: &AtomicBool,
+) -> Result<Live> {
     let command = format!(
         "exec \"$chat\" chat-state {}",
         shell_quote(endpoint.as_str())
@@ -425,21 +478,22 @@ pub(super) fn start(
 }
 
 /// Waits until the chat in `pane` of `place` holds `chat`'s session and
-/// thread and is ready for a prompt. Typing its command is no proof of that.
+/// thread and is ready for a prompt, and returns its endpoint there. Typing
+/// its command is no proof of that.
 pub(super) fn wait(
     place: &Place,
     backend: TerminalBackend,
     pane: &str,
     chat: &Chat,
     cancelled: &AtomicBool,
-) -> Result<()> {
+) -> Result<EndpointId> {
     let deadline = Instant::now() + RESUME_WAIT;
     loop {
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        if resumed(place, backend, pane, chat, cancelled)? {
-            return Ok(());
+        if let Some(endpoint) = resumed(place, backend, pane, chat, cancelled)? {
+            return Ok(endpoint);
         }
         if Instant::now() >= deadline {
             return Err(Error::SessionResumeUnconfirmed {
@@ -457,7 +511,7 @@ fn resumed(
     pane: &str,
     chat: &Chat,
     cancelled: &AtomicBool,
-) -> Result<bool> {
+) -> Result<Option<EndpointId>> {
     let endpoint = if backend == TerminalBackend::Herdr {
         let snapshot: SnapshotResult =
             place
@@ -472,14 +526,17 @@ fn resumed(
             .get(pane)
             .and_then(|terminal| terminal.labels.get(TOKEN).cloned())
     };
-    let Some(endpoint) = endpoint.and_then(|id| id.parse().ok()) else {
-        return Ok(false);
+    let Some(endpoint) = endpoint.and_then(|id| id.parse::<EndpointId>().ok()) else {
+        return Ok(None);
     };
     match live(place, Step::Launch, &endpoint, cancelled) {
-        Ok(live) => Ok(live.idle && live.session == chat.session && live.thread == chat.thread),
+        Ok(live) => Ok(
+            (live.idle && live.session == chat.session && live.thread == chat.thread)
+                .then_some(endpoint),
+        ),
         Err(Error::Cancelled) => Err(Error::Cancelled),
         // It may not listen yet; the deadline bounds how long.
-        Err(_) => Ok(false),
+        Err(_) => Ok(None),
     }
 }
 

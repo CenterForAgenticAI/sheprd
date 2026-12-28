@@ -104,7 +104,7 @@ pub enum Error {
     /// remote, already open on the destination.
     #[error("The repository is not open on {host}")]
     RepositoryNotOpen { host: String },
-    #[error("The checkout here has new commits since the review; review the move again")]
+    #[error("The checkout here changed since the review; review the move again")]
     SourceMoved,
     /// The pane works in `path`, outside its space's checkout, so carrying
     /// that checkout would not carry what the pane uses.
@@ -176,6 +176,9 @@ pub enum Error {
     #[error("tmux is not available on {host}, where the work would open")]
     TmuxMissing { host: String },
     // keep-sorted end
+    /// A move nobody reviews met something a person should decide.
+    #[error(transparent)]
+    Unattended(#[from] super::unattended::Refusal),
     #[error("The worker running this move stopped before it finished")]
     WorkerStopped,
     #[error("The space is no longer open on {host}")]

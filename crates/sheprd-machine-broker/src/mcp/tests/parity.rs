@@ -209,7 +209,7 @@ fn guest_transfer_round_trip() {
             })
         }
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_dir::private_dir();
     let path = dir
         .path()
         .join("literal $(false) ' file")

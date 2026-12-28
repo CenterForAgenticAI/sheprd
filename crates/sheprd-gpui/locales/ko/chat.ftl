@@ -46,6 +46,7 @@ chat-composer-closed = 에이전트가 프롬프트를 받을 수 없습니다
 chat-composer-restart = { $agent }이(가) 종료되었습니다. 프롬프트를 보내면 다시 시작합니다
 chat-read-only-hint = 이 대화는 터미널에서 이어 가세요.
 chat-reply-in-terminal = 터미널에서 답하기
+chat-run-unsupported = 이 채팅은 명령을 실행할 수 없습니다. 새 채팅을 시작하세요
 chat-next-label = 다음
 chat-next-hint = 길게 누르거나 Alt-클릭하여 초안에 추가
 chat-next-all = 모두 추가

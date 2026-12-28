@@ -248,7 +248,7 @@
       case "chart":
         return renderChart(spec);
       case "diagram":
-        return renderCodeBox(spec.source || "", spec.language || "mermaid", true);
+        return renderDiagram(spec, ctx);
       case "code":
         return renderCodeBox(spec.text || "", spec.language || "code", false);
       case "progress":
@@ -636,6 +636,55 @@
     return box;
   }
 
+  // The source shows only when it does not draw, or when asked for. While a
+  // changed diagram draws, the one before it stays in its place.
+  function renderDiagram(spec, ctx) {
+    const source = spec.source || "";
+    const language = spec.language || "mermaid";
+    const box = renderCodeBox(source, language, true);
+    const diagrams = ctx.diagrams;
+    if (!diagrams) return box;
+    const place = diagrams.next++;
+    const shown = diagrams.places[place] || (diagrams.places[place] = { drawn: null, source: false });
+    const [head, pre] = box.children;
+    const label = `${language} diagram`;
+    let picture = null;
+
+    const toggle = el("button", "luau-code-copy luau-diagram-toggle", "");
+    toggle.type = "button";
+    const arrange = () => {
+      pre.hidden = Boolean(picture) && !shown.source;
+      if (picture) picture.hidden = shown.source;
+      toggle.hidden = !picture;
+      toggle.textContent = shown.source ? "Diagram" : "Source";
+    };
+    toggle.addEventListener("click", () => {
+      shown.source = !shown.source;
+      arrange();
+    });
+    const showDrawn = drawn => {
+      picture?.remove();
+      picture = drawn ? window.SheprdDiagrams.picture(drawn, label) : null;
+      if (picture) box.appendChild(picture);
+      arrange();
+    };
+
+    const actions = el("div", "luau-diagram-actions");
+    actions.append(toggle, head.children[1]);
+    head.appendChild(actions);
+    let settled = false;
+    diagrams.draw(shown, language, source, drawn => {
+      settled = true;
+      shown.drawn = drawn;
+      showDrawn(drawn);
+    });
+    if (!settled) {
+      showDrawn(shown.drawn);
+      if (picture) picture.dataset.stale = "true";
+    }
+    return box;
+  }
+
   function renderProgress(spec) {
     const track = el("div", "luau-progress");
     track.setAttribute("role", "progressbar");
@@ -905,6 +954,7 @@
       look: "card",
       send: options?.send || (() => {}),
       drafts: options?.drafts || null,
+      diagrams: options?.diagrams || null,
       answered: options?.answered !== false,
       beginDrag: options?.beginDrag || null,
       endDrag: options?.endDrag || null
@@ -972,7 +1022,8 @@
     return bar;
   }
 
-  function createHost(workerFactory) {
+  function createHost(workerFactory, diagramWorkerFactory) {
+    const diagrams = window.SheprdDiagrams?.create(diagramWorkerFactory) || null;
     let worker = null;
     let nextRun = 0;
     const slots = new Map();
@@ -1025,6 +1076,11 @@
       worker.postMessage({ type: "send", key: slot.key, run: slot.run, msg });
     }
 
+    // Drops the slot's diagrams from `from` on, and what they wait for.
+    function dropDiagrams(slot, from) {
+      for (const place of slot.diagrams.splice(from)) diagrams?.cancel(place);
+    }
+
     function cleanupDrag(slot) {
       if (slot.endDragCleanup) {
         slot.endDragCleanup();
@@ -1063,6 +1119,7 @@
       slot.sent = 0;
       slot.heard = 0;
       slot.drafts.clear();
+      dropDiagrams(slot, 0);
       slot.notice = null;
       paint(slot);
       paintNotice(slot);
@@ -1110,16 +1167,20 @@
           slot.pendingPaint = true;
           return;
         }
+        const drawing = diagrams && { draw: diagrams.draw, places: slot.diagrams, next: 0 };
         render(slot.stageEl, slot.tree, {
           send: msg => send(slot, msg),
           drafts: slot.drafts,
+          diagrams: drawing,
           answered: slot.heard >= slot.sent,
           beginDrag: () => beginDrag(slot),
           endDrag: () => endDrag(slot)
         });
+        if (drawing) dropDiagrams(slot, drawing.next);
         return;
       }
 
+      dropDiagrams(slot, 0);
       const box = el("div", "luau-status-box");
       if (slot.status === "starting") {
         box.dataset.kind = "loading";
@@ -1158,6 +1219,7 @@
           sent: 0,
           heard: 0,
           drafts: new Map(),
+          diagrams: [],
           notice: null,
           showCode: false,
           dragging: false,
@@ -1257,6 +1319,7 @@
       for (const [key, slot] of Array.from(slots.entries())) {
         if (key.startsWith(prefix)) {
           cleanupDrag(slot);
+          dropDiagrams(slot, 0);
           slots.delete(key);
           worker?.postMessage({ type: "drop", key });
         }
@@ -1266,6 +1329,7 @@
     function clear() {
       for (const slot of slots.values()) cleanupDrag(slot);
       slots.clear();
+      diagrams?.clear();
       if (worker) {
         worker.terminate();
         worker = null;

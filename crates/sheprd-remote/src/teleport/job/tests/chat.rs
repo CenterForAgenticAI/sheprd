@@ -5,12 +5,13 @@ use super::*;
 use sheprd_chat_protocol::Agent;
 
 const THREAD: &str = "6f1c2b0e-3a4d-4e5f-8a9b-0c1d2e3f4a5b";
-const ENDPOINT: &str = "cb957801fc8043e793ea58ff40fc18b1";
+pub(super) const ENDPOINT: &str = "cb957801fc8043e793ea58ff40fc18b1";
 
 const CHAT: &str = r#"#!/bin/sh
 set -eu
 case "$1" in
-  --help) echo 'sheprd-acp chat-import THREAD FOLDER';;
+  --help) echo 'sheprd-acp chat-import THREAD FOLDER'; [ -f "$HOME/older" ] || echo 'chat-tell';;
+  chat-tell) printf '%s\n' "$2 $3" >> "$HOME/told"; cat > "$HOME/news"; [ -f "$HOME/answered" ] || { : > "$HOME/answered"; exit 1; };;
   chat-state) cat "$HOME/state";;
   chat-export)
     cat "$HOME/thread"
@@ -21,7 +22,7 @@ case "$1" in
 esac
 "#;
 
-fn state(idle: bool, last: u64) -> String {
+pub(super) fn state(idle: bool, last: u64) -> String {
     serde_json::json!({
         "agent": "codex", "idle": idle, "last": last, "session": "session-1", "thread": THREAD,
     })
@@ -30,7 +31,7 @@ fn state(idle: bool, last: u64) -> String {
 
 /// A chat with Codex in the source's terminal, and in the one the
 /// destination starts.
-fn chat(source: &Path, destination: &Path) {
+pub(super) fn chat(source: &Path, destination: &Path) {
     // Git and chats both name the checkout by its physical path.
     let repo = source.join("repo").canonicalize().unwrap();
     let terminal = serde_json::json!({
@@ -57,7 +58,7 @@ fn chat(source: &Path, destination: &Path) {
     }
 }
 
-fn start(fixture: &Fixture) -> Result<Outcome> {
+pub(super) fn start(fixture: &Fixture) -> Result<Outcome> {
     run(
         &fixture.source,
         &fixture.destination,

@@ -12,6 +12,8 @@ mod accounts;
 mod enterprise;
 mod host_login;
 mod installation;
+mod quotas;
+mod unused;
 pub(super) use accounts::Adding;
 pub(crate) use accounts::AdditionalAccount;
 pub(super) use enterprise::EnterpriseForm;
@@ -72,6 +74,10 @@ impl Action {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) use unused::SignIn;
+pub(crate) use unused::UnusedSignIn;
 
 impl SheprdWindow {
     pub(crate) fn github_rate_limit_message(&self) -> Option<String> {

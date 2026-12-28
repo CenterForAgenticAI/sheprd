@@ -27,6 +27,7 @@ fn badge() -> PullRequests {
         uncommitted: Vec::new(),
         rail: Default::default(),
         recap_seen: None,
+        live: None,
         absent: Vec::new(),
     }
 }

@@ -4,6 +4,8 @@
 #[cfg(target_os = "macos")]
 #[path = "cli/clipboard.rs"]
 mod clipboard;
+#[path = "cli/person_settings.rs"]
+mod person_settings;
 
 use std::{
     io::Read,

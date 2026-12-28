@@ -9,6 +9,7 @@ fn replaying_an_arrival_does_not_duplicate_or_stop_its_terminals(cx: &mut TestAp
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     let scope = cx.update(|_, cx| view.read(cx).endpoint_scope("local"));
     let outcome = Outcome {
+        chats: Vec::new(),
         source_retired: false,
         endpoint_id: "local".into(),
         workspace: Landed::New {

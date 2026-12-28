@@ -298,7 +298,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_remote_work.py
       - name: Test share viewer Markdown and Luau runtime
-        run: node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs
+        run: node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs scripts/test-share-viewer-tools.mjs
 
   checks:
     if: >-

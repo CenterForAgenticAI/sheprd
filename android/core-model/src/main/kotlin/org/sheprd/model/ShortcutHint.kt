@@ -74,10 +74,19 @@ fun TextShortcuts.hints(): List<ShortcutHint> {
  * or put in the composer to edit. [shortcut] is the id of the text shortcut it stands for,
  * whose use a tap records; null for a suggestion in words, whose label is its text.
  */
-data class NextSuggestion(val label: String, val text: String, val shortcut: String? = null) {
+data class NextSuggestion(
+    val label: String,
+    val text: String,
+    val shortcut: String? = null,
+    /** The command it runs in place of sending [text], when the chat runs commands ([Transcript.runsCommands]). */
+    val run: String? = null,
+) {
     companion object {
         /** A suggestion in words. */
-        fun plain(text: String) = NextSuggestion(text, text)
+        fun plain(text: String): NextSuggestion {
+            val step = RunStep.of(text)
+            return NextSuggestion(step?.label ?: text, text, run = step?.line)
+        }
 
         /**
          * [suggestions] as the chat offers them: each `shortcut:ID` one with a valid id

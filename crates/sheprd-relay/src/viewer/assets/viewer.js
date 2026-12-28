@@ -811,7 +811,18 @@
     let currentState = "join";
     let pinnedToBottom = true;
     let lastAgent = "";
+    // What the page draws, by key: an entry's id, or `tools:` and a turn's key.
     const rendered = new Map();
+    // How many entries the page holds, whether or not they are drawn.
+    let shownCount = 0;
+    // A turn's calls list in its pane, as in Sheprd's own chat; only the one
+    // the reader picked also draws its card in the conversation.
+    let inspectedTool = null;
+    let livePane = null;
+    let liveTurn = null;
+    // Whether the working turn's list shows, kept for later turns.
+    let liveToolsOpen = true;
+    const turnPanes = new Map();
     const expandedTools = new Set();
     const markdownSourceBlocks = new Set();
     const luauHost = window.SheprdLuauUI?.createHost?.() || null;
@@ -859,10 +870,16 @@
       historyMore = null;
       historyLoading = false;
       historyFailed = false;
+      inspectedTool = null;
+      livePane = null;
+      liveTurn = null;
+      turnPanes.clear();
+      expandedTools.clear();
     }
 
     const scroller = byId("scroller");
     const conversationEl = byId("conversation");
+    const toolDock = byId("tool-dock");
     const jumpBtn = byId("jump-latest");
     const jumpDot = byId("jump-dot");
     const jumpText = byId("jump-text");
@@ -924,11 +941,16 @@
         jumpBtn.hidden = true;
         jumpDot.hidden = true;
         jumpText.textContent = "Jump to latest";
-      } else if (rendered.size > 0) {
+      } else if (shownCount > 0) {
         jumpBtn.hidden = false;
       }
     }, { passive: true });
     jumpBtn.addEventListener("click", () => scrollToBottom(true));
+    // The docked pane and the window change the scroller's height, which must
+    // not leave a reader following the newest messages short of them.
+    new ResizeObserver(() => {
+      if (pinnedToBottom && currentState === "live") scroller.scrollTop = scroller.scrollHeight;
+    }).observe(scroller);
 
     function stopWorker() {
       if (worker) {
@@ -976,7 +998,9 @@
       nextSteps.replaceChildren();
       nextSteps.hidden = true;
       rendered.clear();
-      expandedTools.clear();
+      shownCount = 0;
+      toolDock.hidden = true;
+      byId("tool-dock-pane").replaceChildren();
       markdownSourceBlocks.clear();
       luauHost?.clear();
       byId("working-row").hidden = true;
@@ -1090,7 +1114,7 @@
       byId("continue").hidden = !continueLink;
       if (!continueLink) byId("continue-note").hidden = true;
 
-      const hasTranscript = rendered.size > 0;
+      const hasTranscript = shownCount > 0;
       const showTranscript =
         name === "live" ||
         name === "snapshot" ||
@@ -1100,6 +1124,7 @@
       byId("conversation-wrap").hidden = !showTranscript;
       byId("scope").hidden = !showTranscript;
       byId("readonly-footer").hidden = !showTranscript;
+      toolDock.hidden = !showTranscript || !livePane;
 
       byId("scope-text").textContent =
         name === "snapshot"
@@ -1265,6 +1290,81 @@
       return card;
     }
 
+    function toolPane(live, element) {
+      return window.SheprdTools.createPane({
+        labels: TOOL_LABELS,
+        kindIcon: toolKindIcon,
+        icon: d => svgEl([["path", { d }]]),
+        inspect: inspectTool,
+        toggle: open => {
+          if (live) liveToolsOpen = open;
+          else if (open) element().scrollIntoView({ block: "nearest" });
+        }
+      });
+    }
+
+    // Shows a call's card at its place in the conversation, or hides it when
+    // it is the one already shown.
+    function inspectTool(id) {
+      if (!lastTranscript) return;
+      if (inspectedTool !== null) expandedTools.delete(inspectedTool);
+      inspectedTool = inspectedTool === id ? null : id;
+      if (inspectedTool !== null) expandedTools.add(id);
+      render(lastTranscript, epochShown, true);
+      if (inspectedTool === null) return;
+      pinnedToBottom = false;
+      rendered.get(id)?.el.scrollIntoView({ block: "center" });
+    }
+
+    // Updates the working turn's pane above the footer and returns the
+    // finished turns, each with its pane, by the entry they end at.
+    function syncToolPanes(visible, working) {
+      const turns = window.SheprdTools.turnsOf(visible, working);
+      const live = turns.find(turn => turn.live);
+      // A turn whose first call changed, as when an earlier page brought more
+      // of its calls, is still the same turn.
+      const holds = (turn, key) => turn.calls.some(call => call.id === key);
+      if (liveTurn !== null && !(live && holds(live, liveTurn))) {
+        // The turn is over: its call folds away with it.
+        const ended = turns.find(turn => holds(turn, liveTurn));
+        if (inspectedTool !== null && ended && holds(ended, inspectedTool)) {
+          expandedTools.delete(inspectedTool);
+          inspectedTool = null;
+        }
+        livePane = null;
+      }
+      liveTurn = live ? live.key : null;
+      if (live) {
+        if (!livePane) {
+          livePane = toolPane(true);
+          livePane.setOpen(liveToolsOpen);
+          byId("tool-dock-pane").replaceChildren(livePane.el);
+        }
+        toolDock.hidden = false;
+        livePane.update(live.calls, inspectedTool);
+      } else {
+        toolDock.hidden = true;
+        byId("tool-dock-pane").replaceChildren();
+      }
+
+      const ends = new Map();
+      const previous = new Map(turnPanes);
+      turnPanes.clear();
+      for (const turn of turns) {
+        if (turn.live) continue;
+        const known = previous.has(turn.key)
+          ? turn.key
+          : turn.calls.map(call => call.id).find(id => previous.has(id));
+        let pane = previous.get(known);
+        if (!pane) {
+          pane = toolPane(false, () => pane.el);
+        }
+        turnPanes.set(turn.key, pane);
+        ends.set(turn.end, { ...turn, pane });
+      }
+      return ends;
+    }
+
     function buildEntryElement(entry, ctx) {
       const { kind } = entry;
       const article = document.createElement("article");
@@ -1319,6 +1419,8 @@
 
       if (kind.type === "tool") {
         body.appendChild(buildToolCard(entry.id, kind));
+      } else if (kind.type === "tools") {
+        body.appendChild(entry.pane.el);
       } else {
         const prose = document.createElement("div");
         prose.className = "prose-entry text-[14.5px] leading-[1.6] text-ink";
@@ -1407,7 +1509,7 @@
       if (!worker || historyLoading) return;
       historyLoading = true;
       historyFailed = false;
-      updateHistory(lastTranscript?.truncated, rendered.size);
+      updateHistory(lastTranscript?.truncated, shownCount);
       worker.postMessage("older");
     });
 
@@ -1433,13 +1535,13 @@
           return;
         }
       }
-      updateHistory(lastTranscript?.truncated, rendered.size);
+      updateHistory(lastTranscript?.truncated, shownCount);
     }
 
     function render(transcript, epoch, prepended = false) {
       lastTranscript = transcript;
       const wasAtBottom = pinnedToBottom;
-      const prevCount = rendered.size;
+      const prevCount = shownCount;
       // Keep the reader's place when earlier messages are added above.
       const fromBottom = scroller.scrollHeight - scroller.scrollTop;
       const agentName = transcript.agent || "Agent";
@@ -1470,13 +1572,27 @@
       }
       liveShown = live;
       const visible = older.concat(live);
+      shownCount = visible.length;
       updateHistory(transcript.truncated, visible.length);
 
-      byId("msg-count").textContent =
-        visible.length === 1 ? "1 message" : `${visible.length} messages`;
+      const messages = visible.filter(entry => entry.kind.type !== "tool").length;
+      byId("msg-count").textContent = messages === 1 ? "1 message" : `${messages} messages`;
+
+      // What the conversation draws: messages, the call the reader picked,
+      // and a finished turn's pane where the turn ends.
+      const turnActive =
+        (currentState === "live" || currentState === "reconnecting") &&
+        (agentState === "working" || agentState === "starting");
+      const ends = syncToolPanes(visible, turnActive);
+      const items = [];
+      for (const entry of visible) {
+        if (entry.kind.type !== "tool" || entry.id === inspectedTool) items.push(entry);
+        const turn = ends.get(entry.id);
+        if (turn) items.push({ id: `tools:${turn.key}`, kind: { type: "tools" }, turn, pane: turn.pane });
+      }
 
       // Reconcile DOM incrementally by entry.id so live WS updates never flicker or wipe selection.
-      const keepIds = new Set(visible.map(entry => entry.id));
+      const keepIds = new Set(items.map(entry => entry.id));
       for (const [id, item] of rendered.entries()) {
         if (!keepIds.has(id)) {
           item.el.remove();
@@ -1493,17 +1609,17 @@
 
       let prevSide = null;
       let mutated = false;
-      for (let idx = 0; idx < visible.length; idx++) {
-        const entry = visible[idx];
+      for (let idx = 0; idx < items.length; idx++) {
+        const entry = items[idx];
         const thisSide = sideOf(entry.kind);
         const speaker = prevSide !== thisSide;
         const hasPrev = idx > 0;
-        const hasNext = idx < visible.length - 1 || isWorking;
+        const hasNext = idx < items.length - 1 || isWorking;
         prevSide = thisSide;
 
         let json = entryJson.get(entry);
         if (json === undefined) {
-          json = JSON.stringify(entry);
+          json = JSON.stringify([entry.id, entry.kind]);
           entryJson.set(entry, json);
         }
         const signature = JSON.stringify({
@@ -1552,6 +1668,9 @@
         rendered.set(entry.id, { signature, el: nextEl });
       }
 
+      // Drawn once in the page, where a list can keep its scroll position.
+      for (const { calls, pane } of ends.values()) pane.update(calls, inspectedTool);
+
       if (!prepended) effectsReady = true;
       const latest = visible[visible.length - 1];
       if (window.SheprdRich) {
@@ -1595,7 +1714,7 @@
         if (data.pages !== undefined) {
           pages = data.pages === true;
           historyLoading = false;
-          if (lastTranscript) updateHistory(lastTranscript.truncated, rendered.size);
+          if (lastTranscript) updateHistory(lastTranscript.truncated, shownCount);
         }
         if (data.page !== undefined) receivePage(data.page, data.epoch);
         if (data.transcript) {

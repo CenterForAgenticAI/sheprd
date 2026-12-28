@@ -11,7 +11,7 @@
 use super::ActivityPanel;
 use crate::{
     SheprdWindow,
-    orchestrator::{Item, Provider},
+    orchestrator::{Item, ItemKey, Provider},
 };
 use chrono::{DateTime, Utc};
 use gpui::App;
@@ -39,7 +39,7 @@ impl Counts {
     /// One view's items added to the counts, skipping what `seen` holds.
     /// A copy already counted still offers its time, since views sync on
     /// their own and a later one may hold the newer copy.
-    pub(super) fn add(&mut self, seen: &mut HashSet<String>, items: &[Item]) {
+    pub(super) fn add<'a>(&mut self, seen: &mut HashSet<&'a ItemKey>, items: &'a [Item]) {
         for item in items {
             if !open(item) {
                 continue;
@@ -49,7 +49,7 @@ impl Counts {
             } else {
                 &mut self.issues
             };
-            let new = seen.insert(item.key.canonical());
+            let new = seen.insert(&item.key);
             let changed = item.updated_at.or(item.created_at);
             count.items += usize::from(new);
             count.latest = count.latest.max(changed);

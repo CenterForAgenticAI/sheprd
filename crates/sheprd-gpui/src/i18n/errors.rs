@@ -79,6 +79,7 @@ mod system_load;
 pub(crate) mod tests;
 mod update_password;
 mod updater;
+pub(crate) use updater::retry_time;
 mod usage;
 mod vcs;
 mod windows_host;

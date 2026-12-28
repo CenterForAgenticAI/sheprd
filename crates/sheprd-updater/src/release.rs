@@ -327,13 +327,19 @@ fn request_exact(
 ) -> Result<ureq::http::Response<ureq::Body>> {
     let agent: ureq::Agent = request_config(profile).into();
     request_with(url, cancel, |url, accept| {
-        agent
+        let response = agent
             .get(url)
             .header("User-Agent", "sheprd-updater")
             .header("Accept", accept)
             .header("Accept-Encoding", "identity")
             .call()
-            .map_err(|source| Error::Http(Box::new(source)))
+            .map_err(|source| Error::Http(Box::new(source)))?;
+        super::quota::record(
+            response.status().as_u16(),
+            response.headers(),
+            chrono::Utc::now(),
+        );
+        Ok(response)
     })
 }
 
