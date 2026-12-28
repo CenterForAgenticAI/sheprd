@@ -39,6 +39,7 @@ mod thread;
 mod totals;
 mod watch;
 mod watchdog;
+mod woken;
 mod worktree_rail;
 
 pub(crate) use compact::entry_size;
