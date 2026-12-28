@@ -81,3 +81,40 @@ fn an_idle_view_rests_later_than_a_sleeping_one_and_a_busy_one_never() {
     view.transcript.asleep = true;
     assert!(rest_after(&view, "idle").unwrap() < idle);
 }
+
+#[test]
+fn the_first_key_after_a_rest_finds_the_prompts_before_it() {
+    use crossterm::event::{KeyCode, KeyEvent};
+
+    let mut view = resting();
+    let (outbox, session) = crate::session::Outbox::new(4);
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![Entry {
+        id: EntryId(1),
+        kind: EntryKind::User {
+            text: "earlier".into(),
+            files: 0,
+            note: None,
+            guest: None,
+        },
+    }];
+    outbox
+        .try_send(ServerMessage::Snapshot {
+            cursor: cursor(2),
+            transcript: Box::new(transcript),
+        })
+        .unwrap();
+    assert_eq!(restore(&session, &mut view), None);
+    assert!(!view.resting);
+    view.key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(view.composer.text, "earlier");
+}
+
+#[test]
+fn a_session_that_ends_as_the_view_comes_back_closes_it() {
+    let mut view = resting();
+    let (outbox, session) = crate::session::Outbox::new(4);
+    let reason = ByeReason::Exiting;
+    outbox.try_send(ServerMessage::Bye { reason }).unwrap();
+    assert_eq!(restore(&session, &mut view), Some(ByeReason::Exiting));
+}

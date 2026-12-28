@@ -128,3 +128,30 @@ fn a_return_is_not_spent_on_what_was_known_before_a_reconnect() {
     assert_eq!(commands(&mut session, 45, true), both);
     assert!(commands(&mut session, 45, true).is_empty());
 }
+
+#[test]
+fn a_wake_lost_with_its_connection_goes_out_again() {
+    let mut session = live(true);
+    session.transcript.idle_sleep = None;
+    assert_eq!(commands(&mut session, 45, true), [Command::Wake]);
+    greet(&mut session, true);
+    let sent = sync(&mut session, 45, true);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, Command::Wake);
+    // Once answered, a chat that slept again stays asleep.
+    let id = sent[0].1;
+    session
+        .receive(ServerMessage::Ack { id, rejected: None })
+        .unwrap();
+    greet(&mut session, true);
+    assert!(commands(&mut session, 45, true).is_empty());
+}
+
+#[test]
+fn a_lost_wake_is_dropped_once_the_person_left() {
+    let mut session = live(true);
+    assert_eq!(commands(&mut session, 45, true), [Command::Wake]);
+    assert!(commands(&mut session, 45, false).is_empty());
+    greet(&mut session, true);
+    assert!(commands(&mut session, 45, false).is_empty());
+}

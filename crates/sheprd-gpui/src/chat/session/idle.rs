@@ -15,6 +15,8 @@ pub(super) struct Idle {
     engaged: bool,
     /// The person came to the chat and its agent has not been seen awake.
     returned: bool,
+    /// The wake sent for that, until the chat answers it.
+    waking: Option<CommandId>,
 }
 
 impl Idle {
@@ -22,6 +24,15 @@ impl Idle {
     pub(super) fn begin(&mut self) {
         self.settled = None;
         self.current = false;
+        // One sent as the last connection dropped may never have arrived.
+        self.returned |= self.waking.take().is_some();
+    }
+
+    /// The chat answered a command.
+    pub(super) fn answered(&mut self, id: CommandId) {
+        if self.waking == Some(id) {
+            self.waking = None;
+        }
     }
 
     /// A snapshot arrived.
@@ -44,6 +55,7 @@ impl Session {
         if engaged != self.idle.engaged {
             self.idle.engaged = engaged;
             self.idle.returned = engaged;
+            self.idle.waking = None;
         }
         if !self.live() || self.transcript.read_only {
             return;
@@ -59,10 +71,14 @@ impl Session {
             // Another desktop may change it from here on, and its choice stands.
             self.idle.settled = Some(minutes);
         }
-        if self.idle.returned
-            && ((current && !self.transcript.asleep) || self.send_quietly(Command::Wake, &mut send))
-        {
+        if !self.idle.returned {
+            return;
+        }
+        if current && !self.transcript.asleep {
             self.idle.returned = false;
+        } else if self.send_quietly(Command::Wake, &mut send) {
+            self.idle.returned = false;
+            self.idle.waking = self.quiet.last().copied();
         }
     }
 

@@ -128,6 +128,19 @@ fn attach(inputs: &Sender<Input>, since: Option<Cursor>) -> Receiver<ServerMessa
     receiver
 }
 
+/// Takes in the conversation again before a key acts on it, as recalling a
+/// prompt does. The session answers at once, or the key goes on without it.
+fn restore(session: &Receiver<ServerMessage>, view: &mut View) -> Option<ByeReason> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while view.resting {
+        let message = session.recv_deadline(deadline).ok()?;
+        if let Received::Closed(reason) = view.receive(message) {
+            return Some(reason);
+        }
+    }
+    None
+}
+
 /// Terminal events, then the read error that ended them, if any.
 fn terminal_events() -> std::io::Result<Receiver<std::io::Result<Event>>> {
     let (sender, receiver) = bounded(256);
@@ -249,6 +262,9 @@ fn event_loop(
                 quiet = None;
                 if view.resting {
                     session = attach(inputs, None);
+                    if let Some(reason) = restore(&session, &mut view) {
+                        return Ok(Ended::Session(reason));
+                    }
                 }
                 match event {
                 Event::Key(key) => match view.key(key) {
