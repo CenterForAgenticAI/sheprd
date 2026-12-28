@@ -3,7 +3,7 @@
 
 settings-webhooks-title = Receive webhooks
 settings-webhooks-description = Let GitHub tell this computer what changed, through your relay, to start automations and refresh pull requests.
-settings-webhooks-note = GitHub can reach this computer through your relay. Unless the relay has its own web zone, it can read what it passes on: pull request titles, descriptions, comments and commit messages. It keeps none of it, and Sheprd refuses anything GitHub did not sign.
+settings-webhooks-note = GitHub reaches this computer through your first relay. Unless that relay has its own web zone, whoever runs it, Sheprd for its public relays, could read what GitHub sends about the repositories you connect, private ones too: pull request text, comments and the code they quote, commit messages, file names, check results, and people's names and emails. It never sees your chats, your terminals or your GitHub sign-in. The relay software keeps none of it, and Sheprd refuses anything GitHub did not sign.
 # How it stands, under the switch: a title, then one of the lines below.
 settings-webhooks-status = Status
 settings-webhooks-off = Off. Sheprd checks GitHub on a timer.

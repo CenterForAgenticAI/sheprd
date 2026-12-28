@@ -14,6 +14,7 @@ plan; the relay, its deployment, and the signed list are described in
 | Asked when pairing, idle until needed | While `[remote] relays` is unset, the pairing dialog asks "Enable relays?" before asking the daemon for a QR (`remote/dialog/relays.rs`), with Enable relays first. Enabling writes Sheprd's relays as the signed list named them when the build was made (`app::config::sheprd_relays`, kept equal to `website/site/relays.json` by a test), with their pins, and waits for the restarted daemon to report them before the QR, so the restart never cuts a pairing short; "Only this network" writes `relays = []`. Either is saved, so it is asked once. The daemon connects to a relay only while someone can dial in: a paired device or fleet computer that gave its relay keys, or an open pairing dial (`relay::Relays::needed`); until then each stands by (`standby` in `sheprd remote status`), and the daemon never contacts sheprd.org. Decided by the maintainer on 2026-12-03, replacing Settings-only opt-in. |
 | Admission | Open: no listen token, since users have no way to get one. Phones never need one either way. |
 | Trust | Settings saves each relay's signed QUIC pin with it, and the daemon refuses a relay whose `/v1/info` reports another. |
+| Webhooks | On, at each relay's own name (`RELAY_WEBHOOKS=on`), since most people have no relay of their own. The relay can read these deliveries, unlike everything else it carries; it keeps and logs none. A computer uses them only once its **Receive webhooks** switch is on, where Settings says so. Decided by the maintainer on 2026-12-28. |
 
 ## Before deploying
 
@@ -103,6 +104,34 @@ sizes, never content) and where to report abuse.
 - **Abuse.** Ban ranges by hand in `/opt/sheprd-relay/bans/list`. Web
   shares are not on yet: the [runbook](web-share-runbook.md) turns them on
   and takes one host down (`bans/web-hosts`).
+- **Webhooks** ([plan](webhooks-plan.md)) are on at `sfo3` and `ams3`
+  since 2026-12-28, and off on a new droplet. Turn them on one relay at a
+  time, with an image of 8a1c45f891 or later. On a droplet made before
+  that, its proxy must stop logging addresses first, since a webhook's
+  holds a secret:
+
+  ```sh
+  region=sfo3; host=$region.relay.sheprd.org
+  scp deploy/relay/Caddyfile root@$host:/opt/sheprd-relay/Caddyfile.new
+  ```
+
+  Then on the droplet, as root:
+
+  ```sh
+  cd /opt/sheprd-relay
+  cp -p compose.env compose.env.before && cp -p .env .env.before
+  cp -p Caddyfile Caddyfile.before
+  diff Caddyfile Caddyfile.new          # the log filter, and /metrics compressed
+  cat Caddyfile.new > Caddyfile && rm Caddyfile.new
+  docker compose --env-file compose.env up -d --force-recreate caddy
+  grep -q '^RELAY_WEBHOOKS=' .env || echo 'RELAY_WEBHOOKS=on' >> .env
+  ./start.sh
+  curl -fsS https://<REGION>.relay.sheprd.org/v1/info | jq '{pin: .quic.pin, webhooks}'
+  ```
+
+  `webhooks` must be `true` and the pin the one from before. To turn them
+  off, remove the line from `.env` and run `start.sh`: computers then say
+  that the relay takes no webhooks, and GitHub's deliveries to it fail.
 
 ## Later
 
