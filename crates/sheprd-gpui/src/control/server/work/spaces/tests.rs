@@ -504,7 +504,9 @@ fn creates_herdr_1_space_guards_concurrent_creation_slot_and_sanitizes_errors(
             match step {
                 CreateStep::WaitingHerdr(wait) => wait,
                 CreateStep::Done(other) => panic!("expected WaitingHerdr, got {other:?}"),
-                CreateStep::WaitingKept(_) => panic!("expected WaitingHerdr"),
+                CreateStep::AwaitingCore(..) | CreateStep::WaitingKept(_) => {
+                    panic!("expected WaitingHerdr")
+                }
             }
         })
     });
