@@ -189,7 +189,7 @@ impl HookSteer {
 
 impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
-    fn steers_now(&self) -> bool {
+    pub(super) fn steers_now(&self) -> bool {
         self.can_steer
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
@@ -266,6 +266,8 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn save_hold(&mut self, receipt: Option<CommandId>) -> Result<(), Rejection> {
+        // Even when nothing is left to hold, or it cannot be saved.
+        self.stop_stands();
         self.hook_steer.clear_pending();
         self.budget.plan.sending.clear();
         let changed = self.transcript.queued.iter().any(|q| !q.held);
