@@ -79,6 +79,8 @@ pub(in crate::settings_window) struct RemoteSettings {
     sharing: Option<Subscription>,
     /// The push relay's explanation, asked before it turns on.
     pub(in crate::settings_window) push_relay: push_relay::Ask,
+    /// Receive webhooks' "How it works", open or closed.
+    webhooks_how: crate::motion::Toggle,
     /// The last Send Test Push.
     pub(in crate::settings_window) test_push: TestPushState,
     /// Full DigitalOcean Sheprd server + relay deployment state.

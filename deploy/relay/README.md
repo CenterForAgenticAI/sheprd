@@ -444,14 +444,17 @@ Public Suffix List entry, and no listen token. Computers use it once
 **Settings > Remote control > Receive webhooks** is on and this relay is
 their first.
 
-Unlike sessions, webhooks cross the relay readable: pull request titles,
-descriptions, comments, and commit messages. The relay keeps none and logs
-none. Say so to the people who use your relay, and do not add an access log
-to the proxy: the URLs hold secrets. Droplets made before this setting log
-the URL of a request that arrives while the relay restarts: replace their
-`Caddyfile` with the current one first, then run `docker compose --env-file
-compose.env up -d --force-recreate caddy`. A relay with a web zone carries them
-unread instead, and computers then prefer that.
+Unlike sessions, webhooks cross the relay readable: pull request text,
+comments with the code they are on, commit messages, file names, check output,
+and people's names and emails. The relay keeps none and logs none. Say so to
+the people who use your relay, and do not add an access log to the proxy: the
+URLs hold secrets. GitHub keeps sending until a repository is removed under
+**Webhooks** in Sheprd, even with **Receive webhooks** or `RELAY_WEBHOOKS` off
+again: the deliveries then fail, but still arrive here. Droplets made before
+this setting log the URL of a request that arrives while the relay restarts:
+replace their `Caddyfile` with the current one first, then run `docker compose
+--env-file compose.env up -d --force-recreate caddy`. A relay with a web zone
+carries them unread instead, and computers then prefer that.
 
 ## Capacity and deployment notes
 
