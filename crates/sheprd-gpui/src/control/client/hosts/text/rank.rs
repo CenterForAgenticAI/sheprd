@@ -86,7 +86,9 @@ fn reason(block: TeleportBlock) -> &'static str {
         TeleportBlock::Moving => "the window is moving other work",
         TeleportBlock::Paused => "it is paused",
         TeleportBlock::NotScriptable => "Sheprd cannot run scripts on it",
-        TeleportBlock::SameMachine => "it is a machine already listed under another name",
+        TeleportBlock::SameMachine => {
+            "it is the machine the work is on, under another name or session"
+        }
         TeleportBlock::Offline => "it is offline",
     }
 }

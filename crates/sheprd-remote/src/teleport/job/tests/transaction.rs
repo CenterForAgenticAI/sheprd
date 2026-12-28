@@ -15,6 +15,7 @@ use std::{
 };
 
 mod chat;
+mod unattended;
 
 fn git(dir: &Path, args: &[&str]) {
     let output = sheprd_client::new_command("git")

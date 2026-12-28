@@ -375,7 +375,7 @@ The remote Herdr 2 shim also supports `tab [list]`,
 `tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list`,
 `worktree create [BRANCH] [--base BRANCH]`, `worktree open|delete`, `notes list|get|set|clear`,
 `progress PERCENT|busy|done|failed [PERCENT]|clear [--label TEXT]`,
-`scripts setup|run`, `checkpoint restore [ID]`, `teleport --to HOST`, and
+`scripts setup|run`, `checkpoint restore [ID]`, `teleport` (all its forms), and
 `fan-out PROMPT [--agent KIND[:N]]...`. These require Python 3 and a driving
 tab in a connected window. `--window ID` must name a window holding that
 terminal on that host; dialogs require its host selected and retain normal
@@ -675,6 +675,7 @@ what Sheprd shows or keeps.
 | Clear dotted Spaces rows left for closed or removed worktrees (only the reopen entry goes; no folder is touched, nothing to confirm) | `sheprd space closed list --json`, then `sheprd space closed forget --gone --dry-run`, `sheprd space closed forget --gone`, `sheprd space closed forget --repo PATH --merged`, or `sheprd space closed forget ID...` |
 | Find what keeps a remote host busy: SSH commands per host and app feature, last minute and total | `sheprd host calls --json` |
 | See whether another computer has more room for this worktree (`sampled: false` means unknown, not idle; `teleport_block` says why it cannot move there) | `sheprd host rank --json` |
+| Go on with long work on a less busy computer, when the person allowed automatic moves (see below) | `sheprd teleport --to auto --dry-run`, then as the last thing of your turn `sheprd teleport --to auto --when-idle --yes`; `sheprd teleport status`, `sheprd teleport cancel` |
 | Silence a whole host's notifications | `sheprd host mute studio` |
 | Keep a host, a tag group, or all remote hosts listed but stop connecting, then reconnect | `sheprd host pause studio`, `sheprd host resume studio`, `sheprd host pause --tag work`, `sheprd host resume --tag work`, `sheprd host pause --all`, `sheprd host resume --all` |
 | Update the Sheprd app on another machine, everywhere, or across the whole fleet (the user confirms once in Sheprd) | `sheprd host update studio`, `sheprd host update --all`, `sheprd fleet update` |
@@ -795,8 +796,21 @@ conversion on Herdr 2 currently needs a local Claude process with an exact
 session record; Herdr 1 integration installation does not establish Herdr 2
 session identity.
 
+Move your own worktree with `teleport --to auto --when-idle --yes` only when
+all of these hold: long work is left (many builds or test runs, not a last
+fix), `teleport --to auto --dry-run` names a host, and nothing you need lives
+only on this computer: a running server, simulator or device, an ignored file
+such as `.env`, a build you are about to use, a hardware key. Commit or
+finish an edit first and stop your background shells. Then run it and end
+your turn at once, since the move waits for you to be idle. A message from
+Sheprd, not from the person, tells you where you are now: go on with the
+task, there or here. Build caches and ignored files stay behind, so rebuild
+first. When it stays, do not queue it again for the same reason. When it is
+off, do not ask the person to turn it on unless they raised it, and never
+edit the setting yourself.
+
 Some commands only open the app's dialog and the user confirms there:
-restoring a checkpoint, teleporting a worktree, fanning out a prompt, running
+restoring a checkpoint, teleporting a worktree without `--yes`, fanning out a prompt, running
 a worktree script the app has not seen, creating or destroying cloud
 machines, adding a cloud machine, and approving an automation script. Say so
 when you run one, instead of waiting for it to finish. Run

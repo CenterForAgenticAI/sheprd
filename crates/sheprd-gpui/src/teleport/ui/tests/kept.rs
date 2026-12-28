@@ -16,6 +16,7 @@ fn panes(id: &str) -> Panes {
 
 fn outcome(workspace: Landed) -> Outcome {
     Outcome {
+        chats: Vec::new(),
         source_retired: true,
         endpoint_id: "local".into(),
         workspace,

@@ -680,7 +680,7 @@ impl SheprdWindow {
     /// attached anew; nothing is started or replayed.
     pub(super) fn poll_core_hubs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = self.forget_stale_core_hosts(cx);
-        if self.dispatch_sampling()
+        if self.picking_host()
             && self.config.terminal_backend != crate::config::TerminalBackend::Tmux
         {
             let hosts: Vec<_> = self

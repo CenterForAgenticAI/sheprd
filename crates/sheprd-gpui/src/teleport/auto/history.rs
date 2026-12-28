@@ -9,43 +9,85 @@ use crate::{
 };
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Moves kept across every worktree; the oldest go first beyond this. Moves
 /// older than a [`DAY`] count for nothing and go anyway.
 const MAX_MOVES: usize = 512;
 /// Bytes in one name. A worktree with a longer one never moves by itself.
 const MAX_FIELD_BYTES: usize = 512;
+/// Remotes kept of one repository, `origin` first. One beyond them can only
+/// go unrecognised where the repository also has another name.
+const MAX_REMOTES: usize = 8;
+/// The names in a move: its remotes, repository and branch, and two hosts
+/// with their machines.
+const MAX_FIELDS: usize = MAX_REMOTES + 6;
 /// JSON escapes a byte in at most six, plus names and punctuation.
-const MAX_FILE_BYTES: u64 = (MAX_MOVES * (5 * 6 * MAX_FIELD_BYTES + 128) + 64) as u64;
+const MAX_FILE_BYTES: u64 = (MAX_MOVES * (MAX_FIELDS * 6 * MAX_FIELD_BYTES + 256) + 64) as u64;
+/// Between two tries to save what could not be saved.
+const SAVE_AGAIN: Duration = Duration::from_secs(1);
 const FILE: &str = "automatic-moves.json";
 
 fn fits(field: &str) -> bool {
     !field.is_empty() && field.len() <= MAX_FIELD_BYTES
 }
 
-/// A worktree as every host knows it: by its repository's remote, or its
+/// A worktree as every host knows it: by its repository's remotes, or its
 /// name, and its branch. Paths and workspace IDs differ from host to host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedWorktree")]
 pub(crate) struct Worktree {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    remote: Option<String>,
+    /// All of them, as Teleport finds a repository by any: in a fork, one
+    /// host's `origin` is another's `upstream`.
+    remotes: Vec<String>,
     repo: String,
     branch: String,
+}
+
+/// A saved [`Worktree`], also by an app that kept one remote.
+#[derive(Deserialize)]
+struct SavedWorktree {
+    #[serde(default)]
+    remote: Option<String>,
+    #[serde(default)]
+    remotes: Vec<String>,
+    repo: String,
+    branch: String,
+}
+
+impl From<SavedWorktree> for Worktree {
+    fn from(saved: SavedWorktree) -> Self {
+        let mut remotes = saved.remotes;
+        if remotes.is_empty() {
+            remotes.extend(saved.remote);
+        }
+        Self {
+            remotes,
+            repo: saved.repo,
+            branch: saved.branch,
+        }
+    }
 }
 
 impl Worktree {
     /// `None` when it cannot be told apart later, as on a detached HEAD:
     /// such a worktree must not move by itself.
     pub(crate) fn new(repository: &RepoIdentity, branch: &str) -> Option<Self> {
-        let remotes = &repository.remotes;
-        let remote = remotes
+        let (origin, others): (Vec<_>, Vec<_>) = repository
+            .remotes
             .iter()
-            .find(|(name, _)| name == "origin")
-            .or_else(|| remotes.first())
-            .map(|(_, id)| id.as_str().to_owned());
+            .partition(|(name, _)| name == "origin");
+        let mut remotes: Vec<String> = Vec::new();
+        for (_, id) in origin.into_iter().chain(others) {
+            if remotes.len() < MAX_REMOTES && !remotes.iter().any(|kept| kept == id.as_str()) {
+                remotes.push(id.as_str().to_owned());
+            }
+        }
         let worktree = Self {
-            remote,
+            remotes,
             repo: repository.name.clone(),
             branch: branch.to_owned(),
         };
@@ -53,7 +95,10 @@ impl Worktree {
     }
 
     fn valid(&self) -> bool {
-        self.remote.as_deref().is_none_or(fits) && fits(&self.repo) && fits(&self.branch)
+        self.remotes.len() <= MAX_REMOTES
+            && self.remotes.iter().all(|remote| fits(remote))
+            && fits(&self.repo)
+            && fits(&self.branch)
     }
 
     /// Whether both are the same work. A shared name is enough, as a host
@@ -61,23 +106,38 @@ impl Worktree {
     /// makes both move less.
     pub(super) fn same(&self, other: &Self) -> bool {
         self.branch == other.branch
-            && (self.repo == other.repo || (self.remote.is_some() && self.remote == other.remote))
+            && (self.repo == other.repo
+                || self
+                    .remotes
+                    .iter()
+                    .any(|remote| other.remotes.contains(remote)))
     }
 }
 
-/// One automatic move, by endpoint ID.
+/// One automatic move, by endpoint ID. It is one from the decision on,
+/// whether or not it then reaches its host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Move {
     pub(crate) worktree: Worktree,
     pub(crate) from: String,
     pub(crate) to: String,
+    /// The machines those were, which other endpoint IDs may name too.
+    /// Absent in a file from before they were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from_machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) to_machine: Option<String>,
     /// Seconds since the Unix epoch.
     pub(crate) at: u64,
 }
 
 impl Move {
     fn valid(&self) -> bool {
-        self.worktree.valid() && fits(&self.from) && fits(&self.to)
+        let machines = [&self.from_machine, &self.to_machine];
+        self.worktree.valid()
+            && fits(&self.from)
+            && fits(&self.to)
+            && machines.into_iter().flatten().all(|machine| fits(machine))
     }
 }
 
@@ -102,6 +162,8 @@ pub(crate) struct History {
     /// `None` when the file could not be read, so it is never overwritten,
     /// when no worker could start, and while quitting.
     writer: Option<state_file::Writer<Saved>>,
+    /// When a failed save was last tried again.
+    retried: Option<Instant>,
 }
 
 impl Global for History {}
@@ -123,6 +185,7 @@ impl History {
             Ok((moves, writer)) => Self {
                 moves,
                 writer: Some(writer),
+                retried: None,
             },
             Err(error) => {
                 tracing::warn!(%error, "Automatic moves stay off: cannot open their history");
@@ -144,17 +207,18 @@ impl History {
         .detach();
     }
 
-    /// The moves limits are kept by, or `None` when they cannot be: the file
-    /// was unreadable, the last save failed, or this is a secondary app,
-    /// which sees neither the primary's moves nor saves its own.
+    /// The moves limits are kept by, those not saved yet included, or `None`
+    /// when they cannot be: the file was unreadable, or this is a secondary
+    /// app, which sees neither the primary's moves nor saves its own. A
+    /// failed save keeps no move from being decided, only from starting: see
+    /// [`Self::saved`].
     pub(crate) fn moves(&self) -> Option<&[Move]> {
-        let writer = self.writer.as_ref()?;
-        (writer.written() != Written::Failed && !crate::instance::is_secondary())
-            .then_some(self.moves.as_slice())
+        self.writer.as_ref()?;
+        (!crate::instance::is_secondary()).then_some(self.moves.as_slice())
     }
 
-    /// Remember `made`, before it starts. False when it cannot be, and then
-    /// it must not start.
+    /// Remember `made`, so that the next decision counts it. False when it
+    /// cannot be. It must not start before [`Self::saved`] either.
     #[must_use]
     pub(crate) fn record(&mut self, made: Move) -> bool {
         if self.moves().is_none() || !made.valid() {
@@ -172,7 +236,43 @@ impl History {
         writer.save(Saved {
             moves: self.moves.clone(),
         });
+        self.retried = None;
         true
+    }
+
+    /// Whether everything recorded is on disk, so that a restart keeps the
+    /// limits. Never waits; tries a failed save again now and then.
+    pub(crate) fn saved(&mut self, now: Instant) -> bool {
+        let Some(writer) = &self.writer else {
+            return false;
+        };
+        match writer.written() {
+            Written::Saved => true,
+            Written::Pending => false,
+            Written::Failed => {
+                let since = *self.retried.get_or_insert(now);
+                if now.saturating_duration_since(since) >= SAVE_AGAIN {
+                    self.retried = Some(now);
+                    writer.save(Saved {
+                        moves: self.moves.clone(),
+                    });
+                }
+                false
+            }
+        }
+    }
+
+    /// Takes back `made`, which never started.
+    pub(crate) fn withdraw(&mut self, made: &Move) {
+        let Some(at) = self.moves.iter().rposition(|kept| kept == made) else {
+            return;
+        };
+        self.moves.remove(at);
+        if let Some(writer) = &self.writer {
+            writer.save(Saved {
+                moves: self.moves.clone(),
+            });
+        }
     }
 
     /// Write what was recorded and stop the writer, as quitting does.

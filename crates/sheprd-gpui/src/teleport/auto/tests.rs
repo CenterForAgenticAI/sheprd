@@ -7,6 +7,10 @@ use crate::{
 };
 
 mod history;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod moves;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use moves::hosts_that_print;
 
 const NOW: u64 = 1_800_000_000;
 const MINUTE: u64 = 60;
@@ -36,6 +40,8 @@ fn moved(branch: &str, from: &str, to: &str, ago: u64) -> Move {
         worktree: worktree(branch),
         from: from.into(),
         to: to.into(),
+        from_machine: None,
+        to_machine: None,
         at: NOW - ago,
     }
 }
@@ -63,6 +69,8 @@ struct Case {
     source: &'static str,
     /// A host Teleport cannot use.
     blocked: &'static str,
+    /// Endpoints that are one machine, whose name is the second.
+    machines: Vec<(&'static str, &'static str)>,
     history: Option<Vec<Move>>,
 }
 
@@ -83,6 +91,7 @@ impl Case {
             ],
             source: "local",
             blocked: "",
+            machines: Vec::new(),
             history: Some(Vec::new()),
         }
     }
@@ -103,6 +112,11 @@ impl Case {
                 load_error: None,
                 block: (self.candidates[index].endpoint_id == self.blocked)
                     .then_some(TeleportBlock::SameMachine),
+                machine: self
+                    .machines
+                    .iter()
+                    .find(|(id, _)| *id == self.candidates[index].endpoint_id)
+                    .map(|(_, machine)| (*machine).to_owned()),
             })
             .collect();
         decide(&Request {
@@ -113,7 +127,7 @@ impl Case {
             history: self.history.as_deref(),
             now: NOW,
         })
-        .map(|target| target.endpoint_id.clone())
+        .map(|target| target.candidate.endpoint_id.clone())
     }
 
     fn host(&mut self, id: &str) -> &mut Candidate {
@@ -329,6 +343,53 @@ fn agents_deciding_at_once_do_not_pile_onto_one_host() {
         made.at -= 10 * MINUTE;
     }
     assert_eq!(case.decide(), Ok("a".into()));
+}
+
+/// One machine saved for two Herdr sessions shares its limits, whichever
+/// entry a move named, and also for a move saved without its machine.
+#[test]
+fn a_machine_listed_twice_is_one_host() {
+    let twice = |moves: Vec<Move>| Case {
+        machines: vec![("local", "local"), ("a", "ssh:big"), ("b", "ssh:big")],
+        ..Case::after(moves)
+    };
+    assert_eq!(twice(Vec::new()).decide(), Ok("a".into()));
+    // It left `b`, so it does not go back there as `a`.
+    let left = moved("feat", "b", "local", 2 * HOUR);
+    let back = Err(Stay::WouldReturn { host: "a".into() });
+    assert_eq!(twice(vec![left.clone()]).decide(), back);
+    // The entry it named is gone; its machine is not.
+    let renamed = Move {
+        from: "old".into(),
+        from_machine: Some("ssh:big".into()),
+        ..left
+    };
+    assert_eq!(twice(vec![renamed]).decide(), back);
+    let arrivals = vec![
+        moved("one", "local", "a", MINUTE),
+        moved("two", "local", "b", MINUTE),
+    ];
+    assert_eq!(
+        twice(arrivals).decide(),
+        Err(Stay::HostTaken { host: "a".into() })
+    );
+}
+
+/// What a move that never got there leaves behind is an attempt, and is
+/// called that.
+#[test]
+fn an_attempt_is_not_told_as_a_move_that_was_made() {
+    for stay in [
+        Stay::Cooldown { minutes_left: 5 },
+        Stay::DailyLimit { moves: 3 },
+        Stay::WouldReturn { host: "a".into() },
+    ] {
+        let text = stay.localize();
+        assert!(text.contains("began") && text.contains("finish"), "{text}");
+        assert!(!text.contains("already moved"), "{text}");
+    }
+    let history = Stay::HistoryUnavailable.localize();
+    assert!(history.contains("clears the limits"), "{history}");
 }
 
 #[test]

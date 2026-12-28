@@ -2,21 +2,32 @@
 //!
 //! [`decide`] is pure: the settings the person chose, the hosts Smart
 //! Dispatch ranks, and the automatic moves made before go in, and a host or
-//! the reason to stay comes out. Anything unknown means staying. Nothing
-//! here starts a move.
+//! the reason to stay comes out. Anything unknown means staying.
+//!
+//! An agent asks for a move with `sheprd teleport --to auto --when-idle
+//! --yes`. [`queue`] holds it until the worktree is idle, [`drive`] decides
+//! and starts it from a window's tick, and [`mover`] carries it out.
 // i18n: migrated
-// The move that asks for a decision is the next change; until it lands only
-// the tests do.
-#![cfg_attr(not(test), allow(dead_code))]
 
+mod ask;
+mod drive;
 mod history;
+mod mover;
+mod notice;
+mod queue;
+mod reason;
 mod text;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
 
+pub(crate) use ask::{Deciding, cancel, status};
 pub(crate) use history::{History, Move, Worktree};
+pub(crate) use queue::{Full, Subject, Terms, landed, moving};
+pub(crate) use reason::Reason;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+pub(crate) use tests::hosts_that_print;
 
 use crate::{
     config::TeleportConfig,
@@ -66,11 +77,12 @@ pub(crate) struct Request<'a> {
 pub(crate) enum Stay {
     /// The person has not allowed automatic moves.
     Off,
-    /// Earlier moves are unknown, so no limit could be kept.
+    /// Earlier moves are unknown, or this one cannot be saved, so no limit
+    /// could be kept.
     HistoryUnavailable,
-    /// It moved by itself less than [`COOLDOWN`] ago.
+    /// A move of it began less than [`COOLDOWN`] ago, wherever it ended.
     Cooldown { minutes_left: u64 },
-    /// It moved by itself [`DAILY_MOVES`] times within a [`DAY`].
+    /// [`DAILY_MOVES`] moves of it began within a [`DAY`].
     DailyLimit { moves: usize },
     /// The host it is on has no load sample.
     SourceUnknown,
@@ -82,16 +94,16 @@ pub(crate) enum Stay {
     TargetUnknown,
     /// No allowed host has [`MARGIN_CORES`] more room.
     NoClearGain,
-    /// The host with room is one it left, or was sent to, within a [`DAY`].
+    /// A move of it from or to the host with room began within a [`DAY`].
     WouldReturn { host: String },
     /// The host with room took [`MAX_ARRIVALS`] moves just now.
     HostTaken { host: String },
 }
 
 /// The host to move to, or why to stay. Record the move in the same turn of
-/// the UI thread as the decision, before anything starts, so the next
-/// decision counts it.
-pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Candidate, Stay> {
+/// the UI thread as the decision, so the next decision counts it, and start
+/// it once [`History::saved`] says so.
+pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Ranked, Stay> {
     let settings = request.settings;
     if !settings.auto_moves {
         return Err(Stay::Off);
@@ -113,6 +125,21 @@ pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Candidate, Stay> {
     if today.len() >= DAILY_MOVES {
         return Err(Stay::DailyLimit { moves: today.len() });
     }
+
+    // An endpoint is the host a move names when it is the same machine too:
+    // the limits are about the machine, however often it is listed.
+    let machine = |id: &str, kept: &Option<String>| {
+        kept.clone().or_else(|| {
+            let named = request.hosts.iter();
+            named
+                .filter(|host| host.candidate.endpoint_id == id)
+                .find_map(|host| host.machine.clone())
+        })
+    };
+    let names = |id: &str, kept: &Option<String>, host: &Ranked| {
+        host.candidate.endpoint_id == id
+            || (host.machine.is_some() && machine(id, kept) == host.machine)
+    };
 
     let source = request
         .hosts
@@ -151,10 +178,9 @@ pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Candidate, Stay> {
             continue;
         }
         // Sent there and no longer there means someone took it back.
-        if today
-            .iter()
-            .any(|made| made.from == target.endpoint_id || made.to == target.endpoint_id)
-        {
+        if today.iter().any(|made| {
+            names(&made.from, &made.from_machine, host) || names(&made.to, &made.to_machine, host)
+        }) {
             blocked.get_or_insert_with(|| Stay::WouldReturn {
                 host: target.label.clone(),
             });
@@ -162,7 +188,7 @@ pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Candidate, Stay> {
         }
         let arrivals = history
             .iter()
-            .filter(|made| made.to == target.endpoint_id && age(made) < ARRIVAL_WINDOW)
+            .filter(|made| age(made) < ARRIVAL_WINDOW && names(&made.to, &made.to_machine, host))
             .count();
         if arrivals >= MAX_ARRIVALS {
             blocked.get_or_insert_with(|| Stay::HostTaken {
@@ -170,7 +196,7 @@ pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Candidate, Stay> {
             });
             continue;
         }
-        return Ok(target);
+        return Ok(host);
     }
     Err(blocked.unwrap_or(stay))
 }

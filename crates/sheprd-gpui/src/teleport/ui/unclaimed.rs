@@ -2,7 +2,7 @@
 //! tabs and opening the ones rebuilt on the destination. The window that
 //! started it does this; when that window closed first, the move leaves it
 //! here for whichever window ticks next, since the app, not a daemon, keeps
-//! Herdr 2 tabs.
+//! Herdr 2 tabs. An automatic move, which no window owns, always does.
 
 use super::{Error, Event, Outcome};
 use crate::{
@@ -10,7 +10,10 @@ use crate::{
     browser::{Location, Scope, Store, TabId},
     core_terminals::Purpose,
     i18n::fl,
-    teleport::{Keeping, Landed, Source},
+    teleport::{
+        Keeping, Landed, Source,
+        marks::{Destination as MarkDestination, Mark},
+    },
     window::Flash,
 };
 use gpui::{Context, Global, Window};
@@ -25,32 +28,36 @@ use std::{
 /// started it names it: another window may name a different session
 /// `local`, so its scopes are read once, there.
 #[derive(Clone)]
-pub(super) struct Handover {
+pub(in crate::teleport) struct Handover {
+    /// The automatic move it finishes, if it is one.
+    pub(in crate::teleport) auto: Option<u64>,
+    /// The destination's label, for the mark left behind.
+    pub(in crate::teleport) label: String,
     /// Where the destination's tabs belong.
-    pub(super) scope: Scope,
+    pub(in crate::teleport) scope: Scope,
     /// The source's Herdr 2 tabs and the panes that moved from each.
-    pub(super) closing: Vec<(TabId, Panes)>,
+    pub(in crate::teleport) closing: Vec<(TabId, Panes)>,
     /// The workspace moved, which keeps one idle shell when the app keeps it.
-    pub(super) source: Source,
+    pub(in crate::teleport) source: Source,
     /// Where the source's workspace and that shell belong.
-    pub(super) source_scope: Scope,
+    pub(in crate::teleport) source_scope: Scope,
 }
 
 /// A move that finished after its window closed.
-pub(super) struct Leftover {
-    pub(super) outcome: Outcome,
-    pub(super) handover: Handover,
+pub(in crate::teleport) struct Leftover {
+    pub(in crate::teleport) outcome: Outcome,
+    pub(in crate::teleport) handover: Handover,
 }
 
 /// Moves that finished with no window to take them, shared with the
 /// workers that run them.
 #[derive(Clone, Default)]
-pub(super) struct Unclaimed(Arc<Mutex<Vec<Leftover>>>);
+pub(in crate::teleport) struct Unclaimed(Arc<Mutex<Vec<Leftover>>>);
 
 impl Global for Unclaimed {}
 
 impl Unclaimed {
-    pub(super) fn push(&self, leftover: Leftover) {
+    pub(in crate::teleport) fn push(&self, leftover: Leftover) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -122,16 +129,48 @@ impl SheprdWindow {
                     self.close_browser_tab(tab, window, cx);
                 }
             }
-            self.settle_teleport(&outcome, &handover.scope, window, cx);
+            let workspace = self.settle_teleport(&outcome, &handover.scope, window, cx);
+            if let Some(workspace) = &workspace {
+                self.mark_teleport(&handover.source, &outcome, &handover.label, workspace);
+            }
             if outcome.source_retired {
                 self.retire_kept_source(&handover.source, handover.source_scope, cx);
             }
+            if let (Some(id), Some(workspace)) = (handover.auto, workspace) {
+                crate::teleport::auto::landed(id, workspace, cx);
+            }
+        }
+    }
+
+    /// Marks the checkout `source` left behind; the one the work came back
+    /// to, if any, no longer is.
+    pub(super) fn mark_teleport(
+        &mut self,
+        source: &Source,
+        outcome: &Outcome,
+        destination: &str,
+        workspace: &str,
+    ) {
+        self.teleport_marks
+            .remove(&outcome.endpoint_id, &outcome.repo_key, &outcome.branch);
+        if outcome.source_retired {
+            self.teleport_marks.add(Mark {
+                endpoint: source.place.endpoint_id.clone(),
+                repo_key: source.repo_key.clone(),
+                branch: outcome.branch.clone(),
+                destination: MarkDestination {
+                    endpoint: outcome.endpoint_id.clone(),
+                    label: destination.to_owned(),
+                    repo_key: outcome.repo_key.clone(),
+                    workspace_id: workspace.to_owned(),
+                },
+            });
         }
     }
 
     /// The scope of this window's endpoint `endpoint_id`, where its
     /// workspaces' tabs belong.
-    pub(super) fn endpoint_scope(&self, endpoint_id: &str) -> Scope {
+    pub(in crate::teleport) fn endpoint_scope(&self, endpoint_id: &str) -> Scope {
         self.endpoints
             .iter()
             .find(|endpoint| endpoint.id == endpoint_id)

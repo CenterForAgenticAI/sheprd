@@ -117,19 +117,46 @@ teleport-change-host = Change host
 # Why a worktree an agent asked to move by itself stays where it is. $host is
 # a device's name.
 teleport-stay-off = Automatic moves are off. The person can allow them in Settings > General > Automatic moves.
-teleport-stay-history = The record of earlier automatic moves cannot be read or saved, so nothing moves. The person can quit Sheprd and delete automatic-moves.json from its state folder to start a new one.
-teleport-stay-cooldown = This worktree moved automatically a short time ago. It can move again in { $minutes ->
+teleport-stay-history = The record of earlier automatic moves cannot be read or saved, so nothing moves. The person can check that Sheprd’s state folder can be written to. If automatic-moves.json in it is damaged, quitting Sheprd and deleting that file starts a new record, but also clears the limits kept from the last 24 hours.
+teleport-stay-cooldown = An automatic move of this worktree began a short time ago, whether or not it finished. Another one can begin in { $minutes ->
     [one] { $minutes } minute
    *[other] { $minutes } minutes
 }.
-teleport-stay-daily-limit = This worktree already moved automatically { $moves ->
+teleport-stay-daily-limit = Automatic moves of this worktree already began { $moves ->
     [one] { $moves } time
    *[other] { $moves } times
-} in the last 24 hours.
+} in the last 24 hours, counting those that did not finish.
 teleport-stay-source-unknown = The load of this device is not known yet.
 teleport-stay-source-not-busy = This device is not busy, so the worktree stays here.
 teleport-stay-no-allowed-host = No other device that is allowed for automatic moves can take this worktree now.
 teleport-stay-target-unknown = The load of the allowed devices is not known yet.
 teleport-stay-no-clear-gain = No allowed device has clearly more room than this one.
-teleport-stay-would-return = { $host } has room, but this worktree already moved to or from it automatically in the last 24 hours.
-teleport-stay-host-taken = { $host } has room, but other worktrees just moved there. Try again in a few minutes.
+teleport-stay-would-return = { $host } has room, but an automatic move of this worktree to or from it began in the last 24 hours, whether or not it finished.
+teleport-stay-host-taken = { $host } has room, but automatic moves of other worktrees there have just begun. Try again in a few minutes.
+
+# An automatic move an agent asked for, in a notice card and in what the
+# command and the agent's chat are told. $worktree is a branch, $host a
+# device's name, $step what the move was doing, and $error why it failed.
+teleport-auto-queued = { $worktree } will move by itself
+teleport-auto-queued-detail = Waiting for its agents to finish. Quitting Sheprd drops the move.
+teleport-auto-checking = Checking which device has room…
+teleport-auto-moving = Moving { $worktree } to { $host }
+teleport-auto-stopping = Stopping the move…
+teleport-auto-moved = { $worktree } now runs on { $host }
+teleport-auto-moved-detail = Build caches and ignored files stayed on { $host }.
+teleport-auto-untold = Its chat could not be told that it moved. Open it and ask the agent to go on.
+teleport-auto-went-on = Work went on in the chat on { $host } during the move, so both copies are open. The agent on the new device was not asked to go on.
+teleport-auto-stayed = { $worktree } did not move
+teleport-auto-dismiss = Dismiss
+teleport-auto-show = Show
+teleport-auto-busy = An automatic move is under way. Try again when it ends.
+teleport-auto-not-allowed = Automatic moves to { $host } are not allowed. The person can allow them in Settings > General > Automatic moves.
+teleport-auto-working = An agent in this worktree is still working. Add --when-idle to move once all of them are idle.
+teleport-auto-expired = The worktree was not ready to move within 30 minutes, so the move was dropped.
+teleport-auto-chat-gone = The chat that asked for the move is no longer open there.
+teleport-auto-cancelled = The move was cancelled.
+teleport-auto-failed = The move failed.
+teleport-auto-failed-step = The move failed at this step: { $step }
+teleport-auto-copy-left = { $error } A new worktree that nothing uses may remain on { $host }.
+teleport-auto-would-move = { $host } has clearly more room, so the worktree would move there.
+teleport-auto-would-move-idle = { $host } has clearly more room, so the worktree would move there once its agents are idle.

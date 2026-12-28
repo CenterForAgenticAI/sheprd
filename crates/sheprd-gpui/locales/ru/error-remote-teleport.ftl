@@ -98,3 +98,13 @@ error-remote-teleport-invalid-token = GitHub CLI вернул неожиданн
 error-remote-teleport-cancelled = Перенос Teleport отменён
 
 error-remote-teleport-ignored-files = Неверный список игнорируемых файлов или размер передачи
+
+error-remote-teleport-unattended-asker = Чат, который попросил о перемещении, не переместится, и продолжить там работу будет некому.
+error-remote-teleport-unattended-command = { $program } запустится заново на { $host }. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-github = { $host } не может подключиться к репозиторию на GitHub.
+error-remote-teleport-unattended-history = { $program } потеряет свою беседу на { $host }.
+error-remote-teleport-unattended-missing = { $program } не установлен на { $host }.
+error-remote-teleport-unattended-name = На { $host } совпадает только имя репозитория, это может быть другой проект.
+error-remote-teleport-unattended-reclaim = На { $host } осталась рабочая копия, из которой ушла эта работа, и перемещение заменит её. Это решает человек в окне телепортации.
+error-remote-teleport-unattended-several = На { $host } подходит несколько репозиториев. Человек выбирает один из них в окне телепортации.
+error-remote-teleport-unattended-token = На { $host } нужно скопировать токен GitHub. Это решает человек в окне телепортации.

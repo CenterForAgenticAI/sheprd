@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use gpui::{App, Context, Window};
-use sheprd_session::Keeper;
+use sheprd_session::{Keeper, panes::Panes};
 use std::collections::HashMap;
 
 impl SheprdWindow {
@@ -176,62 +176,16 @@ impl SheprdWindow {
         let Some(worktree) = target.worktree.clone() else {
             return;
         };
-        let selected = &self.endpoints[self.selected_endpoint];
-        let Ok(host) = host_for(&selected.connection.target) else {
-            return;
-        };
-        // A workspace the app keeps is read from the app; a Herdr 1 one from
-        // its snapshot, which names the user's labels.
-        let (keeping, custom_label, tab_labels) = if target.keeper == Keeper::App {
-            let sessions = self.sessions(self.selected_endpoint);
-            let Some(workspace) = sessions
-                .core
-                .as_ref()
-                .and_then(|core| core.workspace(&target.id))
-            else {
-                return;
-            };
-            let keeping = Keeping::App {
-                checkout: workspace.cwd.clone(),
-            };
-            let label = workspace.custom_label.then(|| workspace.label.clone());
-            (keeping, label, HashMap::new())
-        } else {
-            let Some(snapshot) = self.live.snapshot.as_ref() else {
-                return;
-            };
-            let label = snapshot
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.workspace_id == target.id)
-                .filter(|workspace| workspace.custom_label)
-                .map(|workspace| workspace.label.clone());
-            let tab_labels: HashMap<String, String> = snapshot
-                .tabs
-                .iter()
-                .filter(|tab| tab.workspace_id == target.id && tab.custom_label)
-                .map(|tab| (tab.tab_id.clone(), tab.label.clone()))
-                .collect();
-            (Keeping::Herdr1, label, tab_labels)
-        };
-        // The workspace's Herdr 2 and tmux tabs, whose terminals the host's
-        // core or tmux server runs.
-        let moving = core_tabs(cx, &crate::browser::scope(selected), &target.id);
-        let source = Source {
-            place: Place {
-                endpoint_id: selected.id.clone(),
-                label: selected.label.clone(),
-                host,
-            },
-            workspace_id: target.id.clone(),
-            keeping,
-            custom_label,
+        let at = Checkout {
+            workspace: target.id.clone(),
+            keeper: target.keeper,
             repo_key: worktree.key.clone(),
             repo_label: worktree.label.clone(),
             branch: target.branch.clone(),
-            tab_labels,
-            core_tabs: moving.iter().map(|(_, panes)| panes.clone()).collect(),
-            terminals: self.config.terminal_backend,
+        };
+        let label = target.label.clone();
+        let Some((source, moving)) = self.teleport_source(self.selected_endpoint, at, cx) else {
+            return;
         };
         // A connected host's snapshot saves a round trip; the others are read
         // through their CLI.
@@ -240,7 +194,6 @@ impl SheprdWindow {
             .into_iter()
             .map(|(index, host)| self.teleport_host(index, host))
             .collect();
-        let label = target.label.clone();
         self.menu.page = Some(Page::Teleport);
         self.menu.error = None;
         self.teleport = Some(Teleport::start(source, label, hosts).closing(moving));
@@ -248,16 +201,75 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    /// `checkout`, on the host at `index`, as Teleport moves it, with the
+    /// app's own tabs in it. `None` when its host or it is gone.
+    pub(crate) fn teleport_source(
+        &self,
+        index: usize,
+        checkout: Checkout,
+        cx: &App,
+    ) -> Option<(Source, Vec<(TabId, Panes)>)> {
+        let endpoint = &self.endpoints[index];
+        let host = host_for(&endpoint.connection.target).ok()?;
+        let id = checkout.workspace;
+        // A workspace the app keeps is read from the app; a Herdr 1 one from
+        // its snapshot, which names the user's labels.
+        let (keeping, custom_label, tab_labels) = if checkout.keeper == Keeper::App {
+            let sessions = self.sessions(index);
+            let workspace = sessions.core.as_ref()?.workspace(&id)?;
+            let keeping = Keeping::App {
+                checkout: workspace.cwd.clone(),
+            };
+            let label = workspace.custom_label.then(|| workspace.label.clone());
+            (keeping, label, HashMap::new())
+        } else {
+            let snapshot = self.live_at(index).snapshot.as_ref()?;
+            let label = snapshot
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.workspace_id == id)
+                .filter(|workspace| workspace.custom_label)
+                .map(|workspace| workspace.label.clone());
+            let tab_labels: HashMap<String, String> = snapshot
+                .tabs
+                .iter()
+                .filter(|tab| tab.workspace_id == id && tab.custom_label)
+                .map(|tab| (tab.tab_id.clone(), tab.label.clone()))
+                .collect();
+            (Keeping::Herdr1, label, tab_labels)
+        };
+        // The workspace's Herdr 2 and tmux tabs, whose terminals the host's
+        // core or tmux server runs.
+        let moving = core_tabs(cx, &crate::browser::scope(endpoint), &id);
+        let source = Source {
+            place: Place {
+                endpoint_id: endpoint.id.clone(),
+                label: endpoint.label.clone(),
+                host,
+            },
+            workspace_id: id,
+            keeping,
+            custom_label,
+            repo_key: checkout.repo_key,
+            repo_label: checkout.repo_label,
+            branch: checkout.branch,
+            tab_labels,
+            core_tabs: moving.iter().map(|(_, panes)| panes.clone()).collect(),
+            terminals: self.config.terminal_backend,
+        };
+        Some((source, moving))
+    }
+
     /// The host at `index` as a place to teleport to: the repositories open
     /// there and the checkouts work left, in Herdr 1's workspaces and those
     /// the app keeps for Herdr 2 and tmux, on this computer or another host.
-    fn teleport_host(&self, index: usize, host: Host) -> HostRepositories {
+    pub(crate) fn teleport_host(&self, index: usize, host: Host) -> HostRepositories {
         let endpoint = &self.endpoints[index];
-        let snapshot = endpoint
-            .live
+        let live = self.live_at(index);
+        let snapshot = live
             .snapshot
             .as_ref()
-            .filter(|_| endpoint.live.status.is_connected());
+            .filter(|_| live.status.is_connected());
         let core = self.sessions(index).core;
         let kept = core.as_ref().map_or(&[][..], |core| &core.workspaces[..]);
         // New workspaces there are the app's, as Smart Dispatch would open
@@ -321,13 +333,18 @@ impl SheprdWindow {
     }
 }
 
+/// A worktree to move, as the window lists it.
+pub(crate) struct Checkout {
+    pub workspace: String,
+    pub keeper: Keeper,
+    pub repo_key: String,
+    pub repo_label: String,
+    pub branch: Option<String>,
+}
+
 /// The Herdr 2 tabs of `workspace` that drive their terminals, and their
 /// panes. A mirror only watches a terminal listed where it types.
-pub(crate) fn core_tabs(
-    cx: &App,
-    scope: &Scope,
-    workspace: &str,
-) -> Vec<(TabId, sheprd_session::panes::Panes)> {
+pub(crate) fn core_tabs(cx: &App, scope: &Scope, workspace: &str) -> Vec<(TabId, Panes)> {
     let Some(store) = cx.try_global::<Store>() else {
         return Vec::new();
     };

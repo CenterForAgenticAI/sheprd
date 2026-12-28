@@ -2,7 +2,7 @@
 //! happened in.
 
 use crate::i18n::{errors::Localize, fl};
-use sheprd_remote::teleport::{Error, Step};
+use sheprd_remote::teleport::{Error, Step, unattended::Refusal};
 
 /// The step as a selector key: `error-remote-teleport-script` and
 /// `-decode` write each step's sentence in full.
@@ -175,8 +175,62 @@ impl Localize for Error {
             Self::LocalFile(_) => fl!("error-remote-teleport-local-file"),
             Self::IgnoredFiles => fl!("error-remote-teleport-ignored-files"),
             Self::InvalidToken => fl!("error-remote-teleport-invalid-token"),
+            Self::Unattended(refusal) => refusal.localize(),
             Self::Work(error) => error.localize(),
             Self::Cancelled => fl!("error-remote-teleport-cancelled"),
+        }
+    }
+}
+
+impl Localize for Refusal {
+    fn localize(&self) -> String {
+        match self {
+            Self::AskerStays => fl!("error-remote-teleport-unattended-asker"),
+            Self::CommandAgain { program, host } => fl!(
+                "error-remote-teleport-unattended-command",
+                program = program.as_str(),
+                host = host.as_str()
+            ),
+            Self::GitHubToken { host } => {
+                fl!(
+                    "error-remote-teleport-unattended-token",
+                    host = host.as_str()
+                )
+            }
+            Self::GitHubUnavailable { host } => {
+                fl!(
+                    "error-remote-teleport-unattended-github",
+                    host = host.as_str()
+                )
+            }
+            Self::HistoryLost { program, host } => fl!(
+                "error-remote-teleport-unattended-history",
+                program = program.as_str(),
+                host = host.as_str()
+            ),
+            Self::NameMatch { host } => {
+                fl!(
+                    "error-remote-teleport-unattended-name",
+                    host = host.as_str()
+                )
+            }
+            Self::ProgramMissing { program, host } => fl!(
+                "error-remote-teleport-unattended-missing",
+                program = program.as_str(),
+                host = host.as_str()
+            ),
+            Self::Reclaim { host } => {
+                fl!(
+                    "error-remote-teleport-unattended-reclaim",
+                    host = host.as_str()
+                )
+            }
+            Self::SeveralRepositories { host } => {
+                fl!(
+                    "error-remote-teleport-unattended-several",
+                    host = host.as_str()
+                )
+            }
         }
     }
 }

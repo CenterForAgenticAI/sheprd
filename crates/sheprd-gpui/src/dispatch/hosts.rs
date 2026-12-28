@@ -396,11 +396,16 @@ impl SheprdWindow {
     /// Whether a host picker is open or a command ranks hosts, so every
     /// host's load must be sampled even with the CPU display off.
     pub(crate) fn dispatch_sampling(&self) -> bool {
+        self.picking_host() || self.system_load.demanded(Instant::now())
+    }
+
+    /// Whether the person has a host picker open, which also joins every
+    /// host's core. A command only reads: joining can start a core.
+    pub(crate) fn picking_host(&self) -> bool {
         self.menu.dispatch.is_some()
             || self.menu.worktree_hosts().is_some()
             || self.home_hosts_open()
             || self.orchestrator_sampling
-            || self.system_load.demanded(Instant::now())
             || self
                 .fan_out
                 .as_ref()

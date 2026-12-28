@@ -15,6 +15,7 @@ use super::{
     warning::Warning,
 };
 use sheprd_backend::TerminalBackend;
+use sheprd_chat_protocol::EndpointId;
 use sheprd_client::{protocol::ClientShellSnapshot, shell_quote};
 use sheprd_session::{Keeper, panes::Panes};
 use std::{
@@ -159,6 +160,21 @@ pub struct Outcome {
     /// The tabs rebuilt in the destination's herdr-core, for the app to open
     /// in the workspace, in order.
     pub core_tabs: Vec<Panes>,
+    /// The chats that went on there, each confirmed. Empty after recovery,
+    /// which has no chat to tell anything.
+    pub chats: Vec<ChatArrival>,
+}
+
+/// A chat that moved with its history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatArrival {
+    /// Its endpoint before the move.
+    pub from: EndpointId,
+    pub to: EndpointId,
+    /// Its folder on the destination.
+    pub cwd: String,
+    /// The MCP servers given to it alone, which stayed behind.
+    pub tools: Vec<String>,
 }
 
 /// The repositories open in `snapshot`, one per Git common directory, each
@@ -420,6 +436,7 @@ pub fn run(
     }
 
     report(Step::Launch);
+    let mut chats = Vec::new();
     for (target, argv, resume) in launches {
         let mut line = command_line(&argv);
         if target.cwd != target.created_in {
@@ -439,7 +456,13 @@ pub fn run(
                 acknowledge::wait(to, target, &resume, &there.label, cancelled)?;
             }
             Some(Resumed::Chat(chat)) => {
-                chat::wait(there, target.generation, &target.pane_id, chat, cancelled)?;
+                let to = chat::wait(there, target.generation, &target.pane_id, chat, cancelled)?;
+                chats.push(ChatArrival {
+                    from: chat.endpoint().clone(),
+                    to,
+                    cwd: target.cwd.clone(),
+                    tools: chat.tools().to_vec(),
+                });
             }
             None => {}
         }
@@ -458,6 +481,7 @@ pub fn run(
         branch: review.branch.clone(),
         warnings,
         core_tabs,
+        chats,
     };
     // Commit point: failures before this keep the source and clean up new
     // terminals. After this, the destination is recoverable even if retirement

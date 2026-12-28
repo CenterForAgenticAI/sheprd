@@ -637,7 +637,7 @@ fn launch(
         .herdr_ok(Step::Launch, &["pane", "run", pane, &line], cancelled)?;
     match (&review.action, &review.work) {
         (Action::ResumeChat(_), Work::Chat(chat)) => {
-            chat::wait(there, TerminalBackend::Herdr, pane, chat, cancelled)
+            chat::wait(there, TerminalBackend::Herdr, pane, chat, cancelled).map(drop)
         }
         _ => Ok(()),
     }

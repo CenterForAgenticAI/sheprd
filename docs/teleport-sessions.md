@@ -97,6 +97,46 @@ Deterministic tests cover the move, a working chat, a chat that went on during
 the copy, an outdated destination and an empty chat. Pending: a live move
 between two hosts for each agent, and on Herdr 1 and tmux.
 
+## Automatic moves
+
+`sheprd teleport --to auto --when-idle --yes` runs the same `job::review` and
+`job::run` as the dialog. `teleport/auto` in the app decides, queues and
+follows the move; `teleport/unattended.rs` stands in for the person who would
+read the review.
+
+- The queue is one list for the app, in memory: at most one move per worktree,
+  30 minutes each, one under way at a time. Quitting drops it. Every open
+  window steps it, so closing one does not stop a move.
+- When every agent has been idle for two seconds, the hosts' load is sampled
+  and the source's chats are asked directly whether they work or run
+  background shells. `decide` then runs on the settings, load and history of
+  that moment. The move is recorded in the same UI turn, so another
+  decision counts it, and starts only once the record is on disk. A failed
+  save is tried again each second for 10 seconds; then the move is given up
+  and its record taken back. A move that started keeps counting, also when
+  its review refuses it.
+- `unattended::check` refuses what a person decides: a handoff, a new chat for
+  one with history, a missing program, a command that would start again, a
+  GitHub token to copy, GitHub out of reach, several repositories, a match by
+  name only, and taking back a checkout this work left on the destination.
+  That last one means automatic work returns to a host it left only through
+  the dialog.
+- The destination's tabs are handed to a window first, then the chat that
+  asked is told, once, with `sheprd-acp chat-tell`. Its command ID makes a
+  repeated delivery harmless. The chat shows it as an update from Sheprd, not
+  as the person's message. When it cannot be delivered the chat waits and the
+  card says so; nothing is sent again.
+- When the source could not be retired because somebody went on there, the
+  chat on the destination is not told to go on: two agents would work on one
+  branch.
+- A refused or failed move tells the source chat why, once, and is not tried
+  again.
+- What a host script printed is untrusted. The card shows it to the person; the
+  chat and every command reply name only the step that failed.
+
+Deterministic tests cover the queue, the refusals and the one message, with
+stand-ins for the hosts. Pending: a live automatic move between two hosts.
+
 ## Host and return paths
 
 - Local, saved SSH and cloud hosts execute discovery and transfer on the

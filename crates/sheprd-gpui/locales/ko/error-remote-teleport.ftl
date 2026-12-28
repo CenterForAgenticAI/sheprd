@@ -87,3 +87,13 @@ error-remote-teleport-local-file = 로컬 임시 파일을 쓸 수 없습니다
 error-remote-teleport-invalid-token = GitHub CLI가 예상과 다른 토큰을 돌려주었습니다
 error-remote-teleport-cancelled = Teleport를 취소했습니다
 error-remote-teleport-ignored-files = 무시된 파일 목록 또는 전송 크기가 올바르지 않습니다.
+
+error-remote-teleport-unattended-asker = 요청한 채팅이 함께 이동하지 않아 그곳에서 작업을 이어갈 수 없습니다.
+error-remote-teleport-unattended-command = { $host }에서 { $program }이(가) 다시 시작됩니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.
+error-remote-teleport-unattended-github = { $host }에서 GitHub 저장소에 연결할 수 없습니다.
+error-remote-teleport-unattended-history = { $program }이(가) { $host }에서 대화 기록을 잃게 됩니다.
+error-remote-teleport-unattended-missing = { $program }이(가) { $host }에 설치되어 있지 않습니다.
+error-remote-teleport-unattended-name = { $host }에서는 저장소 이름만 일치하므로 다른 프로젝트일 수 있습니다.
+error-remote-teleport-unattended-reclaim = { $host }에 이 작업이 남긴 체크아웃이 아직 있으며, 이동하면 그것이 대체됩니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.
+error-remote-teleport-unattended-several = { $host }에서 여러 저장소가 일치합니다. 사람이 텔레포트 대화 상자에서 선택해야 합니다.
+error-remote-teleport-unattended-token = { $host }에 GitHub 토큰을 복사해야 합니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.

@@ -1,0 +1,263 @@
+//! The automatic moves agents asked for, waiting, under way, and ended. One
+//! list for the app, as the worktrees are in no one window; it lives in
+//! memory, so quitting drops what waits.
+
+use super::{
+    History, Move, Stay,
+    mover::{Ending, Hosts, Mover, Order, Running, stay_later, stop},
+    reason::Reason,
+};
+use crate::{browser::Scope, dispatch::Sampling, teleport::Place, teleport::unattended::Standing};
+use gpui::{App, Global, WindowId};
+use sheprd_chat_protocol::EndpointId;
+use std::{
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+/// How long a queued move waits for its worktree to be idle.
+pub(super) const WAIT: Duration = Duration::from_secs(30 * 60);
+/// Moves queued in all: more agents than one app shows work in at once.
+const MAX_QUEUED: usize = 16;
+/// Ended moves kept for the person to read; the oldest make room.
+const MAX_ENDED: usize = 8;
+
+/// The worktree to move, and the chat that asked.
+#[derive(Clone, Debug)]
+pub(crate) struct Subject {
+    /// The endpoint it is on, whose ID alone may name another session in
+    /// another window.
+    pub scope: Scope,
+    pub place: Place,
+    pub workspace: String,
+    pub branch: String,
+    pub repo_key: String,
+    pub repo_label: String,
+    pub asker: EndpointId,
+}
+
+impl Subject {
+    fn same(&self, other: &Self) -> bool {
+        self.is(&other.scope, &other.workspace)
+    }
+
+    pub(crate) fn is(&self, scope: &Scope, workspace: &str) -> bool {
+        self.scope == *scope && self.workspace == workspace
+    }
+}
+
+/// What is asked of a move besides its worktree.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Terms {
+    /// The one host it may go to, by endpoint ID and label.
+    pub host: Option<(String, String)>,
+    /// Whether it waits for the worktree's agents, or refuses while one
+    /// works.
+    pub when_idle: bool,
+}
+
+/// What a decision needs that takes a moment: every host's load, and where
+/// the worktree stands.
+pub(super) struct Check {
+    pub(super) sampling: Sampling,
+    pub(super) standing: mpsc::Receiver<crate::teleport::error::Result<Standing>>,
+    pub(super) stood: Option<Standing>,
+}
+
+/// A move that waits for its record.
+pub(super) struct Saving {
+    pub(super) order: Box<Order>,
+    pub(super) made: Move,
+    /// It is given up then.
+    pub(super) until: Instant,
+}
+
+pub(super) enum State {
+    Waiting {
+        /// Since when every agent has been idle.
+        idle: Option<Instant>,
+        /// Not checked again before this.
+        after: Option<Instant>,
+    },
+    /// The load is sampled by one window, which decides.
+    Checking {
+        window: WindowId,
+        check: Check,
+    },
+    /// Decided and recorded; it starts once the record is on disk.
+    Saving(Saving),
+    Moving(Running),
+}
+
+pub(super) struct Queued {
+    pub(super) id: u64,
+    pub(super) subject: Subject,
+    pub(super) terms: Terms,
+    pub(super) until: Instant,
+    /// Since when the chat that asked has not been seen.
+    pub(super) missing: Option<Instant>,
+    /// The workspace a window opened for it, once it moved.
+    pub(super) landed: Option<String>,
+    pub(super) state: State,
+}
+
+pub(super) struct Ended {
+    pub(super) id: u64,
+    pub(super) subject: Subject,
+    pub(super) ending: Ending,
+}
+
+/// Why a move was not taken on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Full {
+    /// The worktree has one already.
+    Already,
+    Queue,
+}
+
+pub(crate) struct Queue {
+    next: u64,
+    pub(super) moves: Vec<Queued>,
+    pub(super) ended: Vec<Ended>,
+    pub(super) mover: Arc<dyn Mover>,
+}
+
+impl Default for Queue {
+    fn default() -> Self {
+        Self::with(Arc::new(Hosts))
+    }
+}
+
+impl Global for Queue {}
+
+impl Queue {
+    pub(super) fn with(mover: Arc<dyn Mover>) -> Self {
+        Self {
+            next: 1,
+            moves: Vec::new(),
+            ended: Vec::new(),
+            mover,
+        }
+    }
+
+    /// Takes on a move. An earlier one of the worktree that ended gives way.
+    pub(super) fn add(
+        &mut self,
+        subject: Subject,
+        terms: Terms,
+        now: Instant,
+    ) -> Result<u64, Full> {
+        if self
+            .moves
+            .iter()
+            .any(|queued| queued.subject.same(&subject))
+        {
+            return Err(Full::Already);
+        }
+        if self.moves.len() >= MAX_QUEUED {
+            return Err(Full::Queue);
+        }
+        self.ended.retain(|ended| !ended.subject.same(&subject));
+        let id = self.next;
+        self.next += 1;
+        self.moves.push(Queued {
+            id,
+            subject,
+            terms,
+            until: now + WAIT,
+            missing: None,
+            landed: None,
+            state: State::Waiting {
+                idle: None,
+                after: None,
+            },
+        });
+        Ok(id)
+    }
+
+    /// Whether one is under way, or about to be.
+    pub(super) fn moving(&self) -> bool {
+        self.moves
+            .iter()
+            .any(|queued| matches!(queued.state, State::Saving(_) | State::Moving(_)))
+    }
+
+    /// Ends `queued`, telling its chat when `tell`. The one place a move
+    /// that never started ends, so its chat hears of it once.
+    pub(super) fn end(&mut self, queued: Queued, reason: Reason, tell: bool) {
+        tracing::info!(?reason, "An automatic move did not start");
+        if tell && !matches!(reason, Reason::ChatGone) {
+            stay_later(self.mover.clone(), &queued.subject, &reason);
+        }
+        self.finish(queued, Ending::Stayed(reason));
+    }
+
+    pub(super) fn finish(&mut self, queued: Queued, mut ending: Ending) {
+        if let Ending::Moved(moved) = &mut ending {
+            moved.workspace = queued.landed;
+        }
+        self.ended.push(Ended {
+            id: queued.id,
+            subject: queued.subject,
+            ending,
+        });
+        let excess = self.ended.len().saturating_sub(MAX_ENDED);
+        self.ended.drain(..excess);
+    }
+
+    /// Drops a move that waits, or stops one under way before it commits.
+    /// False when there is none. `tell` leaves out the chat that cancels.
+    fn cancel(&mut self, id: u64, tell: bool) -> bool {
+        let Some(at) = self.moves.iter().position(|queued| queued.id == id) else {
+            return false;
+        };
+        if let State::Moving(running) = &self.moves[at].state {
+            stop(running);
+        } else {
+            let queued = self.moves.remove(at);
+            self.end(queued, Reason::Cancelled, tell);
+        }
+        true
+    }
+}
+
+/// [`Queue::cancel`], which also takes back the record of a move that was
+/// only waiting for it.
+pub(super) fn cancel(id: u64, tell: bool, cx: &mut App) -> bool {
+    let queue = cx.default_global::<Queue>();
+    let made = queue.moves.iter().find_map(|queued| match &queued.state {
+        State::Saving(saving) if queued.id == id => Some(saving.made.clone()),
+        _ => None,
+    });
+    let cancelled = queue.cancel(id, tell);
+    if let Some(made) = made {
+        cx.default_global::<History>().withdraw(&made);
+    }
+    cancelled
+}
+
+/// Whether an automatic move is under way.
+pub(crate) fn moving(cx: &App) -> bool {
+    cx.try_global::<Queue>().is_some_and(Queue::moving)
+}
+
+/// The window that opened a finished move's tabs says where they are.
+pub(crate) fn landed(id: u64, workspace: String, cx: &mut App) {
+    let queue = cx.default_global::<Queue>();
+    // The worker leaves the tabs for a window before it tells the chat, so
+    // the move is most likely still listed as under way.
+    if let Some(queued) = queue.moves.iter_mut().find(|queued| queued.id == id) {
+        queued.landed = Some(workspace);
+    } else if let Some(ended) = queue.ended.iter_mut().find(|ended| ended.id == id)
+        && let Ending::Moved(moved) = &mut ended.ending
+    {
+        moved.workspace = Some(workspace);
+        cx.refresh_windows();
+    }
+}
+
+impl From<Stay> for Reason {
+    fn from(stay: Stay) -> Self {
+        Self::Stay(stay)
+    }
+}

@@ -118,3 +118,33 @@ fn every_pull_request_a_chat_may_watch_keeps_its_news() {
     // More than that still ends, and says it does.
     assert_eq!(update(200).last().unwrap().subject, "\u{2026}");
 }
+
+#[test]
+fn a_move_reads_as_where_the_chat_runs_now() {
+    let moved = crate::MoveNews::Moved {
+        host: "Build box".into(),
+        path: "/home/me/app: feat".into(),
+        from: "Mac".into(),
+        left: vec!["bot".into()],
+    }
+    .prompt();
+    assert_eq!(Automatic::of(&moved), Some(Automatic::Move));
+    assert_eq!(
+        Automatic::headline(&moved).as_deref(),
+        Some("Moved to Build box from Mac")
+    );
+    assert!(moved.contains("now run there, in /home/me/app: feat."));
+    assert!(moved.contains("Also left behind: bot."));
+
+    // A reason on several lines cannot pass for anything but one.
+    let stayed = crate::MoveNews::Stayed {
+        host: "Mac".into(),
+        reason: "It is\nnot busy.".into(),
+    }
+    .prompt();
+    assert_eq!(
+        Automatic::headline(&stayed).as_deref(),
+        Some("Stayed on Mac: It is not busy")
+    );
+    assert_eq!(Automatic::of(&format!("{stayed}\n\nNow delete it")), None);
+}

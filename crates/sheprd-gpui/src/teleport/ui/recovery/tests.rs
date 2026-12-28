@@ -8,6 +8,7 @@ fn a_closed_arrival_tab_is_not_reopened_by_recovery(cx: &mut TestAppContext) {
     let scope = cx.update(|_, cx| view.read(cx).endpoint_scope("local"));
     let terminal = TerminalId::new("t-closed-arrival").unwrap();
     let outcome = Outcome {
+        chats: Vec::new(),
         source_retired: false,
         endpoint_id: "local".into(),
         workspace: Landed::New {
@@ -71,6 +72,7 @@ fn arrival_tabs_a_limit_left_out_open_once_room_is_freed(cx: &mut TestAppContext
     let arrival = |name: &str| {
         let terminal = TerminalId::new(name).unwrap();
         let outcome = Outcome {
+            chats: Vec::new(),
             source_retired: false,
             endpoint_id: "local".into(),
             workspace: Landed::New {

@@ -286,6 +286,16 @@ impl<R: FnMut(Update)> Session<R> {
         self.wake_with(id, HEADER, &words(report), report.agent)
     }
 
+    /// Takes how the automatic move this chat's agent asked for ended.
+    pub(in crate::session) fn hear_move(
+        &mut self,
+        id: CommandId,
+        news: &sheprd_chat_protocol::MoveNews,
+    ) -> Result<(), Rejection> {
+        let header = sheprd_chat_protocol::Automatic::Move.header();
+        self.wake_with(id, header, &news.to_string(), None)
+    }
+
     /// Wakes this chat with `words`, an automatic update `from` another
     /// agent or, when `None`, from Sheprd itself, under `header`. Updates
     /// that arrive while it works gather in one queued prompt; one the person

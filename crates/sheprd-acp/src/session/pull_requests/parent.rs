@@ -92,7 +92,7 @@ fn add(address: &Path, url: &str) -> std::io::Result<()> {
 
 /// Greets the chat at `address` as a command-line client, sends it `command`,
 /// and returns why it refused, if it did. Blocking.
-pub(in crate::session) fn ask(
+pub(crate) fn ask(
     address: &Path,
     id: CommandId,
     command: Command,

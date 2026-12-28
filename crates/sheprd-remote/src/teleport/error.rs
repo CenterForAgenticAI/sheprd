@@ -176,6 +176,9 @@ pub enum Error {
     #[error("tmux is not available on {host}, where the work would open")]
     TmuxMissing { host: String },
     // keep-sorted end
+    /// A move nobody reviews met something a person should decide.
+    #[error(transparent)]
+    Unattended(#[from] super::unattended::Refusal),
     #[error("The worker running this move stopped before it finished")]
     WorkerStopped,
     #[error("The space is no longer open on {host}")]

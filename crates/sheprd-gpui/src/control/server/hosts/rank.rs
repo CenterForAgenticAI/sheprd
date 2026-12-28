@@ -58,7 +58,7 @@ pub(super) fn answer(
     if !view.host_loads_ready(sampling, now) {
         return None;
     }
-    let Some(hosts) = view.rank_hosts(&origin, cx) else {
+    let Some(hosts) = view.rank_hosts(&origin, sampling, cx) else {
         return Some(super::super::not_found("The caller's host is gone"));
     };
     Some(Response::Host {
@@ -78,6 +78,7 @@ fn info(host: Ranked) -> RankedHost {
         paused,
         load_error,
         block,
+        machine: _,
     } = host;
     // An offline host's last sample says nothing about it now.
     let load = candidate.load.filter(|_| sampled).unwrap_or_default();

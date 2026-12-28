@@ -23,7 +23,18 @@ fn chat_transfer_commands_check_their_arguments() {
             if id == thread && folder == std::path::Path::new("/work/app")
     ));
 
-    for name in ["chat-state", "chat-export", "chat-import"] {
+    let id = sheprd_chat_protocol::CommandId::random();
+    let endpoint = sheprd_chat_protocol::EndpointId::random();
+    assert!(matches!(
+        parse(args(&["chat-tell", endpoint.as_str(), &id.0.to_string()])),
+        Ok(Parsed::Transfer(Command::Tell(to, told))) if to == endpoint && told == id
+    ));
+    assert!(matches!(
+        parse(args(&["chat-tell", endpoint.as_str(), "once"])),
+        Err(Error::InvalidCommandId(_))
+    ));
+
+    for name in ["chat-state", "chat-export", "chat-import", "chat-tell"] {
         assert!(matches!(parse(args(&[name])), Err(Error::MissingValue(_))));
         assert!(matches!(parse(args(&[name, "--help"])), Ok(Parsed::Help)));
     }

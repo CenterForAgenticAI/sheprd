@@ -30,7 +30,7 @@ pub enum TeleportBlock {
     Paused,
     /// Teleport cannot run scripts on this host.
     NotScriptable,
-    /// The host the work is on, or one listed before, under another name.
+    /// The machine the work is on, under another name or session.
     SameMachine,
     Offline,
 }

@@ -120,7 +120,7 @@ fn directory() -> Option<PathBuf> {
 
 /// Synchronous by design: this is called on the teleport worker at the commit
 /// point, before it may retire the source. A failed durable write fails the move.
-pub(super) fn persist(
+pub(in crate::teleport) fn persist(
     scope: &Scope,
     outcome: &Outcome,
 ) -> sheprd_remote::teleport::error::Result<()> {

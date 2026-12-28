@@ -7,7 +7,8 @@
 use super::{Effect, Spec, integer, string};
 use crate::cli::control::{
     BrowserCommand, ChatCommand, CheckpointCommand, CodeCommand, ControlCommand, FanOut, FileAt,
-    MemoryAdd, MemoryCommand, NotesCommand, Placement, PortsCommand, WorktreeCommand,
+    MemoryAdd, MemoryCommand, NotesCommand, Placement, PortsCommand, TeleportCommand,
+    WorktreeCommand,
 };
 use serde_json::json;
 use sheprd_chat_protocol::Agent;
@@ -328,10 +329,10 @@ pub(super) const TOOLS: &[Spec] = &[
         },
         required: &["host"],
         build: |arguments| {
-            Ok(ControlCommand::Teleport {
+            Ok(ControlCommand::Teleport(TeleportCommand::Dialog {
                 host: arguments.required_text("host", SHORT_TEXT)?,
                 worktree: None,
-            })
+            }))
         },
     },
     Spec {
