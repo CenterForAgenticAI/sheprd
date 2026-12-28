@@ -14,7 +14,10 @@ use crate::{
 };
 use futures_util::FutureExt as _;
 use quinn::{Connection, SendStream, VarInt};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 use tokio::{net::UdpSocket, time::Instant};
 
 /// Half the round trip [`far`] adds.
@@ -22,7 +25,12 @@ const DELAY: Duration = Duration::from_millis(30);
 
 /// An address that leads to `relay`, a long way off: every datagram takes
 /// [`DELAY`] each way.
-async fn far(relay: SocketAddr) -> SocketAddr {
+///
+/// Also how long they really took, in all: a timer may be late by as much as
+/// half of it again, on Windows or on a busy machine.
+async fn far(relay: SocketAddr) -> (SocketAddr, Arc<Late>) {
+    let late = Arc::new(Late::default());
+    let took = Arc::clone(&late);
     let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
     let address = front.local_addr().unwrap();
     tokio::spawn(async move {
@@ -35,8 +43,8 @@ async fn far(relay: SocketAddr) -> SocketAddr {
                 continue;
             }
             let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-            let lane = later(Arc::clone(&back), relay);
-            let answers = later(Arc::clone(&front), client);
+            let lane = later(Arc::clone(&back), relay, Arc::clone(&took));
+            let answers = later(Arc::clone(&front), client, Arc::clone(&took));
             tokio::spawn(async move {
                 let mut datagram = vec![0; 65_536];
                 while let Ok(length) = back.recv(&mut datagram).await {
@@ -47,18 +55,37 @@ async fn far(relay: SocketAddr) -> SocketAddr {
             lanes.insert(client, lane);
         }
     });
-    address
+    (address, late)
+}
+
+/// How long datagrams took one way: how many, and their microseconds.
+#[derive(Default)]
+struct Late {
+    datagrams: AtomicU64,
+    micros: AtomicU64,
+}
+
+impl Late {
+    /// The mean round trip since the last call.
+    fn round_trip(&self) -> Duration {
+        let datagrams = self.datagrams.swap(0, Relaxed).max(1);
+        Duration::from_micros(2 * self.micros.swap(0, Relaxed) / datagrams)
+    }
 }
 
 /// Sends what it is given to `to`, each at its time.
 fn later(
     socket: Arc<UdpSocket>,
     to: SocketAddr,
+    late: Arc<Late>,
 ) -> tokio::sync::mpsc::UnboundedSender<(Instant, Vec<u8>)> {
     let (lane, mut due) = tokio::sync::mpsc::unbounded_channel::<(Instant, Vec<u8>)>();
     tokio::spawn(async move {
         while let Some((at, datagram)) = due.recv().await {
             tokio::time::sleep_until(at).await;
+            let took = (DELAY + at.elapsed()).as_micros();
+            late.datagrams.fetch_add(1, Relaxed);
+            late.micros.fetch_add(u64::try_from(took).unwrap(), Relaxed);
             let _ = socket.send_to(&datagram, to).await;
         }
     });
@@ -99,7 +126,8 @@ async fn gain(seed: u8, uploads: bool) -> f64 {
     let key = signing_key(seed);
     let route = RouteId::of(key.verifying_key());
     let (listener, ..) = &quic_listen(&relay, &key).await;
-    let phone = connect_with(far(relay.quic).await, relay.pin, client_transport())
+    let (front, late) = far(relay.quic).await;
+    let phone = connect_with(front, relay.pin, client_transport())
         .await
         .unwrap();
     let ((dialed, to_computer, from_computer), (to_phone, from_phone)) =
@@ -120,14 +148,16 @@ async fn gain(seed: u8, uploads: bool) -> f64 {
     while Instant::now() < settled {
         recv.read(&mut buffer).await.unwrap().unwrap();
     }
+    late.round_trip();
     let (started, mut moved) = (Instant::now(), 0);
     while started.elapsed() < Duration::from_secs(1) {
         moved += recv.read(&mut buffer).await.unwrap().unwrap();
     }
     writer.abort();
-    let round_trips = started.elapsed().as_secs_f64() / (2.0 * DELAY.as_secs_f64());
+    let round_trip = late.round_trip();
+    let round_trips = started.elapsed().as_secs_f64() / round_trip.as_secs_f64();
     let gain = moved as f64 / (f64::from(BASE + SESSION) * round_trips);
-    println!("uploads: {uploads}, {moved} bytes in a second, gain {gain:.1}");
+    println!("uploads: {uploads}, {moved} bytes, {round_trip:?} away, gain {gain:.1}");
     gain
 }
 
