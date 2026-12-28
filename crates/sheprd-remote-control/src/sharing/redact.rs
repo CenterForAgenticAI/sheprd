@@ -13,9 +13,10 @@
 //! messages themselves, so a share never leaks a live credential.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::Regex;
 use sheprd_chat_protocol::directive::{self, Directive, Interaction};
 
 /// Written in place of a detected secret in a guest-facing copy.
@@ -145,9 +146,8 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 /// value is whichever capture group matched; each branch has exactly one. An
 /// `Authorization` value is the token after `Bearer` or `Basic`, else the whole
 /// value with its quoted parameters (`Token token="a"`, Digest), to the end of
-/// the quotes around the header or value, or of the line. A pair's value sits on
-/// its key's line, or alone on the next one, so an empty `A_KEY=` never takes
-/// the following line's key for its value. The key branch matches a credential word
+/// the quotes around the header or value, or of the line. A value may sit on
+/// the line after its key; [`is_next_key`] tells it from another key there. The key branch matches a credential word
 /// even inside a longer identifier (`PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`),
 /// tolerates an optional quote (JSON/dict forms) and `:`, `=`, `:=`, or `=>`
 /// separators, and a quoted value may hold spaces (a passphrase) and need no
@@ -167,13 +167,12 @@ static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
         r#"|auth[_-]?token)[a-z0-9_]*"#,
         r#"|_pass|_pwd|;\s*pwd|(?-i:[A-Z0-9]_KEY)"#,
         r#"|(?:signing|encryption|master|account|shared|service|webhook|hmac|jwt)[_-]?key)"#,
-        r#"\\?["']?[ \t]*(?::=|=>|[:=])[ \t]*(?:\\?"#,
+        r#"\\?["']?\s*(?::=|=>|[:=])\s*\\?"#,
         r#"(?:"((?:(?s:\\.)|[^"\\])+\\?)|'((?:(?s:\\.)|[^'\\])+\\?)|([^\s"']{6,}))"#,
-        r#"|\r?\n[ \t]*([^\s"'=:]{6,})[ \t]*(?m:\r?$))"#,
         r#"|[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/]+)@"#,
         r#"|"(?:proxy-)?authorization\s*[:=]\s*((?:\\.|[^"\\\r\n]){8,})"#,
         r#"|'(?:proxy-)?authorization\s*[:=]\s*([^'\r\n]{8,})"#,
-        r#"|(?:proxy-)?authorization\\?["']?[ \t]*[:=][ \t]*"#,
+        r#"|(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?"#,
         r#"(?:"((?:(?s:\\.)|[^"\\])+\\?)|'((?:(?s:\\.)|[^'\\])+\\?)|([^\r\n]{8,}))"#,
     ))
     .expect("static pair regex compiles")
@@ -189,33 +188,67 @@ static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
 /// pair pass could otherwise mask only its first word and strand the rest.
 pub(super) fn secrets(text: &str) -> Cow<'_, str> {
     let tokens = TOKENS.replace_all(text, MASK);
-    match PAIRS.replace_all(&tokens, mask_pair_value) {
+    match mask_pairs(&tokens) {
         // The pair pass changed nothing: return the token pass as is, which is
         // still borrowed from `text` when neither pass matched.
-        Cow::Borrowed(_) => tokens,
-        Cow::Owned(out) => Cow::Owned(out),
+        None => tokens,
+        Some(out) => Cow::Owned(out),
     }
 }
 
-/// Replaces a matched pair's value with [`MASK`], keeping the text around it
-/// (key, separator, and any closing quote or `@`). Leaves an empty or obvious
-/// non-secret literal untouched.
-fn mask_pair_value(caps: &Captures<'_>) -> String {
-    let Some(whole) = caps.get(0) else {
-        return String::new();
-    };
-    // Exactly one value group matches; if none somehow did, mask the whole
-    // pair rather than leak it.
-    let Some(value) = (1..caps.len()).find_map(|group| caps.get(group)) else {
-        return MASK.to_owned();
-    };
-    if value.as_str().is_empty() || is_benign(value.as_str()) {
-        return whole.as_str().to_owned();
+/// `text` with the value of each [`PAIRS`] match replaced by [`MASK`], keeping
+/// the text around it (key, separator, and any closing quote or `@`), or `None`
+/// when there is nothing to mask. An empty or obvious non-secret literal stays.
+fn mask_pairs(text: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(caps) = PAIRS.captures_at(text, from) {
+        let Some(whole) = caps.get(0) else { break };
+        // Exactly one value group matches; if none somehow did, mask the whole
+        // pair rather than leak it.
+        let value = (1..caps.len())
+            .find_map(|group| caps.get(group))
+            .unwrap_or(whole);
+        let next_line = text[whole.start()..value.start()].contains('\n');
+        if next_line && is_next_key(text, value.range()) {
+            // The key was empty: read the next line as a pair of its own.
+            from = value.start();
+            continue;
+        }
+        from = whole.end();
+        if !is_benign(value.as_str()) {
+            out.push_str(&text[copied..value.start()]);
+            out.push_str(MASK);
+            copied = value.end();
+        }
     }
-    let span = whole.as_str();
-    let start = value.start() - whole.start();
-    let end = value.end() - whole.start();
-    format!("{}{MASK}{}", &span[..start], &span[end..])
+    if copied == 0 {
+        return None;
+    }
+    out.push_str(&text[copied..]);
+    Some(out)
+}
+
+/// Whether what was captured on the line after a key is itself a key with its
+/// value still to come (`DB_PASSWORD="a b"`, `password: a`, `"password": "a"`),
+/// so masking it would strand that value. A lone trailing `=` ending the line is
+/// base64 padding or an empty key, both safe to mask.
+fn is_next_key(text: &str, value: Range<usize>) -> bool {
+    let rest = &text[value.end..];
+    if text[..value.start].ends_with(['"', '\'']) {
+        let rest = rest
+            .trim_start_matches(['"', '\''])
+            .trim_start_matches([' ', '\t']);
+        return rest.starts_with([':', '=']);
+    }
+    let rest = rest.trim_start_matches([' ', '\t']);
+    let captured = &text[value];
+    rest.starts_with([':', '='])
+        || (captured.ends_with([':', '='])
+            && !captured.ends_with("==")
+            && !rest.is_empty()
+            && !rest.starts_with(['\r', '\n']))
 }
 
 /// Whether a captured value is a literal common enough that masking it would
@@ -497,11 +530,35 @@ mod secret_tests {
             "API_TOKEN=\r\nDB_PASSWORD='hunter2 secret'",
             "credentials:\n  password: \"hunter2 secret\"",
             "A_KEY=\nB_KEY=\nDB_PASS=\"hunter2 secret\"",
-            "Password:\nhunter2secret\ndone",
+            "STRIPE_KEY=\nDB_PASSWORD = \"hunter2 secret\"",
+            "Authorization:\n\"password\": \"hunter2 secret\"",
         ] {
             let out = secrets(line);
             assert!(!out.contains("secret"), "{line:?} -> {out}");
             assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn masks_a_value_on_the_line_after_its_key() {
+        for line in [
+            "Password:\nhunter2secret\ndone",
+            "Password:\r\n\r\n  hunter2secret\r\ndone",
+            "\"password\":\n  \"hunter2secret and more\",\ndone",
+            "API_TOKEN=\nhunter2secret=\ndone",
+            "API_TOKEN=\nhunter2secret==\ndone",
+            "API_TOKEN:\nuser:hunter2secret\ndone",
+            "Authorization:\n  Token token=\"hunter2secret\"\ndone",
+            "Authorization:\n  ApiKey hunter2secret\ndone",
+            "Authorization:\nhunter2secret\ndone",
+            "\"Authorization\":\n  \"ApiKey hunter2secret\"\ndone",
+        ] {
+            let out = secrets(line);
+            assert!(!out.contains("hunter2secret"), "{line:?} -> {out}");
+            assert!(
+                out.contains(MASK) && out.ends_with("done"),
+                "{line:?} -> {out}"
+            );
         }
     }
 
