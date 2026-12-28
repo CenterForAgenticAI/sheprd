@@ -30,7 +30,14 @@ fn only_a_sheprd_hooks_url_names_a_computer() {
 fn a_hooks_url_on_a_relay_names_the_computer_without_its_secret() {
     let (route, secret, token) = ("R".repeat(42) + "A", "s".repeat(43), "t".repeat(43));
     let url = |relay: &str| format!("https://{relay}/hooks/{route}/{secret}/h/{token}");
-    for relay in ["relay.test", "relay.test:8443", "relay.test/acme"] {
+    for relay in [
+        "relay.test",
+        "relay.test:8443",
+        "relay.test/acme",
+        // A relay may sit under a path that reads like a webhooks address.
+        "relay.test/hooks",
+        "relay.test/hooks/team",
+    ] {
         let host = url_host(&url(relay)).unwrap();
         assert_eq!(host, format!("{relay}/hooks/{route}"));
         assert!(valid_host(&host));

@@ -26,7 +26,7 @@ const LABEL_LEN: usize = 10;
 /// Whether `host` is where a Sheprd computer takes webhooks, as
 /// [`url_host`] writes it.
 pub fn valid_host(host: &str) -> bool {
-    match host.split_once(RELAYED) {
+    match host.rsplit_once(RELAYED) {
         Some((relay, route)) => valid_relay(relay) && RouteId::parse(route).is_some(),
         None => valid_name(host),
     }
