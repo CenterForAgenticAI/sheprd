@@ -1,4 +1,4 @@
-"""Contract and packaging tests for the standalone SheprdVMMenuBar.app workflow."""
+"""Contract and packaging tests for the standalone Sheprd VM.app workflow."""
 
 from pathlib import Path
 import platform
@@ -16,7 +16,7 @@ JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
 class VmMenuBarWorkflowTests(unittest.TestCase):
     def test_workflow_enforces_privilege_and_release_boundaries(self):
         self.assertIn("\npermissions: {}\n", WORKFLOW)
-        self.assertEqual(list(JOBS), ["build", "publish"])
+        self.assertEqual(list(JOBS), ["build", "publish", "website"])
 
         build = JOBS["build"]
         self.assertIn("github.event.pull_request.draft != true", build)
@@ -43,6 +43,15 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
         # The signing job must never execute downloaded binaries.
         self.assertNotIn("--version", publish)
         self.assertNotIn("--help", publish)
+
+    def test_a_release_refreshes_the_website_downloads(self):
+        website = JOBS["website"]
+        self.assertIn("    needs: publish\n", website)
+        self.assertIn("github.repository == 'sheprd-labs/sheprd'", website)
+        self.assertIn("github.actor == 'penso'", website)
+        self.assertIn("gh workflow run site.yml --ref main", website)
+        self.assertNotIn("actions/checkout", website)
+        self.assertNotIn("secrets.", website)
 
     def test_all_actions_are_sha_pinned(self):
         uses = re.findall(r"uses:\s+([^\s#]+)", WORKFLOW)
@@ -86,7 +95,7 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
                 text=True,
             )
             app = Path(result.stdout.strip())
-            self.assertEqual(app.resolve(), (out / "SheprdVMMenuBar.app").resolve())
+            self.assertEqual(app.resolve(), (out / "Sheprd VM.app").resolve())
             self.assertTrue((app / "Contents/MacOS/sheprd-vm-menubar").is_file())
             self.assertTrue((app / "Contents/MacOS/sheprd-machine-broker").is_file())
             self.assertTrue((app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").is_file())

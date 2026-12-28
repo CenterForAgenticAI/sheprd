@@ -25,6 +25,18 @@
 .contents a:hover, .contents b, .contents a:last-child { color: var(--orange); }
 .contents b { font: italic 1.05rem var(--serif); margin-right: 0.42rem; }
 
+/* Sheprd VM, the standalone app */
+.vm-promo { display: flex; align-items: center; justify-content: space-between; gap: 1.2rem 2.5rem; margin-block: 2rem 0; padding: 1.6rem 1.8rem; border: 1px solid var(--rule); border-radius: 14px; background: var(--paper-2); }
+.vm-promo .kicker { margin-bottom: 0.5rem; }
+.vm-promo h2 { margin: 0 0 0.4rem; font: 600 1.7rem/1.15 var(--serif); }
+.vm-promo h2 a { color: inherit; text-decoration: none; }
+.vm-promo h2 a:hover { color: var(--orange); }
+.vm-promo p { margin: 0; }
+.vm-promo div > p:last-child { max-width: 52ch; font: 400 0.95rem/1.5 var(--sans); color: var(--ink-2); }
+.nav-vm { white-space: nowrap; }
+.vm-promo-go .btn { margin: 0; }
+.vm-promo .vm-promo-go { display: flex; align-items: center; flex-wrap: wrap; flex: none; gap: 0.6rem; }
+
 /* Feature tour */
 #tour { margin-top: 0; border: 0; padding-top: 3.1rem; }
 #ch1 { margin-top: 0; padding-top: 3.6rem; }
@@ -76,6 +88,7 @@
 #tour h2 { max-width: 24em; }
 
 @media (max-width: 62rem) {
+  .vm-promo { flex-direction: column; align-items: flex-start; }
   .hero { max-width: 43rem; gap: 1.1rem; }
   .hero h1 { font-size: clamp(2.4rem, 7.9vw, 3.6rem); }
   .hero-copy { max-width: 40rem; }
@@ -91,6 +104,9 @@
 }
 
 @media (max-width: 40rem) {
+  .masthead .nav-vm { display: none; }
+  .vm-promo { padding: 1.2rem; }
+  .vm-promo h2 { font-size: 1.45rem; }
   .hero { padding: 1.75rem 0; }
   .hero .kicker { font-size: 0.65rem; margin-bottom: 0.8rem; }
   .hero h1 { font-size: clamp(2rem, 9.4vw, 3.3rem); margin-bottom: 0.8rem; }

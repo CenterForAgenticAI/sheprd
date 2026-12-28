@@ -20,8 +20,8 @@ apple_retry_delay=${APPLE_RETRY_DELAY:-30}
 command -v jq >/dev/null || fail 'jq required'
 
 out_dir=$(cd -- "$3" && pwd)
-dmg_out=$out_dir/SheprdVMMenuBar-$1-arm64-apple-darwin.dmg
-zip_out=$out_dir/SheprdVMMenuBar-$1-arm64-apple-darwin.zip
+dmg_out=$out_dir/Sheprd-VM-$1-arm64-apple-darwin.dmg
+zip_out=$out_dir/Sheprd-VM-$1-arm64-apple-darwin.zip
 new_output "$dmg_out"
 new_output "$zip_out"
 
@@ -74,7 +74,7 @@ unset password
 rm "$tmp/certificate.p12"
 
 mkdir "$tmp/image"
-app=$tmp/image/SheprdVMMenuBar.app
+app=$tmp/image/Sheprd VM.app
 ditto "$2" "$app"
 
 [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$1" ]] || fail 'App version mismatch'
@@ -126,34 +126,34 @@ notarize() {
     jq -e -s 'length == 1 and (.[0] | type == "object" and .status == "Accepted")' "$tmp/notary.json" >/dev/null || fail 'Notarization did not return Accepted'
 }
 
-ditto -c -k --keepParent "$app" "$tmp/SheprdVMMenuBar-submit.zip"
-notarize "$tmp/SheprdVMMenuBar-submit.zip"
+ditto -c -k --keepParent "$app" "$tmp/Sheprd-VM-submit.zip"
+notarize "$tmp/Sheprd-VM-submit.zip"
 apple stapler staple "$app"
 apple stapler validate "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 spctl --assess --type execute --verbose=2 "$app"
 
 # Archive the signed, stapled bundle for zip distribution.
-ditto -c -k --sequesterRsrc --keepParent "$app" "$tmp/SheprdVMMenuBar.zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$tmp/Sheprd-VM.zip"
 
 # Build, sign, notarize, and staple the drag-to-Applications DMG.
 ln -s /Applications "$tmp/image/Applications"
 for attempt in 1 2 3 4 5; do
-    hdiutil create -volname "Sheprd VM" -srcfolder "$tmp/image" -format ULMO -ov "$tmp/SheprdVMMenuBar.dmg" && break
+    hdiutil create -volname "Sheprd VM" -srcfolder "$tmp/image" -format ULMO -ov "$tmp/Sheprd-VM.dmg" && break
     ((attempt < 5)) || fail 'hdiutil could not create the disk image'
     echo "hdiutil create failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
     sleep "$apple_retry_delay"
 done
-sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$tmp/SheprdVMMenuBar.dmg"
-notarize "$tmp/SheprdVMMenuBar.dmg"
-apple stapler staple "$tmp/SheprdVMMenuBar.dmg"
-apple stapler validate "$tmp/SheprdVMMenuBar.dmg"
-codesign --verify --strict --verbose=2 "$tmp/SheprdVMMenuBar.dmg"
-spctl --assess --type open --context context:primary-signature --verbose=2 "$tmp/SheprdVMMenuBar.dmg"
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$tmp/Sheprd-VM.dmg"
+notarize "$tmp/Sheprd-VM.dmg"
+apple stapler staple "$tmp/Sheprd-VM.dmg"
+apple stapler validate "$tmp/Sheprd-VM.dmg"
+codesign --verify --strict --verbose=2 "$tmp/Sheprd-VM.dmg"
+spctl --assess --type open --context context:primary-signature --verbose=2 "$tmp/Sheprd-VM.dmg"
 
-chmod 644 "$tmp/SheprdVMMenuBar.dmg" "$tmp/SheprdVMMenuBar.zip"
+chmod 644 "$tmp/Sheprd-VM.dmg" "$tmp/Sheprd-VM.zip"
 cleanup_keychain
 search_list_touched=0
-mv "$tmp/SheprdVMMenuBar.dmg" "$dmg_out"
-mv "$tmp/SheprdVMMenuBar.zip" "$zip_out"
+mv "$tmp/Sheprd-VM.dmg" "$dmg_out"
+mv "$tmp/Sheprd-VM.zip" "$zip_out"
 printf '%s\n%s\n' "$dmg_out" "$zip_out"
