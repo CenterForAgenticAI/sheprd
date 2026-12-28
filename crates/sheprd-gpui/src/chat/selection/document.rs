@@ -130,6 +130,8 @@ pub(crate) struct Document {
     remote_links: bool,
     pub(in crate::chat) inspected_tool: Option<EntryId>,
     expanded: HashSet<EntryId>,
+    /// Entries an update's line stands for, which draw no text.
+    pub(in crate::chat) hidden: HashSet<EntryId>,
     /// Diagram fences switched to their source, whose text is then shown.
     sources: HashSet<PageKey>,
     version: u64,
@@ -238,7 +240,10 @@ impl Document {
         // selection in them ends with the fold, and Select All skips them.
         let fold = crate::chat::earlier::earlier(transcript, &self.expanded);
         for (index, (entry, &(id, revision))) in transcript.entries.iter().zip(keys).enumerate() {
-            if entry.id != id || fold.is_some_and(|fold| fold.hides(index)) {
+            if entry.id != id
+                || self.hidden.contains(&id)
+                || fold.is_some_and(|fold| fold.hides(index))
+            {
                 continue;
             }
             let expanded = self.expanded.contains(&id);

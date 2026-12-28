@@ -2,6 +2,7 @@
 //! what it says of a move already asked for.
 
 use super::{
+    Stay,
     mover::Ending,
     notice::moved_detail,
     queue::{self, Check, Queue, Queued, State, Subject, Terms},
@@ -81,6 +82,11 @@ impl Deciding {
                 from,
                 to: Some(to),
             },
+            Err(Reason::Stay(Stay::NotAnswered { host, .. })) => TeleportDecision {
+                reason: fl!("teleport-auto-would-ask", host = host.as_str()),
+                from,
+                to: Some(host),
+            },
             Err(reason) => TeleportDecision {
                 from,
                 to: None,
@@ -135,6 +141,11 @@ fn under_way(queued: &Queued) -> TeleportMove {
     let (state, to, detail) = match &queued.state {
         State::Waiting { .. } => (TeleportState::Queued, None, None),
         State::Checking { .. } | State::Saving(_) => (TeleportState::Deciding, None, None),
+        State::Asking(question) => (
+            TeleportState::Queued,
+            None,
+            Some(fl!("teleport-auto-asking", host = question.host.as_str())),
+        ),
         State::Moving(running) => (
             TeleportState::Moving,
             Some(running.host.clone()),
@@ -149,10 +160,11 @@ fn under_way(queued: &Queued) -> TeleportMove {
         state,
         detail,
         expires_in_seconds: waits.then(|| {
-            queued
-                .until
-                .saturating_duration_since(Instant::now())
-                .as_secs()
+            let until = match &queued.state {
+                State::Asking(question) => question.until,
+                _ => queued.until,
+            };
+            until.saturating_duration_since(Instant::now()).as_secs()
         }),
     }
 }

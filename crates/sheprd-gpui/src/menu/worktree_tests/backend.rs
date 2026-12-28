@@ -425,3 +425,23 @@ fn sheprd_backend_serves_supported_remote_hosts_and_probe_parses_sheprd(
         });
     });
 }
+
+#[gpui::test]
+fn herdr_1_on_a_destination_without_core_is_not_remembered(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    open_dialog(&view, cx, false, Tab::New);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            use crate::worktree_landing::Remembered;
+            view.choose_herdr_2_for_test();
+            // The shown host may well have herdr-core: the destination lacks it.
+            assert!(view.worktree_backend_serves(Backend::CORE, None));
+            view.remember_worktree_backend(Backend::HERDR, cx);
+            assert_eq!(Remembered::backend(cx), None);
+            assert_eq!(Remembered::space_backend(cx), None);
+            view.choose_herdr_1_for_test();
+            view.remember_worktree_backend(Backend::HERDR, cx);
+            assert_eq!(Remembered::backend(cx), Some(Backend::HERDR));
+        })
+    });
+}

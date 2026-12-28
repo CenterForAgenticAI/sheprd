@@ -1,4 +1,5 @@
 import Foundation
+import SheprdRemoteCore
 import Synchronization
 
 /// A prompt Sheprd itself sent to wake the agent: news of a watched pull
@@ -7,12 +8,7 @@ import Synchronization
 /// (`crates/sheprd-fleet-ffi/src/automatic.rs`) reads it with the desktop's
 /// own reader, so the phone never shows one as the person's words.
 public struct AutomaticUpdate: Decodable, Equatable, Sendable {
-    public enum Kind: String, Decodable, Sendable {
-        case pullRequests = "pull_requests"
-        case workers
-        case cpu
-        case move
-    }
+    public typealias Kind = UpdateDigest.Kind
 
     /// What it says of one pull request, worker, the CPU, or a move.
     public struct News: Decodable, Equatable, Sendable {
@@ -30,11 +26,14 @@ public struct AutomaticUpdate: Decodable, Equatable, Sendable {
     public let kind: Kind
     /// The news on one line, when it tells some.
     public let headline: String?
+    /// The same shorter, with a mark, for the line it draws in the chat.
+    public let digest: UpdateDigest?
     public let news: [News]
 
-    public init(kind: Kind, headline: String?, news: [News]) {
+    public init(kind: Kind, headline: String?, digest: UpdateDigest? = nil, news: [News]) {
         self.kind = kind
         self.headline = headline
+        self.digest = digest
         self.news = news
     }
 
@@ -44,6 +43,7 @@ public struct AutomaticUpdate: Decodable, Equatable, Sendable {
         case .workers: "Agent report"
         case .cpu: "CPU update"
         case .move: "Move update"
+        case .other: "Update"
         }
     }
     public var url: URL? { news.lazy.compactMap(\.url).first.flatMap(URL.init(string:)) }
@@ -64,7 +64,7 @@ public struct AutomaticUpdate: Decodable, Equatable, Sendable {
         return update
     }
 
-    private static let maxKept = 64
+    private static let maxKept = 256
     private static let cache = Mutex([String: AutomaticUpdate]())
 
     private struct Request: Encodable {

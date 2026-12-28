@@ -10,6 +10,7 @@ import sys
 DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW
 LIMIT = 64
 FILE_LIMIT = 1024 * 1024
+TOTAL_LIMIT = 8 * 1024 * 1024
 GIT = ["git", "-c", "core.fsmonitor=false"]
 
 
@@ -91,19 +92,80 @@ def scan():
     return dict(files=files, truncated=False)
 
 
+def read(file):
+    # Recheck the exact directory entry both before and after the bounded
+    # read.
+    path = file["path"]
+    with parent(path) as (directory, name):
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as source:
+            require(entry(path, os.fstat(source.fileno())) == file)
+            data = source.read(file["size"] + 1)
+            require(len(data) == file["size"])
+            require(entry(path, os.fstat(source.fileno())) == file)
+            return data
+
+
 def capture(files):
-    # Read only the files the person selected, rechecking the exact
-    # directory entry both before and after the bounded read.
+    # Only the files the person selected.
     for file in files:
-        path = file["path"]
-        with parent(path) as (directory, name):
-            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-            with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as source:
-                require(entry(path, os.fstat(source.fileno())) == file)
-                data = source.read(file["size"] + 1)
-                require(len(data) == file["size"])
-                require(entry(path, os.fstat(source.fileno())) == file)
-                sys.stdout.buffer.write(data)
+        sys.stdout.buffer.write(read(file))
+
+
+def gather():
+    # Nobody chose these, so one that cannot be read whole, as when a program
+    # still writes it, is left out rather than failing the move.
+    files, contents, total = [], [], 0
+    for file in scan()["files"]:
+        if total + file["size"] > TOTAL_LIMIT:
+            continue
+        try:
+            contents.append(read(file))
+        except (ValueError, OSError):
+            continue
+        files.append(file)
+        total += file["size"]
+    sys.stdout.buffer.write(json.dumps(files).encode() + b"\n")
+    for data in contents:
+        sys.stdout.buffer.write(data)
+
+
+def reachable(path):
+    # Git refuses a whole list for one path behind a symlink.
+    try:
+        with parent(path):
+            return True
+    except FileNotFoundError:
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def fill(files, ignored):
+    # Add what is missing there. A file that exists, or that Git there would
+    # offer to stage, is left out.
+    added = 0
+    for file in files:
+        data = sys.stdin.buffer.read(file["size"])
+        require(len(data) == file["size"])
+        if file["path"].encode() not in ignored:
+            continue
+        try:
+            with parent(file["path"], True) as (directory, name):
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                fd = os.open(name, flags, 0o600, dir_fd=directory)
+                try:
+                    require(os.write(fd, data) == len(data))
+                except BaseException:
+                    os.unlink(name, dir_fd=directory)
+                    raise
+                finally:
+                    os.close(fd)
+        except (ValueError, OSError):
+            continue
+        added += 1
+    require(not sys.stdin.buffer.read(1))
+    print(added)
 
 
 def install(files):
@@ -138,16 +200,25 @@ def main(mode, checkout):
     if mode == "scan":
         print(json.dumps(scan()))
         return
+    if mode == "gather":
+        gather()
+        return
     files = json.loads(sys.stdin.buffer.readline(512 * 1024))
     require(0 < len(files) <= LIMIT)
     require(all(0 <= f["size"] <= FILE_LIMIT and valid(f["path"]) for f in files))
     # A global ignore on one host need not exist on the other. Never
     # install a secret that Git there would offer to stage.
-    paths = b"".join(f["path"].encode() + b"\0" for f in files)
-    ignored = subprocess.check_output(
-        GIT + ["check-ignore", "-z", "--stdin"], input=paths, stderr=subprocess.DEVNULL
+    listed = files if mode != "fill" else [f for f in files if reachable(f["path"])]
+    paths = b"".join(f["path"].encode() + b"\0" for f in listed)
+    check = subprocess.run(
+        GIT + ["check-ignore", "-z", "--stdin"],
+        input=paths, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
     )
-    require(ignored == paths)
+    require(check.returncode in (0, 1))  # 1 when none is
+    if mode == "fill":
+        fill(files, set(check.stdout.split(b"\0")))
+        return
+    require(check.stdout == paths)
     if mode == "capture":
         capture(files)
     elif mode == "install":

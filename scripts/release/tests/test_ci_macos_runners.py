@@ -18,8 +18,9 @@ WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text()
 SECTIONS = re.split(r"^  ([a-z0-9-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
 JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
 LABELS = '["self-hosted", "macOS", "ARM64", "tart"]'
-LINUX_LABELS = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
+LINUX_LABELS = '["self-hosted", "Linux", "ARM64"]'
 X86_LABELS = '["self-hosted", "Linux", "X64", "mf-linux"]'
+PR_LABELS = '["self-hosted", "Linux"]'
 HOSTED = "macos-15"
 
 
@@ -62,7 +63,7 @@ def evaluate(text, context):
 
 
 def context(event, fork=False, association="OWNER", full="true", every="false", labels=LABELS, linux=LINUX_LABELS,
-            x86=X86_LABELS):
+            x86=X86_LABELS, pr=""):
     return {
         "github.event_name": event,
         "github.repository": "sheprd-labs/sheprd",
@@ -74,6 +75,7 @@ def context(event, fork=False, association="OWNER", full="true", every="false", 
         "vars.CI_MACOS_RUNNER": labels,
         "vars.CI_LINUX_ARM_RUNNER": linux,
         "vars.CI_LINUX_RUNNER": x86,
+        "vars.CI_LINUX_PR_RUNNER": pr,
     }
 
 
@@ -178,9 +180,25 @@ class MacosRunners(unittest.TestCase):
                          json.loads(LINUX_LABELS))
         self.assertEqual(runs_on("checks", context("push", linux="")), json.loads(LABELS))
 
+    def test_pull_requests_may_use_either_linux_architecture(self):
+        arm = "ubuntu-24.04-arm"
+        self.assertEqual(runs_on("checks", context("pull_request", pr=PR_LABELS), arm), json.loads(PR_LABELS))
+        self.assertEqual(runs_on("checks", context("pull_request", pr=PR_LABELS, linux=""), arm),
+                         json.loads(PR_LABELS))
+        # Main's legs, and the agent builds, each cover their own architecture.
+        self.assertEqual(runs_on("checks", context("push", pr=PR_LABELS), arm), json.loads(LINUX_LABELS))
+        self.assertEqual(runs_on("checks", context("push", pr=PR_LABELS), "ubuntu-24.04"), json.loads(X86_LABELS))
+        self.assertEqual(runs_on("relay-agent", context("pull_request", pr=PR_LABELS), arm),
+                         json.loads(LINUX_LABELS))
+        self.assertEqual(runs_on("checks", context("pull_request", pr=PR_LABELS)), json.loads(LABELS))
+        for values in (context("pull_request", fork=True, pr=PR_LABELS),
+                       context("pull_request", association="NONE", pr=PR_LABELS)):
+            with self.subTest(values=values):
+                self.assertEqual(runs_on("checks", values, arm), arm)
+
     def test_lightweight_jobs_stay_on_hosted_ubuntu(self):
         # Short metadata and gate jobs stay on GitHub-hosted Ubuntu so they
-        # never queue behind 14-minute Rust builds on the small tart-linux pool.
+        # never queue behind 14-minute Rust builds on the small self-hosted pool.
         for job in ("zizmor", "commits", "source-checks", "website", "checks-passed"):
             with self.subTest(job=job):
                 for values in (context("pull_request"), context("push"),
@@ -214,9 +232,9 @@ class MacosRunners(unittest.TestCase):
         self.assertEqual(macos_legs(context("pull_request", fork=True, every="true")), ["default"])
         self.assertEqual(macos_legs(context("push")), ["all", "default"])
 
-    def test_members_check_linux_on_arm64_and_others_on_x86_64(self):
-        # A members' pull request runs Linux on ARM64, our own machines;
-        # x86_64 waits for main.
+    def test_members_check_linux_once_and_others_on_x86_64(self):
+        # A members' pull request runs one pair of Linux legs, on our own
+        # machines; main runs a pair for each architecture.
         for full in ("false", "true"):
             values = context("pull_request", full=full)
             self.assertEqual(legs(values, "ubuntu-24.04-arm"), ["all", "default"])

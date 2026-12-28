@@ -49,7 +49,7 @@ class SessionSettingsLayoutTests {
     }
 
     @Test
-    fun thinkingLevelLeavesTheRowsForItsOwnPicker() {
+    fun thinkingLevelIsARowBesideTheModel() {
         val transcript = Transcript(
             agent = "gemini",
             options = listOf(
@@ -59,20 +59,7 @@ class SessionSettingsLayoutTests {
         )
         val layout = SessionSettingsLayout.of(transcript)
 
-        assertEquals("thinking", layout.thinking!!.option.id)
-        assertEquals(listOf("model"), layout.rows.map { it.id })
+        assertEquals(listOf("model", "thinking"), layout.rows.map { it.id })
         assertNull(layout.mode)
-    }
-
-    @Test
-    fun singleChoiceThinkingStaysAnOrdinaryRow() {
-        val transcript = Transcript(
-            agent = "gemini",
-            options = listOf(select("thinking", OptionCategory.THOUGHT_LEVEL, "high")),
-        )
-        val layout = SessionSettingsLayout.of(transcript)
-
-        assertNull(layout.thinking)
-        assertEquals(listOf("thinking"), layout.rows.map { it.id })
     }
 }

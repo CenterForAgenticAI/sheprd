@@ -6,7 +6,7 @@
 //! what each answer means.
 
 use super::{
-    nearby,
+    MobileApp, nearby,
     pairing::{Answer, Pairing, Phase, spaced},
     qr::{self, Qr},
     supervisor::{Client, Lease, Supervisor},
@@ -41,8 +41,6 @@ const QR_SIDE: f32 = 176.;
 const RING: f32 = 14.;
 /// The longest device name shown; the daemon bounds it too.
 const NAME_LIMIT: usize = 64;
-/// The page that always carries the current iPhone and iPad beta invite.
-const IPHONE_APP: &str = "https://sheprd.org/testflight/";
 /// The window's size when it opens, and the smallest it can be made.
 const SIZE: (f32, f32) = (480., 620.);
 const MIN_SIZE: (f32, f32) = (360., 360.);
@@ -403,7 +401,7 @@ impl PairingWindow {
                     Phase::Expired { .. } | Phase::Failed { .. } => self.restart_pairing(cx),
                     Phase::Showing {
                         nearby_code: None, ..
-                    } => cx.open_url(IPHONE_APP),
+                    } => cx.open_url(MobileApp::Iphone.url()),
                     _ => {}
                 },
             }
@@ -417,6 +415,14 @@ impl PairingWindow {
         else {
             return;
         };
+        if key == "a" {
+            cx.stop_propagation();
+            window.prevent_default();
+            if !event.is_held && matches!(self.dialog.relays, relays::RelayAsk::Settled) {
+                cx.open_url(MobileApp::Android.url());
+            }
+            return;
+        }
         let count = offer.addresses.len();
         if count == 0 {
             return;

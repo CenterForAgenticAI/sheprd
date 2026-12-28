@@ -76,7 +76,12 @@ pub(crate) struct Hub {
     dials: usize,
     /// When the last attempt failed.
     failed: Option<Instant>,
+    /// Whether this computer has a herdr-core to start. Blocking.
+    installed: fn() -> bool,
     join: Join,
+    /// Whether the last attempt to end found no herdr-core installed. Kept
+    /// while the next one runs, so new tabs do not leave Herdr 1 meanwhile.
+    missing: bool,
     /// How long a failed join waits before a join-only ask dials again.
     retry: Duration,
     /// Scrollback lines each terminal attached from now on keeps.
@@ -102,7 +107,9 @@ impl Hub {
             #[cfg(test)]
             dials: 0,
             failed: None,
+            installed: || crate::bundled::locate(PROGRAM).is_some(),
             join: Arc::new(join),
+            missing: false,
             retry: JOIN_RETRY,
             scrollback: SCROLLBACK,
             state: State::Idle,
@@ -123,6 +130,7 @@ impl Hub {
     #[cfg(test)]
     pub(crate) fn without_core_for_test() -> Self {
         Self {
+            missing: true,
             state: State::Unavailable(Arc::new(Error::NotBundled)),
             ..Self::with_join(|_| Err(Error::NotBundled))
         }
@@ -136,6 +144,11 @@ impl Hub {
 
     pub(crate) fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Whether the host was found to have no herdr-core installed.
+    pub(crate) fn lacks_core(&self) -> bool {
+        self.missing
     }
 
     /// Sets the scrollback lines of terminals attached from now on, through
@@ -183,11 +196,19 @@ impl Hub {
             self.dials += 1;
         }
         let join = Arc::clone(&self.join);
+        // A join only says that no core answered, not that none is installed.
+        let recheck = (self.missing && start == Start::Join).then_some(self.installed);
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("herdr-core-connect".into())
             .spawn(move || {
-                let _ = send.send(join(start));
+                let outcome = join(start).map_err(|error| match recheck {
+                    Some(installed) if error.core_not_running() && !installed() => {
+                        Error::NotBundled
+                    }
+                    _ => error,
+                });
+                let _ = send.send(outcome);
             });
         self.state = match spawned {
             Ok(_) => State::Connecting(receive),
@@ -220,6 +241,7 @@ impl Hub {
         backend.set_scrollback(self.scrollback);
         self.attempt = None;
         self.failed = None;
+        self.missing = false;
         self.state = State::Ready(backend);
         self.wants_start = false;
     }
@@ -242,6 +264,7 @@ impl Hub {
     pub(crate) fn forget(&mut self) {
         self.attempt = None;
         self.failed = None;
+        self.missing = false;
         self.state = State::Idle;
         self.wants_start = false;
     }
@@ -253,6 +276,7 @@ impl Hub {
             State::Connecting(outcome) => match outcome.try_recv() {
                 Ok(Ok(mut backend)) => {
                     backend.set_scrollback(self.scrollback);
+                    self.missing = false;
                     self.state = State::Ready(backend);
                 }
                 Ok(Err(_)) if std::mem::take(&mut self.wants_start) => {
@@ -262,6 +286,7 @@ impl Hub {
                 }
                 Ok(Err(error)) => {
                     self.failed = Some(Instant::now());
+                    self.missing = error.core_missing();
                     self.state = State::Unavailable(Arc::new(error));
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return false,

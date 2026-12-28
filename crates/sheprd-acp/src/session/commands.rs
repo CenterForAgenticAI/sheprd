@@ -586,7 +586,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && !self.runs_command(&shown);
-            (self.report)(Update::Prompt(shown));
+            self.report_prompt(shown, guest.is_some());
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();
             }
@@ -845,25 +845,6 @@ impl<R: FnMut(Update)> Session<R> {
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
-        }
-        Ok(())
-    }
-
-    fn upsert_worktree_rail_panel(
-        &mut self,
-        panel: sheprd_chat_protocol::WorktreeRailPanel,
-    ) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.upsert(&panel)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
-        Ok(())
-    }
-
-    fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.remove(id)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
         }
         Ok(())
     }

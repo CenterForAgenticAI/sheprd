@@ -6,6 +6,7 @@ fn lanes_spread_over_hosts_and_one_can_be_moved(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.choose_herdr_1_for_test();
             view.live.status = crate::state::ConnectionStatus::Connected;
             // A verified local peer, whose snapshot speaks for this computer.
             view.live.local_daemon_peer = true;

@@ -360,6 +360,7 @@ fn the_tour_never_covers_an_agents_card(cx: &mut gpui::TestAppContext) {
             assert!(store.begin_pane_sync("p1", 1));
             assert!(store.sync_chat_entry(ChatEntrySync {
                 window_id: id,
+                endpoint_id: "local",
                 pane_id: "p1",
                 agent_label: "Claude",
                 workspace_label: "repo",

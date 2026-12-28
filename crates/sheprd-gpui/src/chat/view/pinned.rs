@@ -4,7 +4,6 @@
 //! a few lines. Clicking it goes back to the prompt.
 
 use super::{
-    automatic,
     layout::{Row, Sender, Side, layout_for, sender_of},
     *,
 };
@@ -17,11 +16,15 @@ const LINES: usize = 2;
 /// than a short one in each frame.
 const MAX_TEXT: usize = 400;
 
-/// The entry to pin with the list at `top`: the latest prompt while the list
-/// follows the end, else the prompt of the turn being read. A prompt still
-/// wholly below the list's top needs no pin.
+/// The entry to pin with the list at `top`, never an update Sheprd sent: the
+/// person's own words stay in sight through the turns those woke. It is the
+/// latest prompt while the list follows the end, else the prompt of the turn
+/// being read. A prompt still wholly below the list's top needs no pin.
 fn pinned(entries: &[Entry], top: ListOffset, following: bool) -> Option<usize> {
-    let is_prompt = |entry: &Entry| matches!(entry.kind, EntryKind::User { .. });
+    let is_prompt = |entry: &Entry| {
+        matches!(entry.kind, EntryKind::User { .. })
+            && !matches!(sender_of(&entry.kind), Some(Sender::Sheprd(_)))
+    };
     let index = if following {
         entries.iter().rposition(is_prompt)?
     } else {
@@ -64,16 +67,15 @@ impl SheprdWindow {
             .text_size(px(layout.prompt_text(&look)))
             .when(!layout.mono_prose(), |text| text.text_font(&self.config.ui))
             .line_clamp(LINES)
-            .child(match sender_of(&entry.kind) {
-                Some(Sender::Sheprd(kind)) => automatic::headline(kind, text),
-                _ => preview(typed(text, *files)),
-            });
+            .child(preview(typed(text, *files)));
         let row = layout.row(
             Row {
                 entry,
                 previous: None,
                 previous_sender: None,
                 next: Some(Side::Agent),
+                last: false,
+                update: None,
                 agent: chat.session.agent(),
                 live: false,
                 current: true,
@@ -121,6 +123,7 @@ impl SheprdWindow {
     ) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             pane.cancel_seek();
+            let index = pane.standing_row(index);
             pane.list.scroll_to(ListOffset {
                 item_ix: index,
                 offset_in_item: px(0.),

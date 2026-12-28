@@ -100,3 +100,16 @@ fn the_cut_never_splits_a_character() {
     assert!(cut.len() <= MAX_TEXT);
     assert!(cut.chars().all(|ch| ch == '\u{1f4ce}' || ch == '\u{2026}'));
 }
+
+#[test]
+fn an_update_sheprd_sent_leaves_the_persons_words_pinned() {
+    let mut entries = entries();
+    if let EntryKind::User { text, .. } = &mut entries[3].kind {
+        *text = format!(
+            "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
+            sheprd_chat_protocol::Automatic::PullRequests.header()
+        );
+    }
+    assert_eq!(pinned(&entries, at(4, 0.), true), Some(0));
+    assert_eq!(pinned(&entries, at(4, 0.), false), Some(0));
+}

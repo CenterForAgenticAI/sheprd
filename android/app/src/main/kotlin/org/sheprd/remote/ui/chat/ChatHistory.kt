@@ -10,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -178,11 +179,15 @@ internal fun rememberChatRows(
     promptsOnly: Boolean,
     oldest: Long?,
     headerCount: Int,
+    openedRuns: MutableState<Set<Long>>,
 ): List<ChatListItem> {
     // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
     // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
-    val rendered by produceState<Pair<List<ChatListItem>, Long?>>(emptyList<ChatListItem>() to null, displayed, promptsOnly, oldest) {
-        val rows = withContext(Dispatchers.Default) { flattenChatTurns(displayed, promptsOnly) }
+    val rendered by produceState<Pair<List<ChatListItem>, Long?>>(emptyList<ChatListItem>() to null, displayed, promptsOnly, oldest, openedRuns.value) {
+        val opened = openedRuns.value
+        val rows = withContext(Dispatchers.Default) {
+            flattenChatTurns(displayed, promptsOnly, opened) { AutomaticUpdates.of(it.text)?.digest }
+        }
         value = rows to oldest
     }
     val (flatItems, oldestLoaded) = rendered
@@ -199,7 +204,18 @@ internal fun rememberChatRows(
         }
         val jump = fleet.responseJump?.takeIf { it.first == key }
         if (jump != null && flatItems.isNotEmpty()) {
+            val run = flatItems.firstNotNullOfOrNull { row ->
+                (row as? ChatListItem.Update)?.takeIf { jump.second in it.line.folded }
+            }
+            if (run != null) {
+                // Its rows come with the next list, which jumps to them.
+                openedRuns.value += run.turnId
+                return@LaunchedEffect
+            }
+            // An update's turn has no footer when its line says it all.
             val index = flatItems.indexOfFirst { it is ChatListItem.TurnFooter && it.point?.through == jump.second }
+                .takeIf { it >= 0 }
+                ?: flatItems.indexOfLast { it is ChatListItem.MarkdownRow && it.point?.through == jump.second }
             if (index >= 0) {
                 jumpedInitially = true
                 listState.scrollToItem(headerCount + (index - 1).coerceAtLeast(0))

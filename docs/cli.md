@@ -235,7 +235,7 @@ opened a network socket.
 | `machine drag NAME FROM_X FROM_Y TO_X TO_Y [--right]` | Drag with a mouse button held between two screen points |
 | `machine move NAME X Y` | Move the pointer to a screen point without clicking |
 | `machine wait NAME [--timeout S]` | Wait up to `S` seconds (default 10, at most 600) until two consecutive screen frames match. Exits 7 on timeout |
-| `machine type NAME TEXT` | Type text in the machine as from a keyboard, at most 4096 characters at once |
+| `machine type NAME TEXT\|--stdin` | Type text in the machine as from a keyboard, at most 4096 characters at once. With `--stdin`, type the text piped in, as it is: a line ending at its end presses Return, so send it with `printf %s`. Pipe a secret, such as a password, rather than putting it on the command line, which other users of the computer can list; a terminal on standard input is refused |
 | `machine key NAME KEY` | Press a key in the machine, with modifiers: `return`, `escape`, `tab`, `cmd+q`, `cmd+shift+4` |
 | `machine --host HOST VERB ...` | `open`, `start`, `claim`, `release`, `list`, `suspend`, `agent`, `exec`, `screenshot`, `click`, `scroll`, `drag`, `move`, `wait`, `type`, or `key` run by the Sheprd on another Mac this window reaches (a host ID or label), when both slots here are busy (see [Virtual Macs on other computers](#virtual-macs-on-other-computers)). Exits 6 when the user declines, 8 when HOST has no Sheprd running, is too old, or cannot be reached |
 | `orchestrator [--repo PATH]` | Show the Issues section narrowed to your checkout's project, or PATH's |
@@ -304,8 +304,8 @@ that chat.
 | `scripts [list]` | The repository's `.herdr/worktree.toml` scripts (no app needed) |
 | `scripts setup\|run` | Run one in a new tab; an unseen script still asks first. Setup first copies the ignored files `.worktreeinclude` names from the main checkout. Archive removes the worktree, so it stays behind the app's delete dialog |
 | `teleport --to HOST` | Open the teleport dialog for your linked worktree, reviewing HOST. Choose a project if prompted, optionally select ignored files, then click to confirm or press F6 followed by Enter |
-| `teleport --to auto\|HOST --when-idle --yes` | Move your own linked worktree without the dialog, to the host with the most room or to HOST, when the person [allows it](../website/docs/teleport.md#automatic-moves). Only for an agent in a Sheprd chat, as the last thing of its turn: it answers at once, and the move waits until every agent in the worktree is idle. Then the load is read again and the settings, the load and the limits decide, not the answer you got. The chat goes on by itself on the other host, or here when the move is refused or fails, and is told which, once. One move waits per worktree, for 30 minutes at most; quitting Sheprd drops it, which the chat is told once Sheprd runs again. Without `--when-idle` a working chat refuses the move, and the move is dropped if the command stops waiting. Exits 1 with the reason when it is off, HOST is not allowed, or nobody could be told; 6 when the worktree has one already |
-| `teleport --to auto\|HOST --dry-run` | What would be decided now, and why; nothing moves or is recorded. `--json` gives `from`, `to` (`null` when it would stay) and `reason`. Waits up to 40 seconds for the hosts' load. `--to auto` alone opens the dialog on the host it picks |
+| `teleport --to auto\|HOST --when-idle --yes` | Move your own linked worktree without the dialog, to the host with the most room or to HOST, unless the person [turned it off](../website/docs/teleport.md#automatic-moves). The first time work would move to a host, a card asks the person, for 5 minutes at most; an answer counts from then on. Small ignored files, such as `.env`, go along. Only for an agent in a Sheprd chat, as the last thing of its turn: it answers at once, and the move waits until every agent in the worktree is idle. Then the load is read again and the settings, the load and the limits decide, not the answer you got. The chat goes on by itself on the other host, or here when the move is refused or fails, and is told which, once. One move waits per worktree, for 30 minutes at most; quitting Sheprd drops it, which the chat is told once Sheprd runs again. Without `--when-idle` a working chat refuses the move, and the move is dropped if the command stops waiting; it does not wait for the person's answer either, and leaves the question on the card. Exits 1 with the reason when it is off, the person refused HOST, or nobody could be told; 6 when the worktree has one already |
+| `teleport --to auto\|HOST --dry-run` | What would be decided now, and why; nothing moves or is recorded. `--json` gives `from`, `to` (`null` when it would stay) and `reason`, which says when the person has yet to allow the host. Waits up to 40 seconds for the hosts' load. `--to auto` alone opens the dialog on the host it picks |
 | `teleport status`, `teleport cancel` | Your worktree's automatic move (`queued`, `deciding`, `moving`), or how the last one ended (`moved`, `stayed`); exits 4 when there is none. `cancel` drops one that waits, or stops one under way before its work runs on the other host |
 | `fan-out PROMPT [--agent KIND[:N]]...` | Open the fan-out dialog prefilled; you start it there |
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
@@ -451,8 +451,9 @@ not take it either.
 | `diagnostics bundle PATH` | A redacted report for a bug, with the newest crash reports (no app needed) |
 
 `config set` and `config unset` refuse the `[teleport]` keys (`auto_moves`,
-`auto_move_hosts`), whoever runs them: only the person lets agents [move
-worktrees by themselves](../website/docs/teleport.md#automatic-moves), in
+`auto_move_allowed_hosts`, `auto_move_refused_hosts`), whoever runs them: only the
+person lets agents [move worktrees by
+themselves](../website/docs/teleport.md#automatic-moves), when a card asks or in
 **Settings > General > Automatic moves**. `config get` still reads them.
 
 Find a setting by what it does, then use its dotted key with `config get` or
@@ -943,6 +944,7 @@ sheprd machine exec test-1 -- xcodebuild -scheme App test
 sheprd machine screenshot test-1 /tmp/screen.png
 sheprd machine click test-1 1280 812
 sheprd machine type test-1 "hello"
+printf %s "$PASSWORD" | sheprd machine type test-1 --stdin
 sheprd machine key test-1 cmd+s
 ```
 
