@@ -16,6 +16,8 @@ workspace = true
 [dependencies]
 base64.workspace               = true
 getrandom.workspace            = true
+# Components' Mermaid and DOT diagrams as SVG, without its GPUI view.
+moonframe-diagram.workspace    = true
 p256.workspace                 = true
 serde.workspace                = true
 serde_json.workspace           = true

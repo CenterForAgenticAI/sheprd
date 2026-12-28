@@ -11,6 +11,8 @@
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary">
   <script src="rich.js"></script>
+  <script src="diagram.js"></script>
+  <script src="tools.js"></script>
   <script src="luau-ui.js"></script>
   <script src="viewer.js"></script>
   <link rel="stylesheet" href="viewer.css">
@@ -136,13 +138,19 @@
         </div>
       </div>
 
-      <button id="jump-latest" type="button" hidden class="absolute bottom-16 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-surface hover:bg-elevated text-ink text-[12.5px] font-medium border border-strong shadow-md transition-colors cursor-pointer">
-        <span id="jump-dot" hidden class="w-2 h-2 rounded-full bg-accent"></span>
-        <span id="jump-text">Jump to latest</span>
-        <svg class="w-3.5 h-3.5 text-muted" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M8 3v10M4 9.5 8 13.5l4-4"/>
-        </svg>
-      </button>
+      <div class="relative h-0 shrink-0 z-10">
+        <button id="jump-latest" type="button" hidden class="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-surface hover:bg-elevated text-ink text-[12.5px] font-medium border border-strong shadow-md transition-colors cursor-pointer">
+          <span id="jump-dot" hidden class="w-2 h-2 rounded-full bg-accent"></span>
+          <span id="jump-text">Jump to latest</span>
+          <svg class="w-3.5 h-3.5 text-muted" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 3v10M4 9.5 8 13.5l4-4"/>
+          </svg>
+        </button>
+      </div>
+
+      <div id="tool-dock" hidden class="shrink-0 bg-canvas px-3 sm:px-6 pb-2">
+        <div id="tool-dock-pane" class="max-w-[780px] mx-auto"></div>
+      </div>
 
       <div id="readonly-footer" hidden class="shrink-0 bg-canvas/95 border-t border-hairline/70 px-3 sm:px-6 py-2.5">
         <div class="max-w-[780px] mx-auto rounded-xl bg-surface border border-hairline px-3.5 py-2 flex items-center justify-between gap-3 text-[12px] text-muted">
@@ -153,7 +161,6 @@
             </svg>
             <span id="footer-note" class="truncate">View-only access · Agent stays on the owner's machine</span>
           </div>
-          <span id="footer-timeline-tag" class="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-elevated text-soft shrink-0">Timeline</span>
         </div>
       </div>
     </section>

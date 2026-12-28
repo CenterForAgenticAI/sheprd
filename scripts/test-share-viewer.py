@@ -66,8 +66,15 @@ async def exercise(page, ctx, dir, proc, origin, shots):
         await page.screenshot(path=shots / "live-narrow.png")
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         await page.set_viewport_size({"width":1120,"height":720})
+    # A turn's calls stay in its pane until the reader picks one.
     body = await page.locator("body").inner_text()
-    assert "Can you fix" in body and "Checked cursor guard" in body
+    assert "Can you fix" in body and "Checked cursor guard" not in body
+    pane = page.locator(".tools-pane")
+    if await pane.get_attribute("data-open") == "false":
+        await pane.get_by_role("button", name="1 tool call").click()
+    await pane.get_by_role("button", name="Read stream.rs").click()
+    await page.get_by_text("Checked cursor guard", exact=True).wait_for()
+    body = await page.locator("body").inner_text()
     assert "Internal chain" not in body and "/private" not in body
     (dir / "update").touch()
     await page.get_by_text("Regression test passes.", exact=True).wait_for()

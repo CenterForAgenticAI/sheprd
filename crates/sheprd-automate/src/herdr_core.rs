@@ -192,7 +192,6 @@ impl HerdrCore {
             &[],
             start.label,
             None,
-            Some(start.branch),
             acp_program,
             endpoint,
             until,
@@ -208,7 +207,6 @@ impl HerdrCore {
         agent_args: &[String],
         label: &str,
         space: Option<&str>,
-        name: Option<&str>,
         acp_program: &Path,
         endpoint: &sheprd_chat_protocol::EndpointId,
         until: Until<'_>,
@@ -217,22 +215,7 @@ impl HerdrCore {
         until.check()?;
         let argv = crate::chat::argv(acp_program, harness, agent_args);
         let cwd = checkout.to_string_lossy();
-        let mut labels = BTreeMap::from([
-            (RUN_LABEL, label),
-            (sheprd_chat_protocol::TOKEN, endpoint.as_str()),
-        ]);
-        if let Some(space) = space.filter(|space| !space.is_empty()) {
-            labels.insert(SPACE_LABEL, space);
-        }
-        let run = Run {
-            argv: &argv,
-            cwd: Some(&cwd),
-            env: BTreeMap::from([(sheprd_chat_protocol::ENDPOINT_ENV, endpoint.as_str())]),
-            keep: true,
-            labels,
-            name,
-            ..Run::default()
-        };
+        let run = chat_run(&argv, &cwd, label, space, endpoint);
         let terminal = core.run(&run)?.address;
         Ok(Started {
             checkout: checkout.to_path_buf(),
@@ -298,6 +281,33 @@ impl HerdrCore {
     /// Every terminal the core keeps, finished ones too, for sampling.
     pub fn terminals(&self) -> Result<Vec<Terminal>> {
         Ok(self.core()?.list(true)?.terminals)
+    }
+}
+
+/// How a chat's terminal starts. It gets no name: herdr-core refuses one that
+/// is not short and plain, as a branch such as `automate/nightly-1-2` is not,
+/// and the run's label already tells it apart.
+fn chat_run<'a>(
+    argv: &'a [String],
+    cwd: &'a str,
+    label: &'a str,
+    space: Option<&'a str>,
+    endpoint: &'a sheprd_chat_protocol::EndpointId,
+) -> Run<'a> {
+    let mut labels = BTreeMap::from([
+        (RUN_LABEL, label),
+        (sheprd_chat_protocol::TOKEN, endpoint.as_str()),
+    ]);
+    if let Some(space) = space.filter(|space| !space.is_empty()) {
+        labels.insert(SPACE_LABEL, space);
+    }
+    Run {
+        argv,
+        cwd: Some(cwd),
+        env: BTreeMap::from([(sheprd_chat_protocol::ENDPOINT_ENV, endpoint.as_str())]),
+        keep: true,
+        labels,
+        ..Run::default()
     }
 }
 
