@@ -344,3 +344,88 @@ fn a_mode_picked_while_a_continued_chat_starts_leaves_the_picks() {
         Some(picked("claude", "sonnet", "high"))
     );
 }
+
+fn named(model: &str) -> Settings {
+    Settings {
+        agent: "claude".into(),
+        model: Some(model.into()),
+        options: vec![choice("model", "opus"), choice("effort", "high")],
+        ..Settings::default()
+    }
+}
+
+/// Accepts the setting the session asks for, answering which one it was.
+fn accept(harness: &mut Harness, model: &str, effort: &str) -> (String, String) {
+    let request = harness.last_request("session/set_config_option");
+    harness.respond(
+        request["id"].as_i64().unwrap(),
+        json!({"configOptions": options(model, effort)}),
+    );
+    let param = |name: &str| request["params"][name].as_str().unwrap().to_owned();
+    (param("configId"), param("value"))
+}
+
+#[test]
+fn a_model_named_for_one_chat_is_set_and_never_becomes_the_pick() {
+    let root = tempfile::tempdir().unwrap();
+    let usual = picked("claude", "opus", "low");
+    crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+    let mut harness = opened(
+        root.path(),
+        Config {
+            // A display name works as well as an id.
+            settings: Some(named("Sonnet")),
+            ..config()
+        },
+    );
+    // In place of the copied model, then the rest of what was copied.
+    assert_eq!(
+        accept(&mut harness, "sonnet", "low"),
+        ("model".into(), "sonnet".into())
+    );
+    assert_eq!(
+        accept(&mut harness, "sonnet", "high"),
+        ("effort".into(), "high".into())
+    );
+    assert!(sent_options(&harness).is_empty());
+    assert_eq!(harness.session.transcript.status, Status::Idle);
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(usual)
+    );
+    // Another model the person picks there is their pick again.
+    harness.command(
+        0,
+        Command::SetOption {
+            id: "model".into(),
+            value: OptionValue::Choice { id: "opus".into() },
+        },
+    );
+    accept(&mut harness, "opus", "high");
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(picked("claude", "opus", "high"))
+    );
+}
+
+#[test]
+fn a_named_model_the_agent_does_not_offer_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    let harness = opened(
+        root.path(),
+        Config {
+            settings: Some(Settings {
+                options: Vec::new(),
+                ..named("gone")
+            }),
+            ..config()
+        },
+    );
+    assert!(sent_options(&harness).is_empty());
+    let notices = format!("{:?}", harness.notices());
+    assert!(
+        notices.contains("Could not select model `gone`"),
+        "{notices}"
+    );
+    assert_eq!(harness.session.transcript.status, Status::Idle);
+}

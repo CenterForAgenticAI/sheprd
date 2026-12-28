@@ -707,6 +707,7 @@ what Sheprd shows or keeps.
 | Start a chat as the only tab of a new background space | `sheprd chat new [AGENT] --new-space NAME --json` |
 | Start another agent like yourself, in a chat (see [Starting another agent](#starting-another-agent)) | `sheprd chat new --pane ID` from a chat, then `sheprd chat` for its status |
 | Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
+| Start a chat on a given model without changing the person's usual one | `sheprd chat new [AGENT] --model MODEL --pane ID` |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |
 | Tell a chat yours started something more, while it works or after | `sheprd chat message --pane ID --prompt TEXT` |
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |

@@ -62,9 +62,11 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::New {
             agent,
             pane,
+            model,
             brief,
             no_push,
         } => ChatOp::New {
+            model,
             agent: agent.map(|agent| agent.name().to_owned()),
             pane,
             no_push,
@@ -73,10 +75,12 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::NewSpace {
             agent,
             label,
+            model,
             brief,
             no_push,
             host,
         } => ChatOp::NewSpace {
+            model,
             agent: agent.map(|agent| agent.name().to_owned()),
             label,
             no_push,

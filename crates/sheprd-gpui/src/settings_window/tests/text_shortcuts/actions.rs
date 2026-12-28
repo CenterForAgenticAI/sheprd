@@ -1,0 +1,68 @@
+//! Writing shortcuts that run a command or start a chat.
+use super::*;
+
+fn write(view: &Entity<SettingsWindow>, text: &str, cx: &mut VisualTestContext) {
+    view.update_in(cx, |view, _, cx| {
+        let editing = view.text_shortcuts.editing().unwrap().clone();
+        editing.update(cx, |input, cx| input.set_text_at(text, text.len(), cx));
+    });
+    draw(cx);
+}
+
+fn saved(cx: &mut VisualTestContext) -> String {
+    click(cx, "text-shortcut-save");
+    assert!(cx.debug_bounds("text-shortcut-form").is_none(), "saved");
+    cx.update(|_, cx| Store::current(cx).shortcuts.last().unwrap().text.clone())
+}
+
+#[gpui::test]
+fn a_new_chat_shortcut_names_its_agent_and_model(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx);
+    click(cx, "text-shortcuts-add-button");
+    assert!(cx.debug_bounds("text-shortcut-agent").is_none());
+    click(cx, "text-shortcut-kind-1");
+    write(&view, "Review it", cx);
+    view.update_in(cx, |view, _, cx| {
+        let claude = sheprd_chat_protocol::Agent::ALL
+            .iter()
+            .position(|agent| *agent == sheprd_chat_protocol::Agent::Claude)
+            .unwrap();
+        view.pick_shortcut_agent(claude + 1, cx);
+    });
+    draw(cx);
+    click(cx, "text-shortcut-model");
+    cx.simulate_input("sonnet");
+    draw(cx);
+    assert_eq!(
+        saved(cx),
+        "$ sheprd chat new claude --model sonnet --prompt 'Review it'"
+    );
+    // Opened again, it is the same shortcut.
+    click(cx, "text-shortcut-edit-2");
+    assert!(cx.debug_bounds("text-shortcut-agent").is_some());
+    view.update_in(cx, |view, _, cx| {
+        assert_eq!(
+            view.text_shortcuts.editing().unwrap().read(cx).text(),
+            "Review it"
+        );
+    });
+    assert_eq!(
+        saved(cx),
+        "$ sheprd chat new claude --model sonnet --prompt 'Review it'"
+    );
+}
+
+#[gpui::test]
+fn a_command_is_one_line(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx);
+    click(cx, "text-shortcuts-add-button");
+    click(cx, "text-shortcut-kind-2");
+    // Nothing typed yet is not an error to point at.
+    assert!(cx.debug_bounds("text-shortcut-invalid").is_none());
+    write(&view, "just test\njust lint", cx);
+    assert!(cx.debug_bounds("text-shortcut-invalid").is_some());
+    click(cx, "text-shortcut-save");
+    assert!(cx.debug_bounds("text-shortcut-form").is_some());
+    write(&view, "just test", cx);
+    assert_eq!(saved(cx), "$ just test");
+}

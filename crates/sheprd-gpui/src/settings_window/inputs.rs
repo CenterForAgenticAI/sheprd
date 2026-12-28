@@ -116,6 +116,8 @@ pub(in crate::settings_window) enum DropdownField {
     TranscriptionModel,
     RemoteBind,
     PiProgram,
+    /// The agent of the chat a text shortcut starts.
+    ShortcutAgent,
     /// What kind of virtual machine Settings > Virtual Machines makes.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     NewMachine,
@@ -137,6 +139,7 @@ impl DropdownField {
             Self::InboxUndo => "notif-inbox-undo-control",
             Self::RemoteBind => "remote-bind-control",
             Self::PiProgram => "chat-pi-program-control",
+            Self::ShortcutAgent => "text-shortcut-agent",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::NewMachine => "machine-create-menu",
         }
@@ -238,6 +241,10 @@ impl SettingsWindow {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             DropdownField::NewMachine => {
                 self.pick_new_machine(index, cx);
+                return;
+            }
+            DropdownField::ShortcutAgent => {
+                self.pick_shortcut_agent(index, cx);
                 return;
             }
             DropdownField::RemoteBind => {

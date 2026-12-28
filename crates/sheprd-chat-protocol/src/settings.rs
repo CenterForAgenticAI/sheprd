@@ -30,6 +30,12 @@ pub struct Settings {
     /// The session mode's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// A model named for this chat alone, by id or display name, as
+    /// `sheprd chat new --model` does: it stands in for the model among
+    /// `options`, and other chats keep starting with the one picked last.
+    /// A program before this field starts with its own model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Setting values, in the order to apply them: the model before the
     /// settings of the model.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -77,8 +83,30 @@ impl Settings {
             agent: agent.name().to_owned(),
             auto_accept: transcript.auto_accept,
             mode: transcript.modes.as_ref().map(|modes| modes.current.clone()),
+            model: None,
             options,
         }
+    }
+
+    /// The settings a new chat with `agent` starts with: those `like`, a
+    /// chat's agent and settings, holds when it runs the same agent, with
+    /// `model` in place of its model when one is named.
+    pub fn starting(
+        agent: Agent,
+        like: Option<&(Agent, Self)>,
+        model: Option<&str>,
+    ) -> Option<Self> {
+        let carried = like
+            .filter(|(own, _)| *own == agent)
+            .map(|(_, settings)| settings.clone());
+        let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
+            return carried;
+        };
+        Some(Self {
+            agent: agent.name().to_owned(),
+            model: Some(model.to_owned()),
+            ..carried.unwrap_or_default()
+        })
     }
 
     /// Whether they are for `agent`.

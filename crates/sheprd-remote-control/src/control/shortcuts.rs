@@ -47,12 +47,12 @@ const DEFAULT_SHORTCUTS: &[(&str, &str, &str)] = &[
     (
         "sheprd-default-review-agent",
         "Review agent",
-        "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
+        "$ sheprd chat new --prompt 'Read and follow review.md from the Sheprd prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.'",
     ),
     (
         "sheprd-default-security-review",
         "Security review",
-        "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow security-review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
+        "$ sheprd chat new --prompt 'Read and follow security-review.md from the Sheprd prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.'",
     ),
     (
         "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B",
@@ -135,6 +135,52 @@ pub fn with_defaults(existing: &[TextShortcut]) -> Vec<TextShortcut> {
         next.push(shortcut);
     }
     next
+}
+
+/// The starter shortcuts that asked the chat's agent to start another one,
+/// before a shortcut could start it itself, and the prompt file each names.
+const ASKED_FOR_A_CHAT: [(&str, &str); 2] = [
+    ("sheprd-default-review-agent", "review.md"),
+    ("sheprd-default-security-review", "security-review.md"),
+];
+
+/// Whether `shortcut` is a starter shortcut still in words it once came with
+/// that asked an agent to start a chat.
+fn asks_for_a_chat(shortcut: &TextShortcut) -> bool {
+    let Some((_, file)) = ASKED_FOR_A_CHAT.iter().find(|(id, _)| *id == shortcut.id) else {
+        return false;
+    };
+    let folder = "Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows)";
+    [
+        format!("~/.config/sheprd/prompts/{file}"),
+        format!("{file} from {folder}"),
+    ]
+    .iter()
+    .any(|named| {
+        shortcut.text
+            == format!(
+                "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow {named} to review the code produced so far in this worktree."
+            )
+    })
+}
+
+/// `existing` with the starter shortcuts that asked an agent to start a chat
+/// starting it themselves, keeping their titles, uses, and pins; `None` when
+/// there are none. One whose text the person changed is theirs and stays.
+pub fn with_upgraded_defaults(existing: &[TextShortcut]) -> Option<Vec<TextShortcut>> {
+    if !existing.iter().any(asks_for_a_chat) {
+        return None;
+    }
+    let mut next = existing.to_vec();
+    for shortcut in next.iter_mut().filter(|own| asks_for_a_chat(own)) {
+        if let Some((_, _, text)) = DEFAULT_SHORTCUTS
+            .iter()
+            .find(|(id, _, _)| *id == shortcut.id)
+        {
+            shortcut.text = (*text).to_owned();
+        }
+    }
+    Some(next)
 }
 
 /// How text shortcuts are ordered below any pinned shortcuts.

@@ -24,6 +24,9 @@ pub enum ChatOp {
         /// as another agent's, at most [`MAX_BRIEF`] bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// A model for this chat alone, by id or display name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_push: bool,
     },
@@ -34,6 +37,9 @@ pub enum ChatOp {
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// A model for this chat alone, by id or display name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_push: bool,
         /// The host to create on, by ID or label; absent, the caller's own.

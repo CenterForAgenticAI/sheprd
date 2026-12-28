@@ -88,6 +88,7 @@ fn chat_new_has_a_stable_wire_form() {
     let request = Request::Chat(Call {
         caller: Caller::default(),
         op: ChatOp::New {
+            model: None,
             no_push: false,
             agent: Some("claude".into()),
             pane: None,
@@ -105,6 +106,7 @@ fn chat_new_has_a_stable_wire_form() {
     assert_eq!(
         like,
         ChatOp::New {
+            model: None,
             no_push: false,
             agent: None,
             pane: Some("w1:p2".into()),

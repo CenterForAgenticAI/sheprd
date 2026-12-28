@@ -72,7 +72,8 @@ pub enum Placement {
 /// 38: `machine` `scroll`, `drag`, `move`, and `wait`.
 /// 39: `secret` (held copies, vault metadata, Settings, audit, removal status).
 /// 40: `host` `rank` (hosts by the room they have for the caller's worktree).
-pub const PROTOCOL_VERSION: u32 = 40;
+/// 41: `chat` `new` and `new_space` `model`.
+pub const PROTOCOL_VERSION: u32 = 41;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

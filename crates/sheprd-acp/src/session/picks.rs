@@ -6,7 +6,9 @@
 //!
 //! Only model and thinking settings are kept. The mode and auto-accepting
 //! decide what an agent may do unasked, so they follow a chat only when
-//! `sheprd chat new` copies them, never from another chat's choice.
+//! `sheprd chat new` copies them, never from another chat's choice. A model
+//! named for one chat (`sheprd chat new --model`) is not a pick: while the
+//! chat runs it, nothing is kept.
 
 use std::path::PathBuf;
 
@@ -28,8 +30,32 @@ pub(super) struct Picks {
     carries_choice: bool,
     /// Where the picks are kept; `None` keeps none.
     dir: Option<PathBuf>,
+    /// The model this chat was started with by name, for itself alone, until
+    /// the person picks another.
+    named: Option<String>,
     /// The picks applied once the agent starting now opens its session.
     pending: Option<Settings>,
+}
+
+impl Picks {
+    pub(super) fn naming(named: Option<String>) -> Self {
+        Self {
+            named,
+            ..Self::default()
+        }
+    }
+}
+
+/// The model named for the chat `config` starts, taken out of its settings
+/// to be resolved once the agent's session says which models it offers.
+pub(super) fn take_named(config: &mut super::Config) -> Option<String> {
+    let agent = config.harness?;
+    config
+        .settings
+        .as_mut()
+        .filter(|settings| settings.is_for(agent))?
+        .model
+        .take()
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -126,6 +152,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// The agent took a setting: what it runs with now is the agent's
     /// picks for the next chat, kept when they changed.
     pub(super) fn remember_picks(&mut self) {
+        if self.runs_named_model() {
+            return;
+        }
         let (Some(dir), Some(agent)) = (&self.picks.dir, self.config.harness) else {
             return;
         };
@@ -151,5 +180,25 @@ impl<R: FnMut(Update)> Session<R> {
                 agent.name()
             );
         }
+    }
+
+    /// Whether the chat runs the model it was started with by name. Once it
+    /// runs another, that name no longer counts.
+    fn runs_named_model(&mut self) -> bool {
+        let Some(named) = &self.picks.named else {
+            return false;
+        };
+        let runs = self
+            .transcript
+            .option(OptionCategory::Model)
+            .is_some_and(|option| {
+                option.find_choice(named).is_some_and(|choice| {
+                    matches!(&option.kind, OptionKind::Select { current, .. } if *current == choice.id)
+                })
+            });
+        if !runs {
+            self.picks.named = None;
+        }
+        runs
     }
 }

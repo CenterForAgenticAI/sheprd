@@ -104,7 +104,7 @@ fn the_slash_list_marks_pinned_shortcuts_with_a_pin(cx: &mut TestAppContext) {
 
 #[test]
 fn only_the_pin_is_named_for_screen_readers() {
-    let mark = |pinned| shortcut_mark("row", 0, pinned, &Default::default()).into_element();
+    let mark = |pinned| shortcut_mark("row", 0, pinned, false, &Default::default()).into_element();
     let pin = mark(true);
     let mut node = Node::new(pin.a11y_role().unwrap());
     pin.write_a11y_info(&mut node);

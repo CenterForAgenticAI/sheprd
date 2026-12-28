@@ -6,7 +6,7 @@ use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        shortcuts::{Category, Completion, Pick, RootItem},
+        shortcuts::{Category, Completion, Pick, RootItem, run::runs},
     },
     config::{Theme, corners, mix},
     i18n::fl,
@@ -195,15 +195,18 @@ impl SheprdWindow {
             400,
         ));
         let (foreground, surface) = (theme.foreground, theme.surface);
-        let (action_bg, action_border, action_ink) = mode_colors(theme, sends_shortcut);
+        let runs = runs(&shortcut.text, chat.session.transcript());
+        let (action_bg, action_border, action_ink) = mode_colors(theme, sends_shortcut || runs);
         let pill_size = (small - px(1.)).max(px(10.));
-        let action_label = if sends_shortcut {
+        let action_label = if runs {
+            fl!("chat-shortcuts-action-run")
+        } else if sends_shortcut {
             fl!("chat-shortcuts-action-send")
         } else {
             fl!("chat-shortcuts-action-insert")
         };
         let two_line = !detail.is_empty();
-        let mark = shortcut_mark("chat-shortcut", number, shortcut.pinned, theme);
+        let mark = shortcut_mark("chat-shortcut", number, shortcut.pinned, runs, theme);
 
         let top_line = div()
             .flex()

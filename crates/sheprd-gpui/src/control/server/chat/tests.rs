@@ -77,6 +77,7 @@ fn a_new_chat_names_a_known_agent_and_needs_herdr_acp(cx: &mut gpui::TestAppCont
     cx.cx.update(|cx| {
         let unknown = serve(
             call(ChatOp::New {
+                model: None,
                 no_push: false,
                 agent: Some("cursor".into()),
                 pane: None,
@@ -92,6 +93,7 @@ fn a_new_chat_names_a_known_agent_and_needs_herdr_acp(cx: &mut gpui::TestAppCont
     cx.cx.update(|cx| {
         let missing = serve(
             call(ChatOp::New {
+                model: None,
                 no_push: false,
                 agent: Some("claude".into()),
                 pane: None,

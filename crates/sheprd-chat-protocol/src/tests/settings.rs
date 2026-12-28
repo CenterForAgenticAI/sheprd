@@ -104,3 +104,18 @@ fn current_choice_reads_the_category_select() {
     );
     assert_eq!(transcript.current_choice(OptionCategory::Mode), None);
 }
+
+#[test]
+fn a_new_chat_copies_the_same_agent_and_takes_a_named_model() {
+    let own = (Agent::Claude, Settings::of(Agent::Claude, &chat()));
+    let start = |agent, model| Settings::starting(agent, Some(&own), model);
+    assert_eq!(start(Agent::Claude, None), Some(own.1.clone()));
+    assert_eq!(start(Agent::Codex, None), None);
+    let named = start(Agent::Claude, Some(" sonnet ")).unwrap();
+    assert_eq!(named.model.as_deref(), Some("sonnet"));
+    assert_eq!(named.mode, own.1.mode);
+    let other = start(Agent::Codex, Some("gpt")).unwrap();
+    assert!(other.is_for(Agent::Codex));
+    assert!(!other.auto_accept && other.mode.is_none() && other.options.is_empty());
+    assert_eq!(Settings::starting(Agent::Pi, None, Some("  ")), None);
+}

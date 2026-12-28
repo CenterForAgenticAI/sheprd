@@ -1,0 +1,181 @@
+//! Shortcuts that run a command or start a chat instead of prompting.
+
+use super::{super::overlay::open_advertising, *};
+use crate::chat::{brief, start::Program as ChatProgram};
+use sheprd_chat_protocol::{
+    Agent, Choice, ConfigOption, OptionCategory, OptionKind, SETTINGS_ENV, Settings,
+};
+
+const REVIEW: &str = "$ sheprd chat new claude --model sonnet --prompt 'Review it'";
+
+fn hold(cx: &mut TestAppContext, text: &str) {
+    let shortcut = TextShortcut {
+        id: "run".into(),
+        title: "Go".into(),
+        text: text.into(),
+        uses: 0,
+        pinned: false,
+    };
+    cx.update(|cx| Store::hold(cx, TextShortcuts::new([shortcut], 10)));
+}
+
+/// An idle Claude chat on Opus, on a program that runs commands or not.
+fn idle(runs_commands: bool) -> ServerMessage {
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.runs_commands = runs_commands;
+    transcript.entries = vec![agent(1, "Ready.")];
+    transcript.options = vec![ConfigOption {
+        category: OptionCategory::Model,
+        description: None,
+        id: "model".into(),
+        kind: OptionKind::Select {
+            choices: vec![Choice {
+                description: None,
+                group: None,
+                id: "opus".into(),
+                name: "Opus".into(),
+            }],
+            current: "opus".into(),
+        },
+        name: "Model".into(),
+    }];
+    ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    }
+}
+
+fn uses(cx: &mut VisualTestContext) -> u64 {
+    cx.update(|_, cx| Store::current(cx).shortcuts[0].uses)
+}
+
+#[gpui::test]
+fn a_command_shortcut_runs_without_a_prompt_and_keeps_the_draft(cx: &mut TestAppContext) {
+    hold(cx, "$ just test");
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(true), cx);
+    cx.simulate_input("half a thought");
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcut-terminal-0").is_some());
+    click(cx, "chat-shortcut-0");
+    poll(&view, &program, cx);
+    assert_eq!(
+        next_command(&mut stream),
+        Command::RunCommand {
+            line: "just test".into()
+        }
+    );
+    assert_eq!(draft(&view, cx), "half a thought");
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
+    assert_eq!(uses(cx), 1);
+}
+
+#[gpui::test]
+fn slash_completion_runs_a_command_and_takes_out_the_query(cx: &mut TestAppContext) {
+    hold(cx, "$ just test");
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(true), cx);
+    cx.simulate_input("/go");
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert_eq!(
+        next_command(&mut stream),
+        Command::RunCommand {
+            line: "just test".into()
+        }
+    );
+    assert_eq!(draft(&view, cx), "");
+}
+
+#[gpui::test]
+fn a_chat_that_runs_no_commands_sends_the_text(cx: &mut TestAppContext) {
+    hold(cx, "$ just test");
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(false), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    click(cx, "chat-shortcut-0");
+    poll(&view, &program, cx);
+    assert_eq!(next_command(&mut stream), prompt("$ just test"));
+}
+
+#[gpui::test]
+fn staging_a_command_shortcut_puts_it_in_the_draft_to_edit(cx: &mut TestAppContext) {
+    hold(cx, "$ just test");
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(true), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    click_with(cx, "chat-shortcut-0", crate::keymap::secondary_key());
+    poll(&view, &program, cx);
+    assert_eq!(draft(&view, cx), "$ just test\n");
+}
+
+#[gpui::test]
+fn a_chat_shortcut_starts_its_agent_and_model_and_keeps_the_usual_one(cx: &mut TestAppContext) {
+    hold(cx, REVIEW);
+    let (view, mut peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(true), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    // Set once the window's own look for the program has settled.
+    view.update(cx, |view, _| {
+        view.chats.program = ChatProgram::Found("/opt/herdr-acp".into());
+        view.chats.program_briefs = true;
+        view.chats.last_started = Some(Agent::Codex);
+    });
+    click(cx, "chat-shortcut-0");
+    // Said at once, before the tab exists.
+    assert!(view.read_with(cx, |view, _| view.flash.is_some()));
+    cx.run_until_parked();
+    let tab = peer.request();
+    assert_eq!(tab["method"], "tab.create");
+    assert_eq!(tab["params"]["focus"], false);
+    let env = &tab["params"]["env"];
+    let settings = Settings::decode(env[SETTINGS_ENV].as_str().unwrap()).unwrap();
+    assert_eq!(settings.agent, "claude");
+    assert_eq!(settings.model.as_deref(), Some("sonnet"));
+    let brief = env[brief::FILE_ENV].as_str().unwrap();
+    assert!(
+        std::fs::read_to_string(brief)
+            .unwrap()
+            .contains("Review it")
+    );
+    std::fs::remove_file(brief).unwrap();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.chats.last_started, Some(Agent::Codex));
+        assert!(view.chats.brief.is_none());
+    });
+    assert_eq!(uses(cx), 1);
+}
+
+#[gpui::test]
+fn a_chat_that_cannot_start_says_so(cx: &mut TestAppContext) {
+    hold(cx, REVIEW);
+    let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(true), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    // Set once the window's own look for the program has settled.
+    view.update(cx, |view, _| {
+        view.chats.program = ChatProgram::Missing;
+        view.chats.last_started = None;
+    });
+    click(cx, "chat-shortcut-0");
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let flash = &view.flash.as_ref().unwrap().0;
+        assert!(flash.text.contains("sheprd-acp"), "{}", flash.text);
+        assert_eq!(view.chats.last_started, None);
+        assert!(!view.chat_starting());
+    });
+}

@@ -390,6 +390,13 @@ impl SheprdWindow {
         if let Some(line) = &chip.run {
             return self.run_chat_next_step(pane_id, entry, line, live, cx);
         }
+        if let Some(id) = &chip.shortcut
+            && self.run_shortcut(pane_id, &chip.text, cx)
+        {
+            self.answer_chat_next_step(pane_id, entry, live);
+            crate::text_shortcuts::Store::record_use(cx, id);
+            return;
+        }
         let text = chip.text.as_str();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
@@ -437,6 +444,11 @@ impl SheprdWindow {
     ) {
         let line = line.to_owned();
         self.chat_send(pane_id, Command::RunCommand { line }, cx);
+        self.answer_chat_next_step(pane_id, entry, live);
+    }
+
+    /// Puts `entry`'s chips away once one of them ran something.
+    fn answer_chat_next_step(&mut self, pane_id: &str, entry: EntryId, live: Recommendations) {
         if let Some(pane) = self.chats.pane_mut(pane_id)
             && pane.error.is_none()
         {

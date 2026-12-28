@@ -34,16 +34,20 @@ pub(in crate::chat) fn one_line(text: &str) -> String {
 }
 
 /// The mark before a shortcut's label, the same as in the phones' menus: a
-/// pin for a pinned one, a speech bubble for the rest. Screen readers hear
-/// the pin as "Pinned"; the bubble says nothing the list does not.
+/// pin for a pinned one, a terminal for one that runs a command, a speech
+/// bubble for the rest. Screen readers hear the pin as "Pinned"; the others
+/// say nothing the list does not.
 pub(in crate::chat) fn shortcut_mark(
     row: &'static str,
     index: usize,
     pinned: bool,
+    runs: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
     let (icon, kind) = if pinned {
         ("icons/pin.svg", "pin")
+    } else if runs {
+        ("icons/terminal.svg", "terminal")
     } else {
         ("icons/chat.svg", "bubble")
     };
@@ -118,6 +122,8 @@ impl SheprdWindow {
         let pane = chat.target.pane_id.clone();
         let hover_pane = pane.clone();
         let choice = row.choice();
+        let runs = matches!(row, Completion::Shortcut(s)
+            if crate::chat::shortcuts::run::runs(&s.text, chat.session.transcript()));
         let mut staged = 0;
         let (selector, label, detail) = match row {
             Completion::Shortcut(s) => {
@@ -189,6 +195,7 @@ impl SheprdWindow {
                 },
                 number,
                 s.pinned,
+                runs,
                 theme,
             )
             .into_any_element(),
@@ -207,6 +214,14 @@ impl SheprdWindow {
             None
         } else {
             Some(match row {
+                Completion::Shortcut(_) if runs => (
+                    "chat-completion-action-run",
+                    if chat.long_form.open {
+                        fl!("chat-shortcuts-palette-action-tab-run")
+                    } else {
+                        fl!("chat-shortcuts-palette-action-run")
+                    },
+                ),
                 Completion::Shortcut(_) if sends_shortcut => {
                     if chat.long_form.open {
                         (
@@ -249,7 +264,7 @@ impl SheprdWindow {
         } else if matches!(row, Completion::Command(_)) {
             "↖"
         } else if matches!(row, Completion::Shortcut(_)) {
-            if sends_shortcut { "" } else { "↖" }
+            if sends_shortcut || runs { "" } else { "↖" }
         } else {
             "›"
         };

@@ -47,6 +47,7 @@ pub(super) fn model_carry_settings(agent: Agent, model: &str) -> Option<Settings
         return None;
     }
     Some(Settings {
+        model: None,
         agent: agent.name().to_owned(),
         auto_accept: false,
         mode: None,
