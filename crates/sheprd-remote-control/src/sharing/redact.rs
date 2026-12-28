@@ -120,7 +120,8 @@ impl Fence {
 #[allow(clippy::expect_used)]
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?s)-----BEGIN[A-Z ]*PRIVATE KEY-----.*?(?:-----END[A-Z ]*PRIVATE KEY-----|\z)",
+        r"(?s)-----BEGIN[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----",
+        r".*?(?:-----END[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)",
         r"|gh[opsur]_[A-Za-z0-9]{36,}",               // GitHub tokens
         r"|github_pat_[A-Za-z0-9_]{40,}",             // GitHub fine-grained PAT
         r"|xox[baprs]-[A-Za-z0-9-]{10,}",             // Slack
@@ -141,19 +142,20 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 /// 1 the `Authorization` token, 2/3 a double/single-quoted value, 4 an
 /// unquoted value, 5 a URL password. The key branch matches a credential word
 /// even inside a longer identifier (`PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`),
-/// tolerates an optional quote (JSON/dict forms), and a quoted value may hold
-/// spaces (a passphrase); an unquoted value keeps a length floor to stay off
-/// ordinary words.
+/// tolerates an optional quote (JSON/dict forms) and `:`, `=`, `:=`, or `=>`
+/// separators, and a quoted value may hold spaces (a passphrase) and need no
+/// closing quote (truncated/streaming); an unquoted value keeps a length floor
+/// to stay off ordinary words.
 // Constant, test-covered pattern; see the note on `TOKENS`.
 #[allow(clippy::expect_used)]
 static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"(?i)\\?["']?authorization\\?["']?\s*[:=]\s*\\?["']?(?:bearer|basic|token)\s+"#,
-        r#"([A-Za-z0-9._~+/=-]{8,})"#,
+        r#"(?i)\\?["']?(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?"#,
+        r#"(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{8,})"#,
         r#"|(?i)[a-z0-9_]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key"#,
         r#"|client[_-]?secret|private[_-]?key|credentials?|auth[_-]?token)[a-z0-9_]*"#,
-        r#"\\?["']?\s*[:=]\s*\\?(?:"([^"]+)"|'([^']+)'|([^\s"']{6,}))"#,
-        r#"|[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/@]+)@"#,
+        r#"\\?["']?\s*(?::=|=>|[:=])\s*\\?(?:"((?:\\.|[^"\\])+)|'((?:\\.|[^'\\])+)|([^\s"']{6,}))"#,
+        r#"|[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/]+)@"#,
     ))
     .expect("static pair regex compiles")
 });
@@ -198,9 +200,11 @@ fn mask_pair_value(caps: &Captures<'_>) -> String {
 }
 
 /// Whether a captured value is a literal common enough that masking it would
-/// only add noise, or is already masked.
+/// only add noise, or is itself already the mask. Equality, not containment:
+/// a value that merely *contains* `MASK` (a token masked by the first pass
+/// with secret material still around it) must be masked in full, not kept.
 fn is_benign(value: &str) -> bool {
-    value.contains(MASK)
+    value == MASK
         || matches!(
             value.to_ascii_lowercase().as_str(),
             "true" | "false" | "null" | "none" | "nil" | "yes" | "no" | "undefined" | "disabled"
@@ -372,6 +376,57 @@ mod secret_tests {
     }
 
     #[test]
+    fn masks_a_pgp_private_key_block_armor() {
+        let begin = joined(&["-----BEGIN PGP ", "PRIVATE KEY BLOCK-----"]);
+        let end = joined(&["-----END PGP ", "PRIVATE KEY BLOCK-----"]);
+        let key_body = joined(&["lQOYBF2fake", "pgparmorbodyxxxxxxxx"]);
+        let line = format!("{begin}\n{key_body}\n{end}");
+        let out = secrets(&line);
+        assert!(!out.contains(&key_body), "pgp key body survived: {out}");
+        assert!(out.contains(MASK));
+    }
+
+    #[test]
+    fn masks_an_unterminated_quoted_value_to_end_of_text() {
+        // No closing quote (truncated output or a value cut mid-stream): the
+        // whole remaining value must still be masked.
+        for (line, gone) in [
+            (r#"DB_PASSWORD="hunter2hunter"#, "hunter2hunter"),
+            ("password='correct horse batt", "correct horse batt"),
+        ] {
+            let out = secrets(line);
+            assert!(!out.contains(gone), "value survived in {line:?}: {out}");
+            assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn masks_a_value_that_only_partly_overlaps_the_mask() {
+        // A value that merely contains MASK (plus trailing secret material) is
+        // masked in full, not kept as benign.
+        let out = secrets("secret=[redacted]leftovers");
+        assert_eq!(out.as_ref(), "secret=[redacted]");
+        // An exact mask stays as is.
+        assert_eq!(secrets("secret=[redacted]").as_ref(), "secret=[redacted]");
+    }
+
+    #[test]
+    fn masks_values_after_colon_equals_and_arrow_separators() {
+        for (line, gone) in [
+            ("password := supersecretvalue", "supersecretvalue"),
+            (r#":api_token => "abcdef123456""#, "abcdef123456"),
+            (
+                "Proxy-Authorization: Basic dXNlcjpwYXNzd29yZA==",
+                "dXNlcjpwYXNzd29yZA",
+            ),
+        ] {
+            let out = secrets(line);
+            assert!(!out.contains(gone), "value survived in {line:?}: {out}");
+            assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+        }
+    }
+
+    #[test]
     fn masks_only_the_value_of_a_secret_named_pair() {
         let cases = [
             (
@@ -421,6 +476,8 @@ mod secret_tests {
                 r#"password = "correct horse battery""#,
                 "correct horse battery",
             ),
+            // An escaped quote inside the value does not end it.
+            (r#"{"password":"ab\"secret-tail"}"#, "secret-tail"),
         ] {
             let out = secrets(line);
             assert!(!out.contains(gone), "value survived in {line:?}: {out}");
@@ -435,6 +492,14 @@ mod secret_tests {
         // Scheme, user, and host are kept.
         assert!(out.contains("https://alice:") && out.contains("@github.com/org/repo.git"));
         assert!(out.contains(MASK));
+
+        // A password that itself contains `@` is masked through the last `@`.
+        let dsn = secrets("postgres://u:p@ss:w0rd@db.internal:5432/app");
+        assert!(
+            !dsn.contains("p@ss:w0rd"),
+            "url password with @ survived: {dsn}"
+        );
+        assert!(dsn.contains("@db.internal:5432/app"), "host dropped: {dsn}");
     }
 
     #[test]
