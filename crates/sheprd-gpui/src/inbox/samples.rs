@@ -102,6 +102,7 @@ pub(super) fn samples(window: WindowId) -> Vec<Item> {
             item.row.title = "Bump gpui-kit to 1.0.0".into(); // i18n: data
             item.context = Some("Two call sites needed the new focus API; 412 tests pass. Nothing is committed yet.".into()); // i18n: data
             let chip = |label: &str| Chip {
+                run: None,
                 label: label.into(),
                 text: label.into(),
                 shortcut: None,

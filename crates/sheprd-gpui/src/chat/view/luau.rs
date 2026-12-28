@@ -5,7 +5,7 @@ use super::super::{
     page::PageKey,
     prepared::tool::Code,
     visual::Visuals,
-    widgets::luau::{Key, Shown},
+    widgets::luau::{Key, Polled, Shown},
 };
 use crate::{
     SheprdWindow,
@@ -13,9 +13,10 @@ use crate::{
     i18n::fl,
     mods::{Axis, CHAT_COMPONENT_TARGET, Painter},
     notifications::safe_text,
+    window::Flash,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::EntryId;
+use sheprd_chat_protocol::{Command, EntryId};
 use sheprd_mods::{Data, Look, Node};
 
 /// Characters of a component's error shown; the rest is cut.
@@ -203,25 +204,43 @@ impl SheprdWindow {
         }
     }
 
+    /// Runs `line`, which a click in a component asked for, where the chat
+    /// runs; a chat that runs none is asked to by a message to send.
+    fn run_chat_component_line(&mut self, pane_id: &str, line: String, cx: &mut Context<Self>) {
+        let Some(pane) = self.chats.pane(pane_id) else {
+            return;
+        };
+        if pane.session.transcript().runs_commands {
+            self.chat_send(pane_id, Command::RunCommand { line }, cx);
+        } else {
+            self.show_flash(Flash::warning(fl!("chat-run-unsupported")), cx);
+        }
+    }
+
     /// Applies what the chats' components did: messages whose components
     /// drew anew are measured again, and results go in message boxes.
     pub(crate) fn poll_chat_components(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = false;
         let mut results = Vec::new();
+        let mut commands = Vec::new();
         for pane in self.chats.panes_mut() {
-            let (drawn, sent) = pane.widgets.luau.poll();
+            let Polled { drawn, sent, lines } = pane.widgets.luau.poll();
             for entry in drawn {
                 pane.remeasure(entry);
                 changed = true;
             }
             let pane_id = &pane.target.pane_id;
             results.extend(sent.into_iter().map(|text| (pane_id.clone(), text)));
+            commands.extend(lines.into_iter().map(|line| (pane_id.clone(), line)));
         }
         if changed {
             cx.notify();
         }
         for (pane_id, result) in results {
             self.add_chat_result(&pane_id, result, window, cx);
+        }
+        for (pane_id, line) in commands {
+            self.run_chat_component_line(&pane_id, line, cx);
         }
     }
 }

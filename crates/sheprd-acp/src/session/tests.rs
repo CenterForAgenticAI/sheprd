@@ -73,14 +73,14 @@ type Reports = Rc<RefCell<Vec<Standing>>>;
 type Prompts = Rc<RefCell<Vec<String>>>;
 type TestSession = Session<Box<dyn FnMut(Update)>>;
 
-struct Harness {
+pub(super) struct Harness {
     agent: Receiver<Vec<u8>>,
     /// The session ids the session reported opening.
     opened: Prompts,
     /// The prompts passed on for Herdr.
     prompts: Prompts,
     reports: Reports,
-    session: TestSession,
+    pub(super) session: TestSession,
     /// The settings the session reported a new session offered.
     settings: Rc<RefCell<Vec<(Agent, crate::known::Settings)>>>,
     /// The processes the session reported a switch's agent started as.
@@ -89,7 +89,7 @@ struct Harness {
     switched: Rc<RefCell<Vec<Agent>>>,
 }
 
-fn config() -> Config {
+pub(super) fn config() -> Config {
     Config {
         antigravity_auth_method: None,
         agent: "Claude".to_owned(),
@@ -113,7 +113,7 @@ fn config() -> Config {
     }
 }
 
-fn harness_with(config: Config) -> Harness {
+pub(super) fn harness_with(config: Config) -> Harness {
     let (sender, agent) = bounded(64);
     let reports: Reports = Rc::default();
     let prompts: Prompts = Rc::default();
@@ -154,7 +154,7 @@ fn harness_with(config: Config) -> Harness {
 
 impl Harness {
     /// Every message the session wrote to the agent since the last call.
-    fn sent(&self) -> Vec<Value> {
+    pub(super) fn sent(&self) -> Vec<Value> {
         self.agent
             .try_iter()
             .map(|line| serde_json::from_slice(&line).unwrap())
@@ -169,7 +169,7 @@ impl Harness {
             .unwrap_or_else(|| panic!("no {method} request"))
     }
 
-    fn input(&mut self, input: Input) -> Flow {
+    pub(super) fn input(&mut self, input: Input) -> Flow {
         self.session.handle(input)
     }
 
@@ -267,7 +267,7 @@ impl Harness {
         id
     }
 
-    fn transcript(&self) -> &Transcript {
+    pub(super) fn transcript(&self) -> &Transcript {
         self.session.transcript()
     }
 

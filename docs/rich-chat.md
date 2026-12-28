@@ -1121,6 +1121,9 @@ error). Timers may keep a component running for 5 seconds altogether; after
 that they need a click to run again. `sheprd.send(summary, data)` returned from `update` after a click puts
 one result per click in the chat's message box for the person to send (with
 data over 8 KB as JSON left out); one returned after a timer is dropped.
+`sheprd.shell(line)` returned from `update` after a click runs one command per
+click where the chat runs, as a [suggestion](#suggested-next-message) with a
+command does; the web viewer of a shared chat ignores it.
 A component runs in the mods' sandbox under tighter budgets than
 user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
 and at most 400 elements), on one shared thread, and sees no app state;
@@ -1331,6 +1334,14 @@ updated computer. Review-service findings and clean-worktree confirmation
 come from the desktop. A click sends a prompt through the usual composer
 path. Nothing runs on a status change alone unless [Auto](#auto) is on.
 
+The merge suggestion does not prompt the agent: one click runs
+`gh pr merge` where the chat runs, with the computer's own `gh` sign-in, the
+first merge method the repository allows (or its merge queue), and
+`--match-head-commit`, so a push since the checks passed refuses it. The
+agent's own suggestion to merge the same pull request is left out. A stacked
+pull request, one outside github.com, and a chat that runs no commands still
+prompt the agent.
+
 A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
 usual prompt. Up to three suggestions appear, with agent suggestions filling
 the remaining space. Dismissing a failure hides that occurrence. A changed
@@ -1375,6 +1386,24 @@ The rule for a line
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
+
+A suggestion that ends in a command as a shell shows it, in backticks after
+`$ `, runs that command instead of sending words
+(`sheprd_chat_protocol::run_step`):
+
+```markdown
+::next Merge PR #830 `$ gh pr merge 830 --repo acme/api --merge`
+```
+
+The button says the label and has a terminal icon. On a phone the whole
+command shows under the label; on desktop it is in the tooltip. One click runs it with `sh` in the chat's folder,
+without asking again, without a prompt, and without tokens. It shows in the
+chat as a tool call with its output, which fails with its exit code. The
+command cannot ask questions, stops after 30 minutes or when the chat
+closes, and four run at once. The agent is not told. Holding the button
+puts the whole line in the composer instead. Auto never runs one, guests
+cannot, and notifications leave them out. A chat started by an older Sheprd,
+one on Windows, and a T3 Code chat send the whole line to the agent.
 
 When a reply ends with a question, the agent gives its likely answers as
 `::next` lines, the one it recommends first, such as `::next Yes, start with

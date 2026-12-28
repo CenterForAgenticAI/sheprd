@@ -25,6 +25,9 @@ pub enum Effect {
     /// a component the agent drew in a message. Only such components can;
     /// the app puts it in the chat's message box for the person to send.
     Send { summary: String, data: Data },
+    /// Runs `line` with `sh` in the agent's chat's folder, without the agent.
+    /// Only a component the agent drew in a message can, and only on a click.
+    Shell { line: String },
     /// Opens the tool card for `call_id` in the active chat.
     ChatInspect(String),
     /// Stops the running background work `call_id` in the active chat.
@@ -114,6 +117,16 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             }
             Effect::Send { summary, data }
         }
+        Some(Data::String(kind)) if kind == "shell" => {
+            let Some(Data::String(line)) = map.remove("line") else {
+                return Err((format!("{at}.line"), Problem::Missing));
+            };
+            let line = line.trim().to_owned();
+            if line.is_empty() {
+                return Err((format!("{at}.line"), Problem::Empty));
+            }
+            Effect::Shell { line }
+        }
         Some(Data::String(kind)) if kind == "chat_inspect" => {
             let Some(Data::String(call_id)) = map.remove("call_id") else {
                 return Err((format!("{at}.call_id"), Problem::Missing));
@@ -176,7 +189,8 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
     Ok(effect)
 }
 
-const KINDS: &str = "sheprd.run(...), sheprd.timer(...), sheprd.send(...), or a chat effect";
+const KINDS: &str =
+    "sheprd.run(...), sheprd.timer(...), sheprd.send(...), sheprd.shell(...), or a chat effect";
 
 fn expected(at: &str, expected: &'static str) -> (String, Problem) {
     (at.to_owned(), Problem::Expected { expected })

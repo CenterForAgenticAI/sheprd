@@ -88,3 +88,21 @@ fn a_send_needs_something_to_say_and_a_short_summary() {
         "effects[1].summary"
     );
 }
+
+#[test]
+fn shell_hands_the_chat_a_command_to_run() {
+    assert_eq!(
+        effect_problem("{ sheprd.shell(\"  \") }"),
+        ("effects[1].line".to_owned(), Problem::Empty)
+    );
+    let main = "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod { update = function(state)\n\
+           return state, { sheprd.shell(\"gh pr merge 8\") } end,\n\
+           view = function() return ui.spacer() end }";
+    let effects = load(main)
+        .unwrap()
+        .update(&Data::Nil, SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let line = "gh pr merge 8".to_owned();
+    assert_eq!(effects, [Effect::Shell { line }]);
+}

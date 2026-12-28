@@ -29,7 +29,7 @@ const TRIED: &str = "The component is not tried out on this machine: the person 
 
 const GUIDE: &str = r#"Call again with the same `id` to update the view in place until the person's next prompt.
 
-`source` is Luau. `view` returns elements; clicks go to `update`; `sheprd.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. It has no files, network, or app state, so write the data into the source.
+`source` is Luau. `view` returns elements; clicks go to `update`; `sheprd.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. `sheprd.shell(line)`, returned the same way, runs a command with `sh` in the chat's folder at once, without asking the person or telling you: only for a button whose label says exactly what it does, such as merging a pull request, never one that deletes or discards work. It has no files, network, or app state, so write the data into the source.
 
 Elements, each `ui.NAME { key = value, child, child }`:
 - card { title, icon, look, footer = { elements }, children }: wrap the view in one. look: "card" (default), "quiet" (no frame, for something small), "tiles" (leads with big numbers), "instrument" (dense, monospaced data). Put the main button in footer. Leave look out unless one clearly suits.

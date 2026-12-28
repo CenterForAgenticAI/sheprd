@@ -16,8 +16,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import org.sheprd.model.NextSuggestion
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.theme.LocalCodeFontFamily
 
 /**
  * The agent message whose suggestion the person dismissed, per chat, for as long as the
@@ -56,7 +60,8 @@ internal object NextStepDismissals {
  * The agent's suggested next messages above the composer row. One shows as [NextStepPill];
  * several show under a "Suggested next" header with one ✕ dismissing them all, the main
  * one filled and the others outlined, each sending its own text on tap and editing it in
- * the composer on long-press. While [adding], both gestures append to the draft.
+ * the composer on long-press. While [adding], both gestures append to the draft. One that
+ * runs a command shows it under its label, and a terminal in place of ↑ when the chat [runs] it.
  */
 @Composable
 internal fun NextStepSuggestions(
@@ -66,6 +71,7 @@ internal fun NextStepSuggestions(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     adding: Boolean = false,
+    runs: Boolean = false,
 ) {
     if (suggestions.isEmpty()) return
     if (!adding && suggestions.size == 1) {
@@ -76,6 +82,8 @@ internal fun NextStepSuggestions(
             onEdit = { onEdit(listOf(step)) },
             onDismiss = onDismiss,
             modifier = modifier,
+            command = step.run,
+            runs = runs,
         )
         return
     }
@@ -98,6 +106,8 @@ internal fun NextStepSuggestions(
         suggestions.forEachIndexed { index, step ->
             NextStepRow(
                 step.label,
+                command = step.run,
+                runs = runs,
                 main = index == 0 && !adding,
                 adding = adding,
                 onSend = { onSend(step) },
@@ -112,12 +122,14 @@ internal fun NextStepSuggestions(
 @Composable
 private fun NextStepRow(
     text: String,
+    command: String?,
+    runs: Boolean,
     main: Boolean,
     adding: Boolean,
     onSend: () -> Unit,
     onEdit: () -> Unit,
 ) {
-    val label = if (adding) "Add to draft: $text" else "Send suggested next message: $text"
+    val label = if (adding) "Add to draft: $text" else suggestionDescription(text, command, runs)
     val shape = RoundedCornerShape(24.dp)
     Surface(
         shape = shape,
@@ -128,7 +140,7 @@ private fun NextStepRow(
             .fillMaxWidth()
             .clip(shape)
             .combinedClickable(
-                onClickLabel = if (adding) "Add to draft" else "Send",
+                onClickLabel = if (adding) "Add to draft" else suggestionAction(command, runs),
                 onLongClickLabel = "Add to draft",
                 onLongClick = onEdit,
                 onClick = if (adding) onEdit else onSend,
@@ -140,18 +152,13 @@ private fun NextStepRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Whole, never ellipsized: a tap sends every word, so every word shows.
-            Text(
-                text,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f).clearAndSetSemantics {},
-            )
+            SuggestionText(text, command, Modifier.weight(1f).clearAndSetSemantics {})
             // The entire row, including its icon, handles both gestures.
             if (main) {
-                SendArrow()
+                SendIcon(suggestionIcon(command, runs))
             } else {
                 Icon(
-                    if (adding) Icons.Default.Add else Icons.Default.ArrowUpward,
+                    if (adding) Icons.Default.Add else suggestionIcon(command, runs),
                     contentDescription = null,
                     modifier = Modifier.padding(Tokens.Space.l).size(Tokens.Icon.lg),
                 )
@@ -162,7 +169,8 @@ private fun NextStepRow(
 
 /**
  * The agent's suggested next message as a pill above the composer row: tap it or ↑ to send
- * it, long-press to edit it in the composer, ✕ to dismiss it.
+ * it, long-press to edit it in the composer, ✕ to dismiss it. One that runs a [command]
+ * shows it, and a terminal in place of ↑ when the chat [runs] it.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -172,8 +180,10 @@ internal fun NextStepPill(
     onEdit: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    command: String? = null,
+    runs: Boolean = false,
 ) {
-    val label = "Send suggested next message: $text"
+    val label = suggestionDescription(text, command, runs)
     val shape = RoundedCornerShape(28.dp)
     Surface(
         shape = shape,
@@ -183,7 +193,7 @@ internal fun NextStepPill(
             .fillMaxWidth()
             .clip(shape)
             .combinedClickable(
-                onClickLabel = "Send",
+                onClickLabel = suggestionAction(command, runs),
                 onLongClickLabel = "Add to draft",
                 onLongClick = onEdit,
                 onClick = onSend,
@@ -202,25 +212,49 @@ internal fun NextStepPill(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
                 )
-                // Whole, never ellipsized: a tap sends every word, so every word shows.
-                Text(
-                    text,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                SuggestionText(text, command)
             }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, contentDescription = "Dismiss suggestion", modifier = Modifier.size(18.dp))
             }
-            SendArrow()
+            SendIcon(suggestionIcon(command, runs))
         }
     }
 }
 
-/** Leave both tap and hold to the parent, even over the arrow. */
+/**
+ * Whole, never ellipsized: a tap sends every word, or runs all of the [command], so every
+ * word shows.
+ */
 @Composable
-private fun SendArrow() {
+private fun SuggestionText(text: String, command: String?, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+        command?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = LocalCodeFontFamily.current,
+                color = LocalContentColor.current.copy(alpha = 0.72f),
+            )
+        }
+    }
+}
+
+private fun suggestionIcon(command: String?, runs: Boolean): ImageVector =
+    if (command != null && runs) Icons.Default.Terminal else Icons.Default.ArrowUpward
+
+private fun suggestionAction(command: String?, runs: Boolean): String =
+    if (command != null && runs) "Run" else "Send"
+
+private fun suggestionDescription(text: String, command: String?, runs: Boolean): String =
+    if (command != null && runs) "Run suggested command: $text. $command" else "Send suggested next message: $text"
+
+/** Leave both tap and hold to the parent, even over the icon. */
+@Composable
+private fun SendIcon(icon: ImageVector) {
     Icon(
-        Icons.Default.ArrowUpward,
+        icon,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.onPrimary,
         modifier = Modifier.padding(Tokens.Space.xs).size(Tokens.Size.composerButton)

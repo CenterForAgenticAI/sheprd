@@ -130,6 +130,8 @@ return sheprd.mod({
     agent draws in a chat message has a chat to send to, and only after a
     click (see `sheprd-luau` in
     [Rich chat](rich-chat.md)); in a mod it is ignored and logged.
+  - `sheprd.shell(line)` runs a command in the chat's folder, also only for a
+    component an agent draws in a chat message and after a click.
 - `view(state, app)` returns the tree to draw, or `nil` to draw nothing. It runs when a watched topic
   changes or `update` ran, at most ten times a second.
 - `sheprd.log(...)` writes a line that `sheprd mod logs <name>` shows, and

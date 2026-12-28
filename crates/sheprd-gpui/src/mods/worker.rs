@@ -368,6 +368,10 @@ impl Worker {
                             at: SystemTime::now(),
                             text: format!("sheprd.timer ignored: more than {MAX_TIMERS} pending"),
                         }),
+                        Effect::Shell { .. } => log.push(LogLine {
+                            at: SystemTime::now(),
+                            text: "sheprd.shell ignored: only a component in a chat message has a chat to run in".to_owned(),
+                        }),
                         Effect::Send { .. } => log.push(LogLine {
                             at: SystemTime::now(),
                             text: "sheprd.send ignored: only a component in a chat message has a chat to send to".to_owned(),

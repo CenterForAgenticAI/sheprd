@@ -79,11 +79,13 @@ fn a_suggested_shortcut_shows_its_title_and_sends_its_text() {
                 label: "Ship it".into(),
                 text: "Commit, push, and open a PR".into(),
                 shortcut: Some("ship".into()),
+                run: None,
             },
             Chip {
                 label: "Run it".into(),
                 text: "Run it".into(),
                 shortcut: None,
+                run: None,
             },
         ]
     );
@@ -173,6 +175,56 @@ fn a_stopped_turn_offers_to_continue_in_case_it_was_a_stray_click() {
     assert_eq!(
         (done.entry, done.steps),
         (EntryId(1), vec!["Commit".to_owned()])
+    );
+}
+
+#[test]
+fn a_suggestion_with_a_command_runs_it_where_the_chat_can() {
+    use crate::chat::next_steps::current;
+    use crate::pull_request::{MergeMethod, ReviewDecision, green_fixture};
+    use sheprd_remote_control::control::recommendations::{Checkout, PrFacts, RailFacts};
+
+    let mut pr = green_fixture().unwrap();
+    pr.url = "https://github.com/acme/api/pull/8".into();
+    pr.review_decision = ReviewDecision::Approved;
+    pr.head_ref_oid = "a".repeat(40);
+    pr.merge_methods = vec![MergeMethod::Squash];
+    let checkout = Checkout {
+        pr: PrFacts::of(&pr),
+        ..Default::default()
+    };
+    let live = checkout.suggest(&RailFacts::default());
+    let mut transcript = idle(vec![agent(
+        1,
+        "Ready.\n::next Merge #8\n::next Run the tests `$ just test`",
+    )]);
+    let shown = |transcript: &Transcript| {
+        let (_, chips) =
+            current(transcript, None, &[], &live, &TextShortcuts::default()).expect("offered");
+        chips
+            .into_iter()
+            .map(|chip| (chip.label, chip.run))
+            .collect::<Vec<_>>()
+    };
+    // The agent's own words for the same merge are left out.
+    assert_eq!(
+        shown(&transcript),
+        [
+            ("Merge PR #8".to_owned(), None),
+            ("Run the tests".to_owned(), None)
+        ]
+    );
+    transcript.runs_commands = true;
+    let merge = format!(
+        "gh pr merge 8 --repo acme/api --squash --match-head-commit {}",
+        pr.head_ref_oid
+    );
+    assert_eq!(
+        shown(&transcript),
+        [
+            ("Merge PR #8".to_owned(), Some(merge)),
+            ("Run the tests".to_owned(), Some("just test".to_owned()))
+        ]
     );
 }
 
@@ -320,6 +372,33 @@ mod window {
 
         // An older host without `facts` must not infer conflicts from `Tone::Attention`.
         assert!(apply(None, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_chip_with_a_command_runs_it_without_a_prompt(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let mut transcript = Transcript::new("Claude");
+        transcript.status = Status::Idle;
+        transcript.runs_commands = true;
+        transcript.entries = vec![agent(1, "Done.\n::next Run the tests `$ just test`")];
+        let offered = ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        };
+        let mut stream = attach_with(&view, &program, offered, cx);
+        poll(&view, &program, cx);
+        let chip = cx.debug_bounds("chat-next-0").unwrap();
+        cx.simulate_click(chip.center(), Modifiers::default());
+        match read(&mut stream) {
+            Some(ClientMessage::Command {
+                command: Command::RunCommand { line },
+                ..
+            }) => assert_eq!(line, "just test"),
+            other => panic!("a command, got {other:?}"),
+        }
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
     }
 
     #[gpui::test]
@@ -645,6 +724,7 @@ fn answers_come_before_the_live_recommendations() {
         key: key.into(),
         label: key.into(),
         shortcut: None,
+        run: None,
         step: Default::default(),
     };
     let live = Recommendations {

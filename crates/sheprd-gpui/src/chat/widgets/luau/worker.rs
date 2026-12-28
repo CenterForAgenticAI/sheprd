@@ -58,6 +58,8 @@ pub(super) enum Outcome {
         summary: String,
         data: Data,
     },
+    /// A click asked to run `line` where the chat runs.
+    Ran { run: Run, line: String },
     /// Unloaded to make room for another; it runs again when asked.
     Paused(Run),
 }
@@ -233,6 +235,7 @@ impl Worker {
             }
         };
         let mut sent = false;
+        let mut ran = false;
         for effect in effects {
             match effect {
                 Effect::Timer { after, msg } if running.timers.len() < MAX_TIMERS => {
@@ -246,6 +249,11 @@ impl Worker {
                     let sent = Outcome::Sent { run, summary, data };
                     let _ = running.reply.send(sent);
                 }
+                // Only a click runs a command too, and one each.
+                Effect::Shell { line } if from_user && !ran => {
+                    ran = true;
+                    let _ = running.reply.send(Outcome::Ran { run, line });
+                }
                 // A component only draws in its message: it cannot run the
                 // app's commands or act on the chat, and its spare timers
                 // are dropped.
@@ -256,6 +264,7 @@ impl Worker {
                 | Effect::ChatDraftReview(_)
                 | Effect::ChatRefreshReviews
                 | Effect::ChatTriggerReview
+                | Effect::Shell { .. }
                 | Effect::Timer { .. }
                 | Effect::Send { .. } => {}
             }

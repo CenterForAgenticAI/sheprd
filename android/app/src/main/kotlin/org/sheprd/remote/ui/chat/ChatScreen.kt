@@ -784,6 +784,7 @@ fun ChatScreen(
                         NextStepSuggestions(
                             suggestions = card.suggestions,
                             adding = card.adding,
+                            runs = transcript?.runsCommands == true,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions
                                 if (settings.haptics) {
@@ -791,6 +792,11 @@ fun ChatScreen(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
+                                }
+                                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
+                                    fleet.runCommand(key, line)
+                                    dismiss()
+                                    return@NextStepSuggestions
                                 }
                                 // A shortcut counts as used, as when picked in the composer.
                                 step.shortcut?.let { id ->

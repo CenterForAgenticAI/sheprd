@@ -533,6 +533,9 @@ sheprd = table.freeze({
 	send = function(summary: any, value: any)
 		return effect("send", { summary = summary, data = value })
 	end,
+	shell = function(line: any)
+		return effect("shell", { line = line })
+	end,
 	timer = function(after: any, msg: any)
 		return effect("timer", { after = after, msg = msg })
 	end,
@@ -601,6 +604,12 @@ function kit.update(msg: any): { Map }
 				fail(`{at}.summary`, "missing")
 			end
 			table.insert(asked, { effect = "send", summary = summary, data = data(found.data, `{at}.data`) })
+		elseif kind == "shell" then
+			local line = optional(found.line, `{at}.line`, 4096) or ""
+			if not string.find(line, "%S") then
+				fail(`{at}.line`, "missing")
+			end
+			table.insert(asked, { effect = "shell", line = line })
 		elseif kind == "timer" then
 			local after = number(found.after, `{at}.after`)
 			if after < 1 or after > 86400 then
@@ -608,7 +617,7 @@ function kit.update(msg: any): { Map }
 			end
 			table.insert(asked, { effect = "timer", after = after, msg = data(found.msg, `{at}.msg`) })
 		elseif kind ~= "none" then
-			fail(at, "expected sheprd.send or sheprd.timer")
+			fail(at, "expected sheprd.send, sheprd.shell, or sheprd.timer")
 		end
 	end
 	return asked

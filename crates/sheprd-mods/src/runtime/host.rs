@@ -78,6 +78,16 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
         })?,
     )?;
     herdr.raw_set(
+        "shell",
+        lua.create_function(|lua, line: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "shell")?;
+            effect.raw_set("line", line)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
+    herdr.raw_set(
         "chat_inspect",
         lua.create_function(|lua, call_id: String| {
             let effect = lua.create_table()?;

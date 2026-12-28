@@ -10,6 +10,7 @@ use sheprd_chat_protocol::{
     Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
     directive::{self, Directive},
     next_step::{MAX_NEXT_STEPS, Question, collect, next_line},
+    run_step,
 };
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
@@ -90,6 +91,9 @@ pub(crate) struct Chip {
     pub(crate) text: String,
     /// The text shortcut it names, whose use a click counts.
     pub(crate) shortcut: Option<String>,
+    /// The command a click runs in place of sending `text`
+    /// ([`run_step`]).
+    pub(crate) run: Option<String>,
 }
 
 /// `steps` as chips: one in words as it is, one naming a text shortcut
@@ -101,8 +105,10 @@ pub(crate) fn chips(steps: Vec<String>, shortcuts: &TextShortcuts) -> Vec<Chip> 
         .into_iter()
         .filter_map(|step| {
             if sheprd_chat_protocol::shortcut_hint::shortcut_id(&step).is_none() {
+                let run = run_step::parse(&step);
                 return Some(Chip {
-                    label: step.clone(),
+                    label: run.map_or_else(|| step.clone(), |run| run.label.to_owned()),
+                    run: run.map(|run| run.line.to_owned()),
                     text: step,
                     shortcut: None,
                 });
@@ -112,6 +118,7 @@ pub(crate) fn chips(steps: Vec<String>, shortcuts: &TextShortcuts) -> Vec<Chip> 
                 label: shortcut.label(),
                 text: shortcut.text.clone(),
                 shortcut: Some(shortcut.id.clone()),
+                run: None,
             })
         })
         .collect()
@@ -318,7 +325,9 @@ pub(crate) fn current(
         return Some((offer, agent));
     }
     let same = |hint: &Hint, chip: &Chip| {
+        let merges = run_step::merges(&hint.label);
         hint.label.eq_ignore_ascii_case(&chip.label)
+            || (merges.is_some() && merges == run_step::merges(&chip.label))
             || hint
                 .shortcut
                 .as_ref()
@@ -345,7 +354,9 @@ pub(crate) fn current(
             .collect()
     };
     let mut result: Vec<Chip> = Vec::new();
-    for chip in ranked {
+    for mut chip in ranked {
+        // Its words go to the agent instead.
+        chip.run = chip.run.filter(|_| transcript.runs_commands);
         if result.len() == MAX_NEXT_STEPS {
             break;
         }
@@ -367,6 +378,7 @@ pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts) -> Chip {
     Chip {
         label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),
         text: shortcut.map_or_else(|| hint.label.clone(), |item| item.text.clone()),
+        run: hint.run.clone().filter(|_| shortcut.is_none()),
         shortcut: shortcut.map(|item| item.id.clone()),
     }
 }
@@ -383,6 +395,11 @@ pub(crate) fn with_history(
         rows.insert(0, Suggestion { chip, sent: false });
     }
     rows.truncate(100);
+    if !transcript.runs_commands {
+        for row in &mut rows {
+            row.chip.run = None;
+        }
+    }
     rows
 }
 

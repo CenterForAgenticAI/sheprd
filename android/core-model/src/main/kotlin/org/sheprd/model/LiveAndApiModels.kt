@@ -275,6 +275,8 @@ sealed class ChatCommand {
     data class SendNow(val id: String) : ChatCommand()
     data class SetAutoAccept(val on: Boolean) : ChatCommand()
     data class StopActivity(val callId: String) : ChatCommand()
+    /** Runs [line] in the chat's folder without the agent; only for something tapped. */
+    data class RunCommand(val line: String) : ChatCommand()
     data class SetAgent(val agent: String) : ChatCommand()
     /** Hands the chat to [agent] once the running turn ends, for the next prompt. */
     data class SwitchAgentWhenIdle(val agent: String) : ChatCommand()
@@ -386,6 +388,11 @@ sealed class ChatCommand {
             is StopActivity -> {
                 put("command", "stop_activity")
                 put("call_id", callId)
+            }
+
+            is RunCommand -> {
+                put("command", "run_command")
+                put("line", line)
             }
 
             is SetAgent -> {
