@@ -16,6 +16,12 @@ retries        = 0
 filter = 'test(/^credential_manager::tests::/)'
 test-group = 'windows-credential-manager'
 
+# This test measures how fast a session goes, so tests beside it would slow
+# what it measures. It runs alone.
+[[profile.default.overrides]]
+filter = 'package(sheprd-relay) & test(=tests::server::windows::a_distant_session_outgrows_the_small_window)'
+threads-required = "num-test-threads"
+
 [profile.ci]
 failure-output = "immediate-final"
 retries        = 0
