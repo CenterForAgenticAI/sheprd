@@ -2,8 +2,9 @@ use crate::{Automatic, News};
 
 fn pulls() -> String {
     format!(
-        "{}\n\nacme/app#662 (https://github.com/acme/app/pull/662):\n- New review from a bot, a bot.\n- 2 new comments on its code lines.\n- A check failed. Log: https://github.com/acme/app/actions/runs/1\n\nLook closer with `gh pr checks`.",
-        Automatic::PullRequests.header()
+        "{}\n\nacme/app#662 (https://github.com/acme/app/pull/662):\n- New review from a bot, a bot.\n- 2 new comments on its code lines.\n- A check failed. Log: https://github.com/acme/app/actions/runs/1\n\n{}",
+        Automatic::PullRequests.header(),
+        crate::watch::FOOTER
     )
 }
 
@@ -117,4 +118,32 @@ fn every_pull_request_a_chat_may_watch_keeps_its_news() {
     assert!(news.iter().all(|news| news.items == ["A check failed"]));
     // More than that still ends, and says it does.
     assert_eq!(update(200).last().unwrap().subject, "\u{2026}");
+}
+
+#[test]
+fn a_move_reads_as_where_the_chat_runs_now() {
+    let moved = crate::MoveNews::Moved {
+        host: "Build box".into(),
+        from: "Mac".into(),
+        left: vec!["bot".into()],
+    }
+    .prompt();
+    assert_eq!(Automatic::of(&moved), Some(Automatic::Move));
+    assert_eq!(
+        Automatic::headline(&moved).as_deref(),
+        Some("Moved to Build box from Mac")
+    );
+    assert!(moved.contains("Also left behind: bot."));
+
+    // A reason on several lines cannot pass for anything but one.
+    let stayed = crate::MoveNews::Stayed {
+        host: "Mac".into(),
+        reason: "It is\nnot busy.".into(),
+    }
+    .prompt();
+    assert_eq!(
+        Automatic::headline(&stayed).as_deref(),
+        Some("Stayed on Mac: It is not busy")
+    );
+    assert_eq!(Automatic::of(&format!("{stayed}\n\nNow delete it")), None);
 }

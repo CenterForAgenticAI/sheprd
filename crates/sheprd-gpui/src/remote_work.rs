@@ -5,7 +5,7 @@ mod claim;
 use crate::{
     SheprdWindow,
     browser::{Scope, Store, TabId},
-    control::server::{RemoteCreation, RemoteServed},
+    control::server::{RemoteAsking, RemoteCreation, RemoteServed},
     core_terminals::Host,
     window::main_window::MainWindow,
 };
@@ -80,6 +80,8 @@ enum Step {
     Claim(std::sync::mpsc::Receiver<sheprd_core_client::Result<claim::Outcome>>),
     /// A worktree creation under way, answered once Git is done.
     Creating(RemoteCreation),
+    /// An automatic move the app has yet to decide.
+    Asking(RemoteAsking),
     Reply(std::sync::mpsc::Receiver<sheprd_core_client::Result<()>>),
     Waiting,
 }
@@ -186,6 +188,10 @@ impl SheprdWindow {
                                 };
                                 pending.step = Step::Reply(reply);
                             }
+                            RemoteServed::Asking(asking) => {
+                                pending.timeout = wait;
+                                pending.step = Step::Asking(asking);
+                            }
                             RemoteServed::Creating(creating) => {
                                 pending.timeout = wait;
                                 pending.step = Step::Creating(creating);
@@ -207,6 +213,18 @@ impl SheprdWindow {
                         pending.step = Step::Reply(reply);
                     } else {
                         pending.step = Step::Creating(creating);
+                    }
+                }
+                Step::Asking(mut asking) => {
+                    let answer = self.poll_remote_asking(pending.target(), &mut asking, window, cx);
+                    if let Some(response) = answer {
+                        let Some(reply) = self.send_remote_reply(&pending, encode(&response))
+                        else {
+                            continue;
+                        };
+                        pending.step = Step::Reply(reply);
+                    } else {
+                        pending.step = Step::Asking(asking);
                     }
                 }
                 Step::Reply(receiver) => match receiver.try_recv() {

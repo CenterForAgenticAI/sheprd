@@ -278,6 +278,7 @@ impl SettingsWindow {
                 None,
             ))
             .child(worktrees_card)
+            .child(self.render_auto_moves(cx))
             .children(self.startup_rows(cx))
             .child(ui::section(
                 theme,

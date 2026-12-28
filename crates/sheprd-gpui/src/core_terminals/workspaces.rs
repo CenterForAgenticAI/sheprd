@@ -854,13 +854,16 @@ pub(crate) fn too_many_workspaces() -> Flash {
 
 /// The warning for a workspace the app did not keep, saying why.
 pub(crate) fn refused_workspace(refused: Refused) -> Flash {
-    let text = match refused {
+    Flash::warning(refused_text(refused)).sticky()
+}
+
+pub(crate) fn refused_text(refused: Refused) -> String {
+    match refused {
         Refused::HostFull => fl!("core-workspaces-host-full", most = MAX_HOST_WORKSPACES),
         Refused::AllFull => fl!("core-workspaces-all-full", most = MAX_WORKSPACES),
         Refused::FolderTooLong => fl!("core-workspaces-folder-too-long"),
         Refused::Invalid => fl!("core-workspaces-invalid"),
-    };
-    Flash::warning(text).sticky()
+    }
 }
 
 /// The name a new kept workspace in `cwd` gets: `label`, else its folder's,

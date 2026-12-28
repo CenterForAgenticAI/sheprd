@@ -8,6 +8,7 @@ mod gpu;
 mod local_ports;
 mod pr_create;
 mod quota;
+mod rank;
 mod security;
 mod stack;
 mod usage_pick;

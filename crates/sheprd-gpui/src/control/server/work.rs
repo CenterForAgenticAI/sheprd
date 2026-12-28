@@ -8,6 +8,7 @@
 //! branch, never by workspace ID, which does not survive a daemon restart.
 //! Flows that change things for real only open the app's own dialog, already
 //! pointed at that checkout; the user confirms them there.
+mod auto_teleport;
 mod close;
 mod closed;
 mod flows;
@@ -23,6 +24,7 @@ pub(super) mod spaces;
 mod tests;
 mod worktrees;
 
+pub(crate) use auto_teleport::Asking as RemoteAsking;
 pub(super) use flows::bring_forward;
 pub(crate) use remote::Served as RemoteServed;
 pub(crate) use worktrees::Creating as RemoteCreation;
@@ -47,6 +49,9 @@ pub(super) fn serve(
             &caller, false, cx,
         ));
         return;
+    }
+    if let WorkOp::TeleportAuto(request) = op {
+        return auto_teleport::serve(caller, request, incoming, watches, cx);
     }
     let wait = op.wait_seconds();
     if let WorkOp::KeptCreate {
@@ -125,6 +130,7 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         | WorkOp::ClosedForget(_)
         | WorkOp::SpaceCreate { .. }
         | WorkOp::SpaceClose { .. }
+        | WorkOp::TeleportAuto(_)
         | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {
@@ -231,6 +237,12 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         WorkOp::Teleport { host } => in_free_window(&caller, cx, |view, window, cx| {
             flows::teleport(view, &caller, &host, window, cx)
         }),
+        WorkOp::TeleportStatus {} => in_window(&caller, cx, |view, _, cx| {
+            auto_teleport::status(view, &caller, cx)
+        }),
+        WorkOp::TeleportCancel {} => in_window(&caller, cx, |view, _, cx| {
+            auto_teleport::cancel(view, &caller, cx)
+        }),
         WorkOp::FanOut(request) => in_free_window(&caller, cx, |view, window, cx| {
             flows::fan_out(view, &caller, request, window, cx)
         }),
@@ -276,6 +288,7 @@ pub(super) enum Source<'a> {
         index: usize,
         scope: &'a crate::browser::Scope,
         pane: &'a str,
+        terminal: &'a str,
         workspace: &'a str,
     },
 }

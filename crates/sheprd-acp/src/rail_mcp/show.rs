@@ -40,7 +40,7 @@ Elements, each `ui.NAME { key = value, child, child }`:
 - chart { kind = "bar|column|line", label, unit, points = { { label, value, tone } } }
 - diagram { source = "graph LR\n  a --> b", language = "mermaid|dot" }; code { text, language }
 - progress { value }, meter { value, label }: value from 0 to 1
-- button { label, name = "icon", msg, tone, filled, disabled }; toggle { label, on, msg }: msg is any plain value and reaches update as is
+- button { label, name = "icon", msg, tone, filled, disabled }: instead of msg, shell = "command" (one line, 500 characters at most) runs that command with sh in the chat's folder at one press, without asking the person or telling you, and shows it under the label: for an action such as merging a pull request, never one that deletes or discards work; toggle { label, on, msg }: msg is any plain value and reaches update as is
 - input { id, label, value, placeholder }; select and tabs { id, label, value, options = { "A", "B" } }; slider { id, label, value, min, max, step }: these send update { id = id, value = new value }; keep it in state and pass it back as value
 Tones: normal, muted, accent, success, warning, danger, attention. Icons: check, close, pull-request, git-branch, issue, chart, code, file, terminal, search, sparkles, shield, refresh, play, more.
 

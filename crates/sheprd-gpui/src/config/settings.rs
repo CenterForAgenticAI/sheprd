@@ -100,6 +100,7 @@ pub(super) struct Settings {
     pub(super) tab_labels: TabLabels,
     pub(super) tab_layout: TabLayoutMode,
     pub(super) tabs: FontSettings,
+    pub(super) teleport: TeleportConfig,
     pub(super) terminal: FontSettings,
     pub(super) terminal_backend: Option<sheprd_backend::SavedBackend>,
     pub(super) theme: Option<String>,

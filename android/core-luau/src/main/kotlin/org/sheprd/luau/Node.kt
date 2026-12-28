@@ -158,6 +158,8 @@ sealed interface Node {
         val spoken: String? = null,
         override val msg: JsonElement? = null,
         override val url: String? = null,
+        /** A command a tap runs where the chat runs, drawn whole under the label. */
+        val shell: String? = null,
     ) : Node, Tappable
 
     @Serializable

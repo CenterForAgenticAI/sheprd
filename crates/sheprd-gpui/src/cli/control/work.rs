@@ -1,6 +1,6 @@
 //! `notes`, `progress`, `checkpoint`, `scripts`, `fan-out`, and `wait`.
 use super::{Args, CliError, Script, unknown};
-use crate::control::protocol::work::{Progress, ProgressState};
+use crate::control::protocol::work::{AutoTeleport, Progress, ProgressState};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorktreeCommand {
@@ -67,6 +67,22 @@ pub enum CheckpointCommand {
     Restore {
         id: Option<String>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TeleportCommand {
+    /// Open the dialog on `host`; the user confirms. A `worktree` is named
+    /// only to be refused: a caller moves its own.
+    Dialog {
+        host: String,
+        worktree: Option<String>,
+    },
+    /// The app picks the host, moves without the dialog, or only says what
+    /// it would do.
+    Auto(AutoTeleport),
+    /// The caller's worktree's automatic move.
+    Status,
+    Cancel,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,6 +287,51 @@ pub(super) fn script_kind(args: &mut Args) -> Result<Option<Script>, CliError> {
         Some("archive") => Some(Script::Archive),
         _ => return Err(unknown("scripts", verb)),
     })
+}
+
+/// `teleport --to HOST|auto [--when-idle] [--yes] [--dry-run]`, `teleport
+/// status`, and `teleport cancel`.
+pub(super) fn teleport(args: &mut Args) -> Result<TeleportCommand, CliError> {
+    let host = args.text_option("--to")?;
+    let when_idle = args.flag("--when-idle");
+    let yes = args.flag("--yes");
+    let dry_run = args.flag("--dry-run");
+    let words = args.optional_text()?;
+    let Some(host) = host else {
+        if when_idle || yes || dry_run {
+            return Err(CliError::MissingValue("--to"));
+        }
+        return match words.as_deref() {
+            Some("status") => Ok(TeleportCommand::Status),
+            Some("cancel") => Ok(TeleportCommand::Cancel),
+            _ => Err(CliError::MissingValue("--to")),
+        };
+    };
+    let picks = host == "auto";
+    if !picks && !when_idle && !yes && !dry_run {
+        return Ok(TeleportCommand::Dialog {
+            host,
+            worktree: words,
+        });
+    }
+    if let Some(word) = words {
+        return Err(CliError::Unexpected {
+            command: "teleport",
+            argument: word.into(),
+        });
+    }
+    if when_idle && !yes {
+        return Err(CliError::MissingArgument {
+            command: "teleport --when-idle",
+            what: "--yes",
+        });
+    }
+    Ok(TeleportCommand::Auto(AutoTeleport {
+        host: (!picks).then_some(host),
+        when_idle,
+        yes,
+        dry_run,
+    }))
 }
 
 pub(super) fn fan_out(args: &mut Args) -> Result<FanOut, CliError> {

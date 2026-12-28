@@ -38,6 +38,7 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
         uncommitted: Vec::new(),
         rail: Default::default(),
         recap_seen: None,
+        live: None,
         absent: Vec::new(),
     }
 }
@@ -135,6 +136,7 @@ fn commits_without_a_pull_request_show_only_for_the_same_boot_and_branch() {
         uncommitted: Vec::new(),
         rail: Default::default(),
         recap_seen: None,
+        live: None,
         absent: Vec::new(),
     };
     let commits =

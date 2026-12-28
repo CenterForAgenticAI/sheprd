@@ -309,8 +309,10 @@ pub fn dispatch(
         Command::SetAutoAccept { .. }
         | Command::SetAgent { .. }
         | Command::SwitchAgent { .. }
+        | Command::RunCommand { .. }
         | Command::AddPullRequest { .. }
         | Command::ReportWorker { .. }
+        | Command::HearMove { .. }
         | Command::WatchPullRequest { .. }
         | Command::UnwatchPullRequest { .. }
         | Command::WatchCpu { .. }

@@ -1,5 +1,9 @@
 //! The remote-label boundary never impersonates a local socket caller.
-use super::{Source, find, flows, mute, notes, progress, protect, rename, worktrees};
+use super::{
+    Source,
+    auto_teleport::{self, Asked, Asking},
+    find, flows, mute, notes, progress, protect, rename, worktrees,
+};
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
@@ -25,6 +29,8 @@ use std::collections::HashMap;
 pub(crate) enum Served {
     Now(Response),
     Creating(worktrees::Creating),
+    /// An automatic move the app has yet to decide.
+    Asking(Asking),
 }
 
 impl From<Response> for Served {
@@ -59,6 +65,7 @@ impl SheprdWindow {
         match self.serve_remote_work_deferred(target, request, fresh, window, cx) {
             Served::Now(response) => response,
             Served::Creating(_) => Response::done("Creating the worktree"),
+            Served::Asking(_) => Response::done("Deciding"),
         }
     }
 
@@ -154,6 +161,7 @@ impl SheprdWindow {
         let pane = self.core_chat_key(tab, terminal);
         let source = Source::Remote {
             pane: &pane,
+            terminal: terminal.as_str(),
             index,
             scope,
             workspace: &workspace,
@@ -212,6 +220,14 @@ impl SheprdWindow {
             WorkOp::Restore { id } => flows::restore(self, source, id, window, cx),
             WorkOp::Script { kind } => flows::script(self, source, kind, cx),
             WorkOp::Teleport { host } => flows::teleport(self, source, &host, window, cx),
+            WorkOp::TeleportAuto(request) => {
+                return match auto_teleport::ask(self, source, request, cx) {
+                    Asked::Now(response) => response.into(),
+                    Asked::Later(asking) => Served::Asking(asking),
+                };
+            }
+            WorkOp::TeleportStatus {} => auto_teleport::status(self, source, cx),
+            WorkOp::TeleportCancel {} => auto_teleport::cancel(self, source, cx),
             WorkOp::FanOut(request) => flows::fan_out(self, source, request, window, cx),
             WorkOp::ProjectGroups {} | WorkOp::ProjectGroupSet { .. } => Response::error(
                 ErrorCode::Unsupported,
@@ -303,5 +319,36 @@ impl SheprdWindow {
             WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         };
         response.into()
+    }
+
+    /// The answer to an automatic move asked for from a remote terminal,
+    /// once the app has decided. Its caller is looked up again, as it may
+    /// have moved or closed since.
+    pub(crate) fn poll_remote_asking(
+        &mut self,
+        target: Target<'_>,
+        asking: &mut Asking,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Response> {
+        let Some(index) = self
+            .endpoints
+            .iter()
+            .position(|endpoint| crate::browser::scope(endpoint) == *target.scope)
+        else {
+            return Some(Response::error(
+                ErrorCode::WorkspaceNotFound,
+                "The caller's host is gone",
+            ));
+        };
+        let pane = self.core_chat_key(target.tab, target.terminal);
+        let source = Source::Remote {
+            index,
+            pane: &pane,
+            scope: target.scope,
+            terminal: target.terminal.as_str(),
+            workspace: target.workspace,
+        };
+        asking.poll(self, source, window, cx)
     }
 }

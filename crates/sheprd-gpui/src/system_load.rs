@@ -295,8 +295,17 @@ impl Stop {
     }
 }
 
+/// A sample and when its worker began taking it. A window that starts
+/// reading a host is handed the last answer, which may be from long ago,
+/// such as before this computer slept.
+#[derive(Clone, Copy)]
+struct Timed {
+    began: Instant,
+    sample: Sample,
+}
+
 /// Every host's sampler, shared by the windows that show it.
-static FEEDS: std::sync::LazyLock<host_feed::Pool<Host, Sample>> =
+static FEEDS: std::sync::LazyLock<host_feed::Pool<Host, Timed>> =
     std::sync::LazyLock::new(host_feed::Pool::default);
 
 /// Whether each window's samplers should probe GPUs, by window, read before
@@ -314,7 +323,7 @@ fn gpu_wanted() -> bool {
         .any(|wanted| *wanted)
 }
 
-fn spawn(host: Host) -> Option<Reader<Sample>> {
+fn spawn(host: Host) -> Option<Reader<Timed>> {
     FEEDS.read(&host.clone(), 4, move |feed| {
         let spawned = thread::Builder::new()
             .name("herdr-system-load".into())
@@ -326,7 +335,7 @@ fn spawn(host: Host) -> Option<Reader<Sample>> {
     })
 }
 
-fn run(host: &Host, feed: &Feed<Sample>) {
+fn run(host: &Host, feed: &Feed<Timed>) {
     let mut source: Option<Source> = None;
     // Once a host answers through PowerShell it stays a Windows host.
     let mut windows = false;
@@ -338,14 +347,15 @@ fn run(host: &Host, feed: &Feed<Sample>) {
         };
         let result = opened.and_then(|mut opened| {
             windows |= matches!(opened, Source::Windows { .. });
+            let began = Instant::now();
             let sample = opened.sample(gpu);
             // A failed remote step leaves the shell unusable; reconnect.
             if sample.is_ok() || matches!(opened, Source::Local { .. }) {
                 source = Some(opened);
             }
-            sample
+            sample.map(|sample| Timed { began, sample })
         });
-        if let Ok(sample) = &result {
+        if let Ok(Timed { sample, .. }) = &result {
             crate::capacity::record(host, sample, std::time::SystemTime::now());
         }
         let due = Instant::now() + if result.is_ok() { INTERVAL } else { RETRY };
@@ -360,6 +370,8 @@ fn run(host: &Host, feed: &Feed<Sample>) {
 #[derive(Default)]
 pub(crate) struct Reading {
     latest: Option<Sample>,
+    /// When `latest` began to be taken, once a worker answered.
+    began: Option<Instant>,
     /// Recent CPU usage, oldest first.
     history: VecDeque<f32>,
     /// Recent GPU usage, oldest first; empty on a host without one.
@@ -382,6 +394,11 @@ impl Reading {
         self.latest.as_ref()
     }
 
+    /// Whether the latest sample was taken after `since`.
+    pub fn sampled_since(&self, since: Instant) -> bool {
+        self.began.is_some_and(|began| began >= since)
+    }
+
     pub fn history(&self) -> impl ExactSizeIterator<Item = f32> + '_ {
         self.history.iter().copied()
     }
@@ -394,15 +411,25 @@ impl Reading {
         self.error.as_deref()
     }
 
+    fn hear(&mut self, answer: &Result<Timed>) -> bool {
+        if let Ok(timed) = answer {
+            self.began = Some(timed.began);
+        }
+        self.take(answer.as_ref().map(|timed| timed.sample))
+    }
+
+    fn apply(&mut self, result: &Result<Sample>) -> bool {
+        self.take(result.as_ref().copied())
+    }
+
     /// Takes a worker's answer. True when it changes what a host shows at
     /// a glance: its first sample, or a failure starting or ending; a newer
     /// sample of a host already shown is not.
-    fn apply(&mut self, result: &Result<Sample>) -> bool {
+    fn take(&mut self, result: std::result::Result<Sample, &crate::Error>) -> bool {
         let first = self.latest.is_none();
         let failed = self.error.is_some();
         match result {
             Ok(sample) => {
-                let sample = *sample;
                 push(&mut self.history, sample.cpu);
                 match sample.gpu {
                     Some(gpu) => push(&mut self.gpu_history, gpu.busy),
@@ -435,12 +462,14 @@ fn push(history: &mut VecDeque<f32>, value: Option<f32>) {
 #[derive(Default)]
 struct Monitor {
     /// None once its thread could not start.
-    worker: Option<Reader<Sample>>,
+    worker: Option<Reader<Timed>>,
     reading: Reading,
 }
 
 /// Every sampled host's reading, keyed by host.
 pub(crate) struct SystemLoad {
+    /// Until when a command has every host sampled, shown or not.
+    demand: Option<Instant>,
     /// Which window's wish [`GPU`] holds.
     id: u64,
     monitors: HashMap<Host, Monitor>,
@@ -454,6 +483,7 @@ impl Default for SystemLoad {
     fn default() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            demand: None,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             monitors: HashMap::new(),
             pending: false,
@@ -475,6 +505,15 @@ impl SystemLoad {
         self.monitors.get(host).map(|monitor| &monitor.reading)
     }
 
+    /// Has every host sampled until `until`, for a command that ranks them.
+    pub fn demand(&mut self, until: Instant) {
+        self.demand = Some(self.demand.map_or(until, |known| known.max(until)));
+    }
+
+    pub fn demanded(&self, now: Instant) -> bool {
+        self.demand.is_some_and(|until| now < until)
+    }
+
     /// Records `sample` for `host` as if its worker had answered; no worker
     /// is started for it.
     #[cfg(any(test, feature = "integration-test"))]
@@ -483,7 +522,20 @@ impl SystemLoad {
             .entry(host)
             .or_default()
             .reading
-            .apply(&Ok(sample));
+            .hear(&Ok(Timed {
+                began: Instant::now(),
+                sample,
+            }));
+    }
+
+    /// Records that `host`'s latest sample failed, as its worker would.
+    #[cfg(test)]
+    pub fn fail(&mut self, host: Host, error: crate::Error) {
+        self.monitors
+            .entry(host)
+            .or_default()
+            .reading
+            .apply(&Err(error));
     }
 
     /// Samples exactly `hosts` (at most [`HOST_LIMIT`]): starts workers for
@@ -520,7 +572,7 @@ impl SystemLoad {
             while let Some(worker) = &monitor.worker {
                 match worker.try_recv() {
                     Ok(result) => {
-                        changed |= monitor.reading.apply(&result);
+                        changed |= monitor.reading.hear(&result);
                         self.pending = true;
                     }
                     Err(mpsc::TryRecvError::Empty) => break,

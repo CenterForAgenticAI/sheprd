@@ -9,6 +9,7 @@ use gpui::{prelude::*, *};
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum NoticeCard {
     AppConfig,
+    AutoTeleport,
     IconFont,
     DaemonConfig,
     Announcement,
@@ -38,6 +39,7 @@ impl SheprdWindow {
         use NoticeCard::*;
         [
             AppConfig,
+            AutoTeleport,
             IconFont,
             DaemonConfig,
             Announcement,
@@ -57,6 +59,7 @@ impl SheprdWindow {
         self.notices_allowed()
             && match card {
                 NoticeCard::AppConfig => self.gui_config_diagnostic.visible().is_some(),
+                NoticeCard::AutoTeleport => self.menu.auto_teleport,
                 NoticeCard::IconFont => self.icon_font_notice.visible().is_some(),
                 NoticeCard::DaemonConfig => self
                     .endpoints
@@ -81,6 +84,10 @@ impl SheprdWindow {
             return None;
         }
         let mut cards = self.config_diagnostic_cards(cx);
+        cards.extend(self.auto_teleport_notice(cx).map(|card| Notice {
+            card,
+            shrinks: true,
+        }));
         #[cfg(any(not(any(target_os = "macos", windows)), test))]
         cards.extend(self.page_result_notice(cx).map(|card| Notice {
             card,

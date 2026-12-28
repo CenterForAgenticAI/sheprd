@@ -196,6 +196,7 @@ fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
             }),
             labels: HashMap::new(),
             pid: Some(pid),
+            state: None,
             status: app.map(|app| Status {
                 app: Some(app),
                 state: None,

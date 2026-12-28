@@ -115,7 +115,7 @@ private fun Body(store: ComponentStore, key: ComponentKey, slot: ComponentSlot, 
         Shown.Starting -> Note("Starting…")
         is Shown.Drawn -> {
             val open by rememberUpdatedState(onOpenLink)
-            val actions = remember(store, key, slot) { ComponentActions(slot, send = { store.send(key, it) }, open = { open(it) }) }
+            val actions = remember(store, key, slot) { ComponentActions(slot, send = { store.send(key, it) }, open = { open(it) }, run = { store.run(key, it) }) }
             Box {
                 CompositionLocalProvider(LocalComponentActions provides actions) { shown.tree?.let { Element(it) } }
                 Working(slot.busy, Modifier.align(Alignment.TopCenter))
