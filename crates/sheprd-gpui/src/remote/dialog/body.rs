@@ -61,17 +61,7 @@ impl PairingWindow {
                         ))
                 }))
                 .children(self.nearby_hint(cx))
-                .children(self.pairing_link(cx))
-                .child(self.get_app_link(
-                    "remote-pair-get-app",
-                    fl!("remote-pair-get-app"),
-                    IPHONE_APP,
-                ))
-                .child(self.get_app_link(
-                    "remote-pair-get-android-app",
-                    fl!("remote-pair-get-android-app"),
-                    ANDROID_APP,
-                )),
+                .children(self.pairing_link(cx)),
             None => div()
                 .flex()
                 .items_center()
@@ -93,7 +83,15 @@ impl PairingWindow {
                     .flex()
                     .gap(px(16.))
                     .items_start()
-                    .child(div().flex_none().child(square))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .child(square)
+                            .when(showing.is_some(), |side| side.child(Self::get_apps())),
+                    )
                     .child(div().flex_1().min_w_0().child(details)),
             )
             .when_some(showing, |body, (offer, _)| {
@@ -133,21 +131,24 @@ impl PairingWindow {
         )
     }
 
-    /// A link to the page that offers a phone app's beta, so a user who has
-    /// no app yet can find it from the dialog that asks for it.
-    fn get_app_link(&self, id: &'static str, label: String, url: &'static str) -> Stateful<Div> {
-        let theme = &self.theme;
+    /// The phone apps, under the QR, so a user who has none yet can find
+    /// theirs from the dialog that asks for it.
+    fn get_apps() -> Div {
         div()
-            .id(id)
-            .debug_selector(move || id.into())
-            .cursor_pointer()
-            .text_color(crate::menu::accent(theme))
-            .hover(|s| s.underline())
-            .child(label)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                cx.open_url(url);
-            })
+            .w(px(QR_SIDE))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(MobileApp::Iphone.badge(
+                "remote-pair-get-app",
+                fl!("remote-pair-get-app"),
+                fl!("remote-pair-get-app-key"),
+            ))
+            .child(MobileApp::Android.badge(
+                "remote-pair-get-android-app",
+                fl!("remote-pair-get-android-app"),
+                fl!("remote-pair-get-android-app-key"),
+            ))
     }
 
     pub(super) fn pairing_claim(

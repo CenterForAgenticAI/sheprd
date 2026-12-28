@@ -1,21 +1,40 @@
 //! Where to get the phone apps, under the Pair card: a phone needs one
-//! before it can pair. Both open pages on `sheprd.org`, which carry the
-//! current TestFlight invite and the steps to join the Google Play beta.
+//! before it can pair.
 // i18n: migrated
 
 use super::{SettingsWindow, ui};
-use crate::{
-    i18n::fl,
-    remote::dialog::{ANDROID_APP, IPHONE_APP},
-};
+use crate::{direction::Logical, i18n::fl, remote::MobileApp};
 use gpui::{prelude::*, *};
 
 impl SettingsWindow {
     pub(super) fn remote_mobile_apps(&self) -> Div {
         let theme = &self.theme;
-        let link = |id: &'static str, label: String, url: &'static str| {
-            ui::button(theme, id, label, true).on_click(move |_, _, cx| cx.open_url(url))
-        };
+        // Side by side, sharing the width; one under the other when narrow.
+        let badges = div()
+            .w_full()
+            .row()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(
+                MobileApp::Iphone
+                    .badge(
+                        "remote-mobile-apps-ios",
+                        fl!("settings-remote-mobile-apps-ios"),
+                        fl!("settings-remote-mobile-apps-ios-note"),
+                    )
+                    .flex_1()
+                    .min_w(px(190.)),
+            )
+            .child(
+                MobileApp::Android
+                    .badge(
+                        "remote-mobile-apps-android",
+                        fl!("settings-remote-mobile-apps-android"),
+                        fl!("settings-remote-mobile-apps-android-note"),
+                    )
+                    .flex_1()
+                    .min_w(px(190.)),
+            );
         ui::card(theme).child(
             ui::row(
                 theme,
@@ -25,16 +44,7 @@ impl SettingsWindow {
             .description(fl!("settings-remote-mobile-apps-description"))
             .last()
             .stacked()
-            .control(link(
-                "remote-mobile-apps-ios",
-                fl!("settings-remote-mobile-apps-ios"),
-                IPHONE_APP,
-            ))
-            .control(link(
-                "remote-mobile-apps-android",
-                fl!("settings-remote-mobile-apps-android"),
-                ANDROID_APP,
-            )),
+            .control(badges),
         )
     }
 }
