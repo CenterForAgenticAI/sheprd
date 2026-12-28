@@ -219,6 +219,8 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                 .retain(|entry| listed(&entry.workspace_id, &entry.cwd, &entry.branch));
             next.absent
                 .retain(|entry| listed(&entry.workspace_id, &entry.cwd, &entry.branch));
+            next.unopened
+                .retain(|entry| listed(&entry.workspace_id, &entry.cwd, &entry.branch));
             next.uncommitted
                 .retain(|entry| listed(&entry.workspace_id, &entry.cwd, &entry.branch));
             if let Some((place, result)) = &found
@@ -303,6 +305,11 @@ fn record(badges: &mut PullRequests, (id, cwd, branch): &Place, result: &Lookup)
     }
     badges.entries.retain(|entry| entry.workspace_id != *id);
     badges.absent.retain(|entry| entry.workspace_id != *id);
+    // Sheprd's note that no pull request carries the commits yet stands only
+    // while a lookup still finds none.
+    if !matches!(result, Ok(Ok(None))) {
+        badges.unopened.retain(|entry| entry.workspace_id != *id);
+    }
     match result {
         // Looked up and found none, unlike a workspace not reached yet.
         Ok(Ok(None)) => {

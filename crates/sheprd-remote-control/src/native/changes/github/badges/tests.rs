@@ -1,4 +1,5 @@
 use super::*;
+use crate::control::pull_requests::UnopenedBranch;
 
 fn reader(enabled: bool) -> Reader {
     Reader::new(enabled).standing_in(true)
@@ -97,6 +98,32 @@ fn a_lookup_replaces_its_own_badge_and_a_failed_one_keeps_it() {
     assert_eq!(badges.absent.len(), 1);
     record(&mut badges, &place, &Ok(Err(Failure::GitHubSignIn)));
     assert!(badges.absent.is_empty() && !badges.stands());
+}
+
+#[test]
+fn a_note_of_unopened_commits_ends_once_no_lookup_backs_it() {
+    let noted = |id: &str| UnopenedBranch {
+        workspace_id: id.into(),
+        cwd: "/src/api".into(),
+        branch: "fix".into(),
+        commits: 2,
+    };
+    let place: Place = ("w1".into(), "/src/api".into(), "fix".into());
+    let after = |result: Lookup| {
+        let mut badges = PullRequests {
+            boot_id: "boot".into(),
+            unopened: vec![noted("w1"), noted("w2")],
+            ..PullRequests::default()
+        };
+        record(&mut badges, &place, &result);
+        badges.unopened
+    };
+    let others = vec![noted("w2")];
+    assert_eq!(after(Ok(Err(Failure::GitHubScope))), others);
+    assert_eq!(after(Ok(Ok(Some(super::super::tests::pr())))), others);
+    // Still none, or no answer this time.
+    assert_eq!(after(Ok(Ok(None))).len(), 2);
+    assert_eq!(after(Ok(Err(Failure::RateLimited))).len(), 2);
 }
 
 #[cfg(unix)]
