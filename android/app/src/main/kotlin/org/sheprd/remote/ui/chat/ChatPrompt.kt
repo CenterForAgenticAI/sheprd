@@ -23,7 +23,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import org.sheprd.model.AutomaticUpdate
+import org.sheprd.model.UpdateLine
 import org.sheprd.remote.ui.components.copyText
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -31,7 +31,9 @@ import org.sheprd.remote.ui.components.copyText
 internal fun ChatPrompt(
     text: String,
     guest: Boolean = false,
-    update: AutomaticUpdate? = if (guest) null else AutomaticUpdates.of(text),
+    /** Set when an update from Sheprd woke the turn: its line stands for the prompt. */
+    line: UpdateLine? = null,
+    onRun: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var actions by remember(text) { mutableStateOf(false) }
@@ -43,14 +45,14 @@ internal fun ChatPrompt(
                 true
             }
         }
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-    ) {
-        if (update != null) {
-            AutomaticUpdateContent(update, text, Modifier.padding(14.dp), onLongClick = { actions = true })
-        } else {
+    if (line != null) {
+        AutomaticUpdateLine(line, remember(text) { AutomaticUpdates.of(text) }, text, onRun, onLongClick = { actions = true })
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        ) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),

@@ -3,7 +3,7 @@
 //! and a quiet rule under how the turn ended closes it. The composer is
 //! one plain box with its settings along the foot.
 
-use super::{ChatLayout, ComposerParts, Look, Row, Side, UpdateFold, summary_row};
+use super::{ChatLayout, ComposerParts, Look, Row, Side, summary_row};
 use crate::config::{corners, mix};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::EntryKind;
@@ -67,10 +67,6 @@ impl ChatLayout for Document {
                 .child(body),
         )
         .into_any_element()
-    }
-
-    fn update_fold(&self) -> UpdateFold {
-        UpdateFold::List
     }
 
     fn turn(&self, text: AnyElement, look: &Look<'_>) -> Div {

@@ -85,29 +85,112 @@ fn an_update_folds_to_its_news_and_opens_in_every_layout(cx: &mut TestAppContext
     }
 }
 
+/// `count` turns updates of a passed check woke, after the person's own.
+fn passing(count: u64) -> ServerMessage {
+    let update = format!(
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
+        Automatic::PullRequests.header()
+    );
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    let ended = |id| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Turn(sheprd_chat_protocol::TurnSummary {
+            duration_ms: 1_000,
+            ended_ms: Some(id * 60_000),
+            end: sheprd_chat_protocol::TurnEnd::Done,
+            patch: None,
+            tokens: None,
+        }),
+    };
+    transcript.entries = vec![user(1, "Fix it"), agent(2, "Done."), ended(3)];
+    for id in (1..=count).map(|turn| turn * 10) {
+        transcript.entries.extend([
+            user(id, &update),
+            agent(id + 1, "Still running."),
+            ended(id + 2),
+        ]);
+    }
+    ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    }
+}
+
 #[gpui::test]
-fn layouts_with_bubbles_keep_the_right_for_the_person(cx: &mut TestAppContext) {
+fn passing_checks_share_one_line_that_opens_to_every_reply(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
-    let _stream = attach_with(&view, &program, updated(), cx);
-    for (mode, mine, theirs) in [
-        (ChatLayoutMode::Bubbles, "chat-bubble-1", "chat-bubble-3"),
-        (
-            ChatLayoutMode::IMessage,
-            "chat-imessage-1",
-            "chat-imessage-3",
-        ),
-    ] {
+    let _stream = attach_with(&view, &program, passing(3), cx);
+    for mode in ChatLayoutMode::ALL {
         view.update(cx, |view, cx| {
-            view.set_chat_layout_with(mode, |_| Ok(()), cx)
+            view.set_chat_layout_with(*mode, |_| Ok(()), cx)
         });
         poll(&view, &program, cx);
-        let mine = cx.debug_bounds(mine).unwrap();
-        let theirs = cx.debug_bounds(theirs).unwrap();
-        assert!(theirs.left() < mine.left(), "{mode:?}: across");
-        assert!(theirs.right() < mine.right(), "{mode:?}: across");
-        assert!(cx.debug_bounds("chat-sender-3").is_some(), "{mode:?}");
-        assert!(cx.debug_bounds("chat-delivered").is_none(), "{mode:?}");
+        assert!(cx.debug_bounds("chat-automatic-10").is_none(), "{mode:?}");
+        assert!(cx.debug_bounds("chat-automatic-20").is_none(), "{mode:?}");
+        let line = cx.debug_bounds("chat-automatic-30").unwrap();
+        cx.simulate_click(line.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(
+            cx.debug_bounds("chat-automatic-details-30").is_some(),
+            "{mode:?}: opens"
+        );
+        let full = cx.debug_bounds("chat-automatic-full-30").unwrap();
+        cx.simulate_click(full.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        view.update(cx, |view, _| {
+            let pane = view.chats.pane_mut("w1:p1").unwrap();
+            assert!(pane.updates.full(EntryId(30)), "{mode:?}: the whole text");
+            pane.toggle_update_full(EntryId(30));
+            pane.toggle_expanded(EntryId(30));
+        });
+    }
+}
+
+#[gpui::test]
+fn an_open_device_viewer_stays_when_its_call_folds_away(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, passing(1), cx);
+    view.update(cx, |view, cx| {
+        // It draws under the last entry, 12.
+        let target = "android:test".to_owned();
+        view.open_chat_display_panel("w1:p1", Route::Local, target, cx);
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-display-panel").is_some());
+
+    send(&mut stream, &passing(2));
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            pane.updates.folded(EntryId(12)) == Some(EntryId(20))
+        })
+    });
+    assert!(cx.debug_bounds("chat-automatic-10").is_none());
+    assert!(cx.debug_bounds("chat-display-panel").is_some());
+}
+
+#[gpui::test]
+fn only_the_timeline_marks_an_update_in_its_gutter(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, passing(1), cx);
+    for mode in ChatLayoutMode::ALL {
+        view.update(cx, |view, cx| {
+            view.set_chat_layout_with(*mode, |_| Ok(()), cx)
+        });
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-automatic-10").is_some(), "{mode:?}");
+        assert_eq!(
+            cx.debug_bounds("chat-avatar-10").is_some(),
+            *mode == ChatLayoutMode::Timeline,
+            "{mode:?}"
+        );
+        // Its reply goes on from the line, unnamed.
+        assert!(cx.debug_bounds("chat-avatar-11").is_none(), "{mode:?}");
     }
 }
 

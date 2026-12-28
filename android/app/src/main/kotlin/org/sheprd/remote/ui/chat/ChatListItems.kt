@@ -15,6 +15,9 @@ import org.sheprd.model.MarkdownBlock
 import org.sheprd.model.ResponsePoint
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.Tool
+import org.sheprd.model.UpdateDigest
+import org.sheprd.model.UpdateLine
+import org.sheprd.model.UpdateTurns
 
 @Immutable
 internal sealed class ChatListItem {
@@ -24,6 +27,12 @@ internal sealed class ChatListItem {
     data class Prompt(val turnId: Long, val text: String, val guest: Boolean = false) : ChatListItem() {
         override val key: String = "p:$turnId"
         override val contentType: String = "prompt"
+    }
+
+    /** What starts a turn an update from Sheprd woke, in a prompt's place. */
+    data class Update(val turnId: Long, val text: String, val line: UpdateLine) : ChatListItem() {
+        override val key: String = "p:$turnId"
+        override val contentType: String = "update"
     }
 
     data class Tools(val turnId: Long, val tools: List<Tool>) : ChatListItem() {
@@ -82,9 +91,16 @@ internal sealed class ChatListItem {
     }
 }
 
-internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<ChatListItem> {
+internal fun flattenChatTurns(
+    entries: List<Entry>,
+    promptsOnly: Boolean,
+    /** Runs of updates shown in full, by the prompt of one of their turns. */
+    opened: Set<Long> = emptySet(),
+    digest: (EntryKind.User) -> UpdateDigest? = { null },
+): List<ChatListItem> {
     val points = ResponsePoint.points(entries)
-    val turns = ChatTurns.split(entries)
+    val updates = UpdateTurns(ChatTurns.split(entries), opened, folds = !promptsOnly, digest = digest)
+    val turns = updates.turns
     if (turns.isEmpty()) return emptyList()
     return buildList(turns.size * 4) {
         // Steering prompts split display sections but only a response footer closes a turn.
@@ -92,7 +108,12 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
         for (turn in turns) {
             turn.prompt?.let { p ->
                 val userText = (p.kind as? EntryKind.User)?.text.orEmpty()
-                add(ChatListItem.Prompt(turn.id, userText, guest = (p.kind as? EntryKind.User)?.guest != null))
+                val line = updates.lines[turn.id]
+                if (line != null) {
+                    add(ChatListItem.Update(turn.id, userText, line))
+                } else {
+                    add(ChatListItem.Prompt(turn.id, userText, guest = (p.kind as? EntryKind.User)?.guest != null))
+                }
             }
             if (promptsOnly) {
                 // The person's own attachments belong with their prompt.
@@ -111,7 +132,9 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
                 when (val kind = entry.kind) {
                     is EntryKind.ToolEntry -> steps.add(tools[toolIndex++])
                     is EntryKind.TurnEntry -> {
-                        add(ChatListItem.TurnFooter(entry.id, kind, steps.toList(), points[entry.id]))
+                        if (turn.id !in updates.plain) {
+                            add(ChatListItem.TurnFooter(entry.id, kind, steps.toList(), points[entry.id]))
+                        }
                         steps.clear()
                     }
                     is EntryKind.Agent -> {

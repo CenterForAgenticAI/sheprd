@@ -85,6 +85,7 @@ mod text;
 mod tool_pane;
 mod tool_state;
 pub(crate) mod turns;
+mod updates;
 mod upload;
 mod user_text_file;
 pub(crate) mod view;

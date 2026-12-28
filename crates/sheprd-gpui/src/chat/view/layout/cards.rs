@@ -4,7 +4,7 @@
 //! it, the rows inside carry its sides, and the turn's summary closes it,
 //! so the rows abut with no space between them.
 
-use super::{super::agent_icon, ChatLayout, ComposerParts, Look, Row, Side, UpdateFold};
+use super::{super::agent_icon, ChatLayout, ComposerParts, Look, Row, Side};
 use crate::config::{corners, mix};
 use gpui::{prelude::*, *};
 
@@ -30,9 +30,9 @@ impl ChatLayout for Cards {
         // A card opens at a prompt, or at whatever follows a closed card.
         let opens = match side {
             Some(Side::User) => row.speaker(),
-            _ => row.previous.is_none(),
+            _ => row.previous.is_none() || row.answers_update(),
         };
-        let closes = side.is_none();
+        let closes = side.is_none() || row.last;
         let speaker = row.speaker();
         let sender = row.sender();
         let inner = match side {
@@ -110,10 +110,6 @@ impl ChatLayout for Cards {
                 .child(piece),
         )
         .into_any_element()
-    }
-
-    fn update_fold(&self) -> UpdateFold {
-        UpdateFold::List
     }
 
     fn turn(&self, text: AnyElement, look: &Look<'_>) -> Div {

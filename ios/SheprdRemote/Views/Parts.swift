@@ -144,6 +144,12 @@ struct ChatRowLabel: View {
                     LastAnswer(date: date, unread: item.unread)
                 }
             }
+            if let update = RowText.update(of: item) {
+                Text("\(Text(Image(systemName: update.symbol)).foregroundStyle(update.color)) \(update.text)")
+                    .foregroundStyle(update.mark == .failed ? update.color : .secondary)
+                    .font(appFont.font(for: .footnote))
+                    .lineLimit(1)
+            }
             detail
                 .font(appFont.font(for: .subheadline))
                 .foregroundStyle(item.unread ? .primary : .secondary)
@@ -230,6 +236,12 @@ enum RowText {
                 .flatMap { $0.isEmpty ? nil : $0 }
             return (nil, said)
         }
+    }
+
+    /// The update Sheprd sent that woke the latest turn, over what the agent
+    /// made of it; a waiting question matters more.
+    static func update(of item: ChatItem) -> UpdateDigest? {
+        item.question == nil ? item.chat.summary?.update : nil
     }
 
     /// Never a blank line: a chat with nothing said yet says so.

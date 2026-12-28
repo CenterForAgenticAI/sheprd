@@ -85,6 +85,8 @@ impl SheprdWindow {
                 previous: None,
                 previous_sender: None,
                 next: Some(Side::User),
+                last: false,
+                update: None,
                 agent: &agent,
                 live: false,
                 current: false,
