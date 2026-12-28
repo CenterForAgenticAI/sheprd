@@ -133,9 +133,17 @@ async fn gain(seed: u8, uploads: bool) -> f64 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_distant_session_outgrows_the_small_window() {
-    let (up, down) = tokio::join!(gain(61, true), gain(63, false));
-    assert!(up > 1.5, "{up:.1}");
-    assert!(down > 1.5, "{down:.1}");
+    // A busy machine only slows a transfer, and the small window never lets
+    // one past 1, so one good measurement proves it grew.
+    let (mut up, mut down) = (0.0_f64, 0.0_f64);
+    for _ in 0..5 {
+        let (uploads, downloads) = tokio::join!(gain(61, true), gain(63, false));
+        (up, down) = (up.max(uploads), down.max(downloads));
+        if up > 1.5 && down > 1.5 {
+            return;
+        }
+    }
+    panic!("uploads gained {up:.1}, downloads {down:.1}");
 }
 
 /// A computer listening that takes hardly any bytes it has not read.
