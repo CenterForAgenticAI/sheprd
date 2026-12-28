@@ -42,9 +42,6 @@ impl OrchestratorView {
         let mut best: Option<(chrono::DateTime<chrono::Utc>, &Repo, &str)> = None;
         for repo in &self.repos {
             for session in repo.snapshot.sessions.iter() {
-                if !session_host_matches(session, query.target, query.host, query.session) {
-                    continue;
-                }
                 let matched = match &session.pane {
                     Pane::Pending => false,
                     Pane::Herdr1 {
@@ -56,7 +53,9 @@ impl OrchestratorView {
                     }
                     Pane::Herdr2 { terminal } => query.terminals.contains(&terminal.as_str()),
                 };
-                if !matched {
+                if !matched
+                    || !session_host_matches(session, query.target, query.host, query.session)
+                {
                     continue;
                 }
                 let Some(run) = repo
@@ -89,15 +88,14 @@ impl OrchestratorView {
         let mut best_session: Option<(chrono::DateTime<chrono::Utc>, &Repo, &str)> = None;
         for repo in &self.repos {
             for session in repo.snapshot.sessions.iter() {
-                if !session_host_matches(session, query.target, query.host, query.session) {
-                    continue;
-                }
                 let matched = match &session.pane {
                     Pane::Pending => false,
                     Pane::Herdr1 { workspace_id, .. } => workspace_id == query.workspace_id,
                     Pane::Herdr2 { terminal } => query.terminals.contains(&terminal.as_str()),
                 };
-                if !matched {
+                if !matched
+                    || !session_host_matches(session, query.target, query.host, query.session)
+                {
                     continue;
                 }
                 let Some(run) = repo
@@ -152,10 +150,12 @@ impl OrchestratorView {
         // branches even when no database run was recorded).
         let branch = query.branch?;
         for repo in &self.repos {
-            if repo.remote.is_some() || !same_run_host(&repo.request.target, query.target) {
-                continue;
-            }
-            if query.repo_key.is_some() && !repo_matches_workspace(repo, query) {
+            let matches = if query.repo_key.is_some() {
+                repo_matches_workspace(repo, query)
+            } else {
+                repo_on_host(repo, query.target)
+            };
+            if !matches {
                 continue;
             }
             if let Some(item) = naming::item_for_branch(&repo.snapshot.items, branch) {
@@ -179,21 +179,28 @@ fn session_host_matches(
     }
 }
 
+/// Whether `repo` was read from a checkout on `target`'s host.
+fn repo_on_host(repo: &Repo, target: &ConnectTarget) -> bool {
+    repo.remote.is_none() && same_run_host(&repo.request.target, target)
+}
+
+/// Hosts are compared last, here and below: naming one allocates, and few
+/// repositories, sessions, and runs get that far.
 fn repo_matches_workspace(repo: &Repo, query: &WorkspaceQuery<'_>) -> bool {
-    if repo.remote.is_some() || !same_run_host(&repo.request.target, query.target) {
-        return false;
-    }
-    let Some(repo_key) = query.repo_key else {
-        return !query.cwd.is_empty() && repo.request.checkout == query.cwd;
+    let same_repository = match query.repo_key {
+        None => !query.cwd.is_empty() && repo.request.checkout == query.cwd,
+        Some(repo_key) => {
+            repo.snapshot
+                .repo
+                .as_ref()
+                .is_some_and(|info| repository_git_dir(&info.repository) == repo_key)
+                || repo
+                    .key
+                    .split_once('\u{1f}')
+                    .is_some_and(|(_, common)| common == repo_key)
+        }
     };
-    if let Some(info) = repo.snapshot.repo.as_ref()
-        && repository_git_dir(&info.repository) == repo_key
-    {
-        return true;
-    }
-    repo.key
-        .split_once('\u{1f}')
-        .is_some_and(|(_, common)| common == repo_key)
+    same_repository && repo_on_host(repo, query.target)
 }
 
 fn repository_git_dir(repo: &crate::orchestrator::Repository) -> std::borrow::Cow<'_, str> {
@@ -220,42 +227,37 @@ fn run_matches_workspace(
     else {
         return false;
     };
+    let same_id = !ws.id.is_empty() && ws.id == query.workspace_id;
+    let same_checkout = !query.cwd.is_empty()
+        && ws
+            .path
+            .as_deref()
+            .is_some_and(|path| path == Path::new(query.cwd));
+    let same_branch =
+        repo_matches && !ws.branch.is_empty() && query.branch == Some(ws.branch.as_str());
+    if !(same_id || same_checkout || same_branch) {
+        return false;
+    }
     // Match host: recorded runs may carry an exact target on their session.
     let session = repo
         .snapshot
         .sessions
         .iter()
         .find(|session| session.run_id == run.id);
-    let host_ok = if let Some(session) = session {
-        session_host_matches(session, query.target, query.host, query.session)
-    } else {
-        ws.host.as_deref() == query.host
-            && if run.owner == Owner::Branch {
-                run.id
-                    == naming::workspace_run_id(
-                        &query.host.map(str::to_owned),
-                        &query.session.map(str::to_owned),
-                        query.workspace_id,
-                    )
-            } else {
-                query.session.is_none()
-            }
-    };
-    if !host_ok {
-        return false;
+    if let Some(session) = session {
+        return session_host_matches(session, query.target, query.host, query.session);
     }
-    if !ws.id.is_empty() && ws.id == query.workspace_id {
-        return true;
-    }
-    if !query.cwd.is_empty()
-        && ws
-            .path
-            .as_deref()
-            .is_some_and(|path| path == Path::new(query.cwd))
-    {
-        return true;
-    }
-    repo_matches && !ws.branch.is_empty() && query.branch == Some(ws.branch.as_str())
+    ws.host.as_deref() == query.host
+        && if run.owner == Owner::Branch {
+            run.id
+                == naming::workspace_run_id(
+                    &query.host.map(str::to_owned),
+                    &query.session.map(str::to_owned),
+                    query.workspace_id,
+                )
+        } else {
+            query.session.is_none()
+        }
 }
 
 #[cfg(test)]
