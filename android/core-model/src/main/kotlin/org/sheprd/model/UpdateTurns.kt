@@ -139,7 +139,8 @@ class UpdateTurns(
                 is EntryKind.User, is EntryKind.Thought -> true
                 is EntryKind.Agent -> !drawsMore(kind.text)
                 is EntryKind.TurnEntry -> kind.end == TurnEnd.DONE && kind.patch == null
-                is EntryKind.ToolEntry -> kind.kind != ToolKind.EDIT && kind.content.none { it is ToolContent.Diff }
+                is EntryKind.ToolEntry -> kind.kind !in setOf(ToolKind.EDIT, ToolKind.DELETE, ToolKind.MOVE) &&
+                    kind.content.none { it is ToolContent.Diff || it is ToolContent.Image }
                 else -> false
             }
         }

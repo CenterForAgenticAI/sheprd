@@ -47,7 +47,14 @@ import Testing
 
     @Test func onlyTurnsWithNothingToSeeFold() throws {
         let edit = try JSONDecoder().decode(Tool.self, from: Data(#"{"call_id":"e","title":"Edit","kind":"edit"}"#.utf8))
+        let delete = try JSONDecoder().decode(Tool.self, from: Data(#"{"call_id":"d","title":"Delete","kind":"delete"}"#.utf8))
+        let move = try JSONDecoder().decode(Tool.self, from: Data(#"{"call_id":"m","title":"Move","kind":"move"}"#.utf8))
+        let shot = try JSONDecoder().decode(Tool.self, from: Data(
+            #"{"call_id":"s","title":"Look","kind":"read","content":[{"type":"image","image":{"data":"","mime_type":"image/png"}}]}"#.utf8))
         for turns in [
+            turn(20, "#7 passed", tool: delete) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", tool: move) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", tool: shot) + turn(30, "#7 passed"),
             turn(20, "#7 failed") + turn(30, "#7 passed"),
             turn(20, "#8 passed") + turn(30, "#7 passed"),
             turn(20, "#7 passed", end: .failed) + turn(30, "#7 passed"),
@@ -92,6 +99,17 @@ import Testing
                          passing: .init(subject: "#7", count: 1, about: "\(repo)#7"))
         }
         #expect(updates.turns.count == 2)
+    }
+
+    @Test func openingAnUpdateShowsItsTurnWhileOnlyPromptsDo() {
+        var filter = TurnFilterState()
+        #expect(!filter.peekChanges(20, open: true))
+        filter.toggleFilter()
+        #expect(filter.peekChanges(20, open: true))
+        filter.togglePeek(20)
+        // From its news to its full text it stays as it is.
+        #expect(!filter.peekChanges(20, open: true))
+        #expect(filter.peekChanges(20, open: false))
     }
 
     @Test func aRunOfUpdatesCountsAsOneShownTurn() {

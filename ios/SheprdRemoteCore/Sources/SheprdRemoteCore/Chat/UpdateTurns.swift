@@ -200,7 +200,12 @@ public struct UpdateTurns {
             case let .agent(text): !drawsMore(text)
             case let .turn(summary): summary.end == .done && summary.patch == nil
             case let .tool(tool):
-                tool.kind != .edit && !tool.content.contains { if case .diff = $0 { true } else { false } }
+                ![.edit, .delete, .move].contains(tool.kind) && !tool.content.contains {
+                    switch $0 {
+                    case .diff, .image: true
+                    default: false
+                    }
+                }
             }
         }
     }

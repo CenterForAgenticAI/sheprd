@@ -160,6 +160,12 @@ public struct TurnFilterState: Equatable, Sendable {
         }
     }
 
+    /// Whether opening or closing the update that woke turn `id` shows or
+    /// hides the turn too: its line takes the tap a prompt peeks with.
+    public func peekChanges(_ id: EntryId, open: Bool) -> Bool {
+        promptsOnly && open != isPeeked(id)
+    }
+
     /// Whether a turn is currently peeked inline during prompts-only mode.
     public func isPeeked(_ id: EntryId?) -> Bool {
         guard promptsOnly, let id else { return false }

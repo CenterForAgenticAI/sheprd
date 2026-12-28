@@ -21,7 +21,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     let table = UITableView(frame: .zero, style: .plain)
     let follower = ModelFollower()
     private var dataSource: UITableViewDiffableDataSource<Int, String>?
-    private var config = Config(shownTurns: 5, filter: TurnFilterState(), problem: nil)
+    private(set) var config = Config(shownTurns: 5, filter: TurnFilterState(), problem: nil)
     private var currentStyle: ChatRowStyle?
 
     private var orderedIDs: [String] = []
@@ -564,7 +564,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             return cell
 
         case let .update(turnId, text, line):
-            let opening = opening(id)
+            let opening = updateOpening(turnId, id)
             let run = line.earlier > 0 ? openedRun(turnId, line) : nil
             return hostedCell(table, indexPath, id: id) {
                 AutomaticUpdateLine(line: line, update: AutomaticUpdate.of(text), text: text, opening: opening, run: run)

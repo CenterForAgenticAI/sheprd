@@ -27,6 +27,20 @@ extension ChatTableController {
         )
     }
 
+    /// How far the update that woke turn `turnId` is opened, which shows the
+    /// turn too while only prompts do.
+    func updateOpening(_ turnId: EntryId, _ id: String) -> Binding<MessageOpening> {
+        let opening = opening(id)
+        return Binding(
+            get: { opening.wrappedValue },
+            set: { [weak self] value in
+                opening.wrappedValue = value
+                guard let self, config.filter.peekChanges(turnId, open: value != .closed) else { return }
+                actions.togglePeek(turnId)
+            }
+        )
+    }
+
     /// How far row `id` is opened, resizing it as that changes.
     func opening(_ id: String) -> Binding<MessageOpening> {
         Binding(

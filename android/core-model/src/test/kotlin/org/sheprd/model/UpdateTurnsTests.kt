@@ -51,7 +51,11 @@ class UpdateTurnsTests {
     @Test
     fun `only turns with nothing to see fold`() {
         val edit = EntryKind.ToolEntry("e", kind = ToolKind.EDIT, title = "Edit")
+        val shot = edit.copy(kind = ToolKind.READ, content = listOf(ToolContent.Image(ChatImage("", "image/png"))))
         for (entries in listOf(
+            turn(20, "#7 passed", tool = edit.copy(kind = ToolKind.DELETE)) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", tool = edit.copy(kind = ToolKind.MOVE)) + turn(30, "#7 passed"),
+            turn(20, "#7 passed", tool = shot) + turn(30, "#7 passed"),
             turn(20, "#7 failed") + turn(30, "#7 passed"),
             turn(20, "#8 passed") + turn(30, "#7 passed"),
             turn(20, "#7 passed", end = TurnEnd.FAILED) + turn(30, "#7 passed"),

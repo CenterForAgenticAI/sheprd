@@ -137,6 +137,30 @@ fn a_reply_that_draws_more_than_words_never_folds() {
 }
 
 #[test]
+fn a_tool_that_changed_files_or_returned_a_picture_never_folds() {
+    let picture = r#"[{"type":"image","image":{"data":"","mime_type":"image/png"}}]"#;
+    for (kind, content, folds) in [
+        ("read", "[]", true),
+        ("read", picture, false),
+        ("edit", "[]", false),
+        ("delete", "[]", false),
+        ("move", "[]", false),
+    ] {
+        let tool = format!(r#"{{"call_id":"t","title":"T","kind":"{kind}","content":{content}}}"#);
+        let mut entries = turn(10, &news(7, PASSED), "Ok.");
+        entries.insert(
+            2,
+            Entry {
+                id: EntryId(13),
+                kind: EntryKind::Tool(serde_json::from_str(&tool).unwrap()),
+            },
+        );
+        entries.extend(turn(20, &news(7, PASSED), "Ok."));
+        assert_eq!(read(&entries).hides(EntryId(13)), folds, "{tool}");
+    }
+}
+
+#[test]
 fn pull_requests_of_two_repositories_with_one_number_stay_apart() {
     let entries = [
         turn(10, &news_of("acme/app", 7, PASSED), "One."),
