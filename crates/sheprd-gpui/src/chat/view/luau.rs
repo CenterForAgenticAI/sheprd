@@ -13,9 +13,10 @@ use crate::{
     i18n::fl,
     mods::{Axis, CHAT_COMPONENT_TARGET, Painter},
     notifications::safe_text,
+    window::Flash,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::EntryId;
+use sheprd_chat_protocol::{Command, EntryId};
 use sheprd_mods::{Data, Look, Node};
 
 /// Characters of a component's error shown; the rest is cut.
@@ -200,6 +201,24 @@ impl SheprdWindow {
     ) {
         if let Some(chat) = self.chats.pane(pane_id) {
             chat.widgets.luau.send(key, msg);
+        }
+    }
+
+    /// Runs `line`, which a component's button shows and a click pressed,
+    /// where the chat runs.
+    pub(crate) fn run_chat_component_line(
+        &mut self,
+        pane_id: &str,
+        line: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.chats.pane(pane_id) else {
+            return;
+        };
+        if pane.session.transcript().runs_commands {
+            self.chat_send(pane_id, Command::RunCommand { line }, cx);
+        } else {
+            self.show_flash(Flash::warning(fl!("chat-run-unsupported")), cx);
         }
     }
 

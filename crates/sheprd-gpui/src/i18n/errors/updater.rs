@@ -10,7 +10,7 @@ use sheprd_updater::Error;
 
 /// The local minute to retry at, as `sheprd_updater::retry_hint` words it:
 /// the first whole minute at or after `reset`.
-fn retry_time(reset: DateTime<Utc>) -> String {
+pub(crate) fn retry_time(reset: DateTime<Utc>) -> String {
     reset
         .duration_round_up(TimeDelta::minutes(1))
         .unwrap_or(reset)

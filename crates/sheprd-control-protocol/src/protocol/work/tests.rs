@@ -156,3 +156,28 @@ fn progress_requests_keep_their_wire_names() {
         );
     }
 }
+
+#[test]
+fn an_automatic_teleport_waits_only_for_a_decision() {
+    let queued: WorkOp =
+        serde_json::from_str(r#"{"op":"teleport_auto","when_idle":true,"yes":true}"#).unwrap();
+    let WorkOp::TeleportAuto(request) = &queued else {
+        panic!("{queued:?}");
+    };
+    assert!(!request.waits() && request.host.is_none());
+    let dry = WorkOp::TeleportAuto(AutoTeleport {
+        dry_run: true,
+        ..request.clone()
+    });
+    assert_eq!(dry.wait_seconds(), teleport::DECIDE_WAIT_SECONDS);
+    assert_eq!(
+        serde_json::to_string(&WorkOp::TeleportStatus {}).unwrap(),
+        r#"{"op":"teleport_status"}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&Reply::TeleportMove { moving: None }).unwrap(),
+        r#"{"kind":"teleport_move","move":null}"#
+    );
+    // Misspelt consent is no consent.
+    assert!(serde_json::from_str::<WorkOp>(r#"{"op":"teleport_auto","ye":true}"#).is_err());
+}

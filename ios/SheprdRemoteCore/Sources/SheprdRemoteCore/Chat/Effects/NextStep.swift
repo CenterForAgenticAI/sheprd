@@ -181,6 +181,8 @@ public enum NextStep {
             public let key: String
             public let label: String
             public let shortcut: String?
+            /// The command following it runs, in place of prompting the agent.
+            public var run: String?
         }
         public let hints: [Hint]
         public let passed: Bool
@@ -192,6 +194,7 @@ public enum NextStep {
                 .filter { !(passed && $0.label.lowercased() == "fix ci") }
             func same(_ hint: Hint, _ chip: Suggestion) -> Bool {
                 let label = chip.label.lowercased()
+                if let number = RunStep.merges(hint.label), number == RunStep.merges(chip.label) { return true }
                 return hint.label.lowercased() == label || hint.shortcut?.lowercased() == label
             }
             let live = hints
@@ -202,7 +205,7 @@ public enum NextStep {
                     let shortcut = hint.shortcut.flatMap { name in
                         shortcuts.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
                     }
-                    return Suggestion(text: shortcut.map { "shortcut:\($0.id)" } ?? hint.label, shortcuts: shortcuts)
+                    return Suggestion(text: shortcut.map { "shortcut:\($0.id)" } ?? hint.run.flatMap { RunStep.text(label: hint.label, line: $0) } ?? hint.label, shortcuts: shortcuts)
                 }
             let ranked = answers ? chips + live : live + chips.filter { chip in !hints.contains { same($0, chip) } }
             // Two that send the same words are one, whatever they are called.
@@ -274,6 +277,9 @@ public enum NextStep {
         public var text: String
         /// The id of the shortcut it sends, whose use sending it records.
         public var shortcut: String?
+        /// The command it runs where the chat runs, in place of sending
+        /// `text`, when the chat runs commands (`Transcript.runsCommands`).
+        public var run: String?
 
         /// `text` as a button offers it: a `shortcut:ID` naming one of
         /// `shortcuts` as that shortcut, one naming none as `nil`, and any
@@ -281,9 +287,11 @@ public enum NextStep {
         public init?(text: String, shortcuts: [TextShortcut]) {
             id = text
             guard let named = ShortcutHint.shortcutID(in: text) else {
-                label = text
+                let step = RunStep(text)
+                label = step?.label ?? text
                 self.text = text
                 shortcut = nil
+                run = step?.line
                 return
             }
             guard let found = shortcuts.first(where: { $0.id == named }) else { return nil }

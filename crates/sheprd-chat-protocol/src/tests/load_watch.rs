@@ -91,6 +91,7 @@ fn the_panel_lists_cpu_and_memory_beside_pull_requests() {
         url: "https://github.com/o/r/pull/7".into(),
         status: "1 of 1 checks running".into(),
         tone: RailTone::Accent,
+        outside: 0,
     };
     let loads = Metric::ALL.map(|metric| LoadListed {
         metric,

@@ -15,6 +15,8 @@
 //!   with a link-preview card, naming the card to previewers, and the card.
 //! - `GET /install/{route}/{secret}…`: install links, when turned on
 //!   ([`crate::install`]).
+//! - `POST /hooks/{route}/{secret}/h/{token}`: webhooks, when turned on
+//!   ([`crate::hooks`]).
 //! - `GET /healthz`: for uptime checks.
 //!
 //! The dashboard is merged in from [`crate::dashboard`].
@@ -85,6 +87,8 @@ pub struct Shared {
     pub share_viewer: bool,
     /// Serves install links ([`crate::install`]); only with a public name.
     pub install_links: bool,
+    /// Takes webhooks ([`crate::hooks`]); only with a public name.
+    pub webhooks: bool,
     /// What `/v1/info` says about QUIC, when it runs.
     pub quic: Option<crate::endpoint::QuicInfo>,
     pub source: Source,
@@ -143,6 +147,9 @@ pub fn router(mut shared: Shared) -> Router {
         .merge(sockets);
     if shared.install_links && shared.public_host.is_some() {
         router = router.merge(crate::install::routes());
+    }
+    if shared.webhooks && shared.public_host.is_some() {
+        router = router.merge(crate::hooks::serve::routes());
     }
     if shared.share_viewer {
         router = router
@@ -212,6 +219,7 @@ fn stored_body_is_shared_and_counted_until_last_write() {
         public_host: None,
         quic: None,
         install_links: false,
+        webhooks: false,
         share_viewer: true,
     };
     let ip = IpAddr::from([203, 0, 113, 7]);
@@ -388,6 +396,7 @@ async fn info(State(shared): State<Shared>) -> Json<ServerInfo> {
         info: Info {
             cards: shared.share_viewer && shared.public_host.is_some(),
             install_links: shared.install_links && shared.public_host.is_some(),
+            webhooks: shared.webhooks && shared.public_host.is_some(),
             invitations: shared.share_viewer,
             share_viewer: shared.share_viewer,
             static_share_max_secs: (shared.share_viewer && max_static > 0).then_some(max_static),
@@ -424,7 +433,10 @@ pub async fn refuse_banned(State(shared): State<Shared>, request: Request, next:
         .ok()
         .map(|info| info.0);
     let request = Request::from_parts(parts, body);
-    let accepting = request.uri().path().starts_with("/v1/accept/");
+    // A webhook sender's address is shared by everyone it sends for, so one
+    // banned for limits alone still delivers.
+    let path = request.uri().path();
+    let accepting = path.starts_with("/v1/accept/") || path.starts_with("/hooks/");
     let banned = peer
         .map(|peer| shared.address(peer, request.headers()))
         .filter(|address| {

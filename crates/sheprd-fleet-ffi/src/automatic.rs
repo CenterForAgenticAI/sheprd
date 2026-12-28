@@ -22,6 +22,7 @@ pub(crate) fn read(text: &str) -> Value {
             Automatic::Cpu => "cpu",
             Automatic::Memory => "memory",
             Automatic::Disk => "disk",
+            Automatic::Move => "move",
         },
         "headline": Automatic::headline(text),
         "news": news,

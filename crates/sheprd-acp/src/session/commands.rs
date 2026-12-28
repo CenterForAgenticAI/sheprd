@@ -3,7 +3,7 @@
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
     Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
-    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn, load_watch::Metric,
+    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn,
 };
 
 use crate::project::STOP_METHOD;
@@ -96,6 +96,7 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
+        let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {
             Command::BoundPrompt {
                 endpoint,
@@ -207,6 +208,7 @@ impl<R: FnMut(Update)> Session<R> {
                 Ok(())
             }
             Command::StopActivity { call_id } => self.stop_activity(&call_id),
+            Command::RunCommand { line } => self.run_command(&line),
             Command::SetAgent { agent } => self.set_agent(agent),
             Command::SwitchAgent {
                 agent,
@@ -215,16 +217,16 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::ReportWorker { report } => self.hear_worker(id, &report),
-            Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
-            Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
-            Command::WatchCpu { below, seconds } => self.watch_load(Metric::Cpu, below, seconds),
-            Command::UnwatchCpu => self.unwatch_load(Metric::Cpu),
-            Command::WatchMemory { below, seconds } => {
-                self.watch_load(Metric::Memory, below, seconds)
-            }
-            Command::WatchDisk { free_gb } => self.watch_disk(free_gb),
-            Command::UnwatchDisk => self.unwatch_disk(),
-            Command::UnwatchMemory => self.unwatch_load(Metric::Memory),
+            Command::MessageWorker { message } => self.hear_creator(id, &message),
+            Command::HearMove { news } => self.hear_move(id, &news),
+            command @ (Command::WatchPullRequest { .. }
+            | Command::UnwatchPullRequest { .. }
+            | Command::WatchCpu { .. }
+            | Command::UnwatchCpu
+            | Command::WatchMemory { .. }
+            | Command::UnwatchMemory
+            | Command::WatchDisk { .. }
+            | Command::UnwatchDisk) => self.watch_command(command),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
@@ -248,6 +250,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
+        self.person_prompted(theirs, turn);
         self.ack(conn, id, rejected);
     }
 
@@ -478,9 +481,17 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let mut images = Vec::new();
         let mut by_path = Vec::new();
-        for (path, item) in prepared {
+        let markers = sheprd_chat_protocol::file_markers(attachments.iter().map(Attachment::name));
+        for ((path, item), marker) in prepared.into_iter().zip(markers) {
             if item.image.is_none() {
                 by_path.push(std::path::PathBuf::from(path));
+            }
+            // A picture goes out as bytes alone, so one the text points at
+            // is named by its place among the pictures: some agents take
+            // those apart from the text.
+            if item.image.is_some() && text.contains(&marker) {
+                let label = format!("Attached picture {} is {marker}.", images.len() + 1);
+                blocks.push(wire::ContentBlock::Text(wire::TextContent::new(label)));
             }
             images.extend(item.image);
             if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {
@@ -838,25 +849,6 @@ impl<R: FnMut(Update)> Session<R> {
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
-        }
-        Ok(())
-    }
-
-    fn upsert_worktree_rail_panel(
-        &mut self,
-        panel: sheprd_chat_protocol::WorktreeRailPanel,
-    ) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.upsert(&panel)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
-        Ok(())
-    }
-
-    fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.remove(id)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
         }
         Ok(())
     }

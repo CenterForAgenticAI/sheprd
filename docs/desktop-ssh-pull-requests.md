@@ -43,10 +43,13 @@ once a minute whichever windows reach it, and the shared pull request cache
 gets a host's answers back when it evicted them for other hosts.
 
 While a host's report is fresh (five minutes) and names the host's current
-Herdr boot, its checkouts' answers come from it under their own view, the
-selected host's lookups stop, and its GitHub page says so. A host without the
-program, with an older one, or without a daemon prints nothing, and its rows
-keep this computer's own lookups. Pull request actions still need an account
+Herdr boot, its checkouts' answers come from it under their own view, this
+computer's lookups of them stop, and its GitHub page says so. Checkouts the
+report does not answer, such as ones only an account here can read, keep
+this computer's own lookups. So do all rows of a host without the program,
+with an older one, or without a daemon, which prints nothing. A report nothing keeps current there (Sheprd is
+closed and the daemon has no `gh` sign-in to read with), or one in which no
+lookup finished, is not used either. Pull request actions still need an account
 here, but a host's reported badges and links stay with no account signed in
 here.
 

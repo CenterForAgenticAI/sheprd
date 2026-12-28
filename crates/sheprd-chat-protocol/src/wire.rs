@@ -256,6 +256,16 @@ pub enum Command {
     StopActivity {
         call_id: String,
     },
+    /// Runs `line` with `sh` in the chat's folder, as the person's own
+    /// command: the agent is not asked and hears nothing of it. It shows as
+    /// a tool call of its own. Send it only to a chat whose transcript says
+    /// it [`runs_commands`](crate::Transcript::runs_commands), and only for
+    /// something the person clicked. Refused with
+    /// [`Rejection::InvalidCommand`] unless it is a
+    /// [`valid_line`](crate::run_step::valid_line).
+    RunCommand {
+        line: String,
+    },
     /// Runs another agent in the chat, in place of the one it runs, while
     /// the transcript's `harnesses` offers it.
     SetAgent {
@@ -281,6 +291,19 @@ pub enum Command {
     /// [`Rejection::Unsupported`].
     ReportWorker {
         report: Box<crate::WorkerReport>,
+    },
+    /// The chat that started this one has more to say to it. Sent only over
+    /// the local attach socket; refused with [`Rejection::NotCreator`] from
+    /// any other chat, and by programs before it as
+    /// [`Rejection::Unsupported`].
+    MessageWorker {
+        message: Box<crate::WorkerMessage>,
+    },
+    /// How the automatic move this chat's agent asked for ended: wakes the
+    /// agent to go on. Sent only over the local attach socket; programs
+    /// before it refuse it as [`Rejection::Unsupported`].
+    HearMove {
+        news: crate::MoveNews,
     },
     /// Watches the pull request at `url` and wakes the agent when its checks
     /// fail or finish, a review or comment arrives, or it merges or closes
@@ -591,6 +614,16 @@ pub enum Rejection {
     /// A guest's prompt holds characters that do not show as themselves.
     #[error("the guest's prompt holds control, invisible, or direction-changing characters")]
     HiddenText,
+    /// Only the chat that started another one messages it.
+    #[error("only the chat that started that one can message it")]
+    NotCreator,
+    /// The person's stop stands until they write there themselves.
+    #[error("the person stopped that chat; it takes no messages until they write to it")]
+    StoppedByPerson,
+    #[error("the command is empty, too long, or holds hidden characters")]
+    InvalidCommand,
+    #[error("too many commands are running; wait for one to end")]
+    TooManyCommands,
     /// A command this program's version does not know, from a newer client.
     #[error("this chat program is older than Sheprd; start a new chat to use that")]
     Unsupported,

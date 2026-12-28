@@ -75,7 +75,8 @@ pub use suggest::SuggestCommand;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
 pub use traces::TracesCommand;
 pub use work::{
-    CheckpointCommand, FanOut, NotesCommand, ProgressCommand, WaitFor, WorktreeCommand,
+    CheckpointCommand, FanOut, NotesCommand, ProgressCommand, TeleportCommand, WaitFor,
+    WorktreeCommand,
 };
 
 /// What to do, and how the answer is printed.
@@ -142,10 +143,7 @@ pub enum ControlCommand {
     Scripts {
         kind: Option<Script>,
     },
-    Teleport {
-        worktree: Option<String>,
-        host: String,
-    },
+    Teleport(TeleportCommand),
     FanOut(FanOut),
     Pr(PrCommand),
     Host(HostCommand),
@@ -549,12 +547,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "scripts" => ControlCommand::Scripts {
             kind: work::script_kind(args)?,
         },
-        "teleport" => ControlCommand::Teleport {
-            host: args
-                .text_option("--to")?
-                .ok_or(CliError::MissingValue("--to"))?,
-            worktree: args.optional_text()?,
-        },
+        "teleport" => ControlCommand::Teleport(work::teleport(args)?),
         "fan-out" => ControlCommand::FanOut(work::fan_out(args)?),
         "pr" => ControlCommand::Pr(hosts::pr(args)?),
         "host" => ControlCommand::Host(hosts::host(args)?),

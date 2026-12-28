@@ -32,6 +32,7 @@ pub(super) fn name(kind: Automatic) -> String {
         Automatic::Cpu => fl!("chat-automatic-cpu"),
         Automatic::Memory => fl!("chat-automatic-memory"),
         Automatic::Disk => fl!("chat-automatic-disk"),
+        Automatic::Move => fl!("chat-automatic-move"),
     }
 }
 

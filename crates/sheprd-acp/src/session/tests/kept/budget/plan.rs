@@ -424,6 +424,24 @@ fn stopping_the_turn_forgets_a_send_now_that_still_waits() {
     assert_eq!(*h.prompts.borrow(), ["one"]);
 }
 
+#[test]
+fn a_send_now_that_waits_for_a_reading_lifts_the_stop_unless_the_plan_is_spent() {
+    for (used, stopped) in [(10., false), (85., true)] {
+        let service = Service::new(usage(10., 10.));
+        let (_dir, mut h, queued) = long_turn(&service);
+        h.session.can_steer = false;
+        send(&mut h, "three");
+        h.command(1, Command::Cancel);
+        assert!(h.transcript().queued.iter().all(|row| row.held));
+        service.says(usage(used, 10.));
+        h.command(1, Command::SendNow { id: queued });
+        assert!(h.transcript().queued.iter().all(|row| row.held));
+        settle(&mut h);
+        assert!(h.transcript().queued.iter().any(|row| row.held));
+        assert_eq!(h.session.holds_prompts(), stopped, "{used}");
+    }
+}
+
 /// Sends command `id` again, as a client does that saw no answer to it.
 fn retry(h: &mut Harness, id: CommandId, command: Command) {
     let messages = h.subscribe(17, true, None);

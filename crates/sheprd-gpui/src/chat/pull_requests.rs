@@ -33,12 +33,16 @@ const MAX_MESSAGES: usize = 4096;
 /// Where the chat the caller is the agent of listens, from
 /// [`sheprd_chat_protocol::AGENT_CHAT_ENV`] as `value` gives it.
 pub(crate) fn address(value: Option<&OsStr>) -> Result<PathBuf> {
+    sheprd_chat_protocol::endpoint_address(&endpoint(value)?).ok_or(Error::NoEndpointDir)
+}
+
+/// The chat `value`, as [`address`] takes it, names.
+pub(super) fn endpoint(value: Option<&OsStr>) -> Result<EndpointId> {
     let value = value.ok_or(Error::NoChat)?;
-    let chat: EndpointId = value
+    value
         .to_str()
         .and_then(|value| value.parse().ok())
-        .ok_or(Error::InvalidEndpoint)?;
-    sheprd_chat_protocol::endpoint_address(&chat).ok_or(Error::NoEndpointDir)
+        .ok_or(Error::InvalidEndpoint)
 }
 
 /// Reads the greeting's pane id (if any) and initial transcript snapshot.
@@ -153,7 +157,7 @@ pub(crate) fn unwatch(chat: &Path, url: Option<&str>) -> Result<Option<PullReque
 }
 
 /// Sends `command` and waits for the chat to take it.
-fn send(chat: &Path, command: Command) -> Result<()> {
+pub(super) fn send(chat: &Path, command: Command) -> Result<()> {
     let (mut reader, mut writer) = connect(chat)?;
     let id = CommandId::random();
     write_frame(&mut writer, &ClientMessage::Command { command, id })?;

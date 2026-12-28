@@ -235,6 +235,13 @@ settings-general-merged-worktrees = 병합된 PR의 워크트리 제거
 settings-general-merged-worktrees-description = PR이 병합되면 깨끗한 연결 워크트리를 삭제하고 그 워크스페이스를 닫습니다. 포커스된 워크스페이스는 먼저 묻습니다.
 settings-general-auto-pull = 원격 Git 변경 사항 자동으로 가져오기
 settings-general-auto-pull-description = 저장소가 깨끗하고 유휴 상태일 때 원격을 fetch하고, main 브랜치와 업스트림이 있는 다른 모든 브랜치를 fast-forward합니다. 그 원격에 쓰기 권한이 있는 누구든 푸시한 커밋을 묻지 않고 적용합니다.
+settings-general-section-auto-moves = 자동 이동
+settings-general-auto-moves = 자동 이동 허용
+settings-general-auto-moves-description = 에이전트가 묻지 않고 Teleport로 자신의 워크트리를 덜 바쁜 기기로 옮길 수 있게 합니다. 직접 켜야만 하며, 명령으로는 바꿀 수 없습니다.
+settings-general-auto-move-hosts = 워크트리를 옮길 수 있는 기기
+settings-general-auto-move-hosts-description = 선택하기 전에는 없습니다. 작업이 이 컴퓨터로 돌아오게 하려면 이 컴퓨터도 켜세요.
+# $id is a device's ID, for one the settings still name.
+settings-general-auto-move-gone = { $id } (더 이상 저장되어 있지 않음)
 settings-general-browser-skill = 로컬 에이전트에게 브라우저 탭 쓰는 법 알려 주기
 settings-general-browser-skill-description = ~/.claude와 ~/.agents에 설치하고 최신 상태로 유지합니다.
 settings-general-launch-at-login = 로그인할 때 실행

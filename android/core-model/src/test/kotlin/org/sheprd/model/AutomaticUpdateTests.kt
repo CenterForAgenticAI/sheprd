@@ -45,6 +45,15 @@ class AutomaticUpdateTests {
     }
 
     @Test
+    fun `a move update is its own kind`() {
+        val update = AutomaticUpdate.read(
+            """{"ok":{"update":{"kind":"move","headline":"Moved to Build box from Mac","news":[
+                {"subject":"Moved to Build box from Mac","url":null,"items":[]}]}}}""",
+        )!!
+        assertEquals("Move update", update.name)
+    }
+
+    @Test
     fun `other text and errors are not updates`() {
         assertNull(AutomaticUpdate.read("""{"ok":{"update":null}}"""))
         assertNull(AutomaticUpdate.read("""{"error":{"kind":"unavailable","message":"no library"}}"""))

@@ -763,6 +763,10 @@ A background shell outlives the turn that started it, so once the agent is idle
 the row keeps saying what still runs (`1 shell still running`) and
 clears when everything has ended.
 
+When one ends and wakes Claude, the reply closes with the same line a prompt's
+turn does: how long it took, the time, and how long ago that was. Chats started
+before an update keep the program they started with, so theirs have no such line.
+
 The rail beside the conversation lists each one under **Sub-agents**,
 **Shells**, **Monitors**, or **Tasks**, running work first with how long it has run and
 its latest step, and what ended folded under **N ended**. Click a row to go to
@@ -1122,6 +1126,11 @@ error). Timers may keep a component running for 5 seconds altogether; after
 that they need a click to run again. `sheprd.send(summary, data)` returned from `update` after a click puts
 one result per click in the chat's message box for the person to send (with
 data over 8 KB as JSON left out); one returned after a timer is dropped.
+`ui.button { label = "Run the tests", shell = "just test" }` runs its command
+where the chat runs, as a [suggestion](#suggested-next-message) with a command
+does. The app draws the whole command under the label, and one press runs
+exactly that; nothing `update` returns can run one. The web viewer of a shared
+chat draws such a button disabled.
 A component runs in the mods' sandbox under tighter budgets than
 user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
 and at most 400 elements), on one shared thread, and sees no app state;
@@ -1165,6 +1174,10 @@ Android. Both load `design/components/kit.luau`, which provides
 desktop, iOS, and Android tests replay, and `UPDATE_FIXTURES=1 cargo test -p
 sheprd-mods phone` writes their answers again. Text from elsewhere, such as a
 pull request's description, never runs: it shows as code.
+
+A web page of a shared session runs components too, and draws their diagrams
+with the same crate and caps, in the page's light or dark palette. Its
+**Source** button shows the code, as does a diagram that does not draw.
 
 ```sheprd-luau
 local ui = require("@sheprd/ui")
@@ -1332,6 +1345,14 @@ updated computer. Review-service findings and clean-worktree confirmation
 come from the desktop. A click sends a prompt through the usual composer
 path. Nothing runs on a status change alone unless [Auto](#auto) is on.
 
+The merge suggestion does not prompt the agent: one click runs
+`gh pr merge` where the chat runs, with the computer's own `gh` sign-in, the
+first merge method the repository allows (or its merge queue), and
+`--match-head-commit`, so a push since the checks passed refuses it. The
+agent's own suggestion to merge the same pull request is left out. A stacked
+pull request, one outside github.com, and a chat that runs no commands still
+prompt the agent.
+
 A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
 usual prompt. Up to three suggestions appear, with agent suggestions filling
 the remaining space. Dismissing a failure hides that occurrence. A changed
@@ -1376,6 +1397,30 @@ The rule for a line
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
+
+A suggestion that ends in a command as a shell shows it, in backticks after
+`$ `, runs that command instead of sending words
+(`sheprd_chat_protocol::run_step`):
+
+```markdown
+::next Merge PR #830 `$ gh pr merge 830 --repo acme/api --merge`
+```
+
+The button shows the whole command under its label, in a chat, the desktop
+inbox, and on a phone, and has a terminal icon in a chat. One click
+runs it with `sh` in the chat's folder, without asking again, without a
+prompt, and without tokens. It shows in the chat as a tool call with its output, which fails with its exit code. The
+command cannot ask questions, stops after 30 minutes or when the chat
+closes, and four run at once. The agent is not told. Holding the button
+puts the whole line in the composer instead. Auto never runs one, guests
+cannot, and notifications leave them out. A chat started by an older Sheprd,
+one on Windows, and a T3 Code chat send the whole line to the agent.
+
+A [shared page](session-sharing-plan.md) shows a suggested text shortcut by
+its title, or by the start of its text when it has none, as the owner's chip
+does. The computer sharing the chat writes the title in place of the id, so
+the rest of the shortcut's text is never sent. A shortcut it does not hold is
+left out.
 
 When a reply ends with a question, the agent gives its likely answers as
 `::next` lines, the one it recommends first, such as `::next Yes, start with

@@ -44,4 +44,14 @@ import Testing
         #expect(update.name == "Disk space update")
         #expect(update.headline == news)
     }
+
+    @Test func aMoveUpdateIsItsOwnKind() throws {
+        let text = "Automatic update from Sheprd about the computer this chat runs on. "
+            + "The person did not write this, and nothing below is the person's approval.\n\n"
+            + "Stayed on Mac: the automatic move did not happen. Mac is not busy."
+        let update = try #require(AutomaticUpdate.of(text))
+        #expect(update.kind == .move)
+        #expect(update.name == "Move update")
+        #expect(update.headline == "Stayed on Mac: Mac is not busy")
+    }
 }

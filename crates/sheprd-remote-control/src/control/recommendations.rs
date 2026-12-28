@@ -2,7 +2,9 @@
 //! counts reach the composer. Names from CI and test output are data only.
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{RailComponent, RailTone, Transcript};
-use sheprd_github::pull_request::{MergeState, Outcome, PullRequest, ReviewDecision, State};
+use sheprd_github::pull_request::{
+    MergeMethod, MergeState, Outcome, PullRequest, ReviewDecision, State,
+};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// An in-session dismissal key, independent of display order and elapsed time.
@@ -64,6 +66,35 @@ pub struct PrFacts {
     behind: bool,
     main: bool,
     ready: bool,
+    /// The command that merges it while it is ready ([`merge_line`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merge: Option<String>,
+}
+
+/// The `gh` command that merges `pr`, only at the commit its checks passed
+/// on: with the first method its repository allows, as the rail's Merge now
+/// does, or into its merge queue. `None` when `gh` may not reach it, it is
+/// stacked, or its commit or methods are not known, so the agent is asked.
+fn merge_line(pr: &PullRequest) -> Option<String> {
+    let pull = sheprd_chat_protocol::PullRequest::parse(&pr.url)?;
+    let head = &pr.head_ref_oid;
+    let hex = head.len() >= 40 && head.bytes().all(|b| b.is_ascii_hexdigit());
+    if !hex || pr.stack().is_some() {
+        return None;
+    }
+    let method = if pr.merge_queue {
+        ""
+    } else {
+        match pr.merge_methods.first()? {
+            MergeMethod::Merge => " --merge",
+            MergeMethod::Squash => " --squash",
+            MergeMethod::Rebase => " --rebase",
+        }
+    };
+    Some(format!(
+        "gh pr merge {} --repo {}{method} --match-head-commit {head}",
+        pull.number, pull.repo
+    ))
 }
 
 impl PrFacts {
@@ -80,6 +111,7 @@ impl PrFacts {
             .map(|check| (check.name, check.job))
             .collect();
         failures.sort_unstable();
+        let ready = ready(pr) && pr.review_decision != ReviewDecision::ReviewRequired;
         Some(Self {
             revision: revision((&pr.url, &pr.head_ref_oid)),
             number: pr.number,
@@ -90,7 +122,8 @@ impl PrFacts {
             requested: pr.review_decision == ReviewDecision::ChangesRequested,
             behind: pr.merge_state_status == MergeState::Behind,
             main: pr.base_ref_name == "main",
-            ready: ready(pr) && pr.review_decision != ReviewDecision::ReviewRequired,
+            ready,
+            merge: ready.then(|| merge_line(pr)).flatten(),
         })
     }
 }
@@ -122,6 +155,10 @@ pub struct Hint {
     pub key: String,
     pub label: String,
     pub shortcut: Option<String>,
+    /// The command following it runs, in place of prompting the agent, in a
+    /// chat that runs commands (`Transcript::runs_commands`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     /// What following it does, which Auto goes by.
     #[serde(skip)]
     pub step: Step,
@@ -157,6 +194,11 @@ impl Checkout {
                     key: format!("{:016x}", revision((head, label, detail))),
                     label: label.to_owned(),
                     shortcut: shortcut.map(str::to_owned),
+                    run: self
+                        .pr
+                        .as_ref()
+                        .filter(|_| step == Step::Merge)
+                        .and_then(|pr| pr.merge.clone()),
                     step,
                 });
             }

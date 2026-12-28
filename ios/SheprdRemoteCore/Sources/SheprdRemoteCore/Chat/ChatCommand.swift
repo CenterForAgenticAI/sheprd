@@ -30,6 +30,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     /// Ends one running sub-agent, shell, or monitor the agent marked
     /// stoppable, leaving the turn and everything else running.
     case stopActivity(callId: String)
+    /// Runs a command in the chat's folder, which the agent hears nothing
+    /// of; only for a chat that `runsCommands` and something tapped.
+    case runCommand(line: String)
     /// Hands the chat to another agent its `Harnesses` offers, by name,
     /// keeping the conversation; refused while a turn runs.
     case setAgent(String)
@@ -64,7 +67,7 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case toggle(Bool)
     }
 
-    enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent, origin, editor
+    enum CodingKeys: String, CodingKey { case command, line, text, attachments, option, permission, id, value, on, answers, agent, origin, editor
         case editToken = "edit_token"
         case fileToken = "file_token"
         case keep, attachment
@@ -144,6 +147,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case let .stopActivity(callId):
             try c.encode("stop_activity", forKey: .command)
             try c.encode(callId, forKey: .callId)
+        case let .runCommand(line):
+            try c.encode("run_command", forKey: .command)
+            try c.encode(line, forKey: .line)
         case let .setAgent(agent):
             try c.encode("set_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)

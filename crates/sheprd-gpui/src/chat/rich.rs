@@ -1,6 +1,7 @@
 //! Structured Markdown kept separately from layout. Parsing is bounded by
 //! the message limit; math rasterization and grammar parsing use Visuals' workers.
 
+mod bare_links;
 mod code;
 pub(crate) mod diff;
 mod fence;

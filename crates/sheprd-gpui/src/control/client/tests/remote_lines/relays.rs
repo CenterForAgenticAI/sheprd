@@ -124,6 +124,33 @@ fn status_names_the_web_share_and_why_it_waits() {
 }
 
 #[test]
+fn webhooks_say_when_the_relay_can_read_them_or_takes_none() {
+    use sheprd_remote_control::control::WebShareState;
+    let text = |hooks: WebShareState| {
+        let mut status = status();
+        status.hooks = Some(Box::new(hooks));
+        let reply = Reply::Status {
+            enabled: true,
+            status: Some(Box::new(status)),
+            error: None,
+        };
+        let output = remote::output(&reply).unwrap();
+        output.text.lines().last().unwrap().to_owned()
+    };
+    let url = "https://relay.example.org/hooks/ROUTE/SECRET/h/".to_owned();
+    assert_eq!(
+        text(WebShareState::Relayed { url: url.clone() }),
+        format!("Webhooks: {url} — the relay can read them as it passes them on")
+    );
+    assert_eq!(
+        text(WebShareState::NoZone {
+            relay: "https://relay.example.org".into()
+        }),
+        "Webhooks: https://relay.example.org does not take webhooks"
+    );
+}
+
+#[test]
 fn status_says_when_a_relay_is_reached_without_udp() {
     let mut status = status();
     let mut relay: sheprd_remote_control::control::RelayStatus =

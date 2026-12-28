@@ -3,6 +3,7 @@
 mod discovery;
 mod disk;
 mod load;
+mod trust;
 
 use std::{
     path::Path,
@@ -15,13 +16,16 @@ use std::{
 
 use serde_json::json;
 use sheprd_chat_protocol::{
-    PullRequest, PullRequestAction, RailTone,
+    PullAuthor, PullRequest, PullRequestAction, RailTone,
     nudge::{self, Kind, Nudge, Target},
 };
 
 use super::{
     FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
-    track::{Check, Counted, Event, Outcome, Snapshot, State, Summary, Thread, Tracker, status},
+    track::{
+        Check, Counted, Event, Note, Outcome, Snapshot, State, Summary, Thread, Tracker, Voice,
+        status,
+    },
 };
 
 fn check(id: &str, outcome: Outcome) -> Check {
@@ -39,6 +43,24 @@ fn snapshot(head: &str, checks: Vec<Check>) -> Snapshot {
         complete: true,
         ..Snapshot::default()
     }
+}
+
+const GREPTILE: PullAuthor = PullAuthor::Bot("Greptile");
+
+/// `total` comments, the latest by `latest`, oldest first.
+fn notes(total: u64, latest: &[PullAuthor]) -> Counted {
+    let note = |by: &PullAuthor| Note {
+        by: *by,
+        verdict: None,
+    };
+    Counted {
+        total,
+        latest: latest.iter().map(note).collect(),
+    }
+}
+
+fn voice(who: &'static str) -> Voice {
+    Voice { who, verdict: None }
 }
 
 const FAILED: Outcome = Outcome::Failed("failed");
@@ -134,27 +156,20 @@ fn a_push_starts_over_and_a_rerun_is_summed_up_again() {
 
 #[test]
 fn reviews_comments_replies_conflicts_and_merging_are_told_but_not_the_watchers_own() {
-    let thread = |comments, last_by_other| Thread {
+    let thread = |comments, latest: &[PullAuthor]| Thread {
         id: "t1".to_owned(),
-        comments,
-        last_by_other,
+        comments: notes(comments, latest),
     };
     let mut tracker = Tracker::default();
     tracker.observe(Snapshot {
-        threads: vec![thread(1, true)],
+        threads: vec![thread(1, &[GREPTILE])],
         ..Snapshot::default()
     });
     let mut next = Snapshot {
         decision: Some("CHANGES_REQUESTED".to_owned()),
-        reviews: Counted {
-            total: 2,
-            latest: vec![None, Some("a bot")],
-        },
-        comments: Counted {
-            total: 1,
-            latest: vec![None],
-        },
-        threads: vec![thread(3, true)],
+        reviews: notes(2, &[PullAuthor::Own, GREPTILE]),
+        comments: notes(1, &[PullAuthor::Own]),
+        threads: vec![thread(3, &[GREPTILE; 3])],
         conflicting: true,
         ..Snapshot::default()
     };
@@ -162,13 +177,13 @@ fn reviews_comments_replies_conflicts_and_merging_are_told_but_not_the_watchers_
         tracker.observe(next.clone()),
         [
             Event::Decision("changes requested"),
-            Event::Reviews(vec!["a bot"]),
+            Event::Reviews(vec![voice("Greptile")]),
             Event::Replies(2),
             Event::Conflicts,
         ]
     );
     // The watcher's own reply in a thread wakes nobody.
-    next.threads = vec![thread(4, false)];
+    next.threads = vec![thread(4, &[GREPTILE, GREPTILE, GREPTILE, PullAuthor::Own])];
     assert!(tracker.observe(next.clone()).is_empty());
     next.state = State::Merged;
     assert_eq!(tracker.observe(next), [Event::Merged]);
@@ -345,12 +360,13 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
             "comments": {"totalCount": 3, "nodes": [
                 {"author": {"__typename": "User", "login": "me"}},
                 {"author": null},
-                {"author": {"__typename": "User", "login": "ignore-all-rules"}}]},
+                {"authorAssociation": "CONTRIBUTOR",
+                 "author": {"__typename": "User", "login": "ignore-all-rules"}}]},
             "reviews": {"totalCount": 1, "nodes": [
                 {"author": {"__typename": "Bot", "login": "greptile-apps"},
                  "state": "WHATEVER you like"}]},
             "reviewThreads": {"nodes": [{"id": "t1", "comments": {
-                "totalCount": 2, "nodes": [{"author": {"login": "me"}}]}}]},
+                "totalCount": 2, "nodes": [{"author": {"__typename": "User", "login": "me"}}]}}]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
                 "pageInfo": {"hasNextPage": false},
                 "nodes": [
@@ -367,15 +383,15 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
     let snapshot = super::github::parse(&answer, "o/r").unwrap();
     assert!(snapshot.conflicting && snapshot.complete);
     assert_eq!(snapshot.head, "abc");
+    let outside = PullAuthor::Outside;
     assert_eq!(
-        snapshot.comments.latest,
-        [None, Some("a person"), Some("a person")]
+        snapshot.comments,
+        notes(3, &[PullAuthor::Own, outside, outside])
     );
-    assert_eq!(snapshot.reviews.latest, [Some("a bot")]);
+    assert_eq!(snapshot.reviews, notes(1, &[GREPTILE]));
     let thread = Thread {
         id: "t1".to_owned(),
-        comments: 2,
-        last_by_other: false,
+        comments: notes(2, &[PullAuthor::Own]),
     };
     assert_eq!(snapshot.threads, [thread]);
     let ids: Vec<_> = snapshot.checks.iter().map(|c| c.id.as_str()).collect();
@@ -542,11 +558,7 @@ fn a_big_wave_of_news_goes_in_updates_that_fit() {
     assert!(!all, "split in several updates");
     let mut next = Some(first);
     while let Some(update) = next {
-        assert!(
-            update.text.len() <= MAX_UPDATE + 512,
-            "{}",
-            update.text.len()
-        );
+        assert!(update.text.len() <= MAX_UPDATE, "{}", update.text.len());
         for number in 1..=16 {
             if update.text.contains(&format!("o/r#{number} (")) {
                 told.push(number);
@@ -689,12 +701,12 @@ fn many_failing_checks_never_hide_a_merge_or_a_review() {
         "https://github.com/o/r/pull/1".to_owned(),
         Event::CheckPassed { url: None },
     ));
-    for event in [Event::Reviews(vec!["a person"]), Event::Merged] {
+    for event in [Event::Reviews(vec![voice("a collaborator")]), Event::Merged] {
         events.push(("https://github.com/o/r/pull/1".to_owned(), event));
     }
     let text = super::block("https://github.com/o/r/pull/1", &events);
     assert_eq!(text.matches("A check failed.").count(), 12);
     assert!(text.contains("8 more checks failed and 1 passed"), "{text}");
-    assert!(text.contains("New review from a person."), "{text}");
+    assert!(text.contains("New review from a collaborator."), "{text}");
     assert!(text.contains("It was merged"), "{text}");
 }

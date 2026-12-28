@@ -37,6 +37,7 @@ struct AutomaticUpdateCard: View {
         case .cpu: "cpu"
         case .memory: "memorychip"
         case .disk: "internaldrive"
+        case .move: "arrow.left.arrow.right"
         }
     }
 

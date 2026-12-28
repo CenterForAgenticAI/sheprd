@@ -13,6 +13,20 @@ struct HostSharingTests {
         return try JSONDecoder().decode(HostSharingStatus.self, from: Data(json.utf8))
     }
 
+    @Test func onlyAKnownAccessIsShown() throws {
+        func access(_ fields: String) throws -> HostSharingStatus.Session.Access? {
+            let json = """
+            {"epoch":"\(epoch)","session":{"id":"\(id)","label":"Demo","active":false\(fields)}}
+            """
+            return try JSONDecoder().decode(HostSharingStatus.self, from: Data(json.utf8)).session?.access
+        }
+        #expect(try access(#","control":true"#) == .control)
+        #expect(try access(#","control":false"#) == .view)
+        #expect(try access(#","access":"apps""#) == .apps)
+        #expect(throws: DecodingError.self) { try access("") }
+        #expect(throws: DecodingError.self) { try access(#","access":"files""#) }
+    }
+
     @Test func approvalsAreScopedAndCannotBeSubmittedTwice() throws {
         var review = HostSharingReview()
         let old = review.generation

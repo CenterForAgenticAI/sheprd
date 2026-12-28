@@ -126,19 +126,7 @@ const PAIRING_DIAL_CONTEXT: &[u8] = b"sheprd-relay/pairing-dial/v1\0";
 /// key, which the relay lets through once.
 #[must_use]
 pub fn pairing_dial_key(secret: &[u8; 32]) -> p256::ecdsa::SigningKey {
-    let mut counter: u8 = 0;
-    loop {
-        let digest = Sha256::new()
-            .chain_update(PAIRING_DIAL_CONTEXT)
-            .chain_update(secret)
-            .chain_update([counter])
-            .finalize();
-        if let Ok(key) = p256::ecdsa::SigningKey::from_slice(&digest) {
-            return key;
-        }
-        // Out of range about once in 2^32 tries; the next counter is not.
-        counter = counter.wrapping_add(1);
-    }
+    derived_key(PAIRING_DIAL_CONTEXT, secret)
 }
 
 /// What an install dial key's derivation hashes ahead of the secret.
@@ -156,16 +144,35 @@ pub const INSTALL_DIAL_SIGNED: &[u8] = b"sheprd-relay/install-dial/signed/v1\0";
 /// key from the link to dial for whoever fetches the app.
 #[must_use]
 pub fn install_dial_key(secret: &[u8; 32]) -> p256::ecdsa::SigningKey {
+    derived_key(INSTALL_DIAL_CONTEXT, secret)
+}
+
+/// What a webhooks dial key's derivation hashes ahead of the secret.
+const HOOKS_DIAL_CONTEXT: &[u8] = b"sheprd-relay/hooks-dial/v1\0";
+
+/// The dial key a computer's webhooks address stands for, from the 32-byte
+/// secret in it ([`crate::hooks`]): derived as [`install_dial_key`] is,
+/// under its own context. The computer names its public half among its dial
+/// keys while it takes webhooks on that relay.
+#[must_use]
+pub fn hooks_dial_key(secret: &[u8; 32]) -> p256::ecdsa::SigningKey {
+    derived_key(HOOKS_DIAL_CONTEXT, secret)
+}
+
+/// SHA-256 of `context`, `secret`, and a counter, the first that is a P-256
+/// scalar.
+fn derived_key(context: &[u8], secret: &[u8; 32]) -> p256::ecdsa::SigningKey {
     let mut counter: u8 = 0;
     loop {
         let digest = Sha256::new()
-            .chain_update(INSTALL_DIAL_CONTEXT)
+            .chain_update(context)
             .chain_update(secret)
             .chain_update([counter])
             .finalize();
         if let Ok(key) = p256::ecdsa::SigningKey::from_slice(&digest) {
             return key;
         }
+        // Out of range about once in 2^32 tries; the next counter is not.
         counter = counter.wrapping_add(1);
     }
 }

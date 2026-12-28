@@ -116,7 +116,7 @@ final class Sharing: ObservableObject {
     private func monitorLocalInput() -> Bool {
         guard let mask = Takeover.mask(accessibility: AXIsProcessTrusted()) else { return false }
         let handle: (NSEvent) -> Void = { [weak self] event in
-            guard let self, self.policy.active != nil,
+            guard let self, self.policy.endsOnLocalInput,
                   Takeover.isLocal(source: event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID)) else { return }
             self.stop("Stopped on local input")
         }
@@ -144,7 +144,11 @@ final class Sharing: ObservableObject {
     private func updateIndicator() {
         guard policy.running else { return }
         if let principal = policy.active, let grant = policy.grants[principal.token] {
-            status = grant.label + (grant.control ? " controls this Mac" : " can see this Mac")
+            status = switch grant.access {
+            case .view: grant.label + " can see this Mac"
+            case .apps: grant.label + " reads app windows"
+            case .control: grant.label + " controls this Mac"
+            }
         } else {
             lastFrame = nil
             if phone != nil && !phoneReady { status = "Connecting to Remote Control…" }
@@ -175,7 +179,7 @@ final class Sharing: ObservableObject {
         issuer = Issuer()
     }
 
-    func create(label: String, approval: Grant.Approval, control: Bool) {
+    func create(label: String, approval: Grant.Approval, access: Grant.Access) {
         guard loaded, !policy.running, !busy, revoking.isEmpty, key == nil, policy.grants.count < 8 else { return }
         busy = true
         status = "Creating a key…"
@@ -183,8 +187,8 @@ final class Sharing: ObservableObject {
         Task {
             defer { if issuer === source { busy = false } }
             do {
-                let (id, secret) = try await Task.detached { try source.issue(label, approval: approval, control: control) }.value
-                let grant = Grant(id: id, label: label, approval: approval, control: control)
+                let (id, secret) = try await Task.detached { try source.issue(label, approval: approval, access: access) }.value
+                let grant = Grant(id: id, label: label, approval: approval, access: access)
                 guard issuer === source else {
                     if grant.saved { try await Task.detached { try source.revoke(grant) }.value }
                     return
@@ -325,12 +329,24 @@ final class Sharing: ObservableObject {
             let result = policy.request(who, now: now)
             return ["ok": true, "status": result.rawValue]
         }
-        guard policy.authorize(who, input: op != "frame", now: now) else { return denied }
+        let needed: Grant.Access = switch op {
+        case "frame": .view
+        case "apps", "read_window", "window_frame": .apps
+        default: .control
+        }
+        guard policy.authorize(who, for: needed, now: now) else { return denied }
+        if needed == .apps {
+            let reply = await appWindows(op, action)
+            // Nothing read is told once sharing stopped or the Mac was locked.
+            guard process === child, policy.authorize(who, for: .apps, now: now), unlocked(),
+                  AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { return denied }
+            return reply
+        }
         do {
             if op == "frame" {
                 let geometry = Geometry()
                 let reply = try await capture(action, geometry: geometry)
-                guard process === child, policy.authorize(who, input: false, now: now), unlocked(),
+                guard process === child, policy.authorize(who, for: .view, now: now), unlocked(),
                       AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { return denied }
                 lastFrame = (who, geometry)
                 return reply
@@ -345,6 +361,23 @@ final class Sharing: ObservableObject {
         } catch {
             return ["ok": false, "message": "Mac unavailable. Check permissions and refresh the screenshot."]
         }
+    }
+}
+
+/// Answers an agent that reads the windows of apps, off the main thread
+/// where an app may take its time.
+private func appWindows(_ op: String, _ action: [String: Any]) async -> [String: Any] {
+    do {
+        if op == "apps" { return listApps() }
+        let window = try AppWindow.find(action["window"])
+        if op == "window_frame" { return try await captureWindow(window, action: action) }
+        let filter = ElementFilter(role: action["role"] as? String, query: action["query"] as? String,
+                                   limit: action["limit"] as? Int)
+        return try await Task.detached { try readWindow(window, filter: filter) }.value
+    } catch Refusal.invalid(let reason), Refusal.failed(let reason) {
+        return ["ok": false, "message": reason]
+    } catch {
+        return ["ok": false, "message": "This window can't be read now."]
     }
 }
 

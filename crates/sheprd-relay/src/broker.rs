@@ -6,7 +6,7 @@
 use crate::{
     RouteId,
     bucket::Outcome,
-    hub::{Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session},
+    hub::{Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session, Waiting},
     metrics::{AuthFailure, Dial, Fault, Listen, Offense, RateLimited, Refusal, Stage},
     route::prove,
     wire::{Key, Message, Status},
@@ -237,19 +237,69 @@ pub async fn dial(
             return Err(unproven(Status::Busy, Dial::Busy, None));
         }
     };
+    settle(hub, waiting, arrived).await
+}
+
+/// Dials `route` for a webhook with the key its address stands for
+/// ([`crate::hooks`]), which the relay derived itself, so there is no proof
+/// to check. The session counts against the computer that asked for the
+/// webhook, never against the sender, whose address many computers share.
+/// What it carries is no transfer of the computer's: it did not send it.
+pub async fn deliver(
+    hub: &Arc<Hub>,
+    route: RouteId,
+    key: &Key,
+) -> Result<(Accepted, Session), Status> {
+    let arrived = Instant::now();
+    let refuse = |status, outcome| {
+        hub.metrics.dial(outcome);
+        status
+    };
+    let Some(address) = hub.naming(route, key) else {
+        return Err(refuse(Status::Offline, Dial::Offline));
+    };
+    match hub.dial(route, *key, address) {
+        Ok(Ok(mut waiting)) => {
+            waiting.slot.hook = true;
+            settle(hub, waiting, arrived).await
+        }
+        Ok(Err(DialRefusal::Busy)) => Err(refuse(Status::Busy, Dial::Busy)),
+        Ok(Err(DialRefusal::Offline | DialRefusal::Unauthorized)) => {
+            Err(refuse(Status::Offline, Dial::Offline))
+        }
+        Err(error) => {
+            tracing::error!(error = ?error, "could not allocate a relay session id");
+            hub.metrics.signals.fault(Fault::Random);
+            Err(refuse(Status::Busy, Dial::Busy))
+        }
+    }
+}
+
+/// Waits for the listener to take the dial `waiting`, which came at
+/// `arrived`, and opens its session if the key is still allowed.
+async fn settle(
+    hub: &Arc<Hub>,
+    waiting: Waiting,
+    arrived: Instant,
+) -> Result<(Accepted, Session), Status> {
+    let signals = &hub.metrics.signals;
+    let refuse = |status, outcome| {
+        hub.metrics.dial(outcome);
+        status
+    };
     let accepted = match timeout(hub.limits.accept_timeout, waiting.accepted).await {
         Ok(Ok(accepted)) => accepted,
-        Ok(Err(_)) => return Err(refuse(Status::Busy, Dial::Busy, None)),
+        Ok(Err(_)) => return Err(refuse(Status::Busy, Dial::Busy)),
         Err(_) => {
             signals.timed_out(Stage::Accept);
-            return Err(refuse(Status::Timeout, Dial::Timeout, None));
+            return Err(refuse(Status::Timeout, Dial::Timeout));
         }
     };
     drop(waiting.pending);
     let Some(session) = hub.open(waiting.slot) else {
         // Revoked while it waited: the device may not know yet.
         signals.auth_failed(AuthFailure::DialKey);
-        return Err(refuse(Status::Offline, Dial::Unauthorized, None));
+        return Err(refuse(Status::Offline, Dial::Unauthorized));
     };
     hub.metrics.dial(Dial::Spliced);
     signals.session_ready(arrived.elapsed());

@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use sheprd_chat_protocol::{
-    Automatic, CommandId, PullRequest, PullRequestAction, Rejection,
+    Automatic, Command, CommandId, PullRequest, PullRequestAction, Rejection,
     load_watch::{LoadListed, Metric},
     watch::{PANEL_ID, panel},
 };
@@ -14,6 +14,23 @@ use super::{Session, Update};
 use crate::watch::load::LoadWatch;
 
 impl<R: FnMut(Update)> Session<R> {
+    /// What `sheprd chat watch` asks for.
+    pub(super) fn watch_command(&mut self, command: Command) -> Result<(), Rejection> {
+        match command {
+            Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
+            Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
+            Command::WatchCpu { below, seconds } => self.watch_load(Metric::Cpu, below, seconds),
+            Command::UnwatchCpu => self.unwatch_load(Metric::Cpu),
+            Command::WatchMemory { below, seconds } => {
+                self.watch_load(Metric::Memory, below, seconds)
+            }
+            Command::UnwatchMemory => self.unwatch_load(Metric::Memory),
+            Command::WatchDisk { free_gb } => self.watch_disk(free_gb),
+            Command::UnwatchDisk => self.unwatch_disk(),
+            _ => Err(Rejection::Other),
+        }
+    }
+
     /// Watches the pull request at `url`, as `sheprd chat watch pr` asks.
     pub(super) fn watch_pull_request(&mut self, url: &str, each: bool) -> Result<(), Rejection> {
         let pull = PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest)?;

@@ -11,6 +11,7 @@ mod history;
 mod hosts;
 mod job;
 mod picker;
+mod ranking;
 mod render;
 mod setup;
 
@@ -18,12 +19,14 @@ mod setup;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
+pub(crate) use crate::control::protocol::hosts::RepositoryState as Repository;
 pub(crate) use error::Error;
 pub(crate) use {
     history::History,
     hosts::{scriptable, scriptable_for},
     job::{Dispatched, Job, Then},
     picker::{Picker, Slot},
+    ranking::{Origin, Ranked, Sampling},
     render::{cpu, cpu_level, sandbox_names, tag},
     setup::Setup,
 };
@@ -86,17 +89,6 @@ impl Load {
         };
         Some((cores - busy).max(0.))
     }
-}
-
-/// Whether a host has the repository already, as far as its snapshot shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Repository {
-    Present,
-    /// Connected without it: it would be cloned there first.
-    Missing,
-    /// Not known until the host is asked.
-    #[default]
-    Unknown,
 }
 
 /// One host a dispatch could go to.

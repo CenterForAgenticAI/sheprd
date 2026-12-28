@@ -1,4 +1,6 @@
 //! `chat`: list the window's chat panes, or show a chat view or its terminal.
+mod comments;
+
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
@@ -120,6 +122,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
         ChatCommand::Watch(command) => return chat_watch(command),
+        ChatCommand::Message { pane, text } => return chat_message(&pane, text),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     let failover = match &op {
@@ -503,10 +506,9 @@ fn format_switch_reply(reply: Reply) -> crate::Result<Output> {
 /// `chat pr`, against the chat the caller is the agent of.
 fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
     let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
-    let chat = pull_requests::address(env.as_deref())?;
     match command {
         ChatPrCommand::List => {
-            let pulls = pull_requests::list(&chat)?;
+            let pulls = pull_requests::list(&pull_requests::address(env.as_deref())?)?;
             let json = serde_json::json!({ "pull_requests": pulls });
             if pulls.is_empty() {
                 return Ok(Output::data("No pull requests in this chat", &json)?.nothing());
@@ -514,13 +516,39 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
             Output::data(describe_pull_requests(&pulls), &json)
         }
         ChatPrCommand::Add { url } => {
-            let pull = pull_requests::add(&chat, &url)?;
+            let pull = pull_requests::add(&pull_requests::address(env.as_deref())?, &url)?;
             Output::data(
                 format!("{} shows in this chat's rail", pull.url),
                 &serde_json::json!({ "added": true, "pull_request": pull }),
             )
         }
+        // GitHub answers this one, so it needs no chat.
+        ChatPrCommand::Comments { url, outside } => {
+            let (pull, found) = comments::read(&url, outside)?;
+            let mut json = serde_json::to_value(&found)?;
+            json["url"] = pull.url.clone().into();
+            let output = Output::data(found.describe(&pull), &json)?;
+            Ok(if found.comments.is_empty() {
+                output.nothing()
+            } else {
+                output
+            })
+        }
     }
+}
+
+/// `chat message`, from the chat the caller is the agent of.
+fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Result<Output> {
+    let text = crate::control::brief::read(text)?;
+    let own = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    crate::chat::message::send(own.as_deref(), pane, text)?;
+    Output::data(
+        format!(
+            "{pane} has your message. Do not wait or poll: this chat is woken when it \
+             finishes, fails, is stopped, or waits for the person"
+        ),
+        &serde_json::json!({ "sent": true, "pane": pane }),
+    )
 }
 
 /// `chat watch`, against the chat the caller is the agent of.
@@ -532,7 +560,13 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
             let pull_requests::Watching { pulls, loads, disk } = pull_requests::watches(&chat)?;
             let rows: Vec<_> = pulls
                 .iter()
-                .map(|watch| serde_json::json!({ "url": watch.url, "status": watch.status }))
+                .map(|watch| {
+                    serde_json::json!({
+                        "url": watch.url,
+                        "status": watch.status,
+                        "outside": watch.outside,
+                    })
+                })
                 .collect();
             let mut json = serde_json::json!({ "watching": rows });
             for load in &loads {
@@ -548,7 +582,13 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
             }
             let lines: Vec<String> = pulls
                 .iter()
-                .map(|watch| format!("{}  {}", watch.url, watch.status))
+                .map(|watch| match watch.outside {
+                    0 => format!("{}  {}", watch.url, watch.status),
+                    outside => format!(
+                        "{}  {}, {outside} from outside the project not sent",
+                        watch.url, watch.status
+                    ),
+                })
                 .chain(loads.iter().map(LoadListed::line))
                 .chain(disk.iter().map(DiskListed::line))
                 .collect();
