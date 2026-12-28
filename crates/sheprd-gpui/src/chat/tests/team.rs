@@ -294,6 +294,19 @@ fn the_board_links_the_pull_request_its_chat_is_on(cx: &mut TestAppContext) {
     draw(cx);
     click(cx, "chat-board-pull");
     assert_eq!(cx.opened_url().as_deref(), Some(URL));
+
+    view.update(cx, |view, cx| {
+        let mut lead = tested(String::new(), URL);
+        lead.creator = None;
+        lead.pull_requests[0].url = "https://example.com/elsewhere".into();
+        hold(view, PARENT, lead);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("chat-board-pull").is_none(),
+        "not the address of the pull request it names"
+    );
 }
 
 #[gpui::test]

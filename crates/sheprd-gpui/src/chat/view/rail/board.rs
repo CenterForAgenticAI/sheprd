@@ -253,7 +253,13 @@ impl SheprdWindow {
     fn board_pull(&self, chat: &ChatPane, cx: &App) -> Option<Stateful<Div>> {
         let pull = self
             .chat_own_pull_request(chat)
-            .or_else(|| worked_on(chat.session.transcript()).cloned())?;
+            // A transcript may come from another computer: open only an
+            // address that is the pull request it names.
+            .or_else(|| {
+                worked_on(chat.session.transcript())
+                    .filter(|pull| pull.fits())
+                    .cloned()
+            })?;
         let known = self.chat_pull_request_known(&pull, cx);
         let theme = &self.theme;
         let ink = known
