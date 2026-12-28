@@ -53,6 +53,22 @@ fn a_woken_reply_ends_with_its_time() {
 }
 
 #[test]
+fn a_woken_reply_that_is_only_a_picture_ends_with_its_time() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.png"), linked_pictures::PNG).unwrap();
+    let mut harness = ready();
+    harness.session.config.cwd = dir.path().to_owned();
+    answered(&mut harness, "end_turn");
+    harness.agent_says("![A](a.png)");
+    ends(&mut harness, "s1", json!("end_turn"));
+    let [.., shown, end] = harness.transcript().entries.as_slice() else {
+        panic!("no reply");
+    };
+    assert!(matches!(shown.kind, EntryKind::Image { .. }));
+    assert!(matches!(end.kind, EntryKind::Turn(_)));
+}
+
+#[test]
 fn a_wake_that_says_nothing_or_is_not_ours_adds_no_line() {
     let mut harness = ready();
     answered(&mut harness, "end_turn");

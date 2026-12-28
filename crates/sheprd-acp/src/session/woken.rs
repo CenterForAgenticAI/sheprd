@@ -4,7 +4,7 @@
 
 use acp::v1 as wire;
 use serde_json::Value;
-use sheprd_chat_protocol::{EntryKind, TurnEnd, TurnSummary};
+use sheprd_chat_protocol::{Author, EntryKind, TurnEnd, TurnSummary};
 
 use super::{Session, Update, now_ms};
 use crate::{harness::woken::Ended, project};
@@ -47,14 +47,18 @@ impl<R: FnMut(Update)> Session<R> {
         self.keep_entries();
     }
 
-    /// Whether the agent said something since the last turn ended. Not when
+    /// Whether the agent said or showed something since the last turn ended. Not when
     /// the person stopped that turn: its end stays the latest one, which is
     /// what tells that they did.
     fn has_open_reply(&self) -> bool {
         let mut said = false;
         for entry in self.transcript.entries.iter().rev() {
             match &entry.kind {
-                EntryKind::Agent { .. } => said = true,
+                EntryKind::Agent { .. }
+                | EntryKind::Image {
+                    author: Author::Agent,
+                    ..
+                } => said = true,
                 EntryKind::Turn(turn) => return said && turn.end != TurnEnd::Cancelled,
                 EntryKind::User { .. } => return said,
                 _ => {}
