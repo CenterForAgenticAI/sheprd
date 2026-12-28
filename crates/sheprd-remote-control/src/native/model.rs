@@ -253,6 +253,10 @@ pub(crate) struct ChatSummary {
     /// absent before one is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) first_prompt: Option<String>,
+    /// The update Sheprd sent that woke the latest turn, on one line;
+    /// absent when the person's own prompt did, and from older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) update: Option<sheprd_chat_protocol::Digest>,
     /// What the chat's agent said of where it stands, when the person asked
     /// (`POST /api/v2/chat/{pane}/summarize`); absent until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -525,6 +529,7 @@ impl From<Summary> for ChatSummary {
             questions: summary.questions,
             last_text: summary.last_text,
             first_prompt: summary.first_prompt,
+            update: summary.update,
             row_summary: summary.row_summary,
             turn_started_ms: summary.turn_started_ms,
             last_turn_ended_ms: summary.last_turn_ended_ms,
@@ -620,11 +625,17 @@ fn chat(
         .filter(|agent| !agent.is_empty())
         .map(str::to_owned)
         .or_else(|| row.agent.clone());
-    // A chat no one named shows its first prompt over the tab's label.
+    // A chat no one named shows its first prompt over the tab's label. One
+    // an older chat program named after an update shows the person's latest.
     let title = summary
         .as_ref()
-        .and_then(|summary| summary.first_prompt.clone())
-        .filter(|_| !row.named)
+        .and_then(|summary| {
+            if sheprd_chat_protocol::Automatic::titled(&row.title) {
+                summary.last_prompt.clone()
+            } else {
+                summary.first_prompt.clone().filter(|_| !row.named)
+            }
+        })
         .unwrap_or_else(|| row.title.clone());
     let key = labels::chat_key(row.endpoint.as_str());
     let creator = summary.as_ref().and_then(|s| s.creator.clone());

@@ -573,7 +573,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && !self.runs_command(&shown);
-            (self.report)(Update::Prompt(shown));
+            self.report_prompt(shown, guest.is_some());
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();
             }

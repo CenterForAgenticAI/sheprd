@@ -254,6 +254,9 @@ daemon post elsewhere. Payloads are encrypted end to end, so the push services
 - **Triggers**, each switchable per device, and mutable per chat:
   - an agent asks a question or a permission (high urgency);
   - a turn ends (agent, workspace, duration, cost through `display`);
+    a turn Sheprd started itself with a watched pull request's news leads with
+    that news (`✅ #7 · All 27 checks passed`), and one that says only that some
+    checks passed pushes nothing;
   - an error notice, or the agent stops while blocked.
 - **No noise**: nothing while that chat is visible on the phone (the service
   worker checks its clients); one tag per chat so a newer push replaces the
