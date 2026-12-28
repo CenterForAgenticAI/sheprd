@@ -1,5 +1,4 @@
 //! Match the turns mod's fourfold magnification over a three-tick radius.
-use super::SPACING;
 use crate::motion;
 use std::{ops::Range, time::Instant};
 
@@ -30,8 +29,14 @@ impl Frame {
 }
 
 impl Lens {
-    pub fn page(&mut self, len: usize, height: f32, selected: Option<usize>) -> Range<usize> {
-        let count = ((height / SPACING).floor() as usize).max(1).min(len);
+    pub fn page(
+        &mut self,
+        len: usize,
+        height: f32,
+        spacing: f32,
+        selected: Option<usize>,
+    ) -> Range<usize> {
+        let count = ((height / spacing).floor() as usize).max(1).min(len);
         let max = len - count;
         self.start = self.start.min(max);
         // Keep manual scrolling until the reading position or viewport changes.
@@ -45,10 +50,10 @@ impl Lens {
         self.start..self.start + count
     }
 
-    pub fn scroll(&mut self, delta: f32, max: usize) {
+    pub fn scroll(&mut self, delta: f32, spacing: f32, max: usize) {
         self.wheel -= delta;
-        let steps = (self.wheel / SPACING).trunc() as isize;
-        self.wheel %= SPACING;
+        let steps = (self.wheel / spacing).trunc() as isize;
+        self.wheel %= spacing;
         self.start = self.start.saturating_add_signed(steps).min(max);
     }
 
