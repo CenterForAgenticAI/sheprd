@@ -24,6 +24,7 @@ mod known;
 mod library;
 pub(crate) mod media;
 pub(crate) mod network;
+mod outbox;
 mod picks;
 mod pictures;
 mod pod;
@@ -45,6 +46,7 @@ mod worktree_rail;
 
 pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
+pub(crate) use outbox::Outbox;
 pub(crate) use totals::keep_from;
 
 use std::{
@@ -158,7 +160,7 @@ pub(crate) struct Attach {
     pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
-    pub outbox: Sender<ServerMessage>,
+    pub outbox: Outbox,
     pub since: Option<Cursor>,
 }
 
@@ -273,7 +275,7 @@ struct Subscriber {
     media_budget: media::MediaBudget,
     shares: sharing::Shares,
     virtual_pods: bool,
-    outbox: Sender<ServerMessage>,
+    outbox: Outbox,
 }
 
 struct Asked {

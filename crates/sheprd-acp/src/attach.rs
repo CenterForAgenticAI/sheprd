@@ -168,7 +168,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     reader.get_mut().set_timeout(None)?;
     let delta = downgrade.supports_delta();
     let conn = ConnId(NEXT_CONN.fetch_add(1, Ordering::Relaxed));
-    let (outbox, queue) = bounded::<ServerMessage>(CLIENT_QUEUE);
+    let (outbox, queue) = crate::session::Outbox::new(CLIENT_QUEUE);
     let writer_closer = closer.try_clone()?;
     thread::Builder::new()
         .name("chat-writer".to_owned())

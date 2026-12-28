@@ -164,7 +164,7 @@ pub(crate) struct View {
     pub guest_shown: std::cell::Cell<Option<sheprd_chat_protocol::PermissionId>>,
     history: History,
     quit_armed: bool,
-    /// The entries were let go while the agent sleeps: the pane still shows
+    /// The entries were let go while the chat is idle: the pane still shows
     /// what was drawn, and a new snapshot comes before the next draw.
     pub resting: bool,
     /// Lines scrolled up from the bottom; 0 follows new output.
@@ -222,16 +222,16 @@ impl View {
                 let follows = self.cursor.is_some_and(|known| {
                     known.epoch == cursor.epoch && known.seq + 1 == cursor.seq
                 });
-                // At rest it can follow only what no entry is part of.
+                // At rest it follows only what it does not show.
                 let needs_entries = self.resting
-                    && matches!(
+                    && !matches!(
                         change,
-                        Change::Asleep { on: false }
-                            | Change::Push { .. }
-                            | Change::Append { .. }
-                            | Change::Replace { .. }
-                            | Change::Truncate { .. }
-                            | Change::Brief { .. }
+                        Change::Asleep { on: true }
+                            | Change::Clients { .. }
+                            | Change::IdleSleep { .. }
+                            | Change::RailPanelRemove { .. }
+                            | Change::RailPanelUpsert { .. }
+                            | Change::WorktreeRailPanels { .. }
                     );
                 if needs_entries || !follows || self.transcript.apply(&change).is_err() {
                     self.cursor = None;
@@ -261,7 +261,7 @@ impl View {
         Received::Applied
     }
 
-    /// Lets the conversation go while its agent sleeps.
+    /// Lets the conversation go while the chat is idle.
     pub(crate) fn rest(&mut self) {
         self.transcript.entries = Vec::new();
         self.cache = HashMap::new();

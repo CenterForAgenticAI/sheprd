@@ -112,3 +112,63 @@ fn a_conversation_that_cannot_be_written_stays_in_memory() {
     assert!(!chat.session.shelf.holds());
     assert_eq!(chat.transcript().entries, before.entries);
 }
+
+/// A chat no one used for five minutes, whose agent still runs.
+fn idle(dir: &std::path::Path, id: ThreadId) -> (Harness, Transcript) {
+    let mut chat = kept(dir, id, None);
+    // Never sleeps, as with an agent that cannot resume.
+    chat.session.configure_idle(0);
+    let turn = prompt(&mut chat, 1, "first");
+    chat.agent_says("answer");
+    chat.respond(turn, json!({"stopReason": "end_turn"}));
+    let before = chat.transcript().clone();
+    chat.session.idle_at(later(60), |_, _| panic!());
+    assert_eq!(chat.session.shelf.deadline(), None);
+    chat.session.idle_at(later(6 * 60), |_, _| panic!());
+    chat.session.idle_at(later(7 * 60), |_, _| panic!());
+    assert!(chat.session.shelf.holds());
+    assert!(!chat.transcript().asleep);
+    (chat, before)
+}
+
+#[test]
+fn an_idle_chat_whose_agent_runs_lets_its_conversation_go_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, before) = idle(dir.path(), ThreadId::random());
+    let turn = prompt(&mut chat, 1, "second");
+    let entries = &chat.transcript().entries;
+    assert_eq!(entries[..before.entries.len()], before.entries);
+    // Work under way keeps it.
+    chat.session.shelve_at(later(60 * 60));
+    assert!(!chat.session.shelf.holds());
+    chat.agent_says("more");
+    chat.respond(turn, json!({"stopReason": "end_turn"}));
+    assert!(chat.transcript().entries.len() > before.entries.len() + 1);
+}
+
+#[test]
+fn an_agent_that_speaks_up_finds_the_conversation_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, before) = idle(dir.path(), ThreadId::random());
+    chat.agent_says("a late word");
+    let entries = &chat.transcript().entries;
+    assert_eq!(
+        entries[..before.entries.len() - 1],
+        before.entries[..before.entries.len() - 1]
+    );
+    assert!(!chat.session.shelf.holds());
+}
+
+#[test]
+fn a_chat_whose_conversation_is_away_can_still_go_to_sleep() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, before) = idle(dir.path(), ThreadId::random());
+    chat.session.configure_idle(30);
+    chat.session.config.given = crate::mcp::Given::Launched { reads: true };
+    chat.session.idle_at(later(6 * 60), |_, _| panic!());
+    chat.session.idle_at(later(7 * 60), |_, _| panic!());
+    assert!(chat.session.shelf.holds());
+    assert!(chat.session.idle_at(later(31 * 60), |_, _| true));
+    assert!(chat.transcript().asleep);
+    assert_eq!(chat.transcript().entries, before.entries);
+}

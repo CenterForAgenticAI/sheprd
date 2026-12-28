@@ -47,8 +47,14 @@ fn frame_interval(status: &str, remote_clients: u32) -> Option<Duration> {
     })
 }
 
-/// How long the view of a sleeping agent stays ready to draw.
-const REST_AFTER: Duration = Duration::from_secs(10);
+/// How long the view stays ready to draw once nothing happens in the chat.
+fn rest_after(view: &View, status: &str) -> Option<Duration> {
+    if view.transcript.asleep {
+        Some(Duration::from_secs(10))
+    } else {
+        (status == "idle").then_some(Duration::from_secs(60))
+    }
+}
 
 /// Why the view closed without an error.
 #[derive(Debug, PartialEq, Eq)]
@@ -109,7 +115,7 @@ pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<()> {
 }
 
 fn attach(inputs: &Sender<Input>, since: Option<Cursor>) -> Receiver<ServerMessage> {
-    let (outbox, receiver) = bounded(QUEUE);
+    let (outbox, receiver) = crate::session::Outbox::new(QUEUE);
     let _ = inputs.send(Input::Detach(LOCAL));
     let _ = inputs.send(Input::Attach(Attach {
         caps: crate::session::ClientCaps::default(),
@@ -182,7 +188,8 @@ fn event_loop(
     let mut tick = 0_usize;
     let mut reported = None;
     let mut reported_title = None;
-    let mut rest_at: Option<Instant> = None;
+    // Since when the chat is idle and nobody used its terminal.
+    let mut quiet: Option<Instant> = None;
     loop {
         let status = view::program_status(&view.transcript);
         if !view.resting {
@@ -207,9 +214,12 @@ fn event_loop(
             Some(interval) => crossbeam_channel::after(interval),
             None => never(),
         };
-        rest_at = (view.transcript.asleep && !view.resting)
-            .then(|| rest_at.unwrap_or_else(|| Instant::now() + REST_AFTER));
-        let rest = rest_at.map_or_else(never, crossbeam_channel::at);
+        let rest_after = rest_after(&view, status);
+        quiet = rest_after.map(|_| quiet.unwrap_or_else(Instant::now));
+        let rest = quiet
+            .zip(rest_after)
+            .filter(|_| !view.resting)
+            .map_or_else(never, |(since, after)| crossbeam_channel::at(since + after));
         select! {
             recv(session) -> message => {
                 let Ok(message) = message else {
@@ -236,7 +246,7 @@ fn event_loop(
             }
             recv(events) -> event => {
                 let event = terminal_event(event)?;
-                rest_at = None;
+                quiet = None;
                 if view.resting {
                     session = attach(inputs, None);
                 }

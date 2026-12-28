@@ -40,6 +40,10 @@ impl Idle {
         self.trim.into_iter().chain(self.sleep).min()
     }
 
+    fn trimmed(&self) -> bool {
+        self.enabled && self.trim.is_none()
+    }
+
     pub(super) fn used(&mut self, now: Instant) {
         if !self.enabled {
             return;
@@ -109,6 +113,12 @@ impl<R: FnMut(Update)> Session<R> {
         self.idle.used(Instant::now());
     }
 
+    /// Whether the chat went unused long enough to let go of what it can
+    /// read back.
+    pub(super) fn rests(&self) -> bool {
+        self.transcript.asleep || (self.idle.trimmed() && self.quiet())
+    }
+
     fn quiet(&self) -> bool {
         self.transcript.status == Status::Idle
             && self.turn.is_none()
@@ -141,17 +151,22 @@ impl<R: FnMut(Update)> Session<R> {
         }
         // Reconnecting clients can always obtain a snapshot or delta. Keep
         // entry sequence numbers, media locations and command deduplication.
+        // Images are kept by the entries showing them, which may be away.
+        if !self.shelf.holds() {
+            self.media.release_cached_images(
+                &self.transcript,
+                self.keep.as_ref().is_some_and(super::keep::Keep::kept),
+            );
+        }
         self.log = Default::default();
         self.log_bytes = 0;
-        self.media.release_cached_images(
-            &self.transcript,
-            self.keep.as_ref().is_some_and(super::keep::Keep::kept),
-        );
         self.idle.trim = None;
+        self.shelve_later(now);
         crate::memory::release();
         if self.idle.sleep.is_none_or(|at| now < at) {
             return false;
         }
+        self.unshelve();
         self.idle.sleep = self.idle.interval.and_then(|after| now.checked_add(after));
         let (Some(agent @ (Agent::Codex | Agent::Claude)), Some(session)) =
             (self.config.harness, self.acp_session.as_ref())

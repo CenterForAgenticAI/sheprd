@@ -252,7 +252,7 @@ impl Harness {
             conn: ConnId(conn),
             delta,
             local,
-            outbox,
+            outbox: outbox.into(),
             since,
         }));
         receiver

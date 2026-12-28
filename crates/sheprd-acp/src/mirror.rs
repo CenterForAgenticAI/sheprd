@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::bounded;
 use sheprd_chat_protocol::{
     Change, Command, CommandId, Cursor, EndpointId, EntryId, MAX_IMAGE_DATA, Rejection,
     ServerMessage, Transcript, VERSION,
@@ -71,7 +71,7 @@ struct MirrorClient {
     caps: ClientCaps,
     floor: Option<EntryId>,
     media_budget: MediaBudget,
-    outbox: Sender<ServerMessage>,
+    outbox: crate::session::Outbox,
 }
 
 pub(crate) struct Mirror {

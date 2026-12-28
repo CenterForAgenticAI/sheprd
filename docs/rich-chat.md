@@ -314,15 +314,19 @@ environment of `sheprd-acp` fixes the time for that chat instead.
 `sheprd chat list` shows such chats as `frozen`, and `--json` as `asleep`.
 
 The agent and its helpers stop. The chat's own `sheprd-acp` keeps running, so
-the pane, draft, watches, and side panels stay. Ten seconds after the last
-request to a frozen chat, it moves the conversation from memory to a private,
-already deleted file in the thread folder and returns the memory to the system. The next
-request, prompt, or news from a watch reads it back first. If the file cannot
-be written, the conversation stays in memory.
+the pane, draft, watches, and side panels stay.
 
-On all hosts, an idle chat releases the replay log and cached image copies
-after five minutes. Reconnecting clients can request a snapshot or delta.
-The live transcript and image locations remain available.
+On all hosts and with every agent, an idle chat also lets go of its own
+memory, whether or not its agent sleeps. After five minutes without use it
+releases the replay log and cached image copies, and moves the conversation
+from memory to a private, already deleted file in the thread folder. A frozen
+chat does this ten seconds after it freezes. The next request, prompt, agent
+message, or watch update reads the conversation back first, and it goes away
+again ten seconds after a client only looked. If the file cannot be written, or
+the chat keeps no thread, the conversation stays in memory. The view in the
+chat's own terminal drops its copy after a minute without activity and asks
+for a new one on the next key press or change. Reconnecting clients can
+request a snapshot or delta.
 
 ## Resuming an earlier session
 

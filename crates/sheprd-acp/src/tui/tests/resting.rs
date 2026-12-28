@@ -72,3 +72,12 @@ fn a_resting_view_follows_what_no_entry_is_part_of() {
     assert!(matches!(view.receive(news), Received::Applied));
     assert!(view.resting);
 }
+
+#[test]
+fn an_idle_view_rests_later_than_a_sleeping_one_and_a_busy_one_never() {
+    let mut view = View::default();
+    let idle = rest_after(&view, "idle").unwrap();
+    assert_eq!(rest_after(&view, "working"), None);
+    view.transcript.asleep = true;
+    assert!(rest_after(&view, "idle").unwrap() < idle);
+}

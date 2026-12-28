@@ -1,5 +1,5 @@
-//! While the agent sleeps, the conversation waits on disk instead of in
-//! memory. Everything else stays, so the chat keeps its pane, its clients,
+//! While a chat goes unused, whether or not its agent sleeps, the
+//! conversation waits on disk instead of in memory. Everything else stays, so the chat keeps its pane, its clients,
 //! its draft, its watches, and its place in the thread.
 //!
 //! Every input brings the conversation back before it is handled, and so do
@@ -19,7 +19,7 @@ use sheprd_chat_protocol::{Change, Entry, EntryId, NoticeLevel};
 
 use super::{Session, Update};
 
-/// How long after its last input a sleeping chat puts its conversation
+/// How long after its last input a chat at rest puts its conversation
 /// away: a client that attaches often asks for more right after.
 const AFTER: Duration = Duration::from_secs(10);
 
@@ -64,9 +64,9 @@ fn read(mut file: File) -> std::io::Result<Entries> {
 }
 
 impl<R: FnMut(Update)> Session<R> {
-    /// Starts the wait again, for a chat whose agent sleeps.
+    /// Starts the wait again, for a chat at rest.
     pub(super) fn shelve_later(&mut self, now: Instant) {
-        self.shelf.due = self.transcript.asleep.then(|| now + AFTER);
+        self.shelf.due = self.rests().then(|| now + AFTER);
     }
 
     /// Puts the conversation away once it is due. One that cannot be
@@ -76,14 +76,14 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         self.shelf.due = None;
+        if !self.rests() || self.shelf.holds() {
+            return;
+        }
         // The thread's own folder is private and on disk, where the system's
         // temporary one may itself be memory.
         let Some(keep) = self.keep.as_mut() else {
             return;
         };
-        if !self.transcript.asleep || self.shelf.holds() {
-            return;
-        }
         let mut entries = Entries {
             transcript: std::mem::take(&mut self.transcript.entries),
             ..Entries::default()
