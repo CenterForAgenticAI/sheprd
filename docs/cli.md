@@ -833,7 +833,7 @@ reconnecting.
 #### Approve and watch from iPhone
 
 Use matching builds of the helper, Sheprd Remote Control daemon and iOS
-app. Pair your iPhone with the Mac in Sheprd first. Before starting the
+app. An older one can’t show a **Read app windows** request, and refuses it. Pair your iPhone with the Mac in Sheprd first. Before starting the
 helper's sharing window, click **Find phones** and choose one paired device
 under **Approve and watch**. Check the device name and ID. **This Mac only**
 is the default each time. No agent token goes on the phone.

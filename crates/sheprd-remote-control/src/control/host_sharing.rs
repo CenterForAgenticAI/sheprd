@@ -4,12 +4,33 @@ use super::DeviceId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// What a session is for when it neither views nor controls the display.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Reads the windows of apps.
+    Apps,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     pub id: Uuid,
     pub label: String,
-    pub control: bool,
+    /// Whether it controls the display or only views it. Left out when it does
+    /// neither: a phone that knows no other access then fails to read the
+    /// request, rather than ask its owner to approve the wrong one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
     pub active: bool,
+}
+
+impl Session {
+    /// Whether it says one thing it is for.
+    pub(crate) fn is_clear(&self) -> bool {
+        self.control.is_some() != self.access.is_some()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

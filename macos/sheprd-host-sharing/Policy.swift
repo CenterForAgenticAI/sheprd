@@ -68,8 +68,12 @@ struct SharingPolicy {
     func phoneSession(now: TimeInterval) -> [String: Any]? {
         guard running, !needsExpiry(now: now), let who = active ?? pending,
               let grant = grants[who.token] else { return nil }
-        return ["id": requestID.uuidString, "label": grant.label,
-                "control": grant.access == .control, "active": active != nil]
+        var session: [String: Any] = ["id": requestID.uuidString, "label": grant.label, "active": active != nil]
+        // A phone that knows only viewing and control must not show this as
+        // either: without `control` it refuses the request.
+        if grant.access == .apps { session["access"] = grant.access.rawValue }
+        else { session["control"] = grant.access == .control }
+        return session
     }
 
     func canWatch(_ id: UUID, now: TimeInterval) -> Bool {

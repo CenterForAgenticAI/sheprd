@@ -97,8 +97,8 @@ struct HostSharingScreen: View {
                 if let session = status.session {
                     if session.active {
                         Section("Active session") {
-                            Label(session.label, systemImage: session.control ? "keyboard" : "eye")
-                            Text(session.control ? "Viewing and controlling this Mac" : "Viewing the main display")
+                            Label(session.label, systemImage: session.symbol)
+                            Text(session.activity)
                             if watching != nil {
                                 Button { expanded = true } label: {
                                     picture
@@ -111,12 +111,16 @@ struct HostSharingScreen: View {
                                 .buttonStyle(.plain)
                                 .disabled(image == nil)
                                 .accessibilityLabel("Expand live display")
+                                if session.access == .apps {
+                                    Text("This is the Mac’s main display. The agent sees single windows, also ones hidden here.")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     } else {
                         Section("Approval requested") {
                             BannerCard(
-                                symbol: session.control ? "keyboard" : "eye",
+                                symbol: session.symbol,
                                 tint: Tokens.Tone.attention,
                                 title: session.label,
                                 message: session.warning
@@ -143,7 +147,7 @@ struct HostSharingScreen: View {
         .confirmationDialog("Allow access to \(host)?", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible, presenting: confirmation) { session in
-            Button(session.control ? "Allow view and control" : "Allow viewing") { submit(.allow(session.id)) }
+            Button(session.approval) { submit(.allow(session.id)) }
         } message: { session in Text("\(session.label) · \(session.warning)") }
     }
 
@@ -249,9 +253,36 @@ struct HostSharingScreen: View {
 }
 
 private extension HostSharingStatus.Session {
+    var symbol: String {
+        switch access {
+        case .view: "eye"
+        case .apps: "macwindow"
+        case .control: "keyboard"
+        }
+    }
+
+    var activity: String {
+        switch access {
+        case .view: "Viewing the main display"
+        case .apps: "Reading app windows"
+        case .control: "Viewing and controlling this Mac"
+        }
+    }
+
+    var approval: String {
+        switch access {
+        case .view: "Allow viewing"
+        case .apps: "Allow reading app windows"
+        case .control: "Allow view and control"
+        }
+    }
+
     var warning: String {
-        control ? "Can see the main display and use your keyboard and mouse in any app, including Terminal."
-                : "Can see your main display, including private windows and notifications."
+        switch access {
+        case .view: "Can see your main display, including private windows and notifications."
+        case .apps: "Can read the text and take pictures of windows in most apps, such as mail and messages, also hidden ones. Can’t click or type."
+        case .control: "Can see the main display and use your keyboard and mouse in any app, including Terminal."
+        }
     }
 }
 

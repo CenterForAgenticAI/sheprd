@@ -107,11 +107,15 @@ precondition(Set(windows.grants.values.map(\.bridgeScope)) == ["temporary-apps:r
 windows.begin(now: 0)
 precondition(!windows.endsOnLocalInput)
 precondition(windows.request(reader, now: 1) == .active)
+let told = windows.phoneSession(now: 2)
+precondition(told?["access"] as? String == "apps" && told?["control"] == nil)
 precondition(windows.authorize(reader, for: .apps, now: 2) && !windows.endsOnLocalInput)
 precondition(!windows.authorize(reader, for: .view, now: 3) && !windows.authorize(reader, for: .control, now: 3))
 windows.release(reader)
 for who in [trusted, observer] {
     precondition(windows.request(who, now: 4) == .active)
+    let told = windows.phoneSession(now: 5)
+    precondition(told?["control"] as? Bool == (who == trusted) && told?["access"] == nil)
     precondition(!windows.authorize(who, for: .apps, now: 5) && windows.endsOnLocalInput)
     windows.release(who)
 }
