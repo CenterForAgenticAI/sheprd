@@ -393,20 +393,21 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
             }
             Some(EntryKind::User {
                 guest: None,
-                text: text(body, MAX_TEXT),
+                text: text(&redact::secrets(body), MAX_TEXT),
                 files: 0,
                 note: None,
             })
         }
         EntryKind::Agent { text: body } => {
             let redacted = redact::private_fields(body);
-            let limit = if has_luau_component_fence(&redacted) {
+            let scrubbed = redact::secrets(&redacted);
+            let limit = if has_luau_component_fence(&scrubbed) {
                 MAX_COMPONENT_TEXT
             } else {
                 MAX_TEXT
             };
             Some(EntryKind::Agent {
-                text: text(&redacted, limit),
+                text: text(&scrubbed, limit),
             })
         }
         EntryKind::Tool(tool) if content.tools => {
@@ -417,7 +418,9 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
                     break;
                 }
                 if let ToolContent::Text { text: body } = item {
-                    let body = text(body, remaining);
+                    // Mask credentials before truncating, so a cut can never
+                    // leave a secret's leading bytes exposed.
+                    let body = text(&redact::secrets(body), remaining);
                     remaining = remaining.saturating_sub(body.len());
                     visible.push(ToolContent::Text { text: body });
                 }
@@ -430,7 +433,7 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
                 parent: None,
                 started_ms: None,
                 status: tool.status,
-                title: text(&tool.title, 256),
+                title: text(&redact::secrets(&tool.title), 256),
             }))
         }
         // Explicit exclusions, so a new content variant requires a decision.

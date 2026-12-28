@@ -4,10 +4,22 @@
 //! `dest:`. Every guest-facing copy of a reply, live, paged, static, or
 //! drawn on a link card, is built from the projection that calls this, so
 //! no guest's browser ever holds them.
+//!
+//! [`secrets`] is the second pass: interaction blocks only cover credentials
+//! the agent deliberately surfaced, but a tool's arguments or output can carry
+//! one a command happened to print (an exported `TOKEN`, an `Authorization`
+//! header, a pasted key). It masks well-known credential shapes and
+//! `key = value` pairs whose key names a secret, in tool output and in the
+//! messages themselves, so a share never leaks a live credential.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
+use regex::{Captures, Regex};
 use sheprd_chat_protocol::directive::{self, Directive, Interaction};
+
+/// Written in place of a detected secret in a guest-facing copy.
+const MASK: &str = "[redacted]";
 
 /// `text` without the private fields of its sign-in, 2FA, and secret
 /// blocks; borrowed when it has none. Inside such a block a field is
@@ -97,6 +109,104 @@ impl Fence {
     }
 }
 
+/// Credential shapes masked whole: provider token prefixes, JWTs, and PEM
+/// private-key blocks. Each alternative is a self-contained secret, so the
+/// entire match is replaced. The leading `(?s)` lets the PEM branch's `.`
+/// span the body's newlines; no other branch uses `.`. A PEM block with no
+/// `END` marker (truncated or still streaming) is masked to end of text, so a
+/// cut key body cannot leak.
+// A constant pattern exercised by this module's tests, so it always compiles;
+// keeping it infallible means the share filter is never silently absent.
+#[allow(clippy::expect_used)]
+static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?s)-----BEGIN[A-Z ]*PRIVATE KEY-----.*?(?:-----END[A-Z ]*PRIVATE KEY-----|\z)",
+        r"|gh[opsur]_[A-Za-z0-9]{36,}",               // GitHub tokens
+        r"|github_pat_[A-Za-z0-9_]{40,}",             // GitHub fine-grained PAT
+        r"|xox[baprs]-[A-Za-z0-9-]{10,}",             // Slack
+        r"|sk-[A-Za-z0-9_-]{20,}",                    // OpenAI / Anthropic
+        r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}", // Stripe secret keys
+        r"|glpat-[A-Za-z0-9_-]{20}",                  // GitLab PAT
+        r"|AIza[A-Za-z0-9_-]{35}",                    // Google API key
+        r"|A(?:KIA|SIA|GPA|IDA|ROA)[A-Z0-9]{16}",     // AWS access-key id
+        r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", // JWT
+    ))
+    .expect("static token regex compiles")
+});
+
+/// `key = value`, `Authorization:`, and `scheme://user:pass@host` pairs whose
+/// value is a credential. The surrounding text is kept and only the value is
+/// masked, so a guest still sees that a secret was set, not its value. The
+/// value is one of these capture groups, of which exactly one matches:
+/// 1 the `Authorization` token, 2/3 a double/single-quoted value, 4 an
+/// unquoted value, 5 a URL password. The key branch matches a credential word
+/// even inside a longer identifier (`PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`),
+/// tolerates an optional quote (JSON/dict forms), and a quoted value may hold
+/// spaces (a passphrase); an unquoted value keeps a length floor to stay off
+/// ordinary words.
+// Constant, test-covered pattern; see the note on `TOKENS`.
+#[allow(clippy::expect_used)]
+static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?i)\\?["']?authorization\\?["']?\s*[:=]\s*\\?["']?(?:bearer|basic|token)\s+"#,
+        r#"([A-Za-z0-9._~+/=-]{8,})"#,
+        r#"|(?i)[a-z0-9_]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key"#,
+        r#"|client[_-]?secret|private[_-]?key|credentials?|auth[_-]?token)[a-z0-9_]*"#,
+        r#"\\?["']?\s*[:=]\s*\\?(?:"([^"]+)"|'([^']+)'|([^\s"']{6,}))"#,
+        r#"|[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/@]+)@"#,
+    ))
+    .expect("static pair regex compiles")
+});
+
+/// `text` with anything that looks like a live credential masked: provider
+/// tokens, JWTs, and PEM keys as [`MASK`], and the value of a secret-named
+/// `key = value`, `Authorization`, or URL-credentials pair likewise. Borrowed
+/// unchanged when it holds none. Conservative by design — it keys off known
+/// shapes and secret-named keys rather than entropy, so ordinary output
+/// (hashes, base64 blobs, ids) is left intact and the rare false positive only
+/// over-masks. `TOKENS` runs first so a whole key/token is masked before the
+/// pair pass could otherwise mask only its first word and strand the rest.
+pub(super) fn secrets(text: &str) -> Cow<'_, str> {
+    let tokens = TOKENS.replace_all(text, MASK);
+    match PAIRS.replace_all(&tokens, mask_pair_value) {
+        // The pair pass changed nothing: return the token pass as is, which is
+        // still borrowed from `text` when neither pass matched.
+        Cow::Borrowed(_) => tokens,
+        Cow::Owned(out) => Cow::Owned(out),
+    }
+}
+
+/// Replaces a matched pair's value with [`MASK`], keeping the text around it
+/// (key, separator, and any closing quote or `@`). Leaves an empty or obvious
+/// non-secret literal untouched.
+fn mask_pair_value(caps: &Captures<'_>) -> String {
+    let Some(whole) = caps.get(0) else {
+        return String::new();
+    };
+    // Exactly one value group matches; if none somehow did, mask the whole
+    // pair rather than leak it.
+    let Some(value) = (1..=5).find_map(|group| caps.get(group)) else {
+        return MASK.to_owned();
+    };
+    if value.as_str().is_empty() || is_benign(value.as_str()) {
+        return whole.as_str().to_owned();
+    }
+    let span = whole.as_str();
+    let start = value.start() - whole.start();
+    let end = value.end() - whole.start();
+    format!("{}{MASK}{}", &span[..start], &span[end..])
+}
+
+/// Whether a captured value is a literal common enough that masking it would
+/// only add noise, or is already masked.
+fn is_benign(value: &str) -> bool {
+    value.contains(MASK)
+        || matches!(
+            value.to_ascii_lowercase().as_str(),
+            "true" | "false" | "null" | "none" | "nil" | "yes" | "no" | "undefined" | "disabled"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::private_fields;
@@ -175,5 +285,182 @@ mod tests {
             private_fields(":::oauth Sign in\ncode: SECRET\n:::\ncode: shown")
                 .ends_with(":::\ncode: shown")
         );
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::{MASK, secrets};
+
+    /// Builds a secret-shaped fixture from fragments so no contiguous
+    /// credential literal is committed — push protection and secret scanners
+    /// read file bytes, while the scanner under test sees the whole value at
+    /// runtime. None of these are real credentials.
+    fn joined(parts: &[&str]) -> String {
+        parts.concat()
+    }
+
+    fn begin_key() -> String {
+        joined(&["-----BEGIN OPENSSH ", "PRIVATE KEY-----"])
+    }
+
+    fn end_key() -> String {
+        joined(&["-----END OPENSSH ", "PRIVATE KEY-----"])
+    }
+
+    #[test]
+    fn masks_provider_token_shapes_whole() {
+        for token in [
+            joined(&["ghp_", "0123456789abcdefghijklmnopqrstuvwxyz"]),
+            joined(&[
+                "github_pat_",
+                "11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ0123456789",
+            ]),
+            joined(&["xoxb-1234", "56789012-abcdefghijklmnop"]),
+            joined(&["sk-", "ant-api03-abcdefABCDEF0123456789_long"]),
+            joined(&["sk_live_", "abcdefghijklmnop0123"]),
+            joined(&["glpat-", "ABCDEFGHIJ1234567890"]),
+            joined(&["AIza", "SyA0123456789abcdefghijklmnopqrstuvw"]),
+            joined(&["AKIA", "IOSFODNN7EXAMPLE"]),
+            joined(&[
+                "eyJhbGciOiJIUzI1NiJ9",
+                ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefGHIJKLmnop",
+            ]),
+        ] {
+            let line = format!("the value was {token} apparently");
+            let out = secrets(&line);
+            assert!(!out.contains(&token), "{token} survived in {out}");
+            assert!(out.contains(MASK), "no mask for {token}: {out}");
+        }
+    }
+
+    #[test]
+    fn masks_pem_private_key_blocks_across_lines() {
+        let key_body = joined(&["b3BlbnNzaC1r", "ZXktdjEAAAAABG5vbmUAAAAEbm9uZQ"]);
+        let body = format!("before\n{}\n{key_body}\n{}\nafter", begin_key(), end_key(),);
+        let out = secrets(&body);
+        assert!(!out.contains(&key_body), "key body survived: {out}");
+        assert!(out.starts_with("before\n") && out.ends_with("\nafter"));
+        assert!(out.contains(MASK));
+    }
+
+    #[test]
+    fn masks_a_pem_key_even_when_assigned_to_a_variable() {
+        // The ordering bug: a pair pass alone would mask only `-----BEGIN` and
+        // strand the key body. TOKENS must run first and mask the whole block.
+        let key_body = joined(&["MIIBVAIBADANBgkq", "hkiG9w0BAQEFAASCAT4"]);
+        let line = format!(
+            r#"PRIVATE_KEY="{}\n{key_body}\n{}""#,
+            begin_key(),
+            end_key()
+        );
+        let out = secrets(&line);
+        assert!(!out.contains(&key_body), "key body survived: {out}");
+        assert!(out.contains("PRIVATE_KEY=") && out.contains(MASK));
+    }
+
+    #[test]
+    fn masks_a_truncated_pem_block_with_no_end_marker() {
+        let key_body = joined(&["c3RyZWFtaW5n", "a2V5Ym9keXdpdGhvdXRlbmQ"]);
+        let line = format!("{}\n{key_body}", begin_key());
+        let out = secrets(&line);
+        assert!(
+            !out.contains(&key_body),
+            "truncated key body survived: {out}"
+        );
+        assert!(out.contains(MASK));
+    }
+
+    #[test]
+    fn masks_only_the_value_of_a_secret_named_pair() {
+        let cases = [
+            (
+                format!(
+                    "export GITHUB_TOKEN={}",
+                    joined(&["ghp_secret", "value0123longxyz"])
+                ),
+                "GITHUB_TOKEN=",
+                joined(&["ghp_secret", "value0123longxyz"]),
+            ),
+            (
+                "PGPASSWORD=hunter2hunter psql".to_owned(),
+                "PGPASSWORD=",
+                "hunter2hunter".to_owned(),
+            ),
+            (
+                "AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG".to_owned(),
+                "AWS_SECRET_ACCESS_KEY:",
+                "wJalrXUtnFEMI".to_owned(),
+            ),
+            (
+                r#"api_key = "abcdef123456""#.to_owned(),
+                "api_key =",
+                "abcdef123456".to_owned(),
+            ),
+            (
+                "Authorization: Bearer abcdef.ghijkl.mnopqr".to_owned(),
+                "Authorization: Bearer ",
+                "abcdef.ghijkl.mnopqr".to_owned(),
+            ),
+        ];
+        for (line, kept, gone) in cases {
+            let out = secrets(&line);
+            assert!(out.contains(kept), "key dropped from {line:?}: {out}");
+            assert!(!out.contains(&gone), "value survived in {line:?}: {out}");
+            assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn masks_quoted_json_dict_and_spaced_values() {
+        for (line, gone) in [
+            (r#"{"api_token": "abcdef123456"}"#, "abcdef123456"),
+            (r#"{'secret': 'topsecret1'}"#, "topsecret1"),
+            // A quoted value may hold spaces (a passphrase); mask all of it.
+            (
+                r#"password = "correct horse battery""#,
+                "correct horse battery",
+            ),
+        ] {
+            let out = secrets(line);
+            assert!(!out.contains(gone), "value survived in {line:?}: {out}");
+            assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn masks_the_password_in_url_credentials() {
+        let out = secrets("clone https://alice:s3cr3tpass@github.com/org/repo.git");
+        assert!(!out.contains("s3cr3tpass"), "url password survived: {out}");
+        // Scheme, user, and host are kept.
+        assert!(out.contains("https://alice:") && out.contains("@github.com/org/repo.git"));
+        assert!(out.contains(MASK));
+    }
+
+    #[test]
+    fn leaves_ordinary_output_untouched_and_borrowed() {
+        for line in [
+            "Compiling sheprd-remote-control v0.1.0",
+            "commit 29668196ab6f on branch main",
+            "primary key: id (integer not null)",
+            "sha256: e3b0c44298fc1c149afbf4c8996fb924",
+            "tokens used: 1234 of 200000",
+            "password required: false",
+            "cloning https://github.com/org/repo.git",
+        ] {
+            assert!(
+                matches!(secrets(line), std::borrow::Cow::Borrowed(text) if text == line),
+                "unexpectedly rewrote {line:?} -> {:?}",
+                secrets(line),
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_benign_literals_after_a_secret_key() {
+        // A secret-named key set to an obvious non-secret keeps its value
+        // (the pair still matches, so the result is owned, not borrowed).
+        assert_eq!(secrets("password: disabled").as_ref(), "password: disabled");
+        assert_eq!(secrets("token=false").as_ref(), "token=false");
     }
 }
