@@ -186,6 +186,7 @@ fn a_custom_command_runs_from_a_catalog_default_keystroke(cx: &mut gpui::TestApp
         let (endpoint, mut server) = connected_endpoint("ssh:fixture");
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
+                view.choose_herdr_1_for_test();
                 view.endpoints.truncate(1);
                 view.endpoints.push(endpoint);
                 view.selected_endpoint = 1;

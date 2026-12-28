@@ -560,10 +560,7 @@ impl SheprdWindow {
                 });
             }
             if action == WorkspaceAction::NewWorkspace {
-                crate::worktree_landing::Remembered::record_space_backend(
-                    crate::config::TerminalBackend::Herdr,
-                    cx,
-                );
+                self.record_space_backend(crate::config::TerminalBackend::Herdr, cx);
             }
             Ok(Submission::Queued {
                 focus_changed: action != WorkspaceAction::Rename,

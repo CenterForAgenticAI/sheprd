@@ -12,7 +12,7 @@ mod tests;
 
 use std::{sync::Arc, time::Duration};
 
-pub use choice::{TerminalBackend, WorktreeBackend};
+pub use choice::{SavedBackend, TerminalBackend, WorktreeBackend};
 pub use error::{Error, Result};
 pub use history::{
     CopyMotion, History, HistoryAnswer, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Matches,
