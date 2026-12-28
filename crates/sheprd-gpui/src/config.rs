@@ -274,6 +274,8 @@ pub struct Config {
     pub(crate) icon_font_missing: bool,
     /// The floating inbox of waiting agents.
     pub inbox: crate::inbox::InboxConfig,
+    /// Whether `sheprd-notify` starts the app again when it is not running.
+    pub keep_running: bool,
     /// Whether a terminal selection stays highlighted, and readable by
     /// selection tools, after it is copied.
     pub keep_selection_after_copy: bool,
@@ -497,9 +499,10 @@ impl Default for Config {
             gitlab: GitLabConfig::default(),
             header_layout: HeaderLayout::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
-            herdr_2_terminals: false,
+            herdr_2_terminals: matches!(herdr_2::DEFAULT_BACKEND, TerminalBackend::Core),
             icon_font_missing: false,
             inbox: crate::inbox::InboxConfig::default(),
+            keep_running: true,
             keep_selection_after_copy: true,
             keybinding_overrides: BTreeMap::new(),
             keybindings: Keymap::default(),
@@ -564,7 +567,7 @@ impl Default for Config {
             tabs: font(monospace, 12.0),
             teleport: TeleportConfig::default(),
             terminal: font(monospace, 14.0),
-            terminal_backend: TerminalBackend::Herdr,
+            terminal_backend: herdr_2::DEFAULT_BACKEND,
             terminal_padding: Padding::default(),
             theme: "Default".into(), // i18n: data
             traces: sheprd_traces::Settings::default(),
@@ -967,12 +970,9 @@ impl Config {
         config.remote = settings.remote;
         config.open_files_in = settings.open_files_in;
         config.editor_command = settings.editor_command;
+        config.keep_running = settings.keep_running.unwrap_or(true);
         config.keep_selection_after_copy = settings.keep_selection_after_copy.unwrap_or(true);
-        config.terminal_backend = TerminalBackend::selected(
-            settings.terminal_backend,
-            settings.herdr_2_terminals.unwrap_or(false),
-            cfg!(feature = "tmux"),
-        );
+        config.terminal_backend = herdr_2::backend(settings.terminal_backend);
         config.herdr_2_terminals = config.terminal_backend == TerminalBackend::Core;
         config.herdr_2_scrollback = herdr_2::scrollback(settings.herdr_2_scrollback);
         for (name, font, settings) in [

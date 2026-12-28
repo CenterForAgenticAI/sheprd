@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
     Agent, Entry, EntryId, EntryKind, Guest, TurnEnd,
     handoff::{self, Handoff, Scope},
@@ -25,7 +26,7 @@ pub(super) enum Joining {
 
 /// Where an agent left the conversation: its session, and the last entry
 /// it saw.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Left {
     seen: EntryId,
     session: String,
@@ -63,6 +64,16 @@ pub(super) struct Thread {
     /// has not reached it yet; `None` once a turn carrying it was taken (or
     /// for the chat's first agent), when it has seen the whole transcript.
     undelivered: Option<Joining>,
+}
+
+/// The part a program taking the chat over needs ([`super::handover`]).
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub(super) struct Carried {
+    before: Option<Agent>,
+    first_prompt: Option<String>,
+    first_guest: Option<Guest>,
+    held: Vec<Agent>,
+    left: Vec<(Agent, Left)>,
 }
 
 fn first_user_prompt(entries: &[Entry]) -> Option<(String, Option<Guest>)> {
@@ -106,6 +117,47 @@ impl Thread {
 
     pub(super) fn first_prompt(&self) -> Option<&str> {
         self.first_prompt.as_deref()
+    }
+
+    /// Whether the current agent knows the whole conversation, with no
+    /// handoff still to reach it.
+    pub(super) fn settled(&self) -> bool {
+        self.arrival.is_none()
+            && self.handoff.is_none()
+            && self.in_flight.is_none()
+            && self.joining.is_none()
+            && self.undelivered.is_none()
+            && !self.replaying
+    }
+
+    /// What a settled thread holds; `saved` gives the id an entry has in the
+    /// kept thread, which stays when the shown ones change.
+    pub(super) fn carried(&self, saved: impl Fn(EntryId) -> EntryId) -> Carried {
+        Carried {
+            before: self.before,
+            first_prompt: self.first_prompt.clone(),
+            first_guest: self.first_guest.clone(),
+            held: self.held.clone(),
+            left: self
+                .left
+                .iter()
+                .map(|(agent, left)| {
+                    let left = Left {
+                        seen: saved(left.seen),
+                        session: left.session.clone(),
+                    };
+                    (*agent, left)
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn carry(&mut self, carried: Carried) {
+        self.before = carried.before;
+        self.first_prompt = carried.first_prompt;
+        self.first_guest = carried.first_guest;
+        self.held = carried.held;
+        self.left = carried.left.into_iter().collect();
     }
 
     /// Whether a prompt has reached an agent or a loaded session brought

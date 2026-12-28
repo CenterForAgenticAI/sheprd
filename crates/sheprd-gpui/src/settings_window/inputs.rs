@@ -554,7 +554,7 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.voice_sheet_key(event, window, cx) {
+        if self.voice_sheet_key(event, window, cx) || self.webhooks_how_key(event, window, cx) {
             return;
         }
         let key = event.keystroke.key.as_str();

@@ -56,6 +56,10 @@ fn help_wins_over_every_other_argument() {
 #[test]
 fn app_window_and_ui_commands() {
     assert_eq!(
+        command(&["app", "start"]),
+        ControlCommand::App(AppCommand::Start)
+    );
+    assert_eq!(
         command(&["app", "quit"]),
         ControlCommand::App(AppCommand::Quit)
     );

@@ -77,8 +77,10 @@ sheprd COMMAND --help      # one command
 For app-kept work and tab commands from remote Herdr 2 terminals, the managed
 shim supports scoped `tab [list]` and `tab close-finished [ID...] [--dry-run]`,
 notes, mute/status, worktree dialogs/listing, `worktree create --yes`, setup/run scripts, checkpoint
-restore, Teleport, and fan-out with scoped replies and the same confirmation
-policy. See [the remote work contract](remote-core-work.md) for host/window
+restore, Teleport, `chat new`, and fan-out with scoped replies and the same confirmation
+policy. A full `sheprd` installed on that host sends the same commands the same
+way when no app there serves the caller, so `sheprd chat new` works in a chat
+whichever computer shows it. See [the remote work contract](remote-core-work.md) for host/window
 identity, bounds, cancellation, and the full-binary-only Git commands. Remote
 tab and notes listings are restricted to the caller's workspace/host.
 
@@ -304,8 +306,8 @@ that chat.
 | `scripts [list]` | The repository's `.herdr/worktree.toml` scripts (no app needed) |
 | `scripts setup\|run` | Run one in a new tab; an unseen script still asks first. Setup first copies the ignored files `.worktreeinclude` names from the main checkout. Archive removes the worktree, so it stays behind the app's delete dialog |
 | `teleport --to HOST` | Open the teleport dialog for your linked worktree, reviewing HOST. Choose a project if prompted, optionally select ignored files, then click to confirm or press F6 followed by Enter |
-| `teleport --to auto\|HOST --when-idle --yes` | Move your own linked worktree without the dialog, to the host with the most room or to HOST, when the person [allows it](../website/docs/teleport.md#automatic-moves). Only for an agent in a Sheprd chat, as the last thing of its turn: it answers at once, and the move waits until every agent in the worktree is idle. Then the load is read again and the settings, the load and the limits decide, not the answer you got. The chat goes on by itself on the other host, or here when the move is refused or fails, and is told which, once. One move waits per worktree, for 30 minutes at most; quitting Sheprd drops it, which the chat is told once Sheprd runs again. Without `--when-idle` a working chat refuses the move, and the move is dropped if the command stops waiting. Exits 1 with the reason when it is off, HOST is not allowed, or nobody could be told; 6 when the worktree has one already |
-| `teleport --to auto\|HOST --dry-run` | What would be decided now, and why; nothing moves or is recorded. `--json` gives `from`, `to` (`null` when it would stay) and `reason`. Waits up to 40 seconds for the hosts' load. `--to auto` alone opens the dialog on the host it picks |
+| `teleport --to auto\|HOST --when-idle --yes` | Move your own linked worktree without the dialog, to the host with the most room or to HOST, unless the person [turned it off](../website/docs/teleport.md#automatic-moves). The first time work would move to a host, a card asks the person, for 5 minutes at most; an answer counts from then on. Small ignored files, such as `.env`, go along. Only for an agent in a Sheprd chat, as the last thing of its turn: it answers at once, and the move waits until every agent in the worktree is idle. Then the load is read again and the settings, the load and the limits decide, not the answer you got. The chat goes on by itself on the other host, or here when the move is refused or fails, and is told which, once. One move waits per worktree, for 30 minutes at most; quitting Sheprd drops it, which the chat is told once Sheprd runs again. Without `--when-idle` a working chat refuses the move, and the move is dropped if the command stops waiting; it does not wait for the person's answer either, and leaves the question on the card. Exits 1 with the reason when it is off, the person refused HOST, or nobody could be told; 6 when the worktree has one already |
+| `teleport --to auto\|HOST --dry-run` | What would be decided now, and why; nothing moves or is recorded. `--json` gives `from`, `to` (`null` when it would stay) and `reason`, which says when the person has yet to allow the host. Waits up to 40 seconds for the hosts' load. `--to auto` alone opens the dialog on the host it picks |
 | `teleport status`, `teleport cancel` | Your worktree's automatic move (`queued`, `deciding`, `moving`), or how the last one ended (`moved`, `stayed`); exits 4 when there is none. `cancel` drops one that waits, or stops one under way before its work runs on the other host |
 | `fan-out PROMPT [--agent KIND[:N]]...` | Open the fan-out dialog prefilled; you start it there |
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
@@ -451,8 +453,9 @@ not take it either.
 | `diagnostics bundle PATH` | A redacted report for a bug, with the newest crash reports (no app needed) |
 
 `config set` and `config unset` refuse the `[teleport]` keys (`auto_moves`,
-`auto_move_hosts`), whoever runs them: only the person lets agents [move
-worktrees by themselves](../website/docs/teleport.md#automatic-moves), in
+`auto_move_allowed_hosts`, `auto_move_refused_hosts`), whoever runs them: only the
+person lets agents [move worktrees by
+themselves](../website/docs/teleport.md#automatic-moves), when a card asks or in
 **Settings > General > Automatic moves**. `config get` still reads them.
 
 Find a setting by what it does, then use its dotted key with `config get` or

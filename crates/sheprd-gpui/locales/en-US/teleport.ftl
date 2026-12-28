@@ -87,6 +87,7 @@ teleport-cancel = Cancel
 teleport-warning-started-afresh = { $agent } started afresh: { $error }
 teleport-warning-envrc = The repository tracks .envrc, so GH_TOKEN was not added; git pull and push still work
 teleport-warning-github = GitHub access was not set up: { $error }
+teleport-warning-ignored-files = Ignored files were not copied: { $error }
 teleport-warning-no-note-from = No handoff note from { $pane }: { $error }
 teleport-warning-no-note = No handoff note: { $error }
 teleport-warning-missing = { $program } is not installed on { $host }
@@ -116,7 +117,8 @@ teleport-change-host = Change host
 
 # Why a worktree an agent asked to move by itself stays where it is. $host is
 # a device's name.
-teleport-stay-off = Automatic moves are off. The person can allow them in Settings > General > Automatic moves.
+teleport-stay-off = Automatic moves are off. The person can turn them on in Settings > General > Automatic moves.
+teleport-stay-not-answered = { $host } has clearly more room, but the person has not answered yet whether worktrees may move there by themselves. The question stays on screen, and the answer counts for later moves.
 teleport-stay-history = The record of earlier automatic moves cannot be read or saved, so nothing moves. The person can check that Sheprd’s state folder can be written to. If automatic-moves.json in it is damaged, quitting Sheprd and deleting that file starts a new record, but also clears the limits kept from the last 24 hours.
 teleport-stay-unnamed = Sheprd cannot tell this worktree’s moves apart, because its repository, branch or a device has no name or one that is too long. So its limits cannot be kept, and it does not move by itself.
 teleport-stay-cooldown = An automatic move of this worktree began a short time ago, whether or not it finished. Another one can begin in { $minutes ->
@@ -129,7 +131,7 @@ teleport-stay-daily-limit = Automatic moves of this worktree already began { $mo
 } in the last 24 hours, counting those that did not finish.
 teleport-stay-source-unknown = The load of this device is not known yet.
 teleport-stay-source-not-busy = This device is not busy, so the worktree stays here.
-teleport-stay-no-allowed-host = No other device that is allowed for automatic moves can take this worktree now.
+teleport-stay-no-allowed-host = No other device that automatic moves may use can take this worktree now.
 teleport-stay-target-unknown = The load of the allowed devices is not known yet.
 teleport-stay-no-clear-gain = No allowed device has clearly more room than this one.
 teleport-stay-would-return = { $host } has room, but an automatic move of this worktree to or from it began in the last 24 hours, whether or not it finished.
@@ -141,10 +143,25 @@ teleport-stay-host-taken = { $host } has room, but automatic moves of other work
 teleport-auto-queued = { $worktree } will move by itself
 teleport-auto-queued-detail = Waiting for its agents to finish. Quitting Sheprd drops the move.
 teleport-auto-checking = Checking which device has room…
+# Asked once for each device, with the buttons Cancel, Don’t allow and Allow.
+teleport-auto-ask = Let { $worktree } move to { $host } by itself?
+teleport-auto-ask-detail = An agent asked to move, and { $host } has clearly more room. If you allow it, Sheprd will not ask about { $host } again: any agent can move its worktree there. Small ignored files such as .env go along, passwords and keys included.
+# Above the detail, once the move did not wait any longer.
+teleport-auto-ask-late = The worktree stayed for now. Your answer counts for the next move.
+teleport-auto-allow = Allow
+teleport-auto-refuse = Don’t allow
+# In what an agent reads about its waiting move.
+teleport-auto-asking = Waiting for the person to answer whether worktrees may move to { $host } by themselves.
 teleport-auto-moving = Moving { $worktree } to { $host }
 teleport-auto-stopping = Stopping the move…
 teleport-auto-moved = { $worktree } now runs on { $host }
 teleport-auto-moved-detail = Build caches and ignored files stayed on { $host }.
+# $count is how many small ignored files, such as .env, went along; $host is
+# the device the worktree left.
+teleport-auto-moved-files = { $count ->
+    [one] { $count } small ignored file was copied too. Build caches and other ignored files stayed on { $host }.
+   *[other] { $count } small ignored files were copied too. Build caches and other ignored files stayed on { $host }.
+}
 teleport-auto-untold = Its chat could not be told that it moved. Open it and ask the agent to go on.
 teleport-auto-went-on = Work went on in the chat on { $host } during the move, so both copies are open. The agent on the new device was not asked to go on.
 teleport-auto-unsure = Sheprd could not check whether work went on in the chat on { $host }, so both copies may be open. The agent on the new device was not asked to go on. Look at both, then go on in one of them.
@@ -164,3 +181,4 @@ teleport-auto-failed-step = The move failed at this step: { $step }
 teleport-auto-copy-left = { $error } A new worktree that nothing uses may remain on { $host }.
 teleport-auto-would-move = { $host } has clearly more room, so the worktree would move there.
 teleport-auto-would-move-idle = { $host } has clearly more room, so the worktree would move there once its agents are idle.
+teleport-auto-would-ask = { $host } has clearly more room, so the worktree would move there once the person allows it. Sheprd asks them when the move is requested.

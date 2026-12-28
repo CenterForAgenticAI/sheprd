@@ -111,3 +111,38 @@ fn adopting_a_restarted_cores_link_makes_it_the_hubs() {
     assert!(hub.backend().is_some());
     assert!(!hub.cooling(), "the failure before it is forgotten");
 }
+
+/// A join that finds no core running, and a start that finds none installed.
+fn uninstalled_join(start: Start) -> Result<CoreBackend, Error> {
+    Err(match start {
+        Start::Join => sheprd_core_client::Error::Connect {
+            path: "herdr-core.sock".into(),
+            source: std::io::ErrorKind::NotFound.into(),
+        }
+        .into(),
+        Start::IfMissing => Error::NotBundled,
+    })
+}
+
+#[test]
+fn a_join_retry_keeps_a_missing_core_missing_until_one_is_installed() {
+    let mut hub = Hub::with_join(uninstalled_join);
+    hub.retry = Duration::ZERO;
+    hub.installed = || false;
+    hub.connect(Start::Join);
+    settle(&mut hub);
+    assert!(!hub.lacks_core(), "a core that is not running may be there");
+    hub.connect(Start::IfMissing);
+    settle(&mut hub);
+    assert!(hub.lacks_core());
+    for _ in 0..2 {
+        hub.connect(Start::Join);
+        assert!(hub.lacks_core(), "while the retry is in flight");
+        settle(&mut hub);
+        assert!(hub.lacks_core(), "after the retry");
+    }
+    hub.installed = || true;
+    hub.connect(Start::Join);
+    settle(&mut hub);
+    assert!(!hub.lacks_core(), "a core was installed since");
+}

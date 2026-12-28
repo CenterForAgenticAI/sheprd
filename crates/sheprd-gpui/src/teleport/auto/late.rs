@@ -115,6 +115,7 @@ impl SheprdWindow {
             Stage::Arrived(arrived) => Some(Ending::Moved(Moved {
                 endpoint_id: arrived.endpoint.clone(),
                 host: arrived.host.clone(),
+                files: arrived.files,
                 workspace: None,
                 warnings: Vec::new(),
                 untold,

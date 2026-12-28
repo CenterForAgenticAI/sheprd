@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    auth_method::{antigravity_auth_method_for, gemini_auth_method_for},
+    *,
+};
 
 #[test]
 fn antigravity_auth_uses_explicit_method_then_configured_credentials() {

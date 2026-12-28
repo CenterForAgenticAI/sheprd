@@ -2132,8 +2132,8 @@ and Herdr 2 run side by side: Herdr 2 tabs open in the same workspaces as
 Herdr 1 tabs, and nothing moves from one to the other.
 
 - **Opening one:** **New Herdr 2 Terminal** in the command palette, or
-  `sheprd run new_core_terminal`. With `terminal_backend = "herdr-core"`
-  (**Settings > Tabs > Terminal backend**), every new tab is one,
+  `sheprd run new_core_terminal`. Unless another `terminal_backend` is chosen
+  (**Settings > Tabs > Terminal backend**), every new tab is one, also where an older version saved Herdr 1 (`"herdr"`),
   on this computer and on an SSH, WSL, or cloud host, in that host's own
   herdr-core and folders. A host found to have no herdr-core keeps its new tabs
   in its Herdr; **Install Herdr 2** in the host's menu adds it.
@@ -5911,6 +5911,27 @@ Autostart desktop entry at `$XDG_CONFIG_HOME/autostart/org.sheprd.Sheprd.desktop
 (falling back to `~/.config/autostart/org.sheprd.Sheprd.desktop`), treating
 `Hidden=true` or `X-GNOME-Autostart-enabled=false` as off. macOS has no
 launch-at-login setting yet (`src/launch_at_login.rs`).
+
+Some Linux desktops, such as Hyprland started without a session manager, never
+run autostart entries, so nothing opens at login there. **Keep Sheprd running**
+covers them.
+
+#### Keep Sheprd running
+
+**Settings > General > Keep Sheprd running** (`keep_running`, on by default,
+Linux and macOS) has the `sheprd-notify` user service start Sheprd whenever it
+is not running: after a crash, a kill, or a login that did not open it. The
+service is installed while this or notifications while Sheprd is closed need
+it. It looks every 10 seconds, starts Sheprd once it found it stopped twice in
+a row with somebody signed in to a desktop, and waits longer each time, up to
+30 minutes, when Sheprd keeps ending within 5 minutes. Quitting Sheprd yourself
+keeps it closed until you open it or restart the computer
+(`crates/sheprd-notify/src/daemon/keep.rs`).
+
+`sheprd app start` starts it by hand, from SSH too. On another computer, right
+click a saved SSH device in the sidebar: **Sheprd app** says whether it runs
+there, and **Start Sheprd app** starts it. The device needs no newer version
+for that, only somebody signed in to its desktop.
 
 The app runs once per user. A plain second launch, such as the Start menu
 entry or the launcher with no link, sends `app focus` over the control pipe,

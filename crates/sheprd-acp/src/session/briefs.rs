@@ -39,6 +39,14 @@ pub(super) struct Briefs {
     reports: Option<CommandId>,
 }
 
+impl Briefs {
+    /// Whether nothing is left to keep or to tell the chat that started
+    /// this one.
+    pub(super) fn settled(&self) -> bool {
+        self.reporter.is_none() && self.unsaved.is_empty()
+    }
+}
+
 /// The chat whose agent started this one.
 fn creator() -> Option<sheprd_chat_protocol::EndpointId> {
     std::env::var(sheprd_chat_protocol::EndpointId::CREATOR_ENV)

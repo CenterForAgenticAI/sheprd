@@ -176,6 +176,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         let demo = crate::demo::active();
         let primary = !crate::instance::is_secondary();
         if !demo && primary {
+            crate::keep_running::install(cx);
             crate::remote::Supervisor::install(cx);
         }
         // Machines added over Bluetooth are reached through their relays, from
@@ -329,6 +330,7 @@ fn install_signal_quit(cx: &mut App) {
         cx.spawn(async move |cx| {
             if let Ok(signal) = rx.recv().await {
                 tracing::info!(%signal, "Received shutdown signal; quitting");
+                crate::keep_running::not_the_users_quit();
                 cx.update(crate::machine::request_signal_quit);
             }
         })
@@ -736,6 +738,7 @@ pub(crate) fn run() -> std::process::ExitCode {
                             // i18n: data
                             eprintln!("Unable to open Sheprd window: {error}");
                             failed.set(true);
+                            crate::keep_running::not_the_users_quit();
                             #[cfg(feature = "integration-test")]
                             if performance_test {
                                 std::process::exit(1);

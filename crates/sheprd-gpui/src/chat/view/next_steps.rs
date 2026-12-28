@@ -15,7 +15,6 @@ use crate::i18n::fl;
 use crate::{
     SheprdWindow,
     config::{corners, mix},
-    fonts::StyledFont,
     motion,
     notifications::safe_text,
 };
@@ -252,20 +251,16 @@ impl SheprdWindow {
                             .text_color(rgb(ink)),
                     )
                 })
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(safe_text(&chip.label, 200))
-                        // What a click runs, word for word.
-                        .children(chip.run.as_ref().map(|line| {
-                            div()
-                                .debug_selector(move || format!("chat-next-runs-{index}"))
-                                .text_font(&self.config.terminal)
-                                .text_size(px(f32::from(small) - 1.))
-                                .opacity(0.8)
-                                .child(safe_text(line, run_step::MAX_LINE))
-                        })),
-                );
+                .child(div().min_w_0().child(safe_text(&chip.label, 200)))
+                // The label says what a click does; hovering shows the
+                // command it runs, word for word.
+                .when_some(chip.run.as_ref(), |button, line| {
+                    let line = safe_text(line, run_step::MAX_LINE);
+                    button
+                        .role(Role::Button)
+                        .aria_label(format!("{}. {line}", safe_text(&chip.label, 200)))
+                        .tooltip(self.chat_hint(line.to_string()))
+                });
             NextButton {
                 runs: chip.run.is_some(),
                 button,

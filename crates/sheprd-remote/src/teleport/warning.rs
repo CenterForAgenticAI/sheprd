@@ -28,6 +28,12 @@ pub enum Warning {
         #[source]
         source: Error,
     },
+    /// None of the small ignored files an automatic move takes along went.
+    #[error("Ignored files were not copied: {source}")]
+    IgnoredFilesStayed {
+        #[source]
+        source: Error,
+    },
     /// An agent wrote no handoff note. `pane` names it when a move carries
     /// several; a pane moved on its own leaves it out.
     #[error("No handoff note{}: {source}", from(pane.as_deref()))]

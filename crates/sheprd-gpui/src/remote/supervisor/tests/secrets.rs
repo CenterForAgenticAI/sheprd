@@ -39,6 +39,7 @@ fn ask(cx: &mut App) -> String {
         let id = store.upsert(UpsertInteraction {
             source: SourceKey {
                 window_id: None,
+                endpoint_id: None,
                 pane_id: Some("p1".into()),
             },
             agent_label: "Agent".into(),
