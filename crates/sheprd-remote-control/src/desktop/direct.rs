@@ -26,14 +26,17 @@ use tokio::{io::AsyncWriteExt as _, net::TcpStream};
 pub(crate) const MARKER: &[u8; 16] = b"sheprd-direct/1\n";
 /// The most addresses a machine publishes: what its signed record holds.
 pub(crate) const MAX_ADDRESSES: usize = 8;
-/// How long connecting to one address and its handshake may take.
-const ATTEMPT: Duration = Duration::from_secs(3);
+/// How long connecting to one address may take.
+const CONNECT: Duration = Duration::from_secs(3);
+/// How long the handshake may take after that. The machine is there, so a
+/// slow one is only busy, and its other routes lead to the same machine.
+const HANDSHAKE: Duration = Duration::from_secs(9);
 /// How long one address has before the next is tried beside it.
 const HEAD_START: Duration = Duration::from_millis(250);
-/// How long opening the tunnel may take in all: a machine on the same
-/// network answers in milliseconds, and one that does not is reached
-/// through its relay route instead.
-const DEADLINE: Duration = Duration::from_secs(4);
+/// How long opening the tunnel may take in all, within the time `ssh` waits
+/// (`sheprd_client::relay_host::CONNECT_TIMEOUT`). A machine that is not on
+/// this network fails sooner, each address by [`CONNECT`].
+const DEADLINE: Duration = Duration::from_secs(12);
 
 /// Carries `ssh`'s connection to `host`, `d-ID.sheprd.invalid`, until
 /// either side closes.
@@ -112,15 +115,21 @@ async fn attempt(
     keys: &Keys,
     identity: &sheprd_tunnel::Identity,
 ) -> Result<sheprd_tunnel::stream::Tunnel> {
+    let mut stream = tokio::time::timeout(CONNECT, TcpStream::connect(address))
+        .await
+        .map_err(|_| Error::DirectTimeout)?
+        .map_err(Error::Direct)?;
+    if std::env::var_os(sheprd_client::relay_host::REPORT_ACCEPTED).is_some() {
+        eprintln!("{}", sheprd_client::relay_host::LOCAL_HOST_ACCEPTED);
+    }
     let opened = async {
-        let mut stream = TcpStream::connect(address).await.map_err(Error::Direct)?;
         let _ = stream.set_nodelay(true);
         stream.write_all(MARKER).await.map_err(Error::Direct)?;
         let (initiator, first) =
             sheprd_tunnel::Initiator::session(&keys.tunnel, identity, route.as_bytes())?;
         Ok(sheprd_tunnel::stream::connect(stream, initiator, &first, identity.x25519()).await?)
     };
-    tokio::time::timeout(ATTEMPT, opened)
+    tokio::time::timeout(HANDSHAKE, opened)
         .await
         .unwrap_or(Err(Error::DirectTimeout))
 }

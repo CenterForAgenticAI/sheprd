@@ -184,6 +184,9 @@ pub(crate) fn relay_url_label(url: &str) -> Option<String> {
 pub enum RouteProbeOutcome {
     /// TCP or relay connected and an `"SSH-"` banner arrived within timeout.
     Reachable(Duration),
+    /// The host accepted the connection but sent no banner within the
+    /// timeout: it is there, and too busy to answer yet.
+    Busy,
     /// Target could not be reached or did not present an `"SSH-"` banner.
     Unreachable,
     /// macOS refused this app the local network on the way to the target,
@@ -314,10 +317,11 @@ fn parse_direct_probe(output: &[u8]) -> DirectProbeResolution {
 /// network address with no route asks this app's Local Network permission,
 /// which macOS refuses that way too.
 fn probe_direct_tcp(host: &str, port: u16, timeout: Duration) -> RouteProbeOutcome {
-    let mut no_local_route = false;
-    match reach_direct_tcp(host, port, timeout, &mut no_local_route) {
+    let mut misses = Misses::default();
+    match reach_direct_tcp(host, port, timeout, &mut misses) {
         Some(rtt) => RouteProbeOutcome::Reachable(rtt),
-        None if no_local_route
+        None if misses.silent => RouteProbeOutcome::Busy,
+        None if misses.no_local_route
             && crate::local_network_access() == crate::LocalNetworkAccess::Denied =>
         {
             RouteProbeOutcome::LocalNetworkDenied
@@ -326,13 +330,21 @@ fn probe_direct_tcp(host: &str, port: u16, timeout: Duration) -> RouteProbeOutco
     }
 }
 
-/// [`probe_direct_tcp`]'s connections, noting in `no_local_route` a local
-/// network address that had no route.
+/// What [`reach_direct_tcp`] met on the way to finding no SSH server.
+#[derive(Default)]
+struct Misses {
+    /// A local network address had no route.
+    no_local_route: bool,
+    /// An address accepted the connection, then said nothing in time.
+    silent: bool,
+}
+
+/// [`probe_direct_tcp`]'s connections, noting in `misses` why they failed.
 fn reach_direct_tcp(
     host: &str,
     port: u16,
     timeout: Duration,
-    no_local_route: &mut bool,
+    misses: &mut Misses,
 ) -> Option<Duration> {
     let deadline = Instant::now() + timeout;
     let addrs = resolve_socket_addrs(host, port, timeout)?;
@@ -345,7 +357,7 @@ fn reach_direct_tcp(
         let mut stream = match TcpStream::connect_timeout(&addr, remaining) {
             Ok(stream) => stream,
             Err(error) => {
-                *no_local_route |= error.kind() == std::io::ErrorKind::HostUnreachable
+                misses.no_local_route |= error.kind() == std::io::ErrorKind::HostUnreachable
                     && super::failure::is_local(addr.ip());
                 continue;
             }
@@ -356,12 +368,21 @@ fn reach_direct_tcp(
             .unwrap_or(Duration::ZERO)
             .min(Duration::from_millis(1_500));
         if banner_wait.is_zero() {
+            misses.silent = true;
             return None;
         }
         let _ = stream.set_read_timeout(Some(banner_wait));
         let mut banner = [0u8; 4];
-        if stream.read_exact(&mut banner).is_ok() && banner == *b"SSH-" {
-            return Some(rtt);
+        match stream.read_exact(&mut banner) {
+            Ok(()) if banner == *b"SSH-" => return Some(rtt),
+            Ok(()) => {}
+            // A read timeout is either one, by platform.
+            Err(error) => {
+                misses.silent |= matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                );
+            }
         }
     }
     None
@@ -393,22 +414,22 @@ fn resolve_socket_addrs(host: &str, port: u16, timeout: Duration) -> Option<Vec<
 fn probe_relay_rtt(target: &str, timeout: Duration) -> RouteProbeOutcome {
     match relay_rtt(target, timeout) {
         Ok(rtt) => RouteProbeOutcome::Reachable(rtt),
-        Err(true) => RouteProbeOutcome::LocalNetworkDenied,
-        Err(false) => RouteProbeOutcome::Unreachable,
+        Err(outcome) => outcome,
     }
 }
 
-/// The most of `relay-connect`'s stderr read: its refusal is one line.
+/// The most of `relay-connect`'s stderr read: what it says is one line.
 const MAX_PROXY_STDERR: u64 = 4 * 1024;
 
-/// [`probe_relay_rtt`]: the time to the banner, or whether `relay-connect`
-/// said macOS refused it the local network.
-fn relay_rtt(target: &str, timeout: Duration) -> std::result::Result<Duration, bool> {
+/// [`probe_relay_rtt`]: the time to the banner, or what the lack of one means
+/// by what `relay-connect` said.
+fn relay_rtt(target: &str, timeout: Duration) -> std::result::Result<Duration, RouteProbeOutcome> {
+    const UNREACHABLE: RouteProbeOutcome = RouteProbeOutcome::Unreachable;
     let host = target_host_name(target);
     relay_host::host_id(&host)
         .or_else(|| relay_host::direct_id(&host))
-        .ok_or(false)?;
-    let proxy = relay_host::current_proxy().ok_or(false)?;
+        .ok_or(UNREACHABLE)?;
+    let proxy = relay_host::current_proxy().ok_or(UNREACHABLE)?;
     let start = Instant::now();
     let mut command = crate::new_command(&proxy.program);
     command
@@ -416,16 +437,17 @@ fn relay_rtt(target: &str, timeout: Duration) -> std::result::Result<Duration, b
         .arg("--state-dir")
         .arg(&proxy.state_dir)
         .arg(&host)
+        .env(relay_host::REPORT_ACCEPTED, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|_| false)?;
+    let mut child = command.spawn().map_err(|_| UNREACHABLE)?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(false);
+        return Err(UNREACHABLE);
     };
     let (tx, rx) = mpsc::sync_channel(1);
     let _ = std::thread::Builder::new()
@@ -433,20 +455,35 @@ fn relay_rtt(target: &str, timeout: Duration) -> std::result::Result<Duration, b
         .spawn(move || {
             let _ = tx.send(relay_ssh_greeting(stdin, stdout));
         });
-    let matched = rx.recv_timeout(timeout).unwrap_or(false);
+    let answer = rx.recv_timeout(timeout);
     let elapsed = start.elapsed();
     let _ = child.kill();
     let _ = child.wait();
-    if matched {
+    if answer == Ok(true) {
         return Ok(elapsed);
     }
-    // The child is gone, so its stderr ends; only the refusal line is read
+    // The child is gone, so its stderr ends; only its fixed lines are read
     // from it, never kept.
     let mut said = String::new();
     let _ = stderr.take(MAX_PROXY_STDERR).read_to_string(&mut said);
-    Err(said
-        .lines()
-        .any(|line| line.trim_end() == relay_host::LOCAL_NETWORK_REFUSED))
+    Err(silence(
+        &said,
+        answer == Err(mpsc::RecvTimeoutError::Timeout),
+    ))
+}
+
+/// What a `relay-connect` that carried no banner found, from what it `said`.
+/// An accepted connection counts only while it was still waiting at the
+/// timeout: one that ended by then reached another machine, or no SSH server.
+fn silence(said: &str, waiting: bool) -> RouteProbeOutcome {
+    let has = |wanted: &str| said.lines().any(|line| line.trim_end() == wanted);
+    if has(relay_host::LOCAL_NETWORK_REFUSED) {
+        RouteProbeOutcome::LocalNetworkDenied
+    } else if waiting && has(relay_host::LOCAL_HOST_ACCEPTED) {
+        RouteProbeOutcome::Busy
+    } else {
+        RouteProbeOutcome::Unreachable
+    }
 }
 
 /// Some relay paths wait for client traffic before forwarding the server
