@@ -51,6 +51,15 @@ pub fn rich_text(text: &str) -> Result<String> {
     serde_json::to_string(&crate::rich::read(text)).map_err(invalid)
 }
 
+/// A diagram as `{"light", "dark"}` SVGs ([`crate::diagram`]), as JSON, or
+/// nothing when the page should show its code.
+#[wasm_bindgen(js_name = drawDiagram)]
+pub fn draw_diagram(language: &str, source: &str) -> Result<Option<String>> {
+    crate::diagram::draw(language, source)
+        .map(|drawn| serde_json::to_string(&drawn).map_err(invalid))
+        .transpose()
+}
+
 #[wasm_bindgen]
 pub struct Guest(guest::Guest);
 
