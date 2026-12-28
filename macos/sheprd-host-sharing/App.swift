@@ -17,7 +17,7 @@ struct SharingView: View {
     @ObservedObject var model: Sharing
     @State private var label = ""
     @State private var approval = Grant.Approval.ask
-    @State private var control = false
+    @State private var access = Grant.Access.view
     @State private var confirming = false
     private var name: String { label.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -63,10 +63,15 @@ struct SharingView: View {
                     Label("This key stays valid until revoked. While sharing is on, this agent can reconnect without asking, with no time limit.", systemImage: "infinity")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
-                Picker("Access", selection: $control) {
-                    Text("View main display").tag(false)
-                    Text("View and control").tag(true)
+                Picker("Access", selection: $access) {
+                    ForEach(Grant.Access.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
                 }.pickerStyle(.segmented).disabled(model.busy || model.key != nil)
+                if access == .apps {
+                    Label("Reads the text and takes pictures of any app’s windows, also behind others, while you keep working. It can’t click or type. Sheprd, Moonframe, Simple, System Settings and password managers are left out.", systemImage: "macwindow")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 if model.key != nil {
                     Text("Paste this key into the agent’s private MCP settings. Done clears the copied key.")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -75,10 +80,10 @@ struct SharingView: View {
                         model.dismissKey()
                         label = ""
                         approval = .ask
-                        control = false
+                        access = .view
                     }
                 } else {
-                    Button("Create agent key") { model.create(label: name, approval: approval, control: control) }
+                    Button("Create agent key") { model.create(label: name, approval: approval, access: access) }
                         .disabled(!model.loaded || model.busy || !model.revoking.isEmpty || !Grant.validLabel(name) ||
                                   model.policy.grants.count >= 8 ||
                                   model.policy.grants.values.contains { $0.label == name })
@@ -91,7 +96,7 @@ struct SharingView: View {
             if let who = model.policy.pending, let grant = model.policy.grants[who.token] {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Allow \(grant.label) to \(grant.control ? "view and control" : "view") this Mac?")
+                        Text("Allow \(grant.label) to \(grant.access.asked) this Mac?")
                             .font(.headline)
                         Text("Session \(who.session.prefix(8)) · Expires in one minute").foregroundStyle(.secondary)
                         HStack {
@@ -120,7 +125,7 @@ struct SharingView: View {
             }
             Text("Trust this certificate in the MCP client before sending a key. Use a private tunnel for remote access.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
-            Text("Accessibility is required to detect local typing, even for viewing. Local takeover, locking the Mac or closing this window stops sharing. Temporary keys expire after one hour. Saved keys work again when you restart sharing.")
+            Text("Accessibility is required to detect local typing, even for viewing. Local takeover, locking the Mac or closing this window stops sharing. Agents that only read app windows go on while you type. Temporary keys expire after one hour. Saved keys work again when you restart sharing.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !model.policy.running {
                 HStack {
@@ -150,7 +155,7 @@ struct SharingView: View {
                 HStack {
                     VStack(alignment: .leading) {
                         Text(grant.label).bold().lineLimit(1).help(grant.label)
-                        Text(grant.approval.rawValue + (grant.control ? " · Control" : " · View only"))
+                        Text(grant.approval.rawValue + " · " + grant.access.title)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
