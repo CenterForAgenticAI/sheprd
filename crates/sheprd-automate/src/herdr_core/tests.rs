@@ -17,3 +17,14 @@ fn a_worktree_lands_where_herdr_would_put_it_from_the_base() {
     assert_eq!(checkout, root.join("repo").join("automate-nightly-1-2"));
     assert!(checkout.join("README.md").is_file());
 }
+
+#[test]
+fn a_chat_is_told_apart_by_its_labels_and_sends_no_name() {
+    let endpoint = sheprd_chat_protocol::EndpointId::random();
+    let argv = ["sheprd-acp".to_owned(), "claude".to_owned()];
+    let run = chat_run(&argv, "/checkout", "nightly-1", Some("s1"), &endpoint);
+    assert_eq!(run.name, None);
+    assert_eq!(run.labels[RUN_LABEL], "nightly-1");
+    assert_eq!(run.labels[SPACE_LABEL], "s1");
+    assert_eq!(run.labels[sheprd_chat_protocol::TOKEN], endpoint.as_str());
+}

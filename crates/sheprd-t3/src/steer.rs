@@ -315,6 +315,7 @@ pub fn dispatch(
         | Command::UnwatchPullRequest { .. }
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
+        | Command::SetShared { .. }
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }

@@ -16,12 +16,6 @@ retries        = 0
 filter = 'test(/^credential_manager::tests::/)'
 test-group = 'windows-credential-manager'
 
-# This test measures how fast a session goes, so tests beside it would slow
-# what it measures. It runs alone.
-[[profile.default.overrides]]
-filter = 'package(sheprd-relay) & test(=tests::server::windows::a_distant_session_outgrows_the_small_window)'
-threads-required = "num-test-threads"
-
 [profile.ci]
 failure-output = "immediate-final"
 retries        = 0
@@ -35,3 +29,8 @@ junit.path   = "junit.xml"
 filter = 'test(=fleet::tests::scale::thirty_two_computers_stay_in_step_through_their_anchor)'
 threads-required = 8
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# This test measures how fast a transfer is, so nothing else may run beside it.
+[[profile.ci.overrides]]
+filter = 'test(=tests::server::windows::a_distant_session_outgrows_the_small_window)'
+threads-required = "num-test-threads"

@@ -56,7 +56,7 @@ fn both_hosts_resolve_forks_and_ignore_non_github_or_duplicate_upstreams() {
 #[test]
 fn remote_repository_refuses_missing_metadata_invalid_paths_and_expired_deadlines() {
     let mut input = Input {
-        checkout: Some("/local/decoy".into()),
+        checkout: None,
         repo_key: None,
         branch: "main".into(),
     };
@@ -64,6 +64,12 @@ fn remote_repository_refuses_missing_metadata_invalid_paths_and_expired_deadline
     assert!(matches!(
         remote_repository("work", &input, deadline, &|| false),
         Err(crate::Error::PullRequest(Error::Metadata))
+    ));
+    // A workspace directory stands in for the missing key, checked alike.
+    input.checkout = Some("relative".into());
+    assert!(matches!(
+        remote_repository("work", &input, deadline, &|| false),
+        Err(crate::Error::Client(sheprd_client::Error::InvalidGitDir))
     ));
     for path in ["relative", "/repo\nother"] {
         input.repo_key = Some(path.into());

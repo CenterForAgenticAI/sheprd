@@ -4,7 +4,7 @@ use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        turns::{MARGINS, SPACING, gutter, history::History, marker, reading, stack},
+        turns::{MARGINS, gutter, history::History, marker, reading, stack},
     },
     checkpoint::{Checkout, Checkpoint, direct},
     config::{Theme, corners},
@@ -36,8 +36,8 @@ impl SheprdWindow {
             reading(&history.rows, spot.top, chat.glide.following()).map(|turn| turn.entry)
         });
         let available = f32::from(spot.area.size.height);
-        let (_, stack_height) = stack(history.rows.len(), available);
-        let height = (stack_height - MARGINS).max(SPACING).min(available);
+        let stack = stack(history.rows.len(), available);
+        let height = (stack.height - MARGINS).max(stack.spacing).min(available);
         let width = gutter(f32::from(spot.area.size.width), self.config.chat.max_width).min(52.);
         Some(
             div()
@@ -52,6 +52,7 @@ impl SheprdWindow {
                     selected,
                     width,
                     height,
+                    spacing: stack.spacing,
                 })
                 .into_any_element(),
         )
@@ -65,6 +66,7 @@ struct Ruler {
     selected: Option<EntryId>,
     width: f32,
     height: f32,
+    spacing: f32,
 }
 
 impl RenderOnce for Ruler {
@@ -75,7 +77,7 @@ impl RenderOnce for Ruler {
         let rows = &self.history.rows;
         let selected = rows.iter().position(|row| Some(row.entry) == self.selected);
         let (page, frame) = lens.update(cx, |lens, cx| {
-            let page = lens.page(rows.len(), self.height, selected);
+            let page = lens.page(rows.len(), self.height, self.spacing, selected);
             let frame = lens.frame(motion::now(), cx.reduce_motion() || cfg!(test));
             (page, frame)
         });
@@ -101,11 +103,12 @@ impl RenderOnce for Ruler {
             })
             .on_scroll({
                 let lens = lens.clone();
+                let spacing = self.spacing;
                 move |event: &ScrollEvent, _, cx| {
                     cx.stop_propagation();
-                    let delta = f32::from(event.delta.pixel_delta(px(SPACING)).y);
+                    let delta = f32::from(event.delta.pixel_delta(px(spacing)).y);
                     lens.update(cx, |lens, cx| {
-                        lens.scroll(delta, max);
+                        lens.scroll(delta, spacing, max);
                         cx.notify();
                     });
                 }
