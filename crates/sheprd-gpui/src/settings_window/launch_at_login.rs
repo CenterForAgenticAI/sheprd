@@ -91,6 +91,9 @@ impl SettingsWindow {
         } else {
             row
         };
+        // Keep Sheprd running follows it elsewhere.
+        #[cfg(windows)]
+        let row = row.last();
         let toggle =
             ui::toggle(theme, "general-launch-at-login-toggle", on, ready).when(ready, |toggle| {
                 toggle.on_click(
