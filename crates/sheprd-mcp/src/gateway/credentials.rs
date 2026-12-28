@@ -1,6 +1,6 @@
 //! Refresh under a process lock. Re-read after acquiring it, including on a 401.
 use super::{Auth, Config, Error, Record, Result, Settings, TokenId, app, keys};
-use crate::client::{SavedCredential, oauth};
+use crate::client::{Owner, SavedCredential, oauth};
 use chrono::Utc;
 use secrecy::{ExposeSecret, SecretString};
 use sheprd_credentials::{Entry, Store};
@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub struct PendingSignIn {
+    owner: &'static Owner,
     record: Record,
     sign_out: Option<Uuid>,
     // Scopes asked for because a server refused a call without them.
@@ -25,27 +26,32 @@ impl PendingSignIn {
             page.server.clone_from(&self.record.server.name);
         }
         // Only the ID: any web page can open such a link.
-        page.link
-            .get_or_insert_with(|| format!("sheprd://mcp?server={}", self.record.id));
+        page.link = (page.link.take()).or_else(|| {
+            let scheme = self.owner.scheme?;
+            Some(format!("{scheme}://mcp?server={}", self.record.id))
+        });
+        page.owner = self.owner;
         self.flow = self.flow.with_return_page(page);
         self
     }
 }
 
 pub(super) type Vault = BTreeMap<String, SavedCredential>;
-const ENTRY: Entry<Error> = Entry {
-    service: "org.sheprd.mcp",
-    account: "servers",
-    label: "Sheprd MCP servers",
-    file: c"mcp-credentials",
-    validate: |raw| {
-        if raw.expose_secret().len() <= sheprd_credentials::LIMIT {
-            Ok(())
-        } else {
-            Err(Error::Limit)
-        }
-    },
-};
+pub(super) const fn entry(owner: &Owner) -> Entry<Error> {
+    Entry {
+        service: owner.keyring,
+        account: "servers",
+        label: owner.keyring_label,
+        file: c"mcp-credentials",
+        validate: |raw| {
+            if raw.expose_secret().len() <= sheprd_credentials::LIMIT {
+                Ok(())
+            } else {
+                Err(Error::Limit)
+            }
+        },
+    }
+}
 pub(super) fn check(token: &str) -> Result<()> {
     if token.trim().is_empty() || token.len() > 8192 || token.chars().any(char::is_control) {
         return Err(Error::SignIn);
@@ -54,11 +60,12 @@ pub(super) fn check(token: &str) -> Result<()> {
 }
 impl Config {
     pub(super) fn vault(&self) -> Result<(Store, Vault)> {
-        let store = Store::for_policy(self.read()?.allow_plaintext);
-        let vault = match sheprd_credentials::read_entry(store, &ENTRY, &self.directory)? {
-            Some(raw) => serde_json::from_str(raw.expose_secret())?,
-            None => Vault::new(),
-        };
+        let store = Store::for_owner(self.read()?.allow_plaintext, self.owner.signed);
+        let vault =
+            match sheprd_credentials::read_entry(store, &entry(self.owner), &self.directory)? {
+                Some(raw) => serde_json::from_str(raw.expose_secret())?,
+                None => Vault::new(),
+            };
         Ok((store, vault))
     }
     pub(super) fn persist(&self, store: Store, vault: Vault) -> Result<()> {
@@ -67,7 +74,12 @@ impl Config {
         } else {
             Some(SecretString::from(serde_json::to_string(&vault)?))
         };
-        sheprd_credentials::save_entry(store, &ENTRY, &self.directory, encoded.as_ref())?;
+        sheprd_credentials::save_entry(
+            store,
+            &entry(self.owner),
+            &self.directory,
+            encoded.as_ref(),
+        )?;
         let _ = sheprd_client::settings_files::replace(&self.directory.join("mcp-revision"), "");
         Ok(())
     }
@@ -112,14 +124,15 @@ impl Config {
         let vault = self.vault()?.1;
         let client = app::oauth_app(&vault, r)?;
         let step_up = vault.get(&r.key()?).and_then(app::step_up);
-        let flow = oauth::sign_in(url, &client, step_up.as_deref())?;
+        let flow = oauth::sign_in_for(self.owner, url, &client, step_up.as_deref())?;
         Ok(PendingSignIn {
+            owner: self.owner,
             record: r.clone(),
             step_up,
             sign_out: settings.sign_outs.get(&r.id).copied(),
             flow,
         }
-        .with_return_page(oauth::ReturnPage::default()))
+        .with_return_page(oauth::ReturnPage::of(self.owner)))
     }
     pub fn finish_sign_in(
         &self,

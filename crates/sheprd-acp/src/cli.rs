@@ -177,6 +177,9 @@ pub(crate) struct Options {
     /// knows, which this program reads, removes, and looks with; the chat
     /// is temporary.
     pub find_file: Option<PathBuf>,
+    /// Give the agent the MCP servers of Sheprd's own list. An app with a
+    /// list of its own starts its chats without them.
+    pub gateway: bool,
     /// Run without the in-pane chat view.
     pub headless: bool,
     /// The agent's session to continue instead of starting a new one.
@@ -209,6 +212,7 @@ impl Options {
             continuation: None,
             cwd: None,
             find_file: None,
+            gateway: true,
             headless: false,
             load: None,
             mcp_servers: Vec::new(),
@@ -528,6 +532,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
             Some("--choose") => options.choose = true,
             Some("--headless") => options.headless = true,
             Some("--no-attach") => options.attach = false,
+            Some("--no-gateway") => options.gateway = false,
             Some("--cwd") => {
                 options.cwd = Some(args.next().ok_or(Error::MissingValue("--cwd"))?.into());
             }

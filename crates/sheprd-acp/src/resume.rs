@@ -43,6 +43,7 @@ struct Launch {
     agent: Agent,
     attach: bool,
     cwd: String,
+    gateway: bool,
     headless: bool,
     program: String,
     thread: Option<ThreadId>,
@@ -71,6 +72,7 @@ impl Launch {
             agent: *agent,
             attach: options.attach,
             cwd,
+            gateway: options.gateway,
             headless: options.headless,
             program,
             thread,
@@ -99,6 +101,9 @@ impl Launch {
         }
         if !self.attach {
             argv.push("--no-attach".to_owned());
+        }
+        if !self.gateway {
+            argv.push("--no-gateway".to_owned());
         }
         argv.push(self.agent.name().to_owned());
         Some(argv)
