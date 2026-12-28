@@ -207,6 +207,7 @@ impl<R: FnMut(Update)> Session<R> {
                 Ok(())
             }
             Command::StopActivity { call_id } => self.stop_activity(&call_id),
+            Command::RunCommand { line } => self.run_command(&line),
             Command::SetAgent { agent } => self.set_agent(agent),
             Command::SwitchAgent {
                 agent,

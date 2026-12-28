@@ -167,6 +167,20 @@ class NextStepTests {
     }
 
     @Test
+    fun aSuggestionWithACommandRunsIt() {
+        val row = NextSuggestion.plain("Run the tests `$ just test`")
+        assertEquals("Run the tests" to "just test", row.label to row.run)
+        for (words in listOf("Run `cargo test`", "Set it to $ 5", "`$ ls`", "Two `$ ls` `$ rm x`", "Hidden `$ ls \u202Ex`", "Empty `$ `")) {
+            assertNull(words, NextSuggestion.plain(words).run)
+        }
+        val live = Recommendations(listOf(Recommendations.Hint("m", "Merge PR #8", run = "gh pr merge 8 --merge")), true)
+        assertEquals(
+            listOf("Merge PR #8 `$ gh pr merge 8 --merge`", "Merge #9"),
+            live.merge(listOf("Merge #8", "Merge #9"), false, emptySet(), TextShortcuts()),
+        )
+    }
+
+    @Test
     fun liveHintsChangeWithoutAnotherReply() {
         val chat = idle(agent(2, "Done."))
         val failed = Recommendations(listOf(Recommendations.Hint("job", "Fix CI", "Fix CI")), false)

@@ -6,6 +6,7 @@ fn hint(key: &str, label: &str, step: Step) -> Hint {
         key: key.to_owned(),
         label: label.to_owned(),
         shortcut: None,
+        run: None,
         step,
     }
 }

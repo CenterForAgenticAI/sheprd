@@ -5,7 +5,9 @@
 
 mod kit;
 
-use crate::{SheprdWindow, config::Theme, menu::accent, window::chrome_focus::Region};
+use crate::{
+    SheprdWindow, config::Theme, fonts::StyledFont, menu::accent, window::chrome_focus::Region,
+};
 use gpui::{prelude::*, *};
 use sheprd_mods::{
     Action, Align, Container, Data, Gap, IconSource, Look, Node, Place, Size, Tone, Weight,
@@ -166,8 +168,8 @@ impl SheprdWindow {
     }
 
     /// Runs what a control a painter drew asks for: for a chat component,
-    /// only a message to its own `update`, since the component is the
-    /// agent's; otherwise as [`Self::mod_action`].
+    /// only a message to its own `update` or a command its button shows,
+    /// since the component is the agent's; otherwise as [`Self::mod_action`].
     fn painted_action(
         &mut self,
         (name, pane, component): (&str, Option<&str>, Option<ComponentKey>),
@@ -178,6 +180,9 @@ impl SheprdWindow {
         match (component, pane, action) {
             (Some(key), Some(pane), Action::Message(msg)) => {
                 self.send_to_component(pane, key, msg.clone(), cx);
+            }
+            (Some(_), Some(pane), Action::Shell(line)) => {
+                self.run_chat_component_line(pane, line.clone(), cx);
             }
             (Some(_), _, _) => {}
             (None, _, action) => self.mod_action(name, pane, action, window, cx),
@@ -222,6 +227,8 @@ impl SheprdWindow {
                 }
             }
             Action::OpenUrl(url) => self.open_mod_external_url(url, cx),
+            // Only a component in a chat message has a chat to run it.
+            Action::Shell(_) => {}
             Action::ChatDraftReview(finding_id) => {
                 #[cfg(feature = "reviews")]
                 {
@@ -410,7 +417,12 @@ impl Painter<'_> {
                     .into_any_element()
             }
             Node::Button(button) => {
-                let fill = match (button.filled, button.disabled) {
+                let shell = match &button.action {
+                    Action::Shell(line) => Some(line.clone()),
+                    _ => None,
+                };
+                let disabled = button.disabled || (shell.is_some() && self.component.is_none());
+                let fill = match (button.filled, disabled) {
                     (false, _) => None,
                     (true, true) => Some(rgb(theme.active)),
                     (true, false) if button.tone == Tone::Normal => Some(accent(theme)),
@@ -448,17 +460,16 @@ impl Painter<'_> {
                             .font_weight(FontWeight::SEMIBOLD)
                             .whitespace_nowrap()
                     })
-                    .text_color(if button.disabled {
-                        rgb(theme.muted)
-                    } else {
-                        color
-                    })
+                    .text_color(if disabled { rgb(theme.muted) } else { color })
                     .children(button.icon.as_ref().map(|icon| self.icon(icon, color)))
                     .children(button.label.clone().map(SharedString::from));
                 if let Some(label) = button.aria_label.as_ref().or(button.label.as_ref()) {
-                    element = element.aria_label(SharedString::from(label.clone()));
+                    element = element.aria_label(SharedString::from(match &shell {
+                        Some(line) => format!("{label}: {line}"),
+                        None => label.clone(),
+                    }));
                 }
-                if !button.disabled {
+                if !disabled {
                     let (name, pane, component, action) = (
                         self.name.to_owned(),
                         self.pane.map(str::to_owned),
@@ -479,7 +490,27 @@ impl Painter<'_> {
                             this.painted_action(target, &action, window, cx);
                         }));
                 }
-                element.into_any_element()
+                let Some(line) = shell else {
+                    return element.into_any_element();
+                };
+                // Whole, as pressing the button runs all of it.
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(2.))
+                    .min_w_0()
+                    .child(element)
+                    .child(
+                        div()
+                            .debug_selector(|| "kit-shell".into())
+                            .min_w_0()
+                            .text_font(&self.view.config.terminal)
+                            .text_size(px(self.text_size(Size::Small)))
+                            .text_color(rgb(theme.muted))
+                            .child(SharedString::from(line)),
+                    )
+                    .into_any_element()
             }
             Node::Progress(progress) => self.bar(
                 progress.value.unwrap_or(1.),
