@@ -22,7 +22,7 @@ fn address(config: &Config) -> Result<PathBuf> {
     #[cfg(windows)]
     {
         // Named before other apps had gateways of their own.
-        let app = if config.owner == &SHEPRD {
+        let app = if config.owner == &crate::client::SHEPRD {
             "sheprd-mcp"
         } else {
             config.owner.gateway

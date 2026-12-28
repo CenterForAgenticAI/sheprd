@@ -5,6 +5,7 @@ mod auth_types;
 #[cfg(unix)]
 mod http;
 mod mobile;
+#[cfg(unix)]
 mod owner;
 mod presets;
 #[cfg(unix)]
