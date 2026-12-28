@@ -1401,14 +1401,20 @@ A suggestion that ends in a command as a shell shows it, in backticks after
 ```
 
 The button says the label and has a terminal icon. On a phone the whole
-command shows under the label; on desktop it is in the tooltip. One click runs it with `sh` in the chat's folder,
-without asking again, without a prompt, and without tokens. It shows in the
-chat as a tool call with its output, which fails with its exit code. The
+command shows under the label; on desktop it is in the tooltip. One click
+runs it with `sh` in the chat's folder, without asking again, without a
+prompt, and without tokens. It shows in the chat as a tool call with its output, which fails with its exit code. The
 command cannot ask questions, stops after 30 minutes or when the chat
 closes, and four run at once. The agent is not told. Holding the button
 puts the whole line in the composer instead. Auto never runs one, guests
 cannot, and notifications leave them out. A chat started by an older Sheprd,
 one on Windows, and a T3 Code chat send the whole line to the agent.
+
+A [shared page](session-sharing-plan.md) shows a suggested text shortcut by
+its title, or by the start of its text when it has none, as the owner's chip
+does. The computer sharing the chat writes the title in place of the id, so
+the rest of the shortcut's text is never sent. A shortcut it does not hold is
+left out.
 
 When a reply ends with a question, the agent gives its likely answers as
 `::next` lines, the one it recommends first, such as `::next Yes, start with
