@@ -102,6 +102,19 @@ fn a_request_from_a_tab_never_shown_takes_up_its_saved_tab(cx: &mut gpui::TestAp
                 .unwrap();
             }
             view.core_terminals.tabs.clear();
+            // Another window asks this before it refuses for the one named.
+            #[cfg(unix)]
+            {
+                let answers = |view: &SheprdWindow, cx: &App| {
+                    ["t1", "t3", "t9"].map(|name| {
+                        view.answers_work_terminal(&scope, &TerminalId::new(name).unwrap(), cx)
+                    })
+                };
+                assert_eq!(answers(view, cx), [false; 3], "it reaches no core");
+                let dir = tempfile::tempdir().unwrap();
+                view.connect_idle_core_for_test(&Host::Remote(scope.clone()), dir.path());
+                assert_eq!(answers(view, cx), [true, false, false]);
+            }
             let request = format!(
                 "{}0123456789abcdef0123456789abcdef",
                 sheprd_control_protocol::protocol::work::remote::REQUEST_PREFIX

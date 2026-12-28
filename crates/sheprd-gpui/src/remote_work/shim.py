@@ -23,6 +23,8 @@ DECIDE_WAIT = 45
 CHAT_CREATE_WAIT = 600
 # A new space, then a brief copied to this host, then the way back.
 CHAT_WAIT = 150
+# Standard input is this program; the shim moves the caller's here.
+CALLER_STDIN = 3
 MAX_BRIEF = 96 * 1024
 BACKENDS = ("herdr", "herdr-core", "tmux", "t3code")
 EXIT = {"usage": 2, "invalid_url": 2, "not_found": 5, "workspace_not_found": 5,
@@ -133,7 +135,7 @@ def chat_new(args):
     if "--prompt-file" in values:
         path = values["--prompt-file"]
         try:
-            with (sys.stdin.buffer if path == "-" else open(path, "rb")) as file:
+            with open(CALLER_STDIN if path == "-" else path, "rb") as file:
                 prompt = file.read(MAX_BRIEF + 1).decode()
         except (OSError, UnicodeDecodeError) as error:
             raise ValueError("Could not read the brief: " + str(error)) from error

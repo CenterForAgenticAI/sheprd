@@ -286,9 +286,8 @@ impl SheprdWindow {
                         .find(|handle| handle.window_id().as_u64() == id)
                         .is_some_and(|handle| {
                             handle
-                                .read_with(cx, |view, _| {
-                                    view.core_terminals
-                                        .drives_work_terminal(&found.scope, &found.terminal)
+                                .read_with(cx, |view, cx| {
+                                    view.answers_work_terminal(&found.scope, &found.terminal, cx)
                                 })
                                 .unwrap_or(false)
                         });

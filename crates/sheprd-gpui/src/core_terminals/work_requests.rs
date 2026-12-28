@@ -167,6 +167,29 @@ fn driving(tab: &crate::browser::Tab) -> Option<TabPanes> {
 }
 
 impl SheprdWindow {
+    /// Whether this window answers requests from `terminal`: a tab it has read
+    /// drives it, or a saved one does that it takes up on its next look
+    /// ([`Self::new_work_requests`]).
+    pub(crate) fn answers_work_terminal(
+        &self,
+        scope: &Scope,
+        terminal: &TerminalId,
+        cx: &App,
+    ) -> bool {
+        self.core_terminals.drives_work_terminal(scope, terminal)
+            || self.core_terminals.remote.get(scope).is_some_and(|remote| {
+                remote
+                    .hub
+                    .backend()
+                    .is_some_and(|backend| !backend.core().is_lost())
+            }) && cx.try_global::<Store>().is_some_and(|store| {
+                store
+                    .in_scope(scope)
+                    .filter_map(driving)
+                    .any(|tab| tab.panes.contains(terminal))
+            })
+    }
+
     /// The new work requests of every host's terminals in saved tabs. Tabs are
     /// read lazily, once their workspace is shown, so one a request comes from
     /// is taken up first, as [`Self::adopt_core_terminal`] does for this

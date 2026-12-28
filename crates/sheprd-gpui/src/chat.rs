@@ -21,6 +21,7 @@ mod autopilot;
 mod background;
 pub(crate) mod brief;
 pub(crate) mod cache;
+mod catch_up;
 pub(crate) mod chats;
 pub(crate) mod ci_steps;
 pub(crate) mod code_block;

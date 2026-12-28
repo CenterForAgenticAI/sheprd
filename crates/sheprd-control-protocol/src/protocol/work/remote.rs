@@ -60,4 +60,5 @@ pub fn encode_reply(response: &Response) -> Result<String, Error> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;

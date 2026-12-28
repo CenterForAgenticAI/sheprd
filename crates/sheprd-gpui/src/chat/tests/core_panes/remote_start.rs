@@ -80,6 +80,14 @@ fn ask(view: &Entity<SheprdWindow>, named: Option<&str>, cx: &mut VisualTestCont
     answer
 }
 
+/// The key of the chat in t1.
+fn asking_key(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, _| {
+        let scope = crate::browser::scope(&view.endpoints[view.selected_endpoint]);
+        core_pane::key_on(&Host::Remote(scope), &id("t1"))
+    })
+}
+
 fn wanted(
     view: &Entity<SheprdWindow>,
     cx: &mut VisualTestContext,
@@ -153,14 +161,75 @@ fn a_withdrawn_request_starts_nothing_once_its_chat_loads(cx: &mut TestAppContex
     let (mut stream, _) = program.accept();
     send(&mut stream, &welcome());
     send(&mut stream, &snapshot(cursor(1, 0), Vec::new()));
-    let key = view.read_with(cx, |view, _| {
-        view.core_chat_key(TabId::test(DRIVEN), &id("t1"))
-    });
+    let key = asking_key(&view, cx);
+    assert!(view.update(cx, |view, _| view.core_chat_loading(&key)));
     wait_until(|| {
         poll_core(&view, &program, cx);
-        view.read_with(cx, |view, _| !view.core_chat_loading(&key))
+        view.update(cx, |view, _| !view.core_chat_loading(&key))
     });
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(wanted(&view, cx), None);
+}
+
+/// A resumed session holds its last transcript, and the program may send what
+/// was missed one change at a time: settings are read only after the last.
+#[gpui::test]
+fn a_reconnected_chat_is_copied_only_once_it_caught_up(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{Change, Command};
+    let (view, cx) = unattached_on(cx, ssh());
+    let program = Program::new();
+    let answer = ask(&view, Some("claude"), cx);
+    poll_core(&view, &program, cx);
+    let key = asking_key(&view, cx);
+    view.update(cx, |view, _| {
+        let mut old = Transcript::new("Claude");
+        old.status = Status::Idle;
+        old.modes = Some(Modes {
+            available: Vec::new(),
+            current: "bypassPermissions".into(),
+        });
+        let pane = view.chats.pane_mut(&key).unwrap();
+        pane.session.seed_cached(cursor(1, 10), old, false);
+    });
+    let (mut stream, _) = program.accept();
+    send(&mut stream, &welcome());
+    wait_until(|| {
+        poll_core(&view, &program, cx);
+        view.read_with(cx, |view, _| view.chats.pane(&key).unwrap().session.live())
+    });
+    cx.executor().advance_clock(Duration::from_millis(50));
+    cx.run_until_parked();
+    assert_eq!(wanted(&view, cx), None, "started with old settings");
+    let asked = loop {
+        if let Some(ClientMessage::Command {
+            command: Command::LoadOutline { .. },
+            id,
+        }) = read(&mut stream)
+        {
+            break id;
+        }
+    };
+    let change = Change::CurrentMode { id: "plan".into() };
+    send(&mut stream, &super::super::change(change, cursor(1, 11)));
+    send(
+        &mut stream,
+        &ServerMessage::Ack {
+            id: asked,
+            rejected: None,
+        },
+    );
+    wait_until(|| {
+        poll_core(&view, &program, cx);
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+        wanted(&view, cx).is_some()
+    });
+    assert!(matches!(answer.poll(), Some(Response::Chat { .. })));
+    let env = wanted(&view, cx).unwrap();
+    let (_, carried) = env.iter().find(|(name, _)| name == SETTINGS_ENV).unwrap();
+    assert_eq!(
+        Settings::decode(carried).unwrap().mode.as_deref(),
+        Some("plan")
+    );
 }
