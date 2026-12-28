@@ -49,4 +49,24 @@ class ManagedAgentsTest {
         assertEquals(AgentInstallStage.INSTALLING, gemini.install.stage)
         assertEquals("Installing Gemini CLI…", gemini.install.detail)
     }
+
+    @Test
+    fun authPromptReadsEveryAuthMethodKind() {
+        val kinds = mapOf(
+            "oauth" to AuthMethodKind.OAUTH,
+            "o_auth" to AuthMethodKind.OAUTH,
+            "device_code" to AuthMethodKind.DEVICE_CODE,
+            "api_key" to AuthMethodKind.API_KEY,
+            "passkey" to AuthMethodKind.OTHER,
+        )
+        for ((wire, kind) in kinds) {
+            val raw = """
+                {"agent": "claude", "agent_name": "Claude",
+                 "methods": [{"id": "m", "name": "Sign in", "kind": "$wire"}],
+                 "state": {"phase": "required", "message": "Sign in required"}}
+            """.trimIndent()
+            val prompt = SheprdJson.decodeFromString(AuthPrompt.serializer(), raw)
+            assertEquals(wire, kind, prompt.methods.single().kind)
+        }
+    }
 }

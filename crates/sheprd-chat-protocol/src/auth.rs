@@ -35,6 +35,10 @@ pub struct AuthOption {
 #[serde(rename_all = "snake_case")]
 pub enum AuthMethodKind {
     /// Opens an OAuth URL in the user's browser; may also accept a pasted code.
+    ///
+    /// Named explicitly because `snake_case` yields `o_auth`, which older daemons
+    /// sent and which phones do not know; the alias still reads it.
+    #[serde(rename = "oauth", alias = "o_auth")]
     OAuth,
     /// Device authorization flow: displays a short one-time code and URL.
     DeviceCode,
@@ -70,4 +74,38 @@ pub enum AuthState {
     },
     /// The sign-in attempt failed and can be retried.
     Failed { message: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AuthMethodKind;
+
+    #[test]
+    fn method_kinds_keep_the_names_phones_read() {
+        for (kind, name) in [
+            (AuthMethodKind::OAuth, "oauth"),
+            (AuthMethodKind::DeviceCode, "device_code"),
+            (AuthMethodKind::ApiKey, "api_key"),
+            (AuthMethodKind::Other, "other"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<AuthMethodKind>(name.into()).unwrap(),
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn method_kinds_read_older_and_unknown_names() {
+        for (name, kind) in [
+            ("o_auth", AuthMethodKind::OAuth),
+            ("passkey", AuthMethodKind::Other),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<AuthMethodKind>(name.into()).unwrap(),
+                kind
+            );
+        }
+    }
 }
