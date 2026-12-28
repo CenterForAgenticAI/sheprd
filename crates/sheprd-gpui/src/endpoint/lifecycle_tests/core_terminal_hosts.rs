@@ -152,6 +152,53 @@ fn a_new_tab_on_a_host_without_herdr_core_is_created_by_its_herdr(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn a_new_space_on_a_host_without_herdr_core_is_created_by_its_herdr(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        Fixture(cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx)))
+    });
+    let view = fixture.update(cx, |fixture, _| fixture.0.clone());
+    let (mut endpoint, mut server) = connected_endpoint("ssh:fixture");
+    endpoint.connection.target = ssh();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.push(endpoint);
+            view.selected_endpoint = 1;
+            view.options = ConnectOptions::default();
+            view.reset_selected(cx);
+            view.activation_deadline = None;
+            view.choose_herdr_2_for_test();
+            view.core_terminals
+                .set_remote_hub_for_test(scope(), ssh(), Hub::with_join(missing));
+            // Asked for before the host is known to lack herdr-core.
+            assert!(view.new_workspaces_use_core());
+            view.new_kept_workspace(Some("api"), Some("/src/web".into()), cx);
+            assert!(view.kept_in_front().is_some());
+            settle(view, &Host::Remote(scope()), window, cx);
+            assert!(view.kept_in_front().is_none(), "Herdr 1's comes instead");
+            let (flash, _) = view.flash.as_ref().unwrap();
+            assert_eq!(
+                flash.text,
+                crate::i18n::fl!("core-terminals-space-without-core")
+            );
+        })
+    });
+    let ClientMessage::ClientShellEndpointRequest { request, .. } = server.receive() else {
+        panic!("missing creation");
+    };
+    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["method"], Method::WorkspaceCreate.as_str());
+    assert_eq!(
+        request["params"],
+        serde_json::json!({
+            "cwd": "/src/web",
+            "focus": true,
+            "label": "api",
+            "trust_repository": false,
+        })
+    );
+}
+
+#[gpui::test]
 fn with_herdr_2_off_a_new_tab_on_an_ssh_host_is_created_by_its_herdr(
     cx: &mut gpui::TestAppContext,
 ) {

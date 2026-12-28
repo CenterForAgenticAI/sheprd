@@ -768,7 +768,7 @@ impl SheprdWindow {
                     }
                 }
                 if let Some(wanted) = here.into_iter().next() {
-                    self.core_unavailable(wanted.purpose, &error, window, cx);
+                    self.core_unavailable(wanted, &error, window, cx);
                 }
             }
         }
@@ -847,69 +847,6 @@ impl SheprdWindow {
     pub(super) fn adopt_local_core(&mut self, core: CoreBackend, cx: &mut Context<Self>) {
         self.stale_core_views(&Host::Local, cx);
         self.core_terminals.hub.adopt(core);
-    }
-
-    /// Tells the user why a terminal wanted for `purpose` did not start. A
-    /// new tab on a host without herdr-core is made by the host's Herdr
-    /// instead, as it was before Herdr 2.
-    pub(super) fn core_unavailable(
-        &mut self,
-        purpose: Purpose,
-        error: &Error,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // A workspace the app keeps has no Herdr to make the tab instead:
-        // one left empty goes, and the host keeps new workspaces in its
-        // Herdr from now on, as it lacks a core.
-        if error.core_missing()
-            && let Purpose::Tab {
-                scope, workspace, ..
-            } = &purpose
-            && crate::browser::is_kept_id(workspace)
-        {
-            let local = scope.is_local();
-            // With no Herdr 1 either, the workspace stays to say what failed.
-            if !local || !self.live.missing_installation {
-                self.forget_empty_kept_workspace(scope, workspace, window, cx);
-            }
-            self.show_flash(missing::core_missing_flash(local, error, true), cx);
-            return;
-        }
-        // A saved host's stand-in workspace whose first shell did not start
-        // goes while empty, so it is kept and its shell tried again once the
-        // core may be dialled again.
-        if let Purpose::Tab {
-            scope, workspace, ..
-        } = &purpose
-            && !scope.is_local()
-            && workspace == super::WORKSPACE
-        {
-            self.forget_empty_kept_workspace(scope, workspace, window, cx);
-        }
-        // Only while the workspace the tab was asked for is still the one
-        // shown, since the Herdr tab opens in the focused workspace.
-        if error.core_missing()
-            && let Purpose::Tab {
-                scope,
-                workspace,
-                focus: true,
-                ..
-            } = &purpose
-            && self
-                .browser_key()
-                .is_some_and(|(focused, shown)| focused == *scope && shown == *workspace)
-        {
-            let flash = missing::core_missing_flash(scope.is_local(), error, false);
-            self.command(Command::Tab, window, cx);
-            self.show_flash(flash, cx);
-            return;
-        }
-        let reason = error.to_string();
-        self.show_flash(
-            Flash::warning(fl!("core-terminals-unavailable", reason = reason)),
-            cx,
-        );
     }
 
     /// Seeds a newly created or opened checkout's Git identity on `scope`'s

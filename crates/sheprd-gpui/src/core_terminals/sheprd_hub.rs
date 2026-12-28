@@ -533,7 +533,7 @@ impl crate::SheprdWindow {
                     }
                 }
                 if let Some(wanted) = here.into_iter().next() {
-                    self.core_unavailable(wanted.purpose, &error, window, cx);
+                    self.core_unavailable(wanted, &error, window, cx);
                 }
             }
         }
