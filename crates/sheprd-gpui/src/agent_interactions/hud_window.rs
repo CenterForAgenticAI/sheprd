@@ -180,15 +180,12 @@ impl GlobalHud {
 
     fn focus_source(&self, item: &ActiveInteraction, cx: &mut Context<Self>) {
         let target_window = item.source.window_id;
-        let pane_id = item.source.pane_id.clone();
         cx.activate(true);
         for main in MainWindow::all(cx) {
             if target_window.is_none_or(|id| main.window_id() == id) {
                 let _ = main.update(cx, |win, window, cx| {
                     window.activate_window();
-                    if let Some(pane) = pane_id.as_deref() {
-                        win.focus_chat_pane_by_id(pane, cx);
-                    }
+                    win.go_to_interaction(item, window, cx);
                     cx.notify();
                 });
                 break;

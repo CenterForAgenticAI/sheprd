@@ -64,6 +64,18 @@ pub(crate) enum EscalationLevel {
     PhoneEscalation,
 }
 
+impl Presence {
+    /// Where the user is, as seen from a chat that is `in_view` or not in a
+    /// window that is active or not.
+    pub(crate) fn of(active_window: bool, in_view: bool) -> Self {
+        match (active_window, in_view) {
+            (true, true) => Self::InChat,
+            (true, false) => Self::SameWindowOtherTab,
+            (false, _) => Self::OtherApp,
+        }
+    }
+}
+
 /// Pure routing function for the Smart Escalation Ladder.
 pub(crate) fn escalate(
     scope: ModalScope,
@@ -97,6 +109,8 @@ pub(crate) fn escalate(
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SourceKey {
     pub(crate) window_id: Option<WindowId>,
+    /// The host `pane_id` is on: Herdr 1 pane ids repeat across hosts.
+    pub(crate) endpoint_id: Option<String>,
     pub(crate) pane_id: Option<String>,
 }
 
@@ -119,6 +133,7 @@ pub(crate) struct UpsertInteraction {
 /// Parameters for syncing a single chat entry into [`InteractionStore`].
 pub(crate) struct ChatEntrySync<'a> {
     pub(crate) window_id: WindowId,
+    pub(crate) endpoint_id: &'a str,
     pub(crate) pane_id: &'a str,
     pub(crate) agent_label: &'a str,
     pub(crate) workspace_label: &'a str,
@@ -468,6 +483,7 @@ impl InteractionStore {
                 self.upsert(UpsertInteraction {
                     source: SourceKey {
                         window_id: Some(sync.window_id),
+                        endpoint_id: Some(sync.endpoint_id.to_owned()),
                         pane_id: Some(sync.pane_id.to_owned()),
                     },
                     agent_label: sync.agent_label.to_owned(),
@@ -490,12 +506,13 @@ impl InteractionStore {
 
     /// Re-evaluates `display_level` for all active chat-originated items in
     /// `window_id` from the user's current presence and elapsed unread time.
+    /// `in_view` says whether a pane's chat is the one being read there.
     /// Returns `true` if any item's surface changed or expired.
     pub(crate) fn refresh_presence(
         &mut self,
         window_id: WindowId,
         active_window: bool,
-        focused_pane: Option<&str>,
+        in_view: impl Fn(&str) -> bool,
         global_modals_enabled: bool,
         now: Instant,
     ) -> bool {
@@ -506,16 +523,10 @@ impl InteractionStore {
             if item.manual_open || item.is_progress() || item.source.window_id != Some(window_id) {
                 continue;
             }
-            let presence = if active_window
-                && focused_pane.is_some()
-                && item.source.pane_id.as_deref() == focused_pane
-            {
-                Presence::InChat
-            } else if active_window {
-                Presence::SameWindowOtherTab
-            } else {
-                Presence::OtherApp
-            };
+            let presence = Presence::of(
+                active_window,
+                item.source.pane_id.as_deref().is_some_and(&in_view),
+            );
             let unread_secs = now.saturating_duration_since(item.created_at).as_secs();
             let next = escalate(
                 item.parsed.scope,
@@ -529,6 +540,22 @@ impl InteractionStore {
             }
         }
         changed
+    }
+
+    /// Puts the card `id` back into its message, whose chat the user went
+    /// to. A card no message holds, such as one a script opened, stays up:
+    /// nothing else would show it. Whether it moved.
+    pub(crate) fn return_to_chat(&mut self, id: &str) -> bool {
+        let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.id == id && item.entry_id.is_some() && !item.is_progress())
+        else {
+            return false;
+        };
+        item.manual_open = false;
+        item.display_level = EscalationLevel::InlineOnly;
+        true
     }
 
     pub(crate) fn dismiss(&mut self, id: &str) -> bool {

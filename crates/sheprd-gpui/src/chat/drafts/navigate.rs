@@ -138,7 +138,7 @@ impl SheprdWindow {
         }
     }
 
-    fn core_endpoint_index(&self, host: &Host) -> Option<usize> {
+    pub(crate) fn core_endpoint_index(&self, host: &Host) -> Option<usize> {
         match host {
             Host::Local => self.core_host(),
             Host::Remote(scope) => self
@@ -148,7 +148,7 @@ impl SheprdWindow {
         }
     }
 
-    fn core_terminal_workspace_label(
+    pub(crate) fn core_terminal_workspace_label(
         &self,
         index: usize,
         terminal: &TerminalId,

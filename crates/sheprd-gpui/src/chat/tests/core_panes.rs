@@ -21,7 +21,7 @@ fn id(name: &str) -> TerminalId {
     TerminalId::new(name).unwrap()
 }
 
-fn info(name: &str, endpoint: Option<&str>) -> TerminalInfo {
+pub(super) fn info(name: &str, endpoint: Option<&str>) -> TerminalInfo {
     TerminalInfo {
         agent: AgentStatus::Unknown,
         cwd: None,

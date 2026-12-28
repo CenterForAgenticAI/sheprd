@@ -258,3 +258,67 @@ fn delta_refreshes_the_open_runbook_without_replaying_its_cue(cx: &mut TestAppCo
     });
     assert_quiet(cx);
 }
+
+#[gpui::test]
+fn a_card_goes_back_into_the_core_chat_that_shows_it(cx: &mut TestAppContext) {
+    use crate::{
+        agent_interactions::EntryModalState,
+        core_terminals::{panes::Panes, tests::commands::window_with_split},
+    };
+    use sheprd_backend::TerminalId;
+
+    let (view, cx, tab) = window_with_split(cx, &["t1"]);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(860.)));
+    let id = TerminalId::new("t1").unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.config.features.acp_chats = true;
+            view.live.surface = None;
+            view.core_terminals.show_for_test(
+                tab,
+                Panes::single(id.clone()),
+                false,
+                vec![core_panes::info(
+                    "t1",
+                    Some("fedcba9876543210fedcba9876543210"),
+                )],
+            );
+            view.show_core_pane(tab, &id, window, cx);
+        });
+    });
+    let program = Program::new();
+    let mut peer = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
+    let push = Change::Push {
+        entry: agent(1, ":::modal Which one?\nA or B\n:::\n"),
+    };
+    send(&mut peer, &change(push, cursor(1, 1)));
+    let state = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.active = true;
+                view.chats.poll(Instant::now(), |_| true);
+                view.sync_chat_interactions(window, cx);
+            });
+            let store = InteractionStore::global(cx);
+            store
+                .read(cx)
+                .entry_modal_state("core:t1", EntryId(1), false)
+        })
+    };
+    wait_until(|| state(cx) != EntryModalState::None);
+    // Herdr's snapshot never names a herdr-core pane as focused.
+    let EntryModalState::InlineOnly(card) = state(cx) else {
+        panic!("the chat being read keeps its card in the message");
+    };
+
+    cx.update(|window, cx| {
+        let store = InteractionStore::global(cx);
+        let item = store.update(cx, |store, _| {
+            assert!(store.open_card(&card, true));
+            let window = window.window_handle().window_id();
+            store.for_window(window, Instant::now())[0].clone()
+        });
+        view.update(cx, |view, cx| view.go_to_interaction(&item, window, cx));
+    });
+    assert_eq!(state(cx), EntryModalState::InlineOnly(card));
+}
