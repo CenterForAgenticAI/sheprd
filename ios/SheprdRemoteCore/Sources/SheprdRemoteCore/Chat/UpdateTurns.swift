@@ -6,7 +6,7 @@ import Foundation
 public struct UpdateDigest: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
         case pullRequests = "pull_requests"
-        case workers, cpu
+        case workers, cpu, move
         /// A kind from a newer computer.
         case other
 
@@ -55,6 +55,7 @@ public struct UpdateDigest: Codable, Hashable, Sendable {
         case (.note, .pullRequests): "arrow.triangle.pull"
         case (.note, .workers): "arrow.triangle.branch"
         case (.note, .cpu): "cpu"
+        case (.note, .move): "arrow.left.arrow.right"
         case (.note, .other): "bell"
         }
     }

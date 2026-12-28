@@ -5,6 +5,8 @@
 //!   installed web app keeps its origin.
 //! - `hooks.json`: the hooks label (`docs/webhooks-plan.md`), chosen and
 //!   kept the same way, so a webhook's URL survives restarts.
+//! - `hooks-relay.json`: the secret behind this computer's webhooks address
+//!   on a relay that takes them at its own name, kept for the same reason.
 //! - `account-HASH.json`: the ACME account's credentials, one per CA
 //!   directory, so moving from staging to production makes a new one.
 //! - `certificate-HASH.pem`: the wildcard for `*.HOST.ZONE` and its key, one
@@ -16,6 +18,7 @@
 
 use super::{Error, Result, TlsCertificate, ct};
 use crate::auth::devices::write_private;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -34,6 +37,11 @@ const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 #[derive(Debug, Deserialize, Serialize)]
 struct Share {
     label: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct HooksSecret {
+    secret: String,
 }
 
 /// The files of one computer's web share.
@@ -61,6 +69,27 @@ impl Store {
     /// The kept hooks label, or a new random one, kept. Blocking.
     pub(crate) fn hooks_label(&self) -> Result<String> {
         self.label_in("hooks.json")
+    }
+
+    /// The kept secret behind the relay webhooks addresses, or a new random
+    /// one, kept. Blocking.
+    pub(crate) fn hooks_secret(&self) -> Result<[u8; 32]> {
+        let path = self.path("hooks-relay.json");
+        let kept = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<HooksSecret>(&bytes).ok())
+            .and_then(|kept| URL_SAFE_NO_PAD.decode(kept.secret).ok()?.try_into().ok());
+        if let Some(secret) = kept {
+            return Ok(secret);
+        }
+        let mut secret = [0; 32];
+        getrandom::fill(&mut secret).map_err(Error::Random)?;
+        let json = serde_json::to_vec(&HooksSecret {
+            secret: URL_SAFE_NO_PAD.encode(secret),
+        })
+        .map_err(Error::Json)?;
+        write_private(&path, &json)?;
+        Ok(secret)
     }
 
     fn label_in(&self, file: &str) -> Result<String> {

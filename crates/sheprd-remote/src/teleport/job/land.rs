@@ -194,23 +194,8 @@ pub(super) fn retire(source: &Source, review: &Review, cancelled: &AtomicBool) -
     let host = &source.place.host;
     let workspace_id = source.workspace_id.as_str();
     let snapshot: SnapshotResult = host.herdr(Step::Retire, &["api", "snapshot"], cancelled)?;
+    super::confirm::same_panes(&snapshot.snapshot, workspace_id, review)?;
     let tabs = snapshot.snapshot.tabs_of(workspace_id);
-    let expected: std::collections::HashSet<_> = review
-        .tabs
-        .iter()
-        .filter(|tab| tab.generation == sheprd_backend::TerminalBackend::Herdr)
-        .flat_map(|tab| tab.panes.iter().map(|pane| pane.pane_id.as_str()))
-        .collect();
-    let now: std::collections::HashSet<_> = snapshot
-        .snapshot
-        .panes
-        .iter()
-        .filter(|pane| tabs.iter().any(|tab| tab.tab_id == pane.tab_id))
-        .map(|pane| pane.pane_id.as_str())
-        .collect();
-    if expected != now {
-        return Err(Error::SourceSessionChanged);
-    }
     host.herdr_ok(
         Step::Retire,
         &[

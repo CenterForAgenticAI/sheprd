@@ -23,6 +23,22 @@ flags, and working directory must match the review. These are fresh checks,
 not an atomic ownership guarantee: another client can change the process or
 conversation between checking and stopping it.
 
+The rest of the source is checked at the same points:
+
+- A pane reviewed as an idle shell must still be one, in Herdr 1, Herdr 2 and
+  tmux. A Herdr 1 workspace must hold exactly the panes reviewed, since its
+  tabs are closed whole. The app leaves open a tab it did not know moved.
+- Before commit and before retirement, the checkout's branch, commit, index and
+  files, untracked ones included, must be what the bundle carried. Contents are
+  compared, not times. The notes the move itself asked agents for are left out.
+- Before commit a difference refuses the move. After it the source stays open
+  with a warning.
+- A pane whose program the host does not report refuses the review, in the
+  dialog too: it is never taken for an idle shell.
+
+Not covered: another program started in a pane that ran a command at the review,
+jobs in the background of an idle shell, and changes to ignored files.
+
 Discovery consumes `sheprd-client::herdr::sessions::Binding` from
 the owning host's `sheprd-acp session-discover TERMINAL AGENT`, using the same
 socket/session environment as Teleport's core commands. The complete binding
@@ -96,6 +112,67 @@ report the same session and thread, idle, before the source stops.
 Deterministic tests cover the move, a working chat, a chat that went on during
 the copy, an outdated destination and an empty chat. Pending: a live move
 between two hosts for each agent, and on Herdr 1 and tmux.
+
+## Automatic moves
+
+`sheprd teleport --to auto --when-idle --yes` runs the same `job::review` and
+`job::run` as the dialog. `teleport/auto` in the app decides, queues and
+follows the move; `teleport/unattended.rs` stands in for the person who would
+read the review.
+
+- The queue is one list for the app, in memory: at most one move per worktree,
+  30 minutes each, one under way at a time. Quitting drops it. Every open
+  window steps it, so closing one does not stop a move. Without `--when-idle`
+  the move ends with the command that waits for it: one that timed out or was
+  stopped leaves nothing queued.
+- When every agent has been idle for two seconds, the hosts' load is sampled
+  and the source's chats are asked directly whether they work or run
+  background shells. `decide` then runs on the settings, load and history of
+  that moment. The move is recorded in the same UI turn, so another
+  decision counts it, and starts only once the record is on disk. A failed
+  save is tried again each second for 10 seconds; then the move is given up
+  and its record taken back. A move that started keeps counting, also when
+  its review refuses it.
+- `unattended::check` refuses what a person decides: a chat whose agent has
+  extra arguments, which only the dialog shows, an agent that would resume from
+  a terminal, since a process can hide or change the arguments it shows, a
+  handoff, a new chat for one with history, a missing program, a command that
+  would start again, a GitHub token to copy, GitHub out of reach, several repositories, a match by
+  name only, and taking back a checkout this work left on the destination.
+  That last one means automatic work returns to a host it left only through
+  the dialog.
+- The destination's tabs are handed to a window first, then the chat that
+  asked is told, once, with `sheprd-acp chat-tell`. Its command ID makes a
+  repeated delivery harmless while the chat remembers it, for its last 256
+  commands. The chat shows it as an update from Sheprd, not
+  as the person's message. When it cannot be delivered the chat waits and the
+  card says so; nothing is sent again.
+- The chat on the destination is told to go on only when the source was
+  retired, or when its last check passed and stopping its programs then
+  failed. When somebody went on there, or the check itself failed, as when the
+  host dropped out, it is not told: two agents would work on one branch. The
+  card says which it was.
+- Whom to tell outlives a quit or a crash. `automatic-moves-untold.json` in the
+  state folder, readable by the person alone, holds each move's chat and the
+  command ID chosen when it was asked for. The arrival is added to it as part
+  of the commit: a move that cannot write it fails and stays. The next start
+  tells the chat, under the same ID, and takes no move up again: "stayed,
+  because Sheprd quit" for one that had not committed, "moved" for one that
+  had. If Sheprd ended before it was noted that the source stopped, the chat is
+  not told: somebody may have gone on in any file or chat there since, so the
+  card asks the person to choose a copy. A host that is away is tried again,
+  less and less often, for a day. A secondary app neither reads nor writes the
+  file.
+- The chat that cancels its own move is not told that it stays. It is told when
+  the person, a shell or another chat of the worktree cancels it.
+- A refused or failed move tells the source chat why, once, and is not tried
+  again.
+- What a host script printed is untrusted. The card shows it to the person; the
+  chat and every command reply name only the step that failed, and leave out
+  folders, branches and other names a host chose.
+
+Deterministic tests cover the queue, the refusals and the one message, with
+stand-ins for the hosts. Pending: a live automatic move between two hosts.
 
 ## Host and return paths
 

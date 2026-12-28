@@ -10,8 +10,8 @@ final class Issuer {
         self.saved = saved
     }
 
-    private func path(control: Bool) -> String {
-        saved.appendingPathComponent(control ? "control.json" : "view.json").path
+    private func path(_ access: Grant.Access) -> String {
+        saved.appendingPathComponent(access.rawValue + ".json").path
     }
 
     private struct Record: Decodable {
@@ -22,15 +22,15 @@ final class Issuer {
 
     func restore() throws -> [Grant] {
         var grants: [Grant] = []
-        for control in [false, true] {
-            let data = try output(["token", "list", "--tokens", path(control: control), "--json"])
+        for access in Grant.Access.allCases {
+            let data = try output(["token", "list", "--tokens", path(access), "--json"])
             let records = try JSONDecoder().decode([Record].self, from: data)
             for record in records where !record.revoked {
                 guard grants.count < 8, !grants.contains(where: { $0.id == record.id }),
                       record.id.utf8.count == 12, record.id.allSatisfy(\.isHexDigit),
                       Grant.validLabel(record.label)
                 else { throw Refusal.failed("Invalid saved key metadata") }
-                grants.append(Grant(id: record.id, label: record.label, approval: .permanent, control: control))
+                grants.append(Grant(id: record.id, label: record.label, approval: .permanent, access: access))
             }
         }
         return grants
@@ -64,9 +64,9 @@ final class Issuer {
         return data
     }
 
-    func issue(_ label: String, approval: Grant.Approval, control: Bool) throws -> (String, String) {
+    func issue(_ label: String, approval: Grant.Approval, access: Grant.Access) throws -> (String, String) {
         guard Grant.validLabel(label) else { throw Refusal.failed("Invalid agent name") }
-        let destination = approval == .permanent ? path(control: control) : store
+        let destination = approval == .permanent ? path(access) : store
         let data = try output(["token", "create", "--label", label, "--tokens", destination, "--json"])
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = object["id"] as? String, let key = object["token"] as? String else {
@@ -88,7 +88,7 @@ final class Issuer {
     }
 
     func revoke(_ grant: Grant) throws {
-        let destination = grant.saved ? path(control: grant.control) : store
+        let destination = grant.saved ? path(grant.access) : store
         _ = try output(["token", "revoke", grant.id, "--tokens", destination])
     }
 

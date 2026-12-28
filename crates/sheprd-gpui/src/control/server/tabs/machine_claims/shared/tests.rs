@@ -73,6 +73,12 @@ struct Broker {
 }
 
 fn broker(dir: &Path) -> Broker {
+    // The broker refuses a group-writable parent, which a umask of 002 makes.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let socket = dir.join("broker.sock");
     let engine = Arc::new(BrokerEngine::new(OneMachine));
     let server = serve_on(&socket, Arc::clone(&engine)).unwrap();

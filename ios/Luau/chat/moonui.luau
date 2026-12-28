@@ -50,6 +50,8 @@ end
 local function tap(element: Map): any
 	if element.url then
 		return { open = element.url }
+	elseif element.shell then
+		return { shell = element.shell }
 	elseif element.msg ~= nil then
 		return { msg = element.msg }
 	end
@@ -169,15 +171,29 @@ local elements: { [string]: (element: Map, along: string) -> any } = {
 		}
 	end,
 	button = function(element)
-		return ui.button {
+		local button = ui.button {
 			label = element.label,
 			icon = icon(element.icon),
-			spoken = element.spoken or element.label or element.icon,
+			spoken = if element.shell
+				then `{element.spoken or element.label}: {element.shell}`
+				else element.spoken or element.label or element.icon,
 			variant = if element.filled then "primary" else "bordered",
 			tint = color(element.tone),
 			disabled = element.disabled or nil,
 			msg = tap(element),
 			id = element.id,
+		}
+		if not element.shell then
+			return button
+		end
+		-- Whole, as a tap runs all of it.
+		return ui.column {
+			gap = 2,
+			button,
+			ui.text {
+				text = element.shell,
+				style = { font = "caption", design = "monospaced", color = "secondary" },
+			},
 		}
 	end,
 	toggle = function(element)
@@ -298,6 +314,9 @@ return function()
 		update = function(_, event)
 			if event.open then
 				return nil, { send "app:open" { url = event.open } }
+			end
+			if event.shell then
+				return nil, { send "app:shell" { line = event.shell } }
 			end
 			local msg = event.msg
 			if event.id ~= nil then

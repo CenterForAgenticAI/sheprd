@@ -1,5 +1,7 @@
 error-chat-pull-requests-closed = 채팅이 답하기 전에 연결을 끊었습니다
 error-chat-pull-requests-connect = 채팅이 실행 중이 아니거나 연결할 수 없습니다
+error-chat-pull-requests-github = GitHub가 답하지 않았습니다: { $reason }
+error-chat-pull-requests-github-answer = GitHub의 답을 읽을 수 없습니다
 error-chat-pull-requests-invalid-endpoint = { $variable }이(가) 채팅을 가리키지 않습니다
 error-chat-pull-requests-invalid-url = GitHub 풀 리퀘스트 주소가 아닙니다. 예: https://github.com/OWNER/REPO/pull/7
 error-chat-pull-requests-io = 채팅과 통신하지 못했습니다
@@ -7,6 +9,7 @@ error-chat-pull-requests-many-pane-chats = { $pane }(이)라는 패인에서 채
 error-chat-pull-requests-no-chat = { $variable }이(가) 설정되지 않았습니다. Sheprd 채팅의 에이전트로 실행하세요
 error-chat-pull-requests-no-endpoint-dir = XDG_STATE_HOME과 HOME이 모두 설정되지 않아 채팅을 찾을 수 없습니다
 error-chat-pull-requests-no-pane-chat = 이 컴퓨터의 패인 { $pane }에서 실행 중인 채팅을 찾지 못했습니다
+error-chat-pull-requests-no-pull-request = 이 계정에서는 해당 풀 리퀘스트를 볼 수 없습니다
 error-chat-pull-requests-no-rail-target = Sheprd 채팅의 에이전트가 실행하지 않았습니다. --pane ID로 채팅을 지정하거나 --cwd PATH로 워크트리를 지정하세요
 error-chat-pull-requests-open = { $path }을(를) 열지 못했습니다: { $reason }
 error-chat-pull-requests-panel = 패널이 올바르지 않습니다: { $reason }

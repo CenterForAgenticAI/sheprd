@@ -9,14 +9,14 @@ import kotlinx.serialization.json.put
 
 /**
  * A prompt Sheprd itself sent to wake the agent: news of a watched pull
- * request, a report from a chat this one started, or the CPU load it waited
- * for. The Rust library's
- * `automatic` call (`crates/sheprd-fleet-ffi`) reads it with the desktop's
- * own reader, so a phone never shows one as the person's words.
+ * request, a report from a chat this one started, the CPU load it waited for,
+ * or the automatic move its agent asked for. The Rust library's `automatic`
+ * call (`crates/sheprd-fleet-ffi`) reads it with the desktop's own reader,
+ * so a phone never shows one as the person's words.
  */
 @Serializable
 data class AutomaticUpdate(
-    /** `pull_requests`, `workers`, or `cpu`. */
+    /** `pull_requests`, `workers`, `cpu`, or `move`. */
     val kind: String,
     /** The news on one line, when it tells some. */
     val headline: String? = null,
@@ -24,15 +24,17 @@ data class AutomaticUpdate(
     val digest: UpdateDigest? = null,
     val news: List<News> = emptyList(),
 ) {
-    /** What it says of one pull request, worker, or the CPU. */
+    /** What it says of one pull request, worker, the CPU, or a move. */
     @Serializable
     data class News(val subject: String, val url: String? = null, val items: List<String> = emptyList())
 
     val isPullRequests: Boolean get() = kind == "pull_requests"
     val isCpu: Boolean get() = kind == "cpu"
+    val isMove: Boolean get() = kind == "move"
     val name: String get() = when {
         isPullRequests -> "Pull request update"
         isCpu -> "CPU update"
+        isMove -> "Move update"
         else -> "Agent report"
     }
     val url: String? get() = news.firstNotNullOfOrNull { it.url }

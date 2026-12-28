@@ -29,3 +29,8 @@ junit.path   = "junit.xml"
 filter = 'test(=fleet::tests::scale::thirty_two_computers_stay_in_step_through_their_anchor)'
 threads-required = 8
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# This test measures how fast a transfer is, so nothing else may run beside it.
+[[profile.ci.overrides]]
+filter = 'test(=tests::server::windows::a_distant_session_outgrows_the_small_window)'
+threads-required = "num-test-threads"

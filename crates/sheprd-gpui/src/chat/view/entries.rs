@@ -327,7 +327,7 @@ impl SheprdWindow {
             layout.row(row, &look)
         };
         let row = self.with_chat_spoken(entry, row);
-        let row = self.with_chat_guest(entry, row);
+        let row = self.with_chat_sender(entry, row);
         self.with_chat_sent_note(chat, entry, row, cx)
     }
 

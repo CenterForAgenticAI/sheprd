@@ -7,6 +7,7 @@ pub(crate) mod out;
 pub(crate) mod reset;
 pub(crate) mod steer;
 pub(crate) mod streaming;
+pub(crate) mod woken;
 
 use std::{
     io::{Read, Write},

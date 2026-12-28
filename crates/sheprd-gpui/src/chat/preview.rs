@@ -192,6 +192,7 @@ impl Options {
                 | "rail-panels-checks-running"
                 | "rail-panels-customize"
                 | "rail-panels-empty"
+                | "rail-panels-watching"
                 | "rail-panels-worktree"
                 | "rail-panels-worktree-customize"
                 | "rail-tabs"
@@ -836,6 +837,7 @@ fn install(
         if let Some(pane) = view.chats.pane_mut(PANE) {
             pane.composer = Some(input);
             pane.attachments = options.attach.clone();
+            pane.sync_markers(cx);
         }
     }
     if options.case == "resume" {

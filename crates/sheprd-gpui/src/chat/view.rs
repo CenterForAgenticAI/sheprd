@@ -396,6 +396,7 @@ impl SheprdWindow {
             // Files dragged over the chat become attachments when dropped. The
             // chat occludes the terminal's own drop handler, so it takes the
             // drop and routes it the same way.
+            .on_drag_move(crate::window::file_drop::drag_wakes_pointer)
             .drag_over::<ExternalPaths>({
                 let wash = theme.primary_wash();
                 move |style, _, _, _| style.bg(rgb(wash))
@@ -410,7 +411,7 @@ impl SheprdWindow {
                             return;
                         }
                         cx.stop_propagation();
-                        this.attach_chat_files(&drop_pane, paths.paths().to_vec(), window, cx);
+                        this.drop_files_in_chat(&drop_pane, paths.paths().to_vec(), window, cx);
                     }
                 }
             }))

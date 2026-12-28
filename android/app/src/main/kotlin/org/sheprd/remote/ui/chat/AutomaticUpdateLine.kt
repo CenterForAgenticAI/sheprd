@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,7 @@ internal val UpdateDigest.icon: ImageVector
         kind == "pull_requests" -> Icons.AutoMirrored.Filled.CallMerge
         kind == "workers" -> Icons.AutoMirrored.Filled.CallSplit
         kind == "cpu" -> Icons.Default.Memory
+        kind == "move" -> Icons.Default.SwapHoriz
         else -> Icons.Default.Notifications
     }
 

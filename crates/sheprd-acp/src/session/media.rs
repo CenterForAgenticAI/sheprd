@@ -397,6 +397,7 @@ pub(crate) fn tail_snapshot(
         activities: transcript.activities.clone(),
         agent: transcript.agent.clone(),
         prompt_delivery_v1: transcript.prompt_delivery_v1,
+        runs_commands: transcript.runs_commands,
         auth: transcript.auth.clone(),
         auto_accept: transcript.auto_accept,
         briefs: transcript.briefs.clone(),

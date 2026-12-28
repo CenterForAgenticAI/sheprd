@@ -8,6 +8,7 @@ mod create;
 mod local_ports;
 mod pause_tag;
 mod quota;
+mod rank;
 mod security;
 mod stack;
 

@@ -254,8 +254,9 @@ pub async fn run(options: Options) -> Result<()> {
     // A second daemon on this state directory stops here, before it
     // changes anything the running one keeps.
     let keys = auth.ssh_access().ok().map(|access| &access.keys);
+    let shortcuts = web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir));
     let sharing = match crate::sharing::service::Service::open(&options.state_dir.join("sharing")) {
-        Ok(service) => Some(Arc::new(service)),
+        Ok(service) => Some(Arc::new(service.with_shortcuts(shortcuts.subscribe()))),
         Err(error) => {
             tracing::warn!(%error, "Could not open the session sharing store");
             None
@@ -281,7 +282,8 @@ pub async fn run(options: Options) -> Result<()> {
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,
-        github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo),
+        github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo)
+            .standing_in(!options.demo),
         github_publish: options.github_publish && !options.demo,
         hub,
         lending: crate::native::github::Lending::new(
@@ -321,7 +323,7 @@ pub async fn run(options: Options) -> Result<()> {
         recent_workspace: web::RecentWorkspaces::load(crate::app::recent_workspace::file(
             &options.state_dir,
         )),
-        shortcuts: web::Shortcuts::load(crate::app::shortcuts::file(&options.state_dir)),
+        shortcuts,
         signing: crate::signing::Signing::new(&options.state_dir),
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),
@@ -405,9 +407,7 @@ pub async fn run(options: Options) -> Result<()> {
     tokio::spawn(crate::native::previews::follow(state.clone()));
     if !options.demo {
         tokio::spawn(crate::native::github::follow_gh_hosts(state.clone()));
-        if state.github.enabled() {
-            tokio::spawn(crate::native::changes::github::badges(state.clone()));
-        }
+        tokio::spawn(crate::native::changes::github::badges(state.clone()));
     }
     // A user's certificate lists fixed names; only the daemon's own follows
     // the computer's addresses.

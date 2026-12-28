@@ -161,3 +161,23 @@ fn a_new_space_can_go_to_another_host() {
     ));
     assert!(new(&["chat", "new", "--host", "studio"]).is_err());
 }
+
+#[test]
+fn chat_message_needs_a_pane_and_words() {
+    assert_eq!(
+        new(&["chat", "message", "--prompt", "Go on", "--pane", "core:t7"]).unwrap(),
+        ChatCommand::Message {
+            pane: "core:t7".into(),
+            text: BriefSource::Text("Go on".into()),
+        }
+    );
+    for args in [
+        &["chat", "message", "--prompt", "Go on"][..],
+        &["chat", "message", "--pane", "w1:p2"],
+    ] {
+        assert!(
+            matches!(new(args), Err(CliError::MissingArgument { .. })),
+            "{args:?}"
+        );
+    }
+}

@@ -60,7 +60,7 @@ pub(in crate::chat) fn parse_with(
     }
     let mut builder = Builder::new(&display.markdown, &display.sources, visuals);
     builder.breaks = breaks;
-    for (event, range) in events {
+    for (event, range) in super::bare_links::join(&display.markdown, events) {
         builder.event(event, range)?;
     }
     builder.flush();

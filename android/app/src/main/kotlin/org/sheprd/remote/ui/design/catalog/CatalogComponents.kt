@@ -503,6 +503,18 @@ internal fun ControlsPage() {
     }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
+        NextStepPill("Run the tests", onSend = {}, onEdit = {}, onDismiss = {}, command = "just test", runs = true)
+        NextStepSuggestions(
+            listOf(
+                "Merge PR #830 `$ gh pr merge 830 --repo acme/api --merge`",
+                "Run the tests `$ just test`",
+                "Test the Update button first",
+            ).map(NextSuggestion::plain),
+            onSend = {},
+            onEdit = {},
+            onDismiss = {},
+            runs = true,
+        )
         NextStepSuggestions(
             listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too").map(NextSuggestion::plain),
             onSend = {},

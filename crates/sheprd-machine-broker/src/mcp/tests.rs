@@ -29,7 +29,6 @@ use std::{
     net::TcpStream,
     sync::{Arc, Mutex},
 };
-use tempfile::TempDir;
 
 struct MockBackend {
     machines: Mutex<BTreeMap<String, BackendMachine>>,
@@ -399,7 +398,7 @@ fn send_http(addr: std::net::SocketAddr, raw: &str) -> (u16, Vec<(String, String
 
 #[test]
 fn http_mcp_enforces_bearer_auth_origin_sessions_and_teardown() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let tokens = Arc::new(TokenStore::new(dir.path().join("tokens.json")));
     let (summary, raw_token) = tokens.create("Remote Agent", OwnerKind::Agent).unwrap();
 
@@ -532,7 +531,7 @@ fn http_mcp_enforces_bearer_auth_origin_sessions_and_teardown() {
 
 #[test]
 fn http_mcp_rejects_non_loopback_and_enforces_total_request_deadline() {
-    let dir = TempDir::new().unwrap();
+    let dir = crate::test_dir::private_dir();
     let tokens = Arc::new(TokenStore::new(dir.path().join("tokens.json")));
     let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));
 

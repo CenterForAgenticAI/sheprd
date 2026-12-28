@@ -567,6 +567,14 @@ impl CoreTerminals {
         self.infos_of(host).map_or(0, Infos::working)
     }
 
+    /// Whether an attempt to reach `host`'s core is under way.
+    pub(crate) fn connecting(&self, host: &Host) -> bool {
+        matches!(
+            self.hub_of(host).map(Hub::state),
+            Some(State::Connecting(_))
+        )
+    }
+
     /// Whether `host` was found to have no herdr-core installed, so new
     /// tabs there stay with its Herdr.
     pub(crate) fn lacks_core(&self, host: &Host) -> bool {
@@ -672,7 +680,7 @@ impl SheprdWindow {
     /// attached anew; nothing is started or replayed.
     pub(super) fn poll_core_hubs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = self.forget_stale_core_hosts(cx);
-        if self.dispatch_sampling()
+        if self.picking_host()
             && self.config.terminal_backend != crate::config::TerminalBackend::Tmux
         {
             let hosts: Vec<_> = self

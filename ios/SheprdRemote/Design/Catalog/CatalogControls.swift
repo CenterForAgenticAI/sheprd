@@ -182,9 +182,18 @@ struct CatalogControls: View {
                     line: UpdateLine(digest: .init(kind: .workers, mark: .note, text: "“Fix the parser” finished"), to: Self.sampleTime),
                     update: nil, text: "The whole text the agent gets.", opening: .constant(.closed))
             }
-            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text.") {
+            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A terminal runs the command shown, without the agent.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
+                NextStepPill(text: "Run the tests", command: "just test", runs: true, send: {}, edit: {}, dismiss: {})
+                NextStepCard(
+                    suggestions: [
+                        "Merge PR #830 `$ gh pr merge 830 --repo acme/api --merge`",
+                        "Run the tests `$ just test`",
+                        "Test the Update button first",
+                    ].compactMap { NextStep.Suggestion(text: $0, shortcuts: []) },
+                    runs: true, send: { _ in }, edit: { _ in }, dismiss: {}
+                )
                 NextStepCard(
                     suggestions: ["Commit and open a PR", "shortcut:\(TextShortcut.proceed.id)", "Apply the fix to iOS too"]
                         .compactMap { NextStep.Suggestion(text: $0, shortcuts: [.proceed]) },

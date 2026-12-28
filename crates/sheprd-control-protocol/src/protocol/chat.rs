@@ -343,6 +343,9 @@ pub struct SuggestionInfo {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
+    /// The command choosing it runs, in place of prompting the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
     pub sent: bool,
 }
 

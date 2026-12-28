@@ -81,6 +81,7 @@ mod status_icons;
 mod system_themes;
 mod tab_labels;
 mod tab_layout;
+mod teleport;
 mod terminal_padding;
 mod theme_files;
 mod themes;

@@ -1,6 +1,8 @@
-//! `sheprd-acp chat-state|chat-export|chat-import`: what Teleport runs on
-//! each host to carry a chat with its history. The agent's own session
+//! `sheprd-acp chat-state|chat-export|chat-import|chat-tell`: what Teleport
+//! runs on each host to carry a chat with its history. The agent's own session
 //! travels apart from this, in the agent's storage format.
+
+mod tell;
 
 use std::{
     ffi::OsString,
@@ -11,7 +13,7 @@ use std::{
 
 use anyhow::Context as _;
 use sheprd_chat_protocol::{
-    EndpointId, ServerMessage,
+    CommandId, EndpointId, ServerMessage,
     thread::{
         self, ThreadId,
         transfer::{self, Live},
@@ -28,6 +30,9 @@ pub(crate) enum Command {
     Export(ThreadId),
     /// Keep this thread, on standard input, for a chat in this folder.
     Import(ThreadId, PathBuf),
+    /// Tell the live chat at this endpoint the move news on standard input,
+    /// once for this id.
+    Tell(EndpointId, CommandId),
 }
 
 pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command, cli::Error> {
@@ -46,6 +51,15 @@ pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command,
         Some("chat-export") => {
             let id = value("THREAD")?;
             Command::Export(id.parse().map_err(|_| cli::Error::InvalidThread(id))?)
+        }
+        Some("chat-tell") => {
+            let endpoint = value("ENDPOINT")?;
+            let endpoint = endpoint
+                .parse()
+                .map_err(|_| cli::Error::InvalidEndpoint(endpoint))?;
+            let id = value("ID")?;
+            let id = id.parse().map_err(|_| cli::Error::InvalidCommandId(id))?;
+            Command::Tell(endpoint, CommandId(id))
         }
         _ => {
             let id = value("THREAD")?;
@@ -78,6 +92,7 @@ pub(crate) fn run(command: Command) -> anyhow::Result<()> {
             transfer::import(&dir, id, &cwd, io::stdin().lock())?;
             Ok(())
         }
+        Command::Tell(endpoint, id) => tell::run(&endpoint, id, io::stdin().lock()),
     }
 }
 

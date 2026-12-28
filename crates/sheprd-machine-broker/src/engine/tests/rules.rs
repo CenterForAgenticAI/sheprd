@@ -7,7 +7,6 @@ use sheprd_machine_broker_client::protocol::{
     OwnerKind, Reply, Request, SettingsChange,
 };
 use sheprd_machine_protocol::Request as AgentRequest;
-use tempfile::TempDir;
 
 fn person() -> Owner {
     Owner::new("menubar", "Menu bar", OwnerKind::Human).expect("owner")
@@ -265,7 +264,7 @@ fn one_slot_stays_free_of_machines_agents_started() {
 
 #[test]
 fn settings_outlive_the_broker() {
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_dir::private_dir();
     let path = dir.path().join("settings.json");
     let first = engine();
     first.keep_settings(path.clone()).expect("a new file");
@@ -285,7 +284,7 @@ fn settings_outlive_the_broker() {
 
 #[test]
 fn settings_that_cannot_be_read_give_agents_nothing() {
-    let dir = TempDir::new().expect("dir");
+    let dir = crate::test_dir::private_dir();
     let path = dir.path().join("settings.json");
     std::fs::write(&path, "{ oops").expect("write");
     let engine = engine();

@@ -180,6 +180,9 @@ impl Notification {
                 shortcuts
                     .named_by(step)
                     .map(|shortcut| shortcut.text.trim())
+            } else if sheprd_chat_protocol::run_step::parse(step).is_some() {
+                // A notification's button only sends words.
+                None
             } else {
                 Some(step.as_str())
             }

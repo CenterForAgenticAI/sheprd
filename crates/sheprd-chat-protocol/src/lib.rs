@@ -20,6 +20,7 @@ mod draft;
 mod endpoint;
 mod error;
 pub mod excerpt;
+mod file_marker;
 pub mod find;
 mod frame;
 mod guest;
@@ -29,6 +30,7 @@ pub mod inbox;
 pub mod inventory;
 mod media;
 mod model;
+mod move_news;
 pub mod mux;
 pub mod naming;
 pub mod next_step;
@@ -38,9 +40,11 @@ pub mod outline;
 pub mod picks;
 mod private;
 pub mod proof;
+mod pull_author;
 pub mod rail;
 pub mod rail_tab;
 pub mod restore;
+pub mod run_step;
 pub mod screen;
 mod settings;
 pub mod sharing;
@@ -68,12 +72,13 @@ pub use endpoint::{
     endpoint_dir_with, endpoint_path,
 };
 pub use error::{Error, Result};
+pub use file_marker::file_markers;
 pub use frame::{
     MAX_FRAME_SIZE, encode_frame, encode_frame_into, read_frame, write_frame, write_frame_buffered,
 };
 pub use guest::{
     GUEST_ALLOW, GUEST_DENY, Guest, GuestPrompt, MAX_GUEST_NAME, MAX_GUEST_PROMPT_SIZE,
-    MAX_GUEST_TOOL, MAX_GUESTS_WAITING, shows_as_written,
+    MAX_GUEST_TOOL, MAX_GUESTS_WAITING, shows, shows_as_written,
 };
 pub use harnesses::Harnesses;
 pub use inventory::{AgentInfo, HostAgents, MAX_INVENTORY_BYTES};
@@ -81,8 +86,10 @@ pub use media::{
     Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA, MEDIA_ID_LEN, sha256_hex, valid_media_id,
 };
 pub use model::*;
+pub use move_news::MoveNews;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use outline::{OutlineGap, OutlineTurn};
+pub use pull_author::PullAuthor;
 pub use rail::{
     MAX_RAIL_PANELS, MAX_WORKTREE_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell,
     RailCheckItem, RailComponent, RailError, RailKvRow, RailListItem, RailLogLine, RailMetric,
@@ -93,7 +100,7 @@ pub use rail_tab::{RailTab, RailTabs};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;
-pub use worker::{MAX_WORKER_TEXT, WorkerReport, WorkerState};
+pub use worker::{MAX_WORKER_TEXT, WorkerMessage, WorkerReport, WorkerState};
 
 #[cfg(test)]
 mod tests;

@@ -107,6 +107,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             .map(|row| crate::control::protocol::chat::SuggestionInfo {
                 label: row.chip.label,
                 shortcut: row.chip.shortcut,
+                run: row.chip.run,
                 sent: row.sent,
             })
             .collect();

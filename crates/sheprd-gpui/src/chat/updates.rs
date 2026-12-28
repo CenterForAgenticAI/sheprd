@@ -265,6 +265,7 @@ impl UpdateLine {
             (Mark::Note, Automatic::PullRequests) => "icons/pull-request.svg",
             (Mark::Note, Automatic::Workers) => "icons/fan-out.svg",
             (Mark::Note, Automatic::Cpu) => "icons/cpu.svg",
+            (Mark::Note, Automatic::Move) => "icons/teleport.svg",
         }
     }
 }

@@ -63,6 +63,7 @@ import org.sheprd.luau.TextScale
 import org.sheprd.luau.TextWeight
 import org.sheprd.luau.Tone
 import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.theme.LocalCodeFontFamily
 
 /** Which way the elements around one run, which turns a divider. */
 internal enum class Axis { ROW, COLUMN }
@@ -253,11 +254,26 @@ private fun BadgeElement(badge: Node.Badge) {
 
 @Composable
 private fun ButtonElement(button: Node.Button) {
+    val shell = button.shell ?: return PlainButton(button)
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+        PlainButton(button)
+        // Whole, as a tap runs all of it.
+        Text(
+            shell,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = LocalCodeFontFamily.current,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PlainButton(button: Node.Button) {
     val tap = LocalComponentActions.current.tap(button)
     val enabled = !button.disabled
     val label = button.label
     val glyph = button.icon?.let(::componentIcon)
-    val named = button.spoken?.let { name -> Modifier.semantics { contentDescription = name } } ?: Modifier
+    val named = (button.shell?.let { "${button.spoken ?: label}: $it" } ?: button.spoken)?.let { name -> Modifier.semantics { contentDescription = name } } ?: Modifier
     if (label == null) {
         IconButton(
             onClick = { tap?.invoke() },

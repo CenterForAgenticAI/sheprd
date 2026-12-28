@@ -478,6 +478,18 @@ pub(super) const CORE: &[Entry] = &[
     ),
     entry(
         Section::General,
+        "general-auto-moves",
+        "settings-general-auto-moves",
+        "settings-general-auto-moves-description",
+    ),
+    entry(
+        Section::General,
+        "general-auto-move-hosts",
+        "settings-general-auto-move-hosts",
+        "settings-general-auto-move-hosts-description",
+    ),
+    entry(
+        Section::General,
         "general-launch-at-login",
         "settings-general-launch-at-login",
         "settings-general-launch-at-login-description",

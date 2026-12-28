@@ -2,7 +2,7 @@
 //! it ran and what that printed: `gh pr` commands that change a pull
 //! request, `gh api` writes to one, and `git push`; and those it only read,
 //! with `gh pr view`, `diff`, `checks`, or `checkout`, or a `gh api` `GET`
-//! of one. Commands that name many, such as `gh pr list`, name none.
+//! of one, or `sheprd chat pr comments`. Commands that name many, such as `gh pr list`, name none.
 //!
 //! The command is read whole from the call's input when the session kept
 //! it, else from its title, and split the way a shell would only as far as
@@ -110,6 +110,7 @@ pub(crate) fn found(
             gh_pr(&command)
                 .or_else(|| gh_api(&command))
                 .or_else(|| git_push(&command))
+                .or_else(|| sheprd_comments(&command))
         })
         .collect();
     let printed: Vec<&str> = tool
@@ -532,12 +533,12 @@ fn cd_target<'a>(command: &[&'a str]) -> Option<&'a str> {
     .then_some(target)
 }
 
-/// Whether `gh` runs here, rather than on another machine, in a container,
+/// Whether `program` runs here, rather than on another machine, in a container,
 /// or only in another program's arguments.
-fn runs_here(command: &[&str]) -> bool {
+fn runs_here(command: &[&str], program: &str) -> bool {
     command
         .iter()
-        .take_while(|word| !runs(word, "gh"))
+        .take_while(|word| !runs(word, program))
         .all(|word| {
             matches!(
                 *word,
@@ -718,7 +719,7 @@ fn gh_pr(command: &Run<'_>) -> Option<Work> {
         dir: command
             .dir
             .clone()
-            .filter(|_| repo.is_none() && runs_here(&command.words)),
+            .filter(|_| repo.is_none() && runs_here(&command.words, "gh")),
         named,
         number,
         piped: command.piped,
@@ -801,7 +802,7 @@ fn gh_api(command: &Run<'_>) -> Option<Work> {
     let named = PullRequest::new(&format!("{owner}/{repo}"), number, Vec::new());
     if !writes {
         // `gh` fills these in from the folder it runs in.
-        let here = owner == "{owner}" && repo == "{repo}" && runs_here(&command.words);
+        let here = owner == "{owner}" && repo == "{repo}" && runs_here(&command.words, "gh");
         return (named.is_some() || here).then(|| Work {
             action: Action::Viewed,
             dir: command.dir.clone().filter(|_| here),
@@ -830,6 +831,29 @@ fn gh_api(command: &Run<'_>) -> Option<Work> {
         number: None,
         piped: command.piped,
         prints: Prints::Nothing,
+        repo: None,
+    })
+}
+
+/// `sheprd chat pr comments URL`, which reads what others wrote.
+fn sheprd_comments(command: &Run<'_>) -> Option<Work> {
+    let words = &command.words;
+    let at = words.iter().position(|word| runs(word, "sheprd"))?;
+    let args = words[at + 1..].strip_prefix(&["chat", "pr", "comments"])?;
+    // A read even when its address cannot be told, as from a variable: what
+    // it prints must never name a pull request a change beside it made.
+    let named = args
+        .iter()
+        .find(|word| !word.starts_with('-'))
+        .filter(|_| runs_here(words, "sheprd"))
+        .and_then(|url| PullRequest::parse(url));
+    Some(Work {
+        action: Action::Viewed,
+        dir: None,
+        named,
+        number: None,
+        piped: command.piped,
+        prints: Prints::Text,
         repo: None,
     })
 }

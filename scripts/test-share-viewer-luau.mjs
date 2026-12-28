@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
+import { drawDiagram, initSync } from "../crates/sheprd-relay/src/viewer/assets/guest.js";
 import createSheprdLuau from "../crates/sheprd-relay/src/viewer/assets/luau.js";
 import {
   createRuntime,
@@ -16,10 +17,20 @@ const luauUiSource = readFileSync(
   new URL("../crates/sheprd-relay/src/viewer/assets/luau-ui.js", import.meta.url),
   "utf8",
 );
+const diagramSource = readFileSync(
+  new URL("../crates/sheprd-relay/src/viewer/assets/diagram.js", import.meta.url),
+  "utf8",
+);
 const viewerSource = readFileSync(
   new URL("../crates/sheprd-relay/src/viewer/assets/viewer.js", import.meta.url),
   "utf8",
 );
+
+initSync({
+  module: readFileSync(
+    new URL("../crates/sheprd-relay/src/viewer/assets/guest_bg.wasm", import.meta.url),
+  ),
+});
 
 const wasmPromise = createSheprdLuau();
 
@@ -70,6 +81,12 @@ class Element {
     if (node && typeof node === "object") node.parentNode = this;
     this.children.push(node);
     return node;
+  }
+
+  remove() {
+    const siblings = this.parentNode?.children;
+    if (siblings?.includes(this)) siblings.splice(siblings.indexOf(this), 1);
+    this.parentNode = null;
   }
 
   append(...nodes) {
@@ -144,6 +161,36 @@ function walk(node, predicate, out = []) {
   return out;
 }
 
+// Reads the flat, well-formed SVG the exporter writes.
+class SvgParser {
+  parseFromString(text) {
+    const unescape = (s) =>
+      s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    const top = { children: [] };
+    const open = [top];
+    for (const [, close, name, rest, empty, words] of text.matchAll(
+      /<(\/?)([\w:]+)((?:\s+[\w:-]+="[^"]*")*)\s*(\/?)>([^<]*)/g,
+    )) {
+      if (close) {
+        open.pop();
+        continue;
+      }
+      const node = {
+        localName: name,
+        attributes: Array.from(rest.matchAll(/([\w:-]+)="([^"]*)"/g), ([, key, value]) => ({
+          name: key,
+          value: unescape(value),
+        })),
+        children: [],
+        textContent: unescape(words),
+      };
+      open.at(-1).children.push(node);
+      if (!empty) open.push(node);
+    }
+    return { documentElement: top.children[0] };
+  }
+}
+
 function createDomHarness(wasm) {
   const copied = [];
   const winListeners = new Map();
@@ -182,11 +229,32 @@ function createDomHarness(wasm) {
     },
     URL,
     CSS: { escape: (s) => s },
+    DOMParser: SvgParser,
     TextEncoder,
     setTimeout: () => 1,
     clearTimeout: () => {},
   });
+  vm.runInContext(diagramSource, context);
   vm.runInContext(luauUiSource, context);
+
+  // Holds each diagram until the test lets it draw, with the real WASM.
+  const diagramWorkers = [];
+  function createDiagramWorker() {
+    const worker = {
+      asked: [],
+      postMessage: (data) => worker.asked.push(data),
+      terminate: () => {
+        worker.terminated = true;
+      },
+      answer() {
+        const { language, source } = worker.asked.shift();
+        const drawn = drawDiagram(language, source);
+        worker.onmessage({ data: drawn ? JSON.parse(drawn) : null });
+      },
+    };
+    diagramWorkers.push(worker);
+    return worker;
+  }
 
   // Build an in-process fake Worker backed by the real WASM Luau runtime.
   function createMockWorker() {
@@ -220,7 +288,8 @@ function createDomHarness(wasm) {
     copied,
     window: win,
     SheprdLuauUI: win.SheprdLuauUI,
-    createHost: () => win.SheprdLuauUI.createHost(createMockWorker),
+    createHost: () => win.SheprdLuauUI.createHost(createMockWorker, createDiagramWorker),
+    diagramWorkers,
     Element,
   };
 }
@@ -648,6 +717,109 @@ test("HTML renderer draws all 24 elements safely (no <a>/<img>), handles interac
   assert.equal(hostEl.dataset.view, "preview");
 
   host.clear();
+});
+
+test("diagrams draw as SVG, keep the last one while redrawing, and fall back to source", async () => {
+  const { createHost, diagramWorkers, Element: El } = createDomHarness(await wasmPromise);
+  const host = createHost();
+  const root = new El("div");
+  host.mount(
+    root,
+    "e1:1:0",
+    `local ui = require("@sheprd/ui")
+return sheprd.mod {
+  init = function() return { n = 1 } end,
+  update = function(state, msg) state.n = msg return state end,
+  view = function(state)
+    local sources = {
+      'digraph { a [label="a < b One", fillcolor="#2e7d4f"]; a -> b }',
+      'digraph { a [label="Two"]; a -> b }',
+      "digraph {",
+      "digraph { crash }",
+      "digraph { c -> d }",
+    }
+    return ui.column {
+      ui.diagram { language = "dot", source = sources[state.n] },
+      ui.button { label = "Next", msg = state.n + 1 },
+    }
+  end,
+}`,
+    () => new El("button"),
+  );
+  const find = (name) => walk(root, (n) => n.classList.contains(name))[0];
+  const press = (text) => walk(root, (n) => n.tagName === "BUTTON" && n.textContent === text)[0].click();
+
+  // Source until the first drawing arrives, then a picture in both palettes.
+  assert.equal(find("luau-diagram"), undefined);
+  assert.equal(find("luau-code-pre").hidden, false);
+  const [worker] = diagramWorkers;
+  worker.answer();
+  assert.equal(find("luau-code-pre").hidden, true);
+  const svgs = walk(find("luau-diagram"), (n) => n.tagName === "SVG");
+  assert.deepEqual(svgs.map((n) => n.className), ["luau-diagram-light", "luau-diagram-dark"]);
+  assert.match(svgs[0].textContent, /a < b One/);
+  assert.ok(walk(svgs[0], (n) => n.getAttribute("fill") === "#2e7d4f").length);
+  assert.equal(walk(root, (n) => ["A", "IMG", "SCRIPT"].includes(n.tagName)).length, 0);
+
+  press("Source");
+  assert.equal(find("luau-diagram").hidden, true);
+  assert.equal(find("luau-code-pre").hidden, false);
+  press("Diagram");
+
+  // The first picture stays, dimmed, until the second is drawn.
+  press("Next");
+  assert.match(find("luau-diagram").textContent, /One/);
+  assert.equal(find("luau-diagram").dataset.stale, "true");
+  worker.answer();
+  assert.match(find("luau-diagram").textContent, /Two/);
+  assert.equal(find("luau-diagram").dataset.stale, undefined);
+
+  // What does not parse shows as source.
+  press("Next");
+  worker.answer();
+  assert.equal(find("luau-diagram"), undefined);
+  assert.equal(find("luau-code-pre").hidden, false);
+
+  // A crash costs that diagram and its worker, not the next one.
+  press("Next");
+  worker.onerror();
+  assert.equal(worker.terminated, true);
+  assert.equal(find("luau-diagram"), undefined);
+  press("Next");
+  diagramWorkers[1].answer();
+  assert.ok(find("luau-diagram"));
+
+  // Redrawing while one draws leaves only the newest waiting, and dropping
+  // the component leaves none.
+  const { SheprdDiagrams } = createDomHarness(await wasmPromise).window;
+  const asked = [];
+  const slow = { postMessage: ({ source }) => asked.push(source), terminate() {} };
+  const diagrams = SheprdDiagrams.create(() => slow);
+  const seen = [];
+  const [place, other] = [{}, {}];
+  for (const n of [1, 2, 3, 4]) diagrams.draw(place, "dot", `s${n}`, () => seen.push(n));
+  diagrams.draw(other, "dot", "other", () => seen.push("other"));
+  slow.onmessage({ data: null });
+  assert.deepEqual(seen, []);
+  assert.deepEqual(asked, ["s1", "s4"]);
+  diagrams.cancel(other);
+  slow.onmessage({ data: null });
+  assert.deepEqual(seen, [4]);
+  assert.deepEqual(asked, ["s1", "s4"]);
+
+  host.clear();
+  assert.equal(diagramWorkers[1].terminated, true);
+});
+
+test("the diagram rebuild drops elements, links, and handlers the exporter never writes", async () => {
+  const { window } = createDomHarness(await wasmPromise);
+  const svg =
+    '<svg width="9"><script>x</script><a href="https://x.test"></a>' +
+    '<rect onclick="x" style="x" fill="url(https://x.test)" width="1"/></svg>';
+  const box = window.SheprdDiagrams.picture({ light: svg, dark: svg }, "dot diagram");
+  const [root] = box.children;
+  assert.deepEqual(root.children.map((n) => n.tagName), ["RECT"]);
+  assert.deepEqual(Array.from(root.children[0].attributes.keys()), ["width"]);
 });
 
 test("viewer.js mounts closed sheprd-luau fences, ignores streaming/plain luau, and caps at 4 per message", async () => {

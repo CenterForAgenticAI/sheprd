@@ -416,13 +416,15 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         | Error::Rejected(Rejection::InvalidPullRequest | Rejection::InvalidRailPanel) => {
             exit::USAGE
         }
-        Error::NoPaneChat(_) => exit::NOT_FOUND,
+        Error::NoPaneChat(_) | Error::NoPullRequest => exit::NOT_FOUND,
         Error::Connect(_) => exit::NOT_RUNNING,
-        Error::Timeout => exit::TIMEOUT,
+        Error::Timeout | Error::GitHub(sheprd_client::gh::Error::Timeout) => exit::TIMEOUT,
         Error::Rejected(
             Rejection::Unsupported | Rejection::AgentMissing | Rejection::AgentFixed,
         ) => exit::UNSUPPORTED,
         Error::Closed
+        | Error::GitHub(_)
+        | Error::GitHubAnswer
         | Error::Io(_)
         | Error::NoEndpointDir
         | Error::Open { .. }
@@ -632,9 +634,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Feedback { wait } => browser::feedback(wait, context),
         ControlCommand::Checkpoint(command) => work::checkpoint(command, context),
         ControlCommand::Scripts { kind } => work::scripts(kind, context),
-        ControlCommand::Teleport { worktree, host } => {
-            work::teleport(worktree.as_deref(), host, context)
-        }
+        ControlCommand::Teleport(command) => work::teleport(command, context),
         ControlCommand::FanOut(fan_out) => work::fan_out(fan_out, context),
         ControlCommand::Pr(command) => hosts::pr(command, context),
         ControlCommand::Host(command) => hosts::host(command, context),

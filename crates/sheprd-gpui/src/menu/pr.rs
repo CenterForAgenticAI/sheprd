@@ -26,6 +26,12 @@ impl SheprdWindow {
         if let Some(view) = self.reported_pr_view(index) {
             return Some(view);
         }
+        self.own_pr_view(index)
+    }
+
+    /// The view of this computer's own lookups for a device, whether or not
+    /// the device reports its own.
+    pub(crate) fn own_pr_view(&self, index: usize) -> Option<View> {
         let origin = self.endpoint_pr_origin(index)?;
         let tokens = self.tokens_over(self.endpoint_pr_profile(index));
         (!tokens.is_empty()).then(|| View {
@@ -79,13 +85,7 @@ impl SheprdWindow {
                 .as_ref()
                 .ok_or(crate::Error::StaleWorkspace)?;
             let origin = self.pr_origin();
-            // Only this machine can stand a workspace's directory in for
-            // missing daemon metadata; see `workspace_input`.
-            let has_repository = target.worktree.is_some()
-                || matches!(target.source, super::workspace::Source::Repository { .. });
-            if target.branch.as_deref().is_none_or(str::is_empty)
-                || (!has_repository && origin != Some(Origin::Local))
-            {
+            if target.branch.as_deref().is_none_or(str::is_empty) {
                 return Err(sheprd_github::pull_request::Error::Metadata.into());
             }
             let origin = origin.ok_or(sheprd_github::pull_request::Error::UntrustedEndpoint)?;
@@ -128,11 +128,9 @@ impl SheprdWindow {
             self.menu.pr_cache.suspend();
             self.menu.pr_cache_connection = Some(Arc::downgrade(&endpoint.connection.inbox));
         }
-        // The device reports what its own accounts read: nothing is asked
-        // here, and the menus read its report.
-        if let Some(view) = self.reported_pr_view(self.selected_endpoint) {
-            return self.menu.pr_cache.show_reported(view) || !same_connection;
-        }
+        // The device reports what its own accounts read, and the menus read
+        // its report; only checkouts it leaves out are asked about here.
+        let reported = self.reported_pr_view(self.selected_endpoint);
         if let (Some(boot), Some(tokens), Some(origin)) =
             (self.pr_boot(), self.pr_tokens(), self.prefetch_pr_origin())
         {
@@ -144,7 +142,10 @@ impl SheprdWindow {
             // Answers belong to the whole account set: adding or signing in
             // an account may change which one reads a repository.
             let key = tokens.key();
-            self.menu.pr_cache.scope(scope, tokens, &key, origin)
+            let scoped = self.menu.pr_cache.scope(scope, tokens, &key, origin);
+            self.menu.pr_cache.fill_in(reported) || scoped
+        } else if let Some(view) = reported {
+            self.menu.pr_cache.show_reported(view) || !same_connection
         } else {
             self.menu.pr_cache.suspend();
             !same_connection
@@ -310,7 +311,7 @@ impl SheprdWindow {
     pub(crate) fn update_workspace_pr_with_closed(&mut self, closed: &[Input]) -> bool {
         let mut changed = false;
         // A device that reports its own pull requests needs no account
-        // here: its answers stay, and nothing is asked of GitHub for it.
+        // here: its answers stay.
         let reported = self.reported_pr_view(self.selected_endpoint).is_some();
         if !self.pr_signed_in() && !reported {
             self.menu.pr_cache.clear();
