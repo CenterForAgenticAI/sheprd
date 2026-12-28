@@ -1,6 +1,6 @@
 //! The turns of a chat for a host's layout, which draws them as a ruler in
 //! the chat's left gutter (Moonframe's revision timeline): one tick per
-//! prompt, the reply's start on its card, and a click that scrolls the
+//! personal prompt, the reply's start on its card, and a click that scrolls the
 //! conversation back to that prompt.
 //!
 //! Where the gutter is comes from layout, not from the pane's place: each
@@ -119,7 +119,7 @@ fn line(text: &str) -> String {
     line
 }
 
-/// Every prompt of the conversation with the start of the reply that
+/// Every personal prompt of the conversation with the start of the reply that
 /// followed it, the `older` ones not loaded and then those of `entries`, and
 /// how many there are in all. Past [`MAX_TURNS`] the first and the newest,
 /// with a marker between for those left out and those `gap` says are gone.
@@ -129,8 +129,10 @@ pub(crate) fn turns<'a>(
     gap: Option<OutlineGap>,
 ) -> (Vec<Turn>, usize) {
     let loaded = outline::turns(entries);
+    // Build replies before filtering so an update's reply stays with the update.
     let mut prompts: Vec<&OutlineTurn> = older.collect();
     prompts.extend(&loaded);
+    prompts.retain(|turn| turn.is_personal());
     let gap = gap.filter(|gap| prompts.first().is_some_and(|first| first.id == gap.after));
     let missing = gap.map_or(0, |gap| gap.unnamed + gap.deleted.unwrap_or(0));
     let skipped = prompts.len().saturating_sub(MAX_TURNS);

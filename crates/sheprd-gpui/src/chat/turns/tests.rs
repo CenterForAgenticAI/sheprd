@@ -150,6 +150,7 @@ fn the_gutter_is_what_the_column_leaves_on_its_left() {
 #[test]
 fn prompts_not_loaded_come_first_and_count() {
     let older = [1, 5].map(|id| OutlineTurn {
+        personal: Some(true),
         id: EntryId(id),
         label: format!("old {id}"),
         summary: "Done.".into(),
@@ -214,4 +215,29 @@ fn deleted_prompts_count_in_the_numbers_and_show_as_a_marker() {
     // Not counted, by an older program.
     let (turns, _) = super::turns(std::iter::empty(), &entries, gap(None));
     assert_eq!(turns[1].hidden.unwrap().prompts, None);
+}
+
+#[test]
+fn only_personal_prompts_get_ticks_numbers_and_replies() {
+    let update = format!(
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
+        sheprd_chat_protocol::Automatic::PullRequests.header()
+    );
+    let entries = [
+        user(1, "first"),
+        user(2, &update),
+        agent(3, "Automatic reply"),
+        user(4, "again"),
+        user(5, &update),
+    ];
+    for split in [0, 3] {
+        let older = outline::turns(&entries[..split]);
+        let (rows, total) = super::turns(older.iter(), &entries[split..], None);
+        assert_eq!((rows.len(), total), (2, 2));
+        assert_eq!(rows[0].entry, EntryId(1));
+        assert!(rows[0].summary.is_empty());
+        assert_eq!((rows[1].entry, rows[1].number), (EntryId(4), 2));
+        assert_eq!(reading(&rows, 0, true), Some(&rows[1]));
+    }
+    assert!(turns(&entries[1..3]).is_empty());
 }
