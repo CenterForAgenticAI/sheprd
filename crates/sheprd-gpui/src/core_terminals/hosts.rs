@@ -572,10 +572,7 @@ impl CoreTerminals {
     /// Whether `host` was found to have no herdr-core installed, so new
     /// tabs there stay with its Herdr.
     pub(crate) fn lacks_core(&self, host: &Host) -> bool {
-        matches!(
-            self.hub_of(host).map(Hub::state),
-            Some(State::Unavailable(error)) if error.core_missing()
-        )
+        self.hub_of(host).is_some_and(Hub::lacks_core)
     }
 
     /// Whether `host` is known to support tmux, known not to, or not yet
