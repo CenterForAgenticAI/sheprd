@@ -90,9 +90,14 @@ impl Drop for ControlDir {
 mod tests {
     use super::*;
 
+    /// Short enough that `place` keeps to it, however long `TMPDIR` is.
+    fn short_temp() -> tempfile::TempDir {
+        tempfile::tempdir_in("/tmp").unwrap()
+    }
+
     #[test]
     fn a_directory_an_ended_process_left_is_passed_over_and_kept() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = short_temp();
         let first = ControlDir::create_in(temp.path(), "mux").unwrap();
         let name = first.path().file_name().unwrap().to_str().unwrap();
         let (stem, number) = name.rsplit_once('-').unwrap();
@@ -113,7 +118,7 @@ mod tests {
 
     #[test]
     fn a_directory_that_cannot_be_made_is_an_error() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = short_temp();
         let missing = temp.path().join("missing");
         let error = ControlDir::create_in(&missing, "mux").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
