@@ -28,13 +28,23 @@ cat >/dev/null
 "
 );
 
+/// The machine to run on. Tests never reach one over SSH: a made-up name
+/// may be a real computer, whose fleet a test must not write to, and a slow
+/// one stalls the test until its machines are forgotten.
+fn host(target: &ConnectTarget) -> Result<Host, Error> {
+    if cfg!(test) && matches!(target, ConnectTarget::Ssh { .. }) {
+        return Err(Error::Unsupported);
+    }
+    Host::new(target).map_err(|_| Error::Unsupported)
+}
+
 fn run(
     target: &ConnectTarget,
     args: &str,
     input: &[u8],
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, Error> {
-    let host = Host::new(target).map_err(|_| Error::Unsupported)?;
+    let host = host(target)?;
     let mut output = Vec::new();
     host.stream(
         &SCRIPT.replace("ARGS", args),
@@ -185,7 +195,7 @@ cat >/dev/null
 /// `fleet scrub` on the host, the last resort for a host no member can
 /// reach or a fleet that is gone.
 pub(super) fn scrub(target: &ConnectTarget, cancelled: &AtomicBool) -> Result<(), Error> {
-    let host = Host::new(target).map_err(|_| Error::Unsupported)?;
+    let host = host(target)?;
     let mut output = Vec::new();
     host.stream(
         SCRUB,
