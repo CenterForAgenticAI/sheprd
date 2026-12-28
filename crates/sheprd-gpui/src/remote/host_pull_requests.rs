@@ -231,7 +231,13 @@ impl HostPullRequests {
         link.quiet = matches!(answer, Ok(None));
         // A report nothing there keeps current would hide the pull requests
         // this computer can read itself.
-        let answer = answer.map(|shown| shown.filter(PullRequests::stands));
+        // A signed-out host can still report a pencil. Keep those marks
+        // without making that host the source of PR lookups.
+        let answer = answer.map(|shown| {
+            shown.filter(|report| {
+                report.stands() || (report.live != Some(false) && !report.uncommitted.is_empty())
+            })
+        });
         let changed = match answer {
             Ok(Some(shown)) => {
                 if let Some(old) = self.reports.get_mut(id)
