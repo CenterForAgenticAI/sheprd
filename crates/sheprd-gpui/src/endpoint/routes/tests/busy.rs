@@ -125,3 +125,19 @@ fn a_busy_local_route_is_taken_only_while_nothing_works() {
     }
     assert_eq!(routes.choose_route(false, now).as_deref(), Some(LAN));
 }
+
+#[test]
+fn a_check_begun_before_the_failure_does_not_settle_it() {
+    let now = Instant::now();
+    let mut endpoint = endpoint(LAN);
+    routes(&mut endpoint).mark_probing();
+    drop_link(&mut endpoint, SshFailure::Unreachable);
+    let routes = routes(&mut endpoint);
+    read(routes, LAN, RouteProbe::Unreachable, now);
+    assert_eq!(routes.choose_route(false, now), None, "still held");
+    assert_eq!(routes.last_probed, None, "a new check is due");
+
+    routes.mark_probing();
+    read(routes, LAN, RouteProbe::Unreachable, now);
+    assert_eq!(routes.choose_route(false, now).as_deref(), Some(RELAY));
+}

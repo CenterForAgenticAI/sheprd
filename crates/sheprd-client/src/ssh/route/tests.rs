@@ -130,6 +130,11 @@ fn a_silent_direct_route_is_busy_only_once_accepted_and_still_waiting() {
     // It ended: another machine at that address, or no SSH server.
     assert_eq!(silence(&accepted, false), RouteProbeOutcome::Unreachable);
     assert_eq!(silence("", true), RouteProbeOutcome::Unreachable);
+    // One address took it and failed while another was still being tried.
+    let dropped = format!("{accepted}{}\n", relay_host::LOCAL_HOST_DROPPED);
+    assert_eq!(silence(&dropped, true), RouteProbeOutcome::Unreachable);
+    let second = format!("{dropped}{accepted}");
+    assert_eq!(silence(&second, true), RouteProbeOutcome::Busy);
     let refused = format!("{}\r\n", relay_host::LOCAL_NETWORK_REFUSED);
     assert_eq!(
         silence(&refused, true),

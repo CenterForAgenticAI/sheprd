@@ -253,7 +253,7 @@ fn run_host_probe(
     let results = probe_targets_parallel(&all_targets)
         .into_iter()
         .map(|(result, outcome, local)| {
-            local_network.note_probe(&result.target, outcome);
+            local_network.note_probe(local, outcome);
             if local {
                 local_targets.push(result.target.clone());
             }

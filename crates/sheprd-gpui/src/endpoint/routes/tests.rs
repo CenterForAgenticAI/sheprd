@@ -532,7 +532,7 @@ fn peer_matching_matches_label_or_short_hostname() {
 #[test]
 fn a_refused_local_network_is_noted_only_from_checks_over_it() {
     use super::discover::LocalNetwork;
-    use sheprd_client::{HostKeyProof, SshFailure};
+    use sheprd_client::{HostKeyProof, SshFailure, reaches_over_local_network as over};
     let direct = "me@d-0123456789abcdef.sheprd.invalid";
     let relay = "me@r-0123456789abcdef.sheprd.invalid";
     let refused = HostKeyProof::Unproven(SshFailure::LocalNetworkDenied);
@@ -551,20 +551,23 @@ fn a_refused_local_network_is_noted_only_from_checks_over_it() {
     assert_eq!(open.refused(), Some(false));
     // A route verified before the refusal shows it in its latency check.
     let verified = LocalNetwork::default();
-    verified.note_probe(direct, sheprd_client::RouteProbeOutcome::LocalNetworkDenied);
+    verified.note_probe(
+        over(direct),
+        sheprd_client::RouteProbeOutcome::LocalNetworkDenied,
+    );
     assert_eq!(verified.refused(), Some(true));
     // A saved LAN address clears the warning once it answers; a Tailscale
     // one never went over the local network.
     let answered = sheprd_client::RouteProbeOutcome::Reachable(Duration::from_millis(1));
     let lan = LocalNetwork::default();
-    lan.note_probe("me@192.168.1.20", answered);
+    lan.note_probe(over("me@192.168.1.20"), answered);
     assert_eq!(lan.refused(), Some(false));
     let tailscale = LocalNetwork::default();
-    tailscale.note_probe("me@100.101.102.103", answered);
-    tailscale.note_probe("me@studio.tail1234.ts.net", answered);
+    tailscale.note_probe(over("me@100.101.102.103"), answered);
+    tailscale.note_probe(over("me@studio.tail1234.ts.net"), answered);
     assert_eq!(tailscale.refused(), None);
     let proxied = LocalNetwork::default();
-    proxied.note_probe(direct, sheprd_client::RouteProbeOutcome::Unsupported);
+    proxied.note_probe(over(direct), sheprd_client::RouteProbeOutcome::Unsupported);
     assert_eq!(proxied.refused(), None);
 }
 

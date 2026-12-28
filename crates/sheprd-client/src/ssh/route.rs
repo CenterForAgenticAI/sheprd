@@ -474,12 +474,19 @@ fn relay_rtt(target: &str, timeout: Duration) -> std::result::Result<Duration, R
 
 /// What a `relay-connect` that carried no banner found, from what it `said`.
 /// An accepted connection counts only while it was still waiting at the
-/// timeout: one that ended by then reached another machine, or no SSH server.
+/// timeout: one that ended by then reached another machine, or no SSH server,
+/// even when `relay-connect` went on to try another address.
 fn silence(said: &str, waiting: bool) -> RouteProbeOutcome {
-    let has = |wanted: &str| said.lines().any(|line| line.trim_end() == wanted);
-    if has(relay_host::LOCAL_NETWORK_REFUSED) {
+    let count = |wanted: &str| {
+        said.lines()
+            .filter(|line| line.trim_end() == wanted)
+            .count()
+    };
+    if count(relay_host::LOCAL_NETWORK_REFUSED) > 0 {
         RouteProbeOutcome::LocalNetworkDenied
-    } else if waiting && has(relay_host::LOCAL_HOST_ACCEPTED) {
+    } else if waiting
+        && count(relay_host::LOCAL_HOST_ACCEPTED) > count(relay_host::LOCAL_HOST_DROPPED)
+    {
         RouteProbeOutcome::Busy
     } else {
         RouteProbeOutcome::Unreachable

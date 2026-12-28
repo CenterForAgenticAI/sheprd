@@ -213,6 +213,9 @@ pub(crate) struct HostRoutes {
     /// Whether the connection over a local `active` failed and the next probe
     /// decides if the host is still there to wait for.
     holding: bool,
+    /// Whether a probe begun before that failure is still running, whose
+    /// readings say nothing about it.
+    outdated_probe: bool,
     /// The route in use before switches the window has not yet followed.
     switched_from: Option<String>,
     /// Relay routes whose last checks went unanswered, checked less often.
@@ -243,6 +246,7 @@ impl HostRoutes {
             probing: false,
             answered: false,
             holding: false,
+            outdated_probe: false,
             switched_from: None,
             unanswered: Default::default(),
             local_network_refused: false,
@@ -476,9 +480,12 @@ impl HostRoutes {
                 }
             }
         }
-        // The host is gone from the local network, so the failure that asked
-        // for this probe counts after all.
-        if std::mem::take(&mut self.holding)
+        if self.holding && std::mem::take(&mut self.outdated_probe) {
+            // Begun before the failure: the check it asked for is still due.
+            self.last_probed = None;
+        } else if std::mem::take(&mut self.holding)
+            // The host is gone from the local network, so the failure that
+            // asked for this probe counts after all.
             && self.active_entry().is_some_and(|entry| !entry.usable())
         {
             let active = self.active.clone();
@@ -500,6 +507,7 @@ impl HostRoutes {
             return false;
         }
         self.holding = true;
+        self.outdated_probe = self.probing;
         self.last_probed = None;
         true
     }
@@ -507,6 +515,7 @@ impl HostRoutes {
     /// Records a connection failure on `target` so auto-selection immediately
     /// skips to another route instead of looping on a broken path.
     pub(crate) fn record_failure(&mut self, target: &str, auth_like: bool, now: Instant) {
+        self.holding = false;
         if let Some(entry) = self
             .candidates
             .iter_mut()
@@ -528,6 +537,7 @@ impl HostRoutes {
     /// Clears all failure cooldowns (after wake, a network coming back, or a
     /// manual re-check).
     pub(crate) fn clear_failures(&mut self) {
+        self.holding = false;
         for entry in &mut self.candidates {
             entry.failed_until = None;
             entry.failures = 0;
@@ -595,6 +605,9 @@ impl HostRoutes {
                 .filter(|entry| entry.answers >= STEADY_PROBES)
                 .min_by_key(|entry| (preference(entry.kind), entry.probe.rtt_ms()))
                 .map(|entry| entry.target.clone());
+        }
+        if self.holding && self.active_entry().is_some() {
+            return None;
         }
 
         let best = self

@@ -54,6 +54,9 @@ pub const REPORT_ACCEPTED: &str = "SHEPRD_RELAY_CONNECT_REPORT_ACCEPTED";
 /// `d-ID` machine accepts its connection: followed by silence, the machine is
 /// there but too busy to answer yet.
 pub const LOCAL_HOST_ACCEPTED: &str = "relay-connect: the host accepted the connection";
+/// The line that follows [`LOCAL_HOST_ACCEPTED`] when that connection failed:
+/// it reached another machine, or none that carries a tunnel.
+pub const LOCAL_HOST_DROPPED: &str = "relay-connect: the accepted connection failed";
 
 /// The program and state directory `relay-connect` runs with.
 #[derive(Clone, Debug, Eq, PartialEq)]

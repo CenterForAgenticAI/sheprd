@@ -119,7 +119,8 @@ async fn attempt(
         .await
         .map_err(|_| Error::DirectTimeout)?
         .map_err(Error::Direct)?;
-    if std::env::var_os(sheprd_client::relay_host::REPORT_ACCEPTED).is_some() {
+    let report = std::env::var_os(sheprd_client::relay_host::REPORT_ACCEPTED).is_some();
+    if report {
         eprintln!("{}", sheprd_client::relay_host::LOCAL_HOST_ACCEPTED);
     }
     let opened = async {
@@ -129,9 +130,13 @@ async fn attempt(
             sheprd_tunnel::Initiator::session(&keys.tunnel, identity, route.as_bytes())?;
         Ok(sheprd_tunnel::stream::connect(stream, initiator, &first, identity.x25519()).await?)
     };
-    tokio::time::timeout(HANDSHAKE, opened)
+    let opened = tokio::time::timeout(HANDSHAKE, opened)
         .await
-        .unwrap_or(Err(Error::DirectTimeout))
+        .unwrap_or(Err(Error::DirectTimeout));
+    if report && opened.is_err() {
+        eprintln!("{}", sheprd_client::relay_host::LOCAL_HOST_DROPPED);
+    }
+    opened
 }
 
 /// Whether macOS refuses this process the local network.
