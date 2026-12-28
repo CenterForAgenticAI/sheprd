@@ -1381,6 +1381,12 @@ The rule for a line
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
 
+A [shared page](session-sharing-plan.md) shows a suggested text shortcut by
+its title, or by the start of its text when it has none, as the owner's chip
+does. The computer sharing the chat writes the title in place of the id, so
+the rest of the shortcut's text is never sent. A shortcut it does not hold is
+left out.
+
 When a reply ends with a question, the agent gives its likely answers as
 `::next` lines, the one it recommends first, such as `::next Yes, start with
 step 1` and `::next No, leave it as it is`, or one line per choice. The app
