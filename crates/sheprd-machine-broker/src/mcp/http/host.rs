@@ -1,13 +1,17 @@
 //! Optional foreground host-sharing endpoint. Only an explicitly launched
 //! companion can answer these requests via its private child pipes. The VM
 //! service doesn't open this endpoint, own desktop permissions or issue grants.
+mod windows;
+
 use super::super::{BrokerMcpHandler, BrokerTransport, TransportError, tools};
+use super::credentials::Access;
 use crate::{Error, Result};
 use serde_json::{Value, json};
 use sheprd_machine_broker_client::protocol::{LeaseId, Owner, Reply, Request};
 use sheprd_machine_protocol::Request as Input;
 use sheprd_mcp::{Annotations, Call, Handler, Tool, ToolResult, UnknownTool};
 use std::{
+    collections::HashMap,
     io::Write,
     sync::{Arc, Mutex, mpsc},
     time::Duration,
@@ -17,7 +21,7 @@ pub(super) struct Bridge {
     // An immutable subset of the grant IDs. Raw credentials never go in argv.
     #[cfg(target_os = "macos")]
     pub(super) tls: Arc<rustls::ServerConfig>,
-    control_ids: Vec<String>,
+    granted: HashMap<String, Access>,
     replies: Mutex<mpsc::Receiver<Value>>,
 }
 
@@ -54,12 +58,12 @@ impl Bridge {
 #[cfg(target_os = "macos")]
 pub fn run(tokens: std::path::PathBuf, grants: &[String]) -> Result<()> {
     use std::io::BufRead;
-    let (auth, control_ids) = super::Credentials::host(&tokens, grants)?;
+    let (auth, granted) = super::Credentials::host(&tokens, grants)?;
     let (tx, rx) = mpsc::sync_channel(1);
     let bridge = Arc::new(Bridge {
         tls: super::identity::load(std::path::Path::new(&grants[1]))?.tls,
         replies: Mutex::new(rx),
-        control_ids,
+        granted,
     });
     let _server = super::serve_endpoint(
         super::HttpMcpConfig::loopback(7476),
@@ -140,7 +144,7 @@ impl BrokerTransport for Control {
 }
 
 pub(super) struct Session {
-    control: bool,
+    access: Access,
     approved: bool,
     controls: BrokerMcpHandler<Control>,
 }
@@ -148,7 +152,8 @@ pub(super) struct Session {
 impl Session {
     pub(super) fn new(bridge: Arc<Bridge>, token: String, session: String, owner: Owner) -> Self {
         Self {
-            control: bridge.control_ids.contains(&token),
+            // An ID with no grant never gets here; it could only look.
+            access: bridge.granted.get(&token).copied().unwrap_or(Access::View),
             approved: false,
             controls: BrokerMcpHandler::new(
                 Control {
@@ -168,6 +173,8 @@ impl Session {
     }
 }
 
+const NOT_APPROVED: &str = "Call host_request and wait for approval first";
+
 // Map only the shared keyboard, pointer and observation operations. Never
 // interpret a caller-supplied VM name as a destination on the host.
 const OPERATIONS: &[(&str, &str)] = &[
@@ -182,6 +189,9 @@ const OPERATIONS: &[(&str, &str)] = &[
 
 impl Handler for Session {
     fn instructions(&mut self) -> Option<String> {
+        if self.access == Access::Apps {
+            return Some(windows::INSTRUCTIONS.into());
+        }
         Some("This is a real shared Mac. Call host_request and wait for active status, then host_screenshot before input. After five idle minutes request access again and refresh the screenshot. Respect the authorized task and stop on human takeover. Call host_release when done.".into())
     }
 
@@ -207,11 +217,15 @@ impl Handler for Session {
                 }),
             });
         }
+        if self.access == Access::Apps {
+            result.extend(windows::catalog());
+            return result;
+        }
         for mut tool in tools::catalog() {
             let Some(&(host, _)) = OPERATIONS.iter().find(|(_, vm)| *vm == tool.name) else {
                 continue;
             };
-            if !self.control && host != "host_screenshot" {
+            if self.access != Access::Control && host != "host_screenshot" {
                 continue;
             }
             tool.name = host.into();
@@ -276,17 +290,26 @@ impl Handler for Session {
                 }
                 return Ok(ToolResult::text("Mac session released"));
             }
+            name if self.access == Access::Apps => {
+                if !windows::has(name) {
+                    return Err(UnknownTool);
+                }
+                if !self.approved {
+                    return Ok(ToolResult::error(NOT_APPROVED));
+                }
+                let transport = &self.controls.transport;
+                let answer = windows::call(name, &call.arguments, |action| transport.send(action));
+                return Ok(answer.unwrap_or_else(|error| ToolResult::error(error.to_string())));
+            }
             name => {
                 let Some(&(_, vm)) = OPERATIONS.iter().find(|(host, _)| *host == name) else {
                     return Err(UnknownTool);
                 };
-                if !self.control && vm != "vm_frame" {
+                if self.access != Access::Control && vm != "vm_frame" {
                     return Err(UnknownTool);
                 }
                 if !self.approved {
-                    return Ok(ToolResult::error(
-                        "Call host_request and wait for approval first",
-                    ));
+                    return Ok(ToolResult::error(NOT_APPROVED));
                 }
                 if vm != "vm_frame" && !self.controls.scales.contains_key("host") {
                     return Ok(ToolResult::error("Call host_screenshot before input"));

@@ -198,7 +198,10 @@ pub(crate) fn poll(state: &crate::web::State, poll: Poll) -> control::Response {
     if paired
         && !state.demo
         && poll.session.as_ref().is_none_or(|s| {
-            !s.label.is_empty() && s.label.len() <= 256 && !s.label.chars().any(char::is_control)
+            s.is_clear()
+                && !s.label.is_empty()
+                && s.label.len() <= 256
+                && !s.label.chars().any(char::is_control)
         })
         && let Ok(ask) = state.host_sharing.exchange(poll)
     {

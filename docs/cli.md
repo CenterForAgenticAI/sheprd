@@ -769,6 +769,8 @@ open "$HOME/Applications/Sheprd Host Sharing.app"
    **Until revoked** saves that agent’s access across launches. For example,
    choose it for Moltis to reconnect without a prompt or an hourly cutoff.
    **View and control** adds keyboard and pointer input in any mode.
+   **Read app windows** gives neither the display nor input: see
+   [Read app windows](#read-app-windows-while-you-work).
    Treat control as access to your logged-in account. An agent can operate
    Terminal and other apps even without direct shell, file or clipboard tools.
 3. Copy the key into the client's private bearer-token setting and choose
@@ -796,16 +798,40 @@ One session can use the Mac at a time. After five idle minutes, call
 original view or control permission. Temporary keys expire together after
 one hour, even if a saved key keeps sharing open.
 
+#### Read app windows while you work
+
+An agent whose key has **Read app windows** looks at one window at a time,
+also behind others. It brings nothing to the front, and your typing and
+pointer do not stop it. **Stop sharing**, locking the Mac and sleep do.
+After `host_request` it has three tools:
+
+| Tool | Answers |
+| --- | --- |
+| `host_apps` | the apps with windows, front to back, and each window's number, title and frame |
+| `host_read_window` | a window's elements: role, label, value, states and frame. `role`, `query` and `limit` narrow it |
+| `host_window_screenshot` | a JPEG of the window |
+
+- It can't click, type, open an app or see the whole display.
+- Any app's windows can be read, such as mail, messages, Sheprd and password
+  managers. Give this key only to an agent you trust with all of it.
+- What a password field holds is never told, but a password shown as plain
+  text is. Left out are this helper's own window, which shows new keys, and
+  windows whose app keeps them out of screen capture.
+- Windows on other desktops can often be pictured but not read. A minimized
+  window may give neither.
+- Electron apps describe their windows only once asked, so the helper asks
+  them. They may run a little slower until they are reopened.
+
 **Stop sharing** disconnects everyone and discards all temporary keys.
 Use the red menu bar control or the selected iPhone. Detected local input
-during an active session, locking the Mac, sleep or closing the window
-also stops sharing. The VM broker is independent. Relaunching the helper
+during an active session that views or controls the display also stops
+sharing, as do locking the Mac, sleep and closing the window. The VM broker is independent. Relaunching the helper
 leaves sharing off until you confirm **Start sharing** on the Mac. That
 enables all listed keys again, including saved agents.
 
 **Revoke** on the Mac removes the selected key permanently. Revoke a lost
 key and issue a new one. The helper keeps only hashes and metadata for
-saved keys in private `view.json` and `control.json` files under
+saved keys in private `view.json`, `apps.json` and `control.json` files under
 `~/Library/Application Support/so.pen.sheprd.host-sharing/`. The original
 bearer key cannot be retrieved from those files. The private server identity
 in the same directory (`host-identity.pem`) stays on this Mac. Never share
@@ -818,7 +844,7 @@ reconnecting.
 #### Approve and watch from iPhone
 
 Use matching builds of the helper, Sheprd Remote Control daemon and iOS
-app. Pair your iPhone with the Mac in Sheprd first. Before starting the
+app. An older one can’t show a **Read app windows** request, and refuses it. Pair your iPhone with the Mac in Sheprd first. Before starting the
 helper's sharing window, click **Find phones** and choose one paired device
 under **Approve and watch**. Check the device name and ID. **This Mac only**
 is the default each time. No agent token goes on the phone.
@@ -841,13 +867,17 @@ connection or the selected device is unpaired. The iPhone going offline
 alone does not end a session.
 
 To test with a simulated desktop and temporary credentials, leave port
-7476 free and run these commands after building the broker.
+7476 free and run these commands after building the broker. `read-window`
+reads a small window of its own on the real desktop, and is skipped while the
+Mac is locked or the terminal lacks the two permissions.
 
 ```sh
 python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-broker
 testdir=$(mktemp -d)
-xcrun swiftc macos/sheprd-host-sharing/{Policy,tests/main}.swift -o "$testdir/policy"
+xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,tests/main}.swift -o "$testdir/policy"
 "$testdir/policy"
+xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{AppRules,AppWindows,tests/ReadWindow}.swift -o "$testdir/read-window"
+"$testdir/read-window"
 xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/sheprd-host-sharing/{Takeover,tests/InputStop}.swift -o "$testdir/input-stop"
 "$testdir/input-stop"
 xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
