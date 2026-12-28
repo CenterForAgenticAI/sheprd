@@ -176,9 +176,17 @@ fn prompts_held_by_an_older_stop_do_not_keep_it_standing() {
     let sent = harness.last_request("session/prompt");
     assert!(sent.to_string().contains("And test."), "{sent}");
     assert_eq!(harness.transcript().queued.len(), 1);
-    // A new stop stands again.
+    // A new stop stands again though it finds nothing more to hold, and a
+    // prompt the person did not write does not lift it.
     harness.command(0, Command::Cancel);
     end(&mut harness, turn_of(&sent), "cancelled");
+    let automatic = CommandId::random();
+    harness
+        .session
+        .prompt(automatic, "Continue.".into(), Vec::new(), None)
+        .unwrap();
+    let sent = harness.last_request("session/prompt");
+    end(&mut harness, turn_of(&sent), "end_turn");
     assert_eq!(
         tell(&mut harness, message(&creator, "Go on.")),
         Some(Rejection::StoppedByPerson)

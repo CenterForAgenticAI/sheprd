@@ -388,7 +388,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.turn.is_some() {
             return self.inbox.stopping;
         }
-        (!self.inbox.resumed && self.transcript.queued.iter().any(|row| row.held))
+        self.holds_prompts()
             || self
                 .transcript
                 .entries

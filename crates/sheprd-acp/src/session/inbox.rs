@@ -2,7 +2,7 @@
 //! No session state, commands or authority are restored into a new chat.
 use super::{Session, Update, now_ms};
 use sheprd_chat_protocol::{
-    Change, CommandId, EntryKind, NoticeLevel, Rejection, Standing, Status,
+    Change, Command, CommandId, EntryKind, NoticeLevel, Rejection, Standing, Status,
     inbox::{self, Action, Edit, State, Ticket},
 };
 use std::time::{Duration, Instant};
@@ -12,9 +12,9 @@ mod recovery;
 #[derive(Default)]
 pub(super) struct Local {
     pub(super) stopping: bool,
-    /// A turn of the person's ran since prompts were last held: those still
-    /// held no longer mean the chat is stopped.
-    pub(super) resumed: bool,
+    /// The person prompted the chat since it was last stopped or its prompts
+    /// held: those still held no longer mean it is stopped.
+    resumed: bool,
     failure: Option<recovery::QuotaFailure>,
     confirmation: Option<recovery::Confirmation>,
     pub(super) next: Option<Instant>,
@@ -24,6 +24,15 @@ pub(super) struct Local {
     undo: Option<(State, bool)>,
     reset_snooze: bool,
     continuing: bool,
+}
+
+/// Whether `command` is the person's prompt. What automations, guests, and
+/// other agents send never lifts the person's stop.
+pub(super) const fn goes_on(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Prompt { .. } | Command::DeliverPrompt { .. } | Command::SendNow { .. }
+    )
 }
 
 fn wakes(change: &Change) -> bool {
@@ -53,6 +62,24 @@ fn eligible(at: u64, now: u64) -> bool {
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// The person's prompt was taken; one Sheprd answers itself, such as a
+    /// budget command, starts nothing.
+    pub(super) fn person_went_on(&mut self) {
+        if self.turn.is_some() || self.transcript.queued.iter().any(|row| !row.held) {
+            self.inbox.resumed = true;
+        }
+    }
+
+    /// Prompts are held, or the person stopped the chat again.
+    pub(super) fn stop_stands(&mut self) {
+        self.inbox.resumed = false;
+    }
+
+    /// Whether prompts still held mean the chat is stopped.
+    pub(super) fn holds_prompts(&self) -> bool {
+        !self.inbox.resumed && self.transcript.queued.iter().any(|row| row.held)
+    }
+
     fn publish_inbox(&mut self, mut state: State) {
         self.dismiss_failover();
         if !state.limited {

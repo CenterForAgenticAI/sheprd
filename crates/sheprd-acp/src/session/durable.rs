@@ -259,7 +259,7 @@ impl<R: FnMut(Update)> Session<R> {
                 row.steered = false;
             }
             if self.commit_turns(&waiting, None, None).is_ok() {
-                self.inbox.resumed = false;
+                self.stop_stands();
                 self.queue_changed(waiting);
                 self.review_notice();
             }
