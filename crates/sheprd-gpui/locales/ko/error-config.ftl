@@ -32,6 +32,8 @@ error-config-invalid-zen-font-size = zen.font_size는 8에서 48 논리 픽셀 �
 error-config-invalid-zen-width = zen.width는 20~1000열이거나 "10%"~"100%" 비율이어야 합니다
 error-config-key-not-table = { $key }: 이 키의 일부가 표가 아닌 값을 담고 있습니다. 먼저 그 부분을 지우세요
 error-config-migration-conflict = { $original }을(를) 옮길 수 없습니다: { $local }에 이미 다른 설정이 있습니다. 예전 설정을 로컬 파일에 합친 뒤 예전 구성을 지우세요. 다시 만들어집니다.
+# $key is the config key an edit named.
+error-config-person-only = { $key } 설정은 사용자가 설정 > 일반 > 자동 이동에서만 바꿀 수 있습니다
 error-config-preferences-not-object = preferences는 객체여야 합니다
 error-config-theme-line = { $line }번째 줄: { $key }: { $error }
 error-config-theme-not-found = { $directories }에서 테마 { $name }을(를) 찾지 못했습니다

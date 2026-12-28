@@ -1,7 +1,7 @@
 use super::*;
 use sheprd_chat_protocol::ToolContent;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
 fn kinds(harness: &Harness) -> Vec<&'static str> {
     harness

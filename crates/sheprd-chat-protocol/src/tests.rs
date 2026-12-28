@@ -27,6 +27,7 @@ mod next_step;
 mod notices;
 mod nudge;
 mod origin;
+mod pull_author;
 mod pull_requests;
 mod questions;
 mod rail;
@@ -38,6 +39,7 @@ mod shortcut_hints;
 mod standing;
 mod switch;
 mod threads;
+mod watch;
 mod wire;
 mod worktree_rail;
 

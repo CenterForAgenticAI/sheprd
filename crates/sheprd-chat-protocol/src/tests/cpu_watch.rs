@@ -68,6 +68,7 @@ fn the_panel_lists_the_cpu_beside_pull_requests() {
         url: "https://github.com/o/r/pull/7".into(),
         status: "1 of 1 checks running".into(),
         tone: RailTone::Accent,
+        outside: 0,
     };
     let cpu = CpuListed {
         below: 40,

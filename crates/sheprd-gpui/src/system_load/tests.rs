@@ -223,7 +223,7 @@ fn two_windows_sample_this_machine_with_one_worker() {
     let (mut first, mut second) = (SystemLoad::default(), SystemLoad::default());
     first.poll([Host::Local], false);
     second.poll([Host::Local], false);
-    fn worker(load: &SystemLoad) -> &crate::host_feed::Reader<Sample> {
+    fn worker(load: &SystemLoad) -> &crate::host_feed::Reader<super::Timed> {
         load.monitors[&Host::Local].worker.as_ref().unwrap()
     }
     assert!(worker(&first).shares(worker(&second)));

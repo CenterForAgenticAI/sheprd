@@ -56,6 +56,7 @@ impl Receipt {
             core_tabs: self.core_tabs.clone(),
             warnings: Vec::new(),
             source_retired: false,
+            chats: Vec::new(),
         }
     }
 

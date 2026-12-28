@@ -2,6 +2,9 @@
 
 error-chat-pull-requests-closed = The chat ended the connection before it answered
 error-chat-pull-requests-connect = The chat is not running or cannot be reached
+# $reason is what the GitHub CLI said, in English.
+error-chat-pull-requests-github = GitHub did not answer: { $reason }
+error-chat-pull-requests-github-answer = GitHub's answer could not be read
 # $variable is the environment variable's name.
 error-chat-pull-requests-invalid-endpoint = { $variable } does not name a chat
 error-chat-pull-requests-invalid-url = Not a GitHub pull request address, such as https://github.com/OWNER/REPO/pull/7
@@ -12,6 +15,7 @@ error-chat-pull-requests-no-chat = { $variable } is not set: run this as the age
 error-chat-pull-requests-no-endpoint-dir = Neither XDG_STATE_HOME nor HOME is set, so the chat cannot be found
 # $pane is a pane's id.
 error-chat-pull-requests-no-pane-chat = No running chat was found in pane { $pane } on this computer
+error-chat-pull-requests-no-pull-request = GitHub does not show that pull request to this account
 # --pane and --cwd are command-line flags; do not translate them.
 error-chat-pull-requests-no-rail-target = Not run by a Sheprd chat's agent: name a chat with --pane ID, or a worktree with --cwd PATH
 # $path is a file or folder, $reason the system's error.

@@ -17,7 +17,7 @@ use crate::{
     harness::{
         Out, Translator, out,
         out::{failure, reply, to_value},
-        reset, steer as steering,
+        reset, steer as steering, woken,
     },
     project::{STOP_METHOD, Tag},
     rpc::Inbound,
@@ -795,22 +795,19 @@ impl Bridge {
         outs.extend(
             usage(message).map(|usage| self.update(wire::SessionUpdate::UsageUpdate(usage))),
         );
+        let stop = stop(message, self.interrupted);
         let Some(id) = self.prompt.take() else {
+            // A background task woke Claude, and this ends what it said.
+            outs.push(woken::ended(&woken::Ended {
+                duration_ms: message
+                    .get("duration_ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                session_id: self.session.clone(),
+                stop_reason: stop.ok(),
+                usage: tokens(message),
+            }));
             return outs;
-        };
-        let field = |key: &str| message.get(key).and_then(Value::as_str);
-        let failed = message.get("is_error").and_then(Value::as_bool) == Some(true);
-        let stop = match (self.interrupted, field("subtype")) {
-            (true, _) => Ok(wire::StopReason::Cancelled),
-            (false, Some("success")) if !failed => Ok(match field("stop_reason") {
-                Some("max_tokens") => wire::StopReason::MaxTokens,
-                Some("refusal") => wire::StopReason::Refusal,
-                _ => wire::StopReason::EndTurn,
-            }),
-            (false, Some("error_max_turns" | "error_max_budget_usd")) => {
-                Ok(wire::StopReason::MaxTurnRequests)
-            }
-            (false, subtype) => Err(error_text(message, subtype)),
         };
         let continues = self.turn_continues();
         self.interrupted = false;
@@ -906,6 +903,24 @@ fn error_text(message: &Value, subtype: Option<&str>) -> String {
 
 /// The context in use after a turn, out of the model's window, and what the
 /// session has cost so far.
+/// Why Claude stopped, as its `result` says, or how it failed.
+fn stop(message: &Value, interrupted: bool) -> Result<wire::StopReason, String> {
+    let field = |key: &str| message.get(key).and_then(Value::as_str);
+    let failed = message.get("is_error").and_then(Value::as_bool) == Some(true);
+    match (interrupted, field("subtype")) {
+        (true, _) => Ok(wire::StopReason::Cancelled),
+        (false, Some("success")) if !failed => Ok(match field("stop_reason") {
+            Some("max_tokens") => wire::StopReason::MaxTokens,
+            Some("refusal") => wire::StopReason::Refusal,
+            _ => wire::StopReason::EndTurn,
+        }),
+        (false, Some("error_max_turns" | "error_max_budget_usd")) => {
+            Ok(wire::StopReason::MaxTurnRequests)
+        }
+        (false, subtype) => Err(error_text(message, subtype)),
+    }
+}
+
 fn usage(message: &Value) -> Option<wire::UsageUpdate> {
     let size = message
         .get("modelUsage")?

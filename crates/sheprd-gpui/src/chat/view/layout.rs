@@ -58,6 +58,7 @@ impl Sender<'_> {
             Self::Sheprd(Automatic::PullRequests) => "icons/pull-request.svg",
             Self::Sheprd(Automatic::Workers) | Self::Creator => "icons/fan-out.svg",
             Self::Sheprd(Automatic::Cpu) => "icons/cpu.svg",
+            Self::Sheprd(Automatic::Move) => "icons/teleport.svg",
         }
     }
 
@@ -69,6 +70,7 @@ impl Sender<'_> {
             Self::Sheprd(Automatic::PullRequests) => hues.blue,
             Self::Sheprd(Automatic::Workers) | Self::Creator => hues.green,
             Self::Sheprd(Automatic::Cpu) => hues.yellow,
+            Self::Sheprd(Automatic::Move) => hues.purple,
         }
     }
 

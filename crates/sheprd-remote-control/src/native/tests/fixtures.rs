@@ -171,6 +171,7 @@ pub(super) fn home() -> Home {
         }],
         rail: Default::default(),
         recap_seen: None,
+        live: None,
         absent: Vec::new(),
     };
     let mut home = Home::project(Sources {

@@ -38,6 +38,10 @@ impl Calls {
             self.0.remove(id);
             return tag;
         }
+        // The progress of a task whose own call is already listed.
+        if id.starts_with(sheprd_chat_protocol::BACKGROUND_ROW) {
+            return tag;
+        }
         if !self.0.contains_key(id) {
             if transcript.activity(id).is_some()
                 || id.len() > MAX_ACTIVITY_TEXT

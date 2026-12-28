@@ -10,7 +10,9 @@ use crate::control::protocol::{
 use std::fmt::Write as _;
 
 mod calls;
+mod rank;
 pub(super) use calls::calls;
+pub(super) use rank::rank;
 
 pub(super) fn pr(pr: &PrInfo) -> String {
     let mut text = format!("#{} {}\n", pr.number, pr.title);

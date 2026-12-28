@@ -8,22 +8,40 @@
 
 #![allow(unsafe_code)]
 
-/// Waits until `SIGINT`, `SIGTERM`, or non-ignored `SIGHUP` arrives, then runs
-/// `cleanup`.
-///
-/// On macOS this pumps the main run loop until `cleanup` returns, not only
-/// until the signal: releasing a disposable machine stops it through
-/// `sheprd-vm`, whose XPC replies arrive on `DispatchQueue::main()`.
-pub(crate) fn serve_until_shutdown(cleanup: impl FnOnce() + Send + 'static) {
+/// The shutdown signals, caught from [`Shutdown::catch`] on.
+pub(crate) struct Shutdown {
     #[cfg(unix)]
-    unix::serve_until_shutdown(cleanup);
+    watcher: std::io::Result<unix::Watcher>,
+}
 
-    #[cfg(not(unix))]
-    {
-        // Held, not dropped: it owns the running servers.
-        let _cleanup = cleanup;
-        loop {
-            std::thread::park();
+impl Shutdown {
+    /// Catches the signals from now on. Before anything that needs cleaning
+    /// up starts: a signal that came first would end the process with its
+    /// socket left behind.
+    pub(crate) fn catch() -> Self {
+        Self {
+            #[cfg(unix)]
+            watcher: unix::Watcher::install(),
+        }
+    }
+
+    /// Waits until `SIGINT`, `SIGTERM`, or non-ignored `SIGHUP` arrives, or
+    /// already has, then runs `cleanup`.
+    ///
+    /// On macOS this pumps the main run loop until `cleanup` returns, not only
+    /// until the signal: releasing a disposable machine stops it through
+    /// `sheprd-vm`, whose XPC replies arrive on `DispatchQueue::main()`.
+    pub(crate) fn serve_until(self, cleanup: impl FnOnce() + Send + 'static) {
+        #[cfg(unix)]
+        unix::serve_until_shutdown(self.watcher, cleanup);
+
+        #[cfg(not(unix))]
+        {
+            // Held, not dropped: it owns the running servers.
+            let _cleanup = cleanup;
+            loop {
+                std::thread::park();
+            }
         }
     }
 }
@@ -146,14 +164,14 @@ mod unix {
         Ok(Some((sig, old)))
     }
 
-    struct Watcher {
+    pub(super) struct Watcher {
         read_fd: libc::c_int,
         write_fd: libc::c_int,
         saved: Vec<(libc::c_int, libc::sigaction)>,
     }
 
     impl Watcher {
-        fn install() -> io::Result<Self> {
+        pub(super) fn install() -> io::Result<Self> {
             let mut fds = [-1 as libc::c_int; 2];
             // SAFETY: `fds` is a valid 2-element array for `pipe(2)`.
             if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
@@ -243,7 +261,10 @@ mod unix {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn serve_until_shutdown(cleanup: impl FnOnce() + Send + 'static) {
+    pub(super) fn serve_until_shutdown(
+        watcher: io::Result<Watcher>,
+        cleanup: impl FnOnce() + Send + 'static,
+    ) {
         use std::sync::{Arc, atomic::AtomicBool};
 
         #[link(name = "CoreFoundation", kind = "framework")]
@@ -285,7 +306,7 @@ mod unix {
         // Ensure Foundation's main NSRunLoop is initialized on this thread.
         let _ = objc2_foundation::NSRunLoop::mainRunLoop();
 
-        let watcher = match Watcher::install() {
+        let watcher = match watcher {
             Ok(watcher) => watcher,
             Err(error) => {
                 tracing::warn!(%error, "Shutdown signal watcher not installed");
@@ -328,8 +349,11 @@ mod unix {
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub(super) fn serve_until_shutdown(cleanup: impl FnOnce() + Send + 'static) {
-        let watcher = match Watcher::install() {
+    pub(super) fn serve_until_shutdown(
+        watcher: io::Result<Watcher>,
+        cleanup: impl FnOnce() + Send + 'static,
+    ) {
+        let watcher = match watcher {
             Ok(watcher) => watcher,
             Err(error) => {
                 tracing::warn!(%error, "Shutdown signal watcher not installed");

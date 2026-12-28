@@ -28,6 +28,8 @@ pub enum HostCommand {
     List,
     /// The SSH commands each feature ran on each host.
     Calls,
+    /// The hosts the caller's worktree could move to, best first.
+    Rank,
     Select(String),
     /// Mute or unmute a host by ID or label; absent, the caller's.
     Mute {
@@ -171,6 +173,7 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
     Ok(match verb.to_str() {
         Some("list") => HostCommand::List,
         Some("calls") => HostCommand::Calls,
+        Some("rank") => HostCommand::Rank,
         Some("select") => HostCommand::Select(args.required_text("HOST")?),
         Some(verb @ ("mute" | "unmute")) => HostCommand::Mute {
             host: args.optional_text()?,

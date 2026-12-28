@@ -16,6 +16,7 @@ fn panes(id: &str) -> Panes {
 
 fn outcome(workspace: Landed) -> Outcome {
     Outcome {
+        chats: Vec::new(),
         source_retired: true,
         endpoint_id: "local".into(),
         workspace,
@@ -185,4 +186,50 @@ fn a_kept_sources_idle_shell_needs_room_for_its_tab(cx: &mut TestAppContext) {
             );
         });
     });
+}
+
+/// The idle shell left in a kept source comes to the front after a move from
+/// the dialog, never after one the person did not start.
+#[gpui::test]
+fn an_automatic_move_leaves_a_kept_sources_shell_in_the_background(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    for (auto, focus) in [(Some(1), false), (None, true)] {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let scope = view.endpoint_scope("local");
+                let source = Source {
+                    keeping: Keeping::App {
+                        checkout: "/src/app-feature".into(),
+                    },
+                    ..source()
+                };
+                let unclaimed = cx.default_global::<Unclaimed>().clone();
+                unclaimed.push(Leftover {
+                    outcome: Outcome {
+                        core_tabs: Vec::new(),
+                        ..outcome(Landed::Workspace("w9".into()))
+                    },
+                    handover: Handover {
+                        auto,
+                        label: "buildbox".into(),
+                        scope: Scope::endpoint("buildbox"),
+                        closing: Vec::new(),
+                        source,
+                        source_scope: scope,
+                    },
+                });
+                view.core_terminals.pause_spawns_for_test();
+                view.claim_teleports(window, cx);
+                let wanted = view.core_terminals.last_wanted_for_test();
+                assert!(
+                    matches!(
+                        wanted,
+                        Some((crate::core_terminals::Purpose::Tab { focus: shown, .. }, _))
+                            if *shown == focus
+                    ),
+                    "{auto:?}: {wanted:?}"
+                );
+            })
+        });
+    }
 }

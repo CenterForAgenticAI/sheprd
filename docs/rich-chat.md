@@ -763,6 +763,10 @@ A background shell outlives the turn that started it, so once the agent is idle
 the row keeps saying what still runs (`1 shell still running`) and
 clears when everything has ended.
 
+When one ends and wakes Claude, the reply closes with the same line a prompt's
+turn does: how long it took, the time, and how long ago that was. Chats started
+before an update keep the program they started with, so theirs have no such line.
+
 The rail beside the conversation lists each one under **Sub-agents**,
 **Shells**, **Monitors**, or **Tasks**, running work first with how long it has run and
 its latest step, and what ended folded under **N ended**. Click a row to go to

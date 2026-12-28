@@ -46,6 +46,24 @@ fn chat_pr_refuses_what_is_not_a_pull_request_before_running() {
     assert!(chat(&["merge", "7"]).is_err());
 }
 
+#[test]
+fn chat_pr_comments_leaves_outsiders_out_unless_asked() {
+    let url = "https://github.com/o/r/pull/7";
+    let of = |outside| {
+        pr(ChatPrCommand::Comments {
+            url: url.into(),
+            outside,
+        })
+    };
+    assert_eq!(chat(&["comments", url]).unwrap().command, of(false));
+    let asked = chat(&["comments", url, "--outside"]).unwrap();
+    assert_eq!(asked.command, of(true));
+    assert!(matches!(
+        chat(&["comments", "o/r#7"]),
+        Err(CliError::InvalidValue("URL"))
+    ));
+}
+
 fn watch(args: &[&str]) -> Result<ControlCommand, CliError> {
     let mut all = vec!["chat", "watch"];
     all.extend_from_slice(args);

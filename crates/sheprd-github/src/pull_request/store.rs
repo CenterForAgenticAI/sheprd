@@ -115,6 +115,11 @@ pub struct Store {
     confirmed: std::collections::VecDeque<String>,
     merge_revision: u64,
     pub(super) entries: Vec<Entry>,
+    /// The view this computer's own lookups answer under, by the reported
+    /// view they fill in for: a device's report may leave checkouts out
+    /// that an account here can read. Replaced as accounts change, so a
+    /// signed-out account's answers stop showing.
+    behind: Vec<(View, View)>,
     pub(super) pull_requests: Vec<StoredPullRequest>,
     /// Pull requests no checkout points to any more, such as one whose entry
     /// a full cache evicted, kept so a reader by address (a chat's rail)
@@ -223,7 +228,33 @@ impl Store {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// `input`'s answer as `view` shows it: its own, else for a reported
+    /// view what this computer's lookups found.
     pub(super) fn entry(&self, view: &View, input: &Input) -> Option<&Entry> {
+        self.answered(view, input).or_else(|| {
+            let (_, own) = self.behind.iter().find(|(reported, _)| reported == view)?;
+            self.answered(own, input)
+        })
+    }
+
+    /// Sets whose lookups fill in for `reported`; none with no account.
+    pub(super) fn stand_behind(&mut self, reported: &View, own: Option<View>) -> bool {
+        let known = self.behind.iter().position(|(view, _)| view == reported);
+        match (known, own) {
+            (Some(index), Some(own)) if self.behind[index].1 == own => return false,
+            (Some(index), Some(own)) => self.behind[index].1 = own,
+            (Some(index), None) => {
+                self.behind.remove(index);
+            }
+            (None, Some(own)) => self.behind.push((reported.clone(), own)),
+            (None, None) => return false,
+        }
+        self.changed();
+        true
+    }
+
+    /// `input`'s answer under exactly `view`.
+    pub(super) fn answered(&self, view: &View, input: &Input) -> Option<&Entry> {
         self.entries
             .iter()
             .find(|entry| &entry.view == view && &entry.input == input)

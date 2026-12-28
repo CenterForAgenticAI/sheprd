@@ -239,6 +239,13 @@ settings-general-merged-worktrees = Удалять рабочие деревья
 settings-general-merged-worktrees-description = Удаляет чистое связанное рабочее дерево и закрывает его рабочее пространство, когда его PR слит. Для рабочего пространства в фокусе сначала спрашивает.
 settings-general-auto-pull = Автоматически подтягивать удалённые изменения Git
 settings-general-auto-pull-description = Получает изменения с remote и делает fast-forward для основной ветки и всех остальных веток с upstream, когда они чистые и неактивны. Применяет коммиты, отправленные кем угодно с правом записи в эти remote, без запроса.
+settings-general-section-auto-moves = Автоматические перемещения
+settings-general-auto-moves = Разрешить автоматические перемещения
+settings-general-auto-moves-description = Позволяет агенту без запроса перенести свой worktree на менее загруженное устройство через Teleport. Включить это можете только вы: команды этого не меняют.
+settings-general-auto-move-hosts = Устройства, куда можно переносить worktree
+settings-general-auto-move-hosts-description = Пока вы не выберете, их нет. Чтобы работа могла вернуться на этот компьютер, включите и его.
+# $id is a device's ID, for one the settings still name.
+settings-general-auto-move-gone = { $id } (больше не сохранено)
 settings-general-browser-skill = Обучать локальных агентов использованию вкладок браузера
 settings-general-browser-skill-description = Устанавливается в ~/.claude и ~/.agents, поддерживается в актуальном состоянии.
 settings-general-launch-at-login = Запускать при входе в систему

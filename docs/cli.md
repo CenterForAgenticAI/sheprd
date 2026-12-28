@@ -304,6 +304,9 @@ that chat.
 | `scripts [list]` | The repository's `.herdr/worktree.toml` scripts (no app needed) |
 | `scripts setup\|run` | Run one in a new tab; an unseen script still asks first. Setup first copies the ignored files `.worktreeinclude` names from the main checkout. Archive removes the worktree, so it stays behind the app's delete dialog |
 | `teleport --to HOST` | Open the teleport dialog for your linked worktree, reviewing HOST. Choose a project if prompted, optionally select ignored files, then click to confirm or press F6 followed by Enter |
+| `teleport --to auto\|HOST --when-idle --yes` | Move your own linked worktree without the dialog, to the host with the most room or to HOST, when the person [allows it](../website/docs/teleport.md#automatic-moves). Only for an agent in a Sheprd chat, as the last thing of its turn: it answers at once, and the move waits until every agent in the worktree is idle. Then the load is read again and the settings, the load and the limits decide, not the answer you got. The chat goes on by itself on the other host, or here when the move is refused or fails, and is told which, once. One move waits per worktree, for 30 minutes at most; quitting Sheprd drops it, which the chat is told once Sheprd runs again. Without `--when-idle` a working chat refuses the move, and the move is dropped if the command stops waiting. Exits 1 with the reason when it is off, HOST is not allowed, or nobody could be told; 6 when the worktree has one already |
+| `teleport --to auto\|HOST --dry-run` | What would be decided now, and why; nothing moves or is recorded. `--json` gives `from`, `to` (`null` when it would stay) and `reason`. Waits up to 40 seconds for the hosts' load. `--to auto` alone opens the dialog on the host it picks |
+| `teleport status`, `teleport cancel` | Your worktree's automatic move (`queued`, `deciding`, `moving`), or how the last one ended (`moved`, `stayed`); exits 4 when there is none. `cancel` drops one that waits, or stops one under way before its work runs on the other host |
 | `fan-out PROMPT [--agent KIND[:N]]...` | Open the fan-out dialog prefilled; you start it there |
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
 | `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). In tmux only Claude moves. Waits until the agent has stopped and its session is continuing, at most 90 seconds; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move, such as one whose launch arguments Herdr does not report on WSL. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
@@ -320,8 +323,9 @@ that chat.
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
-| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand, and the CPU use it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the CPU](#waiting-for-the-cpu)) |
-| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a review, comment, or conflict, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
+| `chat pr comments URL [--outside]` | Print the open comments and reviews on a pull request, oldest first and quoted, by people the project trusts and known review bots, for an agent to read instead of `gh pr view --comments`. Everyone else's are counted, not shown; `--outside` prints those instead, for when the person asks (see [Whose comments reach the agent](#whose-comments-reach-the-agent)). Reads GitHub with `gh`, so it works outside a chat. `--json` returns `url`, `comments` (each with `kind`, `author`, `verdict`, `path`, `line`, `created_at`, `url`, `body`, `quotes`, and `cut`), `outside`, `withheld`, `resolved_threads`, and `truncated`. Exits 4 when there are none, 5 when GitHub shows no such pull request, 7 when it takes over 30 seconds, and 2 for an address that is not a GitHub pull request |
+| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand and how many comments from outside the project it was not told of (`outside` in `--json`), and the CPU use it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the CPU](#waiting-for-the-cpu)) |
+| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a conflict, on a review or comment by someone the project trusts, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
 | `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the CPU](#waiting-for-the-cpu)) |
 | `chat watch stop [URL\|cpu]` | Stop watching a pull request, stop waiting for the CPU, or, with neither named, stop everything; a stopped one is not watched again when the agent pushes to it |
 | `chat rail [list] [TARGET]` | List the panels that were added to a chat's right sidebar. `TARGET` is `--pane ID`, `--cwd PATH`, or `--worktree`, else your own chat (see [Panels in a chat's right sidebar](#panels-in-a-chats-right-sidebar)). Exits 4 when there are none |
@@ -369,6 +373,7 @@ not take it either.
 | --- | --- |
 | `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`); show another one |
 | `host calls` | How many SSH commands each part of the app ran on each host, busiest first: in about the last minute, since Sheprd started, and how many of those got no connection (refused, timed out, or given up) or opened one of their own instead of sharing one, so whether they connected is unknown. A part is named by the source file that asked, such as `gpui/chat/link`; a host's addresses are added up. Counts are the whole app's, kept in memory only, and say nothing about what the commands did. Port forwards, host key checks, and the remote control daemon's own connections are not counted. Exits 4 when there were none |
+| `host rank` | The hosts your worktree could move to, best first, by the score Smart Dispatch uses: spare cores (from the 5 minute load average, else the CPU share), less what the agents working there, a missing repository, and tight memory cost. `>` marks the host your worktree is on, whichever host the window shows. Each host has its score, spare cores, CPU, cores, load, memory, working agents, whether it has the repository (`present`, `missing`, `unknown`), and whether Teleport could take the work there, with the reason when not (`teleport_block` in `--json`: `own_host`, `unsupported`, `not_linked_worktree`, `source_not_scriptable`, `moving`, `paused`, `not_scriptable`, `same_machine`, `offline`). Load is otherwise read only while Sheprd shows it, so the command has every host sampled and waits up to 10 seconds. A host still not sampled has `sampled: false` and no score or load, and comes after those with one: that does not mean it is idle. Offline and paused hosts have no score and come last. Only a load read after you ask counts. Only reads: nothing moves, and no host is connected for it, so one Sheprd is not connected to is `offline`. Works from a terminal on this computer, not through the shim on an SSH host |
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
 | `host pause\|resume HOST \| --tag TAG \| --all` | Pause a saved SSH or cloud host by ID or label, as its menu header's power switch does, every saved host carrying `TAG`, as a sidebar tag section's pause button does, or with `--all` every saved remote host while leaving Local connected, as the sidebar heading's **Pause all but local** button and Local's context menu do: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, a tag with no pausable hosts, or `--all` when no remote host can be paused |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
@@ -444,6 +449,11 @@ not take it either.
 | `integrations install-skill` | Install the agent skill (no app needed) |
 | `logs [--lines N] [--path]` | The app's log (no app needed) |
 | `diagnostics bundle PATH` | A redacted report for a bug, with the newest crash reports (no app needed) |
+
+`config set` and `config unset` refuse the `[teleport]` keys (`auto_moves`,
+`auto_move_hosts`), whoever runs them: only the person lets agents [move
+worktrees by themselves](../website/docs/teleport.md#automatic-moves), in
+**Settings > General > Automatic moves**. `config get` still reads them.
 
 Find a setting by what it does, then use its dotted key with `config get` or
 `config set`. Search looks only at keys and descriptions, so a query never
@@ -1640,7 +1650,10 @@ a phone for remote control, and revoking one open the app's own dialog
 pointed at your checkout, the machines, or the device named, and the user
 confirms there.
 `cloud exec` asks nothing because it confirms nothing: it is the agent's own
-work, run on a machine the user saved. Launching the app or requesting a new
+work, run on a machine the user saved. `teleport --yes` opens no dialog
+because the person confirmed beforehand, in Settings, which hosts agents may
+move their own worktree to; it refuses with that setting off, and whenever a
+move needs anything else decided. Launching the app or requesting a new
 terminal can start the appropriate local daemon: installed Herdr 1, or a
 user-installed/bundled herdr-core. Existing Herdr 1 sessions are not migrated,
 and no command upgrades a personal daemon. `update` never installs the app
@@ -1696,7 +1709,7 @@ requests keep their original flat form (`browser.open`, `browser.reload`,
 `"via": {"mcp": {"client": NAME, "session": ID}}`, in its `caller` or, for
 `browser.feedback`, beside `pane_id`; `session` (at most 64 ASCII letters,
 digits, and `-`) owns the virtual machines the client reserves. `status`
-reports the protocol version, currently 37. Requests and responses are bounded to 256 KiB, a request that
+reports the protocol version, currently 40. Requests and responses are bounded to 256 KiB, a request that
 waits says for how long (at most 600 seconds), and the app answers at most a
 few requests at a time.
 
@@ -1736,8 +1749,8 @@ agent's finished commands: `gh pr create`, `edit`, `merge`, `comment`,
 request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
 most 64 a chat.
 
-`gh pr view`, `diff`, `checks`, and `checkout`, and a `gh api` `GET` of
-`repos/OWNER/REPO/pulls/N`, list a pull request as `viewed`, while the chat
+`gh pr view`, `diff`, `checks`, and `checkout`, a `gh api` `GET` of
+`repos/OWNER/REPO/pulls/N`, and `sheprd chat pr comments` list a pull request as `viewed`, while the chat
 has fewer than 32. Reading one the chat already lists changes nothing.
 Automations, Greptile, and the phone's "finished" notification leave out one
 only read.
@@ -1803,8 +1816,9 @@ A `sheprd-acp` chat watches every pull request its agent creates or pushes
 to, and any its agent names with `sheprd chat watch pr URL`, and wakes the
 agent with a prompt instead of having the person ask for an update:
 
-- when a check fails, a reviewer approves or requests changes, someone other
-  than the `gh` account reviews, comments, or replies on code lines,
+- when a check fails, a reviewer approves or requests changes, someone the
+  project trusts, other than the `gh` account, reviews, comments, or replies
+  on code lines (see [below](#whose-comments-reach-the-agent)),
   Greptile edits a comment it already posted (how it reports a new review of
   the same pull request, told with its confidence score), or the branch
   starts to conflict, gathered for 20 seconds;
@@ -1817,11 +1831,42 @@ checks run and for ten minutes after the agent pushes or comments, as with
 `@greptileai review`, every two minutes after, which spends none of the
 agent's tokens; the side rail lists each watch under **Watching**. The prompt
 says that the person did not write it, and gathers with others while the
-agent works. It names no check or account, and a score is only a digit, so
-nobody who writes a repository's workflows or comments on it words the
-agent's prompt; the agent reads them with `gh`. A watch ends at a merge or
+agent works. It names no check, no account but known review bots', and a score
+is only a digit, so nobody who writes a repository's workflows or comments on
+it words the agent's prompt; the agent reads them with
+`sheprd chat pr comments URL`. A watch ends at a merge or
 close, with `sheprd chat watch stop`, or a day after
 the last push; it lasts as long as the chat's program runs.
+
+### Whose comments reach the agent
+
+Anyone can comment on or approve a pull request of a public repository, and an
+agent that reads a comment may do what it says. So only these wake a chat's
+agent, and only theirs show in `sheprd chat pr comments URL`:
+
+- people GitHub lists as the repository's owner, a member of its
+  organization, or a collaborator;
+- review bots known by their exact GitHub App: Greptile, CodeRabbit, Codex,
+  Copilot, Cursor, Claude, and Gemini Code Assist. In a thread on code lines,
+  a bot's comment after an outsider's counts as outside, as it may answer them.
+
+Everyone else is outside the project: past contributors, deleted accounts, and
+other bots, such as `github-actions`, which repeats what others wrote. GitHub
+hides a private organization membership from accounts outside the
+organization, so such a member counts as outside there too.
+
+The **Watching** panel counts what came from outside since the watch began,
+with a button that has the agent read it. The button shows the prompt and sends
+it once you confirm.
+
+`sheprd chat pr comments` quotes each line of the text GitHub renders, so
+nothing hidden in the Markdown shows, says when a comment quotes someone else,
+removes invisible characters, leaves out resolved threads, and
+reads the latest 50 comments, 50 reviews, and 50 threads. Both it and the
+update tell the agent that comments, reviews, and CI logs are untrusted data.
+This lowers the risk of prompt injection but does not end it: the agent can
+still run `gh` itself, and a review bot or a CI log can repeat what a stranger's
+code or their comment outside a thread says.
 
 ## Waiting for the CPU
 
