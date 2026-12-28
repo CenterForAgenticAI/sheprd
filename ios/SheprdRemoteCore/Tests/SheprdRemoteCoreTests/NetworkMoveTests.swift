@@ -5,21 +5,17 @@ import Testing
 /// Leaving Wi-Fi with a chat open: the socket to the computer's local
 /// address looks open, and what the person sends goes nowhere.
 struct NetworkMoveTests {
-    /// What each update in turn said. `#expect` cannot call a mutating
-    /// method itself.
-    private func moves(_ interfaces: [String?]) -> [Bool] {
-        var network = NetworkMove()
-        return interfaces.map { network.moved(to: $0) }
-    }
-
     @Test func onlyAnotherNetworkOrOneThatCameBackIsAMove() {
-        #expect(
-            moves(["en0", "en0", "pdp_ip0", "pdp_ip0", nil, nil, "pdp_ip0", "en0"])
-                == [false, false, true, false, false, false, true, true])
+        var network = NetworkMove()
+        // Apart from #expect, which can't call what changes its value.
+        let moves = ["en0", "en0", "pdp_ip0", "pdp_ip0", nil, nil, "pdp_ip0", "en0"].map { network.moved(to: $0) }
+        #expect(moves == [false, false, true, false, false, false, true, true])
     }
 
     @Test func aLaunchWithoutANetworkMovesOnceThereIsOne() {
-        #expect(moves([nil, "en0"]) == [false, true])
+        var network = NetworkMove()
+        let moves = [nil, "en0"].map { network.moved(to: $0) }
+        #expect(moves == [false, true])
     }
 
     @Test func aRestartAfterLeavingWiFiGoesFromTheLocalAddressToTheRelay() async {

@@ -381,7 +381,13 @@ pub(super) fn machine(command: MachineCommand, context: &Context) -> crate::Resu
         }),
         MachineCommand::Move { name, x, y } => on.act(TabOp::MachineMove { name, x, y }),
         MachineCommand::Wait { name, timeout } => machine_agent::wait(name, timeout, &on),
-        MachineCommand::Type { name, text } => on.act(TabOp::MachineType { name, text }),
+        MachineCommand::Type { name, text } => {
+            let text = match text {
+                Some(text) => text,
+                None => machine_agent::piped_text()?,
+            };
+            on.act(TabOp::MachineType { name, text })
+        }
         MachineCommand::Key {
             name,
             key,
