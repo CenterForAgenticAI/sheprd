@@ -849,25 +849,6 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    fn upsert_worktree_rail_panel(
-        &mut self,
-        panel: sheprd_chat_protocol::WorktreeRailPanel,
-    ) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.upsert(&panel)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
-        Ok(())
-    }
-
-    fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.remove(id)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
-        Ok(())
-    }
-
     /// Turns auto-accepting on or off; turning it on also answers the
     /// requests already waiting.
     pub(super) fn set_auto_accept(&mut self, on: bool) {
