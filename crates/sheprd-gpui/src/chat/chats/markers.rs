@@ -2,7 +2,7 @@
 //! step with the files: attached ones first, then those being copied.
 
 use super::ChatPane;
-use crate::multiline_input::Renamed;
+use crate::multiline_input::{DropId, Renamed};
 use gpui::App;
 use sheprd_chat_protocol::{Attachment, file_markers};
 use std::{ops::Range, path::PathBuf};
@@ -41,13 +41,15 @@ impl ChatPane {
 
     /// Rewrites the draft after its files changed from those of `before`:
     /// the files at `moved` went to `to`, or away. `files` is the attachment
-    /// list before, when this is a step to undo.
+    /// list before, when this is a step to undo; `drop` is the drop that put
+    /// the moved ones in the text, when they were still to come.
     pub(in crate::chat) fn markers_moved(
         &mut self,
         before: Vec<String>,
         moved: Range<usize>,
         to: Option<usize>,
         files: Option<Vec<PathBuf>>,
+        drop: Option<DropId>,
         cx: &mut App,
     ) {
         let Some(input) = &self.composer else { return };
@@ -60,7 +62,16 @@ impl ChatPane {
                 (marker, place.and_then(|place| after.get(place).cloned()))
             })
             .collect();
-        input.update(cx, |field, cx| field.rename_markers(&renamed, files, cx));
+        let added = match (to, moved.len()) {
+            (Some(to), count) => self.attachments.get(to..to + count).unwrap_or_default(),
+            (None, _) => &[],
+        };
+        input.update(cx, |field, cx| {
+            if let Some(drop) = drop {
+                field.settle_drop(drop, &renamed, added);
+            }
+            field.rename_markers(&renamed, files, cx);
+        });
         self.sync_markers(cx);
     }
 }

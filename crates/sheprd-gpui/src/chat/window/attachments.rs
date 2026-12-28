@@ -35,7 +35,9 @@ impl crate::chat::chats::ChatPane {
         });
         if let Some(((at, named), input)) = placed.zip(self.composer.as_ref()) {
             let files = (before != self.attachments).then_some(before);
-            input.update(cx, |field, cx| field.place_markers(at, &named, files, cx));
+            input.update(cx, |field, cx| {
+                field.place_markers(at, &named, files, cx);
+            });
         } else if before != self.attachments
             && let Some(input) = &self.composer
         {
@@ -176,7 +178,7 @@ impl SheprdWindow {
             let before = pane.file_markers();
             let files = pane.attachments.clone();
             pane.attachments.remove(index);
-            pane.markers_moved(before, index..index + 1, None, Some(files), cx);
+            pane.markers_moved(before, index..index + 1, None, Some(files), None, cx);
             self.redraw_terminal(cx);
             cx.notify();
         }

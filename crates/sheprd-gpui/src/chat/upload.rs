@@ -49,13 +49,11 @@ impl SheprdWindow {
         pane.uploading += paths.len();
         pane.uploads.push(upload);
         let count = paths.len();
-        if let Some(at) = at
-            && let Some(input) = &pane.composer
-        {
+        let drop = at.zip(pane.composer.as_ref()).and_then(|(at, input)| {
             let markers = pane.file_markers();
             let named = &markers[markers.len() - count..];
-            input.update(cx, |field, cx| field.place_markers(at, named, None, cx));
-        }
+            input.update(cx, |field, cx| field.place_markers(at, named, None, cx))
+        });
         pane.sync_markers(cx);
         let upload_host = host.clone();
         let worker = progress.clone();
@@ -106,7 +104,7 @@ impl SheprdWindow {
                         // report, and copies that arrived before the click
                         // are removed rather than attached.
                         _ if progress.was_cancelled() => {
-                            pane.markers_moved(before, copied, None, None, cx);
+                            pane.markers_moved(before, copied, None, None, drop, cx);
                             this.redraw_terminal(cx);
                             false
                         }
@@ -115,7 +113,7 @@ impl SheprdWindow {
                                 || remote.len().saturating_add(pane.attachments.len())
                                     > MAX_ATTACHMENTS
                             {
-                                pane.markers_moved(before, copied, None, None, cx);
+                                pane.markers_moved(before, copied, None, None, drop, cx);
                                 return false;
                             }
                             let remote = remote.iter().map(PathBuf::from).collect();
@@ -125,12 +123,19 @@ impl SheprdWindow {
                                 pane.receive_files(remote, paste, None, cx);
                             }
                             if let Some(pane) = this.chats.chat_mut(&target) {
-                                pane.markers_moved(before, copied, Some(attachments), None, cx);
+                                pane.markers_moved(
+                                    before,
+                                    copied,
+                                    Some(attachments),
+                                    None,
+                                    drop,
+                                    cx,
+                                );
                             }
                             true
                         }
                         Err(error) => {
-                            pane.markers_moved(before, copied, None, None, cx);
+                            pane.markers_moved(before, copied, None, None, drop, cx);
                             pane.error =
                                 Some(fl!("chat-files-not-attached", error = error.localize()));
                             this.redraw_terminal(cx);

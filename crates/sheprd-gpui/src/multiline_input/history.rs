@@ -1,6 +1,7 @@
 //! Per-composer undo. Ordinary edits swap just the field. Only operations
 //! that also changed attachments swap the file list, in the same step.
 
+use super::files::{Renamed, rewrite};
 use crate::text_editing::{Editing, Newlines};
 use std::{
     collections::VecDeque,
@@ -26,6 +27,21 @@ enum Draft {
 struct Snapshot {
     draft: Draft,
     files: Option<Vec<PathBuf>>,
+    /// The drop this step takes back, while its files are being copied.
+    drop: Option<DropId>,
+}
+
+/// A drop whose files join the prompt later.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DropId(u64);
+
+impl Draft {
+    fn edit_mut(&mut self) -> Option<&mut Editing> {
+        match self {
+            Self::Unchanged => None,
+            Self::Restore(edit) | Self::Pending(edit, _) | Self::Inline(edit, _) => Some(edit),
+        }
+    }
 }
 
 impl Snapshot {
@@ -81,6 +97,7 @@ pub(super) struct History {
     undo: Stack,
     redo: Stack,
     typing: Option<(usize, Instant)>,
+    drops: u64,
 }
 
 impl History {
@@ -119,7 +136,68 @@ impl History {
         self.undo.push(Snapshot {
             draft: Draft::Restore(edit),
             files,
+            drop: None,
         });
+    }
+
+    /// Records a drop whose files are still to come, and names it for
+    /// [`Self::settle_drop`].
+    pub(super) fn record_drop(&mut self, edit: Editing) -> DropId {
+        self.drops += 1;
+        let drop = DropId(self.drops);
+        self.record(edit, None);
+        if let Some(step) = self.undo.steps.back_mut() {
+            step.drop = Some(drop);
+        }
+        drop
+    }
+
+    /// The files of `drop` arrived as `added`, or never will: every step
+    /// since then reads as if that was known when they were dropped, so one
+    /// undo takes back the files with their names. Expects the step
+    /// [`Self::files_changed`] just made for `added`, which this replaces.
+    pub(super) fn settle_drop(&mut self, drop: DropId, renamed: &[Renamed], added: &[PathBuf]) {
+        let stack = &mut self.undo;
+        // Undone meanwhile, or too old to be kept.
+        let Some(index) = stack.steps.iter().position(|step| step.drop == Some(drop)) else {
+            return;
+        };
+        stack.steps[index].drop = None;
+        for step in stack.steps.range_mut(index + 1..) {
+            if let Some(edit) = step.draft.edit_mut()
+                && let Some(rewritten) = rewrite(edit, renamed)
+            {
+                *edit = rewritten;
+            }
+        }
+        let fits = stack
+            .steps
+            .range(index..)
+            .filter_map(|step| step.files.as_ref())
+            .all(|files| files.len() + added.len() <= sheprd_chat_protocol::MAX_ATTACHMENTS);
+        if !added.is_empty()
+            && fits
+            && stack.steps.len() > index + 1
+            && let Some(joined) = stack
+                .steps
+                .pop_back_if(|step| matches!(step.draft, Draft::Unchanged) && step.files.is_some())
+        {
+            // What the prompt held at the drop: what the first change of
+            // files since then started from, or this one.
+            let mut before = joined.files;
+            for files in stack
+                .steps
+                .range_mut(index + 1..)
+                .rev()
+                .filter_map(|step| step.files.as_mut())
+            {
+                before = Some(files.clone());
+                files.extend_from_slice(added);
+            }
+            stack.steps[index].files = before;
+        }
+        stack.bytes = stack.steps.iter().map(Snapshot::bytes).sum();
+        stack.trim();
     }
 
     /// Reserve the paste's place before the save starts. The next edit
@@ -158,6 +236,7 @@ impl History {
                 Snapshot {
                     draft: Draft::Pending(edit.clone(), Arc::downgrade(text)),
                     files: None,
+                    drop: None,
                 },
             );
             stack.trim();
@@ -181,6 +260,7 @@ impl History {
         self.undo.push(Snapshot {
             draft: Draft::Unchanged,
             files: Some(files),
+            drop: None,
         });
     }
 
@@ -223,6 +303,7 @@ impl History {
         let inline = Snapshot {
             draft: Draft::Inline(edit.clone(), Arc::unwrap_or_clone(text)),
             files: Some(before.to_vec()),
+            drop: None,
         };
         for list in stack
             .steps
@@ -236,6 +317,7 @@ impl History {
             Snapshot {
                 draft: Draft::Restore(edit),
                 files: None,
+                drop: None,
             },
         );
         stack.steps.insert(index + 1, inline);
@@ -277,6 +359,8 @@ impl History {
         to.push(Snapshot {
             draft,
             files: step.files.map(|old| std::mem::replace(files, old)),
+            // A drop taken back and made again still waits for its files.
+            drop: step.drop,
         });
         true
     }

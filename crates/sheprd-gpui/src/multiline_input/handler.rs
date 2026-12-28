@@ -150,6 +150,9 @@ impl EntityInputHandler for MultilineInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.edit.marked = None;
+        if self.settle_markers() {
+            self.did_edit(true, cx);
+        }
         cx.notify();
     }
 

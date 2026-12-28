@@ -2,7 +2,7 @@
 //! markers the drop leaves there (`[shot.png]`), and keeping those in step
 //! with the files that go out with the prompt.
 
-use super::{LineShape, MultilineInput, caret_position, row_left};
+use super::{DropId, LineShape, MultilineInput, caret_position, row_left};
 use crate::text_editing::Editing;
 use gpui::{
     App, Bounds, Context, DragMoveEvent, ExternalPaths, Pixels, Point, Window, fill, point, px,
@@ -81,16 +81,23 @@ impl MultilineInput {
 
     /// Puts `markers` in the text at `offset`, spaced from the words around.
     /// `files` is what the prompt held before the drop, for one undo to take
-    /// back both; `None` when the files join it later.
+    /// back both; `None` when the files join it later, which gives the drop's
+    /// name for [`Self::settle_drop`].
     pub(crate) fn place_markers(
         &mut self,
         offset: usize,
         markers: &[String],
         files: Option<Vec<PathBuf>>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<DropId> {
         self.landing = None;
-        self.checkpoint(files);
+        let drop = match (&mut self.history, files) {
+            (Some(history), None) => Some(history.record_drop(self.edit.clone())),
+            (_, files) => {
+                self.checkpoint(files);
+                None
+            }
+        };
         let text = &self.edit.text;
         let mut at = offset.min(text.len());
         while !text.is_char_boundary(at) {
@@ -106,6 +113,31 @@ impl MultilineInput {
             ..Editing::default()
         };
         self.did_edit(!inserted.is_empty(), cx);
+        drop
+    }
+
+    /// Makes the history read as if the files of `drop` had joined when they
+    /// were dropped, or never been there when `added` is empty.
+    pub(crate) fn settle_drop(&mut self, drop: DropId, renamed: &[Renamed], added: &[PathBuf]) {
+        if let Some(history) = &mut self.history {
+            history.settle_drop(drop, renamed, added);
+        }
+    }
+
+    /// Makes the marker changes that waited for the input method, once it is
+    /// done; whether the text changed.
+    pub(super) fn settle_markers(&mut self) -> bool {
+        if self.is_composing() {
+            return false;
+        }
+        let mut changed = false;
+        for renamed in std::mem::take(&mut self.unsettled) {
+            if let Some(edit) = rewrite(&self.edit, &renamed) {
+                self.edit = edit;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Follows the prompt's files as they change: each marker becomes its new
@@ -118,6 +150,9 @@ impl MultilineInput {
         cx: &mut Context<Self>,
     ) {
         // The input method owns the text it is composing.
+        if self.is_composing() {
+            self.unsettled.push(renamed.to_vec());
+        }
         let rewritten = (!self.is_composing())
             .then(|| rewrite(&self.edit, renamed))
             .flatten();
@@ -262,7 +297,7 @@ fn spaced(text: &str, at: usize, markers: &[String]) -> String {
 
 /// `edit` with every marker renamed at once, so two can trade names, and the
 /// selection kept on the same words. `None` when nothing changes.
-fn rewrite(edit: &Editing, renamed: &[Renamed]) -> Option<Editing> {
+pub(super) fn rewrite(edit: &Editing, renamed: &[Renamed]) -> Option<Editing> {
     let text = edit.text.as_str();
     let mut out = String::with_capacity(text.len());
     let (mut anchor, mut cursor) = (edit.anchor, edit.cursor);

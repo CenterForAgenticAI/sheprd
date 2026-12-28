@@ -30,7 +30,7 @@ mod history;
 mod keys;
 
 pub(crate) use files::Renamed;
-pub(crate) use history::MAX_HISTORY_BYTES;
+pub(crate) use history::{DropId, MAX_HISTORY_BYTES};
 
 pub struct MultilineInput {
     pub focus: FocusHandle,
@@ -74,6 +74,8 @@ pub struct MultilineInput {
     landing: Option<usize>,
     /// What the text names the prompt's files by, tinted where it does.
     markers: Vec<String>,
+    /// Marker changes waiting for the input method to finish composing.
+    unsettled: Vec<Vec<Renamed>>,
 }
 
 /// Rows of text the field shows at once; past this it scrolls.
@@ -359,6 +361,7 @@ impl MultilineInput {
             fill: false,
             landing: None,
             markers: Vec::new(),
+            unsettled: Vec::new(),
         }
     }
 
@@ -481,6 +484,7 @@ impl MultilineInput {
         if changed {
             self.checkpoint(None);
         }
+        self.unsettled.clear();
         self.edit = Editing {
             anchor: cursor,
             cursor,
@@ -575,6 +579,7 @@ impl MultilineInput {
     }
 
     fn did_edit(&mut self, changed: bool, cx: &mut Context<Self>) {
+        let changed = self.settle_markers() || changed;
         self.goal_x = None;
         self.reveal_caret = true;
         self.lines_stale = true;
