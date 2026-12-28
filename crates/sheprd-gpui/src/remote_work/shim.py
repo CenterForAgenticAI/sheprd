@@ -10,7 +10,8 @@ import sys
 import time
 import unicodedata
 
-MAX_REQUEST = 4096
+# One argument of the label command holds it all; Linux allows 128 KiB.
+MAX_REQUEST = 120000
 MAX_REPLY = 16384
 MAX_TAB_IDS = 64
 # A request waits this long for its answer; a worktree created without the
@@ -20,6 +21,9 @@ CREATE_WAIT = 120
 # The app answers a move it must decide about within 40 seconds.
 DECIDE_WAIT = 45
 CHAT_CREATE_WAIT = 600
+# A new space, then a brief copied to this host, then the way back.
+CHAT_WAIT = 150
+MAX_BRIEF = 96 * 1024
 BACKENDS = ("herdr", "herdr-core", "tmux", "t3code")
 EXIT = {"usage": 2, "invalid_url": 2, "not_found": 5, "workspace_not_found": 5,
         "no_window": 5, "window_busy": 6, "busy": 6, "tab_limit": 6,
@@ -97,6 +101,53 @@ def rename(args):
     if not text.strip() or len(text.encode()) > 256 or any(unicodedata.category(char) == "Cc" for char in text):
         raise ValueError("The name needs 1 to 256 bytes, not blank, without control characters")
     return {"op": "space_rename", "naming": {kind: text}}
+
+
+def chat_new(args):
+    """The operation for chat new [AGENT] [--pane ID | --new-space NAME] [--prompt TEXT | --prompt-file PATH] [--no-push]."""
+    values, agents, no_push, iterator = {}, [], False, iter(args)
+    for arg in iterator:
+        flag, joined, value = arg.partition("=")
+        if flag in ("--pane", "--new-space", "--prompt", "--prompt-file"):
+            value = value if joined else next(iterator, "")
+            if not value.strip():
+                raise ValueError(flag + " needs a value")
+            if flag in values:
+                raise ValueError(flag + " may only be given once")
+            values[flag] = value
+        elif flag == "--host":
+            raise Unsupported("--host works only from a terminal on the computer running Sheprd")
+        elif arg == "--no-push":
+            no_push = True
+        elif arg.startswith("-"):
+            raise ValueError("Unknown option: " + arg)
+        else:
+            agents.append(arg)
+    if len(agents) > 1:
+        raise ValueError("Give one agent")
+    if "--pane" in values and "--new-space" in values:
+        raise ValueError("Use --pane or --new-space, not both")
+    if "--prompt" in values and "--prompt-file" in values:
+        raise ValueError("Use --prompt or --prompt-file, not both")
+    prompt = values.get("--prompt")
+    if "--prompt-file" in values:
+        path = values["--prompt-file"]
+        try:
+            with (sys.stdin.buffer if path == "-" else open(path, "rb")) as file:
+                prompt = file.read(MAX_BRIEF + 1).decode()
+        except (OSError, UnicodeDecodeError) as error:
+            raise ValueError("Could not read the brief: " + str(error)) from error
+    if prompt is not None and (not prompt.strip() or len(prompt.encode()) > MAX_BRIEF):
+        raise ValueError("A brief is text of at most 96 KB")
+    if no_push and prompt is None:
+        raise ValueError("--no-push needs --prompt or --prompt-file")
+    chat = {"op": "new_space", "label": values["--new-space"]} if "--new-space" in values else {"op": "new"}
+    for key, value in (("agent", agents[0] if agents else None), ("pane", values.get("--pane")), ("prompt", prompt)):
+        if value is not None:
+            chat[key] = value
+    if no_push:
+        chat["no_push"] = True
+    return {"op": "chat", "chat": chat}
 
 
 def describe_progress(info):
@@ -216,6 +267,10 @@ def parse(arguments):
         if verb != "rename":
             raise Unsupported("Only space rename works from an SSH host; run the other space commands on the computer running Sheprd")
         operation, args = rename(args), []
+    elif family == "chat":
+        if not args or args[0] != "new":
+            raise Unsupported("Only chat new works through the remote shim; run the other chat commands on the computer running Sheprd")
+        operation, args = chat_new(args[1:]), []
     elif family == "progress":
         operation, args = progress(args), []
     elif family == "scripts" and args and args[0] in ("run", "setup", "archive"):
@@ -280,7 +335,7 @@ def parse(arguments):
         raise ValueError("Unexpected arguments: " + " ".join(args))
     request = json.dumps({"version": 1, "window": window, "operation": operation}, ensure_ascii=False)
     if len(request.encode()) > MAX_REQUEST:
-        raise ValueError("Remote work request exceeds 4096 bytes")
+        raise ValueError(f"Remote work request exceeds {MAX_REQUEST} bytes")
     return request, as_json
 
 
@@ -433,6 +488,16 @@ def output(response, as_json):
             text = format_close_finished(result)
         else:
             raise ValueError("Unexpected tab reply")
+    elif status == "chat":
+        reply = response["reply"]
+        if reply["kind"] == "started":
+            result = {"agent": reply["agent"], "started": True}
+            text = "Starting a " + reply["agent"] + " chat"
+        elif reply["kind"] == "space":
+            result = reply["space"]
+            text = result["workspace"] + "\t" + result["label"]
+        else:
+            raise ValueError("Unexpected chat reply")
     elif status == "work":
         reply = response["reply"]
         kind = reply["kind"]
@@ -486,6 +551,8 @@ def output(response, as_json):
 def wait_seconds(operation):
     if operation["op"] == "teleport_auto":
         return DECIDE_WAIT
+    if operation["op"] == "chat":
+        return CHAT_WAIT
     if not operation.get("yes"):
         return WAIT
     return CHAT_CREATE_WAIT if operation.get("agent") else CREATE_WAIT
@@ -500,6 +567,9 @@ def run(arguments):
   worktree create [BRANCH] [--base REF] [--cwd DIR] [--backend NAME] [--agent NAME [--prompt TEXT]] [--yes]
                                                (--yes creates without the dialog;
                                                --cwd picks another repository)
+  chat new [AGENT] [--pane ID | --new-space NAME] [--prompt TEXT | --prompt-file PATH] [--no-push]
+                                               (a background chat on this host; AGENT may
+                                               be left out from a chat's own agent)
   notes [list|get|set TEXT|clear]              (list is restricted to this host)
   progress [PERCENT|busy|done|failed [PERCENT]|clear] [--label TEXT]
                                                (shown on this space's sidebar row)
@@ -513,7 +583,7 @@ def run(arguments):
   teleport status|cancel
   fan-out PROMPT [--agent KIND[:COUNT]]...
 Dialogs only prepare work; confirm in Sheprd. A request waits at most 30s,
-45s for an automatic teleport, 120s for worktree create --yes, or 600s with --agent.
+45s for an automatic teleport, 150s for chat new, 120s for worktree create --yes, or 600s with --agent.
 After timeout or cancellation check the app before retrying: no retry is sent.
 Requires python3 and a window driving this terminal on its saved host.
 Checkpoint reads/diffs and scripts list need the full CLI on this host.""")

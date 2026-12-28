@@ -1,6 +1,11 @@
 //! Work's independent request namespace. A new connection suppresses its
 //! first snapshot; unseen terminals and read-only mirrors never gain authority.
-use super::{CoreTerminals, Host, requests::LabelRequests};
+use super::{CoreTerminals, Host, TabPanes, requests::LabelRequests};
+use crate::{
+    SheprdWindow,
+    browser::{Scope, Store},
+};
+use gpui::App;
 use sheprd_backend::TerminalId;
 use sheprd_control_protocol::protocol::work::remote::request_id;
 use std::{collections::HashSet, time::Instant};
@@ -44,18 +49,38 @@ impl Seen {
 }
 
 impl CoreTerminals {
-    pub(crate) fn drives_work_terminal(
-        &self,
-        scope: &crate::browser::Scope,
-        terminal: &TerminalId,
-    ) -> bool {
+    pub(crate) fn drives_work_terminal(&self, scope: &Scope, terminal: &TerminalId) -> bool {
         let host = Host::Remote(scope.clone());
         self.tabs
             .values()
             .any(|shown| shown.host == host && !shown.observe && shown.panes.contains(terminal))
     }
 
-    pub(crate) fn work_label_requests(&mut self) -> Vec<LabelRequests> {
+    /// The remote terminals that carry a request while no tab this window
+    /// has read drives them.
+    fn undriven_requests(&self) -> Vec<(Scope, TerminalId)> {
+        self.remote
+            .iter()
+            .flat_map(|(scope, remote)| {
+                remote
+                    .infos
+                    .core_terminals()
+                    .filter(|info| info.labels.keys().any(|name| request_id(name).is_some()))
+                    .filter(|info| !self.drives_work_terminal(scope, &info.id))
+                    .map(|info| (scope.clone(), info.id.clone()))
+            })
+            .take(MAX_SEEN)
+            .collect()
+    }
+
+    /// Requests new since the last call. `saved` says whether a saved tab
+    /// drives a terminal of a host: such a host is watched even before the
+    /// window has read any of its tabs, so the first request from one is not
+    /// taken for one left over from before.
+    pub(crate) fn work_label_requests(
+        &mut self,
+        saved: impl Fn(&Scope) -> bool,
+    ) -> Vec<LabelRequests> {
         let mut found = Vec::new();
         for (scope, remote) in &mut self.remote {
             let Some(backend) = remote
@@ -83,6 +108,7 @@ impl CoreTerminals {
                 .tabs
                 .values()
                 .any(|shown| shown.host == host && !shown.observe)
+                && !saved(scope)
             {
                 // A host with no driving tabs is not polled. Reopening one
                 // must baseline its first fresh list, not execute requests
@@ -132,6 +158,40 @@ impl CoreTerminals {
             }
         }
         found
+    }
+}
+
+/// The driving layout `tab` was saved with, if it holds core terminals.
+fn driving(tab: &crate::browser::Tab) -> Option<TabPanes> {
+    TabPanes::restore(Host::of(&tab.scope), tab.location.as_ref()?).filter(|tab| !tab.observe)
+}
+
+impl SheprdWindow {
+    /// The new work requests of every host's terminals in saved tabs. Tabs are
+    /// read lazily, once their workspace is shown, so one a request comes from
+    /// is taken up first, as [`Self::adopt_core_terminal`] does for this
+    /// computer: an agent asks from the background too. Nothing on screen
+    /// changes.
+    pub(crate) fn new_work_requests(&mut self, cx: &App) -> Vec<LabelRequests> {
+        let Some(store) = cx.try_global::<Store>() else {
+            return Vec::new();
+        };
+        for (scope, terminal) in self.core_terminals.undriven_requests() {
+            let found = store.in_scope(&scope).find_map(|tab| {
+                let mut restored = driving(tab)?;
+                if !restored.panes.contains(&terminal) {
+                    return None;
+                }
+                restored.saved = tab.location.clone();
+                restored.workspace = Some((tab.scope.clone(), tab.workspace_id.clone()));
+                Some((tab.id, restored))
+            });
+            if let Some((tab, restored)) = found {
+                self.core_terminals.tabs.entry(tab).or_insert(restored);
+            }
+        }
+        self.core_terminals
+            .work_label_requests(|scope| store.in_scope(scope).any(|tab| driving(tab).is_some()))
     }
 }
 

@@ -99,6 +99,11 @@ impl Watches {
         self.0.len() >= MAX_WATCHES
     }
 
+    /// Whether nothing waits here.
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     fn serve(&mut self, cx: &mut App) {
         let now = Instant::now();
         let mut still = Vec::with_capacity(self.0.len());

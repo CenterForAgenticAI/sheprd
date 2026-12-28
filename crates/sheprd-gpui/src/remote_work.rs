@@ -82,6 +82,8 @@ enum Step {
     Creating(RemoteCreation),
     /// An automatic move the app has yet to decide.
     Asking(RemoteAsking),
+    /// A chat being started.
+    Chat(sheprd_control_protocol::socket::Answer),
     Reply(std::sync::mpsc::Receiver<sheprd_core_client::Result<()>>),
     Waiting,
 }
@@ -192,6 +194,11 @@ impl SheprdWindow {
                                 pending.timeout = wait;
                                 pending.step = Step::Asking(asking);
                             }
+                            RemoteServed::Chat(answer) => {
+                                // The calling chat may have to load first.
+                                pending.timeout = TIMEOUT + wait;
+                                pending.step = Step::Chat(answer);
+                            }
                             RemoteServed::Creating(creating) => {
                                 pending.timeout = wait;
                                 pending.step = Step::Creating(creating);
@@ -227,6 +234,17 @@ impl SheprdWindow {
                         pending.step = Step::Asking(asking);
                     }
                 }
+                Step::Chat(answer) => {
+                    if let Some(response) = answer.poll() {
+                        let Some(reply) = self.send_remote_reply(&pending, encode(&response))
+                        else {
+                            continue;
+                        };
+                        pending.step = Step::Reply(reply);
+                    } else {
+                        pending.step = Step::Chat(answer);
+                    }
+                }
                 Step::Reply(receiver) => match receiver.try_recv() {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => continue,
@@ -238,7 +256,7 @@ impl SheprdWindow {
             }
             self.remote_work.pending.push(pending);
         }
-        for found in self.core_terminals.work_label_requests() {
+        for found in self.new_work_requests(cx) {
             let Some(workspace) = cx
                 .try_global::<Store>()
                 .and_then(|store| store.get(found.tab))

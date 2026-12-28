@@ -54,6 +54,8 @@ elif args[0] == "get":
         op = request["operation"]
         if op["op"] in ("mute", "mute_status"):
             response = {"status":"work", "reply":{"kind":"mute", "mute":{"host":"SSH", "workspace":"tools", "muted":op.get("muted",False), "host_muted":False}}}
+        elif op["op"] == "chat":
+            response = {"status":"chat", "reply":{"kind":"started", "agent":op["chat"].get("agent", "claude")}}
         elif op["op"] == "tabs":
             response = {"status":"tab", "reply":{"kind":"tabs", "tabs":[
                 {"id":3, "kind":"core_terminal", "title":"Caller", "location":"t1", "workspace":"kept-1", "host":"ssh:box", "opened_by":None, "caller":True,
@@ -111,6 +113,24 @@ class RemoteWork(unittest.TestCase):
         request = self.assert_once_and_cleaned()
         self.assertEqual(request["window"], 17)
         self.assertEqual(request["operation"], {"op":"mute", "muted":True})
+
+    def test_chat_new_carries_its_brief_and_reports_the_agent(self):
+        brief = "Review the branch\n" + "x" * 20000
+        path = self.root / "brief.md"
+        path.write_text(brief)
+        result = self.run_work("chat", "new", "codex", "--pane", "t7", "--prompt-file", str(path), "--no-push", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"agent": "codex", "started": True})
+        self.assertEqual(self.assert_once_and_cleaned()["operation"], {"op": "chat", "chat": {
+            "op": "new", "agent": "codex", "pane": "t7", "prompt": brief, "no_push": True}})
+        self.state.unlink()
+        self.assertEqual(self.run_work("chat", "new", "--new-space", "Review").returncode, 0)
+        self.assertEqual(self.assert_once_and_cleaned()["operation"], {"op": "chat", "chat": {"op": "new_space", "label": "Review"}})
+        self.state.unlink()
+        for args, status in [(("chat", "status"), 8), (("chat", "new", "--host", "other"), 8),
+                             (("chat", "new", "--no-push"), 2), (("chat", "new", "--pane", "t1", "--new-space", "x"), 2)]:
+            self.assertEqual(self.run_work(*args, "--json").returncode, status, args)
+        self.assertFalse(self.state.exists())
 
     def test_dialog_requests_only_report_preparation(self):
         for args in [("scripts", "run"), ("fan-out", "fix bug", "--agent", "claude:2"),
