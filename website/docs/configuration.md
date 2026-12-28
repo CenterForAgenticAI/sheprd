@@ -50,6 +50,8 @@ A search box above them finds any row. **General** lists every optional `[featur
 
 Each row is tagged with the app that reads it. **Sheprd** rows are saved in `config-gpui.local.toml`. **Herdr** rows are saved in Herdr's shared `config.toml`, so Herdr's terminal client follows them too. Saves happen automatically, keep your comments and unrelated keys, and never block the window. Theme and sidebar layout choices are the exception: you can browse them live, and only the final choice is saved when Settings closes.
 
+A few settings are yours alone to grant. The `[teleport]` keys, which let agents [move worktrees by themselves](teleport.md#automatic-moves), change only here or in the file: `sheprd config set` and `unset` refuse them.
+
 ## Live reload
 
 Saving `config-gpui.local.toml` reloads every open Sheprd window, usually within half a second. Font, size, theme and layout changes apply together. Changes to Herdr's shared `config.toml` are picked up as well.

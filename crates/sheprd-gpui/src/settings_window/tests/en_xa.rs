@@ -29,9 +29,14 @@ fn none(_: &SettingsWindow, _: &App) -> Vec<String> {
     Vec::new()
 }
 
-/// General: only messages.
-fn general_data(_: &SettingsWindow, _: &App) -> Vec<String> {
-    Vec::new()
+/// General: each host's name beside its automatic moves switch.
+fn general_data(view: &SettingsWindow, cx: &App) -> Vec<String> {
+    let source = view.source.upgrade();
+    source
+        .iter()
+        .flat_map(|source| &source.read(cx).endpoints)
+        .map(|endpoint| endpoint.label.clone())
+        .collect()
 }
 
 /// Tabs & panes: each SSH host's name above its scrollback switch.

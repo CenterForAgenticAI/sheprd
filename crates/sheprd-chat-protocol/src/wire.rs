@@ -292,6 +292,12 @@ pub enum Command {
     ReportWorker {
         report: Box<crate::WorkerReport>,
     },
+    /// How the automatic move this chat's agent asked for ended: wakes the
+    /// agent to go on. Sent only over the local attach socket; programs
+    /// before it refuse it as [`Rejection::Unsupported`].
+    HearMove {
+        news: crate::MoveNews,
+    },
     /// Watches the pull request at `url` and wakes the agent when its checks
     /// fail or finish, a review or comment arrives, or it merges or closes
     /// ([`crate::watch`]); `each` also wakes it for every check that passes.

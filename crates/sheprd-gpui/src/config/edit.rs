@@ -121,13 +121,15 @@ impl Config {
 
     /// Edits the overrides file at `local`. The edited text must load, and
     /// must not name a key the file did not already get wrong, or the file
-    /// is left as it was. Returns whether anything changed.
+    /// is left as it was. Refuses what only the person may grant. Returns
+    /// whether anything changed.
     pub(super) fn edit_key_at(
         local: &Path,
         daemon: &Path,
         key: &str,
         value: Option<toml_edit::Value>,
     ) -> Result<bool> {
+        super::teleport::check_editable(key)?;
         let parts: Vec<&str> = key.split('.').collect();
         let text = std::fs::read_to_string(local)
             .map_err(|error| crate::Error::from(error).at_path(local))?;

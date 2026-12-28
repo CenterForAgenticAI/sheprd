@@ -29,6 +29,7 @@ pub mod inbox;
 pub mod inventory;
 mod media;
 mod model;
+mod move_news;
 pub mod mux;
 pub mod naming;
 pub mod next_step;
@@ -83,6 +84,7 @@ pub use media::{
     Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA, MEDIA_ID_LEN, sha256_hex, valid_media_id,
 };
 pub use model::*;
+pub use move_news::MoveNews;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use outline::{OutlineGap, OutlineTurn};
 pub use pull_author::PullAuthor;

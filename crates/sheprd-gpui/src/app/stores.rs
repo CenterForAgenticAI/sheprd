@@ -10,6 +10,8 @@ use crate::sidebar::hosted::project_groups::Groups;
 pub(crate) struct Stores {
     agent_skill: crate::agent_skill::AgentSkill,
     app_rename: crate::app_rename::AppRename,
+    automatic_moves: crate::teleport::auto::History,
+    automatic_moves_untold: crate::teleport::auto::Ledger,
     browser_tabs: crate::browser::Store,
     cached_checkouts: crate::core_terminals::CachedCheckouts,
     capacity: crate::capacity::Capacity,
@@ -64,6 +66,8 @@ impl Stores {
         Ok(Self {
             agent_skill: read(personal, crate::agent_skill::AgentSkill::load),
             app_rename: read(personal, crate::app_rename::AppRename::load),
+            automatic_moves: read(personal, crate::teleport::auto::History::load),
+            automatic_moves_untold: read(personal, crate::teleport::auto::Ledger::load),
             browser_tabs,
             cached_checkouts: read(personal, crate::core_terminals::CachedCheckouts::load),
             capacity: read(personal, crate::capacity::Capacity::load),
@@ -101,6 +105,7 @@ impl Stores {
         if let Some(state) = self.window_state {
             state.install(cx);
         }
+        self.automatic_moves_untold.install(cx);
         self.browser_tabs.install(cx);
         self.cached_checkouts.install(cx);
         self.capacity.install(cx);
@@ -112,6 +117,7 @@ impl Stores {
         self.palette_frecency.install(cx);
         self.project_groups.install(cx);
         self.dispatch_history.install(cx);
+        self.automatic_moves.install(cx);
         self.worktree_landing.install(cx);
         self.chat_modes.install(cx);
         self.chat_drafts.install(cx);

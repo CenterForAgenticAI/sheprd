@@ -77,3 +77,42 @@ fn a_host_with_saved_herdr_2_tabs_joins_its_core_while_another_is_shown(cx: &mut
         assert!(view.saved_core_hosts(cx).is_empty());
     });
 }
+
+/// Joining a host starts its core when none runs, which a command that
+/// only reads must not do; a picker the person opened may.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui::test]
+fn a_command_that_ranks_hosts_joins_no_core_but_a_picker_does(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            REMOTE.into(),
+            "Box".into(),
+            target(),
+            true,
+        ));
+        view
+    });
+    view.update_in(cx, |view, window, cx| {
+        let host = Host::Remote(scope());
+        view.endpoints[0].enabled = false;
+        view.core_terminals.set_remote_hub_for_test(
+            scope(),
+            target(),
+            Hub::with_join(|_| Err(Error::NotRemote)),
+        );
+        let now = std::time::Instant::now();
+        let sampling = view.request_host_loads(now);
+        assert!(view.dispatch_sampling(), "load is sampled");
+        view.poll_core_hubs(window, cx);
+        assert_eq!(view.core_terminals.hub_of(&host).unwrap().dials(), 0);
+        assert!(
+            view.host_loads_ready(sampling, now),
+            "a core nobody joins is not waited for"
+        );
+
+        view.orchestrator_sampling = true;
+        view.poll_core_hubs(window, cx);
+        assert_eq!(view.core_terminals.hub_of(&host).unwrap().dials(), 1);
+    });
+}

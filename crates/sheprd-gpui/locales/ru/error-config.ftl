@@ -40,6 +40,8 @@ error-config-invalid-zen-width = zen.width должен быть от 20 до 10
 error-config-key-not-table = { $key }: часть этого ключа содержит значение, а не таблицу; сначала удалите эту часть
 # $original — старый файл конфигурации; $local — локальный файл, в который он переносится.
 error-config-migration-conflict = Не удалось перенести { $original }: { $local } уже содержит другие настройки. Объедините старые настройки с локальным файлом, затем удалите старый конфиг; он будет создан заново.
+# $key is the config key an edit named.
+error-config-person-only = { $key } может изменить только пользователь в «Настройки > Общие > Автоматические перемещения»
 error-config-preferences-not-object = preferences должен быть объектом
 # Строка файла темы терминала. $line — номер строки, $key — цвет, который она задаёт.
 error-config-theme-line = строка { $line }: { $key }: { $error }

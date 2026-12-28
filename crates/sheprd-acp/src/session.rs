@@ -46,6 +46,7 @@ mod worktree_rail;
 
 pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
+pub(crate) use pull_requests::ask;
 pub(crate) use totals::keep_from;
 
 use std::{

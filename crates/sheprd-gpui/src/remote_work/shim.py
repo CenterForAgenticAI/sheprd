@@ -17,6 +17,8 @@ MAX_TAB_IDS = 64
 # dialog answers once Git is done, as the full CLI waits for it.
 WAIT = 30
 CREATE_WAIT = 120
+# The app answers a move it must decide about within 40 seconds.
+DECIDE_WAIT = 45
 CHAT_CREATE_WAIT = 600
 BACKENDS = ("herdr", "herdr-core", "tmux", "t3code")
 EXIT = {"usage": 2, "invalid_url": 2, "not_found": 5, "workspace_not_found": 5,
@@ -223,9 +225,8 @@ def parse(arguments):
         if checkpoint is not None and (not checkpoint.isascii() or not checkpoint.isdigit() or len(checkpoint) > 32):
             raise ValueError("Invalid checkpoint ID")
         operation = {"op": "restore", "id": checkpoint}
-    elif family == "teleport" and len(args) == 2 and args[0] == "--to":
-        operation = {"op": "teleport", "host": args[1]}
-        args = []
+    elif family == "teleport":
+        operation, args = teleport(args), []
     elif family == "fan-out":
         words, agents = [], []
         iterator = iter(args)
@@ -274,13 +275,67 @@ def parse(arguments):
         else:
             raise ValueError("Use tab [list] or tab close-finished [ID...] [--dry-run]")
     else:
-        raise ValueError("Remote work supports tab, notes, progress, worktree, scripts setup/run, checkpoint restore, teleport --to, and fan-out")
+        raise ValueError("Remote work supports tab, notes, progress, worktree, scripts setup/run, checkpoint restore, teleport, and fan-out")
     if args:
         raise ValueError("Unexpected arguments: " + " ".join(args))
     request = json.dumps({"version": 1, "window": window, "operation": operation}, ensure_ascii=False)
     if len(request.encode()) > MAX_REQUEST:
         raise ValueError("Remote work request exceeds 4096 bytes")
     return request, as_json
+
+
+def teleport(args):
+    if args in (["status"], ["cancel"]):
+        return {"op": "teleport_" + args[0]}
+    host, flags = None, set()
+    iterator = iter(args)
+    for arg in iterator:
+        if arg == "--to" or arg.startswith("--to="):
+            if host is not None:
+                raise ValueError("--to may only be specified once")
+            host = next(iterator, "") if arg == "--to" else arg.split("=", 1)[1]
+            if not host or host.startswith("-"):
+                raise ValueError("--to requires a value")
+        elif arg in ("--when-idle", "--yes", "--dry-run"):
+            flags.add(arg)
+        else:
+            raise ValueError("Unexpected argument: " + arg)
+    if host is None:
+        raise ValueError("--to requires a value")
+    if host != "auto" and not flags:
+        return {"op": "teleport", "host": host}
+    if "--when-idle" in flags and "--yes" not in flags:
+        raise ValueError("teleport --when-idle requires --yes")
+    operation = {"op": "teleport_auto"}
+    if host != "auto":
+        operation["host"] = host
+    for flag in flags:
+        operation[flag[2:].replace("-", "_")] = True
+    return operation
+
+
+def describe_decision(decision):
+    if decision.get("to"):
+        return f"Would move from {decision['from']} to {decision['to']}: {decision['reason']}"
+    return f"Would stay on {decision['from']}: {decision['reason']}"
+
+
+def describe_move(move):
+    if move is None:
+        return "This worktree has no automatic move"
+    origin, to = move["from"], move.get("to") or "a less busy host"
+    text = move["worktree"] + ": " + {
+        "queued": f"queued to move from {origin} to {to}",
+        "deciding": f"deciding whether to move from {origin}",
+        "moving": f"moving from {origin} to {to}",
+        "moved": f"moved from {origin} to {to}",
+        "stayed": f"stayed on {origin}",
+    }[move["state"]]
+    if move.get("detail"):
+        text += ": " + move["detail"]
+    if move.get("expires_in_seconds") is not None:
+        text += f" (dropped in {-(-move['expires_in_seconds'] // 60)} min)"
+    return text
 
 
 def format_tabs(tabs, omitted):
@@ -399,6 +454,12 @@ def output(response, as_json):
         elif kind == "progress":
             result = reply["progress"]
             text = describe_progress(result)
+        elif kind == "teleport_decision":
+            result = reply["decision"]
+            text = describe_decision(result)
+        elif kind == "teleport_move":
+            result = {"move": reply["move"]}
+            text = describe_move(reply["move"])
         elif kind == "space_renamed":
             result = reply["space"]
             text = result["workspace"] + "\t" + result["label"]
@@ -413,6 +474,7 @@ def output(response, as_json):
     # Exit 4 means nothing to show, as the full CLI reports it.
     nothing = reply is not None and (
         (reply["kind"] == "note" and reply["note"] is None)
+        or (reply["kind"] == "teleport_move" and reply["move"] is None)
         or (reply["kind"] == "notes" and not reply["notes"] and not reply["omitted"])
     )
     if nothing and reply["kind"] == "notes":
@@ -422,6 +484,8 @@ def output(response, as_json):
 
 
 def wait_seconds(operation):
+    if operation["op"] == "teleport_auto":
+        return DECIDE_WAIT
     if not operation.get("yes"):
         return WAIT
     return CHAT_CREATE_WAIT if operation.get("agent") else CREATE_WAIT
@@ -443,10 +507,13 @@ def run(arguments):
                                                (this space's name in the sidebar)
   scripts setup|run                            (unseen scripts ask in Sheprd)
   checkpoint restore [ID]
-  teleport --to HOST
+  teleport --to HOST                           (opens the dialog)
+  teleport --to auto|HOST [--when-idle] [--yes] [--dry-run]
+                                               (moves by itself once allowed in Settings)
+  teleport status|cancel
   fan-out PROMPT [--agent KIND[:COUNT]]...
 Dialogs only prepare work; confirm in Sheprd. A request waits at most 30s,
-120s for worktree create --yes, or 600s with --agent.
+45s for an automatic teleport, 120s for worktree create --yes, or 600s with --agent.
 After timeout or cancellation check the app before retrying: no retry is sent.
 Requires python3 and a window driving this terminal on its saved host.
 Checkpoint reads/diffs and scripts list need the full CLI on this host.""")

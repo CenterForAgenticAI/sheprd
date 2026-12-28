@@ -53,6 +53,9 @@ fn every_config_variant_has_a_message() {
             original: PathBuf::from("/home/me/.config/herdr/config-gpui.toml"),
             local: PathBuf::from("/home/me/.config/herdr/config-gpui.local.toml"),
         },
+        Error::PersonOnly {
+            key: "teleport.auto_moves".into(),
+        },
         Error::PreferencesNotObject,
         Error::ThemeLine {
             line: 12,

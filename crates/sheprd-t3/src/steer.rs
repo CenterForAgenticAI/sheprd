@@ -312,6 +312,7 @@ pub fn dispatch(
         | Command::RunCommand { .. }
         | Command::AddPullRequest { .. }
         | Command::ReportWorker { .. }
+        | Command::HearMove { .. }
         | Command::WatchPullRequest { .. }
         | Command::UnwatchPullRequest { .. }
         | Command::WatchCpu { .. }

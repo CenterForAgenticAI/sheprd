@@ -1,8 +1,9 @@
 use super::*;
+use crate::control::protocol::work::AutoTeleport;
 use control::{
     AppCommand, CheckpointCommand, CodeCommand, ConfigCommand, ControlCommand, FanOut, FileAt,
-    FontSize, Invocation, NotesCommand, PortsCommand, Script, Size, Switch, UiCommand, WaitFor,
-    WindowCommand,
+    FontSize, Invocation, NotesCommand, PortsCommand, Script, Size, Switch, TeleportCommand,
+    UiCommand, WaitFor, WindowCommand,
 };
 
 fn parse(args: &[&str]) -> Result<Invocation, CliError> {
@@ -157,6 +158,46 @@ fn work_commands() {
         parse(&["teleport"]).unwrap_err(),
         CliError::MissingValue("--to")
     );
+    assert_eq!(
+        command(&["teleport", "--to", "buildbox"]),
+        ControlCommand::Teleport(TeleportCommand::Dialog {
+            host: "buildbox".into(),
+            worktree: None,
+        })
+    );
+    assert_eq!(
+        command(&["teleport", "--to", "auto", "--when-idle", "--yes"]),
+        ControlCommand::Teleport(TeleportCommand::Auto(AutoTeleport {
+            when_idle: true,
+            yes: true,
+            ..AutoTeleport::default()
+        }))
+    );
+    assert_eq!(
+        command(&["teleport", "--dry-run", "--to", "buildbox"]),
+        ControlCommand::Teleport(TeleportCommand::Auto(AutoTeleport {
+            host: Some("buildbox".into()),
+            dry_run: true,
+            ..AutoTeleport::default()
+        }))
+    );
+    assert_eq!(
+        command(&["teleport", "status"]),
+        ControlCommand::Teleport(TeleportCommand::Status)
+    );
+    assert_eq!(
+        command(&["teleport", "cancel"]),
+        ControlCommand::Teleport(TeleportCommand::Cancel)
+    );
+    for refused in [
+        // Nobody may be there to confirm a dialog later.
+        &["teleport", "--to", "auto", "--when-idle"][..],
+        &["teleport", "--yes"],
+        &["teleport", "status", "--yes"],
+        &["teleport", "other-tree", "--to", "auto", "--yes"],
+    ] {
+        assert!(parse(refused).is_err(), "{refused:?}");
+    }
     assert_eq!(
         command(&["wait", "tab-closed", "4", "--timeout", "5"]),
         ControlCommand::Wait {

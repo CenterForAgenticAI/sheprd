@@ -212,6 +212,7 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
     let op = match command {
         HostCommand::List => HostOp::List,
         HostCommand::Calls => HostOp::Calls,
+        HostCommand::Rank => HostOp::Rank,
         HostCommand::Select(id) => HostOp::Select { id },
         HostCommand::Mute { host, muted } => HostOp::Mute { host, muted },
         HostCommand::Pause { host, paused } => HostOp::Pause { host, paused },
@@ -237,6 +238,9 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
                 output
             })
         }
+        Response::Host {
+            reply: Reply::Rank(rank),
+        } => Output::data(text::rank(&rank), &rank),
         Response::Host {
             reply: Reply::Update { host, latest, note },
         } => {
