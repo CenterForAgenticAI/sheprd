@@ -222,7 +222,7 @@ pub fn run(
     // Agents may have moved on to another conversation since the review.
     // Both backends are checked before
     // anything changes, so a refusal leaves nothing behind on either host.
-    confirm::sessions(from, review, cancelled)?;
+    confirm::programs(source, review, cancelled)?;
     confirm::chats(&source.place, review, &confirm::Copied::new(), cancelled)?;
 
     // The repository comes first: if it cannot be put on the destination,
@@ -307,6 +307,14 @@ pub fn run(
     let fetched = git::fetch(to, key, &uploaded, &reference, cancelled);
     let _ = git::discard_upload(to, &uploaded, cancelled);
     fetched?;
+    // Read before the landing drops the reference.
+    let captured = match git::captured(to, key, &reference, cancelled) {
+        Ok(captured) => captured,
+        Err(error) => {
+            git::drop_reference(to, key, &reference, &AtomicBool::new(false));
+            return Err(error);
+        }
+    };
 
     // Herdr 2 and tmux terminals started from here on end again unless the
     // move finishes, since only its outcome gives them tabs.
@@ -339,7 +347,7 @@ pub fn run(
     // Only idle, still-selected sessions can be copied. Source programs stay
     // alive until their destination has acknowledged the resume and the app
     // has durably recorded its arrival.
-    confirm::sessions(from, review, cancelled)?;
+    confirm::programs(source, review, cancelled)?;
     let copied = confirm::chats(&source.place, review, &confirm::Copied::new(), cancelled)?;
 
     report(Step::Sessions);
@@ -468,8 +476,9 @@ pub fn run(
         }
     }
 
-    confirm::sessions(from, review, cancelled)?;
+    confirm::programs(source, review, cancelled)?;
     confirm::chats(&source.place, review, &copied, cancelled)?;
+    confirm::checkout(from, review, &captured, cancelled)?;
     if cancelled.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
     }
@@ -497,7 +506,10 @@ pub fn run(
                 .push(Warning::DestinationTabsOpen { source });
         }
     }
-    match confirm::sessions(from, review, &finish)
+    // The checkout first: it can take a while, and the programs are to be
+    // read as shortly before they end as possible.
+    match confirm::checkout(from, review, &captured, &finish)
+        .and_then(|()| confirm::programs(source, review, &finish))
         .and_then(|()| confirm::chats(&source.place, review, &copied, &finish))
         .map(drop)
         .and_then(|()| retire(source, review, &finish))

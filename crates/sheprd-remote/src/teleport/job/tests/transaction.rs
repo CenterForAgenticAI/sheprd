@@ -15,6 +15,7 @@ use std::{
 };
 
 mod chat;
+mod source;
 mod unattended;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -87,6 +88,14 @@ impl Fixture {
     /// Both hosts, after `prepare` changed what the source's and the
     /// destination's homes hold, and the review of the move between them.
     fn prepared(prepare: impl FnOnce(&Path, &Path)) -> Result<Self> {
+        Self::adjusted(prepare, |_| {})
+    }
+
+    /// [`Self::prepared`], after `adjust` changed what the source holds.
+    fn adjusted(
+        prepare: impl FnOnce(&Path, &Path),
+        adjust: impl FnOnce(&mut Source),
+    ) -> Result<Self> {
         let temp = tempfile::tempdir().unwrap();
         let source_home = temp.path().join("source");
         let destination_home = temp.path().join("destination");
@@ -165,7 +174,7 @@ esac
             ];
             host
         };
-        let source = Source {
+        let mut source = Source {
             place: Place {
                 endpoint_id: "source".into(),
                 label: "Source".into(),
@@ -203,6 +212,7 @@ esac
             lands_in: Keeper::App,
         };
         prepare(&source_home, &destination_home);
+        adjust(&mut source);
         let review = review(&source, &destination, &AtomicBool::new(false))?;
         Ok(Self {
             _temp: temp,

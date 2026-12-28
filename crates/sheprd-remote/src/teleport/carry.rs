@@ -203,7 +203,7 @@ fn review_repository(
     };
     let process = plan::process_infos(from, std::slice::from_ref(&origin.pane_id), cancelled)?
         .remove(&origin.pane_id)
-        .unwrap_or_default();
+        .ok_or_else(plan::unread)?;
     let cwd = process
         .foreground_job()
         .and_then(|job| job.cwd.clone())
@@ -219,7 +219,7 @@ fn review_repository(
             chat::program(&destination.place, Step::Review, cancelled)?;
             Work::Chat(Box::new(chat))
         }
-        None => Work::classify(pane, &process),
+        None => plan::pane_work(pane, &process)?,
     };
     let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
     programs.extend(work.program());

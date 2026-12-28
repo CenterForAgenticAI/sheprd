@@ -10,7 +10,7 @@ use crate::teleport::{
     layout::{Node, tree},
     provision::Arrival,
     remote::MatchReason,
-    snapshot::{HostSnapshot, ProcessInfo, ProcessInfoResult, SnapshotResult},
+    snapshot::{HostSnapshot, Pane, ProcessInfo, ProcessInfoResult, SnapshotResult},
     terminals::{self, tab_backend},
 };
 use sheprd_backend::TerminalBackend;
@@ -131,6 +131,29 @@ pub(in crate::teleport) fn process_infos(
         .collect())
 }
 
+/// Fails a read that does not say what a pane runs: taken for an idle shell,
+/// a running command would end unseen with the source.
+pub(in crate::teleport) fn unread() -> Error {
+    Error::Decode {
+        step: Step::Review,
+        source: serde::de::Error::custom("a pane's program could not be read"),
+    }
+}
+
+/// Whether the host reported the pane's own shell in the foreground.
+fn at_prompt(process: &ProcessInfo) -> bool {
+    process.shell_pid.is_some() && process.foreground_process_group_id == process.shell_pid
+}
+
+/// What a Herdr 1 pane runs, when it is no chat. Only a shell reported at
+/// its prompt is idle.
+pub(in crate::teleport) fn pane_work(pane: &Pane, process: &ProcessInfo) -> Result<Work> {
+    match Work::classify(pane, process) {
+        Work::Shell if !at_prompt(process) => Err(unread()),
+        work => Ok(work),
+    }
+}
+
 /// Choose what each pane becomes on a destination with `installed` programs.
 pub(in crate::teleport) fn plan_action(
     work: &Work,
@@ -218,18 +241,20 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
         .iter()
         .filter_map(|id| {
             let pane = snapshot.pane(id)?;
-            let process = processes.get(id).cloned().unwrap_or_default();
+            let Some(process) = processes.get(id) else {
+                return Some(Err(unread()));
+            };
             let cwd = process
                 .foreground_job()
                 .and_then(|job| job.cwd.clone())
                 .or_else(|| pane.foreground_cwd.clone())
                 .or_else(|| pane.cwd.clone());
-            let work = match chat::in_pane(&source.place, pane, &process, cancelled) {
-                Ok(Some((chat, _))) => Work::Chat(Box::new(chat)),
-                Ok(None) => Work::classify(pane, &process),
-                Err(error) => return Some(Err(error)),
+            let work = match chat::in_pane(&source.place, pane, process, cancelled) {
+                Ok(Some((chat, _))) => Ok(Work::Chat(Box::new(chat))),
+                Ok(None) => pane_work(pane, process),
+                Err(error) => Err(error),
             };
-            Some(Ok((id.clone(), work, cwd)))
+            Some(work.map(|work| (id.clone(), work, cwd)))
         })
         .collect::<Result<_>>()?;
     // The app's Herdr 2 and tmux tabs in the workspace, read from the
@@ -239,10 +264,17 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
     // transport failures and unmapped configuration must not masquerade as it.
     let (app_terminals, sessions) = terminals::read(host, &app_ids, cancelled)?;
     for id in app_ids {
-        let terminal = app_terminals.get(&id).cloned().unwrap_or_default();
-        let work = match chat::in_terminal(&source.place, &terminal, cancelled)? {
+        // One its backend does not know has ended, and is an idle shell there.
+        let Some(terminal) = app_terminals.get(&id) else {
+            works.push((id, Work::Shell, None));
+            continue;
+        };
+        if !terminal.known() {
+            return Err(unread());
+        }
+        let work = match chat::in_terminal(&source.place, terminal, cancelled)? {
             Some((chat, _)) => Work::Chat(Box::new(chat)),
-            None => core::work(&terminal, sessions.sessions.get(&id)),
+            None => core::work(terminal, sessions.sessions.get(&id)),
         };
         let cwd = terminal.cwd();
         works.push((id, work, cwd));

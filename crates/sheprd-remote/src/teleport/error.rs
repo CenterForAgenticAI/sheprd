@@ -104,7 +104,7 @@ pub enum Error {
     /// remote, already open on the destination.
     #[error("The repository is not open on {host}")]
     RepositoryNotOpen { host: String },
-    #[error("The checkout here has new commits since the review; review the move again")]
+    #[error("The checkout here changed since the review; review the move again")]
     SourceMoved,
     /// The pane works in `path`, outside its space's checkout, so carrying
     /// that checkout would not carry what the pane uses.
