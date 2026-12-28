@@ -40,6 +40,7 @@ server = [
     "dep:pulldown-cmark",
     "dep:quinn",
     "dep:rcgen",
+    "dep:regex",
     "dep:resvg",
     "dep:rustls",
     "dep:sheprd-apns",
@@ -141,6 +142,8 @@ pulldown-cmark = { optional = true, workspace = true }
 # The relay connection a desktop's claim and `relay-connect` dial over.
 quinn          = { optional = true, workspace = true }
 rcgen          = { optional = true, workspace = true }
+# Masking credential shapes out of shared sessions (`sharing::redact`).
+regex          = { optional = true, workspace = true }
 resvg          = { optional = true, workspace = true }
 rustls         = { optional = true, workspace = true }
 sheprd-automation.workspace = true
