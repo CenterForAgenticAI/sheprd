@@ -74,7 +74,7 @@ unset password
 rm "$tmp/certificate.p12"
 
 mkdir "$tmp/image"
-app=$tmp/image/Sheprd VM.app
+app="$tmp/image/Sheprd VM.app"
 ditto "$2" "$app"
 
 [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$1" ]] || fail 'App version mismatch'
@@ -83,7 +83,7 @@ ditto "$2" "$app"
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == so.pen.sheprd.vm-menubar ]] || fail 'App bundle identifier mismatch'
 [[ $(plutil -extract LSUIElement raw "$app/Contents/Info.plist") == true ]] || fail 'LSUIElement must be true'
 
-vm=$app/Contents/Helpers/SheprdVM.app
+vm="$app/Contents/Helpers/SheprdVM.app"
 for executable in \
     "$app/Contents/MacOS/sheprd-vm-menubar" \
     "$app/Contents/MacOS/sheprd-machine-broker" \

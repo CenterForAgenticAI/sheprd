@@ -27,7 +27,7 @@ done
 
 [[ -s $agent_disk && ! -L $agent_disk ]] || fail "Regular disk file required: $agent_disk"
 
-out=$(cd -- "$output_dir" && pwd)/Sheprd VM.app
+out="$(cd -- "$output_dir" && pwd)/Sheprd VM.app"
 new_output "$out"
 
 tmp=$(mktemp -d "${out%/*}/.sheprd-vm-menubar.XXXXXX")
@@ -35,8 +35,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-app=$tmp/Sheprd VM.app
-vm=$app/Contents/Helpers/SheprdVM.app
+app="$tmp/Sheprd VM.app"
+vm="$app/Contents/Helpers/SheprdVM.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$vm/Contents/MacOS"
 
 cp "$menubar_bin" "$app/Contents/MacOS/sheprd-vm-menubar"

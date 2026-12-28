@@ -60,6 +60,21 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
             with self.subTest(action=ref):
                 self.assertRegex(ref, r"^[^@]+@[0-9a-f]{40}$")
 
+    def test_release_scripts_quote_app_paths_with_spaces(self):
+        for name in ("package-vm-menubar.sh", "sign-vm-menubar.sh"):
+            script = ROOT / "scripts/release" / name
+            text = script.read_text()
+            with self.subTest(script=name):
+                subprocess.run(["bash", "-n", str(script)], check=True)
+                self.assertIn("Sheprd VM.app", text)
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    if re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*=", line) and "Sheprd VM.app" in line:
+                        self.assertRegex(
+                            line,
+                            r'^\s*[A-Za-z_][A-Za-z0-9_]*=".*Sheprd VM\.app"$',
+                            f"{name}:{lineno} must quote assignment containing spaces",
+                        )
+
     @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "Apple Silicon macOS only")
     def test_package_script_builds_and_verifies_standalone_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
