@@ -141,19 +141,31 @@ impl SheprdWindow {
             .menu
             .palette
             .as_ref()
-            .and_then(|palette| palette.local_target.as_ref())
-            .and_then(|target| self.local_project_connection(target).ok())
-            .map(|(_, snapshot)| snapshot);
+            .and_then(|palette| palette.local_target.clone())
+            .and_then(|target| {
+                let (_, snapshot) = self.local_project_connection(&target).ok()?;
+                Some((target, snapshot))
+            });
         let validation = cx.background_executor().spawn(async move {
             projects::validate(&project)?;
-            let open =
-                herdr_1.and_then(|snapshot| projects::workspace_for_path(&snapshot, &project.path));
+            let open = herdr_1.and_then(|(target, snapshot)| {
+                let open = projects::workspace_for_path(&snapshot, &project.path)?;
+                let root = projects::launch_root(&snapshot, &open)?.to_owned();
+                Some((target, open, root))
+            });
             Ok::<_, crate::Error>((project, open))
         });
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = validation.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok((project, open)) => {
+                    // The workspace can close or move, or Herdr 1 restart,
+                    // while the disk is read.
+                    let open = open.and_then(|(target, open, root)| {
+                        let (_, current) = this.local_project_connection(&target).ok()?;
+                        (projects::launch_root(&current, &open) == Some(root.as_str()))
+                            .then_some(open)
+                    });
                     this.dismiss_menu(window, cx);
                     // Kept workspaces are looked up on the host that is shown.
                     if !this.show_this_computer(cx) {

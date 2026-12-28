@@ -493,7 +493,7 @@ impl Default for Config {
             gitlab: GitLabConfig::default(),
             header_layout: HeaderLayout::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
-            herdr_2_terminals: true,
+            herdr_2_terminals: matches!(herdr_2::DEFAULT_BACKEND, TerminalBackend::Core),
             icon_font_missing: false,
             inbox: crate::inbox::InboxConfig::default(),
             keep_selection_after_copy: true,
@@ -559,7 +559,7 @@ impl Default for Config {
             // sidebar and terminal use, as they do in the reference UI.
             tabs: font(monospace, 12.0),
             terminal: font(monospace, 14.0),
-            terminal_backend: TerminalBackend::Core,
+            terminal_backend: herdr_2::DEFAULT_BACKEND,
             terminal_padding: Padding::default(),
             theme: "Default".into(), // i18n: data
             traces: sheprd_traces::Settings::default(),
@@ -962,13 +962,7 @@ impl Config {
         config.open_files_in = settings.open_files_in;
         config.editor_command = settings.editor_command;
         config.keep_selection_after_copy = settings.keep_selection_after_copy.unwrap_or(true);
-        config.terminal_backend = TerminalBackend::selected(
-            // The App Store build cannot start herdr-core, so Herdr 1 stays.
-            settings
-                .terminal_backend
-                .or(cfg!(feature = "mas").then_some(TerminalBackend::Herdr)),
-            cfg!(feature = "tmux"),
-        );
+        config.terminal_backend = herdr_2::backend(settings.terminal_backend);
         config.herdr_2_terminals = config.terminal_backend == TerminalBackend::Core;
         config.herdr_2_scrollback = herdr_2::scrollback(settings.herdr_2_scrollback);
         for (name, font, settings) in [

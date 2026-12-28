@@ -3,11 +3,23 @@ use crate::config::preferences::Preference;
 
 #[test]
 fn new_terminals_use_herdr_2_unless_herdr_1_is_chosen() -> anyhow::Result<()> {
-    assert!(Config::default().herdr_2_terminals);
-    assert!(Config::parse("")?.herdr_2_terminals);
-    assert!(Config::parse(DEFAULT_CONFIG)?.herdr_2_terminals);
-    // Older settings files were written with the switch off, which chose nothing.
-    assert!(Config::parse("herdr_2_terminals = false")?.herdr_2_terminals);
+    // The App Store build cannot start herdr-core, so it keeps Herdr 1.
+    let expected = if cfg!(feature = "mas") {
+        TerminalBackend::Herdr
+    } else {
+        TerminalBackend::Core
+    };
+    for config in [
+        // What the app falls back to when its settings cannot be read.
+        Config::default(),
+        Config::parse("")?,
+        Config::parse(DEFAULT_CONFIG)?,
+        // Older files were written with the switch off, which chose nothing.
+        Config::parse("herdr_2_terminals = false")?,
+    ] {
+        assert_eq!(config.terminal_backend, expected);
+        assert_eq!(config.herdr_2_terminals, expected == TerminalBackend::Core);
+    }
     let chosen = Config::parse("terminal_backend = 'herdr'")?;
     assert_eq!(chosen.terminal_backend, TerminalBackend::Herdr);
     assert!(!chosen.herdr_2_terminals);
@@ -36,7 +48,7 @@ fn explicit_backend_overrides_legacy_preference() -> anyhow::Result<()> {
         let expected = if cfg!(feature = "tmux") {
             TerminalBackend::Tmux
         } else {
-            TerminalBackend::Core
+            Config::default().terminal_backend
         };
         assert_eq!(config.terminal_backend, expected);
     }

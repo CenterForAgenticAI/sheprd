@@ -1,7 +1,25 @@
+//! Which backend new terminals use when none is chosen, and
 //! `herdr_2_scrollback`: how many lines of output each Herdr 2 terminal
 //! keeps in the app to scroll back through. The app emulates herdr-core's
 //! terminals itself, so this is the app's to bound, as Herdr 1 bounds its own.
+use super::TerminalBackend;
 use std::ops::RangeInclusive;
+
+/// The backend for new terminals when none is chosen. The App Store build
+/// cannot start herdr-core, so it keeps Herdr 1.
+pub(super) const DEFAULT_BACKEND: TerminalBackend = if cfg!(feature = "mas") {
+    TerminalBackend::Herdr
+} else {
+    TerminalBackend::Core
+};
+
+/// The backend `configured` asks for, else the default, as for one this
+/// build cannot run.
+pub(super) fn backend(configured: Option<TerminalBackend>) -> TerminalBackend {
+    configured
+        .filter(|backend| backend.available(cfg!(feature = "tmux")))
+        .unwrap_or(DEFAULT_BACKEND)
+}
 
 /// Lines kept when the config names none.
 pub(crate) const HERDR_2_SCROLLBACK: usize = 10_000;

@@ -395,7 +395,7 @@ impl SheprdWindow {
 
     /// Whether `backend` is Herdr 1 used on the shown host only because that
     /// host has no herdr-core.
-    pub(crate) fn herdr_1_stands_in(&self, backend: TerminalBackend) -> bool {
+    fn herdr_1_stands_in(&self, backend: TerminalBackend) -> bool {
         backend == TerminalBackend::Herdr
             && self.config.terminal_backend == TerminalBackend::Core
             && self

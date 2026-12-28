@@ -374,3 +374,40 @@ fn a_project_open_in_herdr_1_is_focused_with_herdr_2_chosen(cx: &mut TestAppCont
         );
     });
 }
+
+/// The Herdr 1 workspace closes while the folder is checked: the project
+/// still opens, in Herdr 2, rather than going to a workspace that is gone.
+#[gpui::test]
+fn a_herdr_1_workspace_closed_meanwhile_does_not_swallow_the_project(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let path = crate::palette::canonical::canonicalize(root.path()).unwrap();
+    let peer = MockPeer::advertising(&["workspace.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            Arc::make_mut(view.live.snapshot.as_mut().unwrap()).panes[0].cwd =
+                Some(path.to_string_lossy().into_owned());
+            attach_local(view, &peer);
+            view.config.terminal_backend = crate::config::TerminalBackend::Core;
+            view.config.herdr_2_terminals = true;
+            view.open_palette(Filter::All, window, cx);
+            view.activate_palette(
+                Action::Project(projects::Project {
+                    path: path.clone(),
+                    label: "project".into(),
+                }),
+                window,
+                cx,
+            );
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.workspaces.retain(|open| open.workspace_id != "w1");
+            snapshot.tabs.retain(|tab| tab.workspace_id != "w1");
+        })
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(view.menu.palette.is_none());
+        assert_eq!(view.pending_navigation, None);
+        assert!(view.kept_workspace_at(&path).is_some());
+    });
+}

@@ -211,10 +211,12 @@ impl SheprdWindow {
 
     /// Remembers `backend` as the one the next dialog offers first, once the
     /// open dialog's creation was sent on it. Picking a backend alone, or a
-    /// creation without the dialog, remembers nothing.
+    /// creation without the dialog, remembers nothing. The dialog offers Herdr
+    /// 1 only where the destination has no herdr-core, so while new terminals
+    /// use Herdr 2 it was not chosen and is not carried to other hosts.
     pub(in crate::menu) fn remember_worktree_backend(&self, backend: Backend, cx: &mut App) {
         let stand_in =
-            matches!(backend, Backend::Terminal(terminal) if self.herdr_1_stands_in(terminal));
+            backend == Backend::HERDR && self.config.terminal_backend == TerminalBackend::Core;
         if self.menu.worktree.is_some() && !stand_in {
             crate::worktree_landing::Remembered::record_backend(backend, cx);
         }
