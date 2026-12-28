@@ -35,21 +35,35 @@ pub(super) fn system(folder: &Path) -> Option<u64> {
     (volume.f_blocks > 0).then(|| volume.f_bavail.saturating_mul(volume.f_frsize))
 }
 
-/// The system's own figure.
-#[cfg(not(unix))]
+/// The system's own figure. Asked of the folder itself, as the chat's is a
+/// verbatim path (`\\?\C:\repo`), which no listed drive (`C:\`) is a prefix of.
+#[cfg(windows)]
+#[allow(unsafe_code)]
 pub(super) fn system(folder: &Path) -> Option<u64> {
-    let storage = sysinfo::DiskRefreshKind::nothing().with_storage();
-    sysinfo::Disks::new_with_refreshed_list_specifics(storage)
-        .list()
-        .iter()
-        .filter(|disk| disk.total_space() > 0 && folder.starts_with(disk.mount_point()))
-        .max_by_key(|disk| disk.mount_point().as_os_str().len())
-        .map(sysinfo::Disk::available_space)
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let folder: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: `folder` is NUL-terminated and `free` is writable, both for the
+    // whole call; the figures not asked for may be null.
+    let read = unsafe {
+        GetDiskFreeSpaceExW(
+            folder.as_ptr(),
+            &raw mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (read != 0).then_some(free)
 }
 
 pub(crate) struct DiskWatch {
     read: Read,
     waiting: Option<Waiting>,
+    /// The reading under way. It outlives a watch that ends or is replaced,
+    /// so a volume that stopped answering holds one thread, not one a watch.
+    answer: Option<Receiver<Option<u64>>>,
     /// News the chat has yet to take, and when to offer it.
     pending: Option<(Instant, DiskNews)>,
 }
@@ -58,8 +72,6 @@ struct Waiting {
     wanted: u32,
     since: Instant,
     next: Instant,
-    /// The reading under way.
-    answer: Option<Receiver<Option<u64>>>,
     /// The last reading, in whole gigabytes.
     shown: Option<Option<u32>>,
 }
@@ -69,6 +81,7 @@ impl DiskWatch {
         Self {
             read,
             waiting: None,
+            answer: None,
             pending: None,
         }
     }
@@ -77,11 +90,13 @@ impl DiskWatch {
     /// for before.
     pub(crate) fn watch(&mut self, wanted: u32, now: Instant) {
         self.pending = None;
+        // One that is done says what was free before this watch.
+        self.answer
+            .take_if(|answer| !matches!(answer.try_recv(), Err(TryRecvError::Empty)));
         self.waiting = Some(Waiting {
             wanted: wanted.clamp(*FREE_GB.start(), *FREE_GB.end()),
             since: now,
             next: now,
-            answer: None,
             shown: None,
         });
     }
@@ -103,7 +118,7 @@ impl DiskWatch {
     pub(crate) fn poll(&mut self, folder: &Path, now: Instant) -> Option<DiskNews> {
         if let Some(waiting) = &mut self.waiting
             && now >= waiting.next
-            && let Some(news) = waiting.look(&self.read, folder, now)
+            && let Some(news) = waiting.look(&mut self.answer, &self.read, folder, now)
         {
             self.waiting = None;
             self.pending = Some((now, news));
@@ -137,13 +152,19 @@ impl DiskWatch {
 impl Waiting {
     /// Starts a reading, or takes the one under way once it is done; the
     /// news that ends the watch, if any.
-    fn look(&mut self, read: &Read, folder: &Path, now: Instant) -> Option<DiskNews> {
+    fn look(
+        &mut self,
+        under_way: &mut Option<Receiver<Option<u64>>>,
+        read: &Read,
+        folder: &Path,
+        now: Instant,
+    ) -> Option<DiskNews> {
         let wanted = self.wanted;
         let expired = now.saturating_duration_since(self.since) >= LIFETIME;
         let full = expired.then_some(DiskNews::StayedFull { wanted });
         self.next = now + CHECK;
-        let Some(answer) = &self.answer else {
-            self.answer = start(read, folder);
+        let Some(answer) = under_way else {
+            *under_way = Some(start(read, folder));
             return full;
         };
         let free = match answer.try_recv() {
@@ -151,7 +172,7 @@ impl Waiting {
             Err(TryRecvError::Empty) => return full,
             Err(TryRecvError::Disconnected) => None,
         };
-        self.answer = None;
+        *under_way = None;
         self.next = now + EVERY;
         // Rounded down, so what is told is free.
         let free = free.map(|bytes| u32::try_from(bytes / GB).unwrap_or(u32::MAX));
@@ -165,7 +186,7 @@ impl Waiting {
 
 /// One reading on a thread of its own. One that cannot start leaves a
 /// closed channel, which reads as unknown.
-fn start(read: &Read, folder: &Path) -> Option<Receiver<Option<u64>>> {
+fn start(read: &Read, folder: &Path) -> Receiver<Option<u64>> {
     let (sender, answer) = mpsc::channel();
     let read = Arc::clone(read);
     let folder = folder.to_owned();
@@ -173,7 +194,7 @@ fn start(read: &Read, folder: &Path) -> Option<Receiver<Option<u64>>> {
         .name("sheprd-disk".into())
         // A watch that ended has nobody to tell.
         .spawn(move || sender.send(read(&folder)));
-    Some(answer)
+    answer
 }
 
 /// What the agent reads of `news`.

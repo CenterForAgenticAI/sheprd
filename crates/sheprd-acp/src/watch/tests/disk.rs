@@ -109,10 +109,46 @@ fn news_the_chat_could_not_take_is_offered_again_unless_stopped() {
 
 #[test]
 fn the_system_says_what_is_free() {
-    let here = std::env::current_dir().unwrap();
+    // As a chat's folder is resolved: a `\\?\` path on Windows.
+    let here = std::env::current_dir().unwrap().canonicalize().unwrap();
     assert!(system(&here).is_some());
-    assert_eq!(
-        system(&here.join("no such folder")).is_some(),
-        cfg!(windows)
-    );
+    assert_eq!(system(&here.join("no such folder")), None);
+}
+
+#[test]
+fn watches_one_after_another_share_a_reading_that_hangs() {
+    let (hold, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let started = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&started);
+    let mut watch = DiskWatch::new(Arc::new(move |_: &Path| {
+        *count.lock().unwrap() += 1;
+        let _ = held.lock().unwrap().recv();
+        Some(60 * GB)
+    }));
+    let mut now = Instant::now();
+    for _ in 0..5 {
+        watch.watch(50, now);
+        assert_eq!(watch.poll(Path::new("/"), now), None);
+        watch.stop();
+    }
+    watch.watch(50, now);
+    hold.send(()).unwrap();
+    assert!(look(&mut watch, &mut now).is_some());
+    assert_eq!(*started.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_new_watch_takes_no_reading_from_before_it() {
+    let (mut watch, free) = reading(Some(60 * GB));
+    let mut now = Instant::now();
+    watch.watch(50, now);
+    assert_eq!(watch.poll(Path::new("/"), now), None);
+    watch.stop();
+    // Long enough for the reading of the stopped watch to be done.
+    std::thread::sleep(Duration::from_millis(200));
+    *free.lock().unwrap() = Some(10 * GB);
+    watch.watch(50, now);
+    assert_eq!(look(&mut watch, &mut now), None);
+    assert_eq!(watch.listed().unwrap().status, "now 10 GB");
 }
