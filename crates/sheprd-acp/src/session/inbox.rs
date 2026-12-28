@@ -64,15 +64,18 @@ fn eligible(at: u64, now: u64) -> bool {
 
 impl<R: FnMut(Update)> Session<R> {
     /// Lifts the person's stop when `prompt` of theirs started a turn after
-    /// `before`, or waits for one. One Sheprd answers itself, such as
-    /// `/budget`, does neither.
+    /// `before`, or waits for one or for the plan to be read. One Sheprd
+    /// answers itself, such as `/budget`, does none of these.
     pub(super) fn person_prompted(&mut self, prompt: Option<CommandId>, before: Option<i64>) {
         let Some(prompt) = prompt else {
             return;
         };
         let started = self.turn.is_some() && self.turn != before;
         let mut queued = self.transcript.queued.iter();
-        if started || queued.any(|row| row.id == prompt && !row.held) {
+        if started
+            || queued.any(|row| row.id == prompt && !row.held)
+            || self.budget.plan.sends(prompt)
+        {
             self.inbox.resumed = true;
         }
     }
