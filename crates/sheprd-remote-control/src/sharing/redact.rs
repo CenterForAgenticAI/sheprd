@@ -142,10 +142,12 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 /// `key = value`, `Authorization:`, and `scheme://user:pass@host` pairs whose
 /// value is a credential. The surrounding text is kept and only the value is
 /// masked, so a guest still sees that a secret was set, not its value. The
-/// value is one of these capture groups, of which exactly one matches:
-/// 1 the `Authorization` token after a known scheme, 2/3 a double/single-quoted value, 4 an
-/// unquoted value, 5 a URL password, 6 the rest of an `Authorization` line with
-/// no scheme or an unknown one. The key branch matches a credential word
+/// value is whichever capture group matched; each branch has exactly one. An
+/// `Authorization` value is the token after `Bearer` or `Basic`, else the whole
+/// value with its quoted parameters (`Token token="a"`, Digest), to the end of
+/// the quotes around the header or value, or of the line. A pair's value sits on
+/// its key's line, or alone on the next one, so an empty `A_KEY=` never takes
+/// the following line's key for its value. The key branch matches a credential word
 /// even inside a longer identifier (`PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`),
 /// tolerates an optional quote (JSON/dict forms) and `:`, `=`, `:=`, or `=>`
 /// separators, and a quoted value may hold spaces (a passphrase) and need no
@@ -159,16 +161,20 @@ static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
 static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?i)\\?["']?(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?"#,
-        r#"(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{8,})"#,
+        r#"(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})"#,
         r#"|(?i)[a-z0-9_]*(?:(?:password|passwd|pass[_-]?phrase|secret|token|api[_-]?key"#,
         r#"|access[_-]?key|client[_-]?secret|private[_-]?key|credentials?"#,
         r#"|auth[_-]?token)[a-z0-9_]*"#,
         r#"|_pass|_pwd|;\s*pwd|(?-i:[A-Z0-9]_KEY)"#,
         r#"|(?:signing|encryption|master|account|shared|service|webhook|hmac|jwt)[_-]?key)"#,
-        r#"\\?["']?\s*(?::=|=>|[:=])\s*\\?"#,
+        r#"\\?["']?[ \t]*(?::=|=>|[:=])[ \t]*(?:\\?"#,
         r#"(?:"((?:(?s:\\.)|[^"\\])+\\?)|'((?:(?s:\\.)|[^'\\])+\\?)|([^\s"']{6,}))"#,
+        r#"|\r?\n[ \t]*([^\s"'=:]{6,})[ \t]*(?m:\r?$))"#,
         r#"|[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/]+)@"#,
-        r#"|(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?([^\r\n"']{8,})"#,
+        r#"|"(?:proxy-)?authorization\s*[:=]\s*((?:\\.|[^"\\\r\n]){8,})"#,
+        r#"|'(?:proxy-)?authorization\s*[:=]\s*([^'\r\n]{8,})"#,
+        r#"|(?:proxy-)?authorization\\?["']?[ \t]*[:=][ \t]*"#,
+        r#"(?:"((?:(?s:\\.)|[^"\\])+\\?)|'((?:(?s:\\.)|[^'\\])+\\?)|([^\r\n]{8,}))"#,
     ))
     .expect("static pair regex compiles")
 });
@@ -200,7 +206,7 @@ fn mask_pair_value(caps: &Captures<'_>) -> String {
     };
     // Exactly one value group matches; if none somehow did, mask the whole
     // pair rather than leak it.
-    let Some(value) = (1..=6).find_map(|group| caps.get(group)) else {
+    let Some(value) = (1..caps.len()).find_map(|group| caps.get(group)) else {
         return MASK.to_owned();
     };
     if value.as_str().is_empty() || is_benign(value.as_str()) {
@@ -462,6 +468,39 @@ mod secret_tests {
         ] {
             let out = secrets(line);
             assert!(!out.contains(gone), "value survived in {line:?}: {out}");
+            assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+        }
+    }
+
+    #[test]
+    fn masks_quoted_parameters_of_an_authorization_header() {
+        for line in [
+            r#"Authorization: Token token="hunter2secret""#,
+            r#"Authorization: Token api_token="hunter2secret", nonce="a""#,
+            r#"Authorization: ApiKey api_key="hunter2secret""#,
+            r#"Authorization: Digest username="bob", response="hunter2secret""#,
+            r#"{"Authorization": "Digest username=\"bob\", response=\"hunter2secret\""}"#,
+            r#"curl -H "Authorization: ApiKey k=\"hunter2secret\"" https://a.test"#,
+            r#"curl -H 'Authorization: ApiKey k="hunter2secret"' https://a.test"#,
+        ] {
+            let out = secrets(line);
+            assert!(!out.contains("hunter2secret"), "{line:?} -> {out}");
+            assert!(out.contains(MASK), "no mask for {line:?}: {out}");
+            assert_eq!(line.contains("a.test"), out.contains("a.test"), "{out}");
+        }
+    }
+
+    #[test]
+    fn an_empty_value_does_not_hide_the_next_lines_secret() {
+        for line in [
+            "STRIPE_KEY=\nDB_PASSWORD=\"hunter2 secret\"",
+            "API_TOKEN=\r\nDB_PASSWORD='hunter2 secret'",
+            "credentials:\n  password: \"hunter2 secret\"",
+            "A_KEY=\nB_KEY=\nDB_PASS=\"hunter2 secret\"",
+            "Password:\nhunter2secret\ndone",
+        ] {
+            let out = secrets(line);
+            assert!(!out.contains("secret"), "{line:?} -> {out}");
             assert!(out.contains(MASK), "no mask for {line:?}: {out}");
         }
     }
