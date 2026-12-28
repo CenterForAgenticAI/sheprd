@@ -154,7 +154,8 @@ static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?:bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{8,})"#,
         r#"|(?i)[a-z0-9_]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key"#,
         r#"|client[_-]?secret|private[_-]?key|credentials?|auth[_-]?token)[a-z0-9_]*"#,
-        r#"\\?["']?\s*(?::=|=>|[:=])\s*\\?(?:"((?:\\.|[^"\\])+)|'((?:\\.|[^'\\])+)|([^\s"']{6,}))"#,
+        r#"\\?["']?\s*(?::=|=>|[:=])\s*\\?"#,
+        r#"(?:"((?:(?s:\\.)|[^"\\])+\\?)|'((?:(?s:\\.)|[^'\\])+\\?)|([^\s"']{6,}))"#,
         r#"|[a-z][a-z0-9+.-]*://[^\s/:@]*:([^\s/]+)@"#,
     ))
     .expect("static pair regex compiles")
@@ -478,6 +479,8 @@ mod secret_tests {
             ),
             // An escaped quote inside the value does not end it.
             (r#"{"password":"ab\"secret-tail"}"#, "secret-tail"),
+            // A backslash-newline (line continuation) does not strand the rest.
+            ("password=\"aaaabbbb\\\nzzzzsecret\"", "zzzzsecret"),
         ] {
             let out = secrets(line);
             assert!(!out.contains(gone), "value survived in {line:?}: {out}");
