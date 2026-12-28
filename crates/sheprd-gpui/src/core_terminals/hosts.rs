@@ -403,8 +403,7 @@ impl CoreTerminals {
 
     /// Records `info` as what `host`'s core reports, as a finished list
     /// would.
-    // Only the lifecycle tests, which need Unix sockets, use it.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn record_for_test(&mut self, host: &Host, info: TerminalInfo) {
         if let Some(infos) = self.infos_of_mut(host) {
             infos.insert(info);
