@@ -7,11 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Session, Update};
 use sheprd_chat_protocol::{
     Change, Rejection, WorktreeRailPanel,
     worktree_rail::{self, Error as StoreError, Fingerprint},
 };
+
+use crate::session::{Session, Update};
 
 /// How often a session checks the worktree rail directory for changes made by
 /// automations or sibling chat tabs.
@@ -22,27 +23,6 @@ pub(super) struct Watcher {
     root: PathBuf,
     fingerprint: Fingerprint,
     next_poll: Option<Instant>,
-}
-
-impl<R: FnMut(Update)> Session<R> {
-    pub(super) fn upsert_worktree_rail_panel(
-        &mut self,
-        panel: WorktreeRailPanel,
-    ) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.upsert(&panel)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
-        Ok(())
-    }
-
-    pub(super) fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
-        let panels = self.worktree_rail.remove(id)?;
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
-        Ok(())
-    }
 }
 
 impl Watcher {
@@ -140,5 +120,26 @@ impl Watcher {
             Err(StoreError::InvalidPanel(_)) => Err(Rejection::InvalidRailPanel),
             Err(_) => Err(Rejection::Other),
         }
+    }
+}
+
+impl<R: FnMut(Update)> Session<R> {
+    pub(super) fn upsert_worktree_rail_panel(
+        &mut self,
+        panel: WorktreeRailPanel,
+    ) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.upsert(&panel)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.remove(id)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
+        }
+        Ok(())
     }
 }

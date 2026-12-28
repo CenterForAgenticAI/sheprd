@@ -20,7 +20,9 @@ PR_ONLY_JOBS = ("build-macos", "relay-agent")
 
 
 # The self-hosted build jobs' runners, kept here so a change to them is deliberate.
-MACOS_CHECKS = "${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}"
+MACOS_CHECKS = "${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && (github.event_name == 'pull_request' && vars.CI_LINUX_PR_RUNNER || vars.CI_LINUX_ARM_RUNNER) || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}"
+# The agent builds keep one leg for each architecture.
+RELAY_AGENT = "${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}"
 MACOS_RELEASE = "${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('[\"OWNER\", \"MEMBER\", \"COLLABORATOR\"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '\"macos-15\"') }}"
 
 
@@ -341,6 +343,15 @@ class CiPolicy(unittest.TestCase):
         self.assertIn("\n  group: ci-${{ github.workflow }}-${{ github.ref }}\n"
                       "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n", WORKFLOW)
 
+    def test_a_merge_never_cancels_a_run_on_main(self):
+        # The run in progress finishes and only the newest merge waits.
+        kept = {"false", "${{ github.ref != 'refs/heads/main' }}",
+                "${{ github.event_name == 'pull_request' }}"}
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            for value in re.findall(r"^ *cancel-in-progress: (.+)$", path.read_text(), re.M):
+                with self.subTest(workflow=path.name):
+                    self.assertIn(value, kept)
+
     def test_ci_has_no_privileged_trigger_or_credentials(self):
         triggers = WORKFLOW.split("\npermissions:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M),
@@ -363,7 +374,7 @@ class CiPolicy(unittest.TestCase):
         self.assertEqual(re.findall(r"^    runs-on: (.+)$", WORKFLOW, re.M), [
             "ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04", MACOS_CHECKS,
             "${{ matrix.runner }}", "${{ matrix.runner }}", "windows-2025",
-            "ubuntu-24.04", "ubuntu-24.04", "${{ matrix.runner }}", MACOS_CHECKS, MACOS_RELEASE,
+            "ubuntu-24.04", "ubuntu-24.04", "${{ matrix.runner }}", RELAY_AGENT, MACOS_RELEASE,
         ])
         for name in ("checks", "build-macos"):
             with self.subTest(job=name):
