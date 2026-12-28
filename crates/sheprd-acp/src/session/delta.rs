@@ -190,6 +190,7 @@ impl<R: FnMut(Update)> Session<R> {
             floor,
             local,
             media_budget: MediaBudget::default(),
+            shares: super::sharing::Shares::default(),
             virtual_pods: false,
             outbox,
         });

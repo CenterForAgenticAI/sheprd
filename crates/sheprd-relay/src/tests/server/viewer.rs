@@ -35,6 +35,7 @@ async fn crawler_only_receives_a_static_landing_page_on_a_websocket_relay() {
             "",
             "viewer.js",
             "rich.js",
+            "tools.js",
             "luau-ui.js",
             "luau-worker.js",
             "luau.js",

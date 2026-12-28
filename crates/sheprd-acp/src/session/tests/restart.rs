@@ -85,6 +85,41 @@ fn a_prompt_starts_an_exited_agent_again_in_its_own_session() {
 }
 
 #[test]
+fn a_sharing_note_that_failed_to_send_goes_to_the_agent_started_again() {
+    let mut harness = choosing();
+    let turn = prompt(&mut harness, 0, "hello");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    let _daemon = harness.subscribe(1, false, None);
+    harness.command(
+        1,
+        Command::SetShared {
+            share: Uuid::new_v4(),
+            on: true,
+            tools: true,
+        },
+    );
+
+    // The agent stops reading as the prompt is written to it.
+    harness.agent = bounded(1).1;
+    send(&mut harness, "lost");
+    assert!(matches!(harness.transcript().status, Status::Failed { .. }));
+
+    harness.command(1, Command::Restart);
+    send(&mut harness, "keep going");
+    let (claude, open) = start(&mut harness, 1, json!({"loadSession": true}));
+    respond_as(&mut harness, 1, open["id"].as_i64().unwrap(), json!({}));
+    let next = requests(&claude)
+        .into_iter()
+        .find(|request| request["method"] == "session/prompt")
+        .unwrap()["params"]["prompt"]
+        .to_string();
+    assert!(
+        next.contains("keep going") && next.contains("shared live"),
+        "{next}"
+    );
+}
+
+#[test]
 fn an_agent_the_chat_cannot_start_again_stays_closed() {
     // A chat without a built-in agent to start, and a headless one, which
     // ends with its agent.
