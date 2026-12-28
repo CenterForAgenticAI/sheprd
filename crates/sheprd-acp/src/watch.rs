@@ -285,6 +285,22 @@ impl Watches {
         Ok(())
     }
 
+    /// Whether nothing is watched or waits to be told.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.pending.is_empty() && self.cpu.deadline().is_none()
+    }
+
+    /// The pull requests stopped, which a push does not watch again.
+    pub(crate) fn muted(&self) -> &[String] {
+        &self.muted
+    }
+
+    /// Goes on not watching `muted`.
+    pub(crate) fn mute(&mut self, mut muted: Vec<String>) {
+        muted.truncate(MAX_MUTED);
+        self.muted = muted;
+    }
+
     /// When [`Self::poll`] has something to do next.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         let looks = self

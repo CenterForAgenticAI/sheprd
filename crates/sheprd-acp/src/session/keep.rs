@@ -672,6 +672,15 @@ impl<R: FnMut(Update)> Session<R> {
             .collect()
     }
 
+    /// Another program of this chat wrote what was matched in recovery
+    /// whole: only what changes since is written again.
+    pub(super) fn keep_recovered(&mut self) {
+        if let Some(keep) = &mut self.keep {
+            let recovered = &keep.recovered;
+            keep.marked.retain(|id| !recovered.contains_key(id));
+        }
+    }
+
     /// The session continued or opened: entries from now on are new.
     pub(super) fn keep_opened(&mut self, session: &str) {
         self.save_creator(session);

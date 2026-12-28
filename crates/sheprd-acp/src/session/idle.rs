@@ -9,6 +9,11 @@ use super::{HarnessId, Session, Update};
 
 const TRIM_AFTER: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_MINUTES: u32 = 30;
+/// How long a chat rests before it sleeps to move to an installed update.
+const UPDATE_AFTER: Duration = Duration::from_secs(2 * 60);
+/// How far apart the chats of one computer do, so an update does not stop
+/// and start them all at once.
+const UPDATE_SPREAD: u64 = 2 * 60;
 const MINUTES_ENV: &str = "SHEPRD_CHAT_HIBERNATE_MINUTES";
 
 /// Whether `command` is the person using the chat. Clients send the others
@@ -33,6 +38,8 @@ pub(super) struct Idle {
     interval: Option<Duration>,
     // A completed turn on this particular harness, not history from another.
     completed: bool,
+    /// An update waits for this chat to sleep.
+    updating: bool,
     pub(super) waking: Option<Settings>,
     // Never open a second writer on a session still owned by the retiring agent.
     pub(super) retiring: Option<HarnessId>,
@@ -53,7 +60,18 @@ impl Idle {
         }
         self.last_used = Some(now);
         self.trim = Some(now + TRIM_AFTER);
-        self.sleep = self.interval.and_then(|after| now.checked_add(after));
+        self.sleep = self.next_sleep(now);
+    }
+
+    fn next_sleep(&self, now: Instant) -> Option<Instant> {
+        let after = self.interval?;
+        let soon =
+            UPDATE_AFTER + Duration::from_secs(u64::from(std::process::id()) % UPDATE_SPREAD);
+        now.checked_add(if self.updating {
+            after.min(soon)
+        } else {
+            after
+        })
     }
 
     pub(super) fn finished(&mut self, end: TurnEnd) {
@@ -91,7 +109,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Takes a client's setting, counted from when the chat was last used.
-    fn set_idle_sleep(&mut self, minutes: u32) {
+    pub(super) fn set_idle_sleep(&mut self, minutes: u32) {
         if self
             .transcript
             .idle_sleep
@@ -102,9 +120,10 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit(Change::IdleSleep { minutes });
         let interval = (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60));
         self.idle.interval = interval;
-        self.idle.sleep = interval
-            .zip(self.idle.last_used)
-            .and_then(|(after, used)| used.checked_add(after));
+        self.idle.sleep = self
+            .idle
+            .last_used
+            .and_then(|used| self.idle.next_sleep(used));
     }
 
     pub(super) fn configure_idle(&mut self, minutes: u64) {
@@ -123,7 +142,31 @@ impl<R: FnMut(Update)> Session<R> {
         !self.runs.any() && (self.transcript.asleep || (self.idle.trimmed() && self.quiet()))
     }
 
-    fn quiet(&self) -> bool {
+    /// An update was installed: the chat sleeps sooner, unless it never does.
+    pub(crate) fn update_waits(&mut self, now: Instant) {
+        if self.idle.enabled && !self.idle.updating && !self.transcript.asleep {
+            self.idle.updating = true;
+            let soon = self.idle.next_sleep(now);
+            self.idle.sleep = self.idle.sleep.min(soon);
+        }
+    }
+
+    /// Whether the agent is stopped until the next prompt, and gone.
+    pub(super) fn asleep(&self) -> bool {
+        self.transcript.asleep && self.idle.retiring.is_none()
+    }
+
+    /// The chat goes on with its agent asleep, as the program before this
+    /// one left it.
+    pub(super) fn stay_asleep(&mut self) {
+        self.emit(Change::Asleep { on: true });
+        self.idle.sleep = None;
+        // Only a completed turn let it sleep: woken and not used, it may again.
+        self.idle.completed = true;
+        self.shelve_later(Instant::now());
+    }
+
+    pub(super) fn quiet(&self) -> bool {
         self.transcript.status == Status::Idle
             && self.turn.is_none()
             && self.transcript.turn.is_none()
@@ -171,8 +214,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.idle.sleep.is_none_or(|at| now < at) {
             return false;
         }
-        self.unshelve();
-        self.idle.sleep = self.idle.interval.and_then(|after| now.checked_add(after));
+        self.idle.sleep = self.idle.next_sleep(now);
         let (Some(agent @ (Agent::Codex | Agent::Claude)), Some(session)) =
             (self.config.harness, self.acp_session.as_ref())
         else {
@@ -194,7 +236,10 @@ impl<R: FnMut(Update)> Session<R> {
         {
             return false;
         }
-        self.config.load = Some(session.0.to_string());
+        let session = session.0.to_string();
+        // Not before: a chat that cannot sleep would read it back each time.
+        self.unshelve();
+        self.config.load = Some(session);
         self.config.require_load = true;
         self.save_history(true);
         self.keep_entries();

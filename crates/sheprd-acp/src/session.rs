@@ -16,6 +16,7 @@ mod component;
 mod delta;
 pub(crate) mod durable;
 mod guests;
+mod handover;
 mod harness;
 mod idle;
 mod inbox;
@@ -67,6 +68,7 @@ use uuid::Uuid;
 
 use crate::{context::Context, project::Projector, rpc};
 
+pub(crate) use handover::Handover;
 pub(crate) use keep::Start as ThreadStart;
 pub(crate) use media::ClientCaps;
 

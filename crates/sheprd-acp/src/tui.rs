@@ -10,6 +10,7 @@ pub(crate) mod view;
 
 use std::{
     io::{Write, stdout},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -85,7 +86,12 @@ fn closing_line(ended: &Ended, ran: Duration) -> String {
     )
 }
 
-pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<()> {
+/// Whether the pane's composer holds something not sent, which only the view
+/// knows: a chat is not handed to an updated program meanwhile.
+pub(crate) static TYPING: AtomicBool = AtomicBool::new(false);
+
+/// Shows the chat until its view closes, and returns the line that says why.
+pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<String> {
     let opened = Instant::now();
     let mut terminal = ratatui::try_init()?;
     let mut out = stdout();
@@ -110,8 +116,7 @@ pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<()> {
     let _ = write!(out, "\x1b]7501;state=clear\x1b\\\x1b]2;\x1b\\");
     ratatui::restore();
     let ended = result?;
-    eprintln!("{}", closing_line(&ended, opened.elapsed()));
-    Ok(())
+    Ok(closing_line(&ended, opened.elapsed()))
 }
 
 fn attach(inputs: &Sender<Input>, since: Option<Cursor>) -> Receiver<ServerMessage> {
@@ -223,6 +228,10 @@ fn event_loop(
             }
             terminal.draw(|frame| render::draw(frame, &mut view, tick))?;
         }
+        TYPING.store(
+            !view.composer.text.is_empty() || !view.attachments.is_empty(),
+            Ordering::Relaxed,
+        );
         let timer = match frame_interval(status, view.transcript.clients) {
             Some(interval) => crossbeam_channel::after(interval),
             None => never(),

@@ -202,6 +202,27 @@ fn a_conversation_that_cannot_be_read_back_says_so_and_spares_what_was_saved() {
     }
 }
 
+/// One with a dev server, say: its sleep comes due again and again, sooner
+/// still while an update waits.
+#[test]
+fn a_chat_that_cannot_sleep_leaves_its_conversation_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, _) = idle(dir.path(), ThreadId::random());
+    chat.session.configure_idle(30);
+    chat.session.config.given = crate::mcp::Given::Launched { reads: true };
+    chat.session.update_waits(Instant::now());
+    let mut asked = 0;
+    for minutes in 6..60 {
+        chat.session.idle_at(later(minutes * 60), |_, _| {
+            asked += 1;
+            false
+        });
+        assert!(chat.session.shelf.holds(), "after {minutes} minutes");
+    }
+    assert!(asked > 1);
+    assert!(!chat.transcript().asleep);
+}
+
 #[cfg(unix)]
 fn run(chat: &mut Harness, line: &str) {
     chat.session.config.cwd = std::env::temp_dir();
