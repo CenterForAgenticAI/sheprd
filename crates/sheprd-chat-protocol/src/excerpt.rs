@@ -2,6 +2,7 @@
 //! to read: a phone's row summary, a chat's title, or a workspace's name.
 
 use crate::{EntryKind, Transcript};
+use std::borrow::Cow;
 
 /// The most of the transcript [`transcript`] keeps, in characters, newest kept.
 pub const MAX_INPUT_CHARS: usize = 12_000;
@@ -27,11 +28,17 @@ pub fn transcript(transcript: &Transcript) -> String {
     let mut left = MAX_INPUT_CHARS;
     for entry in transcript.entries.iter().rev() {
         let (who, text) = match &entry.kind {
-            EntryKind::User { text, .. } => ("Person", text),
-            EntryKind::Agent { text } => ("Agent", text),
+            // A file's name says little, and would end up in the title.
+            EntryKind::User { text, .. } => {
+                ("Person", Cow::Owned(crate::naming::without_files(text)))
+            }
+            EntryKind::Agent { text } => ("Agent", Cow::Borrowed(text.as_str())),
             _ => continue,
         };
-        let line = format!("{who}: {}", one_line(text, MAX_ENTRY_CHARS));
+        if text.trim().is_empty() {
+            continue;
+        }
+        let line = format!("{who}: {}", one_line(&text, MAX_ENTRY_CHARS));
         let size = line.chars().count();
         if size > left {
             break;

@@ -119,6 +119,27 @@ fn prompt_label_strips_controls_and_cuts_to_max_chars() {
 }
 
 #[test]
+fn a_prompt_title_never_names_its_files() {
+    let label = |text: &str| crate::naming::prompt_label(text);
+    assert_eq!(
+        label("Use [a.png] and [a.png 2], not [b.png]\n\u{1f4ce} a.png\n\u{1f4ce} a.png")
+            .as_deref(),
+        // Brackets naming no file of the prompt are the person's own words.
+        Some("Use and, not [b.png]")
+    );
+    assert_eq!(
+        label("[a.png] fix this\n\u{1f4ce} a.png").as_deref(),
+        Some("fix this")
+    );
+    assert_eq!(
+        label("see [a.png]here\n\u{1f4ce} a.png").as_deref(),
+        Some("see here")
+    );
+    assert_eq!(label("[a.png]\n\u{1f4ce} a.png"), None);
+    assert_eq!(label("\u{1f4ce} a.png\n\u{1f4ce} b.png"), None);
+}
+
+#[test]
 fn space_prompt_fills_context_once_and_preserves_unknown_placeholders() {
     assert!(SPACE_PROMPT.contains("{{ context }}"));
     let rendered = render_space_prompt(

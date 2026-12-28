@@ -1,6 +1,6 @@
 //! Bounded prompts and names for isolated naming sessions.
 
-use crate::{EntryKind, Status, Transcript, TurnEnd};
+use crate::{ATTACHED, EntryKind, Status, Transcript, TurnEnd, assist, file_markers};
 
 /// The longest name kept, in characters; a tab or a phone's title bar
 /// shows about this many.
@@ -99,11 +99,37 @@ pub fn caption(text: &str) -> Option<&str> {
     (!body.is_empty() && body != "…").then_some(body)
 }
 
-/// `prompt` as a one-line title of at most `max` characters, stripping
-/// control characters and cutting at a word boundary with an ellipsis when
-/// it leaves most of the room used. `None` when `prompt` has no text.
+/// The words of a prompt as the transcript shows it: without the lines
+/// naming its files at the end, and without those files' markers
+/// (`[shot.png]`) between the words. Empty for a prompt of files alone.
+pub fn without_files(shown: &str) -> String {
+    let typed = assist::typed(shown, usize::MAX);
+    let mut words = typed.to_owned();
+    let names = shown[typed.len()..]
+        .lines()
+        .filter_map(|line| line.strip_prefix(ATTACHED));
+    for marker in file_markers(names) {
+        let mut parts = words.split(marker.as_str());
+        let mut kept = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            // The space before the marker goes with it, unless words would touch.
+            if !part.starts_with(char::is_alphanumeric) {
+                kept.truncate(kept.trim_end_matches(' ').len());
+            }
+            kept.push_str(part);
+        }
+        words = kept;
+    }
+    words
+}
+
+/// `prompt` as a one-line title of at most `max` characters, stripping its
+/// files and control characters and cutting at a word boundary with an
+/// ellipsis when it leaves most of the room used. `None` when `prompt` has
+/// no words of its own.
 pub fn prompt_title(prompt: &str, max: usize) -> Option<String> {
-    let text = caption(prompt)?;
+    let words = without_files(prompt);
+    let text = caption(&words)?;
     let line = text
         .split_whitespace()
         .map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>())

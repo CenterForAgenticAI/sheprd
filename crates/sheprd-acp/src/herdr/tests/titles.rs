@@ -294,6 +294,21 @@ fn a_generated_worktree_workspace_is_renamed_once_on_first_prompt() {
 }
 
 #[test]
+fn files_never_name_a_generated_worktree_workspace() {
+    let (fake, reporter) = with_workspace("Claude", "worktree-green-meadow-54ab", true, 0);
+    // Files alone name nothing: the next prompt does.
+    reporter
+        .handle()
+        .prompt("[shot.png]\n\u{1f4ce} shot.png".to_owned());
+    reporter
+        .handle()
+        .prompt("fix [shot.png] the tab\n\u{1f4ce} shot.png".to_owned());
+    fake.until("workspace.rename");
+    assert_eq!(fake.label(), "fix the tab");
+    assert_eq!(fake.workspace_label(), "fix the tab");
+}
+
+#[test]
 fn a_main_checkout_or_user_named_workspace_is_not_renamed() {
     // Even if a main checkout looks like a generated name, `is_linked_worktree: false` protects it.
     let (fake, reporter) = with_workspace("Claude", "green-meadow-54ab", false, 0);

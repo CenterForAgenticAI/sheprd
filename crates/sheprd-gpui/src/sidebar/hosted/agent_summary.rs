@@ -11,8 +11,8 @@ use crate::{
     sidebar::agents::{listed::Listed, state_label_in, status_text},
 };
 use sheprd_chat_protocol::{
-    EntryKind, PlanStatus, Status, Tool, ToolKind, ToolStatus, Transcript, TurnEnd, assist::typed,
-    naming::shorten,
+    EntryKind, PlanStatus, Status, Tool, ToolKind, ToolStatus, Transcript, TurnEnd,
+    naming::{self, shorten},
 };
 use sheprd_client::{
     protocol::AgentStatus,
@@ -162,8 +162,9 @@ fn accept_title(
     agent: &Listed<'_>,
     transcript: Option<&Transcript>,
 ) -> Option<String> {
-    let unwrapped = caption(raw?)?;
-    let cleaned = clean_line(unwrapped, MAX_TITLE)?;
+    // A row is named by words, never by a prompt's files.
+    let words = naming::without_files(raw?);
+    let cleaned = clean_line(caption(&words)?, MAX_TITLE)?;
     (!is_vendor_name(&cleaned, agent, transcript)).then_some(cleaned)
 }
 
@@ -172,11 +173,7 @@ fn first_user_prompt(agent: &Listed<'_>, transcript: &Transcript) -> Option<Stri
         .entries
         .iter()
         .find_map(|entry| match &entry.kind {
-            EntryKind::User { text, files, .. } => {
-                let prompt = typed(text, *files);
-                accept_title(Some(prompt), agent, Some(transcript))
-                    .or_else(|| accept_title(Some(text), agent, Some(transcript)))
-            }
+            EntryKind::User { text, .. } => accept_title(Some(text), agent, Some(transcript)),
             _ => None,
         })
 }

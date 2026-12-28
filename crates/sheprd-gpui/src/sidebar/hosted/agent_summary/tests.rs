@@ -213,6 +213,39 @@ fn herdr1_title_prefers_pane_then_session_then_agent_and_skips_vendor_name() {
 }
 
 #[test]
+fn an_agent_is_never_titled_by_its_files() {
+    let session = core_session("Terminal");
+    let mut transcript = Transcript::new("Codex");
+    // What Codex is told to call a prompt of files alone.
+    transcript.session = Some(SessionInfo {
+        restored_entries: Default::default(),
+        can_steer: false,
+        continued: None,
+        cwd: None,
+        id: "s1".into(),
+        title: Some("\u{1f4ce} a.png".into()),
+    });
+    transcript.entries = vec![
+        user_entry(1, "\u{1f4ce} a.png"),
+        user_entry(2, "Fix [b.png] now\n\u{1f4ce} b.png"),
+    ];
+    let listed = Listed::Core(CoreAgent {
+        agent: &session.agents[0],
+        core: Some("core-1"),
+        session: &session,
+        snapshot: None,
+        info: None,
+        focused: true,
+    });
+    assert_eq!(
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
+            .title
+            .as_deref(),
+        Some("Fix now")
+    );
+}
+
+#[test]
 fn core_agent_resolves_session_terminal_tab_and_prompt_titles() {
     let session = core_session("Refactor relay");
     let info = core_info(Some("Antigravity"));
