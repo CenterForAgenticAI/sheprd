@@ -728,6 +728,15 @@ works gather in one queued prompt. If the person stopped the parent, they wait
 held in its queue until **Send Now**. A parent that closed, exited, or was
 settled is not woken.
 
+The parent can say more to a worker, while it works or after, with `sheprd chat
+message --pane ID --prompt TEXT`. The CLI sends it to the worker's attach
+socket (`Command::MessageWorker`) with the parent's endpoint and thread, and the
+worker takes it only from the chat that started it. It is a prompt marked as
+another agent's: into the running turn when the agent takes prompts there, else
+after it, never stopping it. The worker then reports again when it is done, to
+where the parent runs now. A worker the person stopped refuses it until they
+write there themselves. The phone API and T3 do not relay it.
+
 Reports go over the parent's local socket, so a worker on another host does not
 send any, and neither does one whose pane is closed while it works.
 
@@ -761,8 +770,8 @@ minutes while GitHub cannot be reached. None of it spends the agent's
 tokens; only the update is a prompt.
 
 - A failing check, a review decision of approved or changes requested, a new
-  review, comment, or reply on code lines by someone other than the `gh`
-  account, and a new conflict with the base wake the agent after 20 seconds
+  review, comment, or reply on code lines by someone the project trusts other
+  than the `gh` account, and a new conflict with the base wake the agent after 20 seconds
   that gather what comes with them.
 - The end of every check on the head commit, seen on two looks in a row, a
   merge, and a close wake it at once. A passing check only counts toward that
@@ -776,13 +785,20 @@ tokens; only the update is a prompt.
   through up to 1,000 older comments, a hundred a query, to find Greptile's;
   later looks ask for those by id, and search again only when one was deleted.
 
-The update names no check and no account, as whoever writes a repository's
+Only the repository's owner, organization members, collaborators, and review
+bots known by their exact account wake the agent (`PullAuthor` in
+`sheprd-chat-protocol`), as anyone can comment on a public repository. What
+others write is counted in the rail, with a button that has the agent read it
+once the person confirms; the agent is not told of it.
+
+The update names no check and no account but known review bots', as whoever writes a repository's
 workflows or comments on it would otherwise word the agent's prompt: it says
-how many checks failed, in fixed words such as `timed out`, whether a review or
-comment came from a person or a bot, gives a confidence score only as a digit
+how many checks failed, in fixed words such as `timed out`, whose
+role a review or comment came from, gives a confidence score only as a digit
 from 0 to 5, and links a check's log only when it is one of the watched
-repository's runs, made of numbers (`watch/inert.rs`). The agent reads the rest
-with `gh`. The update reaches the agent the way workers'
+repository's runs, made of numbers (`watch/inert.rs`). The agent reads comments
+with `sheprd chat pr comments URL`, which leaves out strangers', and checks with
+`gh`; every update ends by saying that they are untrusted data. The update reaches the agent the way workers'
 reports do: marked as not the person's, gathered into one queued prompt while
 the agent works, and held when the person stopped the chat; held news of a
 watch that is then stopped is dropped. An update lists at most 12 checks a pull

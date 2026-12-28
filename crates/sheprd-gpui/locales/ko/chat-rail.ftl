@@ -1,5 +1,7 @@
 chat-rail-context = 맥락
 chat-rail-sections = 섹션
+chat-rail-show = 사이드 패널 표시
+chat-rail-hide = 사이드 패널 숨기기
 chat-rail-mentioned = 언급됨
 chat-rail-worktree-panels = 워크트리 패널
 chat-rail-automations = 자동화

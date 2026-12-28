@@ -113,9 +113,8 @@ impl SheprdWindow {
             return true;
         }
         pane.history.stop();
-        input.update(cx, |input, cx| {
-            input.restore(redo, &mut pane.attachments, cx)
-        });
+        let input = input.clone();
+        pane.restore_draft(redo, cx);
         pane.send = pane.send_button(input.read(cx).text());
         self.redraw_terminal(cx);
         cx.notify();

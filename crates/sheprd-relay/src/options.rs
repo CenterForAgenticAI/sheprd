@@ -87,6 +87,9 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  an iOS app a computer shares over the air; the
                                  app crosses the relay readable (default off;
                                  requires --public-host and a listen token)
+  --webhooks on|off              Take webhooks at /hooks/ for listeners that ask;
+                                 they cross the relay readable, and it keeps
+                                 none (default off; requires --public-host)
   --behind-proxy                 Take the caller's address from the last entry
                                  of the last X-Forwarded-For line. Only when
                                  nothing reaches the relay but that proxy, and
@@ -224,6 +227,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("web-visits-per-minute", Kind::Count),
     ("web-zone", Kind::Text),
     ("web-zone-isolated", Kind::Flag),
+    ("webhooks", Kind::Text),
     // keep-sorted end
 ];
 
@@ -249,6 +253,8 @@ pub struct Options {
     pub share_viewer: bool,
     /// Serve install links ([`crate::install`]).
     pub install_links: bool,
+    /// Take webhooks for listeners ([`crate::hooks`]).
+    pub webhooks: bool,
     /// Explicit override for static session snapshot lifetime: `None` uses the
     /// default (1h public, 24h when listen tokens are set); `Some(None)` turns
     /// static shares off; `Some(Some(d))` sets the cap explicitly.
@@ -308,6 +314,7 @@ impl Default for Options {
             behind_proxy: false,
             share_viewer: false,
             install_links: false,
+            webhooks: false,
             max_static_share_duration: None,
             client_ip_header: None,
             dashboard_token: None,
@@ -472,6 +479,7 @@ impl Options {
             "auto-ban" => limits.auto_ban = toggle()?,
             "share-viewer" => self.share_viewer = toggle()?,
             "install-links" => self.install_links = toggle()?,
+            "webhooks" => self.webhooks = toggle()?,
             "ban" => {
                 let (ranges, bad) = crate::guard::parse_list(text);
                 if !bad.is_empty() {

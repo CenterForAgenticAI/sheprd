@@ -1,5 +1,6 @@
 import CryptoKit
 import SheprdRemoteCore
+import SwiftUI
 import Synchronization
 import XCTest
 @testable import SheprdRemote
@@ -35,6 +36,20 @@ final class OutboxRecoveryTests: XCTestCase {
                            fingerprint: try XCTUnwrap(Fingerprint(String(repeating: "ab", count: 32))),
                            cursor: cursor, target: .init(Transcript(agent: "Agent"), cursor),
                            text: "Never replay this", pictures: [Data([1, 2])], uncertain: uncertain)
+    }
+
+    func testSavedMessagesStackInsteadOfOverlapping() throws {
+        func height(_ rows: [PhonePrompt]) -> CGFloat {
+            let list = DisclosureGroup("On this phone", isExpanded: .constant(true)) {
+                OutboxRows(rows: rows, sending: true, edit: { _ in }, remove: { _ in })
+            }
+            // Its natural height, as the panel gets above the composer.
+            let host = UIHostingController(rootView: list.fixedSize(horizontal: false, vertical: true))
+            host.safeAreaRegions = []
+            return host.sizeThatFits(in: CGSize(width: 360, height: 800)).height
+        }
+        let first = try prompt(), second = try prompt()
+        XCTAssertGreaterThan(height([first, second]), height([first]) + 15)
     }
 
     func testReviewDispatchRequiresTheOriginalLiveChatAndAnEmptyOutbox() async throws {

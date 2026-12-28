@@ -183,6 +183,7 @@ fn palette_commands_and_suggestions_read_only_the_target_chat(cx: &mut gpui::Tes
                 reply: Reply::Suggestions {
                     pane_id: "p1".into(),
                     suggestions: vec![SuggestionInfo {
+                        run: None,
                         label: "Run it".into(),
                         shortcut: None,
                         sent: false

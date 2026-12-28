@@ -1,5 +1,7 @@
 chat-rail-context = Контекст
 chat-rail-sections = Разделы
+chat-rail-show = Показать боковую панель
+chat-rail-hide = Скрыть боковую панель
 # Pull request, над которыми агент работал или которые читал, кроме PR ветки
 # checkout чата.
 chat-rail-mentioned = Упомянуто

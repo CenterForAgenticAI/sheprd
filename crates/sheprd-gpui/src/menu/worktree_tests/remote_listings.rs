@@ -93,3 +93,75 @@ fn remote_picker_rejects_stale_disconnected_and_unknown_endpoints(cx: &mut gpui:
         });
     });
 }
+
+/// Herdr attaches worktree metadata only once a worktree was made through it,
+/// so a device's space merely opened in a repository has none. Its pull
+/// request and its listings are looked up from its directory on that device.
+#[gpui::test]
+fn a_remote_space_without_metadata_is_looked_up_from_its_directory(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    let expected = crate::pull_request::Input {
+        checkout: Some("/home/me/code/project".into()),
+        repo_key: None,
+        branch: "main".into(),
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            select_remote(view);
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.menu.github = crate::github::Auth::connected_fixture();
+            let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            let workspace = &mut snapshot.workspaces[0];
+            workspace.worktree = None;
+            workspace.branch = Some("main".into());
+            workspace.new_workspace_cwd = "/home/me/code/project".into();
+            let id = workspace.workspace_id.clone();
+            let host = Host::Ssh("me@work".into());
+            // The background scan asks for the very key the menu reads.
+            assert_eq!(
+                crate::menu::pr::workspace_pr_inputs(snapshot, &host, Some(&id), 0).next(),
+                Some(expected.clone())
+            );
+            view.open_workspace_menu(&id, Default::default(), window, cx);
+            assert_eq!(view.menu.pr.message, None);
+            assert!(view.menu.pr.loading);
+            view.seed_pr(
+                expected.clone(),
+                crate::pull_request::fixture().unwrap(),
+                std::time::Instant::now(),
+            );
+            view.refresh_workspace_pr();
+            assert_eq!(view.menu.pr.value.as_ref().unwrap().number, 8);
+
+            let (target, _) = view.repo_items_request().unwrap();
+            assert_eq!(target.host, host);
+            assert_eq!(target.input, expected);
+        });
+    });
+}
+
+/// A listing that failed says why where its rows would be, not that the
+/// repository has no open pull requests.
+#[gpui::test]
+fn a_failed_listing_never_reads_as_an_empty_one(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
+    open_dialog(&view, cx, true, Tab::Items(Kind::PullRequest));
+    assert!(cx.debug_bounds("worktree-count").is_some());
+    for kind in [Kind::PullRequest, Kind::Issue] {
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let source = view.menu.worktree.as_mut().unwrap();
+                source.tab = Tab::Items(kind);
+                source.lookup.items.clear();
+                source.lookup.message = Some("The host could not be reached.".into());
+                source.refresh();
+                cx.notify();
+            });
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("worktree-failed").is_some());
+        assert!(cx.debug_bounds("worktree-count").is_none());
+        assert!(cx.debug_bounds("worktree-empty").is_none());
+    }
+}

@@ -2,6 +2,7 @@ import Foundation
 import MoonKit
 import Observation
 import SheprdRemoteCore
+import SwiftUI
 import UIKit
 
 /// A chat's Luau components: what its agent shows with `show`, each a
@@ -11,7 +12,7 @@ import UIKit
 ///
 /// A component is the agent's, so it is untrusted: it sees nothing of the
 /// app, has no files or network, and only a tap lets it put a result in the
-/// message box, for the person to send. It runs on MoonKit's thread for
+/// message box, for the person to send, or run a command where the chat runs. It runs on MoonKit's thread for
 /// background programs, never the main one, and its timers only run while
 /// the chat shows, for so long between taps.
 @MainActor
@@ -22,6 +23,8 @@ final class ChatComponents {
 
     /// What components sent, as text, until the composer takes it.
     private(set) var results: [String] = []
+    /// Commands taps in them asked to run, until the composer takes them.
+    private(set) var lines: [String] = []
     @ObservationIgnored private var components: [String: ChatComponent] = [:]
     /// Row ids, the one shown last at the end.
     @ObservationIgnored private var shown: [String] = []
@@ -42,6 +45,7 @@ final class ChatComponents {
         let component = ChatComponent(
             source: source,
             sent: { [weak self] in self?.results.append($0) },
+            ran: { [weak self] in self?.lines.append($0) },
             onScreen: { [weak self] in self?.onScreen ?? false },
             restart: { [weak self] in self?.restart(id) }
         )
@@ -56,6 +60,12 @@ final class ChatComponents {
     func takeResults() -> [String] {
         defer { results = [] }
         return results
+    }
+
+    /// Gives up the commands waiting, to run them.
+    func takeLines() -> [String] {
+        defer { lines = [] }
+        return lines
     }
 
     /// Runs the component at `id` again from the start, making room for it.
@@ -105,6 +115,7 @@ final class ChatComponent {
     /// Runs it again from the start, after a pause or a problem.
     @ObservationIgnored let restart: () -> Void
     @ObservationIgnored private let sent: (String) -> Void
+    @ObservationIgnored private let ran: (String) -> Void
     @ObservationIgnored private let onScreen: () -> Bool
     /// The one timer it may have.
     @ObservationIgnored private var waiting: Task<Void, Never>?
@@ -114,15 +125,18 @@ final class ChatComponent {
     @ObservationIgnored private var untouched = Duration.zero
     /// The last message that put a result in the message box.
     @ObservationIgnored private var lastSent: Int?
+    /// The last message that ran a command.
+    @ObservationIgnored private var lastRan: Int?
     /// Opens a page a tap asked for.
     @ObservationIgnored var open: (URL) -> Void = { _ in }
 
     fileprivate init(
-        source: String, sent: @escaping (String) -> Void,
+        source: String, sent: @escaping (String) -> Void, ran: @escaping (String) -> Void,
         onScreen: @escaping () -> Bool, restart: @escaping () -> Void
     ) {
         self.source = source
         self.sent = sent
+        self.ran = ran
         self.onScreen = onScreen
         self.restart = restart
     }
@@ -169,6 +183,7 @@ final class ChatComponent {
         late = nil
         untouched = .zero
         lastSent = nil
+        lastRan = nil
         if case let .running(workspace) = state { workspace.stop() }
     }
 
@@ -186,6 +201,12 @@ final class ChatComponent {
             if Self.tapped(cause), lastSent != cause.number {
                 lastSent = cause.number
                 sent(ComponentFence.sent(summary: message["summary"]?.string ?? "", json: message["data"].flatMap(Self.json)))
+            }
+        case "shell":
+            // As a result: only a tap, and one command each.
+            if Self.tapped(cause), lastRan != cause.number, let line = message["line"]?.string {
+                lastRan = cause.number
+                ran(line)
             }
         case "timer":
             guard waiting == nil, late == nil, let after = message["after"]?.number, after.isFinite else { break }
@@ -293,5 +314,18 @@ final class ChatComponent {
         return (try? JSONSerialization.data(
             withJSONObject: object(value), options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]
         )).map { String(decoding: $0, as: UTF8.self) }
+    }
+}
+
+/// Tells the composer when components have text or commands for it to take.
+struct ComponentRequests: ViewModifier {
+    let components: ChatComponents
+    let results: () -> Void
+    let lines: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: components.results, initial: true) { results() }
+            .onChange(of: components.lines, initial: true) { lines() }
     }
 }

@@ -16,7 +16,8 @@ fn wait_for(limit: Duration, mut pred: impl FnMut() -> bool) -> bool {
         if pred() {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        // Short, so a signal also reaches a broker that only just listens.
+        std::thread::sleep(Duration::from_millis(1));
     }
     false
 }

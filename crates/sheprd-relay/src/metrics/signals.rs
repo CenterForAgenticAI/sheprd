@@ -79,6 +79,7 @@ labels! {
         MetricsAuth => "metrics_auth",
         StaticShare => "static_share",
         WebVisit => "web_visit",
+        Webhook => "webhook",
     }
 }
 

@@ -38,8 +38,9 @@ target=wasm32-unknown-unknown
 # Keep developer-specific paths out of panic locations in the distributed binary.
 root=$(pwd)
 registry=${CARGO_HOME:-$HOME/.cargo}/registry/src
+checkouts=${CARGO_HOME:-$HOME/.cargo}/git/checkouts
 sysroot=$(rustc --print sysroot)
-export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$root=/src --remap-path-prefix=$registry=/registry --remap-path-prefix=$sysroot=/rust"
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--remap-path-prefix=$root=/src --remap-path-prefix=$registry=/registry --remap-path-prefix=$checkouts=/git --remap-path-prefix=$sysroot=/rust"
 cargo build --locked --release --target "$target" -p sheprd-share-viewer
 output=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 "$bindgen" --target web --no-typescript --out-name guest \

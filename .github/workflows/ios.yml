@@ -62,11 +62,12 @@ on:
 
 permissions: {}
 
-# A newer push supersedes any run still going, on main too: only the latest
-# commit's TestFlight build matters, and a macOS runner is scarce.
+# A newer push supersedes a pull request's run. On main the run in progress
+# finishes, and of the merges that land meanwhile only the newest runs next:
+# cancelling it would leave main untested while merges keep coming.
 concurrency:
   group: ios-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:

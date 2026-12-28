@@ -189,6 +189,23 @@ fn chat_rail_place_actions_and_effects_validate() {
     ));
     assert!(view("ui.row { draft_greptile = '   ', ui.text('x') }").is_err());
 
+    // A command shows under a label, on one line, and is the only action.
+    let run = view("ui.button { label = 'Test', shell = 'just test' }").unwrap();
+    assert!(matches!(
+        run,
+        Node::Button(b) if b.action == Action::Shell("just test".to_owned())
+    ));
+    for refused in [
+        "ui.button { name = 'play', shell = 'just test' }",
+        "ui.button { label = 'Test', shell = ' ' }",
+        "ui.button { label = 'Test', shell = 'just test\\nrm -r x' }",
+        "ui.button { label = 'Test', shell = string.rep('x', 501) }",
+        "ui.button { label = 'Test', shell = 'just test', msg = 'go' }",
+        "ui.row { shell = 'just test', ui.text('x') }",
+    ] {
+        assert!(view(refused).is_err(), "{refused}");
+    }
+
     // Malformed URLs with whitespace or newlines are refused at parse time.
     assert!(view("ui.row { open_url = 'https://example.com/a b', ui.text('x') }").is_err());
     assert!(view("ui.row { open_url = 'https://example.com/a\\nb', ui.text('x') }").is_err());

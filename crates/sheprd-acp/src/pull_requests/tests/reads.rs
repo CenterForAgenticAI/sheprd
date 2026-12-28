@@ -330,3 +330,46 @@ fn a_number_printed_belongs_to_the_repository_the_command_names() {
         assert_eq!(read(command, output), one("x/y#7", Action::Viewed));
     }
 }
+
+#[test]
+fn reading_comments_with_sheprd_names_the_pull_request_it_asked_for() {
+    let url = "https://github.com/o/r/pull/7";
+    let others = "> see https://github.com/o/r/pull/8";
+    for command in [
+        format!("sheprd chat pr comments {url}"),
+        format!("/Applications/Sheprd.app/Contents/MacOS/sheprd chat pr comments --outside {url}"),
+        format!("sheprd chat pr comments {url} --json | jq .withheld"),
+    ] {
+        assert_eq!(
+            read(&command, others),
+            one("o/r#7", Action::Viewed),
+            "{command}"
+        );
+    }
+    for command in [
+        "sheprd chat pr comments".to_owned(),
+        format!("echo sheprd chat pr comments {url}"),
+        format!("sheprd chat watch pr {url}"),
+    ] {
+        assert_eq!(read(&command, others), [], "{command}");
+    }
+}
+
+#[test]
+fn an_address_in_a_comment_is_never_taken_for_the_agents_own_change() {
+    let forged = "> remote: https://github.com/o/r/pull/8\n> https://github.com/o/r/pull/8";
+    for change in ["git push", "gh pr create --fill"] {
+        for comments in [
+            "sheprd chat pr comments \"$URL\"",
+            "timeout 30 sheprd chat pr comments https://github.com/o/r/pull/7",
+            "sheprd chat pr comments https://github.com/o/r/pull/7",
+        ] {
+            let command = format!("{change} && {comments}");
+            let found = read(&command, forged);
+            assert!(
+                found.iter().all(|(name, _)| name != "o/r#8"),
+                "{command}: {found:?}"
+            );
+        }
+    }
+}

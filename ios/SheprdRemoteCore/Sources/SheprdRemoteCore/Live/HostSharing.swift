@@ -6,8 +6,31 @@ public struct HostSharingStatus: Decodable, Equatable, Sendable {
     public struct Session: Decodable, Equatable, Sendable, Identifiable {
         public let id: UUID
         public let label: String
-        public let control: Bool
+        public let access: Access
         public let active: Bool
+
+        /// What the agent may do on the Mac.
+        public enum Access: String, Decodable, Sendable {
+            case view, apps, control
+        }
+
+        private enum CodingKeys: CodingKey {
+            case id, label, control, access, active
+        }
+
+        /// An access this app does not know is an error: its owner must not
+        /// approve something else than what is shown.
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(UUID.self, forKey: .id)
+            label = try values.decode(String.self, forKey: .label)
+            active = try values.decode(Bool.self, forKey: .active)
+            if let access = try values.decodeIfPresent(Access.self, forKey: .access) {
+                self.access = access
+            } else {
+                access = try values.decode(Bool.self, forKey: .control) ? .control : .view
+            }
+        }
     }
     public let epoch: UUID?
     public let session: Session?

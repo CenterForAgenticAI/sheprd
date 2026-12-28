@@ -68,6 +68,10 @@ pub(crate) struct File {
     /// The creator's thread, which finds it once it runs elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_thread: Option<ThreadId>,
+    /// The short name of what the chat was started with, which its creator
+    /// knows it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
 }
 
 /// The checksum a brief is known by: of its text as a client shows it,
@@ -141,13 +145,18 @@ pub(crate) fn save_creator(
     session: &str,
     creator: &str,
     thread: Option<ThreadId>,
+    task: Option<&str>,
 ) -> Result<(), Error> {
     let mut file = load(dir, session);
-    if file.creator.as_deref() == Some(creator) && file.creator_thread == thread {
+    if file.creator.as_deref() == Some(creator)
+        && file.creator_thread == thread
+        && file.task.as_deref() == task
+    {
         return Ok(());
     }
     file.creator = Some(creator.to_owned());
     file.creator_thread = thread;
+    file.task = task.map(str::to_owned);
     write(dir, session, &file)
 }
 

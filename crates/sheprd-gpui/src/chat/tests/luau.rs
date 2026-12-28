@@ -7,6 +7,7 @@ use super::{
 };
 use crate::SheprdWindow;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use sheprd_chat_protocol::Command;
 use sheprd_client::ConnectTarget;
 use std::time::{Duration, Instant};
 
@@ -110,4 +111,36 @@ fn a_component_runs_in_its_message_and_answers_clicks(cx: &mut TestAppContext) {
         composer(&view, cx),
         "The component sent a result: \"Picked 1\""
     );
+}
+
+#[gpui::test]
+fn a_button_runs_the_command_it_shows(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.runs_commands = true;
+    transcript.entries = vec![agent(
+        1,
+        "```sheprd-luau\nlocal ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod { view = function()\n\
+         return ui.button { id = \"luau-run\", label = \"Test\", shell = \"just test\" } end }\n```",
+    )];
+    let shown = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let mut stream = attach_with(&view, &program, shown, cx);
+    until(&view, &program, cx, |cx| {
+        cx.debug_bounds("kit-shell").is_some()
+    });
+    let button = cx.debug_bounds("luau-run").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    match read(&mut stream) {
+        Some(ClientMessage::Command {
+            command: Command::RunCommand { line },
+            ..
+        }) => assert_eq!(line, "just test"),
+        other => panic!("a command, got {other:?}"),
+    }
 }

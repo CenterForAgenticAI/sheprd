@@ -23,7 +23,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL,
+    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, WorkerMessage,
 };
 
 /// Who sent a prompt the person did not type.
@@ -33,6 +33,8 @@ pub(super) enum Sender<'a> {
     Guest(&'a Guest),
     /// Sheprd itself, to tell the agent news.
     Sheprd(Automatic),
+    /// The agent of the chat that started this one, telling it more.
+    Creator,
 }
 
 /// Who sent `kind`, when it is a prompt the person did not type.
@@ -41,6 +43,9 @@ pub(super) fn sender_of(kind: &EntryKind) -> Option<Sender<'_>> {
         EntryKind::User {
             guest: Some(guest), ..
         } => Some(Sender::Guest(guest)),
+        EntryKind::User { text, .. } if text.starts_with(WorkerMessage::HEADER) => {
+            Some(Sender::Creator)
+        }
         EntryKind::User { text, .. } => Automatic::of(text).map(Sender::Sheprd),
         _ => None,
     }
@@ -51,7 +56,7 @@ impl Sender<'_> {
         match self {
             Self::Guest(_) => "icons/user.svg",
             Self::Sheprd(Automatic::PullRequests) => "icons/pull-request.svg",
-            Self::Sheprd(Automatic::Workers) => "icons/fan-out.svg",
+            Self::Sheprd(Automatic::Workers) | Self::Creator => "icons/fan-out.svg",
             Self::Sheprd(Automatic::Cpu) => "icons/cpu.svg",
             Self::Sheprd(Automatic::Move) => "icons/teleport.svg",
         }
@@ -63,7 +68,7 @@ impl Sender<'_> {
         match self {
             Self::Guest(_) => hues.purple,
             Self::Sheprd(Automatic::PullRequests) => hues.blue,
-            Self::Sheprd(Automatic::Workers) => hues.green,
+            Self::Sheprd(Automatic::Workers) | Self::Creator => hues.green,
             Self::Sheprd(Automatic::Cpu) => hues.yellow,
             Self::Sheprd(Automatic::Move) => hues.purple,
         }
@@ -82,6 +87,16 @@ impl Sender<'_> {
                 tool = crate::notifications::safe_text(&guest.tool, MAX_GUEST_TOOL)
             ),
             Self::Sheprd(kind) => super::automatic::name(kind),
+            Self::Creator => crate::i18n::fl!("chat-automatic-creator"),
+        }
+    }
+
+    /// What tests find its name by, over or beside entry `id`.
+    pub(super) fn selector(self, id: u64) -> String {
+        match self {
+            Self::Guest(_) => format!("chat-guest-{id}"),
+            Self::Creator => format!("chat-creator-{id}"),
+            Self::Sheprd(_) => "chat-speaker".into(),
         }
     }
 
@@ -110,26 +125,7 @@ impl Sender<'_> {
                     .text_color(rgb(color))
                     .child(self.name()),
             )
-            .when(matches!(self, Self::Sheprd(_)), |line| {
-                line.child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::NORMAL)
-                        .text_size(px((look.text - 1.).max(10.)))
-                        .text_color(rgb(look.theme.subtext()))
-                        .child(crate::i18n::fl!("chat-automatic-by")),
-                )
-            })
     }
-}
-
-/// How much of an update Sheprd sent shows until it is opened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum UpdateFold {
-    /// Its news on one line, for layouts that keep steps to a line.
-    Line,
-    /// Its news as a list under its name, which the layout draws.
-    List,
 }
 
 /// Who an entry speaks for; a turn's summary speaks for neither.
@@ -169,6 +165,10 @@ pub(super) struct Row<'a> {
     /// anew.
     pub(super) previous_sender: Option<Sender<'a>>,
     pub(super) next: Option<Side>,
+    /// Nothing of the turn shows after it, and no row of its own says so.
+    pub(super) last: bool,
+    /// Its line, when Sheprd sent it.
+    pub(super) update: Option<&'a crate::chat::updates::UpdateLine>,
     /// The agent's display name, as the program reports it.
     pub(super) agent: &'a str,
     /// The entry is the last while a turn runs, so it may still grow.
@@ -191,6 +191,11 @@ impl Row<'_> {
         side(&self.entry.kind)
     }
 
+    /// Whether the entry before is an update this one answers.
+    pub(super) fn answers_update(&self) -> bool {
+        self.side() == Some(Side::Agent) && matches!(self.previous_sender, Some(Sender::Sheprd(_)))
+    }
+
     /// Whether this entry starts what its speaker says.
     pub(super) fn speaker(&self) -> bool {
         self.side().is_some()
@@ -199,10 +204,10 @@ impl Row<'_> {
 
     /// What tests find the speaker's name by: the guest's own for a guest.
     pub(super) fn speaker_selector(&self) -> String {
-        match self.sender() {
-            Some(Sender::Guest(_)) => format!("chat-guest-{}", self.entry.id.0),
-            _ => "chat-speaker".into(),
-        }
+        self.sender().map_or_else(
+            || "chat-speaker".into(),
+            |sender| sender.selector(self.entry.id.0),
+        )
     }
 
     /// Who said the entry, for layouts that name the person's side: the
@@ -347,10 +352,10 @@ pub(super) trait ChatLayout {
         ToolFold::Preview
     }
 
-    /// How much of an update Sheprd sent shows until it is opened: by
-    /// default one line.
-    fn update_fold(&self) -> UpdateFold {
-        UpdateFold::Line
+    /// Whether [`Self::row`] marks an update Sheprd sent in a gutter of its
+    /// own: by default its news divides one turn from the next.
+    fn places_updates(&self) -> bool {
+        false
     }
 
     /// Whether messages keep the row's terminal font rather than the

@@ -11,9 +11,11 @@ use crate::{
     fonts::StyledFont,
     i18n::fl,
     icons::{AgentIcon, icon},
+    notifications::safe_text,
     overview::elapsed,
 };
 use gpui::{prelude::*, *};
+use sheprd_chat_protocol::run_step;
 use sheprd_client::protocol::AgentStatus;
 use std::time::{Instant, SystemTime};
 
@@ -33,6 +35,14 @@ impl Item {
             Kind::Finished(Some(steps)) => {
                 steps.chips.iter().map(|chip| chip.label.clone()).collect()
             }
+        }
+    }
+
+    /// The command choice `index` runs, in place of prompting the agent.
+    fn runs(&self, index: usize) -> Option<&str> {
+        match &self.kind {
+            Kind::Finished(Some(steps)) => steps.chips.get(index)?.run.as_deref(),
+            _ => None,
         }
     }
 
@@ -345,6 +355,9 @@ impl Panel {
             .enumerate()
             .map(|(index, label)| {
                 let sent = chosen == Some(index);
+                let runs = item
+                    .runs(index)
+                    .map(|line| safe_text(line, run_step::MAX_LINE));
                 let border = if sent {
                     theme.primary()
                 } else {
@@ -354,7 +367,7 @@ impl Panel {
                     .id(("inbox-choice", index))
                     .debug_selector(move || format!("inbox-choice-{index}"))
                     .role(Role::Button)
-                    .aria_label(label.clone())
+                    .aria_label(joined([Some(label.clone()), runs.clone()]))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -379,7 +392,19 @@ impl Panel {
                     }))
                     .child(keycap(style, index + 1, sent))
                     // Whole: two long answers may differ only at their end.
-                    .child(div().flex_1().min_w_0().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(label)
+                            .children(runs.map(|line| {
+                                // Word for word, as choosing it runs it at once.
+                                small(style)
+                                    .debug_selector(move || format!("inbox-choice-runs-{index}"))
+                                    .text_font(&style.mono)
+                                    .child(line)
+                            })),
+                    )
                     .when(sent && held, |row| {
                         row.child(small(style).flex_none().child(fl!("inbox-sending")))
                             .child(undo_button(style).on_click(cx.listener(

@@ -76,8 +76,9 @@ mod worktree_open_tests;
 #[cfg(test)]
 mod worktree_tests;
 
+pub(crate) use github::UnusedSignIn;
 #[cfg(test)]
-pub(crate) use github::AdditionalAccount;
+pub(crate) use github::{AdditionalAccount, SignIn};
 #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 pub(crate) use state::Cover;
 pub(crate) use {

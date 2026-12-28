@@ -896,6 +896,51 @@
   color: var(--text-ink);
 }
 
+/* Both palettes are in the page; the theme picks one, as in input.css. */
+.luau-diagram {
+  padding: 8px;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.luau-diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 480px;
+  margin: 0 auto;
+}
+
+.luau-diagram-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.luau-diagram[data-stale="true"] {
+  opacity: 0.6;
+}
+
+.luau-diagram svg.luau-diagram-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .luau-diagram svg.luau-diagram-light {
+    display: none;
+  }
+  :root:not([data-theme="light"]) .luau-diagram svg.luau-diagram-dark {
+    display: block;
+  }
+}
+
+:root[data-theme="dark"] .luau-diagram svg.luau-diagram-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .luau-diagram svg.luau-diagram-dark {
+  display: block;
+}
+
 /* Controls */
 .luau-field {
   display: flex;

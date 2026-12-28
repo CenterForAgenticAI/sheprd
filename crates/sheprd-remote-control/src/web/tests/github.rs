@@ -101,6 +101,7 @@ async fn saved_and_daemon_owned_workspaces_answer_without_desktop_or_herdr_one()
                 }],
                 rail: Default::default(),
                 recap_seen: None,
+                live: None,
                 absent: vec![crate::control::pull_requests::AbsentPullRequest {
                     workspace_id: "core:saved".into(),
                     cwd: cwd.into(),

@@ -61,6 +61,13 @@ async fn serve(
             .await
             .map_err(super::Error::Install);
     }
+    // A webhook: the relay itself dialed, with the key of this computer's
+    // webhooks address, and reaches the automation daemon and nothing else.
+    if let Some(web) = relays.web_share().filter(|web| web.takes_hooks_from(&key)) {
+        return crate::web_share::hooks::relayed(web, io)
+            .await
+            .map_err(super::Error::Webhook);
+    }
     let Served { router, state, tls } = served;
     let state = &state;
     let tunnel_keys = &relays.keys.tunnel;

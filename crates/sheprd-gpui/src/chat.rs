@@ -41,6 +41,7 @@ mod link;
 mod list;
 mod long_form;
 pub(crate) mod main_ci;
+pub(crate) mod message;
 pub(crate) mod modes;
 pub(crate) mod next_steps;
 #[cfg(feature = "mockup")]
@@ -84,6 +85,7 @@ mod text;
 mod tool_pane;
 mod tool_state;
 pub(crate) mod turns;
+mod updates;
 mod upload;
 mod user_text_file;
 pub(crate) mod view;

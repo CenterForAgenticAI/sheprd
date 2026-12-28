@@ -434,6 +434,25 @@ those apps cross the relay readable,
 so leave it off on a relay you share with people whose apps you should not
 carry.
 
+## Webhooks
+
+`RELAY_WEBHOOKS=on` (in `/opt/sheprd-relay/.env`, then `start.sh`) lets
+GitHub and other services reach the computers listening here, at
+`https://RELAY_DOMAIN/hooks/…`, so Sheprd hears of a pull request or a failed
+build within seconds (`PROTOCOL.md`, Webhooks). It needs no DNS zone, no
+Public Suffix List entry, and no listen token. Computers use it once
+**Settings > Remote control > Receive webhooks** is on and this relay is
+their first.
+
+Unlike sessions, webhooks cross the relay readable: pull request titles,
+descriptions, comments, and commit messages. The relay keeps none and logs
+none. Say so to the people who use your relay, and do not add an access log
+to the proxy: the URLs hold secrets. Droplets made before this setting log
+the URL of a request that arrives while the relay restarts: replace their
+`Caddyfile` with the current one first, then run `docker compose --env-file
+compose.env up -d --force-recreate caddy`. A relay with a web zone carries them
+unread instead, and computers then prefer that.
+
 ## Capacity and deployment notes
 
 - Budget about 1 MiB per two-sided QUIC session **plus** connection costs,

@@ -483,6 +483,7 @@ impl SheprdWindow {
                     this.open_group_menu(slot.id, event.position(), window, cx);
                 },
             ))
+            .children(self.strip_rail_controls(slot.id, cx))
             .when(ends.is_some_and(|ends| ends.trailing), |strip| {
                 // A host draws the end as its own region over this room.
                 if self.hosted {
