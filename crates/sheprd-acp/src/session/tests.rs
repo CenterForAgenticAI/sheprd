@@ -67,6 +67,7 @@ mod thread_read;
 mod threads;
 mod watch;
 mod watchdog;
+mod woken;
 mod workers;
 mod worktree_rail;
 
