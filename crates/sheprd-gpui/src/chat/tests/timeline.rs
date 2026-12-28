@@ -107,15 +107,41 @@ fn the_rail_shows_the_plan_and_changed_files_and_hides(cx: &mut TestAppContext) 
         "the composer stays beside it"
     );
 
-    let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
-    cx.simulate_click(toggle.center(), Modifiers::default());
+    // Its button is on the tab strip right above it, away from the title
+    // bar's sharing controls, and stays put as the rail comes and goes.
+    let open_toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    let controls = cx.debug_bounds("titlebar-chat").unwrap();
+    assert!(open_toggle.bottom() <= rail.top());
+    assert!(open_toggle.right() <= controls.left());
+    cx.simulate_click(open_toggle.center(), Modifiers::default());
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail").is_none());
     assert!(cx.debug_bounds("chat-plan-pill").is_some());
     let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    assert_eq!(toggle, open_toggle);
     cx.simulate_click(toggle.center(), Modifiers::default());
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail").is_some());
+}
+
+#[gpui::test]
+fn the_rail_toggle_ends_the_tab_row_under_a_title_bar(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        view.config.header_layout = crate::config::HeaderLayout::TwoRows;
+    });
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, conversation(true), cx);
+    let rail = cx.debug_bounds("chat-rail").unwrap();
+    let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    let controls = cx.debug_bounds("titlebar-chat").unwrap();
+    assert!(controls.bottom() <= toggle.top());
+    assert!(toggle.bottom() <= rail.top());
+    // The strip's last button, in the window's corner.
+    let actions = cx.debug_bounds("tab-actions").unwrap();
+    assert!(actions.right() <= toggle.left());
+    let width = view.read_with(cx, |view, _| view.viewport_width);
+    assert_eq!(f32::from(toggle.right()), width);
 }
 
 #[gpui::test]
@@ -136,7 +162,7 @@ fn empty_chat_keeps_rail_toggle_available_on_demand(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail").is_some());
     assert!(cx.debug_bounds("chat-rail-empty").is_some());
-    // The header's panel button closes it; the rail has no close of its own.
+    // The tab strip's panel button closes it; the rail has no close of its own.
     assert!(cx.debug_bounds("chat-rail-close").is_none());
     let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
     cx.simulate_click(toggle.center(), Modifiers::default());
