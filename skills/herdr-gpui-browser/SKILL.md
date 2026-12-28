@@ -60,6 +60,8 @@ requires a separate explicit request from the user.
 3. For guest UI work, capture `sheprd machine screenshot NAME /tmp/vm.png`
    and inspect that image. Use `sheprd machine click NAME X Y`,
    `sheprd machine type NAME TEXT`, and `sheprd machine key NAME cmd+s`.
+   Pipe a secret in with `sheprd machine type NAME --stdin`: TEXT shows in
+   the process list.
    Coordinates are pixels of the original guest screenshot, not the host's
    VM tab or a scaled preview. Capture again to verify the result.
 4. If the agent is unavailable or a required guest permission is missing,
