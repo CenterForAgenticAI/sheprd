@@ -1,17 +1,24 @@
 //! The automatic moves agents asked for, waiting, under way, and ended. One
 //! list for the app, as the worktrees are in no one window; it lives in
-//! memory, so quitting drops what waits.
+//! memory, so quitting drops what waits, and only [`Ledger`] remembers whom
+//! to tell.
 
 use super::{
     History, Move, Stay,
-    mover::{Ending, Hosts, Mover, Order, Running, stay_later, stop},
+    drive::epoch,
+    ledger::{Entry, Ledger},
+    mover::{Ending, Hosts, Mover, Note, Order, Running, stay_later, stop},
     reason::Reason,
 };
 use crate::{browser::Scope, dispatch::Sampling, teleport::Place, teleport::unattended::Standing};
 use gpui::{App, Global, WindowId};
-use sheprd_chat_protocol::EndpointId;
+use sheprd_chat_protocol::{CommandId, EndpointId};
 use std::{
-    sync::{Arc, mpsc},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -54,6 +61,16 @@ pub(crate) struct Terms {
     /// Whether it waits for the worktree's agents, or refuses while one
     /// works.
     pub when_idle: bool,
+    /// The command that waits for the answer, if one does. When it is gone,
+    /// nobody expects the move, so it must not start any more.
+    pub command: Option<Weak<()>>,
+}
+
+impl Terms {
+    pub(super) fn abandoned(&self) -> bool {
+        let command = self.command.as_ref();
+        command.is_some_and(|command| command.strong_count() == 0)
+    }
 }
 
 /// What a decision needs that takes a moment: every host's load, and where
@@ -62,12 +79,21 @@ pub(super) struct Check {
     pub(super) sampling: Sampling,
     pub(super) standing: mpsc::Receiver<crate::teleport::error::Result<Standing>>,
     pub(super) stood: Option<Standing>,
+    /// Stops the read, which a host that hangs would keep for minutes.
+    pub(super) cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for Check {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
 }
 
 /// A move that waits for its record.
 pub(super) struct Saving {
     pub(super) order: Box<Order>,
     pub(super) made: Move,
+    pub(super) note: Box<Note>,
     /// It is given up then.
     pub(super) until: Instant,
 }
@@ -91,6 +117,8 @@ pub(super) enum State {
 
 pub(super) struct Queued {
     pub(super) id: u64,
+    /// The ID its chat hears the end under.
+    pub(super) news: CommandId,
     pub(super) subject: Subject,
     pub(super) terms: Terms,
     pub(super) until: Instant,
@@ -120,6 +148,7 @@ pub(crate) struct Queue {
     pub(super) moves: Vec<Queued>,
     pub(super) ended: Vec<Ended>,
     pub(super) mover: Arc<dyn Mover>,
+    pub(super) ledger: Ledger,
 }
 
 impl Default for Queue {
@@ -137,6 +166,7 @@ impl Queue {
             moves: Vec::new(),
             ended: Vec::new(),
             mover,
+            ledger: Ledger::default(),
         }
     }
 
@@ -160,8 +190,15 @@ impl Queue {
         self.ended.retain(|ended| !ended.subject.same(&subject));
         let id = self.next;
         self.next += 1;
+        let news = CommandId::random();
+        // Its chat ends its turn now. A command that waits for the answer
+        // hears of a quit itself.
+        if terms.when_idle {
+            self.ledger.pen.put(Entry::new(news, &subject, epoch()));
+        }
         self.moves.push(Queued {
             id,
+            news,
             subject,
             terms,
             until: now + WAIT,
@@ -187,7 +224,14 @@ impl Queue {
     pub(super) fn end(&mut self, queued: Queued, reason: Reason, tell: bool) {
         tracing::info!(?reason, "An automatic move did not start");
         if tell && !matches!(reason, Reason::ChatGone) {
-            stay_later(self.mover.clone(), &queued.subject, &reason);
+            let note = Note {
+                pen: self.ledger.pen.clone(),
+                entry: Entry::new(queued.news, &queued.subject, epoch()),
+            };
+            let place = queued.subject.place.clone();
+            stay_later(self.mover.clone(), place, note, reason.for_agent());
+        } else {
+            self.ledger.pen.remove(queued.news);
         }
         self.finish(queued, Ending::Stayed(reason));
     }
@@ -196,9 +240,20 @@ impl Queue {
         if let Ending::Moved(moved) = &mut ending {
             moved.workspace = queued.landed;
         }
+        self.keep(queued.id, queued.subject, ending);
+    }
+
+    /// Lists a move of an earlier run, as [`super::late`] settles it.
+    pub(super) fn show(&mut self, subject: Subject, ending: Ending) {
+        let id = self.next;
+        self.next += 1;
+        self.keep(id, subject, ending);
+    }
+
+    fn keep(&mut self, id: u64, subject: Subject, ending: Ending) {
         self.ended.push(Ended {
-            id: queued.id,
-            subject: queued.subject,
+            id,
+            subject,
             ending,
         });
         let excess = self.ended.len().saturating_sub(MAX_ENDED);
@@ -212,7 +267,10 @@ impl Queue {
             return false;
         };
         if let State::Moving(running) = &self.moves[at].state {
-            stop(running);
+            stop(running, tell);
+            if !tell {
+                self.ledger.pen.remove(self.moves[at].news);
+            }
         } else {
             let queued = self.moves.remove(at);
             self.end(queued, Reason::Cancelled, tell);

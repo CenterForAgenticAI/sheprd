@@ -119,6 +119,8 @@ auto_move_hosts = ["ssh:0123456789abcdef0123456789abcdef", "local"]
 
 Only you can grant this. `sheprd config set` and `sheprd config unset` refuse these keys whoever runs them, because a command cannot tell an agent from you. That stops an agent from allowing itself with a command; it is not a sandbox. An agent with a shell runs as you and can still edit the file directly, as it can any other file of yours.
 
+Work may arrive from any device Sheprd is connected to, not only the ones you list, and its agent goes on by itself where it lands. List a device only if you trust the others with it.
+
 An allowed worktree still stays where it is when:
 
 - its device is not busy, with at least a quarter of the cores idle,
@@ -131,7 +133,7 @@ An allowed worktree still stays where it is when:
 
 A move counts from the moment it begins, so one that was refused or failed counts too. A device listed twice, such as once for each of its Herdr sessions, counts as one.
 
-Nobody reads the review of an automatic move, so Sheprd also refuses one when you would have something to decide: an agent that would lose its conversation, a program missing there, a command that would start again, a GitHub token to copy, several matching projects or one that matches by name only, or a checkout this work left there earlier. Use the Teleport dialog for those, including to bring work back.
+Nobody reads the review of an automatic move, so Sheprd also refuses one when you would have something to decide: an agent started with extra arguments or flags, an agent that would lose its conversation, a program missing there, a command that would start again, a GitHub token to copy, several matching projects or one that matches by name only, or a checkout this work left there earlier. Use the Teleport dialog for those, including to bring work back.
 
 ### What happens
 
@@ -141,7 +143,7 @@ A card in the corner shows each move while it waits and while it runs, with **Ca
 
 Sheprd then sends the chat one message, marked as coming from Sheprd and not from you: where it runs now and to continue, or why it stayed. A move that is refused or fails leaves everything running where it was and is not tried again by itself.
 
-Quitting Sheprd drops moves that wait. `sheprd teleport status` shows a worktree's move, `sheprd teleport cancel` drops it, and `sheprd teleport --to auto --dry-run` says what would be decided now without moving anything.
+Quitting Sheprd drops moves that wait or have not finished; their chats hear that the next time Sheprd runs, and go on where they are. A move that had already arrived is not undone: its chat is told to go on there, unless the first device may have gone on too. `sheprd teleport status` shows a worktree's move, `sheprd teleport cancel` drops it, and `sheprd teleport --to auto --dry-run` says what would be decided now without moving anything.
 
 Room is counted as in Smart Dispatch below, without the preference for the device on screen or for the ones you used before. Moves you make yourself count towards none of these limits. A worktree is recognised on every device by its repository and branch, so renaming its branch starts its limits again.
 

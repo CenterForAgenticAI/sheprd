@@ -124,16 +124,40 @@ pub(in crate::teleport) fn persist(
     scope: &Scope,
     outcome: &Outcome,
 ) -> sheprd_remote::teleport::error::Result<()> {
+    persist_with(scope, outcome, || Ok(()))
+}
+
+/// [`persist`], and `then`, which the arrival counts for nothing without:
+/// what it wrote is taken back when `then` fails.
+pub(in crate::teleport) fn persist_with(
+    scope: &Scope,
+    outcome: &Outcome,
+    then: impl FnOnce() -> sheprd_remote::teleport::error::Result<()>,
+) -> sheprd_remote::teleport::error::Result<()> {
     if outcome.core_tabs.is_empty() {
-        return Ok(());
+        return then();
     }
     let directory = directory().ok_or(arrival::Error::Unavailable)?;
+    persist_in(&directory, scope, outcome, then)
+}
+
+fn persist_in(
+    directory: &std::path::Path,
+    scope: &Scope,
+    outcome: &Outcome,
+    then: impl FnOnce() -> sheprd_remote::teleport::error::Result<()>,
+) -> sheprd_remote::teleport::error::Result<()> {
     let receipt = Receipt::new(scope.as_str(), outcome);
-    let path = arrival::save(&directory, &receipt)?;
+    let path = arrival::save(directory, &receipt)?;
     // The finished move opens these tabs itself; recovery must not reopen
     // them after the user closes one.
-    adopt(path, scope.clone(), receipt);
-    Ok(())
+    adopt(path.clone(), scope.clone(), receipt);
+    then().inspect_err(|_| {
+        if let Err(error) = std::fs::remove_file(&path) {
+            tracing::warn!(%error, "Could not take back a Teleport arrival");
+        }
+        adopted().remove(&path);
+    })
 }
 
 impl Recovery {

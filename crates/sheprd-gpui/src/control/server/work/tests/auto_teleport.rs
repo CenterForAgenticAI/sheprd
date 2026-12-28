@@ -223,3 +223,34 @@ fn no_reply_carries_what_a_host_printed(cx: &mut gpui::TestAppContext) {
     assert!(response.contains("stayed"), "{response}");
     assert!(!response.contains(printed), "{response}");
 }
+
+/// A parked command that timed out, or whose caller left, is dropped: its
+/// move must not start later, when nobody expects it.
+#[gpui::test]
+fn a_move_is_dropped_with_the_command_that_waited(cx: &mut gpui::TestAppContext) {
+    let (view, cx, caller) = chat_window(cx);
+    cx.update(|_, cx| crate::teleport::auto::hosts_that_print(cx));
+    let at_once = AutoTeleport {
+        yes: true,
+        ..AutoTeleport::default()
+    };
+    let asked = view.update(cx, |view, cx| {
+        let shown = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        shown.agents[0].agent_status = sheprd_client::protocol::AgentStatus::Idle;
+        ask(view, &caller, at_once, cx)
+    });
+    let state = |cx: &mut gpui::VisualTestContext| {
+        let response = view.update(cx, |view, cx| status(view, &caller, cx));
+        match response {
+            Response::Work {
+                reply: Reply::TeleportMove { moving },
+            } => moving.unwrap().state,
+            response => panic!("{response:?}"),
+        }
+    };
+    assert!(matches!(asked, Asked::Later(_)));
+    assert_eq!(state(cx), TeleportState::Queued);
+    drop(asked);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.poll_auto_moves(window, cx)));
+    assert_eq!(state(cx), TeleportState::Stayed);
+}

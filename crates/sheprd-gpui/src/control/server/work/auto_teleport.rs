@@ -18,7 +18,10 @@ use crate::{
     },
 };
 use gpui::{App, Context, Window};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// A command that waits for the app to decide.
 pub(crate) struct Asking {
@@ -41,8 +44,13 @@ enum What {
     Describe(Deciding),
     /// No `--yes`: the dialog opens on the host decided on.
     Dialog(Deciding),
-    /// `--yes` without `--when-idle`: until it starts or is refused.
-    Move { id: u64, subject: Subject },
+    /// `--yes` without `--when-idle`: until it starts or is refused. The move
+    /// starts only while `_waits` is held, so not once this gave up.
+    Move {
+        id: u64,
+        subject: Subject,
+        _waits: Arc<()>,
+    },
 }
 
 /// What a request gets now, or later.
@@ -109,7 +117,12 @@ fn begin(
         let host = label.clone();
         return Err(refused(auto::Reason::NotAllowed { host }.localize()));
     }
-    let terms = Terms { host, when_idle };
+    let waits = Arc::new(());
+    let terms = Terms {
+        host,
+        when_idle,
+        command: (!when_idle).then(|| Arc::downgrade(&waits)),
+    };
     if dry_run || !yes {
         let deciding = Deciding::start(view, subject, terms, cx);
         let what = if dry_run {
@@ -140,11 +153,15 @@ fn begin(
         })?;
     if when_idle {
         return Ok(Asked::Now(Response::done(format!(
-            "Queued: {branch} moves to {to} once every agent in its worktree is idle, if there is still reason to. End your turn now; this chat is told how it went and goes on there or here. It is dropped after 30 minutes or when Sheprd quits. `sheprd teleport cancel` drops it."
+            "Queued: {branch} moves to {to} once every agent in its worktree is idle, if there is still reason to. End your turn now; this chat is told how it went and goes on there or here. It is dropped after 30 minutes or when Sheprd quits, which this chat hears once Sheprd runs again. `sheprd teleport cancel` drops it."
         ))));
     }
     Ok(Asked::Later(Asking {
-        what: Box::new(What::Move { id, subject }),
+        what: Box::new(What::Move {
+            id,
+            subject,
+            _waits: waits,
+        }),
     }))
 }
 
@@ -225,7 +242,7 @@ impl Asking {
                     flows::teleport(view, caller, &id, window, cx)
                 }
             }),
-            What::Move { id, subject } => {
+            What::Move { id, subject, .. } => {
                 let found = auto::status(&subject.scope, &subject.workspace, cx);
                 let Some((_, now)) = found.filter(|(found, _)| found == id) else {
                     return Some(refused("The move was dismissed"));
@@ -282,7 +299,7 @@ pub(super) fn serve(
         },
         Response::error(
             ErrorCode::Timeout,
-            "The hosts were not read in time; see `sheprd teleport status` before trying again",
+            "The hosts were not read in time, so nothing moves; try again later",
         ),
         cx,
     );

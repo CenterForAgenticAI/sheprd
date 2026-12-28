@@ -6,12 +6,15 @@
 //!
 //! An agent asks for a move with `sheprd teleport --to auto --when-idle
 //! --yes`. [`queue`] holds it until the worktree is idle, [`drive`] decides
-//! and starts it from a window's tick, and [`mover`] carries it out.
+//! and starts it from a window's tick, and [`mover`] carries it out. After a
+//! quit or a crash [`late`] tells the chats [`ledger`] still lists.
 // i18n: migrated
 
 mod ask;
 mod drive;
 mod history;
+mod late;
+mod ledger;
 mod mover;
 mod notice;
 mod queue;
@@ -24,6 +27,7 @@ mod tests;
 
 pub(crate) use ask::{Deciding, cancel, status};
 pub(crate) use history::{History, Move, Worktree};
+pub(crate) use ledger::Ledger;
 pub(crate) use queue::{Full, Subject, Terms, landed, moving};
 pub(crate) use reason::Reason;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
@@ -80,6 +84,9 @@ pub(crate) enum Stay {
     /// Earlier moves are unknown, or this one cannot be saved, so no limit
     /// could be kept.
     HistoryUnavailable,
+    /// The repository, branch or a host has no name the limits can be kept
+    /// by. The record itself is fine.
+    Unnamed,
     /// A move of it began less than [`COOLDOWN`] ago, wherever it ended.
     Cooldown { minutes_left: u64 },
     /// [`DAILY_MOVES`] moves of it began within a [`DAY`].

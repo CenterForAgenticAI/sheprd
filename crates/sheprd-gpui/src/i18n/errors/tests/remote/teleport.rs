@@ -122,6 +122,10 @@ fn everything_a_person_would_decide_has_a_message() {
     let host = || "build-box".to_owned();
     let program = || "claude".to_owned();
     let refusals = [
+        Refusal::Arguments {
+            program: program(),
+            host: host(),
+        },
         Refusal::AskerStays,
         Refusal::CommandAgain {
             program: program(),

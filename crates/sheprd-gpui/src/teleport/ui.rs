@@ -29,7 +29,7 @@ use crate::{
 };
 use files::Scan;
 use gpui::{prelude::*, *};
-pub(super) use recovery::persist;
+pub(super) use recovery::{persist, persist_with};
 pub(crate) use room::NoRoom;
 pub(super) use room::Room;
 use sheprd_backend::TerminalBackend;
@@ -415,7 +415,7 @@ impl SheprdWindow {
         }
         if retired {
             let scope = self.endpoint_scope(&source.place.endpoint_id);
-            self.retire_kept_source(&source, scope, cx);
+            self.retire_kept_source(&source, scope, true, cx);
         }
         let outcome = match result {
             Ok(outcome) => outcome,

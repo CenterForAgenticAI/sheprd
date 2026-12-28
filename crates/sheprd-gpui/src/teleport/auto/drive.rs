@@ -5,7 +5,8 @@
 
 use super::{
     History, Move, Request, Stay, Worktree, decide,
-    mover::{Ending, Order, Running, stand},
+    ledger::{Entry, Stage},
+    mover::{Ending, Note, Order, Running, stand},
     queue::{self, Check, Full, Queue, Queued, Saving, State, Subject, Terms},
     reason::Reason,
 };
@@ -25,7 +26,7 @@ use gpui::{App, Context, Window};
 use sheprd_backend::AgentStatus;
 use sheprd_chat_protocol::EndpointId;
 use std::{
-    sync::mpsc::TryRecvError,
+    sync::{Arc, atomic::AtomicBool, mpsc::TryRecvError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -106,6 +107,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.tell_late(now, cx);
         let ids: Vec<u64> = match cx.try_global::<Queue>() {
             Some(queue) => queue.moves.iter().map(|queued| queued.id).collect(),
             None => return,
@@ -151,12 +153,16 @@ impl SheprdWindow {
             let State::Saving(saving) = std::mem::replace(&mut queued.state, WAITING) else {
                 return Next::Keep;
             };
-            let (state, stay) = self.start_saved_move(saving, now, cx);
+            let abandoned = queued.terms.abandoned();
+            let (state, stay) = self.start_saved_move(saving, abandoned, now, cx);
             if matches!(state, State::Moving(_)) {
                 cx.refresh_windows();
             }
             queued.state = state;
             return stay.map_or(Next::Keep, Next::End);
+        }
+        if queued.terms.abandoned() {
+            return Next::End(Reason::Abandoned);
         }
         // The settings as they are now, not as they were when it was queued.
         if !self.config.teleport.auto_moves {
@@ -316,6 +322,13 @@ impl SheprdWindow {
             .is_some_and(|seen| seen.idle)
     }
 
+    /// Whether an agent there says it works. Not saying so is no proof that
+    /// none does.
+    pub(super) fn auto_move_works(&self, subject: &Subject, cx: &App) -> bool {
+        self.auto_move_seen(subject, cx)
+            .is_some_and(|seen| !seen.idle)
+    }
+
     /// Whether a move started in a dialog runs, in any window.
     fn dialog_moves(&self, window: &Window, cx: &App) -> bool {
         let own = window.window_handle().window_id();
@@ -335,11 +348,13 @@ impl SheprdWindow {
         cx: &mut App,
     ) -> Check {
         let mover = cx.default_global::<Queue>().mover.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
         Check {
             // The real time: only load sampled after it counts.
             sampling: self.request_host_loads(Instant::now()),
-            standing: stand(mover, subject.clone(), chats),
+            standing: stand(mover, subject.clone(), chats, cancelled.clone()),
             stood: None,
+            cancelled,
         }
     }
 
@@ -397,8 +412,7 @@ impl SheprdWindow {
             });
         }
         // One that cannot be told apart later could move without limit.
-        let worktree =
-            Worktree::new(&standing.identity, &subject.branch).ok_or(Stay::HistoryUnavailable)?;
+        let worktree = Worktree::new(&standing.identity, &subject.branch).ok_or(Stay::Unnamed)?;
         let target = decide(&Request {
             settings: &self.config.teleport,
             hosts: &hosts,
@@ -479,12 +493,25 @@ impl SheprdWindow {
             to_machine: Some(order.host.place.host.machine_identity()),
             at: epoch(),
         };
-        if !cx.default_global::<History>().record(made.clone()) {
-            return Err(Stay::HistoryUnavailable.into());
+        let history = cx.default_global::<History>();
+        if !history.record(made.clone()) {
+            // With a history to keep it in, it is the names that do not fit.
+            let stay = if history.moves().is_none() {
+                Stay::HistoryUnavailable
+            } else {
+                Stay::Unnamed
+            };
+            return Err(stay.into());
         }
+        let mut entry = Entry::new(queued.news, subject, epoch());
+        entry.stage = Stage::Started {
+            host: order.host.place.label.clone(),
+        };
+        let pen = cx.global::<Queue>().ledger.pen.clone();
         Ok(Saving {
             order: Box::new(order),
             made,
+            note: Box::new(Note { pen, entry }),
             until: now + SAVE_WAIT,
         })
     }
@@ -494,11 +521,14 @@ impl SheprdWindow {
     fn start_saved_move(
         &self,
         saving: Saving,
+        abandoned: bool,
         now: Instant,
         cx: &mut App,
     ) -> (State, Option<Reason>) {
         let settings = &self.config.teleport;
-        let stay = if !settings.auto_moves {
+        let stay = if abandoned {
+            Some(Reason::Abandoned)
+        } else if !settings.auto_moves {
             Some(Reason::from(Stay::Off))
         } else if !settings.allows(&saving.made.to) {
             let host = saving.order.host.place.label.clone();
@@ -506,7 +536,9 @@ impl SheprdWindow {
         } else if cx.default_global::<History>().saved(now) {
             let unclaimed = cx.default_global::<Unclaimed>().clone();
             let mover = cx.global::<Queue>().mover.clone();
-            match Running::start(mover, *saving.order, unclaimed) {
+            // From here on a command has its answer, and the chat is told.
+            saving.note.pen.put(saving.note.entry.clone());
+            match Running::start(mover, *saving.order, *saving.note, unclaimed) {
                 Ok(running) => return (State::Moving(running), None),
                 Err(error) => {
                     cx.default_global::<History>().withdraw(&saving.made);
@@ -601,7 +633,8 @@ impl SheprdWindow {
     }
 }
 
-fn epoch() -> u64 {
+/// Seconds since the Unix epoch.
+pub(super) fn epoch() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())

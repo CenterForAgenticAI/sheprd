@@ -8,6 +8,7 @@ impl Localize for Stay {
         match self {
             Self::Off => fl!("teleport-stay-off"),
             Self::HistoryUnavailable => fl!("teleport-stay-history"),
+            Self::Unnamed => fl!("teleport-stay-unnamed"),
             Self::Cooldown { minutes_left } => {
                 fl!("teleport-stay-cooldown", minutes = *minutes_left)
             }

@@ -180,6 +180,7 @@ pub(super) fn moved_detail(moved: &Moved, from: &str, error: impl Fn(&Error) -> 
         None => {}
         Some(Untold::Failed) => lines.push(fl!("teleport-auto-untold")),
         Some(Untold::WentOnHere) => lines.push(fl!("teleport-auto-went-on", host = from)),
+        Some(Untold::Unsure) => lines.push(fl!("teleport-auto-unsure", host = from)),
     }
     lines.extend(
         moved

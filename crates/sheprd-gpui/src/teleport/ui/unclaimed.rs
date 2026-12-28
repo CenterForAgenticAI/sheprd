@@ -134,7 +134,9 @@ impl SheprdWindow {
                 self.mark_teleport(&handover.source, &outcome, &handover.label, workspace);
             }
             if outcome.source_retired {
-                self.retire_kept_source(&handover.source, handover.source_scope, cx);
+                // Nobody asked to look at a move nobody started in a window.
+                let focus = handover.auto.is_none();
+                self.retire_kept_source(&handover.source, handover.source_scope, focus, cx);
             }
             if let (Some(id), Some(workspace)) = (handover.auto, workspace) {
                 crate::teleport::auto::landed(id, workspace, cx);
@@ -271,11 +273,12 @@ impl SheprdWindow {
     }
 
     /// Leaves one idle shell in a kept source workspace whose programs the
-    /// move stopped, as the move does in a Herdr 1 one.
+    /// move stopped, as the move does in a Herdr 1 one. `focus` shows it.
     pub(super) fn retire_kept_source(
         &mut self,
         source: &Source,
         scope: Scope,
+        focus: bool,
         cx: &mut Context<Self>,
     ) {
         let Keeping::App { checkout } = &source.keeping else {
@@ -288,7 +291,7 @@ impl SheprdWindow {
         let workspace = source.workspace_id.clone();
         self.start_core_program(
             Purpose::Tab {
-                focus: true,
+                focus,
                 group: None,
                 scope,
                 workspace,

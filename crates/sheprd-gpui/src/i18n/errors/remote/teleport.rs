@@ -185,6 +185,11 @@ impl Localize for Error {
 impl Localize for Refusal {
     fn localize(&self) -> String {
         match self {
+            Self::Arguments { program, host } => fl!(
+                "error-remote-teleport-unattended-arguments",
+                program = program.as_str(),
+                host = host.as_str()
+            ),
             Self::AskerStays => fl!("error-remote-teleport-unattended-asker"),
             Self::CommandAgain { program, host } => fl!(
                 "error-remote-teleport-unattended-command",

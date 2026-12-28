@@ -62,7 +62,7 @@ error-remote-teleport-tmux-missing = 작업이 열릴 { $host }에서 tmux를 �
 error-remote-teleport-tab-too-large = 패인 { $panes }개짜리 탭은 Herdr 2에서 열 수 없습니다. Herdr 2는 탭 하나에 { $most }개까지 담습니다
 error-remote-teleport-pane-gone = 패인이 호스트에서 더 이상 열려 있지 않습니다
 error-remote-teleport-repository-not-open = { $host }에서 저장소가 열려 있지 않습니다
-error-remote-teleport-source-moved = 검토한 뒤 여기 체크아웃에 새 커밋이 생겼습니다. 옮기기를 다시 검토하세요
+error-remote-teleport-source-moved = 검토한 뒤 여기 체크아웃이 바뀌었습니다. 옮기기를 다시 검토하세요
 error-remote-teleport-outside-checkout = 패인이 워크스페이스 체크아웃 밖인 { $path }에 있습니다. 먼저 체크아웃 안으로 돌아가세요
 error-remote-teleport-destination-directory-missing = 대상에 { $path } 폴더가 없습니다. 옮기기 전에 그곳에 만드세요(파일은 복사하지 않습니다)
 error-remote-teleport-outside-home = 패인이 호스트 홈 폴더 밖인 { $path }에 있습니다. 홈 기준 폴더만 옮길 수 있습니다
@@ -88,6 +88,7 @@ error-remote-teleport-invalid-token = GitHub CLI가 예상과 다른 토큰을 �
 error-remote-teleport-cancelled = Teleport를 취소했습니다
 error-remote-teleport-ignored-files = 무시된 파일 목록 또는 전송 크기가 올바르지 않습니다.
 
+error-remote-teleport-unattended-arguments = { $program }이(가) 추가 인수로 시작되었으며, 이 인수가 { $host }(으)로 함께 전달됩니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.
 error-remote-teleport-unattended-asker = 요청한 채팅이 함께 이동하지 않아 그곳에서 작업을 이어갈 수 없습니다.
 error-remote-teleport-unattended-command = { $host }에서 { $program }이(가) 다시 시작됩니다. 이 결정은 사람이 텔레포트 대화 상자에서 합니다.
 error-remote-teleport-unattended-github = { $host }에서 GitHub 저장소에 연결할 수 없습니다.

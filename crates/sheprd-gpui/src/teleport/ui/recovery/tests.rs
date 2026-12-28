@@ -131,3 +131,30 @@ fn arrival_tabs_a_limit_left_out_open_once_room_is_freed(cx: &mut TestAppContext
         assert!(!held(&freed, cx), "the closed arrival stays closed");
     });
 }
+
+/// A move that fails after its arrival was written ends the programs it
+/// started, so no later start may open tabs for them.
+#[test]
+fn an_arrival_that_does_not_count_is_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let terminal = TerminalId::new("t-taken-back").unwrap();
+    let outcome = Outcome {
+        chats: Vec::new(),
+        source_retired: false,
+        endpoint_id: "local".into(),
+        workspace: Landed::Workspace("w1".into()),
+        repo_key: "/taken/.git".into(),
+        branch: "back".into(),
+        warnings: Vec::new(),
+        core_tabs: vec![Panes::single(terminal.clone())],
+    };
+    let scope = Scope::endpoint("local");
+    let failed = persist_in(dir.path(), &scope, &outcome, || {
+        assert_eq!(arrival::load(dir.path()).unwrap().len(), 1);
+        Err(Error::SourceMoved)
+    });
+    assert!(matches!(failed, Err(Error::SourceMoved)));
+    assert!(arrival::load(dir.path()).unwrap().is_empty());
+    let kept = |adopted: &Adopted| adopted.terminals.contains(&terminal);
+    assert!(!adopted().values().any(kept));
+}

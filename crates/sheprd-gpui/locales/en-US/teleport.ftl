@@ -118,6 +118,7 @@ teleport-change-host = Change host
 # a device's name.
 teleport-stay-off = Automatic moves are off. The person can allow them in Settings > General > Automatic moves.
 teleport-stay-history = The record of earlier automatic moves cannot be read or saved, so nothing moves. The person can check that Sheprd’s state folder can be written to. If automatic-moves.json in it is damaged, quitting Sheprd and deleting that file starts a new record, but also clears the limits kept from the last 24 hours.
+teleport-stay-unnamed = Sheprd cannot tell this worktree’s moves apart, because its repository, branch or a device has no name or one that is too long. So its limits cannot be kept, and it does not move by itself.
 teleport-stay-cooldown = An automatic move of this worktree began a short time ago, whether or not it finished. Another one can begin in { $minutes ->
     [one] { $minutes } minute
    *[other] { $minutes } minutes
@@ -146,6 +147,7 @@ teleport-auto-moved = { $worktree } now runs on { $host }
 teleport-auto-moved-detail = Build caches and ignored files stayed on { $host }.
 teleport-auto-untold = Its chat could not be told that it moved. Open it and ask the agent to go on.
 teleport-auto-went-on = Work went on in the chat on { $host } during the move, so both copies are open. The agent on the new device was not asked to go on.
+teleport-auto-unsure = Sheprd could not check whether work went on in the chat on { $host }, so both copies may be open. The agent on the new device was not asked to go on. Look at both, then go on in one of them.
 teleport-auto-stayed = { $worktree } did not move
 teleport-auto-dismiss = Dismiss
 teleport-auto-show = Show
@@ -155,6 +157,8 @@ teleport-auto-working = An agent in this worktree is still working. Add --when-i
 teleport-auto-expired = The worktree was not ready to move within 30 minutes, so the move was dropped.
 teleport-auto-chat-gone = The chat that asked for the move is no longer open there.
 teleport-auto-cancelled = The move was cancelled.
+teleport-auto-abandoned = The command that asked for the move stopped waiting for the answer, so the worktree stays.
+teleport-auto-quit = Sheprd quit before the move was done, so the worktree stays.
 teleport-auto-failed = The move failed.
 teleport-auto-failed-step = The move failed at this step: { $step }
 teleport-auto-copy-left = { $error } A new worktree that nothing uses may remain on { $host }.

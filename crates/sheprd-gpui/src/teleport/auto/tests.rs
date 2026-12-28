@@ -6,11 +6,17 @@ use crate::{
     teleport::remote::{RemoteId, RepoIdentity},
 };
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod endings;
 mod history;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod moves;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use moves::hosts_that_print;
+mod restart;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod scene;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use scene::hosts_that_print;
 
 const NOW: u64 = 1_800_000_000;
 const MINUTE: u64 = 60;
@@ -414,6 +420,7 @@ fn every_reason_to_stay_has_its_own_words() {
         Stay::NoClearGain,
         Stay::WouldReturn { host: host() },
         Stay::HostTaken { host: host() },
+        Stay::Unnamed,
     ]
     .iter()
     .map(Localize::localize)

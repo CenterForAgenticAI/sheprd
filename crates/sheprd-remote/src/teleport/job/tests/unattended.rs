@@ -1,14 +1,26 @@
 //! What a move nobody reviews refuses, and what it tells the chat that asked.
 
 use super::{
-    chat::{ENDPOINT, chat, start, state},
+    chat::{ENDPOINT, chat as chat_with_arguments, start, state},
     *,
 };
+use crate::teleport::snapshot::AgentSession;
 use crate::teleport::unattended::{Refusal, check, sole, standing, tell, tells};
 use sheprd_chat_protocol::{CommandId, MoveNews};
 
 fn asker() -> EndpointId {
     ENDPOINT.parse().unwrap()
+}
+
+/// The chat, started without arguments of its own as most are.
+fn chat(source: &Path, destination: &Path) {
+    chat_with_arguments(source, destination);
+    for file in [source.join("get-t1"), destination.join("agent")] {
+        let mut terminal: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        terminal["foreground"]["argv"] = serde_json::json!(["/apps/sheprd-acp", "codex"]);
+        write(&file, terminal.to_string());
+    }
 }
 
 fn running() -> AtomicBool {
@@ -84,6 +96,40 @@ fn everything_a_person_should_decide_is_refused() {
     assert_eq!(refused(&token), Refusal::GitHubToken { host: host() });
     token.review.github = GitHubAccess::Unavailable;
     assert_eq!(refused(&token), Refusal::GitHubUnavailable { host: host() });
+}
+
+#[test]
+fn arguments_nobody_saw_start_nothing_on_another_host() {
+    let refusal = Refusal::Arguments {
+        program: "codex".into(),
+        host: "Destination".into(),
+    };
+    let fixture = || Fixture::prepared(chat_with_arguments).unwrap();
+    assert_eq!(refused(&fixture()), refusal);
+    let afresh = Action::NewChat(sheprd_chat_protocol::Agent::Codex);
+    assert_eq!(refused(&with(fixture(), afresh)), refusal);
+
+    // A terminal agent beside the chat, whose flags would go along too.
+    let beside = |flags: &[&str]| {
+        let mut fixture = Fixture::prepared(chat).unwrap();
+        let mut pane = fixture.review.tabs[0].panes[0].clone();
+        pane.work = Work::Session {
+            agent: AgentKind::Codex,
+            session: AgentSession {
+                source: "test".into(),
+                agent: "codex".into(),
+                kind: SessionKind::Id,
+                value: "session-2".into(),
+            },
+            flags: flags.iter().map(|flag| (*flag).to_owned()).collect(),
+        };
+        pane.action = Action::Resume(AgentKind::Codex);
+        fixture.review.tabs[0].panes.push(pane);
+        fixture
+    };
+    assert_eq!(refused(&beside(&["--yolo"])), refusal);
+    let bare = beside(&[]);
+    check(&bare.destination, &bare.review, &asker()).unwrap();
 }
 
 #[test]

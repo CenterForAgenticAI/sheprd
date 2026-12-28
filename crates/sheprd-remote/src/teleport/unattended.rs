@@ -11,13 +11,18 @@ use super::{
     launch::Work,
     remote::{MatchReason, RepoIdentity},
 };
-use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews};
+use sheprd_chat_protocol::{CommandId, EndpointId, MoveNews, thread::transfer::Live};
 use std::sync::atomic::AtomicBool;
 
 /// What a person would have to decide.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Refusal {
     // keep-sorted start
+    /// The dialog shows them. Nobody would see what the source says they are.
+    #[error(
+        "{program} was started with extra arguments, which would go along to {host}. A person decides that in the Teleport dialog."
+    )]
+    Arguments { program: String, host: String },
     #[error("The chat that asked would not go along, so nobody could go on with the work there.")]
     AskerStays,
     #[error("{program} would start again on {host}. A person decides that in the Teleport dialog.")]
@@ -74,6 +79,21 @@ pub fn check(destination: &Candidate, review: &Review, asker: &EndpointId) -> Re
     for pane in review.panes() {
         // i18n: data
         let program = || pane.work.program().unwrap_or("shell").to_owned();
+        let arguments = match &pane.work {
+            Work::Chat(chat) => chat.arguments(),
+            Work::Session { flags, .. } => flags,
+            Work::Shell | Work::Agent { .. } | Work::Command(_) => &[],
+        };
+        let starts = matches!(
+            &pane.action,
+            Action::Resume(_) | Action::ResumeChat(_) | Action::NewChat(_)
+        );
+        if starts && !arguments.is_empty() {
+            return Err(Refusal::Arguments {
+                program: program(),
+                host: host(),
+            });
+        }
         match &pane.action {
             Action::Shell | Action::Resume(_) => {}
             Action::ResumeChat(_) => {
@@ -161,6 +181,11 @@ pub fn standing(
         },
         idle,
     })
+}
+
+/// What the chat at `endpoint` on `place` says of itself now.
+pub fn live(place: &Place, endpoint: &EndpointId, cancelled: &AtomicBool) -> Result<Live> {
+    chat::live(place, Step::Discover, endpoint, cancelled)
 }
 
 /// Tells the chat at `endpoint` on `place` the news. The chat takes one `id`
