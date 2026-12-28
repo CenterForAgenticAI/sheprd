@@ -244,6 +244,7 @@ pub async fn dial(
 /// ([`crate::hooks`]), which the relay derived itself, so there is no proof
 /// to check. The session counts against the computer that asked for the
 /// webhook, never against the sender, whose address many computers share.
+/// What it carries counts against neither: the computer did not send it.
 pub async fn deliver(
     hub: &Arc<Hub>,
     route: RouteId,
@@ -258,7 +259,10 @@ pub async fn deliver(
         return Err(refuse(Status::Offline, Dial::Offline));
     };
     match hub.dial(route, *key, address) {
-        Ok(Ok(waiting)) => settle(hub, waiting, arrived).await,
+        Ok(Ok(mut waiting)) => {
+            waiting.slot.hook = true;
+            settle(hub, waiting, arrived).await
+        }
         Ok(Err(DialRefusal::Busy)) => Err(refuse(Status::Busy, Dial::Busy)),
         Ok(Err(DialRefusal::Offline | DialRefusal::Unauthorized)) => {
             Err(refuse(Status::Offline, Dial::Offline))

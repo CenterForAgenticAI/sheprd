@@ -291,3 +291,34 @@ async fn made_up_addresses_are_held_back_and_one_that_worked_is_not() {
     assert_eq!(send(&app, html()).await, 415);
     assert!(!hub.is_banned("127.0.0.1".parse().unwrap()));
 }
+
+#[tokio::test]
+async fn a_computer_is_not_charged_for_the_webhooks_it_is_sent() {
+    let options = Options {
+        webhooks: true,
+        public_host: Some("relay.example".into()),
+        limits: Limits {
+            max_transfer_per_hour: 100 * 1024,
+            ..Limits::default()
+        },
+        ..Options::default()
+    };
+    let (app, hub) = app(&options, None).unwrap();
+    let app = app.layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 443))));
+    let route = RouteId::from_bytes([1; 32]);
+    let computer = "203.0.113.90".parse().unwrap();
+    let mut listener = hub.register(route, computer).unwrap();
+    listener.set_dial_keys(&[public(&hooks_dial_key(&SECRET))]);
+    // Six times its hourly budget, past what bans an address that sent it.
+    for _ in 0..2 {
+        let app = app.clone();
+        let request = post(&address(&route), "application/json", vec![b'x'; 300 * 1024]);
+        let sent = tokio::spawn(async move { send(&app, request).await });
+        let (end, ..) = accept(&hub, &mut listener).await;
+        reply(end, 202).await;
+        assert_eq!(sent.await.unwrap(), 202);
+        sessions(&hub, 0).await;
+    }
+    assert!(!hub.over_budget(computer));
+    assert!(!hub.is_banned(computer));
+}
