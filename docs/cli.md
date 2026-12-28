@@ -319,8 +319,9 @@ that chat.
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
-| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand, and the CPU use it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the CPU](#waiting-for-the-cpu)) |
-| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a review, comment, or conflict, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
+| `chat pr comments URL [--outside]` | Print the open comments and reviews on a pull request, oldest first and quoted, by people the project trusts and known review bots, for an agent to read instead of `gh pr view --comments`. Everyone else's are counted, not shown; `--outside` prints those instead, for when the person asks (see [Whose comments reach the agent](#whose-comments-reach-the-agent)). Reads GitHub with `gh`, so it works outside a chat. `--json` returns `url`, `comments` (each with `kind`, `author`, `verdict`, `path`, `line`, `created_at`, `url`, `body`, `quotes`, and `cut`), `outside`, `withheld`, `resolved_threads`, and `truncated`. Exits 4 when there are none, 5 when GitHub shows no such pull request, 7 when it takes over 30 seconds, and 2 for an address that is not a GitHub pull request |
+| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand and how many comments from outside the project it was not told of (`outside` in `--json`), and the CPU use it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the CPU](#waiting-for-the-cpu)) |
+| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a conflict, on a review or comment by someone the project trusts, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
 | `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the CPU](#waiting-for-the-cpu)) |
 | `chat watch stop [URL\|cpu]` | Stop watching a pull request, stop waiting for the CPU, or, with neither named, stop everything; a stopped one is not watched again when the agent pushes to it |
 | `chat rail [list] [TARGET]` | List the panels that were added to a chat's right sidebar. `TARGET` is `--pane ID`, `--cwd PATH`, or `--worktree`, else your own chat (see [Panels in a chat's right sidebar](#panels-in-a-chats-right-sidebar)). Exits 4 when there are none |
@@ -1735,8 +1736,8 @@ agent's finished commands: `gh pr create`, `edit`, `merge`, `comment`,
 request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
 most 64 a chat.
 
-`gh pr view`, `diff`, `checks`, and `checkout`, and a `gh api` `GET` of
-`repos/OWNER/REPO/pulls/N`, list a pull request as `viewed`, while the chat
+`gh pr view`, `diff`, `checks`, and `checkout`, a `gh api` `GET` of
+`repos/OWNER/REPO/pulls/N`, and `sheprd chat pr comments` list a pull request as `viewed`, while the chat
 has fewer than 32. Reading one the chat already lists changes nothing.
 Automations, Greptile, and the phone's "finished" notification leave out one
 only read.
@@ -1802,8 +1803,9 @@ A `sheprd-acp` chat watches every pull request its agent creates or pushes
 to, and any its agent names with `sheprd chat watch pr URL`, and wakes the
 agent with a prompt instead of having the person ask for an update:
 
-- when a check fails, a reviewer approves or requests changes, someone other
-  than the `gh` account reviews, comments, or replies on code lines,
+- when a check fails, a reviewer approves or requests changes, someone the
+  project trusts, other than the `gh` account, reviews, comments, or replies
+  on code lines (see [below](#whose-comments-reach-the-agent)),
   Greptile edits a comment it already posted (how it reports a new review of
   the same pull request, told with its confidence score), or the branch
   starts to conflict, gathered for 20 seconds;
@@ -1816,11 +1818,42 @@ checks run and for ten minutes after the agent pushes or comments, as with
 `@greptileai review`, every two minutes after, which spends none of the
 agent's tokens; the side rail lists each watch under **Watching**. The prompt
 says that the person did not write it, and gathers with others while the
-agent works. It names no check or account, and a score is only a digit, so
-nobody who writes a repository's workflows or comments on it words the
-agent's prompt; the agent reads them with `gh`. A watch ends at a merge or
+agent works. It names no check, no account but known review bots', and a score
+is only a digit, so nobody who writes a repository's workflows or comments on
+it words the agent's prompt; the agent reads them with
+`sheprd chat pr comments URL`. A watch ends at a merge or
 close, with `sheprd chat watch stop`, or a day after
 the last push; it lasts as long as the chat's program runs.
+
+### Whose comments reach the agent
+
+Anyone can comment on or approve a pull request of a public repository, and an
+agent that reads a comment may do what it says. So only these wake a chat's
+agent, and only theirs show in `sheprd chat pr comments URL`:
+
+- people GitHub lists as the repository's owner, a member of its
+  organization, or a collaborator;
+- review bots known by their exact GitHub App: Greptile, CodeRabbit, Codex,
+  Copilot, Cursor, Claude, and Gemini Code Assist. In a thread on code lines,
+  a bot's comment after an outsider's counts as outside, as it may answer them.
+
+Everyone else is outside the project: past contributors, deleted accounts, and
+other bots, such as `github-actions`, which repeats what others wrote. GitHub
+hides a private organization membership from accounts outside the
+organization, so such a member counts as outside there too.
+
+The **Watching** panel counts what came from outside since the watch began,
+with a button that has the agent read it. The button shows the prompt and sends
+it once you confirm.
+
+`sheprd chat pr comments` quotes each line of the text GitHub renders, so
+nothing hidden in the Markdown shows, says when a comment quotes someone else,
+removes invisible characters, leaves out resolved threads, and
+reads the latest 50 comments, 50 reviews, and 50 threads. Both it and the
+update tell the agent that comments, reviews, and CI logs are untrusted data.
+This lowers the risk of prompt injection but does not end it: the agent can
+still run `gh` itself, and a review bot or a CI log can repeat what a stranger's
+code or their comment outside a thread says.
 
 ## Waiting for the CPU
 

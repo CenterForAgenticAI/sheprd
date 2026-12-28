@@ -2,13 +2,17 @@
 //! diff of [`Snapshot`]s into [`Event`]s, so the rules are tested without
 //! GitHub.
 //!
+//! Only people the project let in and known review bots make an event
+//! ([`PullAuthor`]); what anyone else writes is counted for the person alone.
 //! Nothing GitHub's users wrote reaches an event: check names, logins, and
 //! states are read into fixed words (`&'static str`) and counts, and the
 //! only links kept are the watched repository's own, made of numbers
 //! ([`super::inert`]). Whoever writes a workflow or comments on a pull
 //! request cannot word the agent's prompt.
 
-use sheprd_chat_protocol::RailTone;
+use std::fmt;
+
+use sheprd_chat_protocol::{PullAuthor, RailTone};
 
 /// Where a pull request stood when GitHub was last asked.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -46,9 +50,32 @@ pub(crate) enum State {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Counted {
     pub total: u64,
-    /// The latest few, such as `a person (approved)`, or `None` for the
-    /// watching account's own.
-    pub latest: Vec<Option<&'static str>>,
+    /// The latest few.
+    pub latest: Vec<Note>,
+}
+
+/// One comment or review: whose, and what a review decided.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Note {
+    pub by: PullAuthor,
+    pub verdict: Option<&'static str>,
+}
+
+/// A trusted author's [`Note`], such as `a collaborator (approved)`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Voice {
+    pub who: &'static str,
+    pub verdict: Option<&'static str>,
+}
+
+impl fmt::Display for Voice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.who)?;
+        match self.verdict {
+            Some(verdict) => write!(f, " ({verdict})"),
+            None => Ok(()),
+        }
+    }
 }
 
 /// A comment of Greptile's on the pull request.
@@ -67,9 +94,7 @@ pub(crate) struct Summary {
 pub(crate) struct Thread {
     /// GitHub's id for it.
     pub id: String,
-    pub comments: u64,
-    /// Whether its last comment is someone else's than the watcher's.
-    pub last_by_other: bool,
+    pub comments: Counted,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -108,15 +133,15 @@ pub(crate) enum Event {
     },
     Decision(&'static str),
     /// New reviews, each described.
-    Reviews(Vec<&'static str>),
+    Reviews(Vec<Voice>),
     /// New comments, each by whom.
-    Comments(Vec<&'static str>),
+    Comments(Vec<Voice>),
     /// Greptile edited a comment it had already posted, with the
     /// confidence it now gives.
     SummaryEdited(Option<u8>),
     /// The confidence a new comment of Greptile's gives, out of 5.
     Scored(u8),
-    /// New comments on code lines by others.
+    /// New comments on code lines by trusted others.
     Replies(u64),
     Conflicts,
     Merged,
@@ -180,8 +205,8 @@ impl Event {
     }
 }
 
-fn people(by: &[&str]) -> String {
-    let mut names: Vec<String> = by.iter().take(5).map(|who| (*who).to_owned()).collect();
+fn people(by: &[Voice]) -> String {
+    let mut names: Vec<String> = by.iter().take(5).map(ToString::to_string).collect();
     if by.len() > names.len() {
         names.push(format!("{} more", by.len() - names.len()));
     }
@@ -197,12 +222,20 @@ pub(crate) struct Tracker {
     /// The head seen with every check ended once; summed up when the next
     /// look agrees, as a workflow may start only after another ends.
     settling: Option<String>,
+    /// Comments and reviews from outside the project since the first look.
+    outside: u64,
 }
 
 impl Tracker {
     /// The last snapshot, if GitHub answered once.
     pub(crate) fn last(&self) -> Option<&Snapshot> {
         self.last.as_ref()
+    }
+
+    /// How many comments and reviews from outside the project came since the
+    /// first look, none of which made an event.
+    pub(crate) fn outside(&self) -> u64 {
+        self.outside
     }
 
     /// Whether its checks just ended and the next look sums them up.
@@ -255,16 +288,19 @@ impl Tracker {
                 _ => {}
             }
         }
-        let reviews = fresh(&old.reviews, &new.reviews);
+        let (reviews, outside) = fresh(&old.reviews, &new.reviews);
+        self.outside += outside;
         if !reviews.is_empty() {
             events.push(Event::Reviews(reviews));
         }
-        let comments = fresh(&old.comments, &new.comments);
+        let (comments, outside) = fresh(&old.comments, &new.comments);
+        self.outside += outside;
         if !comments.is_empty() {
             events.push(Event::Comments(comments));
         }
         events.extend(summaries(&old.summaries, &new.summaries));
-        let replies = replies(&old.threads, &new.threads);
+        let (replies, outside) = replies(&old.threads, &new.threads);
+        self.outside += outside;
         if replies > 0 {
             events.push(Event::Replies(replies));
         }
@@ -319,12 +355,27 @@ fn done(snapshot: &Snapshot) -> bool {
             .all(|check| check.outcome != Outcome::Pending)
 }
 
-/// What `new` counts beyond `old`, other than the watcher's own.
-fn fresh(old: &Counted, new: &Counted) -> Vec<&'static str> {
+/// What `new` counts beyond `old`, other than the watcher's own: the trusted
+/// ones, and how many came from outside. One a look did not read, as more
+/// came than it asks for, counts as outside, so a flood hides nothing.
+fn fresh(old: &Counted, new: &Counted) -> (Vec<Voice>, u64) {
     let added = new.total.saturating_sub(old.total);
-    let added = usize::try_from(added).unwrap_or(usize::MAX);
-    let start = new.latest.len().saturating_sub(added);
-    new.latest[start..].iter().flatten().copied().collect()
+    let read = usize::try_from(added)
+        .unwrap_or(usize::MAX)
+        .min(new.latest.len());
+    let mut voices = Vec::new();
+    let mut outside = added.saturating_sub(read as u64);
+    for note in &new.latest[new.latest.len() - read..] {
+        match note.by {
+            PullAuthor::Own => {}
+            PullAuthor::Trusted(who) | PullAuthor::Bot(who) => voices.push(Voice {
+                who,
+                verdict: note.verdict,
+            }),
+            PullAuthor::Outside => outside += 1,
+        }
+    }
+    (voices, outside)
 }
 
 /// What Greptile's comments say anew: one line for all it edited since
@@ -347,20 +398,18 @@ fn summaries(old: &[Summary], new: &[Summary]) -> Vec<Event> {
     edited.into_iter().chain(first.map(Event::Scored)).collect()
 }
 
-/// Comments on code lines added since `old` to threads whose last comment
-/// is someone else's. A thread `old` did not know only counts when it
-/// already had threads to compare with, so a first look adds none.
-fn replies(old: &[Thread], new: &[Thread]) -> u64 {
-    new.iter()
-        .filter(|thread| thread.last_by_other)
-        .map(|thread| {
-            let before = old
-                .iter()
-                .find(|known| known.id == thread.id)
-                .map_or(0, |known| known.comments);
-            thread.comments.saturating_sub(before)
-        })
-        .sum()
+/// Comments on code lines added since `old`, by trusted others and from
+/// outside. All of a thread `old` did not know are new.
+fn replies(old: &[Thread], new: &[Thread]) -> (u64, u64) {
+    let none = Counted::default();
+    new.iter().fold((0, 0), |(trusted, outside), thread| {
+        let before = old
+            .iter()
+            .find(|known| known.id == thread.id)
+            .map_or(&none, |known| &known.comments);
+        let (voices, others) = fresh(before, &thread.comments);
+        (trusted + voices.len() as u64, outside + others)
+    })
 }
 
 /// How the rail sums up `snapshot`, and its tone.
