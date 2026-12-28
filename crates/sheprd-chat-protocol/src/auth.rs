@@ -81,31 +81,27 @@ mod tests {
     use super::AuthMethodKind;
 
     #[test]
-    fn method_kinds_keep_the_names_phones_read() {
+    fn method_kinds_keep_the_names_phones_read() -> serde_json::Result<()> {
         for (kind, name) in [
             (AuthMethodKind::OAuth, "oauth"),
             (AuthMethodKind::DeviceCode, "device_code"),
             (AuthMethodKind::ApiKey, "api_key"),
             (AuthMethodKind::Other, "other"),
         ] {
-            assert_eq!(serde_json::to_value(kind).unwrap(), name);
-            assert_eq!(
-                serde_json::from_value::<AuthMethodKind>(name.into()).unwrap(),
-                kind
-            );
+            assert_eq!(serde_json::to_value(kind)?, name);
+            assert_eq!(serde_json::from_value::<AuthMethodKind>(name.into())?, kind);
         }
+        Ok(())
     }
 
     #[test]
-    fn method_kinds_read_older_and_unknown_names() {
+    fn method_kinds_read_older_and_unknown_names() -> serde_json::Result<()> {
         for (name, kind) in [
             ("o_auth", AuthMethodKind::OAuth),
             ("passkey", AuthMethodKind::Other),
         ] {
-            assert_eq!(
-                serde_json::from_value::<AuthMethodKind>(name.into()).unwrap(),
-                kind
-            );
+            assert_eq!(serde_json::from_value::<AuthMethodKind>(name.into())?, kind);
         }
+        Ok(())
     }
 }
