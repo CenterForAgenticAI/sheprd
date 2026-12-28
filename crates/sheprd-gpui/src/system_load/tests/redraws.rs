@@ -1,6 +1,6 @@
 //! Many hosts, each sampling on its own clock, draw the window together.
 
-use super::super::{Error, GPU, INTERVAL, Monitor, Reading, SystemLoad, gpu_wanted};
+use super::super::{Error, GPU, INTERVAL, Monitor, Reading, SystemLoad, Timed, gpu_wanted};
 use super::Sample;
 use crate::{
     host_feed::{Feed, Pool},
@@ -14,7 +14,7 @@ use std::{
 const FRAME: Duration = Duration::from_millis(16);
 
 /// `count` remote hosts whose answers the test publishes itself.
-fn hosts(count: usize) -> (SystemLoad, Vec<Host>, Vec<Arc<Feed<Sample>>>) {
+fn hosts(count: usize) -> (SystemLoad, Vec<Host>, Vec<Arc<Feed<Timed>>>) {
     let pool = Pool::default();
     let mut load = SystemLoad::default();
     let mut hosts = Vec::new();
@@ -37,11 +37,31 @@ fn hosts(count: usize) -> (SystemLoad, Vec<Host>, Vec<Arc<Feed<Sample>>>) {
     (load, hosts, feeds)
 }
 
-fn sample(cpu: f32) -> crate::Result<Sample> {
-    Ok(Sample {
-        cpu: Some(cpu),
-        ..Sample::default()
+fn sample(cpu: f32) -> crate::Result<Timed> {
+    Ok(Timed {
+        began: Instant::now(),
+        sample: Sample {
+            cpu: Some(cpu),
+            ..Sample::default()
+        },
     })
+}
+
+#[test]
+fn an_answer_kept_from_before_a_request_is_not_newer_than_it() {
+    // As when a window joins a sampler whose last answer is from before
+    // this computer slept: it hears that answer only now.
+    let (mut load, hosts, feeds) = hosts(1);
+    assert!(feeds[0].publish(sample(1.)));
+    std::thread::sleep(Duration::from_millis(2));
+    let requested = Instant::now();
+    load.poll_at(hosts.clone(), false, requested);
+    let reading = load.get(&hosts[0]).unwrap();
+    assert!(reading.latest().is_some());
+    assert!(!reading.sampled_since(requested));
+    assert!(feeds[0].publish(sample(2.)));
+    load.poll_at(hosts.clone(), false, requested + FRAME);
+    assert!(load.get(&hosts[0]).unwrap().sampled_since(requested));
 }
 
 #[test]

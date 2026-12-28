@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonElement
 import org.sheprd.luau.Look
+import org.sheprd.luau.Node
 import org.sheprd.luau.Tappable
 import org.sheprd.luau.TextScale
 import org.sheprd.luau.Tone
@@ -32,15 +33,18 @@ internal class ComponentActions(
     val slot: ComponentSlot,
     val send: (JsonElement) -> Unit,
     val open: (String) -> Unit,
+    val run: (String) -> Unit,
 ) {
     /** What a tap on [on] does, or null when it does nothing. */
     fun tap(on: Tappable): (() -> Unit)? {
         val msg = on.msg
         val url = on.url
+        val shell = (on as? Node.Button)?.shell
         return when {
             on.disabled -> null
             msg != null -> ({ send(msg) })
             url != null -> ({ open(url) })
+            shell != null -> ({ run(shell) })
             else -> null
         }
     }

@@ -154,7 +154,7 @@ pub(crate) fn answer(state: &Shared, stop: &watch::Sender<bool>, request: Reques
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
         Request::ShownPullRequests => {
-            return Response::ShownPullRequests(state.pull_requests.borrow().as_ref().clone());
+            return Response::ShownPullRequests(state.github.report(&state.pull_requests.borrow()));
         }
         Request::RelayInfo => {
             let Some(info) = state
@@ -678,6 +678,7 @@ pub(crate) fn answer(state: &Shared, stop: &watch::Sender<bool>, request: Reques
                     message: "The daemon layout changed".into(),
                 };
             }
+            state.github.published();
             if state.github.enabled() {
                 state.pull_requests.send_if_modified(|current| {
                     // The daemon's own lookups decide which workspaces have

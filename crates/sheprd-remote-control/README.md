@@ -447,7 +447,15 @@ for blocked/behind, red for attention, purple for merged, and muted for drafts
 or unknown state. Tapping the badge opens its PR.
 
 By default, Sheprd publishes its PR cache through the private control socket.
-Standalone reads require explicit permission **on each computer**:
+While Sheprd is away (nothing published for 90 seconds), the daemon keeps the
+badges and uncommitted marks current itself with that computer's `gh` sign-in,
+if there is one, looking each checkout up again every ten minutes. Paired phones
+see those badges as they see Sheprd's. A report tells another computer whether
+anything keeps it current (`live`), so that computer reads the PRs itself when
+nothing does.
+
+Standalone check and log reads, and badges the daemon always reads itself,
+require explicit permission **on each computer**:
 
 1. Sign in with `gh auth login` on that computer as the user running the
    remote-control service. For least privilege, use a repository-scoped token

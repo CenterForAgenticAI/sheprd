@@ -10,6 +10,13 @@ impl Localize for Error {
             // keep-sorted start
             Self::Closed => fl!("error-chat-pull-requests-closed"),
             Self::Connect(_) => fl!("error-chat-pull-requests-connect"),
+            Self::GitHub(error) => {
+                fl!(
+                    "error-chat-pull-requests-github",
+                    reason = error.to_string()
+                )
+            }
+            Self::GitHubAnswer => fl!("error-chat-pull-requests-github-answer"),
             Self::InvalidEndpoint => fl!(
                 "error-chat-pull-requests-invalid-endpoint",
                 variable = AGENT_CHAT_ENV
@@ -29,6 +36,7 @@ impl Localize for Error {
                 "error-chat-pull-requests-no-pane-chat",
                 pane = pane.as_str()
             ),
+            Self::NoPullRequest => fl!("error-chat-pull-requests-no-pull-request"),
             Self::NoRailTarget => fl!("error-chat-pull-requests-no-rail-target"),
             Self::Open { path, source } => fl!(
                 "error-chat-pull-requests-open",

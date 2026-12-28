@@ -1,4 +1,6 @@
 //! `chat`: list the window's chat panes, or show a chat view or its terminal.
+mod comments;
+
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
@@ -502,10 +504,9 @@ fn format_switch_reply(reply: Reply) -> crate::Result<Output> {
 /// `chat pr`, against the chat the caller is the agent of.
 fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
     let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
-    let chat = pull_requests::address(env.as_deref())?;
     match command {
         ChatPrCommand::List => {
-            let pulls = pull_requests::list(&chat)?;
+            let pulls = pull_requests::list(&pull_requests::address(env.as_deref())?)?;
             let json = serde_json::json!({ "pull_requests": pulls });
             if pulls.is_empty() {
                 return Ok(Output::data("No pull requests in this chat", &json)?.nothing());
@@ -513,11 +514,23 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
             Output::data(describe_pull_requests(&pulls), &json)
         }
         ChatPrCommand::Add { url } => {
-            let pull = pull_requests::add(&chat, &url)?;
+            let pull = pull_requests::add(&pull_requests::address(env.as_deref())?, &url)?;
             Output::data(
                 format!("{} shows in this chat's rail", pull.url),
                 &serde_json::json!({ "added": true, "pull_request": pull }),
             )
+        }
+        // GitHub answers this one, so it needs no chat.
+        ChatPrCommand::Comments { url, outside } => {
+            let (pull, found) = comments::read(&url, outside)?;
+            let mut json = serde_json::to_value(&found)?;
+            json["url"] = pull.url.clone().into();
+            let output = Output::data(found.describe(&pull), &json)?;
+            Ok(if found.comments.is_empty() {
+                output.nothing()
+            } else {
+                output
+            })
         }
     }
 }
@@ -531,7 +544,13 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
             let (watches, cpu) = pull_requests::watches(&chat)?;
             let rows: Vec<_> = watches
                 .iter()
-                .map(|watch| serde_json::json!({ "url": watch.url, "status": watch.status }))
+                .map(|watch| {
+                    serde_json::json!({
+                        "url": watch.url,
+                        "status": watch.status,
+                        "outside": watch.outside,
+                    })
+                })
                 .collect();
             let mut json = serde_json::json!({ "watching": rows });
             if let Some(cpu) = &cpu {
@@ -542,7 +561,13 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
             }
             let lines: Vec<String> = watches
                 .iter()
-                .map(|watch| format!("{}  {}", watch.url, watch.status))
+                .map(|watch| match watch.outside {
+                    0 => format!("{}  {}", watch.url, watch.status),
+                    outside => format!(
+                        "{}  {}, {outside} from outside the project not sent",
+                        watch.url, watch.status
+                    ),
+                })
                 .chain(cpu.map(|cpu| format!("CPU below {}%  {}", cpu.below, cpu.status)))
                 .collect();
             Output::data(lines.join("\n"), &json)

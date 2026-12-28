@@ -68,6 +68,7 @@ impl Localize for Error {
                 original = original.display().to_string(),
                 local = local.display().to_string()
             ),
+            Self::PersonOnly { key } => fl!("error-config-person-only", key = key.as_str()),
             Self::PreferencesNotObject => fl!("error-config-preferences-not-object"),
             Self::ThemeLine { line, key, source } => fl!(
                 "error-config-theme-line",

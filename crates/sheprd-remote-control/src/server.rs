@@ -282,7 +282,8 @@ pub async fn run(options: Options) -> Result<()> {
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,
-        github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo),
+        github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo)
+            .standing_in(!options.demo),
         github_publish: options.github_publish && !options.demo,
         hub,
         lending: crate::native::github::Lending::new(
@@ -406,9 +407,7 @@ pub async fn run(options: Options) -> Result<()> {
     tokio::spawn(crate::native::previews::follow(state.clone()));
     if !options.demo {
         tokio::spawn(crate::native::github::follow_gh_hosts(state.clone()));
-        if state.github.enabled() {
-            tokio::spawn(crate::native::changes::github::badges(state.clone()));
-        }
+        tokio::spawn(crate::native::changes::github::badges(state.clone()));
     }
     // A user's certificate lists fixed names; only the daemon's own follows
     // the computer's addresses.

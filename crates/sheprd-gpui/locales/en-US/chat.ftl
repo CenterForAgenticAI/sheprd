@@ -123,6 +123,7 @@ chat-composer-restart = { $agent } exited — send a prompt to start it again
 chat-read-only-hint = Continue this conversation in its terminal.
 chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
+chat-run-unsupported = This chat cannot run commands; start a new chat to use that
 chat-next-label = Next
 chat-next-hint = Hold or Alt-click to add to draft
 chat-next-all = Add all

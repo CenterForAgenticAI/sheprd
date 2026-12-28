@@ -29,6 +29,9 @@ pub struct TranscriptMeta {
     /// Accepts guarded delivery from a phone's outbox.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prompt_delivery_v1: bool,
+    /// Runs the person's commands without the agent ([`crate::Command::RunCommand`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runs_commands: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +123,7 @@ impl Transcript {
             asleep,
             idle_sleep,
             prompt_delivery_v1,
+            runs_commands,
             auth,
             auto_accept,
             briefs,
@@ -156,6 +160,7 @@ impl Transcript {
             asleep: *asleep,
             idle_sleep: *idle_sleep,
             prompt_delivery_v1: *prompt_delivery_v1,
+            runs_commands: *runs_commands,
             auth: auth.clone(),
             auto_accept: *auto_accept,
             briefs: briefs.clone(),
@@ -195,6 +200,7 @@ impl Transcript {
             asleep,
             idle_sleep,
             prompt_delivery_v1,
+            runs_commands,
             auth,
             auto_accept,
             briefs,
@@ -229,6 +235,7 @@ impl Transcript {
         self.asleep = asleep;
         self.idle_sleep = idle_sleep;
         self.prompt_delivery_v1 = prompt_delivery_v1;
+        self.runs_commands = runs_commands;
         self.auth = auth;
         self.auto_accept = auto_accept;
         self.briefs = briefs;

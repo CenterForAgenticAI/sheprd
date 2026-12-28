@@ -72,6 +72,8 @@ pub enum Error {
     KeyNotTable { key: String },
     #[error("Cannot migrate {}: {} already contains different settings. Merge your old settings into the local file, then remove the old config; it will be regenerated.", original.display(), local.display())]
     MigrationConflict { original: PathBuf, local: PathBuf },
+    #[error("{key} can only be changed by the person, in Settings > General > Automatic moves")]
+    PersonOnly { key: String },
     #[error("preferences must be an object")]
     PreferencesNotObject,
     #[error("line {line}: {key}: {source}")]

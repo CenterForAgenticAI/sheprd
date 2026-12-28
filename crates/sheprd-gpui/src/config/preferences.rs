@@ -75,6 +75,10 @@ pub(crate) enum Preference {
     RemoveMergedWorktrees(bool),
     /// `auto_pull`: periodically fetch remotes and fast-forward local branches.
     AutoPull(bool),
+    /// `[teleport] auto_moves`: whether worktrees may move by themselves.
+    TeleportAutoMoves(bool),
+    /// `[teleport] auto_move_hosts`: the endpoint IDs they may move to.
+    TeleportAutoMoveHosts(Vec<String>),
     ShowSystemLoad(bool),
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
@@ -379,6 +383,14 @@ impl Config {
                     (None, "remove_merged_worktrees", Some(value.into()))
                 }
                 Preference::AutoPull(value) => (None, "auto_pull", Some(value.into())),
+                Preference::TeleportAutoMoves(value) => {
+                    (Some("teleport"), "auto_moves", Some(value.into()))
+                }
+                Preference::TeleportAutoMoveHosts(hosts) => (
+                    Some("teleport"),
+                    "auto_move_hosts",
+                    Some(toml_edit::Value::Array(hosts.into_iter().collect())),
+                ),
                 Preference::ShowSystemLoad(value) => (None, "show_system_load", Some(value.into())),
                 Preference::ShowNetworkQuality(value) => {
                     (None, "show_network_quality", Some(value.into()))

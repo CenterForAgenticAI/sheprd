@@ -10,6 +10,7 @@ use sheprd_chat_protocol::{
     Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
     directive::{self, Directive},
     next_step::{MAX_NEXT_STEPS, Question, collect, next_line},
+    run_step,
 };
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
@@ -90,6 +91,9 @@ pub(crate) struct Chip {
     pub(crate) text: String,
     /// The text shortcut it names, whose use a click counts.
     pub(crate) shortcut: Option<String>,
+    /// The command a click runs in place of sending `text`
+    /// ([`run_step`]).
+    pub(crate) run: Option<String>,
 }
 
 /// `steps` as chips: one in words as it is, one naming a text shortcut
@@ -101,8 +105,10 @@ pub(crate) fn chips(steps: Vec<String>, shortcuts: &TextShortcuts) -> Vec<Chip> 
         .into_iter()
         .filter_map(|step| {
             if sheprd_chat_protocol::shortcut_hint::shortcut_id(&step).is_none() {
+                let run = run_step::parse(&step);
                 return Some(Chip {
-                    label: step.clone(),
+                    label: run.map_or_else(|| step.clone(), |run| run.label.to_owned()),
+                    run: run.map(|run| run.line.to_owned()),
                     text: step,
                     shortcut: None,
                 });
@@ -112,6 +118,7 @@ pub(crate) fn chips(steps: Vec<String>, shortcuts: &TextShortcuts) -> Vec<Chip> 
                 label: shortcut.label(),
                 text: shortcut.text.clone(),
                 shortcut: Some(shortcut.id.clone()),
+                run: None,
             })
         })
         .collect()
@@ -318,7 +325,9 @@ pub(crate) fn current(
         return Some((offer, agent));
     }
     let same = |hint: &Hint, chip: &Chip| {
+        let merges = run_step::merges(&hint.label);
         hint.label.eq_ignore_ascii_case(&chip.label)
+            || (merges.is_some() && merges == run_step::merges(&chip.label))
             || hint
                 .shortcut
                 .as_ref()
@@ -335,17 +344,19 @@ pub(crate) fn current(
         let agent: Vec<Chip> = agent.collect();
         let hints: Vec<Chip> = hints
             .filter(|hint| !agent.iter().any(|chip| same(hint, chip)))
-            .map(|hint| hint_chip(hint, shortcuts))
+            .map(|hint| hint_chip(hint, shortcuts, transcript.runs_commands))
             .collect();
         agent.into_iter().chain(hints).collect()
     } else {
         hints
-            .map(|hint| hint_chip(hint, shortcuts))
+            .map(|hint| hint_chip(hint, shortcuts, transcript.runs_commands))
             .chain(agent.filter(|chip| !live.hints.iter().any(|hint| same(hint, chip))))
             .collect()
     };
     let mut result: Vec<Chip> = Vec::new();
-    for chip in ranked {
+    for mut chip in ranked {
+        // Its words go to the agent instead.
+        chip.run = chip.run.filter(|_| transcript.runs_commands);
         if result.len() == MAX_NEXT_STEPS {
             break;
         }
@@ -357,16 +368,22 @@ pub(crate) fn current(
 }
 
 /// `hint` as its chip: a text shortcut it names shows its title and sends
-/// its text.
-pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts) -> Chip {
+/// its text, and a command it `runs` stays in the text, for editing.
+pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts, runs: bool) -> Chip {
     let shortcut = hint.shortcut.as_ref().and_then(|name| {
         shortcuts
             .visible()
             .find(|item| item.title.eq_ignore_ascii_case(name))
     });
+    let run = hint.run.clone().filter(|_| runs && shortcut.is_none());
     Chip {
         label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),
-        text: shortcut.map_or_else(|| hint.label.clone(), |item| item.text.clone()),
+        text: match (shortcut, &run) {
+            (Some(item), _) => item.text.clone(),
+            (None, Some(line)) => run_step::text(&hint.label, line),
+            (None, None) => hint.label.clone(),
+        },
+        run,
         shortcut: shortcut.map(|item| item.id.clone()),
     }
 }
@@ -378,11 +395,16 @@ pub(crate) fn with_history(
 ) -> Vec<Suggestion> {
     let mut rows = history(transcript, shortcuts);
     for hint in live.hints.iter().rev() {
-        let chip = hint_chip(hint, shortcuts);
+        let chip = hint_chip(hint, shortcuts, transcript.runs_commands);
         rows.retain(|row| row.chip != chip);
         rows.insert(0, Suggestion { chip, sent: false });
     }
     rows.truncate(100);
+    if !transcript.runs_commands {
+        for row in &mut rows {
+            row.chip.run = None;
+        }
+    }
     rows
 }
 

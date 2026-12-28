@@ -399,6 +399,7 @@ pub(crate) fn tail_snapshot(
         asleep: transcript.asleep,
         idle_sleep: transcript.idle_sleep,
         prompt_delivery_v1: transcript.prompt_delivery_v1,
+        runs_commands: transcript.runs_commands,
         auth: transcript.auth.clone(),
         auto_accept: transcript.auto_accept,
         briefs: transcript.briefs.clone(),

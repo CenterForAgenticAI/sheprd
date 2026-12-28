@@ -191,6 +191,7 @@ impl SheprdWindow {
             unopened,
             uncommitted,
             absent,
+            live: None,
             rail: self.local_rail_facts(cx),
         };
         let supervisor = cx.global_mut::<Supervisor>();

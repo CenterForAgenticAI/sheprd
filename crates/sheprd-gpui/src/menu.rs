@@ -86,6 +86,7 @@ pub(crate) use {
     page::{Page, WorkspaceAction},
     pr::snapshot_workspace_input,
     state::{KeptRemoval, MenuState, Removal},
+    teleport::{Checkout, core_tabs},
     version_mismatch::Notice as VersionNotice,
     workspace::{
         Creations, KeptAnswer, KeptCreated, KeptDone, KeptNotMade, SpaceCreationClaim,

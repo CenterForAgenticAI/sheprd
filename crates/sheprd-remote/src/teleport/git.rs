@@ -277,6 +277,94 @@ cat "$t/bundle"
     .map(drop)
 }
 
+/// What [`capture`] took from the source: its commit, and the trees of its
+/// index and of its working files, untracked ones included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured {
+    head: String,
+    staged: String,
+    files: String,
+}
+
+/// What `reference` carries, read where [`fetch`] put it: exactly what moves,
+/// whatever changed on the source since.
+pub fn captured(
+    host: &Host,
+    key: &str,
+    reference: &str,
+    cancelled: &AtomicBool,
+) -> Result<Captured> {
+    let body = format!(
+        "g() {{ git --git-dir {key} rev-parse --verify \"$1\"; }}\ng {head}\ng {staged}\ng {files}\n",
+        key = shell_quote(key),
+        head = shell_quote(&format!("{reference}~2^{{commit}}")),
+        staged = shell_quote(&format!("{reference}^^{{tree}}")),
+        files = shell_quote(&format!("{reference}^{{tree}}")),
+    );
+    let output = host.query(Step::Fetch, &body, &[], cancelled)?;
+    let output = String::from_utf8_lossy(&output);
+    match output.lines().map(str::trim).collect::<Vec<_>>()[..] {
+        [head, staged, files] if [head, staged, files].into_iter().all(is_object_id) => {
+            Ok(Captured {
+                head: head.to_owned(),
+                staged: staged.to_owned(),
+                files: files.to_owned(),
+            })
+        }
+        _ => Err(Error::NoCommit {
+            reference: reference.to_owned(),
+        }),
+    }
+}
+
+/// Fails unless `checkout` is still on `branch` with the commit, index and
+/// files `captured` holds. Contents are compared, not times. `notes`, paths in
+/// the checkout, are left out: the move asked agents for them, and one that
+/// ran out of time may still be writing. The checkout itself is not changed.
+pub fn unchanged(
+    host: &Host,
+    checkout: &str,
+    branch: &str,
+    captured: &Captured,
+    notes: &[&str],
+    cancelled: &AtomicBool,
+) -> Result<()> {
+    let without = notes
+        .iter()
+        .map(|note| format!(" {}", shell_quote(&format!(":(exclude,literal){note}"))))
+        .collect::<String>();
+    // The files are added as `capture` adds them, so the same files make the
+    // same tree. Its trees are still in this repository to compare with.
+    let body = format!(
+        r#"cd -- {checkout}
+moved() {{ echo moved; exit 0; }}
+[ "$(git symbolic-ref -q --short HEAD || :)" = {branch} ] || moved
+[ "$(git rev-parse HEAD)" = {head} ] || moved
+[ "$(git write-tree)" = {staged} ] || moved
+t=$(mktemp -d "${{TMPDIR:-/tmp}}/herdr-teleport.XXXXXXXXXX")
+trap 'rm -rf "$t"' EXIT
+cp "$(git rev-parse --git-path index)" "$t/index"
+GIT_INDEX_FILE="$t/index" git add -A
+if [ -d .herdr/teleport ]; then GIT_INDEX_FILE="$t/index" git add -f -- .herdr/teleport; fi
+all=$(GIT_INDEX_FILE="$t/index" git write-tree)
+status=0
+git diff-tree -r --quiet {files} "$all" -- .{without} || status=$?
+case "$status" in 0) echo same;; 1) moved;; *) exit "$status";; esac
+"#,
+        checkout = shell_quote(checkout),
+        branch = shell_quote(branch),
+        head = shell_quote(&captured.head),
+        staged = shell_quote(&captured.staged),
+        files = shell_quote(&captured.files),
+    );
+    let output = host.query(Step::Capture, &body, &[], cancelled)?;
+    if output.trim_ascii() == b"same" {
+        Ok(())
+    } else {
+        Err(Error::SourceMoved)
+    }
+}
+
 /// Resolve a commit through Git directory `key`. For a linked checkout's
 /// own HEAD pass its Git directory, not the shared common directory.
 pub fn resolve_commit(

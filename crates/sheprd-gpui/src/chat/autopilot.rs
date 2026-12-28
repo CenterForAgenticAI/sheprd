@@ -153,7 +153,7 @@ impl SheprdWindow {
                         .hints
                         .iter()
                         .find(|hint| hint.key == key)
-                        .map(|hint| hint_chip(hint, &shortcuts))
+                        .map(|hint| hint_chip(hint, &shortcuts, false))
                     else {
                         continue;
                     };
