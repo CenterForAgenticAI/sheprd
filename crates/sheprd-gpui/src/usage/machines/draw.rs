@@ -135,10 +135,21 @@ fn agents_cell(look: &Look, row: &Row, peak: u32) -> Div {
         .child(
             div()
                 .text_size(tiny(look))
-                .text_color(rgb(look.theme.muted))
-                .child(fl!("usage-machines-agents")),
+                .text_color(rgb(match row.fault {
+                    Some(_) => look.theme.ink(look.theme.palette[3]),
+                    None => look.theme.muted,
+                }))
+                .child(agents_caption(row.fault)),
         )
         .child(agents::steps(look, own, peak, 26.))
+}
+
+/// Above a device's agents, which stay as last read when a read fails.
+fn agents_caption(fault: Option<Fault>) -> String {
+    match fault {
+        Some(_) => fl!("usage-machines-agents-stale"),
+        None => fl!("usage-machines-agents"),
+    }
 }
 
 fn fault_text(fault: Fault) -> String {
@@ -618,4 +629,15 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: MetricsRange) -> AnyEle
                 .child(key(theme.background, fl!("usage-machines-legend-none"))),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fault, agents_caption};
+
+    #[test]
+    fn a_chart_whose_last_read_failed_says_so() {
+        assert_eq!(agents_caption(None), "Agents");
+        assert_eq!(agents_caption(Some(Fault::Failed)), "Agents · not updated");
+    }
 }

@@ -47,6 +47,8 @@ usage-machines-spent-minutes = { $count } min
 usage-machines-spent-hours = { $hours } h
 # A device's own agents, and why it has none to show.
 usage-machines-agents = Agents
+# The last read failed, so the chart is an earlier one.
+usage-machines-agents-stale = Agents · not updated
 usage-machines-agents-peak = Agents · up to { $peak } at once
 usage-machines-agents-outdated = Update Sheprd here to see its agents
 usage-machines-agents-unrecorded = Turn on remote control here to record its agents

@@ -217,7 +217,7 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
     let mut waiting = 0usize;
 
     for chat in snapshot.chats.iter().filter(|c| !c.archived) {
-        if endpoints.len() >= MAX_CHATS || !endpoints.insert(chat.endpoint_id.clone()) {
+        if !endpoints.insert(chat.endpoint_id.clone()) {
             continue;
         }
         let status = chat_run_state_to_agent_status(chat.run_state);
@@ -225,6 +225,10 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
             AgentStatus::Working => working += 1,
             AgentStatus::Blocked => waiting += 1,
             _ => {}
+        }
+        // Past what is listed, a chat still counts.
+        if endpoints.len() > MAX_CHATS {
+            continue;
         }
         let idx = ensure_workspace(
             &mut workspaces,
@@ -266,13 +270,16 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
     for rec in snapshot.terminals.iter().filter(|t| !t.closed) {
         let info = record_to_terminal_info(rec);
         if let Some(endpoint) = terminal_chat_endpoint(rec, &info) {
-            if endpoints.len() >= MAX_CHATS || !endpoints.insert(endpoint.clone()) {
+            if !endpoints.insert(endpoint.clone()) {
                 continue;
             }
             match info.agent {
                 AgentStatus::Working => working += 1,
                 AgentStatus::Blocked => waiting += 1,
                 _ => {}
+            }
+            if endpoints.len() > MAX_CHATS {
+                continue;
             }
             let placed = tab_placements.get(&rec.id).copied();
             let ws_id = placed.map(|(ws, _)| ws).or(rec.workspace_id.as_deref());

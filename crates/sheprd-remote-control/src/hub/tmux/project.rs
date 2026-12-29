@@ -44,12 +44,18 @@ pub(super) fn project(
             continue;
         }
         let Some(endpoint) = sheprd_core_client::convert::chat_endpoint(&info) else {
+            count(&mut layout, &info);
             if shells.len() < MAX_TERMINALS {
                 shells.push(info);
             }
             continue;
         };
-        if endpoints.len() >= MAX_CHATS || !endpoints.insert(endpoint.clone()) {
+        if !endpoints.insert(endpoint.clone()) {
+            continue;
+        }
+        // Past what is listed, a chat still counts.
+        count(&mut layout, &info);
+        if endpoints.len() > MAX_CHATS {
             continue;
         }
         let placed = placements.get(&info.id).copied();
@@ -65,8 +71,6 @@ pub(super) fn project(
             .or(info.title.as_deref())
             .or(info.name.as_deref())
             .and_then(sheprd_client::text::caption);
-        layout.working += usize::from(info.agent == AgentStatus::Working);
-        layout.waiting += usize::from(info.agent == AgentStatus::Blocked);
         row(&mut layout, saved, &workspace, &info)
             .chats
             .push(ChatRow {
@@ -79,14 +83,6 @@ pub(super) fn project(
                 status: info.agent,
             });
     }
-    layout.working += shells
-        .iter()
-        .filter(|info| info.agent == AgentStatus::Working)
-        .count();
-    layout.waiting += shells
-        .iter()
-        .filter(|info| info.agent == AgentStatus::Blocked)
-        .count();
     let mut listed = HashSet::new();
     for tab in &tabs {
         let members: Vec<_> = tab
@@ -121,6 +117,11 @@ pub(super) fn project(
         BOOT.clone_into(&mut layout.boot);
     }
     layout
+}
+
+fn count(layout: &mut Layout, info: &TerminalInfo) {
+    layout.working += usize::from(info.agent == AgentStatus::Working);
+    layout.waiting += usize::from(info.agent == AgentStatus::Blocked);
 }
 
 /// The workspace a terminal's labels name, a phone's new one included,
