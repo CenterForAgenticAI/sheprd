@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use super::Gif;
 use crate::config::Theme;
 use crate::{

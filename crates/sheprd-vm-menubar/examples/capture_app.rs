@@ -77,6 +77,9 @@ mod capture {
             ("machine", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Machine("checkout-7f2a".into());
             }),
+            ("machine-dark", WindowAppearance::Dark, |view, _, _| {
+                view.page = Page::Machine("checkout-7f2a".into());
+            }),
             (
                 "machine-expanded",
                 WindowAppearance::Light,
@@ -85,6 +88,17 @@ mod capture {
                     view.toggle_expanded(cx);
                 },
             ),
+            (
+                "machine-expanded-dark",
+                WindowAppearance::Dark,
+                |view, _, cx| {
+                    view.page = Page::Machine("checkout-7f2a".into());
+                    view.toggle_expanded(cx);
+                },
+            ),
+            ("machine-narrow", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::Machine("checkout-7f2a".into());
+            }),
             ("images", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Images;
             }),
@@ -172,6 +186,8 @@ mod capture {
                 size(px(760.), px(560.))
             } else if name.starts_with("panel") {
                 size(px(416.), px(560.))
+            } else if name.ends_with("-narrow") {
+                size(px(860.), px(520.))
             } else {
                 size(px(1180.), px(740.))
             };
