@@ -202,6 +202,67 @@ fn a_conversation_that_cannot_be_read_back_says_so_and_spares_what_was_saved() {
     }
 }
 
+#[test]
+fn what_was_said_while_idle_is_saved_before_the_conversation_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let (mut chat, _) = asleep(dir.path(), id);
+    chat.session.notice(NoticeLevel::Info, "said idle".into());
+    chat.session.shelve_at(later(60 * 60));
+    assert!(chat.session.shelf.holds());
+    chat.session.shelf.spoil();
+    chat.session.unshelve();
+    assert!(
+        contents(dir.path(), &id).entries.iter().any(
+            |entry| matches!(&entry.kind, EntryKind::Notice { text, .. } if text == "said idle")
+        )
+    );
+}
+
+/// Attaching is no use of the chat, so no other timer lets these go.
+#[test]
+fn image_copies_made_for_a_client_go_with_the_conversation() {
+    const PNG: &str = "iVBORw0KGgo=";
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, _) = asleep(dir.path(), ThreadId::random());
+    let image = json!({
+        "type": "image", "author": "agent",
+        "image": {"mime_type": "image/png", "data": PNG},
+    });
+    let image = serde_json::from_value(image).unwrap();
+    let push = chat.session.projector.component(image);
+    chat.session.emit(push);
+    chat.session.shelve_at(later(60 * 60));
+    assert!(chat.session.shelf.holds());
+
+    let caps = ClientCaps {
+        initial_tail: 0,
+        lazy_media: true,
+    };
+    let client = chat.subscribe_with(2, false, None, caps);
+    let media = chat
+        .transcript()
+        .entries
+        .iter()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::Image { image, .. } => image.content_meta().map(|(id, _)| id),
+            _ => None,
+        })
+        .unwrap();
+    assert!(chat.session.media.get(&media).is_some());
+    chat.session.idle_at(later(11), |_, _| panic!());
+    assert!(chat.session.shelf.holds());
+    assert!(chat.session.media.get(&media).is_none());
+
+    // The client can still ask for it.
+    drain(&client);
+    chat.command(2, Command::LoadMedia { id: media });
+    assert!(drain(&client).iter().any(|message| matches!(
+        message,
+        ServerMessage::Media { image: Some(image), .. } if image.data == PNG
+    )));
+}
+
 /// One with a dev server, say: its sleep comes due again and again, sooner
 /// still while an update waits.
 #[test]
