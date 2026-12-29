@@ -92,6 +92,14 @@ pub trait Backend: Send + Sync {
         Err(crate::Error::Unsupported("offline boot unavailable".into()))
     }
 
+    /// Keep the returned descriptor only for the lifetime of the human driver.
+    #[cfg(target_os = "macos")]
+    fn grant_viewer(&self, _name: &Name, _ticket: &str) -> Result<std::os::fd::OwnedFd> {
+        Err(crate::Error::Unsupported(
+            "offline viewer unavailable".into(),
+        ))
+    }
+
     /// Return a socket bound to one boot. Never write a request or reconnect
     /// by name here. The engine must recheck the lease after connecting.
     #[cfg(any(target_os = "macos", target_os = "linux"))]

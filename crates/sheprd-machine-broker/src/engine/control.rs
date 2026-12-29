@@ -276,7 +276,7 @@ impl<B: Backend> BrokerEngine<B> {
             network,
             ttl,
             expires_at: grant_now + ttl,
-            guest_generation: 0,
+            guest: Default::default(),
             paused_for_human: None,
         };
         let info = lease.to_info(grant_now);
@@ -348,6 +348,7 @@ impl<B: Backend> BrokerEngine<B> {
                 "only the active driver may call pause_for_human".into(),
             ));
         }
+        lease.invalidate_guest_requests();
         lease.paused_for_human = Some(trimmed.to_owned());
         lease.expires_at = now + lease.ttl;
         let info = lease.to_info(now);
@@ -409,7 +410,7 @@ impl<B: Backend> BrokerEngine<B> {
             network: old.network,
             ttl,
             expires_at: grant_now + ttl,
-            guest_generation: 0,
+            guest: Default::default(),
             paused_for_human: None,
         };
         let info = new_lease.to_info(grant_now);

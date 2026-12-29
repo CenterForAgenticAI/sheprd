@@ -387,7 +387,7 @@ impl<B: Backend> BrokerEngine<B> {
             network,
             ttl,
             expires_at: grant_now + ttl,
-            guest_generation: 0,
+            guest: Default::default(),
             paused_for_human: None,
         };
         let info = lease.to_info(grant_now);
@@ -444,6 +444,40 @@ impl<B: Backend> BrokerEngine<B> {
         })
     }
 
+    fn guest_target(&self, lease_id: &LeaseId, clock: Clock) -> Result<(String, u64)> {
+        let mut state = self.lock_state();
+        let machine = state.lookup_machine(lease_id, clock.now())?;
+        Ok((machine, state.find_lease_mut(lease_id)?.guest.generation))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn open_offline_viewer(&self, lease_id: &LeaseId, clock: Clock) -> Result<Reply> {
+        let (machine, generation) = self.guest_target(lease_id, clock)?;
+        let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
+        let authorize = |lease: &ActiveLease| {
+            if lease.owner.kind != OwnerKind::Human
+                || lease.role != LeaseRole::Driver
+                || lease.network != NetworkPolicy::Offline
+                || lease.machine != machine
+            {
+                return Err(Error::Unauthorized(
+                    "only the human driving an offline guest can open its screen".into(),
+                ));
+            }
+            lease.check_guest(generation, clock.now())
+        };
+        authorize(self.lock_state().find_lease_mut(lease_id)?)?;
+        // The service only creates a socket pair here. Never wait for a
+        // viewer, a guest frame or an input acknowledgement under the gate.
+        let ticket = crate::engine::random_hex(32)?;
+        let socket = self.backend.grant_viewer(&parse_name(&machine)?, &ticket)?;
+        let mut state = self.lock_state();
+        let lease = state.find_lease_mut(lease_id)?;
+        authorize(lease)?;
+        lease.guest.viewer = Some(socket);
+        Ok(Reply::OfflineViewer { ticket })
+    }
+
     pub(super) fn agent(
         &self,
         lease_id: &LeaseId,
@@ -467,11 +501,7 @@ impl<B: Backend> BrokerEngine<B> {
             // Watching the screen must not hold up the driver's input.
             _ => read_only,
         };
-        let (machine, generation) = {
-            let mut state = self.lock_state();
-            let machine = state.lookup_machine(lease_id, clock.now())?;
-            (machine, state.find_lease_mut(lease_id)?.guest_generation)
-        };
+        let (machine, generation) = self.guest_target(lease_id, clock)?;
         let name = parse_name(&machine)?;
         let gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
 
@@ -712,16 +742,15 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    #[test]
-    fn offline_input_cannot_follow_a_reboot_or_handback()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let engine = BrokerEngine::new(HostBackend::new());
-        let name = parse_name("sandbox")?;
-        let id = LeaseId::new("driver");
-        let now = Instant::now();
-        let clock = Clock::Fixed(now);
+    fn driver(
+        engine: &BrokerEngine<HostBackend>,
+        now: Instant,
+        kind: OwnerKind,
+        key: &str,
+    ) -> std::result::Result<LeaseId, Box<dyn std::error::Error>> {
+        let id = LeaseId::new(key);
         let ttl = Duration::from_secs(30);
-        let machine = name.as_str().to_owned();
+        let machine = String::from("sandbox");
         {
             let mut state = engine.lock_state();
             state.drivers.insert(
@@ -729,14 +758,14 @@ mod tests {
                 ActiveLease {
                     id: id.clone(),
                     machine: machine.clone(),
-                    owner: Owner::new("test", "Test", OwnerKind::Agent)?,
+                    owner: Owner::new(key, "Test", kind)?,
                     role: LeaseRole::Driver,
                     disposable: true,
                     source_image: None,
                     network: NetworkPolicy::Offline,
                     ttl,
                     expires_at: now + ttl,
-                    guest_generation: 0,
+                    guest: Default::default(),
                     paused_for_human: None,
                 },
             );
@@ -748,6 +777,59 @@ mod tests {
                 },
             );
         }
+        Ok(id)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn offline_viewer_requires_a_human_and_closes_on_handback()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let engine = BrokerEngine::new(HostBackend::new());
+        let now = Instant::now();
+        let clock = Clock::Fixed(now);
+        let agent = driver(&engine, now, OwnerKind::Agent, "agent")?;
+        assert!(matches!(
+            engine.open_offline_viewer(&agent, clock),
+            Err(Error::Unauthorized(_))
+        ));
+        {
+            let mut state = engine.lock_state();
+            let parked = state.drivers.remove("sandbox").ok_or(Error::LeaseExpired)?;
+            state.parked.insert("sandbox".into(), parked);
+        }
+        let person = driver(&engine, now, OwnerKind::Human, "person")?;
+        let (socket, mut peer) = UnixStream::pair()?;
+        peer.set_nonblocking(true)?;
+        engine.lock_state().find_lease_mut(&person)?.guest.viewer = Some(socket.into());
+        assert!(
+            matches!(peer.read(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+        );
+        engine.hand_back(&person, clock)?;
+        assert_eq!(peer.read(&mut [0])?, 0);
+        assert!(matches!(
+            engine.open_offline_viewer(&person, clock),
+            Err(Error::LeaseExpired)
+        ));
+        assert!(
+            engine
+                .lock_state()
+                .find_lease_mut(&agent)?
+                .guest
+                .viewer
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn offline_input_cannot_follow_a_reboot_or_handback()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let engine = BrokerEngine::new(HostBackend::new());
+        let now = Instant::now();
+        let clock = Clock::Fixed(now);
+        let name = parse_name("sandbox")?;
+        let machine = name.as_str().to_owned();
+        let id = driver(&engine, now, OwnerKind::Agent, "driver")?;
         let input = Request::Type {
             text: "old input".into(),
         };
@@ -765,7 +847,7 @@ mod tests {
         // Both transitions keep the same lease ID. A late connection may
         // already point at the replacement guest when the broker gets it.
         let generation =
-            || -> Result<u64> { Ok(engine.lock_state().find_lease_mut(&id)?.guest_generation) };
+            || -> Result<u64> { Ok(engine.lock_state().find_lease_mut(&id)?.guest.generation) };
         let before_restart = generation()?;
         engine
             .lock_state()

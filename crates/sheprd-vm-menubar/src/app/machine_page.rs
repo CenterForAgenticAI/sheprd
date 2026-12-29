@@ -28,13 +28,13 @@ pub(crate) struct LiveScreen {
 
 impl LiveScreen {
     pub(crate) fn open(
-        machine: &str,
+        machine: &MachineView,
         leases: HumanLeases,
         broker: std::path::PathBuf,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
-        let guest = GuestView::open(machine, leases, broker)?;
+        let guest = GuestView::open(&machine.name, machine.offline, leases, broker)?;
         // SAFETY: the pointer is to a live NSView in no view hierarchy, which
         // `guest` keeps alive for longer than the window's handle to it.
         #[allow(unsafe_code)]
@@ -46,6 +46,10 @@ impl LiveScreen {
                 None
             }
         }
+    }
+
+    pub(crate) fn matches(&self, machine: &MachineView) -> bool {
+        self.machine() == machine.name && self.guest.current(machine.offline)
     }
 
     pub(crate) fn machine(&self) -> &str {

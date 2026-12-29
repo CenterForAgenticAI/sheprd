@@ -166,6 +166,19 @@ impl MacosRuntime {
         crate::guest_io::request(name, self.connect(name, false)?, request)
     }
 
+    pub(super) fn grant_viewer(&self, name: &Name, ticket: &str) -> Result<OwnedFd> {
+        let (_, socket) = self.xpc_request(
+            VmRequest::GrantViewer {
+                name: name.as_str().to_owned(),
+                ticket: ticket.to_owned(),
+            },
+            Duration::from_secs(2),
+        )?;
+        socket.ok_or_else(|| Error::AgentRefused {
+            message: "missing viewer revocation socket".into(),
+        })
+    }
+
     pub(super) fn connect_offline(&self, name: &Name) -> Result<UnixStream> {
         self.connect(name, true)
     }

@@ -508,6 +508,8 @@ pub enum Request {
     /// changes nothing and leaves no trace, so it can precede every key. An
     /// older broker refuses it as an invalid request.
     CheckLease { lease_id: LeaseId },
+    /// Redeemable once by the native viewer. Requires the offline human driver.
+    OpenOfflineViewer { lease_id: LeaseId },
     /// Release an active lease (and delete its clone if disposable).
     Release { lease_id: LeaseId },
     /// Immediately preempt the current driver (human callers only).
@@ -689,6 +691,9 @@ fn is_false(value: &bool) -> bool {
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
     RestartReady,
+    OfflineViewer {
+        ticket: String,
+    },
     Hello {
         protocol: u32,
         broker_version: String,

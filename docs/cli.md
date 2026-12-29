@@ -833,7 +833,12 @@ HTTP sessions and project labels cannot grant a share. Host writes require
 checkout, including scripts run later on the host. Offline removes external
 networking only. Guest control and the authorized filesystem remain available.
 
-On macOS, only the broker connection that booted an offline Linux guest can drive it.
+On macOS, open the sandbox in Sheprd VM and choose **Take over** to see
+its screen and use the mouse and keyboard. **Hand back** returns control
+to the waiting agent. The broker grants the native viewer access for this
+human lease and boot only. Handback, release, expiry or stopping the guest
+revokes the screen. Other clients cannot watch or connect to the guest agent.
+
 Offline guest requests cannot postpone lease expiry. Choose a lease long
 enough for your commands. Release, expiry and emergency disconnect can
 interrupt outstanding requests. The broker retries failed cleanup until

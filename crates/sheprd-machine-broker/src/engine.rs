@@ -182,6 +182,12 @@ impl<B: Backend> BrokerEngine<B> {
                 lease_id,
                 ttl_seconds,
             } => self.renew(&lease_id, ttl_seconds, clock.now()),
+            #[cfg(target_os = "macos")]
+            Request::OpenOfflineViewer { lease_id } => self.open_offline_viewer(&lease_id, clock),
+            #[cfg(not(target_os = "macos"))]
+            Request::OpenOfflineViewer { .. } => Err(Error::Unsupported(
+                "native offline screens require macOS".into(),
+            )),
             Request::CheckLease { lease_id } => {
                 let now = clock.now();
                 let lease = self.lock_state().find_lease_mut(&lease_id)?.to_info(now);
@@ -562,7 +568,7 @@ impl<B: Backend> BrokerEngine<B> {
             network: NetworkPolicy::HostNat,
             ttl,
             expires_at: now + ttl,
-            guest_generation: 0,
+            guest: Default::default(),
             paused_for_human: None,
         };
         let info = lease.to_info(now);

@@ -8,6 +8,7 @@ mod leaving;
 mod machine;
 mod screen;
 mod session;
+mod viewer;
 
 use crate::{
     Result,
@@ -32,10 +33,23 @@ const IDLE: Duration = Duration::from_secs(10);
 /// What an app was sent of a machine's screen.
 #[derive(Default)]
 struct Watch {
+    /// Present only for the native viewer of an offline human lease.
+    permit: Option<Rc<viewer::Permit>>,
     /// A frame is on its way, not yet answered.
     busy: bool,
     /// The screen changed meanwhile.
     stale: bool,
+}
+
+impl Watch {
+    fn live(&self) -> bool {
+        self.permit.as_deref().is_none_or(viewer::Permit::live)
+    }
+
+    fn allows(&self, request: &Request) -> bool {
+        matches!(request, Request::Input { .. } | Request::Resize { .. })
+            && self.permit.as_deref().is_some_and(viewer::Permit::live)
+    }
 }
 
 struct App {
@@ -182,7 +196,10 @@ fn stop_orphan(weak: std::rc::Weak<Machine>) {
 
 /// Closes the screen of machine `name` if no app watches it.
 fn rest(name: &str) {
-    let watched = APPS.with_borrow(|apps| apps.values().any(|app| app.watching.contains_key(name)));
+    let watched = APPS.with_borrow(|apps| {
+        apps.values()
+            .any(|app| app.watching.get(name).is_some_and(Watch::live))
+    });
     if !watched && let Some(machine) = find(name) {
         machine.close_screen();
     }
@@ -212,10 +229,12 @@ fn settle(message: &Message, result: Result<(), String>) {
 }
 
 /// XPC identifies a connection independently of the machine name. A
-/// different client may stop a stranded VM, but cannot drive or observe it.
+/// different client may stop a stranded VM. Viewing an offline boot also
+/// requires a separate, one-use grant from its broker.
 fn permitted(owner: Option<u64>, client: u64, request: &Request) -> bool {
     match request {
-        Request::ConnectOffline { .. } => owner == Some(client),
+        Request::ConnectOffline { .. } | Request::GrantViewer { .. } => owner == Some(client),
+        Request::WatchOffline { .. } => false,
         Request::Connect { .. } => owner.is_none(),
         Request::Stop { .. } => true,
         _ => owner.is_none_or(|id| id == client),
@@ -267,6 +286,8 @@ fn answer(id: u64, request: Request, message: Message) {
         | Request::ShutDown { ref name }
         | Request::Connect { ref name, .. }
         | Request::ConnectOffline { ref name, .. }
+        | Request::GrantViewer { ref name, .. }
+        | Request::WatchOffline { ref name, .. }
         | Request::Watch { ref name }
         | Request::Resize { ref name, .. }
         | Request::Input { ref name, .. } => name.clone(),
@@ -274,7 +295,20 @@ fn answer(id: u64, request: Request, message: Message) {
     let Some(machine) = find(&name) else {
         return refuse(&message, "The machine is not running");
     };
-    if !permitted(machine.offline_owner, id, &request) {
+    if let Request::WatchOffline { ticket, .. } = &request {
+        let Some(permit) = viewer::Grant::redeem(&mut machine.viewer.borrow_mut(), ticket) else {
+            return refuse(&message, "offline viewer grant unavailable");
+        };
+        watch(&machine, id, Some(permit));
+        return reply(&message, &Reply::Done);
+    }
+    if !permitted(machine.offline_owner, id, &request)
+        && !APPS.with_borrow(|apps| {
+            apps.get(&id)
+                .and_then(|app| app.watching.get(&name))
+                .is_some_and(|watch| watch.allows(&request))
+        })
+    {
         return refuse(&message, "machine requires its original broker connection");
     }
     match request {
@@ -291,16 +325,16 @@ fn answer(id: u64, request: Request, message: Message) {
                 Err(reason) => refuse(&message, &reason),
             })
         }
-        Request::Watch { .. } => {
-            APPS.with_borrow_mut(|apps| {
-                if let Some(app) = apps.get_mut(&id) {
-                    app.watching.entry(name.clone()).or_default();
-                }
-            });
-            machine.open_screen();
-            show(id, &name);
-            send_cursor(&machine, Some(id));
+        Request::GrantViewer { ticket, .. } => {
+            let Ok((grant, broker)) = viewer::Grant::new(ticket) else {
+                return refuse(&message, "could not create offline viewer grant");
+            };
+            if let Some(reply) = message.reply(&Reply::Done) {
+                machine.viewer.replace(Some(grant));
+                reply.with_socket(broker.as_fd()).send_reply();
+            }
         }
+        Request::Watch { .. } => watch(&machine, id, None),
         Request::Resize {
             width,
             height,
@@ -311,12 +345,47 @@ fn answer(id: u64, request: Request, message: Message) {
         Request::Hello
         | Request::Start { .. }
         | Request::StartOffline { .. }
+        | Request::WatchOffline { .. }
         | Request::Unwatch { .. }
         | Request::LatestMacos
         | Request::Install { .. }
         | Request::InstallProgress { .. }
         | Request::CancelInstall { .. } => {}
     }
+}
+
+fn watch(machine: &Rc<Machine>, id: u64, permit: Option<viewer::Permit>) {
+    let name = machine.name();
+    let permit = permit.map(Rc::new);
+    if let Some(permit) = &permit {
+        reap_viewer(id, name.to_owned(), Rc::downgrade(permit));
+    }
+    APPS.with_borrow_mut(|apps| {
+        if let Some(app) = apps.get_mut(&id) {
+            app.watching.entry(name.to_owned()).or_default().permit = permit;
+        }
+    });
+    machine.open_screen();
+    show(id, name);
+    send_cursor(machine, Some(id));
+}
+
+/// Frames and input check the socket synchronously. Also retire a silent
+/// subscription if its app stays connected after losing the human lease.
+/// Replacing or removing the subscription cancels this check.
+fn reap_viewer(id: u64, name: String, weak: std::rc::Weak<viewer::Permit>) {
+    xpc::after(Duration::from_millis(500), move || {
+        let Some(permit) = weak.upgrade() else { return };
+        if permit.live() {
+            return reap_viewer(id, name, weak);
+        }
+        APPS.with_borrow_mut(|apps| {
+            if let Some(app) = apps.get_mut(&id) {
+                app.watching.remove(&name);
+            }
+        });
+        rest(&name);
+    });
 }
 
 fn start(id: u64, spec: crate::protocol::Spec, devices: Devices, message: Message) {
@@ -390,7 +459,7 @@ fn changed(machine: &Rc<Machine>) {
 fn watchers(name: &str) -> Vec<u64> {
     APPS.with_borrow(|apps| {
         apps.iter()
-            .filter(|(_, app)| app.watching.contains_key(name))
+            .filter(|(_, app)| app.watching.get(name).is_some_and(Watch::live))
             .map(|(id, _)| *id)
             .collect()
     })
@@ -412,6 +481,9 @@ fn show(id: u64, name: &str) {
     let connection = APPS.with_borrow_mut(|apps| {
         let app = apps.get_mut(&id)?;
         let watch = app.watching.get_mut(name)?;
+        if !watch.live() {
+            return None;
+        }
         if std::mem::replace(&mut watch.busy, true) {
             watch.stale = true;
             return None;
@@ -451,10 +523,13 @@ fn send_cursor(machine: &Machine, only: Option<u64>) {
     if let Some(picture) = picture {
         message = message.with_picture(&picture);
     }
-    let to = only.map_or_else(|| watchers(machine.name()), |id| vec![id]);
     APPS.with_borrow(|apps| {
-        for app in to.iter().filter_map(|id| apps.get(id)) {
-            app.connection.send(&message);
+        for (&id, app) in apps {
+            if only.is_none_or(|one| one == id)
+                && app.watching.get(machine.name()).is_some_and(Watch::live)
+            {
+                app.connection.send(&message);
+            }
         }
     });
 }
@@ -471,8 +546,8 @@ fn is_running(machine: &Machine) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::{
-        daemon::{IDLE, idle_for, permitted},
-        protocol::Request,
+        daemon::{IDLE, Watch, idle_for, permitted, viewer::Grant},
+        protocol::{Input, Request},
     };
     use std::time::Duration;
 
@@ -499,6 +574,46 @@ mod tests {
             &Request::Watch { name: name.clone() }
         ));
         assert!(permitted(Some(1), 2, &Request::Stop { name }));
+    }
+
+    #[test]
+    fn offline_screen_grants_only_display_and_input_until_revoked() -> std::io::Result<()> {
+        let name = String::from("sandbox");
+        let grant = Request::GrantViewer {
+            name: name.clone(),
+            ticket: "ticket".into(),
+        };
+        assert!(permitted(Some(1), 1, &grant));
+        assert!(!permitted(Some(1), 2, &grant));
+        assert!(!permitted(None, 1, &grant));
+        let (pending, broker) = Grant::new("ticket".into())?;
+        let permit = Grant::redeem(&mut Some(pending), "ticket")
+            .ok_or(std::io::ErrorKind::PermissionDenied)?;
+        let watch = Watch {
+            permit: Some(std::rc::Rc::new(permit)),
+            ..Watch::default()
+        };
+        let input = Request::Input {
+            name: name.clone(),
+            input: Input::Focus { focused: true },
+        };
+        assert!(!permitted(Some(1), 2, &input));
+        assert!(!Watch::default().allows(&input));
+        assert!(watch.live());
+        assert!(watch.allows(&input));
+        assert!(watch.allows(&Request::Resize {
+            name: name.clone(),
+            width: 800,
+            height: 600,
+            retina: false
+        }));
+        assert!(!watch.allows(&grant));
+        assert!(!watch.allows(&Request::Watch { name: name.clone() }));
+        assert!(!watch.allows(&Request::ConnectOffline { name, port: 7470 }));
+        drop(broker);
+        assert!(!watch.live());
+        assert!(!watch.allows(&input));
+        Ok(())
     }
 
     #[test]

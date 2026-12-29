@@ -16,7 +16,16 @@ pub(super) const MAX_WATCHERS_PER_MACHINE: usize = 32;
 const MAX_PREEMPTED_TOMBSTONES: usize = 256;
 const MAX_WAITERS: usize = 128;
 
-#[derive(Clone, Debug)]
+/// Dropping the driver's end of the socket revokes its native screen, even
+/// if the viewer is still connected to the VM service.
+#[derive(Debug, Default)]
+pub(super) struct GuestSession {
+    pub(super) generation: u64,
+    #[cfg(target_os = "macos")]
+    pub(super) viewer: Option<std::os::fd::OwnedFd>,
+}
+
+#[derive(Debug)]
 pub(super) struct ActiveLease {
     pub(super) id: LeaseId,
     pub(super) machine: String,
@@ -28,13 +37,17 @@ pub(super) struct ActiveLease {
     pub(super) ttl: Duration,
     pub(super) expires_at: Instant,
     /// A lease ID can survive both a cold boot and a human taking control.
-    pub(super) guest_generation: u64,
+    pub(super) guest: GuestSession,
     pub(super) paused_for_human: Option<String>,
 }
 
 impl ActiveLease {
     pub(super) fn invalidate_guest_requests(&mut self) {
-        self.guest_generation = self.guest_generation.wrapping_add(1);
+        self.guest = GuestSession {
+            generation: self.guest.generation.wrapping_add(1),
+            #[cfg(target_os = "macos")]
+            viewer: None,
+        };
     }
 
     pub(super) fn check_guest(&self, generation: u64, now: Instant) -> Result<()> {
@@ -44,7 +57,7 @@ impl ActiveLease {
         if self.expires_at <= now {
             return Err(Error::LeaseExpired);
         }
-        if self.guest_generation != generation {
+        if self.guest.generation != generation {
             return Err(Error::Busy(
                 "offline guest or driver changed during the request".into(),
             ));
@@ -473,7 +486,7 @@ mod tests {
                 network,
                 ttl: Duration::from_secs(30),
                 expires_at: now,
-                guest_generation: 0,
+                guest: Default::default(),
                 paused_for_human: None,
             };
             state.drivers.insert(machine.clone(), lease);

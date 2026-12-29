@@ -66,6 +66,11 @@ impl Backend for HostBackend {
         self.runtime.start(name, true, project)
     }
 
+    #[cfg(target_os = "macos")]
+    fn grant_viewer(&self, name: &Name, ticket: &str) -> Result<std::os::fd::OwnedFd> {
+        self.runtime.grant_viewer(name, ticket)
+    }
+
     fn connect_offline(&self, name: &Name) -> Result<std::os::unix::net::UnixStream> {
         self.runtime.connect_offline(name)
     }

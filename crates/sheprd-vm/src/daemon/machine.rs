@@ -95,6 +95,7 @@ struct Size {
 pub(super) struct Machine {
     spec: Spec,
     pub(super) offline_owner: Option<u64>,
+    pub(super) viewer: RefCell<Option<crate::daemon::viewer::Grant>>,
     vm: Retained<VZVirtualMachine>,
     /// The machine holds its delegate weakly.
     watcher: RefCell<Option<Retained<Watcher>>>,
@@ -123,6 +124,7 @@ impl Machine {
         let this = Rc::new(Self {
             spec,
             offline_owner: (devices != protocol::Devices::Nat).then_some(client),
+            viewer: RefCell::default(),
             vm,
             watcher: RefCell::default(),
             state: RefCell::new(State::Starting),

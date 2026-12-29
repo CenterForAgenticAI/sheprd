@@ -160,6 +160,17 @@ pub enum Request {
         name: String,
         port: u32,
     },
+    /// Only the connection that started the offline boot may grant a screen.
+    /// Closing the returned descriptor revokes the viewer.
+    GrantViewer {
+        name: String,
+        ticket: String,
+    },
+    /// Binds the one-use ticket to the requesting XPC connection.
+    WatchOffline {
+        name: String,
+        ticket: String,
+    },
     /// Sends the machine's frames and cursor until [`Self::Unwatch`].
     Watch {
         name: String,

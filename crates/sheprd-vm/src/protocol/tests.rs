@@ -32,6 +32,14 @@ fn messages_survive_the_trip() {
             resume: true,
         },
     });
+    round_trip(Request::GrantViewer {
+        name: "sandbox".into(),
+        ticket: "one-use".into(),
+    });
+    round_trip(Request::WatchOffline {
+        name: "sandbox".into(),
+        ticket: "one-use".into(),
+    });
     round_trip(Request::Input {
         name: "default".to_owned(),
         input: Input::Pointer {
