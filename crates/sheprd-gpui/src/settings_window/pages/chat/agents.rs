@@ -3,13 +3,17 @@
 // i18n: migrated
 
 use super::super::{SettingsWindow, on_value, ui};
-use crate::settings_window::inputs::DropdownField;
+use crate::settings_window::{
+    host::{HostPlace, Place},
+    inputs::DropdownField,
+};
 use crate::{
     config::{ChatAgents, PiProgram, chat::host_key, preferences::Preference},
     i18n::fl,
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Agent, AgentInfo, HostAgents};
+use sheprd_client::RemoteHost;
 
 /// Maximum number of model or mode names shown inline on one agent row.
 const MAX_PREVIEW_NAMES: usize = 4;
@@ -172,7 +176,12 @@ impl SettingsWindow {
     /// Hosts offered in Settings > Chat > Agents: this computer first, then
     /// each remote endpoint (deduplicated by machine route), then any offline
     /// hosts that have saved entries in `[chat.host_agents]`.
+    ///
+    /// A host's own settings are only about its agents.
     fn chat_agent_hosts(&self, cx: &App) -> (Vec<ChatHost>, usize) {
+        if let Place::Host(host) = self.place() {
+            return (vec![self.placed_chat_host(host, cx)], 0);
+        }
         let mut hosts = Vec::new();
         let mut active_key: Option<String> = None;
 
@@ -265,6 +274,43 @@ impl SettingsWindow {
         (hosts, selected_index)
     }
 
+    fn placed_chat_host(&self, place: HostPlace, cx: &App) -> ChatHost {
+        let mut host = ChatHost {
+            key: Some(match &place.host {
+                RemoteHost::Ssh(target) => format!("ssh:{target}"),
+                RemoteHost::Wsl(distro) => format!("wsl:{distro}"),
+            }),
+            label: place.label,
+            endpoint_id: None,
+            inventory: None,
+            probing: false,
+        };
+        let Some(source) = self.source.upgrade() else {
+            return host;
+        };
+        let source = source.read(cx);
+        if let Some(endpoint) = source
+            .endpoints
+            .iter()
+            .find(|endpoint| endpoint.connection.target.remote_host().as_ref() == Some(&place.host))
+        {
+            host.endpoint_id = Some(endpoint.id.clone());
+            host.inventory = source
+                .chats
+                .agents
+                .inventory_for(&endpoint.id, &endpoint.connection.target)
+                .cloned();
+            host.probing = source.chats.agents.is_probing(&endpoint.id);
+        }
+        host
+    }
+
+    /// The key the shown settings file has the agents of `host` under: none
+    /// for the computer the file is on.
+    fn saved_agents_key<'a>(&self, host: Option<&'a str>) -> Option<&'a str> {
+        host.filter(|_| self.host.is_none())
+    }
+
     fn select_chat_agents_host(
         &mut self,
         key: Option<String>,
@@ -300,7 +346,10 @@ impl SettingsWindow {
         let theme = &self.theme;
         let (hosts, selected_index) = self.chat_agent_hosts(cx);
         let selected = &hosts[selected_index];
-        let allowed = self.config.chat.agents_for_host(selected.key.as_deref());
+        let allowed = self
+            .config
+            .chat
+            .agents_for_host(self.saved_agents_key(selected.key.as_deref()));
 
         let mut header = ui::row(theme, "chat-agents", fl!("settings-chat-agents"))
             .description(fl!("settings-chat-agents-description"));
@@ -539,9 +588,12 @@ impl SettingsWindow {
             can,
         );
         if can {
-            let preference = match host_key.clone() {
+            let preference = match self.saved_agents_key(host_key.as_deref()) {
                 None => Preference::ChatAgents(next),
-                Some(host) => Preference::ChatHostAgents { host, agents: next },
+                Some(host) => Preference::ChatHostAgents {
+                    host: host.to_owned(),
+                    agents: next,
+                },
             };
             switch = switch.on_click(
                 cx.listener(move |this, _, _, cx| this.save_preference(preference.clone(), cx)),
@@ -632,7 +684,7 @@ impl SettingsWindow {
         hosts.get(selected_index).is_some_and(|host| {
             self.config
                 .chat
-                .agents_for_host(host.key.as_deref())
+                .agents_for_host(self.saved_agents_key(host.key.as_deref()))
                 .allows(Agent::Pi)
         })
     }

@@ -73,8 +73,8 @@ fn adding_and_removing_a_distribution_shows_only_messages_under_en_xa() {
         draw(cx);
         recorder.baseline();
         view.update_in(cx, |view, window, cx| {
-            let id = format!("{}Ubuntu", crate::endpoint::WSL_PREFIX);
-            view.open_remove_wsl(&id, Point::default(), window, cx);
+            assert!(view.open_menu(window, cx));
+            view.ask_remove_wsl("Ubuntu".into());
         });
         draw(cx);
         assert_translated("Remove WSL", &recorder.take(), &data);

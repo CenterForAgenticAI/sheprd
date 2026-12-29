@@ -125,6 +125,31 @@ pub(crate) fn watch_load(chat: &Path, metric: Metric, below: u8, seconds: u32) -
     send(chat, command)
 }
 
+/// Has the chat tell its agent when the worktree at `path`, which the agent
+/// made, is deleted.
+pub(crate) fn watch_worktree(
+    chat: &Path,
+    worktree: sheprd_chat_protocol::StartedWorktree,
+) -> Result<()> {
+    send(chat, Command::WatchWorktree { worktree })
+}
+
+/// Has the chat this command's agent runs in, if any, know that the agent
+/// closed these itself. They are closed either way, and an older chat program
+/// does not know the command.
+pub(crate) fn agent_closed(closed: sheprd_chat_protocol::AgentClosed) {
+    if closed != Default::default()
+        && let Some(chat) = caller()
+    {
+        let _ = send(&chat, Command::AgentClosed { closed });
+    }
+}
+
+/// The chat whose agent runs this command.
+pub(crate) fn caller() -> Option<PathBuf> {
+    address(std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV).as_deref()).ok()
+}
+
 /// Has the chat stop waiting for `metric`.
 pub(crate) fn unwatch_load(chat: &Path, metric: Metric) -> Result<()> {
     let command = match metric {
@@ -203,6 +228,7 @@ pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
         initial_tail: 0,
         lazy_media: false,
         viewed: false,
+        reports: false,
     };
     write_frame(&mut writer, &hello)?;
     writer.flush()?;

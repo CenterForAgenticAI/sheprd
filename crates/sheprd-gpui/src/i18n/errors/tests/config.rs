@@ -66,6 +66,7 @@ fn every_config_variant_has_a_message() {
             name: "Dracula".into(),
             directories: vec![PathBuf::from("/a/themes"), PathBuf::from("/b/themes")],
         },
+        Error::ThemeOnHost,
         Error::TooManyDevices(64),
         Error::TooManyFontFallbacks("font"),
         Error::UnknownKeys(vec!["colour".into()]),

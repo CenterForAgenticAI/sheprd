@@ -628,10 +628,15 @@ pub(crate) fn is_menubar_running() -> bool {
 }
 
 /// Launches `SheprdVMMenuBar.app` without creating a duplicate instance if a
-/// standalone or bundled copy is already running. Must run off the UI thread.
+/// current standalone or bundled copy is already running. If a stale bundled
+/// copy from this app is running, restarts it cleanly. Must run off the UI
+/// thread.
 #[cfg(target_os = "macos")]
 pub(crate) fn launch_menubar() -> ControlResult<MenuBarLaunch> {
     if is_menubar_running() {
+        if let Some(restarted) = reconcile::restart_stale_menubar_if_needed()? {
+            return Ok(restarted);
+        }
         return Ok(MenuBarLaunch::AlreadyRunning);
     }
     let exe = std::env::current_exe().ok();
@@ -645,24 +650,37 @@ pub(crate) fn launch_menubar() -> ControlResult<MenuBarLaunch> {
         (None, Some(path)) => (path, false),
         (None, None) => return Err(BrokerControlError::MissingMenuBarApp),
     };
-    let output = sheprd_client::new_command("/usr/bin/open")
-        .arg("-a")
-        .arg(&target)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|source| BrokerControlError::Spawn {
-            program: "/usr/bin/open".into(),
-            source,
-        })?;
+    // Pass `--background` only for our own bundled helper (an older standalone
+    // build may not recognize it) so startup/Settings toggles land quietly in
+    // the menu bar.
+    open_menubar_bundle(&target, !is_standalone)?;
+    Ok(MenuBarLaunch::Launched {
+        standalone: is_standalone,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn open_menubar_bundle(target: &Path, background: bool) -> ControlResult<()> {
+    let mut command = sheprd_client::new_command("/usr/bin/open");
+    command.arg("-a").arg(target);
+    if background {
+        command.arg("--args").arg("--background");
+    }
+    let output =
+        command
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|source| BrokerControlError::Spawn {
+                program: "/usr/bin/open".into(),
+                source,
+            })?;
     if !output.status.success() {
         return Err(BrokerControlError::CommandFailed {
             program: "/usr/bin/open".into(),
             detail: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         });
     }
-    Ok(MenuBarLaunch::Launched {
-        standalone: is_standalone,
-    })
+    Ok(())
 }
 
 /// Politely terminates any running `so.pen.sheprd.vm-menubar` instances so
@@ -681,21 +699,8 @@ pub(crate) fn stop_menubar() -> usize {
     stopped
 }
 
-/// Launches `SheprdVMMenuBar.app` at startup when enabled in `[machine]`, off
-/// the UI thread and without duplicating an already-running instance.
-#[cfg(target_os = "macos")]
-pub(crate) fn ensure_menubar_at_startup(enabled: bool, cx: &mut gpui::App) {
-    if !enabled {
-        return;
-    }
-    cx.background_executor()
-        .spawn(async {
-            if let Err(error) = launch_menubar() {
-                tracing::debug!(%error, "Could not auto-launch SheprdVMMenuBar.app");
-            }
-        })
-        .detach();
-}
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use reconcile::reconcile_helpers_at_startup;
 
 /// Installs and starts the background `sheprd-machine-broker` user service
 /// listening on loopback Streamable HTTP (`127.0.0.1:7475`).
@@ -870,6 +875,9 @@ pub(crate) fn http_mcp_config(url: &str, bearer_token: &str) -> String {
     });
     serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_owned())
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod reconcile;
 
 #[cfg(test)]
 mod tests;

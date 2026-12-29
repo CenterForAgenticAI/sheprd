@@ -2,6 +2,7 @@
 //! notes panel, notes. Each is a function of when it started and the time
 //! now, so a frame never depends on the one before it, and a view keeps
 //! drawing frames only while something is still moving.
+mod pace;
 mod power;
 mod slow;
 mod system;
@@ -16,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) use pace::Pace;
 #[cfg(test)]
 pub(crate) use power::{Power, set_power, set_system};
 pub(crate) use power::{Still, pictures_wait, set_policy as set_power_policy, still_reason};
@@ -161,23 +163,33 @@ pub(crate) struct Toggle {
     /// When it last opened or closed; `None` before either, so a panel
     /// that is open when first drawn is simply there.
     since: Option<Instant>,
+    pace: Pace,
 }
 
 impl Toggle {
     /// Opens or closes it at `now`. The first report sets where it is
     /// without moving, as a view first drawn shows what it has.
     pub(crate) fn set(&mut self, open: bool, now: Instant, first: bool) {
+        self.set_at(open, now, first, Pace::default());
+    }
+
+    /// [`Self::set`], moving at `pace` from here on.
+    pub(crate) fn set_at(&mut self, open: bool, now: Instant, first: bool, pace: Pace) {
         if first {
-            *self = Self { open, since: None };
+            *self = Self {
+                open,
+                since: None,
+                pace,
+            };
             return;
         }
         if open != self.open {
             // Reversing mid-way starts from where it is, not from an end.
             let shown = self.shown(now);
-            let length = if open { ENTER } else { LEAVE };
             let done = if open { shown } else { 1. - shown };
             // Inverts the ease: the time at which it would have come this far.
-            let back = length.mul_f32(1. - (1. - done.clamp(0., 1.)).cbrt());
+            let back = pace.length(open).mul_f32(pace.uneased(done));
+            self.pace = pace;
             self.open = open;
             self.since = Some(now.checked_sub(back).unwrap_or(now));
         }
@@ -190,19 +202,17 @@ impl Toggle {
 
     /// How much of it shows at `now`, from 0 closed to 1 open.
     pub(crate) fn shown(&self, now: Instant) -> f32 {
-        let length = if self.open { ENTER } else { LEAVE };
         let k = self
             .since
-            .and_then(|since| progress(since, now, length))
+            .and_then(|since| self.pace.progress(since, now, self.open))
             .unwrap_or(1.);
         if self.open { k } else { 1. - k }
     }
 
     /// Whether it is still opening or closing.
     pub(crate) fn moving(&self, now: Instant) -> bool {
-        let length = if self.open { ENTER } else { LEAVE };
         self.since
-            .is_some_and(|since| progress(since, now, length).is_some())
+            .is_some_and(|since| self.pace.progress(since, now, self.open).is_some())
     }
 }
 

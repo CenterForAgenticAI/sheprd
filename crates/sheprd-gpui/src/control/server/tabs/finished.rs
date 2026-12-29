@@ -266,28 +266,34 @@ pub(crate) fn busy_terminals(
     workspace: &str,
     cx: &App,
 ) -> Vec<String> {
+    terminals(view, scope, workspace, cx, |pane| {
+        pane.lifecycle == PaneLifecycle::Running
+            && matches!(
+                pane.agent_status,
+                AgentStatus::Working | AgentStatus::Blocked
+            )
+    })
+}
+
+/// The terminals of `workspace` that are `wanted`.
+pub(crate) fn terminals(
+    view: &SheprdWindow,
+    scope: &Scope,
+    workspace: &str,
+    cx: &App,
+    wanted: impl Fn(&TabPaneInfo) -> bool,
+) -> Vec<String> {
     let Some(store) = cx.try_global::<Store>() else {
         return Vec::new();
     };
-    let mut busy = Vec::new();
+    let mut found = Vec::new();
     for tab in store.in_workspace(scope, workspace) {
         let (_, panes) = tab_core_panes(view, tab, None, None);
-        busy.extend(
-            panes
-                .into_iter()
-                .filter(|pane| {
-                    pane.lifecycle == PaneLifecycle::Running
-                        && matches!(
-                            pane.agent_status,
-                            AgentStatus::Working | AgentStatus::Blocked
-                        )
-                })
-                .map(|pane| pane.id),
-        );
+        found.extend(panes.into_iter().filter(&wanted).map(|pane| pane.id));
     }
-    busy.sort();
-    busy.dedup();
-    busy
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// Builds an enriched [`TabInfo`] for `tab` within a caller's space.

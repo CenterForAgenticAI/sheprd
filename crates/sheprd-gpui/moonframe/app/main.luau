@@ -507,7 +507,7 @@ return mod {
 	init = function(previous)
 		return {
 			acked_created_seq = 0,
-			activity_bar = 48,
+			activity_bar = previous and previous.activity_bar or 48,
 			agents = previous and previous.agents,
 			agents_even = previous and previous.agents_even or false,
 			agents_share = previous and previous.agents_share or 0.5,
@@ -536,7 +536,7 @@ return mod {
 			layout_create = false,
 			layout_customize = false,
 			layout_menu = false,
-			left = 300,
+			left = previous and previous.left or 300,
 			menu_bar = 0,
 			mods_synced = false,
 			move_seq = 1,

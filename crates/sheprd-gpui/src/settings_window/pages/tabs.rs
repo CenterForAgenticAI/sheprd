@@ -107,7 +107,9 @@ impl SettingsWindow {
                     Some(self.config.terminal_backend),
                     open,
                     on_value(cx, |this, choice, _, cx| {
-                        crate::worktree_landing::Remembered::record_space_backend(choice, cx);
+                        if this.host.is_none() {
+                            crate::worktree_landing::Remembered::record_space_backend(choice, cx);
+                        }
                         this.save_preference(Preference::TerminalBackend(choice), cx)
                     }),
                 )),

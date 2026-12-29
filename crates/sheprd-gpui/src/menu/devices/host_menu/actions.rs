@@ -22,6 +22,8 @@ pub(super) enum Action {
     ForwardPort,
     /// Picks `[devices.<id>] theme`, the terminal's colors on this device.
     Theme,
+    /// Opens Settings for the host, or for this computer from Local's menu.
+    Settings,
     /// Picks the section the device lists under, or the tags it also carries.
     Tags(Mode),
     /// Opens Settings > Cloud devices on the device's provider.
@@ -60,7 +62,15 @@ pub(super) const SSH_ACTIONS: &[(Action, &str)] = &[
     #[cfg(unix)]
     (Action::ForwardPort, "host-menu-forward-port"),
     (Action::Theme, "host-menu-theme"),
+    (Action::Settings, "host-menu-settings"),
     (Action::InstallCore, "host-menu-install-core"),
+    (Action::Remove, "host-menu-remove"),
+];
+
+/// A WSL distribution has no SSH profile for the other rows to change.
+pub(super) const WSL_ACTIONS: &[(Action, &str)] = &[
+    (Action::Settings, "host-menu-settings"),
+    (Action::Mute, "host-menu-mute"),
     (Action::Remove, "host-menu-remove"),
 ];
 
@@ -78,11 +88,12 @@ pub(super) const CLOUD_ACTIONS: &[(Action, &str)] = &[
     (Action::Remove, "host-menu-remove"),
 ];
 
-/// This computer is not saved anywhere, so it can only be grouped and muted
-/// when no saved remote devices exist.
+/// This computer is not saved anywhere, so it offers only its groups,
+/// settings, and mute when no saved remote devices exist.
 pub(super) const LOCAL_ACTIONS: &[(Action, &str)] = &[
     (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
     (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
+    (Action::Settings, "host-menu-settings"),
     (Action::Mute, "host-menu-mute"),
 ];
 
@@ -91,6 +102,7 @@ pub(super) const LOCAL_ACTIONS: &[(Action, &str)] = &[
 pub(super) const LOCAL_ACTIONS_WITH_REMOTES: &[(Action, &str)] = &[
     (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
     (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
+    (Action::Settings, "host-menu-settings"),
     (Action::Mute, "host-menu-mute"),
     (Action::PauseOthers, "host-menu-pause-others"),
 ];

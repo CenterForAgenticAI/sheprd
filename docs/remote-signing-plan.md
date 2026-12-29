@@ -251,6 +251,62 @@ SSH lines already say `no-agent-forwarding`, and stay that way.
 - **Back at this computer:** the sheet here offers the YubiKey, which runs
   the person's own signing command unchanged.
 
+## A key of the agents' own
+
+Added 2026-12-28, for a person who wants agents to sign with nobody there.
+Settings > Vault makes one Ed25519 SSH key without a passphrase. The person
+adds it to GitHub as a **signing** key, which cannot log in or push. With no
+passphrase, whoever copies the file has the key, so there is never a file to
+copy.
+
+- **Kept** only where the system protects it: in the Keychain on a Mac, and on
+  Linux sealed by the TPM together with the system's own key (`systemd-creds
+  --user`, systemd 256 or later), which opens on that computer and for that
+  user alone, even after a restart with nobody logged in. A Linux computer
+  without a TPM uses the desktop keyring that already holds Sheprd's sign-ins
+  (Secret Service: GNOME Keyring, KWallet, KeePassXC) if it is unlocked. That
+  one stays locked after a restart until the person logs in there with their
+  password, and nothing asks them for it, so commits meanwhile go unsigned; so
+  does a commit on a Mac whose Keychain is locked. A
+  keyring with an empty password protects nothing, which Sheprd cannot tell.
+  The app keeps the original, and each computer seals its own copy
+  (`sheprd_remote_control::control::commit_key`). `STATE_DIR/signing/agent.json`
+  says which key and what protects it.
+- **Copied** to this computer's agents and every fleet host this computer may
+  reach when the key is made, over the host's `Link`. Any member of the fleet
+  can add a host, so one that joins later is told the public half alone and
+  shows in Settings with Copy here, until the person presses it. So does one
+  that comes back after a new key was made, whatever it held before. The host is
+  first asked what it can do (`commit-key.status`, which tries it); only one
+  that protects the key is sent the private half (`commit-key.offer`). No
+  operation gives it back. A host the fleet withholds is never asked, nor is a
+  machine outside the fleet.
+- **Listed** in Settings, one row per computer, with Remove. A copy is written
+  to disk before it is sent, and not sent if that fails, so a computer that
+  never answered, cannot be reached,
+  or left the fleet still shows as one that may have it.
+- **Used** by the same helper, in its own memory, before any device is asked,
+  in Sheprd's chats. On Linux the TPM takes about a second for each commit.
+  Where the person's Git settings do not say whether to sign commits, the
+  chat's environment turns it on; a repository that says not to still gets
+  unsigned commits. Windows hosts do not sign.
+- **Where it cannot be kept,** such as a cloud machine with neither, an
+  enrolled device is asked as before; without one the commit goes unsigned at
+  once, and the chat's instructions have the agent say so and ask whether to
+  sign it later. A tag fails instead, as Git has no unsigned signed tag.
+- **Removed** while a chat runs, the person's own settings sign again; a
+  commit only Sheprd wanted signed is made without a signature.
+
+What it gives up: any process running as the person on a computer that holds
+the key, an agent that read something hostile included, can sign as them and
+can also copy the key: it asks the same store Sheprd does (`systemd-creds
+--user decrypt`, the unlocked keyring, or the Keychain through Sheprd's own
+program). Removing the key from that computer does not take such a copy back;
+only a new key, and deleting the old one on GitHub, does. Verified then says
+no more than that. A device's approval stays the stronger choice. A computer that left
+the fleet cannot be told to remove its copy, so the person makes a new key and
+deletes the old one on GitHub.
+
 ## Question 4: one mechanism, or several
 
 | Need | Mechanism |
@@ -302,7 +358,8 @@ Other designs weighed and rejected:
 - **Copying one key to all devices.** It could be exported, and losing one
   device would mean replacing it everywhere.
 - **Approving here what a key here signs.** An agent running as the same user
-  could use that key itself.
+  could use that key itself. (A key that signs without approval, and says so,
+  is offered separately: A key of the agents' own.)
 - **A Sheprd service that signs.** The vault's rule holds: no server has
   keys.
 

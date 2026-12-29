@@ -196,6 +196,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         }
         if !demo && primary {
             crate::relay_sharing::RelaySharing::install(cx);
+            crate::commit_keys::CommitKeys::install(cx);
             crate::fleet::Fleet::install(cx);
             crate::inbox::shortcut::install(cx);
             crate::cli_updater::CliUpdater::install(cx);
@@ -226,12 +227,19 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             let machine = cx.global::<InitialAppearance>().config.machine.clone();
             crate::machine::install_config(&machine, cx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if !demo && primary {
             let vm_menubar = cx.global::<InitialAppearance>().config.machine.vm_menubar;
-            crate::machine::broker::ensure_menubar_at_startup(vm_menubar, cx);
+            crate::machine::broker::reconcile_helpers_at_startup(vm_menubar, cx);
         }
     }
+    cx.background_executor()
+        .spawn(async {
+            if let Err(error) = crate::settings_window::sweep_host_copies(&std::env::temp_dir()) {
+                tracing::warn!(%error, "could not delete old copies of a host's settings");
+            }
+        })
+        .detach();
     let language = cx.global::<InitialAppearance>().config.language.clone();
     crate::i18n::install(&language, cx);
     app_icon::install();

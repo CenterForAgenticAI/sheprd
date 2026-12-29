@@ -165,7 +165,8 @@ pub(crate) async fn verify_native(
             AnyWindowHandle::from(settings)
                 .update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
             settings.update(cx, |view, _, cx| {
-                view.navigation_scroll.scroll_to_item(pane.nav_item());
+                view.navigation_scroll
+                    .scroll_to_item(pane.nav_item(view.panes()));
                 cx.notify();
             })?;
             let (target, bounds) =

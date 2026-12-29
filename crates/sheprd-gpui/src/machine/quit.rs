@@ -79,7 +79,7 @@ pub(super) fn mark_signal_quit() {
 /// A draft can change during a long machine shutdown. If it holds the
 /// final quit, allow machines to start and be saved on a later attempt.
 fn hold_for_editors(cx: &mut App) -> bool {
-    let hold = crate::window::hold_editor_quit(cx);
+    let hold = super::hold_quit(cx);
     #[cfg(target_os = "linux")]
     if hold && LEAVING.replace(false) {
         vm::reopen();

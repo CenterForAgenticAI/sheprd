@@ -174,6 +174,7 @@ Teleport runs these on each host to move a chat with its whole history:
 sheprd-acp chat-state ENDPOINT
 sheprd-acp chat-export THREAD > thread
 sheprd-acp chat-import THREAD FOLDER < thread
+sheprd-acp chat-moved ENDPOINT
 ```
 
 `chat-state` attaches to a live chat, reads one snapshot and prints its agent,
@@ -183,7 +184,9 @@ file. `chat-import` keeps both for a chat in `FOLDER`, which then starts with
 `sheprd-acp --resume SESSION --thread THREAD AGENT`. It refuses a
 thread that a chat there holds, and input that is not `THREAD`. A copy left
 there by an earlier move is replaced, and its transcript stays beside the new
-one as `THREAD.replaced`, then `THREAD.replaced-2` and so on.
+one as `THREAD.replaced`, then `THREAD.replaced-2` and so on. `chat-moved` has
+the chat left behind tell the one that started it that it moved, and returns once
+that one answered, or after about six seconds: its terminal is closed next.
 Both refuse a thread that a [single-chat move](../../docs/chat-continuation.md)
 has fenced. The agent's own session is not included; Teleport moves it in the
 agent's storage format.
@@ -737,8 +740,41 @@ after it, never stopping it. The worker then reports again when it is done, to
 where the parent runs now. A worker the person stopped refuses it until they
 write there themselves. The phone API and T3 do not relay it.
 
+The parent also hears when a chat its agent started is closed, with or without
+a brief, working or done, from whatever app, phone, or command closed it. A
+closed pane kills the program before it can report, so each started chat holds a
+connection to the parent's socket for as long as it runs
+(`session/briefs/link.rs`, `Command::HoldStartedChat`), and the parent notices
+that it ended (`session/briefs/children.rs`). One that is back within six
+seconds was not closed. The update says whether the task was reported finished
+and whether the folder was deleted too. For a chat that moved to another
+computer (`Command::MovedAway`, or its thread's `Fence::Moved`) it says that
+instead: the chat goes on there and no longer reports here.
+
+A worktree the agent makes with `sheprd worktree create --yes` is known to the
+parent as well (`Command::WatchWorktree`), with or without a chat in it, also
+after it was continued. When Sheprd closes the worktree's space or deletes it,
+the app tells every chat it is attached to on that host, and the phone service
+every chat on its own computer (`Command::SpaceLeft`); only the one that made
+the worktree takes notice, by the ID of the space or else by its folder: the
+shell of a Herdr 1 space may have gone elsewhere. While another space is open in
+the worktree, only its deletion is told. The agent hears whether the folder is
+still there.
+As a fallback, for a worktree deleted without Sheprd or by an app not connected
+to the parent, the parent looks once a minute whether the folder is gone.
+
+What is closed or deleted together makes one update. What the agent closed or
+removed itself makes none, also after later prompts
+(`session/briefs/own.rs`): the parent notes it as each command ends, from the
+command's words and whether the folder is really gone, and `sheprd space close`,
+`sheprd tab close`, and `sheprd tab close-finished` say what they closed
+(`Command::AgentClosed`). A script that closes something without naming it is
+not recognized, and the agent is told. While the parent's budget is paused the
+update waits, and is tried again every 30 seconds. A worktree that `--host` put on another computer is not watched.
+
 Reports go over the parent's local socket, so a worker on another host does not
-send any, and neither does one whose pane is closed while it works.
+send any. A parent that was closed and continued has another socket, which its
+earlier workers do not find until it messages them.
 
 ### Waiting for a less busy computer
 

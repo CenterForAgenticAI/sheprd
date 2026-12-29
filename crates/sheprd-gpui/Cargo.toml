@@ -296,7 +296,7 @@ nix                          = { features = ["signal"], workspace = true }
 objc                         = { optional = true, workspace = true }
 objc2.workspace              = true
 objc2-app-kit                = { features = ["NSRunningApplication"], workspace = true }
-objc2-foundation.workspace   = true
+objc2-foundation             = { features = ["NSDate"], workspace = true }
 raw-window-handle            = { optional = true, workspace = true }
 
 [[test]]
