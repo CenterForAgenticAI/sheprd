@@ -155,3 +155,20 @@ fn a_lost_wake_is_dropped_once_the_person_left() {
     greet(&mut session, true);
     assert!(commands(&mut session, 45, false).is_empty());
 }
+
+#[test]
+fn an_answer_after_a_reconnect_shows_the_agent_is_awake() {
+    let mut session = live(false);
+    session.transcript.idle_sleep = None;
+    // Nothing was missed, so the program sends no snapshot and no change.
+    greet_again(&mut session);
+    let sent = sync(&mut session, 45, true);
+    assert_eq!(sent.len(), 1);
+    let id = sent[0].1;
+    session
+        .receive(ServerMessage::Ack { id, rejected: None })
+        .unwrap();
+    // Coming back again asks nothing of an agent known to be awake.
+    assert!(commands(&mut session, 45, false).is_empty());
+    assert!(commands(&mut session, 45, true).is_empty());
+}
