@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, OptionCategory, OptionKind, OptionValue, Transcript};
+use crate::{Agent, OptionCategory, OptionKind, OptionValue, Status, Transcript};
 
 /// The environment variable that carries [`Settings`] as JSON.
 pub const SETTINGS_ENV: &str = "SHEPRD_CHAT_SETTINGS";
@@ -69,6 +69,17 @@ impl Transcript {
         let choice = option.find_choice(named)?;
         matches!(&option.kind, OptionKind::Select { current, .. } if *current == choice.id)
             .then_some(named)
+    }
+
+    /// Forgets the model named for this chat once the chat runs another. An
+    /// agent still starting shows its own model until it is given that one.
+    /// Every side does so from the same changes, so none keeps a stale name.
+    pub(crate) fn settle_named_model(&mut self) {
+        if matches!(self.status, Status::Idle | Status::Working)
+            && self.runs_named_model().is_none()
+        {
+            self.named_model = None;
+        }
     }
 }
 

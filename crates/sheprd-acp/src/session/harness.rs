@@ -197,9 +197,6 @@ impl<R: FnMut(Update)> Session<R> {
                 ),
             );
             self.emit(notice);
-            if self.transcript.named_model.as_ref() == Some(&requested) {
-                self.transcript.named_model = None;
-            }
             return;
         };
         let carried = self.config.settings.get_or_insert_with(|| Settings {
@@ -316,14 +313,9 @@ impl<R: FnMut(Update)> Session<R> {
         // An agent that never opened a session, such as one that asked to
         // sign in first, has yet to be given the model named for the chat.
         // One started again may open a session on another model, so it is
-        // given that model anew, unless the chat has since left it. A chat
-        // that wakes brings its own settings back.
-        let runs_named = self.acp_session.is_none() || self.transcript.runs_named_model().is_some();
-        let named = self
-            .transcript
-            .named_model
-            .take()
-            .filter(|_| restart && runs_named);
+        // given that model anew. A chat that wakes brings its own settings
+        // back, and one that left the model no longer holds its name.
+        let named = self.transcript.named_model.take().filter(|_| restart);
         self.pending_model = named.clone().filter(|_| self.idle.waking.is_none());
         let leaving = self
             .config

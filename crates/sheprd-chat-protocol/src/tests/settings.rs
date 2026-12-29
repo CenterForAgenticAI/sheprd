@@ -119,3 +119,47 @@ fn a_new_chat_copies_the_same_agent_and_takes_a_named_model() {
     assert!(!other.auto_accept && other.mode.is_none() && other.options.is_empty());
     assert_eq!(Settings::starting(Agent::Pi, None, Some("  ")), None);
 }
+
+#[test]
+fn a_named_model_is_forgotten_wherever_the_chat_left_it() {
+    let model = |current: &str| {
+        let mut option = select("model", OptionCategory::Model, "opus");
+        let OptionKind::Select {
+            choices,
+            current: now,
+        } = &mut option.kind
+        else {
+            unreachable!();
+        };
+        let sonnet = Choice {
+            id: "sonnet".into(),
+            name: "Sonnet".into(),
+            ..choices[0].clone()
+        };
+        choices.push(sonnet);
+        *now = current.into();
+        Change::Options {
+            options: vec![option],
+        }
+    };
+    let status = |status: Status| Change::Status { status };
+    let mut client = Transcript::new("Claude");
+    client.named_model = Some("Sonnet".into());
+    // The agent's own model, then the named one, while it starts.
+    for change in [model("opus"), model("sonnet"), status(Status::Idle)] {
+        client.apply(&change).unwrap();
+        assert_eq!(client.named_model.as_deref(), Some("Sonnet"));
+    }
+    // Picking it again after another is an ordinary pick.
+    client.apply(&model("opus")).unwrap();
+    client.apply(&model("sonnet")).unwrap();
+    assert_eq!(client.named_model, None);
+    assert_eq!(Settings::of(Agent::Claude, &client).model, None);
+
+    // One the agent never took is forgotten once the chat is ready.
+    client.status = Status::Starting;
+    client.named_model = Some("Sonnet".into());
+    client.apply(&model("opus")).unwrap();
+    client.apply(&status(Status::Idle)).unwrap();
+    assert_eq!(client.named_model, None);
+}

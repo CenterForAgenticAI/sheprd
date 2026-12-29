@@ -172,7 +172,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// The agent took a setting: what it runs with now is the agent's
     /// picks for the next chat, kept when they changed.
     pub(super) fn remember_picks(&mut self) {
-        if self.runs_named_model() {
+        if self.transcript.runs_named_model().is_some() {
             return;
         }
         let (Some(dir), Some(agent)) = (&self.picks.dir, self.config.harness) else {
@@ -200,15 +200,5 @@ impl<R: FnMut(Update)> Session<R> {
                 agent.name()
             );
         }
-    }
-
-    /// Whether the chat runs the model it was started with by name. Once it
-    /// runs another, that name no longer counts.
-    fn runs_named_model(&mut self) -> bool {
-        let runs = self.transcript.runs_named_model().is_some();
-        if !runs {
-            self.transcript.named_model = None;
-        }
-        runs
     }
 }
