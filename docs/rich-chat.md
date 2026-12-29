@@ -1106,7 +1106,8 @@ reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
 
-On iOS and Android, tap **+** to browse Commands, Shortcuts and Skills.
+On iOS and Android, tap **+** to browse Commands, Shortcuts, Skills and,
+in a chat, [Suggestions](#suggested-next-message).
 The sheet remembers the last tab. Search matches names and descriptions.
 In a chat, tap a shortcut to send it immediately when the composer is empty.
 If you already have text, photos or context, the shortcut joins the draft.
@@ -1507,6 +1508,16 @@ prompt matched the suggestion exactly. Search by label, then click a row or
 press Enter for the first match to put it in the composer. You can edit it
 before sending. Escape closes the picker. The [command line](cli.md) lists
 the same suggestions with `sheprd chat suggestions`.
+
+On iPhone, iPad and Android, the **+** sheet of a chat has a **Suggestions**
+tab with up to 100 suggestions from the loaded messages, also after ✕ or a
+tap put them away. **Suggested now** holds what the chat offers at the moment,
+the computer's live suggestions and any the card had no room for included.
+With an empty composer, a tap sends one, or runs its command, as a tap on the
+card does. **Earlier in this chat** lists older ones, newest reply first. A
+tap puts one in the composer to check, as it may no longer apply. With a
+draft, any of them goes on a new line after it. While a turn runs, every
+suggestion counts as earlier.
 
 A client that shows the suggestions sets `suggests` in each prompt's origin,
 and only then does the agent's note ask for the lines ([What the agent is

@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -44,12 +45,12 @@ internal fun ComposeRule.awaits(condition: () -> Boolean) {
 /** A first start also loads the VM, the graphics, and the fonts. */
 private const val TIMEOUT = 30_000L
 
-/** The whole window as drawn, in the folder `-Psheprd.shots` names. */
-internal fun ComposeRule.shoot(name: String) {
+/** The whole window as drawn, or a sheet's own [window], in the folder `-Psheprd.shots` names. */
+internal fun ComposeRule.shoot(name: String, window: Window? = null) {
     val folder = System.getProperty("sheprd.shots") ?: return
     waitForIdle()
     runOnUiThread {
-        val view = activity.window.decorView
+        val view = (window ?: activity.window).decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
         File(folder).mkdirs()
