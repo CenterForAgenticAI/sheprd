@@ -46,6 +46,7 @@ mod remote;
 mod remote_update;
 mod security;
 mod share;
+mod simulator;
 mod space_close;
 mod space_closed;
 mod space_create;

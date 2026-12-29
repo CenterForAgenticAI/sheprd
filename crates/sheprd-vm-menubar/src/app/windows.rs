@@ -83,6 +83,24 @@ fn main_window(arrange: Arrange, cx: &mut App) {
     );
 }
 
+/// Runs `act` on the main window if it is open and currently active.
+pub(crate) fn with_active_main(
+    cx: &mut App,
+    act: impl FnOnce(&mut AppView, &mut Window, &mut Context<AppView>) + 'static,
+) {
+    cx.defer(move |cx| {
+        let Some(open) = cx.global::<Running>().windows.main.clone() else {
+            return;
+        };
+        if cx.active_window() != Some(open.window) {
+            return;
+        }
+        let _ = open.window.update(cx, |_, window, cx| {
+            open.view.update(cx, |view, cx| act(view, window, cx));
+        });
+    });
+}
+
 /// Brings Settings forward, opening it if it is closed.
 pub(crate) fn open_settings(cx: &mut App) {
     let open = cx.global::<Running>().windows.settings.clone();

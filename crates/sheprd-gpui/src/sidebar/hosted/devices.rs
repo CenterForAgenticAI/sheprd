@@ -159,7 +159,7 @@ impl SheprdWindow {
                 }).collect::<Vec<_>>());
                 #[cfg(not(feature = "moonframe"))]
                 let groups: Option<Vec<Value>> = None;
-                json!({
+                let mut device = json!({
                     "wash": mark.wash.map(|wash| format!("#{:06x}{:02x}", wash.color, wash.alpha)),
                     "opacity": mark.opacity(),
                     "collapsed": folded,
@@ -170,11 +170,12 @@ impl SheprdWindow {
                     // Whether the load takes lines of its own under the name.
                     "load_lines": detail == Detail::Detailed,
                     "removing": self.device_removing(endpoint),
-                    "search": search_rows(endpoint, &sessions, cx),
                     "project_groups": groups,
                     "selected": selected,
-                    "workspaces": rows,
-                })
+                });
+                device["search"] = Value::Array(search_rows(endpoint, &sessions, cx));
+                device["workspaces"] = Value::Array(rows);
+                device
             })
             .collect()
     }

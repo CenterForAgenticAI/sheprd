@@ -27,15 +27,19 @@ use std::rc::Rc;
 actions!(
     sheprd_vm,
     [
+        CaptureScreen,
         CloseSheet,
         CloseWindow,
+        ExitExpanded,
         Hide,
         HideOthers,
         Minimize,
         Quit,
         ShowSettings,
         ShowWindow,
-        SubmitSheet
+        SubmitSheet,
+        ToggleExpanded,
+        ToggleFullScreen
     ]
 );
 
@@ -99,6 +103,10 @@ fn set_menus(cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-0", ShowWindow, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
+        KeyBinding::new("cmd-\\", ToggleExpanded, None),
+        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("shift-cmd-s", CaptureScreen, None),
+        KeyBinding::new("escape", ExitExpanded, Some("ExpandedMachine")),
         KeyBinding::new("escape", CloseWindow, Some("Panel")),
         KeyBinding::new("escape", CloseSheet, Some("Sheet")),
         KeyBinding::new("enter", SubmitSheet, Some("Sheet")),
@@ -114,6 +122,17 @@ fn set_menus(cx: &mut App) {
     });
     cx.on_action(|_: &Minimize, cx| {
         with_active_window(cx, |window, _| window.minimize_window());
+    });
+    cx.on_action(|_: &ToggleExpanded, cx| {
+        windows::with_active_main(cx, |view, _, cx| view.toggle_expanded(cx));
+    });
+    cx.on_action(|_: &ToggleFullScreen, cx| {
+        windows::with_active_main(cx, |view, window, cx| {
+            view.toggle_fullscreen_screen(window, cx);
+        });
+    });
+    cx.on_action(|_: &CaptureScreen, cx| {
+        windows::with_active_main(cx, |view, window, cx| view.capture_screen(window, cx));
     });
     cx.set_menus([
         Menu::new("Sheprd VM").items([
@@ -136,6 +155,12 @@ fn set_menus(cx: &mut App) {
                 gpui_kit::component::input::SelectAll,
                 OsAction::SelectAll,
             ),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Larger Screen", ToggleExpanded),
+            MenuItem::action("Enter Full Screen", ToggleFullScreen),
+            MenuItem::separator(),
+            MenuItem::action("Capture Full-Size Screenshot", CaptureScreen),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),

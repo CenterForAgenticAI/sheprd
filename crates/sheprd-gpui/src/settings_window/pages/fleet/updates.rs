@@ -28,7 +28,10 @@ impl SettingsWindow {
     fn start_fleet_update(&mut self, batch: Batch, cx: &mut Context<Self>) {
         self.fleet.updating_all = false;
         if let Some(source) = self.source.upgrade() {
-            source.update(cx, |win, cx| win.start_batch_remote_update(batch, cx));
+            source.update(cx, |win, cx| {
+                win.start_batch_remote_update(batch, cx);
+                win.show_host_updates(cx);
+            });
         }
         cx.notify();
     }
@@ -40,6 +43,12 @@ impl SettingsWindow {
     pub(super) fn fleet_updates(&self, view: &View, cx: &mut Context<Self>) -> Option<Div> {
         let summary = self.fleet_update_summary(view, cx)?;
         let theme = &self.theme;
+        let hosts = ui::button(theme, "fleet-update-hosts", fl!("update-panel-hosts"), true)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(source) = this.source.upgrade() {
+                    source.update(cx, |win, cx| win.show_host_updates(cx));
+                }
+            }));
         let offered = summary.offered();
         if offered > 0 || summary.updating > 0 || summary.failed > 0 {
             let batch = summary.batch;
@@ -61,14 +70,17 @@ impl SettingsWindow {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.start_fleet_update(batch.clone(), cx);
                 }));
-                vec![button]
+                vec![hosts, button]
             } else {
-                vec![banner::primary(
-                    theme,
-                    "fleet-update-card-working",
-                    fl!("settings-fleet-update-working"),
-                    false,
-                )]
+                vec![
+                    hosts,
+                    banner::primary(
+                        theme,
+                        "fleet-update-card-working",
+                        fl!("settings-fleet-update-working"),
+                        false,
+                    ),
+                ]
             };
             return Some(banner::card(
                 theme,
@@ -114,7 +126,7 @@ impl SettingsWindow {
                     })),
                 );
         } else {
-            row = row.control(
+            row = row.control(hosts).control(
                 ui::button(
                     theme,
                     "fleet-update-all",

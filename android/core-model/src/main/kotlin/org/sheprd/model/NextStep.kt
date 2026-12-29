@@ -15,7 +15,7 @@ data class Recommendations(val hints: List<Hint>, val passed: Boolean) {
     )
 
     /** The live suggestions, then the [agent]'s; when those are [answers] to its question, they come first. */
-    fun merge(agent: List<String>, answers: Boolean, hidden: Set<String>, shortcuts: TextShortcuts): List<String> {
+    fun merge(agent: List<String>, answers: Boolean, hidden: Set<String>, shortcuts: TextShortcuts, limit: Int = NextStep.MAX_SUGGESTIONS): List<String> {
         fun resolved(step: String) = NextSuggestion.resolve(listOf(step), shortcuts).firstOrNull()?.let { step to it }
         val chips = agent.mapNotNull(::resolved).filterNot { (_, chip) -> passed && chip.label.equals("Fix CI", ignoreCase = true) }
         fun same(hint: Hint, chip: NextSuggestion) =
@@ -33,7 +33,7 @@ data class Recommendations(val hints: List<Hint>, val passed: Boolean) {
         val ranked = if (answers) chips + live else live + chips.filterNot { (_, chip) -> hints.any { same(it, chip) } }
         val result = mutableListOf<String>()
         // Two that send the same words are one, whatever they are called.
-        ranked.distinctBy { (_, chip) -> chip.text }.forEach { (step, _) -> NextStep.offer(result, step) }
+        ranked.distinctBy { (_, chip) -> chip.text }.forEach { (step, _) -> NextStep.offer(result, step, limit) }
         return result
     }
 }
@@ -190,10 +190,10 @@ data class NextStep(
          * Adds [suggestion] to [offered] when it is a valid suggestion (1 to [MAX_CHARS]
          * characters once trimmed), not already offered, and there is room left.
          */
-        fun offer(offered: MutableList<String>, suggestion: String) {
+        fun offer(offered: MutableList<String>, suggestion: String, limit: Int = MAX_SUGGESTIONS) {
             val text = suggestion.trim()
             if (text.isEmpty() || text.codePointCount(0, text.length) > MAX_CHARS) return
-            if (offered.size < MAX_SUGGESTIONS && text !in offered) offered.add(text)
+            if (offered.size < limit && text !in offered) offered.add(text)
         }
 
         /** The valid, distinct [candidates] in order, at most [MAX_SUGGESTIONS]. */
@@ -227,6 +227,59 @@ data class NextStep(
         fun latest(entries: List<Entry>): NextStep? =
             lastReply(entries)?.first?.takeIf { it.suggestions.isNotEmpty() }
 
+        /**
+         * The suggestions [text]'s `::next` lines offer, without parsing its Markdown. Agrees with
+         * [AgentMessage.nextSteps].
+         */
+        internal fun steps(text: String): List<String> {
+            if (DIRECTIVE !in text) return emptyList()
+            var fence: Pair<Char, Int>? = null
+            val offered = mutableListOf<String>()
+            for (raw in text.split('\n')) {
+                val line = raw.removeSuffix("\r")
+                val open = fence
+                if (open != null) {
+                    if (MarkdownBlock.closesFence(line, open.first, open.second)) fence = null
+                    continue
+                }
+                val bubble = ChatDirective.of(line) as? ChatDirective.Bubble
+                // Text beside a bubble's name may open a fence itself.
+                fence = MarkdownBlock.parseFence(if (bubble?.closed == false) bubble.text else line)
+                    ?.let { it.first to it.second }
+                if (fence == null) fromLine(line)?.let { offer(offered, it) }
+            }
+            return offered
+        }
+
+        /** The most suggestions [history] keeps. */
+        internal const val MAX_HISTORY = 100
+
+        /**
+         * What the loaded messages suggested, newest reply first, each reply's in the order written,
+         * repeats dropped (`next_steps::history` on the computer), and whether the person's next
+         * message was exactly that one. Scans every entry, so take it on demand. Leaves
+         * out [offered], the entry whose suggestions the chat offers now.
+         */
+        internal fun history(entries: List<Entry>, shortcuts: TextShortcuts, offered: Long? = null): List<Pair<NextSuggestion, Boolean>> {
+            val rows = mutableListOf<Pair<NextSuggestion, Boolean>>()
+            val seen = mutableSetOf<String>()
+            // A reply can span several entries, all followed by the same prompt.
+            var prompt: String? = null
+            for (entry in entries.asReversed()) {
+                when (val kind = entry.kind) {
+                    is EntryKind.User -> prompt = kind.text
+                    is EntryKind.Image -> if (kind.author == Author.USER) prompt = null
+                    is EntryKind.Agent -> if (entry.id != offered) for (step in NextSuggestion.resolve(steps(kind.text), shortcuts)) {
+                        if (!seen.add(step.text)) continue
+                        rows += step to (step.text == prompt)
+                        if (rows.size == MAX_HISTORY) return rows
+                    }
+                    else -> Unit
+                }
+            }
+            return rows
+        }
+
         /** The latest agent message's suggestions, perhaps none, and its text. */
         private fun lastReply(entries: List<Entry>): Pair<NextStep, String>? {
             for (index in entries.indices.reversed()) {
@@ -246,7 +299,7 @@ data class NextStep(
          * The suggestions the chat shows above its composer, or null: only when the turn ended
          * (idle, nothing asked, nothing queued), the chat takes prompts, the composer is empty
          * and not dictating, and the person has not dismissed this entry's suggestion. They come
-         * after [live]'s, unless the reply ends with a question they answer.
+         * after [live]'s, unless the reply ends with a question they answer, at most [limit] in all.
          */
         fun shown(
             transcript: Transcript?,
@@ -256,12 +309,13 @@ data class NextStep(
             live: Recommendations? = null,
             hidden: Set<String> = emptySet(),
             shortcuts: TextShortcuts = TextShortcuts(),
+            limit: Int = MAX_SUGGESTIONS,
         ): NextStep? {
             if (transcript == null || !composerEmpty || dictating) return null
             if (!transcript.isTurnEnded || transcript.readOnly) return null
             val (reply, text) = lastReply(transcript.entries) ?: return null
             val agent = if (reply.entry == dismissedEntry) emptyList() else reply.suggestions
-            val steps = live?.merge(agent, agent.isNotEmpty() && asks(text), hidden, shortcuts) ?: agent
+            val steps = live?.merge(agent, agent.isNotEmpty() && asks(text), hidden, shortcuts, limit) ?: agent
             return if (steps.isEmpty()) null else NextStep(reply.entry, steps)
         }
 

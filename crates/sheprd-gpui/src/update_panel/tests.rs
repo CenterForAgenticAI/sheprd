@@ -65,6 +65,41 @@ fn scripted_requests_cannot_raise_or_replace_app_updates(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn scripted_confirmation_survives_hosts_and_release_navigation(cx: &mut TestAppContext) {
+    let (view, main) = cx.add_window_view(fixture_window);
+    view.update_in(main, |view, window, cx| {
+        assert!(view.request_update_confirmation(window, cx));
+    });
+    let updates = test_window(&view, main);
+    for from_menu in [false, true] {
+        if from_menu {
+            view.update(main, |view, cx| view.show_host_updates(cx));
+            main.run_until_parked();
+        } else {
+            let hosts = updates
+                .debug_bounds("app-update-hosts")
+                .unwrap_or_else(|| panic!("missing Hosts"));
+            updates.simulate_click(hosts.center(), gpui::Modifiers::default());
+        }
+        updates.update(|window, cx| full_draw(window, cx).clear(cx));
+        let releases = updates
+            .debug_bounds("update-host-releases")
+            .unwrap_or_else(|| panic!("missing Release Notes"));
+        updates.simulate_click(releases.center(), gpui::Modifiers::default());
+        updates.update(|window, cx| full_draw(window, cx).clear(cx));
+        view.update(main, |view, _| {
+            assert!(!view.update_window.showing_hosts());
+            assert!(view.update_window.guarded);
+        });
+    }
+    updates.simulate_keystrokes("escape");
+    view.update_in(main, |view, _, cx| {
+        view.show_host_updates(cx);
+        assert!(!view.update_window.guarded);
+    });
+}
+
+#[gpui::test]
 fn updates_leave_the_workspace_usable_and_reopen_in_place(cx: &mut TestAppContext) {
     let (view, main) = cx.add_window_view(fixture_window);
     let open = |main: &mut VisualTestContext| {
