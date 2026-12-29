@@ -3,7 +3,10 @@
 
 /// Returns once `count` claims wait in the queue, however slow their threads
 /// are to start.
-pub(super) fn until_waiting(engine: &crate::BrokerEngine, count: usize) {
+pub(super) fn until_waiting<B: crate::backend::Backend>(
+    engine: &crate::BrokerEngine<B>,
+    count: usize,
+) {
     let started = std::time::Instant::now();
     while engine.lock_state().waiting() < count {
         assert!(started.elapsed().as_secs() < 5, "no claim came to wait");
