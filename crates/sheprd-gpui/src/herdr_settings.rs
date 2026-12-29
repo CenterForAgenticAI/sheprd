@@ -66,7 +66,6 @@ pub(crate) enum Error {
     Parse(#[from] toml::de::Error),
     #[error("cannot edit shared Herdr TOML")]
     Edit(#[from] toml_edit::TomlError),
-    #[cfg(unix)]
     #[error("shared Herdr config changed; reload before saving")]
     Conflict,
     #[cfg(unix)]
