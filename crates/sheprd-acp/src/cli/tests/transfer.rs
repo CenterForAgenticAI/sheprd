@@ -29,12 +29,22 @@ fn chat_transfer_commands_check_their_arguments() {
         parse(args(&["chat-tell", endpoint.as_str(), &id.0.to_string()])),
         Ok(Parsed::Transfer(Command::Tell(to, told))) if to == endpoint && told == id
     ));
+    assert_eq!(
+        parsed("chat-moved", endpoint.as_str()),
+        Command::Moved(endpoint.clone())
+    );
     assert!(matches!(
         parse(args(&["chat-tell", endpoint.as_str(), "once"])),
         Err(Error::InvalidCommandId(_))
     ));
 
-    for name in ["chat-state", "chat-export", "chat-import", "chat-tell"] {
+    for name in [
+        "chat-state",
+        "chat-export",
+        "chat-import",
+        "chat-moved",
+        "chat-tell",
+    ] {
         assert!(matches!(parse(args(&[name])), Err(Error::MissingValue(_))));
         assert!(matches!(parse(args(&[name, "--help"])), Ok(Parsed::Help)));
     }

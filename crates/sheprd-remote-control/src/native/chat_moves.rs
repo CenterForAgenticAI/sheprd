@@ -596,6 +596,8 @@ async fn transfer(
                     confirmed: false,
                 }),
             )?;
+            // It reads the fence, and tells the chat that started it.
+            let _ = reconcile(state, pane, id, true).await;
             activate(state, id, target, job, &remote).await
         }
         Err(error) => {

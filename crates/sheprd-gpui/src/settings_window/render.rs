@@ -21,7 +21,10 @@ impl Render for SettingsWindow {
             self.section.label()
         };
         self.viewport_width = f32::from(window.viewport_size().width);
-        let content = if searching {
+        let waiting = self.host_waiting(cx);
+        let content = if let Some(waiting) = waiting {
+            waiting
+        } else if searching {
             self.render_search_results(cx)
         } else {
             match self.section {
@@ -57,7 +60,21 @@ impl Render for SettingsWindow {
                 self.section.lead(),
             )
         });
+        // A change made now would be dropped, so nothing takes one. The page
+        // can still be scrolled.
+        let content = if self.rereading() {
+            div().relative().opacity(0.5).child(content).child(
+                div()
+                    .debug_selector(|| "settings-host-rereading".into())
+                    .absolute()
+                    .inset_0()
+                    .block_mouse_except_scroll(),
+            )
+        } else {
+            content
+        };
         let navigation = self.navigation(cx);
+        let place_tabs = self.place_tabs(window, cx);
         let font_picker = self.render_control_font_picker(window, cx);
         let this = cx.entity().downgrade();
         let header = crate::titlebar::header(&self.theme, window, move |window, cx| {
@@ -94,7 +111,7 @@ impl Render for SettingsWindow {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .text_font(&self.config.ui)
+            .text_font(self.ui_font())
             .text_size(px(12.))
             .line_height(px(18.))
             .bg(rgb(theme.background))
@@ -106,6 +123,7 @@ impl Render for SettingsWindow {
                     .as_ref()
                     .map_or(0., |guide| 92. * guide.read(cx).shown()))),
             )
+            .children(place_tabs)
             .child(
                 div().flex_1().min_h_0().row().child(navigation).child(
                     div()

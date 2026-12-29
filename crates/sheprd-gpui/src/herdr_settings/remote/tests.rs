@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_client::shell_quote;
 
 /// Points the scripts at a private config path. The assignment precedes
 /// the scripts' own default, so `$HOME` is untouched.
@@ -28,16 +29,13 @@ fn save(
 
 /// Writes arbitrary replacement text, for states `save` cannot produce.
 fn write(path: &std::path::Path, from: &RemotePaneHistory, text: &str) -> Result<(), Error> {
-    let expected = from.text.as_deref().unwrap_or("");
-    let input = [expected.as_bytes(), text.as_bytes()].concat();
-    let script = write_script(from.text.as_ref().map(String::len));
-    run(
+    HostFile::Herdr.write_with(
         ScriptHost::Local,
-        &format!("{}{script}", prefix(path)),
-        &input,
+        &prefix(path),
+        from.text.as_deref(),
+        text,
         &AtomicBool::new(false),
     )
-    .map(|_| ())
 }
 
 #[test]
@@ -143,7 +141,7 @@ fn symlinks_and_directories_are_refused() -> anyhow::Result<()> {
 fn oversized_and_non_utf8_configs_are_refused() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("config.toml");
-    std::fs::write(&path, "#".repeat(LIMIT as usize + 1))?;
+    std::fs::write(&path, "#".repeat(64 * 1024 + 1))?;
     assert!(matches!(read(&path), Err(Error::RemoteTooLarge)));
     std::fs::write(&path, [b'#', 0xff, b'\n'])?;
     assert!(matches!(read(&path), Err(Error::RemoteUtf8(_))));

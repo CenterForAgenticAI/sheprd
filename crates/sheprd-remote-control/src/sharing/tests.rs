@@ -6,7 +6,7 @@ use sheprd_chat_protocol::{
 };
 use tempfile::TempDir;
 
-use crate::sharing::{Clock, Content, Guest, History, Invitation, Source, Store};
+use crate::sharing::{Clock, Content, Error, Guest, History, Invitation, Source, Store};
 
 mod admission;
 mod pages;
@@ -25,6 +25,21 @@ fn clock(ms: u64) -> Clock {
     Clock {
         unix_ms: 100_000 + ms,
         elapsed: Duration::from_millis(ms),
+    }
+}
+
+/// Opens the store at `path` again after its last [`Store`] was dropped. A
+/// program another test starts at that moment holds a copy of the lock until
+/// it runs, so a busy store is tried again.
+fn reopen(path: &std::path::Path) -> Result<Store, Error> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        match Store::open(path, clock(0)) {
+            Err(Error::Busy) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            opened => return opened,
+        }
     }
 }
 

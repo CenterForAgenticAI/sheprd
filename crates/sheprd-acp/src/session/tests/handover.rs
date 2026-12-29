@@ -3,10 +3,11 @@
 use std::time::{Duration, Instant};
 
 use sheprd_chat_protocol::{
-    Attachment, Author, Device, EntryId, Image, PullRequest, PullRequestAction, Via,
+    Attachment, Author, Device, EndpointId, EntryId, Image, PullRequest, PullRequestAction, Via,
     load_watch::Metric, thread::ThreadId,
 };
 
+use super::super::briefs::HeldCreator;
 use super::harnesses::requests;
 use super::kept::{reopen, work};
 use super::threads::{respond_as, start};
@@ -237,6 +238,34 @@ fn a_chat_that_holds_more_stays_where_it_is() {
     assert!(chat.session.hand_off().is_none(), "the person types");
     chat.session.transcript.draft = Some(draft(""));
     assert!(chat.session.hand_off().is_some());
+}
+
+#[test]
+fn the_creator_goes_along_and_news_for_the_agent_is_told_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut chat = finished(dir.path(), id);
+    let held = HeldCreator {
+        endpoint: EndpointId::random(),
+        finished: true,
+        task: Some("Fix the relay".to_owned()),
+    };
+    chat.session.briefs.own = Some(EndpointId::random());
+    chat.session.hold_again(held.clone());
+    sleep(&mut chat);
+    let tree = dir.path().join("fix-relay");
+    std::fs::create_dir(&tree).unwrap();
+    std::fs::write(tree.join(".git"), "gitdir: elsewhere").unwrap();
+    let worktree = sheprd_chat_protocol::StartedWorktree {
+        branch: None,
+        path: tree.clone(),
+        space: None,
+    };
+    chat.session.watch_worktree(worktree).unwrap();
+    let handover = chat.session.hand_off().expect("a worktree alone may wait");
+    assert_eq!(handover.held_creator(), Some(&held));
+    chat.session.briefs.children.space_left(&tree, None, &[]);
+    assert!(chat.session.hand_off().is_none(), "the agent is to hear");
 }
 
 #[test]

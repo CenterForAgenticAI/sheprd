@@ -325,6 +325,14 @@ fn a_clients_idle_time_counts_from_the_last_use_and_is_no_use_itself() {
     // A client that reconnected asks whether it is up to date.
     let before = sheprd_chat_protocol::EntryId(0);
     command(&mut chat, Command::LoadOutline { before });
+    // Nor is an app saying that a space closed, which every chat is told.
+    let folder = "/w/elsewhere".into();
+    let left = Command::SpaceLeft {
+        folder,
+        open: Vec::new(),
+        space: None,
+    };
+    command(&mut chat, left);
     assert_eq!(chat.session.idle.last_used, used);
     assert!(!chat.session.idle_at(later(9), |_, _| true));
     command(&mut chat, set(0));

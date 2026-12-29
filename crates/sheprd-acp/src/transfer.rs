@@ -1,4 +1,4 @@
-//! `sheprd-acp chat-state|chat-export|chat-import|chat-tell`: what Teleport
+//! `sheprd-acp chat-state|chat-export|chat-import|chat-moved|chat-tell`: what Teleport
 //! runs on each host to carry a chat with its history. The agent's own session
 //! travels apart from this, in the agent's storage format.
 
@@ -30,6 +30,9 @@ pub(crate) enum Command {
     Export(ThreadId),
     /// Keep this thread, on standard input, for a chat in this folder.
     Import(ThreadId, PathBuf),
+    /// Tell the live chat at this endpoint that it goes on on another
+    /// computer, just before it is closed here.
+    Moved(EndpointId),
     /// Tell the live chat at this endpoint the move news on standard input,
     /// once for this id.
     Tell(EndpointId, CommandId),
@@ -51,6 +54,10 @@ pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command,
         Some("chat-export") => {
             let id = value("THREAD")?;
             Command::Export(id.parse().map_err(|_| cli::Error::InvalidThread(id))?)
+        }
+        Some("chat-moved") => {
+            let id = value("ENDPOINT")?;
+            Command::Moved(id.parse().map_err(|_| cli::Error::InvalidEndpoint(id))?)
         }
         Some("chat-tell") => {
             let endpoint = value("ENDPOINT")?;
@@ -92,6 +99,7 @@ pub(crate) fn run(command: Command) -> anyhow::Result<()> {
             transfer::import(&dir, id, &cwd, io::stdin().lock())?;
             Ok(())
         }
+        Command::Moved(endpoint) => tell::moved(&endpoint),
         Command::Tell(endpoint, id) => tell::run(&endpoint, id, io::stdin().lock()),
     }
 }
