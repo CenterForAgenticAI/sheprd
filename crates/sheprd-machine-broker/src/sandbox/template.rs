@@ -112,6 +112,7 @@ pub(super) fn task(
         return Err("sandbox task needs -- COMMAND [ARG...]".into());
     }
     require_template(client, template)?;
+    let tree = repo.map(workspace::pack).transpose()?;
     let owner = Owner::new("broker-cli-task", "Sandbox task", OwnerKind::Automation)
         .map_err(|e| e.to_string())?
         .with_context(repo.and_then(sheprd_machine_broker_client::workspace::context_of));
@@ -125,9 +126,8 @@ pub(super) fn task(
         .map_err(|e| e.to_string())?;
     let (done, patch) = with_sandbox(client, &lease, |client, id| {
         client.start(id).map_err(|e| e.to_string())?;
-        let cwd = if let Some(dir) = repo {
-            eprintln!("Importing tracked files…");
-            workspace::import(client, id, dir).map_err(|e| e.to_string())?;
+        let cwd = if let Some(tree) = tree {
+            workspace::import(client, id, tree).map_err(|e| e.to_string())?;
             Some(workspace::GUEST_DIR.to_owned())
         } else {
             None

@@ -202,6 +202,60 @@ fn progress_moves_in_tens_and_takes_an_unknown_size() {
 }
 
 #[test]
+fn a_failed_checkout_never_claims_a_guest_or_consumes_a_warm_clone() {
+    use sheprd_machine_broker_client::protocol::{
+        MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, WireResponse, read_frame, write_frame,
+    };
+    use std::{io::Read as _, os::unix::net::UnixListener};
+
+    let shelf = Shelf::default();
+    shelf.machines.lock().unwrap().push(("box".into(), true));
+    shelf
+        .save_image(
+            &Name::try_from("box".to_owned()).unwrap(),
+            &Name::try_from("dev".to_owned()).unwrap(),
+        )
+        .unwrap();
+    for (action, target) in [("import", "box"), ("task", "dev")] {
+        let engine = BrokerEngine::new(shelf.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("broker.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let mut client = Client::connect(&socket).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let opts = parse_options(&[
+            target.into(),
+            dir.path().join("missing").display().to_string(),
+        ])
+        .unwrap();
+        std::thread::scope(|scope| {
+            let server = scope.spawn(move || {
+                let request: Request = read_frame(&stream, MAX_REQUEST_BYTES).unwrap();
+                assert!(matches!(
+                    request,
+                    Request::ListMachines | Request::ListImages
+                ));
+                let reply = engine.handle(request).unwrap();
+                write_frame(&stream, &WireResponse::ok(reply), MAX_RESPONSE_BYTES).unwrap();
+                // Even a claim followed immediately by release would write here.
+                assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+            });
+            let result = if action == "task" {
+                template::task(&mut client, &opts, &words("test arg"))
+            } else {
+                workspace::run(action, &mut client, &opts)
+            };
+            drop(client);
+            server.join().unwrap();
+            assert!(result.unwrap_err().contains("cannot pack the checkout"));
+        });
+    }
+}
+
+#[test]
 fn templates_make_permanent_clones_and_single_use_tasks() {
     let shelf = Shelf::default();
     shelf.machines.lock().unwrap().push(("base".into(), true));

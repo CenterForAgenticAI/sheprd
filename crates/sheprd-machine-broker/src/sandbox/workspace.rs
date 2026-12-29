@@ -75,11 +75,19 @@ pub(super) fn run(
         ("diff", [name]) => (name, None),
         _ => return Err("usage: sandbox import NAME [DIR] or sandbox diff NAME".into()),
     };
+    let tree = if let Some(dir) = source {
+        // Reject a desktop before reading any files. Driving checks the
+        // machine again after packing, in case it was replaced meanwhile.
+        super::require_sandbox(client, name)?;
+        Some(pack(dir)?)
+    } else {
+        None
+    };
     eprintln!("Opening sandbox workspace…");
     let patch = driving(client, name, |client, lease| {
         client.start(lease)?;
-        Ok(match source {
-            Some(dir) => import(client, lease, dir).map(|()| None),
+        Ok(match tree {
+            Some(tree) => import(client, lease, tree).map(|()| None),
             None => diff(client, lease, Path::new(".")).map(Some),
         })
     })?
@@ -127,9 +135,14 @@ fn receive(token: &str, offset: usize, data: &[u8], last: bool) -> Vec<String> {
     argv
 }
 
+/// Local I/O can take longer than a lease. Finish it before claiming a guest.
+pub(super) fn pack(dir: &Path) -> std::result::Result<snapshot::Snapshot, String> {
+    eprintln!("Packing tracked files…");
+    snapshot::read(dir).map_err(|error| error.to_string())
+}
+
 /// The caller starts the machine and owns the lease, including on failure.
-pub(super) fn import(client: &mut Client, lease: &LeaseId, dir: &Path) -> Result<()> {
-    let tree = snapshot::read(dir)?;
+pub(super) fn import(client: &mut Client, lease: &LeaseId, tree: snapshot::Snapshot) -> Result<()> {
     eprintln!(
         "Sending {} tracked files ({} excluded)…",
         tree.files, tree.skipped

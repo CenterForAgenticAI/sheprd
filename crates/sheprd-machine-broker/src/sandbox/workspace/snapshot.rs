@@ -5,7 +5,7 @@ use std::{io::Read as _, path::Path, process::Stdio};
 
 const MAX_PACKED: usize = 128 * 1024 * 1024;
 
-pub(super) struct Snapshot {
+pub(in crate::sandbox) struct Snapshot {
     pub(super) data: Vec<u8>,
     pub(super) files: u32,
     pub(super) skipped: u32,

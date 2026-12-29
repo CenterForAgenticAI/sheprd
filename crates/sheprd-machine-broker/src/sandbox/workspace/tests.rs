@@ -284,7 +284,7 @@ fn import_and_diff_keep_the_callers_socket_and_lease_and_refuse_partial_output()
             .unwrap();
         }
     });
-    import(&mut client, &lease, host.path()).unwrap();
+    import(&mut client, &lease, pack(host.path()).unwrap()).unwrap();
     let missing = host.path().join("no-such-checkout");
     assert_eq!(diff(&mut client, &lease, &missing).unwrap(), "+after\n");
     assert!(matches!(

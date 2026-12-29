@@ -45,8 +45,10 @@ sheprd-machine-broker sandbox diff review-box > "$patch" &&
   `/workspace`. The command runs in `/workspace`. Stage new files with
   `git add` before it finishes if you want them in the patch.
 
-Use the full `sheprd-machine-broker` prefix as in the example. Each standalone
-command claims and releases the sandbox. A task uses one lease throughout.
+Use the full `sheprd-machine-broker` prefix as in the example. Both `import`
+and `task` pack the checkout locally before claiming a sandbox, so slow storage
+doesn't consume lease time. Each standalone command claims and releases the
+sandbox. A task uses one lease for upload, execution and patch collection.
 With a forwarded socket, pass the same `--socket PATH` to each command,
 before `--` for `run` and `task`. Only send source to a broker and sandbox
 you trust to receive it.
