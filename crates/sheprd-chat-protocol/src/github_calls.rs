@@ -15,6 +15,7 @@ mod totals;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
+use budget::Log;
 pub use budget::{Budget, Counter, Pace};
 pub use totals::{Total, totals};
 
@@ -23,8 +24,11 @@ use std::{
     fs, io,
     io::Write as _,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -53,7 +57,8 @@ pub struct Call {
     pub program: String,
     /// The feature that asked, such as `pull_request`.
     pub source: String,
-    /// The login it was asked as, lowercase, when known.
+    /// The login it was asked as, lowercase, when known; `login@host` on an
+    /// Enterprise Server, whose allowance is its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
     /// Asked through the `gh` command, with its sign-in.
@@ -88,7 +93,25 @@ struct Installed {
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
-static BUDGET: Mutex<Option<Budget>> = Mutex::new(None);
+/// Held while the log is read, which [`glance`] never waits for.
+static LOG: Mutex<Option<Log>> = Mutex::new(None);
+/// What the last read of the log found. Only ever held for a moment.
+static KNOWN: Mutex<Known> = Mutex::new(Known {
+    budget: None,
+    next: None,
+});
+/// A read [`glance`] began is under way.
+static READING: AtomicBool = AtomicBool::new(false);
+
+struct Known {
+    budget: Option<Budget>,
+    /// When [`glance`] has the log read next.
+    next: Option<Instant>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The folder the log is in on this computer, beside the nudges.
 pub fn directory() -> Option<PathBuf> {
@@ -130,19 +153,62 @@ fn append(dir: &Path, call: &Call) -> io::Result<()> {
     crate::private::open_append(&path)?.write_all(&line)
 }
 
+/// Reads what was logged since the last look. Blocks for it.
+fn refresh(dir: &Path) {
+    let mut log = lock(&LOG);
+    let log = log.get_or_insert_with(|| Log::new(dir));
+    if log.poll(Instant::now()) {
+        lock(&KNOWN).budget = Some(log.budget.clone());
+    }
+}
+
 /// How fast to ask GitHub as `account`, or as whom `gh` last asked. Looks at
-/// the log at most once a second. Full speed in a program that did not
-/// [`install`].
+/// the log at most once a second, and blocks for it: on a UI thread, use
+/// [`glance`]. Full speed in a program that did not [`install`].
 pub fn pace(account: Option<&str>) -> Pace {
+    if let Some(installed) = INSTALLED.get() {
+        refresh(&installed.dir);
+    }
+    known_pace(account)
+}
+
+/// [`pace`] as last known, for a UI thread: the log is read on a thread of
+/// its own, for the next glance.
+pub fn glance(account: Option<&str>) -> Pace {
+    refresh_behind();
+    known_pace(account)
+}
+
+fn known_pace(account: Option<&str>) -> Pace {
+    let known = lock(&KNOWN);
+    let budget = known.budget.as_ref();
+    budget.map_or_else(Pace::default, |budget| budget.pace(account, now_ms()))
+}
+
+fn refresh_behind() {
     let Some(installed) = INSTALLED.get() else {
-        return Pace::default();
+        return;
     };
-    let Ok(mut budget) = BUDGET.try_lock() else {
-        return Pace::default();
-    };
-    let budget = budget.get_or_insert_with(|| Budget::new(&installed.dir));
-    budget.poll(std::time::Instant::now());
-    budget.pace(account, now_ms())
+    let now = Instant::now();
+    {
+        let mut known = lock(&KNOWN);
+        if known.next.is_some_and(|next| now < next) {
+            return;
+        }
+        known.next = Some(now + budget::LOOK_EVERY);
+    }
+    if READING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("sheprd-github-log".into())
+        .spawn(|| {
+            refresh(&installed.dir);
+            READING.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        READING.store(false, Ordering::Release);
+    }
 }
 
 /// Now, in Unix milliseconds.
@@ -153,15 +219,12 @@ pub fn now_ms() -> u64 {
 }
 
 /// The allowance of `account` that runs out first, as every program here last
-/// heard of it.
+/// heard of it. Never blocks, as [`glance`].
 pub fn tightest(account: &str) -> Option<Left> {
-    let installed = INSTALLED.get()?;
-    let mut budget = BUDGET.try_lock().ok()?;
-    let budget = budget.get_or_insert_with(|| Budget::new(&installed.dir));
-    budget.poll(std::time::Instant::now());
-    budget
-        .tightest(account, now_ms())
-        .map(|counter| counter.left)
+    refresh_behind();
+    let known = lock(&KNOWN);
+    let counter = known.budget.as_ref()?.tightest(account, now_ms())?;
+    Some(counter.left)
 }
 
 /// `query`, in a program that did [`install`] also asking what it costs and

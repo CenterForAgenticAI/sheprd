@@ -60,9 +60,10 @@ impl Entry {
         };
         let running = self.checks.as_ref().is_some_and(|checks| checks.running());
         let covered = self.checks.as_ref().is_some_and(|checks| {
-            covered
-                .iter()
-                .any(|repo| of_repository(&checks.runs_url, repo))
+            !checks.awaits_status()
+                && covered
+                    .iter()
+                    .any(|repo| of_repository(&checks.runs_url, repo))
         });
         let wait = if self.failed {
             FAILED

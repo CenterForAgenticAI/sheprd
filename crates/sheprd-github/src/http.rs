@@ -299,7 +299,7 @@ pub fn rest<T: DeserializeOwned>(
         }
         reply = read(&url)?;
     }
-    crate::quota::log_rest(context, &token.token, reply.headers());
+    crate::quota::log_rest(context, token, reply.headers());
     if cancelled() {
         return Err(crate::pull_request::Error::Cancelled.into());
     }
@@ -527,7 +527,7 @@ fn post(
     let left = crate::quota::parse(reply.headers());
     let exchange = log::Exchange::new(reply.headers());
     let mut result: Result<Value> = response(context, reply);
-    crate::quota::log_call(context, &token.token, left, &mut result);
+    crate::quota::log_call(context, token, left, &mut result);
     Ok((result?, exchange))
 }
 

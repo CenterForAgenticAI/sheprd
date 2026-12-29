@@ -184,3 +184,55 @@ fn a_short_allowance_slows_lookups_and_a_refusal_elsewhere_pauses_them() {
     assert!(!asked(&mut peer, "fix", start + REFRESH));
     assert!(asked(&mut peer, "fix", start + refusal));
 }
+
+#[test]
+fn a_commit_status_still_to_come_keeps_the_usual_timer() {
+    use crate::pull_request::{MergeState, cache::REFRESH};
+    let covered = std::collections::BTreeSet::from(["org/app".to_owned()]);
+    let start = Instant::now();
+    for (kind, asked_soon) in [("StatusContext", true), ("CheckRun", false)] {
+        let mut pr = fixture().unwrap();
+        pr.merge_state_status = MergeState::Clean;
+        pr.status_check_rollup = serde_json::from_value(serde_json::json!([
+            {"__typename": kind, "name": "ci", "state": "PENDING", "status": "IN_PROGRESS"}
+        ]))
+        .unwrap();
+        assert_eq!(pr.awaits_status(), asked_soon);
+        let mut peer = Peer::new();
+        peer.cache.seed(input("fix"), pr, start);
+        let view = peer.cache.view.clone();
+        peer.cache
+            .store
+            .borrow_mut()
+            .entry_mut(&view, &input("fix"))
+            .unwrap()
+            .repository = Some("org/app".into());
+        peer.cache.cover(&covered);
+        assert_eq!(asked(&mut peer, "fix", start + REFRESH), asked_soon);
+    }
+}
+
+#[test]
+fn layers_a_read_could_not_get_stay_until_the_pull_request_moves() {
+    use crate::pull_request::{Verdict, ready_stacked_fixture};
+    let start = Instant::now();
+    let full = ready_stacked_fixture().unwrap();
+    let mut unread = full.clone();
+    unread.stack.as_mut().unwrap().layers.clear();
+    let mut pushed = unread.clone();
+    pushed.head_ref_oid = "f".repeat(40);
+    let peer = Peer::new();
+    let view = peer.cache.view.clone();
+    let verdict = |pr: PullRequest| {
+        let mut store = peer.cache.store.borrow_mut();
+        let due = start + Duration::from_secs(60);
+        store.record(&view, input("fix"), Some(Some(pr)), None, (start, due));
+        let pr = store.value(store.entry(&view, &input("fix")).unwrap());
+        let (stack, position) = pr.unwrap().stack().unwrap();
+        stack.verdict(position)
+    };
+    let ready = verdict(full);
+    assert!(matches!(ready, Verdict::Ready { .. }));
+    assert_eq!(verdict(unread), ready);
+    assert_eq!(verdict(pushed), Verdict::Unread);
+}

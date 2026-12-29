@@ -37,7 +37,8 @@ const SAME_RESET: TimeDelta = TimeDelta::seconds(90);
 /// What GitHub told of one credential.
 struct Known {
     key: [u8; 32],
-    /// Whose it is, once a query's answer said so.
+    /// Whose it is, once a query's answer said so, as
+    /// [`crate::Server::account_name`] names it.
     login: Option<String>,
     /// Its allowances, the last reported last. GitHub was seen to keep two
     /// for one account, each with its own reset, and to refuse while either
@@ -127,7 +128,7 @@ pub(crate) fn record(token: &SecretString, headers: &ureq::http::HeaderMap) {
 /// what the answer says of its cost out of `result`.
 pub(crate) fn log_call(
     context: &str,
-    token: &SecretString,
+    token: &crate::ServerToken,
     left: Option<Quota>,
     result: &mut crate::Result<Value>,
 ) {
@@ -144,9 +145,9 @@ pub(crate) fn log_call(
         .ok()
         .and_then(github_calls::metering)
         .unwrap_or_default();
-    let login = update(token, |known| {
-        if call.account.is_some() {
-            known.login.clone_from(&call.account);
+    let login = update(&token.token, |known| {
+        if let Some(login) = &call.account {
+            known.login = Some(token.server.account_name(login));
         }
         known.login.clone()
     });
@@ -163,12 +164,12 @@ pub(crate) fn log_call(
 
 /// Adds a REST call to the shared log. REST has its own allowance, which
 /// nothing here comes near, so only the call is counted.
-pub(crate) fn log_rest(context: &str, token: &SecretString, headers: &ureq::http::HeaderMap) {
+pub(crate) fn log_rest(context: &str, token: &crate::ServerToken, headers: &ureq::http::HeaderMap) {
     let resource = crate::log::header(headers, "x-ratelimit-resource");
     github_calls::record(Call {
         at_ms: github_calls::now_ms(),
         source: context.to_owned(),
-        account: update(token, |known| known.login.clone()).flatten(),
+        account: update(&token.token, |known| known.login.clone()).flatten(),
         resource: if resource.is_empty() {
             "core"
         } else {
@@ -190,7 +191,8 @@ fn shared(quota: Quota) -> Option<Left> {
     })
 }
 
-/// The allowance of `login` that runs out first, as any program on this
+/// The allowance of the account `login` names
+/// ([`crate::Server::account_name`]) that runs out first, as any program on this
 /// computer last heard of it.
 pub fn tightest(login: &str) -> Option<Quota> {
     let left = github_calls::tightest(login)?;

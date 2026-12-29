@@ -16,12 +16,12 @@ use std::{
 
 use serde_json::json;
 use sheprd_chat_protocol::{
-    PullAuthor, PullRequest, PullRequestAction, RailTone,
+    PullAuthor, PullRequest, PullRequestAction, RailTone, github_calls,
     nudge::{self, Kind, Nudge, Target},
 };
 
 use super::{
-    FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
+    COVERED_FAST, COVERED_SLOW, FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
     track::{
         Check, Counted, Event, Note, Outcome, Snapshot, State, Summary, Thread, Tracker, Voice,
         status,
@@ -703,6 +703,87 @@ fn a_watch_webhooks_report_on_waits_for_them_and_not_its_timer() {
     settle(&mut watches, now);
     settle(&mut watches, now);
     assert_eq!(*asked.lock().unwrap(), 3);
+}
+
+#[test]
+fn a_commit_status_still_to_come_keeps_the_usual_timer() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    nudge::coverage::publish(&dir, ["o/r".to_owned()], github_calls::now_ms()).unwrap();
+    let waiting = snapshot("a", vec![check("status:ci/build", Outcome::Pending)]);
+    let (mut watches, asked) = scripted(vec![waiting; 2]);
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    let now = start + FAST;
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 2, "no nudge may say it ended");
+}
+
+/// Watches whose looks fail while `failing`, and since when each asked for
+/// an answer.
+fn dated(failing: &Arc<AtomicBool>) -> (Watches, Arc<Mutex<Vec<u64>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (since, failing) = (Arc::clone(&asked), Arc::clone(failing));
+    let watches = Watches::new(Arc::new(
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>, at: u64| {
+            since.lock().unwrap().push(at);
+            if failing.load(Ordering::SeqCst) {
+                return Err("offline".to_owned());
+            }
+            Ok(snapshot("a", vec![check("1", Outcome::Passed)]))
+        },
+    ));
+    (watches, asked)
+}
+
+#[test]
+fn a_failed_look_still_wants_an_answer_from_after_the_change() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    let failing = Arc::new(AtomicBool::new(true));
+    let (mut watches, asked) = dated(&failing);
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    let pushed = github_calls::now_ms();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    // One that comes while it fails counts too, though it hurries nothing.
+    let later = pushed + 1;
+    std::thread::sleep(Duration::from_millis(5));
+    let review = Nudge::new("o/r", Kind::Review, Target::Pull(1)).unwrap();
+    nudge::publish(&dir, [review], later).unwrap();
+    settle(&mut watches, start + nudge::LOOK_EVERY);
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    failing.store(false, Ordering::SeqCst);
+    settle(&mut watches, start + FAST * 2);
+    let since = asked.lock().unwrap().clone();
+    assert_eq!(since.len(), 2);
+    assert!(since[0] >= pushed);
+    assert_eq!(since[1], later);
+    assert_eq!(watches.entries[0].changed_ms, None, "seen now");
+}
+
+#[test]
+fn a_covered_watch_takes_no_answer_much_older_than_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    nudge::coverage::publish(&dir, ["o/r".to_owned()], github_calls::now_ms()).unwrap();
+    let (mut watches, _) = dated(&Arc::default());
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    watches.entries[0].reviewing = start;
+    watches.entries[0].next = start;
+    // The first look ends the summary its checks were waiting for.
+    settle(&mut watches, start);
+    let watch = &watches.entries[0];
+    assert!(watch.covered);
+    assert!(watch.next >= start + COVERED_SLOW);
+    assert_eq!(watch.reuse, COVERED_FAST / 2);
 }
 
 #[test]

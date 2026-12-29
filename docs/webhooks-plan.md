@@ -247,9 +247,9 @@ stays as the slow fallback when webhooks are down.
 
 | GitHub event | Nudge | Wakes |
 | --- | --- | --- |
-| `pull_request` (opened, synchronize, closed, reopened, ready_for_review) | PR changed | PR cache entry, PR rail, `on_pr` |
-| `check_suite`, `check_run`, `workflow_run` (completed) | checks changed on a head SHA | PR cache entries with that head, `on_pr` `ci_*`, CI status on `main` |
-| `pull_request_review`, `pull_request_review_comment` | review changed | PR rail, `on_pr` `approved` / `changes_requested`, chats watching the PR |
+| `pull_request` (opened, synchronize, closed, reopened, ready_for_review, converted_to_draft, edited, enqueued, dequeued, review_requested, review_request_removed) | PR changed | PR cache entry, PR rail, `on_pr` |
+| `check_suite`, `check_run`, `workflow_run` (completed), `status` (no longer pending) | checks changed on a head SHA | PR cache entries with that head, `on_pr` `ci_*`, CI status on `main` |
+| `pull_request_review`, `pull_request_review_comment`, `pull_request_review_thread` | review changed | PR rail, `on_pr` `approved` / `changes_requested`, chats watching the PR |
 | `issue_comment` (created, edited, deleted) on a PR | comment changed | PR rail and chats watching the PR; **Greptile** below |
 | `push` to the default branch | base moved | conflict checks (`on_pr` `conflicts`) |
 | `ping` | none | marks the webhook connected (Interface) |
@@ -314,9 +314,17 @@ computer stops, readers return to their usual pace by themselves.
 | Orchestrator, hidden | 20 min | 60 min, 10 min after a nudge |
 
 GitHub sends nothing when a change on the base branch makes a pull request
-conflict, so a covered watch can learn of a conflict up to 10 minutes late. A
-pull request whose merge state GitHub is still working out keeps the usual
-pace, and so does a read that failed. No nudge reports a new issue, so a
+conflict, so a covered watch can learn of a conflict about 12 minutes late:
+its 10 minutes, and up to 90 s that another chat's answer may be old. Both
+grow as the allowance runs short. A pull request whose merge state GitHub is
+still working out keeps the usual pace, and so does a read that failed.
+
+A webhook connected before `status` and `pull_request_review_thread` were
+among its events does not send them until `hooks github connect --repo O/R
+--yes` sets it again. So while a commit status is pending, its pull request
+or branch keeps the usual pace too; a thread resolved there shows at the next
+timed read. A check that starts again after all had ended sends no nudge
+until it completes. No nudge reports a new issue, so a
 covered Orchestrator shows one at its next timed read or when refreshed.
 
 **One read for everyone.** Pull requests, their reviewers, the default
@@ -328,6 +336,7 @@ watching one pull request share each look through `pull-looks/`, beside
 **The hourly allowance.** GitHub counts GraphQL calls per user, over every
 program signed in as them. Sheprd's programs log each call, never its
 content, to `github-calls/calls.jsonl` (`sheprd_chat_protocol::github_calls`),
+under its account, which on an Enterprise Server is `login@host`,
 which `sheprd pr calls` adds up by program and reason. From what GitHub says
 is left, timers slow by up to eight times once half is spent and the rest
 would not last until the reset, and they stop while GitHub refuses. A nudge

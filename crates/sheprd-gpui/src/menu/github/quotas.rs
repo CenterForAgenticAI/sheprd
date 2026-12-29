@@ -18,7 +18,10 @@ impl SheprdWindow {
                 login: profile.login.clone(),
                 // Another program here may have heard of a spent allowance
                 // this one has not.
-                quota: tighter(auth.quota(), sheprd_github::quota::tightest(&profile.login)),
+                quota: tighter(
+                    auth.quota(),
+                    sheprd_github::quota::tightest(&profile.server.account_name(&profile.login)),
+                ),
                 retry_after_seconds: self
                     .github_rate_limit_wait(auth, now)
                     .map(|wait| wait.as_secs().max(1)),

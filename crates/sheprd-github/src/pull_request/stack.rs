@@ -204,6 +204,23 @@ impl Stack {
 }
 
 impl super::PullRequest {
+    /// Keeps the layers `last` had when this read got none, as when GitHub
+    /// refused them: while neither the pull request nor its place moved they
+    /// are the best known. Merging still asks GitHub.
+    pub(super) fn keep_layers(&mut self, last: &Self) {
+        let place = |pr: &Self| pr.stack_entry.map(|entry| entry.position);
+        let still = self.head_ref_oid == last.head_ref_oid
+            && self.state == last.state
+            && place(self) == place(last);
+        if let (Some(stack), Some(known)) = (&mut self.stack, &last.stack)
+            && still
+            && stack.layers.is_empty()
+            && (stack.number, stack.size, &stack.base) == (known.number, known.size, &known.base)
+        {
+            stack.layers.clone_from(&known.layers);
+        }
+    }
+
     /// The pull requests merging or queueing this one lands, bottom first:
     /// on a stack, every open layer up to it as read; else itself.
     pub fn lands(&self) -> Vec<u64> {

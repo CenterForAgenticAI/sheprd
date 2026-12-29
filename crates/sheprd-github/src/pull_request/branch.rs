@@ -99,6 +99,13 @@ impl BranchChecks {
         self.counts()[Outcome::Pending as usize] > 0 || (self.rollup == Some(Outcome::Pending))
     }
 
+    /// Whether what still runs may end without a nudge: a commit status, or
+    /// something not listed that GitHub's verdict waits for.
+    pub fn awaits_status(&self) -> bool {
+        self.checks.iter().any(Check::awaits_status)
+            || (self.running() && self.counts()[Outcome::Pending as usize] == 0)
+    }
+
     /// The short commit id.
     pub fn short_oid(&self) -> &str {
         self.oid.get(..7).unwrap_or(&self.oid)

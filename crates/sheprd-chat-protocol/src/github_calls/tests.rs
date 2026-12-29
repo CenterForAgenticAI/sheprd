@@ -23,13 +23,17 @@ fn call(account: &str, remaining: u64, reset_ms: u64) -> Call {
     }
 }
 
-fn budget(dir: &Path, calls: &[Call]) -> Budget {
+fn followed(dir: &Path, calls: &[Call]) -> Log {
     for call in calls {
         append(dir, call).unwrap();
     }
-    let mut budget = Budget::new(dir);
-    budget.poll(Instant::now());
-    budget
+    let mut log = Log::new(dir);
+    assert!(log.poll(Instant::now()));
+    log
+}
+
+fn budget(dir: &Path, calls: &[Call]) -> Budget {
+    followed(dir, calls).budget
 }
 
 #[test]
@@ -130,10 +134,10 @@ fn a_refusal_of_gh_is_its_last_known_account_s() {
 #[test]
 fn a_reader_follows_the_log_past_a_half_written_line_and_a_new_log() {
     let dir = tempfile::tempdir().unwrap();
-    let mut budget = budget(dir.path(), &[call("mona", 4000, NOW + 30 * MINUTE)]);
-    let remaining = |budget: &Budget| budget.tightest("mona", NOW).unwrap().left.remaining;
-    let look = |budget: &mut Budget| {
-        budget.poll(Instant::now() + Duration::from_secs(60));
+    let mut log = followed(dir.path(), &[call("mona", 4000, NOW + 30 * MINUTE)]);
+    let remaining = |log: &Log| log.budget.tightest("mona", NOW).unwrap().left.remaining;
+    let look = |log: &mut Log| {
+        log.poll(Instant::now() + Duration::from_secs(60));
     };
     let mut line = serde_json::to_vec(&call("mona", 3000, NOW + 30 * MINUTE)).unwrap();
     line.push(b'\n');
@@ -146,15 +150,15 @@ fn a_reader_follows_the_log_past_a_half_written_line_and_a_new_log() {
             .unwrap();
     };
     write(first);
-    look(&mut budget);
-    assert_eq!(remaining(&budget), 4000);
+    look(&mut log);
+    assert_eq!(remaining(&log), 4000);
     write(rest);
-    budget.poll(Instant::now() + Duration::from_secs(120));
-    assert_eq!(remaining(&budget), 3000);
+    log.poll(Instant::now() + Duration::from_secs(120));
+    assert_eq!(remaining(&log), 3000);
     fs::remove_file(&path).unwrap();
     append(dir.path(), &call("mona", 2000, NOW + 30 * MINUTE)).unwrap();
-    budget.poll(Instant::now() + Duration::from_secs(180));
-    assert_eq!(remaining(&budget), 2000);
+    log.poll(Instant::now() + Duration::from_secs(180));
+    assert_eq!(remaining(&log), 2000);
 }
 
 #[test]
@@ -180,4 +184,22 @@ fn totals_add_up_each_feature_since_a_time() {
         .map(|t| (t.source.as_str(), t.calls, t.points, t.refused))
         .collect();
     assert_eq!(seen, [("watch", 1, 10, 1), ("pull_request", 2, 6, 0)]);
+}
+
+#[test]
+fn the_same_login_on_an_enterprise_server_is_another_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut refused = call("mona@git.example.com", 0, NOW + 20 * MINUTE);
+    refused.refused = true;
+    let budget = budget(
+        dir.path(),
+        &[call("mona", 4000, NOW + 30 * MINUTE), refused],
+    );
+    assert_eq!(budget.pace(Some("mona"), NOW), Pace::default());
+    assert!(
+        budget
+            .pace(Some("Mona@git.example.com"), NOW)
+            .refused
+            .is_some()
+    );
 }

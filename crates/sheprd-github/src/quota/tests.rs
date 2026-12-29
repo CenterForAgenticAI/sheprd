@@ -149,3 +149,25 @@ fn hidden_quota_counts_are_not_changes() {
     record(&token, &moved);
     assert!(auth.poll_showing_quota(true), "shown on the GitHub page");
 }
+
+#[test]
+fn an_enterprise_account_is_logged_under_its_server() {
+    let _serial = SERIAL.lock().unwrap();
+    let logged = |server: crate::Server, token: &str| {
+        let token = crate::ServerToken::new(server, std::sync::Arc::new(token.into()));
+        let mut answer = Ok(serde_json::json!({"data": {
+            "sheprdBudget": {"cost": 1}, "sheprdAccount": {"login": "Mona"}
+        }}));
+        log_call("test", &token, None, &mut answer);
+        update(&token.token, |known| known.login.clone()).flatten()
+    };
+    let server = crate::Server::of_host("git.example.com").unwrap();
+    assert_eq!(
+        logged(server, "quota-enterprise").as_deref(),
+        Some("mona@git.example.com")
+    );
+    assert_eq!(
+        logged(crate::Server::GitHub, "quota-github").as_deref(),
+        Some("mona")
+    );
+}

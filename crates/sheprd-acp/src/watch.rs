@@ -13,9 +13,10 @@ pub(crate) mod load;
 mod tests;
 mod track;
 
-pub(crate) use track::Snapshot;
+pub(crate) use track::Check;
 #[cfg(test)]
-pub(crate) use track::{Check, Outcome as CheckOutcome};
+pub(crate) use track::Outcome as CheckOutcome;
+pub(crate) use track::Snapshot;
 use track::{Event, Outcome, State};
 
 use std::{
@@ -108,11 +109,13 @@ struct Watch {
     next: Instant,
     /// When the last look ended.
     looked: Option<Instant>,
-    /// How long it waits for its next look, unless something makes it due.
-    wait: Duration,
+    /// How old another chat's answer may be and still do for its next look.
+    reuse: Duration,
     /// When it last changed, in Unix milliseconds, as a push or a nudge
-    /// said: the next look must have begun after.
+    /// said: a look must have begun after. Kept until one succeeds.
     changed_ms: Option<u64>,
+    /// [`Self::changed_ms`] as the look under way began.
+    asked_ms: Option<u64>,
     /// Its next look waits longer, as nudges say when it changes.
     covered: bool,
     /// A nudge came during a look, whose answer may be from before it.
@@ -193,11 +196,14 @@ impl Watches {
         for sent in sent {
             for watch in &mut self.entries {
                 let head = watch.tracker.last().map_or("", |last| last.head.as_str());
-                if watch.failures > 0 || !sent.nudge.about_pull(&watch.pull.url, head) {
+                if !sent.nudge.about_pull(&watch.pull.url, head) {
                     continue;
                 }
                 // Nudges are numbered by when they were sent.
                 watch.changed_ms = Some(sent.seq.min(github_calls::now_ms()));
+                if watch.failures > 0 {
+                    continue;
+                }
                 if watch.asking.is_some() {
                     watch.again = true;
                     continue;
@@ -335,8 +341,9 @@ impl Watches {
             tracker: track::Tracker::default(),
             next: now,
             looked: None,
-            wait: FAST,
+            reuse: FAST / 2,
             changed_ms: None,
+            asked_ms: None,
             covered: false,
             again: false,
             asking: None,
@@ -402,11 +409,10 @@ impl Watches {
                 Some(_) => {}
                 None if now >= watch.next => {
                     watch.asking = Some(now + CHECK);
-                    // Another chat's answer from the later half of the
-                    // wait is as good as one of its own.
-                    let half = u64::try_from(watch.wait.as_millis() / 2).unwrap_or(u64::MAX);
-                    let recent = github_calls::now_ms().saturating_sub(half);
-                    let since = watch.changed_ms.take().map_or(recent, |at| at.max(recent));
+                    let reuse = u64::try_from(watch.reuse.as_millis()).unwrap_or(u64::MAX);
+                    let recent = github_calls::now_ms().saturating_sub(reuse);
+                    watch.asked_ms = watch.changed_ms;
+                    let since = watch.changed_ms.map_or(recent, |at| at.max(recent));
                     look(&self.fetch, &self.sender, watch, cwd.to_path_buf(), since);
                 }
                 None => {}
@@ -439,6 +445,10 @@ impl Watches {
         };
         watch.failures = 0;
         watch.error = None;
+        // One said during the look may not be in its answer.
+        if watch.changed_ms == watch.asked_ms {
+            watch.changed_ms = None;
+        }
         let starting =
             snapshot.checks.is_empty() && now.saturating_duration_since(watch.armed) < STARTING;
         let ended = snapshot.state != State::Open;
@@ -446,7 +456,12 @@ impl Watches {
         let events = watch.tracker.observe(snapshot);
         // Its checks just ended: the look that sums them up is not waited for.
         let settling = watch.tracker.settling();
-        watch.covered = !settling && self.nudges.covers(&watch.pull.repo);
+        // Nor is a commit status, which not every webhook reports.
+        let status = watch
+            .tracker
+            .last()
+            .is_some_and(|last| last.checks.iter().any(Check::awaits_status));
+        watch.covered = !settling && !status && self.nudges.covers(&watch.pull.repo);
         let running = starting
             || now < watch.reviewing
             || settling
@@ -460,8 +475,16 @@ impl Watches {
             (false, false) => SLOW,
             (false, true) => COVERED_SLOW,
         };
-        watch.wait = github_calls::pace(None).apply(wait);
-        watch.next = now + if again { nudge::FLOOR } else { watch.wait };
+        let pace = github_calls::pace(None);
+        // Another chat's answer from the later half of the wait is as good
+        // as one of its own, but adds little to a covered watch's long one.
+        watch.reuse = (wait.min(COVERED_FAST) / 2).mul_f32(pace.stretch);
+        watch.next = now
+            + if again {
+                nudge::FLOOR
+            } else {
+                pace.apply(wait)
+            };
         if ended {
             self.entries.remove(index);
         }

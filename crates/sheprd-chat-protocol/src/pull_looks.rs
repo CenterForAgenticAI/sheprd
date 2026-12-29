@@ -16,6 +16,8 @@ use sha2::{Digest as _, Sha256};
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// How long an answer nobody replaced is kept.
 const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
+/// The most read of `gh`'s list of sign-ins.
+const MAX_HOSTS: u64 = 1024 * 1024;
 /// What makes `gh` ask as someone else, whose answer is not everyone's.
 const IDENTITY: [&str; 4] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR"];
 
@@ -32,13 +34,32 @@ pub fn directory() -> Option<PathBuf> {
     crate::nudge::directory().map(|nudges| nudges.with_file_name("pull-looks"))
 }
 
-/// Tells apart the accounts programs with other environments ask as.
+/// Where `gh` keeps who is signed in, as it looks for it itself.
+fn hosts(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let set = |name| var(name).filter(|value| !value.is_empty());
+    let dir = set("GH_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(set("XDG_CONFIG_HOME")?).join("gh")))
+        .or_else(|| Some(PathBuf::from(set("AppData")?).join("GitHub CLI")))
+        .or_else(|| Some(PathBuf::from(set("HOME")?).join(".config").join("gh")))?;
+    Some(dir.join("hosts.yml"))
+}
+
+/// Tells apart the accounts programs ask as: by their environments, and by
+/// whom `gh` is signed in as now, which `gh auth switch` changes. Only a
+/// digest of either leaves this function.
 pub fn identity(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
     let mut all = Sha256::new();
     for name in IDENTITY {
         let value = var(name).unwrap_or_default();
         let bytes = value.as_encoded_bytes();
         all.update((bytes.len() as u64).to_le_bytes());
+        all.update(bytes);
+    }
+    // Without the file, `gh` has no sign-in of its own to switch.
+    if let Some(bytes) =
+        hosts(&var).and_then(|path| crate::private::read_up_to(&path, MAX_HOSTS).ok())
+    {
         all.update(bytes);
     }
     hex(&all.finalize())
@@ -175,5 +196,18 @@ mod tests {
         let other = identity(|name| (name == "GITHUB_TOKEN").then(|| "a".into()));
         assert_ne!(one, other);
         assert_ne!(one, identity(|_| None));
+
+        // `gh auth switch` changes only its own file.
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config").join("gh");
+        fs::create_dir_all(&config).unwrap();
+        let as_user = |user: &str| {
+            let hosts = format!("github.com:\n    user: {user}\n");
+            fs::write(config.join("hosts.yml"), hosts).unwrap();
+            identity(|name| (name == "HOME").then(|| home.path().into()))
+        };
+        let mona = as_user("mona");
+        assert_ne!(mona, as_user("sam"));
+        assert_eq!(mona, as_user("mona"));
     }
 }

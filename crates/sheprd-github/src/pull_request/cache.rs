@@ -380,7 +380,7 @@ impl Cache {
         };
         let paces: Vec<_> = token
             .logins()
-            .map(|login| (login.to_owned(), github_calls::pace(Some(login))))
+            .map(|login| (login.to_owned(), github_calls::glance(Some(login))))
             .collect();
         if let Ok(mut store) = self.store.try_borrow_mut() {
             store.keep_pace(&paces, now);

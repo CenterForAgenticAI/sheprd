@@ -338,14 +338,15 @@ fn run_gh(
         Err(Error::Command { message, .. }) => {
             github_calls::record_gh_failure("automation", message);
         }
-        // Counted with what it cost, once its answer is read.
+        // The caller counts it, with what its answer says it cost.
         Ok(_) if command != GRAPHQL => github_calls::record_gh_rest(command),
         _ => {}
     }
     answer
 }
 
-/// The one `gh` command whose answers say what they cost.
+/// The one `gh` command whose answers can say what they cost, so whoever
+/// reads one logs it.
 const GRAPHQL: &str = "api graphql";
 
 /// Runs `program` in `cwd` as [`run_gh`] does `gh`.

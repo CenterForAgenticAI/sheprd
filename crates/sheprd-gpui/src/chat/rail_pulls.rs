@@ -75,8 +75,8 @@ struct Read {
     at: Instant,
     /// A nudge says it changed since the last read began.
     nudged: bool,
-    /// GitHub had yet to work out whether it can merge, which no nudge
-    /// reports.
+    /// GitHub had yet to work out whether it can merge, or a commit status
+    /// was to come: nudges may not report either.
     undecided: bool,
 }
 
@@ -138,7 +138,8 @@ impl RailPulls {
     /// earlier one found there, so it does not blink out.
     pub(crate) fn finish(&mut self, url: &str, found: Option<&PullRequest>, now: Instant) {
         let head = found.map(|pr| pr.head_ref_oid.clone());
-        let undecided = found.is_some_and(|pr| pr.merge_state_status == MergeState::Unknown);
+        let undecided = found
+            .is_some_and(|pr| pr.merge_state_status == MergeState::Unknown || pr.awaits_status());
         let found = found.map(|pr| matches!(pr.state, State::Merged | State::Closed));
         let key = key(url);
         self.in_flight.remove(&key);

@@ -232,17 +232,17 @@ impl Store {
     }
 
     /// Whether nudges say when `entry` changes. Not while GitHub had yet to
-    /// work out whether its pull request can merge, which no delivery
-    /// reports, nor after a failure, whose own wait stands.
+    /// work out whether its pull request can merge or a commit status is to
+    /// come, which deliveries may not report, nor after a failure, whose own wait stands.
     pub(super) fn covers(&self, entry: &Entry) -> bool {
         entry.message.is_none()
             && entry
                 .repository
                 .as_ref()
                 .is_some_and(|repo| self.covered.contains(&repo.to_ascii_lowercase()))
-            && self
-                .value(entry)
-                .is_none_or(|pr| pr.merge_state_status != MergeState::Unknown)
+            && self.value(entry).is_none_or(|pr| {
+                pr.merge_state_status != MergeState::Unknown && !pr.awaits_status()
+            })
     }
 
     /// Follows how fast each account's allowance lets timers go: they slow
@@ -493,6 +493,7 @@ impl Store {
             .iter_mut()
             .find(|stored| stored.view == *view && stored.branch == branch && stored.url == url)
         {
+            pr.keep_layers(&stored.value);
             stored.value = pr;
             stored.checked = now;
             stored.reported = false;

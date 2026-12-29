@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LOOK_EVERY: Duration = Duration::from_secs(1);
+pub(super) const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// The most of the log read when a program starts, or at one look.
 const MAX_READ: u64 = 512 * 1024;
 /// Two reports within this of one another are of the same counter.
@@ -56,42 +56,50 @@ pub struct Counter {
     pub at_ms: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Account {
     counters: Vec<Counter>,
     refused_until_ms: u64,
 }
 
-/// The log as last read.
-#[derive(Debug)]
+/// What each account has left, as far as the log was read.
+#[derive(Clone, Debug, Default)]
 pub struct Budget {
-    path: PathBuf,
-    read_to: Option<u64>,
-    next: Option<Instant>,
     accounts: BTreeMap<String, Account>,
     /// Whom `gh` last asked as.
     gh: Option<String>,
 }
 
-impl Budget {
-    pub fn new(dir: &Path) -> Self {
+/// The log, followed as it grows.
+#[derive(Debug)]
+pub(super) struct Log {
+    path: PathBuf,
+    read_to: Option<u64>,
+    next: Option<Instant>,
+    pub(super) budget: Budget,
+}
+
+impl Log {
+    pub(super) fn new(dir: &Path) -> Self {
         Self {
             path: dir.join(FILE),
             read_to: None,
             next: None,
-            accounts: BTreeMap::new(),
-            gh: None,
+            budget: Budget::default(),
         }
     }
 
-    /// Takes in what was logged since the last look.
-    pub fn poll(&mut self, now: Instant) {
+    /// Takes in what was logged since the last look, at most one look every
+    /// [`LOOK_EVERY`]. Whether anything was.
+    pub(super) fn poll(&mut self, now: Instant) -> bool {
         if self.next.is_some_and(|next| now < next) {
-            return;
+            return false;
         }
         self.next = Some(now + LOOK_EVERY);
+        let before = self.read_to;
         // One that cannot be read says nothing new.
         let _ = self.read();
+        self.read_to != before
     }
 
     fn read(&mut self) -> std::io::Result<()> {
@@ -115,13 +123,15 @@ impl Budget {
         for line in bytes[..whole].split(|byte| *byte == b'\n') {
             // The first may be cut, and a later version's may not parse.
             if let Ok(call) = serde_json::from_slice::<Call>(line) {
-                self.take(&call);
+                self.budget.take(&call);
             }
         }
         self.read_to = Some(start + whole as u64);
         Ok(())
     }
+}
 
+impl Budget {
     fn take(&mut self, call: &Call) {
         if call.resource != GRAPHQL {
             return;

@@ -31,7 +31,9 @@ impl SheprdWindow {
         static NONE: BTreeSet<String> = BTreeSet::new();
         let covered = self.nudges.covered().unwrap_or(&NONE);
         let main = self.menu.github.profile.as_ref();
-        let pace = main.map_or_else(Pace::default, |main| github_calls::pace(Some(&main.login)));
+        let pace = main.map_or_else(Pace::default, |main| {
+            github_calls::glance(Some(&main.server.account_name(&main.login)))
+        });
         self.menu.pr_cache.cover(covered);
         self.menu.pr_cache.keep_pace(now);
         self.rail_pulls.borrow_mut().cover(covered, pace);
