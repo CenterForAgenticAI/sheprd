@@ -921,7 +921,8 @@ fn feed_from_chat(
                         break;
                     }
                 }
-                Ok(Event::Summary) => {}
+                // The right pane is never shared.
+                Ok(Event::Summary | Event::Rail) => {}
                 Err(RecvError::Lagged(_)) => {
                     let (base, base_cursor) = chat.base();
                     current = base;

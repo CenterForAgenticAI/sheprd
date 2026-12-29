@@ -186,6 +186,7 @@ mod tests {
             .unwrap()
             .with_context(OwnerContext::new("storefront", Some("apple-pay".into())).ok());
         let info = MachineInfo {
+            network: Default::default(),
             name: "qa".into(),
             guest_os: GuestOs::Macos,
             sandbox: false,

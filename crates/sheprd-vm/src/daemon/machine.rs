@@ -94,6 +94,8 @@ struct Size {
 
 pub(super) struct Machine {
     spec: Spec,
+    pub(super) offline_owner: Option<u64>,
+    pub(super) viewer: RefCell<Option<crate::daemon::viewer::Grant>>,
     vm: Retained<VZVirtualMachine>,
     /// The machine holds its delegate weakly.
     watcher: RefCell<Option<Retained<Watcher>>>,
@@ -107,13 +109,13 @@ pub(super) struct Machine {
 
 impl Machine {
     /// Makes the machine `spec` describes, on its way up but not started.
-    pub(super) fn new(spec: Spec) -> Result<Rc<Self>> {
+    pub(super) fn new(spec: Spec, devices: protocol::Devices, client: u64) -> Result<Rc<Self>> {
         let mtm = MainThreadMarker::new().ok_or(Error::Unsupported)?;
         // SAFETY: a class property.
         if !unsafe { VZVirtualMachine::isSupported() } {
             return Err(Error::Unsupported);
         }
-        let configuration = configuration::build(&spec)?;
+        let configuration = configuration::build_with_devices(&spec, &devices)?;
         // SAFETY: on the main thread, so the machine's queue is the main
         // queue, which Apple's view requires. The configuration was validated.
         let vm = unsafe {
@@ -121,6 +123,8 @@ impl Machine {
         };
         let this = Rc::new(Self {
             spec,
+            offline_owner: (devices != protocol::Devices::Nat).then_some(client),
+            viewer: RefCell::default(),
             vm,
             watcher: RefCell::default(),
             state: RefCell::new(State::Starting),
@@ -136,6 +140,10 @@ impl Machine {
         }
         this.watcher.replace(Some(watcher));
         Ok(this)
+    }
+
+    pub(super) fn offline(&self) -> bool {
+        self.offline_owner.is_some()
     }
 
     pub(super) fn name(&self) -> &str {

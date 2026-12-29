@@ -10,6 +10,7 @@ use image::{Frame, RgbaImage};
 use sheprd_machine_screen::rfb::{Input, keys};
 use sheprd_vm_menubar::{
     capture::Pixels as Captured,
+    overview::MachineView,
     viewer::{HumanLeases, screen::GuestScreen},
 };
 use std::{path::PathBuf, rc::Rc, sync::Arc};
@@ -39,17 +40,22 @@ pub(crate) struct LiveScreen {
 
 impl LiveScreen {
     pub(crate) fn open(
-        machine: &str,
+        machine: &MachineView,
         leases: HumanLeases,
         broker: PathBuf,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
         let (changed, changes) = async_channel::bounded(1);
-        let guest = Rc::new(GuestScreen::open(machine, leases, broker, move || {
-            // A full channel already has the window look.
-            let _ = changed.try_send(());
-        }));
+        let guest = Rc::new(GuestScreen::open(
+            &machine.name,
+            leases,
+            broker,
+            move || {
+                // A full channel already has the window look.
+                let _ = changed.try_send(());
+            },
+        ));
         let shown = Rc::clone(&guest);
         let view = cx.new(|cx| GuestView::new(shown, changes, window, cx));
         Some(Self { guest, view })
@@ -57,6 +63,10 @@ impl LiveScreen {
 
     pub(crate) fn element(&self) -> impl IntoElement {
         self.view.clone()
+    }
+
+    pub(crate) fn matches(&self, machine: &MachineView) -> bool {
+        self.machine() == machine.name
     }
 
     pub(crate) fn machine(&self) -> &str {

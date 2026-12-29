@@ -12,9 +12,11 @@
 //! The optional macOS sharing app launches a separate HTTP child with its own
 //! grants and private pipes. Only that app handles host display and input.
 
+mod claims;
 mod desktop;
 pub mod http;
 mod picture;
+mod sandbox;
 mod tools;
 mod transfer;
 mod wait;
@@ -24,9 +26,9 @@ use serde_json::{Map, Value, json};
 use sheprd_machine_broker_client::{
     Client, Error as ClientError,
     protocol::{
-        ClaimTarget, ErrorCode, LeaseId, LeasePolicy, MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS,
-        MAX_REASON_BYTES, MAX_WAIT_SECONDS, MIN_LEASE_TTL_SECONDS, Owner, OwnerContext, OwnerKind,
-        Reply, Request, clamp_ttl,
+        ErrorCode, LeaseId, MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS, MAX_REASON_BYTES,
+        MIN_LEASE_TTL_SECONDS, NetworkPolicy, Owner, OwnerContext, OwnerKind, Reply, Request,
+        clamp_ttl,
     },
 };
 use sheprd_machine_protocol::{
@@ -187,6 +189,9 @@ pub struct BrokerMcpHandler<T: BrokerTransport> {
     scales: HashMap<String, desktop::Observation>,
     /// Where the agent last said it works, for sessions that began without it.
     reported: Option<OwnerContext>,
+    project: Option<sandbox::Grant>,
+    cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pending_sandbox: Option<String>,
 }
 
 impl<T: BrokerTransport> BrokerMcpHandler<T> {
@@ -214,6 +219,9 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             leases: HashMap::new(),
             scales: HashMap::new(),
             reported: None,
+            project: None,
+            cancellation: None,
+            pending_sandbox: None,
         }
     }
 
@@ -292,7 +300,9 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             "vm_images" => Ok(self.tool_images()),
             "vm_capacity" => Ok(self.tool_capacity()),
             "vm_audit" => Ok(self.tool_audit(args)),
-            "vm_claim" => Ok(self.tool_claim(args, client_name)),
+            "vm_sandbox" if self.project.is_some() => Ok(self.tool_sandbox(args, client_name)),
+            "vm_claim" => Ok(self.tool_claim(args, client_name, NetworkPolicy::HostNat)),
+            "vm_claim_offline" => Ok(self.tool_claim(args, client_name, NetworkPolicy::Offline)),
             "vm_release" => Ok(self.tool_release(args)),
             "vm_start" => Ok(self.tool_start(args)),
             "vm_stop" => Ok(self.tool_stop(args)),
@@ -392,97 +402,6 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         Ok(ToolResult::structured(
             format!("{} audit entry(s)", entries.len()),
             picture::json_object(json!({ "entries": entries })),
-        ))
-    }
-
-    fn tool_claim(
-        &mut self,
-        args: &Map<String, Value>,
-        client_name: Option<&str>,
-    ) -> Result<ToolResult, String> {
-        let name = tools::opt_str(args, "name", tools::MAX_NAME_LEN)?
-            .map(str::trim)
-            .filter(|text| !text.is_empty());
-        let image = tools::opt_str(args, "image", tools::MAX_NAME_LEN)?
-            .map(str::trim)
-            .filter(|text| !text.is_empty());
-        let name_prefix = tools::opt_str(args, "name_prefix", tools::MAX_NAME_LEN)?
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned);
-
-        let (target, default_disposable) = match (name, image) {
-            (Some(name), None) => (
-                ClaimTarget::Machine {
-                    name: name.to_owned(),
-                },
-                false,
-            ),
-            (None, Some(image)) => (
-                ClaimTarget::Image {
-                    image: image.to_owned(),
-                    name_prefix,
-                },
-                true,
-            ),
-            (Some(_), Some(_)) => {
-                return Err("specify either 'name' or 'image', not both".into());
-            }
-            (None, None) => {
-                return Err("specify either 'name' (existing VM) or 'image' (clone)".into());
-            }
-        };
-
-        let ttl_seconds = tools::opt_u64(
-            args,
-            "ttl_seconds",
-            MIN_LEASE_TTL_SECONDS,
-            MAX_LEASE_TTL_SECONDS,
-        )?
-        .unwrap_or(self.default_ttl_seconds);
-        let wait_seconds = tools::opt_u64(args, "wait_seconds", 0, MAX_WAIT_SECONDS)?.unwrap_or(0);
-        let disposable = match &target {
-            ClaimTarget::Machine { .. } => false,
-            ClaimTarget::Image { .. } => {
-                tools::opt_bool(args, "disposable")?.unwrap_or(default_disposable)
-            }
-        };
-        let policy = LeasePolicy {
-            ttl_seconds,
-            wait_seconds,
-            disposable,
-            ..LeasePolicy::default()
-        };
-        // The checkout or headers the session began with win; the agent's own
-        // word fills in for clients that have neither, and its later forks.
-        if let Some(context) = tools::opt_context(args)? {
-            self.reported = Some(context);
-        }
-        let owner = self.effective_owner(client_name);
-
-        let Reply::Claimed { lease } = self.call_broker(Request::Claim {
-            target,
-            owner,
-            policy,
-        })?
-        else {
-            return Err("unexpected broker reply".into());
-        };
-        self.leases
-            .insert(lease.machine.clone(), lease.lease_id.clone());
-        self.scales.remove(&lease.machine);
-        let machine = lease.machine.clone();
-        Ok(ToolResult::structured(
-            format!(
-                "Claimed VM '{machine}' (disposable={}, ttl={}s)",
-                lease.disposable, lease.expires_in_seconds
-            ),
-            picture::json_object(json!({
-                "machine": machine,
-                "disposable": lease.disposable,
-                "source_image": lease.source_image,
-                "expires_in_seconds": lease.expires_in_seconds,
-            })),
         ))
     }
 
@@ -883,19 +802,39 @@ impl<T: BrokerTransport> Drop for BrokerMcpHandler<T> {
 }
 
 impl<T: BrokerTransport> Handler for BrokerMcpHandler<T> {
+    fn begin_request(&mut self, cancelled: Arc<std::sync::atomic::AtomicBool>) {
+        self.cancellation = Some(cancelled);
+    }
+
+    fn end_request(&mut self) {
+        // A cancellation can arrive after the mount succeeds but before
+        // stdio commits to delivering the reply with the new machine name.
+        if let Some(name) = self.pending_sandbox.take()
+            && self.cancelled()
+            && let Err(error) = self.release_sandbox(&name)
+        {
+            tracing::warn!(machine = %name, %error, "Could not release cancelled sandbox");
+        }
+        self.cancellation = None;
+    }
+
     fn instructions(&mut self) -> Option<String> {
         Some(
             "Controls isolated macOS/Linux virtual machines via sheprd-machine-broker. \
              Host desktop control is impossible by construction. Call vm_list or vm_images first, \
-             acquire an exclusive driver lease with vm_claim (named VM or disposable image clone), \
-             boot with vm_start if stopped, inspect with vm_screenshot, and release with vm_release when done. \
+             acquire an exclusive driver lease with vm_claim (desktop NAT or headless sandbox) or vm_claim_offline (disposable Linux desktop, no NIC), \
+             boot with vm_start if stopped, use vm_exec for headless sandboxes or vm_screenshot for desktops, and release with vm_release when done. \
              Use vm_frame for incremental observations. Use vm_pause_for_human before login or 2FA. A paused lease cannot observe or control the guest. When a person takes a VM over, calls are refused as paused and the lease is kept: call vm_wait until they hand it back, then take a new screenshot."
                 .into(),
         )
     }
 
     fn tools(&mut self) -> Vec<Tool> {
-        tools::catalog()
+        let mut tools = tools::catalog();
+        if self.project.is_some() {
+            tools.push(tools::sandbox());
+        }
+        tools
     }
 
     fn call(&mut self, call: Call) -> Result<ToolResult, UnknownTool> {

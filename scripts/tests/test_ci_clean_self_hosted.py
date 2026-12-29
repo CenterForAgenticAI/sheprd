@@ -68,9 +68,28 @@ class CleanSelfHosted(unittest.TestCase):
             rustup.touch(mode=0o755)
             job_path = Path(temp) / "github_path"
             job_path.write_text("/existing/bin\n")
-            env = dict(os.environ, CARGO_HOME=str(cargo_home), GITHUB_PATH=str(job_path), PATH="/usr/bin:/bin")
+            env = dict(os.environ, CARGO_HOME=str(cargo_home), GITHUB_PATH=str(job_path), PATH="/usr/bin:/bin",
+                       HOMEBREW_PREFIX=str(Path(temp) / "none"))
             subprocess.run(["bash", str(SCRIPT)], cwd=self.root, env=env, check=True)
             self.assertEqual(job_path.read_text().splitlines(), ["/existing/bin", str(rustup.parent)])
+
+    def test_job_finds_homebrew_python_when_the_service_path_puts_an_old_one_first(self):
+        for old, added in ((True, True), (False, False)):
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as temp:
+                brew, cargo, first = (Path(temp) / name for name in ("brew", "cargo", "first"))
+                # The service's python3 answers the version check as old or recent.
+                for tool, status in ((brew / "bin/python3", 0), (cargo / "bin/rustup", 0),
+                                     (first / "python3", int(old))):
+                    tool.parent.mkdir(parents=True)
+                    tool.write_text(f"#!/bin/sh\nexit {status}\n")
+                    tool.chmod(0o755)
+                job_path = Path(temp) / "github_path"
+                env = dict(os.environ, CARGO_HOME=str(cargo), HOMEBREW_PREFIX=str(brew),
+                           GITHUB_PATH=str(job_path), PATH=f"{first}:/usr/bin:/bin")
+                subprocess.run(["bash", str(SCRIPT)], cwd=self.root, env=env, check=True)
+                # rustup's folder comes last, which GitHub searches first.
+                self.assertEqual(job_path.read_text().splitlines(),
+                                 [str(brew / "bin")] * added + [str(cargo / "bin")])
 
     def test_incremental_caches_go_first(self):
         files = self.build()

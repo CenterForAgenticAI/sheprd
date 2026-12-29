@@ -50,6 +50,7 @@ fn only_numeric_ports_and_one_named_sandbox() {
 #[test]
 fn only_an_active_driver_for_this_sandbox_and_owner_can_forward() {
     let lease = LeaseInfo {
+        network: Default::default(),
         lease_id: LeaseId::new("preview"),
         machine: "box".into(),
         owner: person().unwrap(),

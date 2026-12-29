@@ -305,11 +305,15 @@ impl AppView {
             Page::Machine(name) => self.machine(name).filter(MachineView::has_live_screen),
             _ => None,
         };
-        let shown = self.live.as_ref().map(LiveScreen::machine);
-        if shown != wanted.as_ref().map(|machine| machine.name.as_str()) {
+        let current = match (&self.live, &wanted) {
+            (Some(screen), Some(machine)) => screen.matches(machine),
+            (None, None) => true,
+            _ => false,
+        };
+        if !current {
             self.live = wanted.and_then(|machine| {
                 LiveScreen::open(
-                    &machine.name,
+                    &machine,
                     controller.human_leases(),
                     controller.socket_path().to_owned(),
                     window,

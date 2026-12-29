@@ -429,6 +429,12 @@ impl Check {
         }
     }
 
+    /// Whether it is a commit status still to come, whose end webhooks made
+    /// before `status` was among their events do not report.
+    pub(super) fn awaits_status(&self) -> bool {
+        self.kind == CheckKind::StatusContext && self.outcome() == Outcome::Pending
+    }
+
     /// How a failed check run was stopped, when it did not fail on its own.
     fn stopped(&self) -> Option<Stopped> {
         (self.outcome() == Outcome::Failed && self.kind == CheckKind::CheckRun)
@@ -692,6 +698,14 @@ impl PullRequest {
             .iter()
             .flatten()
             .map(|check| (check.name.as_str(), check.outcome()))
+    }
+
+    /// Whether a commit status is still to come, which nudges may not report.
+    pub fn awaits_status(&self) -> bool {
+        self.status_check_rollup
+            .iter()
+            .flatten()
+            .any(Check::awaits_status)
     }
 
     /// The address of the server the pull request is on, from its verified

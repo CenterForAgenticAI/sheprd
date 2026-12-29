@@ -46,6 +46,7 @@ fn turn(id: i64, machine: &str, owner: Owner, from: u64, to: Option<u64>) -> Tur
 
 fn machine(name: &str) -> MachineInfo {
     MachineInfo {
+        network: Default::default(),
         name: name.into(),
         guest_os: GuestOs::Macos,
         sandbox: false,

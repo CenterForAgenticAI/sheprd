@@ -21,6 +21,20 @@ pub(super) const MAX_EXEC_TIMEOUT_SECS: u64 = 600;
 pub(super) const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 10;
 pub(super) const MAX_WAIT_TIMEOUT_SECS: u64 = 120;
 
+pub(super) fn sandbox() -> Tool {
+    tool(
+        "vm_sandbox",
+        "Start an offline project sandbox",
+        "Boot a disposable Linux image with this checkout at /mnt/project (read-only by default). Use vm_exec with the returned machine and cwd, then vm_release. Writes require local permission and persist on the host.",
+        Effect::Destructive,
+        json!({
+            "image": name_prop("Linux desktop image with Sheprd Agent. Headless sandbox templates cannot mount projects."),
+            "writable": {"type":"boolean","description":"Allow edits to the host checkout for this boot (default false)."}
+        }),
+        &["image"],
+    )
+}
+
 /// Returns the full list of VM broker MCP tools.
 pub(super) fn catalog() -> Vec<Tool> {
     vec![
@@ -54,7 +68,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_claim",
             "Claim a VM or spawn a disposable clone",
-            "Acquires an exclusive driver lease on an existing named VM (`name`) OR clones a golden image (`image`) into a fresh VM. Only one driver may control a VM at a time; human take_over preempts agents. Leases are released automatically when this MCP session closes.",
+            "Desktop VMs use host NAT. Headless sandbox templates have no NIC and use a separate proxy policy. For a guaranteed offline desktop use vm_claim_offline. Acquires an exclusive driver lease on an existing named VM (`name`) OR clones a golden image (`image`) into a fresh VM. Only one driver may control a VM at a time; human take_over preempts agents. Leases are released automatically when this MCP session closes.",
             Effect::Write,
             json!({
                 "name": name_prop("Existing VM name to claim (mutually exclusive with image)."),
@@ -67,6 +81,21 @@ pub(super) fn catalog() -> Vec<Tool> {
                 "wait_seconds": int_prop("Seconds to wait in the priority queue if busy (default 0).", 0, MAX_WAIT_SECONDS),
             }),
             &[],
+        ),
+        tool(
+            "vm_claim_offline",
+            "Claim an offline Linux clone",
+            "Create a disposable Linux VM with no NIC. Call vm_start next. If this tool is unavailable, do not fall back to vm_claim, which allows networking.",
+            Effect::Write,
+            json!({
+                "image": name_prop("Linux desktop image to clone without a network card. Excludes headless sandbox templates."),
+                "name_prefix": name_prop("Optional clone name prefix."),
+                "project": label_prop("Project label, never a path."),
+                "worktree": label_prop("Worktree label, given with project."),
+                "ttl_seconds": int_prop("Lease lifetime in seconds.", MIN_LEASE_TTL_SECONDS, MAX_LEASE_TTL_SECONDS),
+                "wait_seconds": int_prop("Seconds to wait for capacity.", 0, MAX_WAIT_SECONDS),
+            }),
+            &["image"],
         ),
         tool(
             "vm_click",

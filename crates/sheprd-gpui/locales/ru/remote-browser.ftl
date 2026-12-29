@@ -7,6 +7,5 @@ remote-browser-bad-address = Агент на { $device } запросил адр
 remote-browser-needs-ssh = Агент на { $device } запросил { $address }, который может перенаправить только сохранённый SSH-хост
 remote-browser-too-many-forwards = Слишком много страниц ждут перенаправления
 remote-browser-forward-timeout = Порт { $port } слишком долго перенаправлялся
-remote-browser-too-many-tabs = Открыто слишком много вкладок браузера
 # $device is the device's name; $path is the file's path on it.
 remote-browser-file-unsupported = Агент на { $device } запросил показать { $path }, который этот компьютер не может оттуда получить

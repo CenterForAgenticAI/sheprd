@@ -1,7 +1,9 @@
 //! The screen as the `NSView` that shows the machine service's frames.
 
 use gpui::{App, IntoElement, NativeView, Window};
-use sheprd_vm_menubar::{capture::Pixels, guest_view::GuestView, viewer::HumanLeases};
+use sheprd_vm_menubar::{
+    capture::Pixels, guest_view::GuestView, overview::MachineView, viewer::HumanLeases,
+};
 
 /// A machine's screen embedded in the window. The handle to it goes first,
 /// so the window lets go of the view before its stream stops.
@@ -12,13 +14,13 @@ pub(crate) struct LiveScreen {
 
 impl LiveScreen {
     pub(crate) fn open(
-        machine: &str,
+        machine: &MachineView,
         leases: HumanLeases,
         broker: std::path::PathBuf,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
-        let guest = GuestView::open(machine, leases, broker)?;
+        let guest = GuestView::open(&machine.name, machine.offline, leases, broker)?;
         // SAFETY: the pointer is to a live NSView in no view hierarchy, which
         // `guest` keeps alive for longer than the window's handle to it.
         #[allow(unsafe_code)]
@@ -30,6 +32,10 @@ impl LiveScreen {
                 None
             }
         }
+    }
+
+    pub(crate) fn matches(&self, machine: &MachineView) -> bool {
+        self.machine() == machine.name && self.guest.current(machine.offline)
     }
 
     pub(crate) fn machine(&self) -> &str {

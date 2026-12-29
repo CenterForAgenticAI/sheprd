@@ -7,7 +7,7 @@
 
 use crate::{
     Error, Result,
-    protocol::{Boot, Spec},
+    protocol::{Boot, Devices, Spec},
 };
 use objc2::{AnyThread as _, rc::Retained};
 use objc2_foundation::{NSArray, NSData, NSError, NSString, NSURL};
@@ -31,6 +31,18 @@ pub(crate) const DISPLAY_PPI: isize = 220;
 
 /// Builds and validates the configuration of the machine `spec` describes.
 pub fn build(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>> {
+    build_with_devices(spec, &Devices::Nat)
+}
+
+pub(crate) fn build_with_devices(
+    spec: &Spec,
+    devices: &Devices,
+) -> Result<Retained<VZVirtualMachineConfiguration>> {
+    if devices != &Devices::Nat
+        && (spec.resume || spec.state_file.is_some() || !matches!(spec.boot, Boot::LinuxEfi { .. }))
+    {
+        return Err(Error::Unsupported);
+    }
     match &spec.boot {
         Boot::Macos {
             hardware,
@@ -62,6 +74,7 @@ pub fn build(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>> {
             efi_vars,
             seed_iso.as_deref(),
             serial_log.as_deref(),
+            devices,
         ),
     }
 }
@@ -137,7 +150,7 @@ fn build_macos_configuration(
         configuration.setGraphicsDevices(&NSArray::from_retained_slice(&[Retained::into_super(
             graphics,
         )]));
-        attach_desktop_devices(&configuration, network);
+        attach_desktop_devices(&configuration, Some(network));
         configuration
             .validateWithError()
             .map_err(|error| Error::Framework(description(&error)))?;
@@ -235,6 +248,7 @@ fn build_linux_efi_configuration(
     efi_vars: &Path,
     seed_iso: Option<&Path>,
     serial_log: Option<&Path>,
+    devices: &Devices,
 ) -> Result<Retained<VZVirtualMachineConfiguration>> {
     let platform = linux_platform(identity)?;
     let efi_url = file_url(efi_vars);
@@ -257,9 +271,46 @@ fn build_linux_efi_configuration(
         let graphics = VZVirtioGraphicsDeviceConfiguration::new();
         graphics.setScanouts(&NSArray::from_retained_slice(&[scanout]));
 
-        let network = build_network(&spec.mac_address)?;
-
         let configuration = VZVirtualMachineConfiguration::new();
+        let network = match devices {
+            Devices::Nat => Some(build_network(&spec.mac_address)?),
+            Devices::Offline(project) => {
+                if let Some(project) = project {
+                    use objc2_virtualization::{
+                        VZSharedDirectory, VZSingleDirectoryShare,
+                        VZVirtioFileSystemDeviceConfiguration,
+                    };
+                    use std::os::unix::fs::MetadataExt;
+                    if !project.root.is_absolute()
+                        || project.root.to_str().is_none()
+                        || project.root.canonicalize().ok().as_ref() != Some(&project.root)
+                        || !project.root.symlink_metadata().is_ok_and(|m| {
+                            m.is_dir() && (m.dev(), m.ino()) == (project.device, project.inode)
+                        })
+                    {
+                        return Err(Error::Framework("invalid project directory".into()));
+                    }
+                    let directory = VZSharedDirectory::initWithURL_readOnly(
+                        VZSharedDirectory::alloc(),
+                        &file_url(&project.root),
+                        !project.writable,
+                    );
+                    let share = VZSingleDirectoryShare::initWithDirectory(
+                        VZSingleDirectoryShare::alloc(),
+                        &directory,
+                    );
+                    let device = VZVirtioFileSystemDeviceConfiguration::initWithTag(
+                        VZVirtioFileSystemDeviceConfiguration::alloc(),
+                        &NSString::from_str("sheprd-project"),
+                    );
+                    device.setShare(Some(&share));
+                    configuration.setDirectorySharingDevices(&NSArray::from_retained_slice(&[
+                        Retained::into_super(device),
+                    ]));
+                }
+                None
+            }
+        };
         configuration.setBootLoader(Some(&boot));
         configuration.setCPUCount(spec.cpus.into());
         configuration.setMemorySize(u64::from(spec.memory_gib) << 30);
@@ -309,7 +360,7 @@ unsafe fn build_network(address: &str) -> Result<Retained<VZVirtioNetworkDeviceC
 /// Must be called on the configuration-building thread with valid objects.
 unsafe fn attach_desktop_devices(
     configuration: &VZVirtualMachineConfiguration,
-    network: Retained<VZVirtioNetworkDeviceConfiguration>,
+    network: Option<Retained<VZVirtioNetworkDeviceConfiguration>>,
 ) {
     // SAFETY: plain configuration objects created and attached on this thread.
     unsafe {
@@ -319,9 +370,11 @@ unsafe fn attach_desktop_devices(
         configuration.setPointingDevices(&NSArray::from_retained_slice(&[Retained::into_super(
             VZUSBScreenCoordinatePointingDeviceConfiguration::new(),
         )]));
-        configuration.setNetworkDevices(&NSArray::from_retained_slice(&[Retained::into_super(
-            network,
-        )]));
+        if let Some(network) = network {
+            configuration.setNetworkDevices(&NSArray::from_retained_slice(&[
+                Retained::into_super(network),
+            ]));
+        }
         attach_entropy_and_socket(configuration);
     }
 }

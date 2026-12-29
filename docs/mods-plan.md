@@ -60,6 +60,9 @@ mods folder ──notify──▶ loader ──▶ worker thread (one per mod, s
                   click ─────┴──▶ msg → worker   or   command → catalog
 ```
 
+> Since 2026-12-28 this crate is [`moonkit-luau`](https://github.com/moonframehq/moonkit),
+> shared with Moonframe.
+
 ### `crates/sheprd-luau` (new, no GPUI)
 
 The parts of `sheprd-automation/src/vm.rs` that are not specific to

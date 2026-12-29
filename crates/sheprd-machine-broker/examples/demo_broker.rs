@@ -41,6 +41,7 @@ struct DemoBackend {
 impl DemoBackend {
     fn new(frames: PathBuf) -> Self {
         let machine = |name: &str, guest_os, saved, gb| BackendMachine {
+            network: Default::default(),
             name: name.to_owned(),
             guest_os,
             sandbox: false,
@@ -91,6 +92,7 @@ impl DemoBackend {
                 return Err(Error::AlreadyExists(name.as_str().to_owned()));
             }
             machines.push(BackendMachine {
+                network: Default::default(),
                 name: name.as_str().to_owned(),
                 guest_os,
                 sandbox: false,

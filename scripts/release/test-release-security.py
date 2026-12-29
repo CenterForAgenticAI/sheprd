@@ -361,8 +361,8 @@ class ReleaseTargets(unittest.TestCase):
             self.assertNotIn("secrets.", jobs[name])
             self.assertNotIn("environment:", jobs[name])
         for name, job in jobs.items():
-            if name == "website":
-                # Only dispatches site.yml on main; no checkout or secrets.
+            if name in ("website", "stop-failed-beta"):
+                # Only dispatch site.yml on main, or cancel this run; no checkout or secrets.
                 self.assertNotIn("actions/checkout", job)
                 self.assertNotIn("secrets.", job)
                 continue

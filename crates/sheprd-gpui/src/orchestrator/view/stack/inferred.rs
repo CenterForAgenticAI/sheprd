@@ -81,6 +81,7 @@ pub(in crate::orchestrator::view) fn infer(
             base,
             size: layers.len() as u64,
             layers,
+            stale: false,
         },
         position,
     ))

@@ -469,7 +469,7 @@ impl SheprdWindow {
         let scope = self.endpoint_scope(&target.endpoint_id);
         let order = Order {
             asker: subject.asker.clone(),
-            room: Room::at(&scope, cx),
+            room: Room::at(&scope, &subject.scope, cx),
             handover: Handover {
                 auto: Some(queued.id),
                 label: target.label,

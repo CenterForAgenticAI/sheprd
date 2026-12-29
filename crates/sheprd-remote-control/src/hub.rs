@@ -28,7 +28,7 @@ mod wake;
 
 pub(crate) use api::ApiMethod;
 pub(crate) use attach::TermHold;
-pub(crate) use chat::{Chat, Event, FirstPrompt, PushGate, Summary, View};
+pub(crate) use chat::{Chat, Event, FirstPrompt, PushGate, Summary, View, rail::Rail};
 use command_line::{command_line, command_line_with_pi, direct_command_line};
 pub(crate) use convert::Error as ConvertError;
 #[cfg(test)]

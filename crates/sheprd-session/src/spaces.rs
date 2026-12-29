@@ -21,7 +21,7 @@ pub use error::Error;
 pub use tabs::TabEdit;
 
 use crate::panes::Panes;
-use crate::saved::{MAX_CWD_BYTES, MAX_ID_BYTES, MAX_LABEL_CHARS, MAX_SAVED_TABS};
+use crate::saved::{MAX_CWD_BYTES, MAX_ID_BYTES, MAX_LABEL_CHARS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sheprd_backend::TerminalId;
@@ -34,8 +34,10 @@ pub const DOC: &str = "sheprd.spaces";
 pub const FORMAT: u32 = 1;
 /// The largest document read or written.
 pub const MAX_BYTES: usize = 256 * 1024;
-/// The most workspaces, and the most tabs, a document holds.
-pub const MAX_ENTRIES: usize = MAX_SAVED_TABS;
+/// The most workspaces, and the most tabs, a document holds. Every client
+/// of a host reads up to this many and leaves out the rest, so it cannot
+/// grow while older ones share the document.
+pub const MAX_ENTRIES: usize = 256;
 /// How a workspace id the document hands out starts, apart from Herdr 1's
 /// and from the `space-N` ids the app kept in its own file.
 pub const ID_PREFIX: &str = "space-";

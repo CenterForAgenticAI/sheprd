@@ -14,6 +14,7 @@ fn sample_data(state: MachineState) -> Data {
     let snapshot = BrokerSnapshot {
         connected: true,
         machines: vec![MachineInfo {
+            network: Default::default(),
             name: "vm-film".into(),
             guest_os: GuestOs::Macos,
             sandbox: false,

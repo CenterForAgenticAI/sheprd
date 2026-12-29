@@ -222,6 +222,26 @@ jobs:
           EXPECTED_SHA: ${{ needs.validate.outputs.sha }}
         run: python3 scripts/release/check-ci.py "$EXPECTED_SHA" --wait
 
+  # A beta whose CI failed can never be signed, yet its builds could wait hours
+  # for a macOS runner while every newer beta waits behind this run. Cancel it.
+  # A dispatched release keeps its builds, to rerun only the gate after CI.
+  stop-failed-beta:
+    needs: ci-gate
+    if: >-
+      !cancelled() && needs.ci-gate.result == 'failure' &&
+      github.repository == 'sheprd-labs/sheprd' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # cancel this run
+    steps:
+      - name: Cancel this release, whose CI did not pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
   # The Nix flake, built for both Linux architectures from this commit. The
   # five packages build in one cargo run there, unifying features that CI
   # builds apart, so a release is not signed until the flake builds.

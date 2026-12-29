@@ -86,6 +86,7 @@ fn stalled_producer_cannot_hold_a_lease_indefinitely() {
 #[test]
 fn reject_a_desktop_different_target_or_unsupported_guest() {
     let mut machine = MachineInfo {
+        network: Default::default(),
         name: "box".into(),
         sandbox: false,
         guest_os: GuestOs::Linux,
@@ -111,6 +112,7 @@ fn reject_a_desktop_different_target_or_unsupported_guest() {
 fn only_the_active_driver_of_this_machine_can_deliver() {
     let id = LeaseId::new("test");
     let mut lease = LeaseInfo {
+        network: Default::default(),
         lease_id: id.clone(),
         owner: person().unwrap(),
         role: LeaseRole::Driver,

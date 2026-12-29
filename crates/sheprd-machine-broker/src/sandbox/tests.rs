@@ -35,6 +35,7 @@ impl Backend for Shelf {
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
         let machines = self.machines.lock().unwrap_or_else(PoisonError::into_inner);
         let listed = machines.iter().map(|(name, sandbox)| BackendMachine {
+            network: Default::default(),
             name: name.clone(),
             guest_os: GuestOs::Linux,
             sandbox: *sandbox,

@@ -76,6 +76,7 @@ mod suite {
             self.inner.lock().expect("lock").machines.insert(
                 name.to_owned(),
                 BackendMachine {
+                    network: Default::default(),
                     name: name.to_owned(),
                     guest_os: GuestOs::Macos,
                     sandbox: false,
@@ -159,6 +160,7 @@ mod suite {
             self.inner.lock().expect("lock").machines.insert(
                 name.as_str().to_owned(),
                 BackendMachine {
+                    network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
                     sandbox: false,
@@ -178,6 +180,7 @@ mod suite {
             self.inner.lock().expect("lock").machines.insert(
                 name.as_str().to_owned(),
                 BackendMachine {
+                    network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
                     sandbox: false,

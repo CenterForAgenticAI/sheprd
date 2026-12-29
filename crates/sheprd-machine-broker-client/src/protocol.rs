@@ -193,6 +193,8 @@ pub enum LeaseRole {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum NetworkPolicy {
+    /// No NIC. Control remains on vsock or virtio serial.
+    Offline,
     /// Guest reaches the internet without reaching host loopback or LAN.
     Isolated,
     /// Standard host NAT networking.
@@ -200,6 +202,18 @@ pub enum NetworkPolicy {
     HostNat,
     /// Filtered outbound access restricted to the listed domains.
     Allowlist { domains: Vec<String> },
+}
+
+/// Directory authorized by the local launcher. Never inferred from owner labels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectShare {
+    // A path-only reader must reject the grant instead of ignoring its identity.
+    #[serde(rename = "authorized_root")]
+    pub root: std::path::PathBuf,
+    pub device: u64,
+    pub inode: u64,
+    #[serde(default)]
+    pub writable: bool,
 }
 
 /// Parameters controlling how a [`Request::Claim`] lease behaves.
@@ -318,6 +332,9 @@ pub struct LeaseSummary {
 /// Full details returned to the holder of a newly created or renewed lease.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseInfo {
+    /// Older brokers only supported host NAT. Missing fields never confirm isolation.
+    #[serde(default)]
+    pub network: NetworkPolicy,
     pub lease_id: LeaseId,
     pub machine: String,
     pub owner: Owner,
@@ -333,6 +350,9 @@ pub struct LeaseInfo {
 /// Summary of a machine known to the broker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineInfo {
+    /// Older brokers only supported host NAT. Missing fields never confirm isolation.
+    #[serde(default)]
+    pub network: NetworkPolicy,
     pub name: String,
     pub guest_os: GuestOs,
     /// Whether it is a headless sandbox. Absent when it is not,
@@ -495,13 +515,15 @@ pub enum Request {
     /// changes nothing and leaves no trace, so it can precede every key. An
     /// older broker refuses it as an invalid request.
     CheckLease { lease_id: LeaseId },
+    /// Redeemable once by the native viewer. Requires the offline human driver.
+    OpenOfflineViewer { lease_id: LeaseId },
     /// Release an active lease (and delete its clone if disposable).
     Release { lease_id: LeaseId },
     /// Immediately preempt the current driver (human callers only).
     ///
     /// When `keep_machine` is `true`, a disposable clone is promoted to a
     /// persistent machine so lease expiry or release will not delete its disk
-    /// or saved state.
+    /// or saved state. Offline clones always remain disposable.
     ///
     /// When `keep_driver` is `true`, an agent's lease is parked rather than
     /// ended: the agent waits, and gets the machine back when the caller's
@@ -544,6 +566,11 @@ pub enum Request {
     },
     /// Start or resume the leased machine.
     Start { lease_id: LeaseId },
+    /// Local socket only. Boot an offline disposable clone with a project.
+    StartProject {
+        lease_id: LeaseId,
+        project: ProjectShare,
+    },
     /// Save the leased machine's memory state and stop it.
     Suspend { lease_id: LeaseId },
     /// Stop the leased machine (graceful shutdown or forced power-off).
@@ -673,6 +700,9 @@ fn is_false(value: &bool) -> bool {
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
     RestartReady,
+    OfflineViewer {
+        ticket: String,
+    },
     Hello {
         protocol: u32,
         broker_version: String,

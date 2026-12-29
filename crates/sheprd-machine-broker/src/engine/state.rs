@@ -16,7 +16,16 @@ pub(super) const MAX_WATCHERS_PER_MACHINE: usize = 32;
 const MAX_PREEMPTED_TOMBSTONES: usize = 256;
 const MAX_WAITERS: usize = 128;
 
-#[derive(Clone, Debug)]
+/// Dropping the driver's end of the socket revokes its native screen, even
+/// if the viewer is still connected to the VM service.
+#[derive(Debug, Default)]
+pub(super) struct GuestSession {
+    pub(super) generation: u64,
+    #[cfg(target_os = "macos")]
+    pub(super) viewer: Option<std::os::fd::OwnedFd>,
+}
+
+#[derive(Debug)]
 pub(super) struct ActiveLease {
     pub(super) id: LeaseId,
     pub(super) machine: String,
@@ -27,16 +36,42 @@ pub(super) struct ActiveLease {
     pub(super) network: NetworkPolicy,
     pub(super) ttl: Duration,
     pub(super) expires_at: Instant,
+    /// A lease ID can survive both a cold boot and a human taking control.
+    pub(super) guest: GuestSession,
     pub(super) paused_for_human: Option<String>,
 }
 
 impl ActiveLease {
+    pub(super) fn invalidate_guest_requests(&mut self) {
+        self.guest = GuestSession {
+            generation: self.guest.generation.wrapping_add(1),
+            #[cfg(target_os = "macos")]
+            viewer: None,
+        };
+    }
+
+    pub(super) fn check_guest(&self, generation: u64, now: Instant) -> Result<()> {
+        if self.paused_for_human.is_some() {
+            return Err(Error::PausedOnRequest);
+        }
+        if self.expires_at <= now {
+            return Err(Error::LeaseExpired);
+        }
+        if self.guest.generation != generation {
+            return Err(Error::Busy(
+                "offline guest or driver changed during the request".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn remaining_seconds(&self, now: Instant) -> u64 {
         self.expires_at.saturating_duration_since(now).as_secs()
     }
 
     pub(super) fn to_info(&self, now: Instant) -> LeaseInfo {
         LeaseInfo {
+            network: self.network.clone(),
             lease_id: self.id.clone(),
             machine: self.machine.clone(),
             owner: self.owner.clone(),
@@ -145,6 +180,21 @@ impl LeaseState {
 
     pub(super) fn has_machine_in_flight(&self, machine: &str) -> bool {
         self.in_flight_by_machine.get(machine).copied().unwrap_or(0) > 0
+    }
+
+    /// Offline guest I/O must be interruptible by release, expiry and
+    /// emergency shutdown. Only host lifecycle work can delay their cleanup.
+    pub(super) fn shield_guest_io(
+        &mut self,
+        lease_id: &LeaseId,
+        machine: &str,
+        offline: bool,
+    ) -> bool {
+        if offline {
+            return false;
+        }
+        self.begin_in_flight(lease_id, machine);
+        true
     }
 
     pub(super) fn begin_in_flight(&mut self, lease_id: &LeaseId, machine: &str) {
@@ -285,6 +335,7 @@ impl LeaseState {
             return false;
         };
         lease.expires_at = now + lease.ttl;
+        lease.invalidate_guest_requests();
         lease.paused_for_human = None;
         self.audit.record(
             "resumed",
@@ -418,5 +469,52 @@ impl LeaseState {
         self.waiters
             .iter()
             .any(|waiter| waiter.target == *target && waiter.priority >= priority)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::state::{ActiveLease, LeaseLocator, LeaseState};
+    use sheprd_machine_broker_client::protocol::{
+        LeaseId, LeaseRole, NetworkPolicy, Owner, OwnerKind,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn offline_guest_io_cannot_hold_a_clone_past_expiry() -> crate::Result<()> {
+        let now = Instant::now();
+        for network in [NetworkPolicy::Offline, NetworkPolicy::HostNat] {
+            let mut state = LeaseState::default();
+            let machine = String::from("test");
+            let id = LeaseId::new("test");
+            let offline = network == NetworkPolicy::Offline;
+            let lease = ActiveLease {
+                id: id.clone(),
+                machine: machine.clone(),
+                owner: Owner::new("test", "Test", OwnerKind::Agent)?,
+                role: LeaseRole::Driver,
+                disposable: true,
+                source_image: None,
+                network,
+                ttl: Duration::from_secs(30),
+                expires_at: now,
+                guest: Default::default(),
+                paused_for_human: None,
+            };
+            state.drivers.insert(machine.clone(), lease);
+            state.by_id.insert(
+                id.clone(),
+                LeaseLocator {
+                    machine: machine.clone(),
+                    role: LeaseRole::Driver,
+                },
+            );
+            assert_eq!(state.shield_guest_io(&id, &machine, offline), !offline);
+            assert_eq!(state.has_machine_in_flight(&machine), !offline);
+            assert_eq!(state.prune_expired(now), offline);
+            assert_eq!(state.pending_deletes.contains(&machine), offline);
+            assert_eq!(state.by_id.contains_key(&id), !offline);
+        }
+        Ok(())
     }
 }

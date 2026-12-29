@@ -49,11 +49,14 @@ fn shutdown_reserves_capacity_until_the_process_is_reaped() {
         name.to_string(),
         Running::Qemu(RunningQemu {
             boot: Arc::clone(&boot),
+            offline: false,
             process,
             qmp,
             transport: ResolvedTransport::None,
         }),
     );
+    assert!(runtime.transport(&name, false).is_ok());
+    assert!(runtime.transport(&name, true).is_err());
     runtime
         .shutdown(&name, Shutdown::Qmp(Arc::new(())))
         .unwrap();

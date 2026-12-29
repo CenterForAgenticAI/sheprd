@@ -46,7 +46,7 @@ impl MacosRuntime {
         // once an immediate exec can connect to the guest's own vsock.
         let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
-            match self.connect_agent(name, AGENT_TIMEOUT).and_then(probe) {
+            match self.connect(name, false, AGENT_TIMEOUT).and_then(probe) {
                 Ok(()) => break,
                 Err(error) => {
                     if !self.sandbox_live(name)? {
@@ -74,7 +74,7 @@ impl MacosRuntime {
 
     pub(super) fn stop_sandbox(&self, name: &Name) -> Result<MachineState> {
         let shutdown = self
-            .connect_agent(name, AGENT_TIMEOUT)
+            .connect(name, false, AGENT_TIMEOUT)
             .and_then(ask_to_stop);
         match shutdown {
             Ok(()) => {

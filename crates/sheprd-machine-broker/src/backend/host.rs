@@ -3,9 +3,9 @@
 
 use super::{Backend, BackendMachine};
 use crate::{Error, Result, install::Install};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use sheprd_machine_broker_client::protocol::GuestOs;
 use sheprd_machine_broker_client::protocol::{CapacityInfo, ImageInfo, MachineState};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use sheprd_machine_broker_client::protocol::{GuestOs, NetworkPolicy, ProjectShare};
 use sheprd_machine_host::Name;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use sheprd_machine_host::{image::Image, metadata::BootMetadata};
@@ -62,6 +62,38 @@ fn image_info(image: Image) -> ImageInfo {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Backend for HostBackend {
+    fn supports_network_policy(&self, policy: &NetworkPolicy) -> bool {
+        matches!(policy, NetworkPolicy::HostNat)
+            || (matches!(policy, NetworkPolicy::Offline)
+                && cfg!(any(target_os = "linux", target_arch = "aarch64")))
+    }
+
+    fn create_offline(&self, name: &Name, image: &Name) -> Result<()> {
+        Ok(sheprd_machine_host::image::create_with_network(
+            name, image, true,
+        )?)
+    }
+
+    fn start_offline(&self, name: &Name, project: Option<ProjectShare>) -> Result<MachineState> {
+        self.runtime.start(name, true, project)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn grant_viewer(&self, name: &Name, ticket: &str) -> Result<std::os::fd::OwnedFd> {
+        self.runtime.grant_viewer(name, ticket)
+    }
+
+    fn with_offline_socket(
+        &self,
+        name: &Name,
+        exchange: &dyn Fn(std::os::unix::net::UnixStream) -> Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        #[cfg(target_os = "macos")]
+        return exchange(self.runtime.connect_offline(name)?);
+        #[cfg(target_os = "linux")]
+        self.runtime.with_offline_socket(name, exchange)
+    }
+
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
         let listings = sheprd_machine_host::store::list()?;
         let live = self.runtime.states();
@@ -71,6 +103,11 @@ impl Backend for HostBackend {
                 let name = item.name.as_str().to_owned();
                 let state = live.get(&name).cloned().unwrap_or(MachineState::Stopped);
                 BackendMachine {
+                    network: if item.guest.offline {
+                        NetworkPolicy::Offline
+                    } else {
+                        NetworkPolicy::HostNat
+                    },
                     name,
                     guest_os: map_guest_os(item.guest.os),
                     sandbox: item.guest.boot == BootMetadata::LinuxFirecracker,
@@ -99,6 +136,16 @@ impl Backend for HostBackend {
 
     fn fork_machine(&self, source: &Name, name: &Name) -> Result<()> {
         sheprd_machine_host::image::fork(source, name)?;
+        Ok(())
+    }
+
+    fn confirm_stopped(&self, name: &Name) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        self.runtime.confirm_stopped(name)?;
+        #[cfg(target_os = "linux")]
+        if self.runtime.states().contains_key(name.as_str()) {
+            return Err(Error::MachineRunning(name.as_str().to_owned()));
+        }
         Ok(())
     }
 
@@ -154,7 +201,7 @@ impl Backend for HostBackend {
     }
 
     fn start(&self, name: &Name) -> Result<MachineState> {
-        self.runtime.start(name)
+        self.runtime.start(name, false, None)
     }
 
     fn suspend(&self, name: &Name) -> Result<MachineState> {

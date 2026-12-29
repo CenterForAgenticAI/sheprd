@@ -161,12 +161,27 @@ impl Bundle {
     /// Reads the machine in `folder`, with the agent's installer disk or,
     /// while macOS is being installed, without it.
     pub fn read_in(folder: &Path, with_installer: bool) -> Result<Self> {
+        Self::read_checked(folder, with_installer, false)
+    }
+
+    /// Only the broker supplies a launch path which enforces offline boots.
+    pub fn read_offline(name: &Name) -> Result<Self> {
+        store::require_installed_name(name)?;
+        Self::read_checked(&store::folder(name)?, false, true)
+    }
+
+    fn read_checked(folder: &Path, with_installer: bool, offline: bool) -> Result<Self> {
         let folder = folder.to_owned();
         let disk = folder.join(DISK);
         if !disk.is_file() {
             return Err(Error::NotInstalled(folder));
         }
         let guest = metadata::read_in(&folder)?;
+        if guest.offline != offline {
+            return Err(Error::Framework(
+                "network policy mismatch, offline clones require an offline broker start".into(),
+            ));
+        }
         let capabilities = guest.capabilities();
         let saved = capabilities
             .save_restore

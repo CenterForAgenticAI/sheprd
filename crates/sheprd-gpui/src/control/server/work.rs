@@ -29,7 +29,7 @@ pub(super) use flows::bring_forward;
 pub(crate) use remote::Served as RemoteServed;
 pub(crate) use worktrees::Creating as RemoteCreation;
 
-use super::{Watches, in_free_window, in_window, not_found, socket, target};
+use super::{Watches, in_free_window, in_window, not_found, signing, socket, target};
 use crate::{
     SheprdWindow,
     control::protocol::{Call, Caller, ErrorCode, Response, work::WorkOp},
@@ -217,6 +217,7 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         WorkOp::KeptDelete {} => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(view, &caller, worktrees::Dialog::Delete, window, cx)
         }),
+        WorkOp::SigningOpen {} => signing::open(&caller, cx),
         WorkOp::Notes => notes::list(cx),
         WorkOp::Note => notes::get(&caller, cx),
         WorkOp::SetNote { text } => notes::set(&caller, &text, cx),

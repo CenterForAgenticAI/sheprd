@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
@@ -83,6 +84,7 @@ import org.sheprd.remote.ui.github.PrivateLogSheet
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChatItem
+import org.sheprd.model.ComputerTags
 import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.PaneKey
@@ -888,19 +890,16 @@ fun ComputerDetailScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             FilledTonalButton(
-                                enabled = tagInput.isNotBlank(),
+                                enabled = tagInput.isNotBlank() && pc.tags.size < ComputerTags.MAX_PER_COMPUTER,
                                 onClick = {
-                                    val clean = org.sheprd.model.ComputerTags.normalize(tagInput)
-                                    if (clean.isNotEmpty()) {
-                                        fleet.updateComputer(pc.device) { it.copy(tags = (it.tags + clean).distinct()) }
-                                        tagInput = ""
-                                    }
+                                    fleet.computerTags.edit(pc.device) { it + tagInput }
+                                    tagInput = ""
                                 },
                             ) { Text("Add") }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            pc.tags.forEach { t ->
-                                Box(Modifier.clickable { fleet.updateComputer(pc.device) { it.copy(tags = it.tags - t) } }) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(pc.tags) { t ->
+                                Box(Modifier.clickable { fleet.computerTags.edit(pc.device) { it - t } }) {
                                     TagPill("$t ×")
                                 }
                             }

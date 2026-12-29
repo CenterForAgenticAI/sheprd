@@ -51,6 +51,24 @@ pub enum Guest {
     Linux,
 }
 
+/// A single, boot-scoped virtiofs export.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    // A path-only reader must reject the grant instead of ignoring its identity.
+    #[serde(rename = "authorized_root")]
+    pub root: PathBuf,
+    pub device: u64,
+    pub inode: u64,
+    pub writable: bool,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Devices {
+    Nat,
+    Offline(Option<Project>),
+}
+
 /// A machine to start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Spec {
@@ -134,6 +152,17 @@ pub enum Request {
     Start {
         spec: Spec,
     },
+    /// Separate request tags ensure older services cannot ignore restrictions.
+    #[serde(rename = "start_offline_owned")]
+    StartOffline {
+        spec: Spec,
+        project: Option<Project>,
+    },
+    #[serde(rename = "connect_offline_owned")]
+    ConnectOffline {
+        name: String,
+        port: u32,
+    },
     /// Saves a machine's state and stops it. One that cannot be saved goes on
     /// running.
     Suspend {
@@ -151,6 +180,17 @@ pub enum Request {
     Connect {
         name: String,
         port: u32,
+    },
+    /// Only the connection that started the offline boot may grant a screen.
+    /// Closing the returned descriptor revokes the viewer.
+    GrantViewer {
+        name: String,
+        ticket: String,
+    },
+    /// Binds the one-use ticket to the requesting XPC connection.
+    WatchOffline {
+        name: String,
+        ticket: String,
     },
     /// Sends the machine's frames and cursor until [`Self::Unwatch`].
     Watch {

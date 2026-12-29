@@ -3,6 +3,7 @@
 
 use super::model::{ChatSnapshot, Home, Run};
 use crate::control::phone::{Drive, Outcome};
+use crate::hub::Rail;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{Change, Cursor};
 
@@ -45,6 +46,9 @@ pub(crate) enum ClientMessage {
         /// the attached-client count so older phones stay compatible.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auth: bool,
+        /// For `chat` on screen: the phone reads `chat_rail`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rail: bool,
         /// For `home`: after the first `home`, the phone reads
         /// `home_changes`, which carry only the workspaces that changed.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -147,6 +151,13 @@ pub(crate) enum ServerMessage {
     ChatChanges {
         pane: String,
         changes: Vec<Step>,
+    },
+    /// Everything in the chat's right pane, replacing what the phone held:
+    /// after the opening, even when empty, and as it changes. Sent only to
+    /// a phone that subscribed with `rail`, and never part of the transcript.
+    ChatRail {
+        pane: String,
+        rail: Rail,
     },
     ChatConnection {
         pane: String,

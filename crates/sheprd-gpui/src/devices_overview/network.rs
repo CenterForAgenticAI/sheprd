@@ -18,8 +18,9 @@ pub(crate) use model::{
 use super::{Device, Link, Look, Route};
 use crate::{
     SheprdWindow,
-    browser::{Slot, TabId},
+    browser::Slot,
     config::{Theme, corners, mix},
+    devices_overview::Place,
     fleet::Fleet,
     i18n::fl,
     remote::Supervisor,
@@ -89,7 +90,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         current: Section,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -149,7 +150,7 @@ impl SheprdWindow {
                         )
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(page) = this.devices_overview.pages.get_mut(&tab_id) {
+                        if let Some(page) = this.devices_overview.page_mut(place) {
                             page.network.section = section;
                             cx.notify();
                         }
@@ -201,7 +202,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         state: &State,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         div()
@@ -209,8 +210,8 @@ impl SheprdWindow {
             .flex()
             .flex_col()
             .gap_5()
-            .child(self.render_network_canvas(look, snapshot, state, slot, tab_id, cx))
-            .child(self.render_network_lists(look, snapshot, state, slot, tab_id, cx))
+            .child(self.render_network_canvas(look, snapshot, state, slot, place, cx))
+            .child(self.render_network_lists(look, snapshot, state, slot, place, cx))
     }
 
     /// Renders the Pairing & Fleet section.

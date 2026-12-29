@@ -6,7 +6,8 @@ use crate::engine::{
     tests::FakeBackend,
 };
 use sheprd_machine_broker_client::protocol::{
-    CapacityInfo, ClaimTarget, ImageInfo, LeaseId, LeaseInfo, LeasePolicy, Owner, Reply, Request,
+    CapacityInfo, ClaimTarget, GuestOs, ImageInfo, LeaseId, LeaseInfo, LeasePolicy, NetworkPolicy,
+    Owner, Reply, Request,
 };
 use sheprd_machine_protocol::Request as AgentRequest;
 use std::{
@@ -27,6 +28,10 @@ struct Host {
 }
 
 impl Backend for Host {
+    fn supports_network_policy(&self, policy: &NetworkPolicy) -> bool {
+        matches!(policy, NetworkPolicy::HostNat | NetworkPolicy::Offline)
+    }
+
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
         let mut list = self.inner.list_machines()?;
         for item in &mut list {
@@ -43,6 +48,9 @@ impl Backend for Host {
         let mut images = self.inner.list_images()?;
         for image in &mut images {
             image.sandbox = image.name == "box";
+            if image.sandbox {
+                image.guest_os = GuestOs::Linux;
+            }
         }
         Ok(images)
     }
@@ -171,6 +179,28 @@ fn start(engine: &Engine, id: &LeaseId) -> Result<Reply> {
 
 fn enable(engine: &Engine, value: &str) {
     engine.lock_state().pool.spec = Some(Spec::parse(value).expect("spec"));
+}
+
+#[test]
+fn offline_project_claim_cannot_consume_a_warm_headless_guest() -> Result<()> {
+    let engine = engine(1);
+    enable(&engine, "box:1");
+    engine.prepare_one()?;
+    let ready = engine.lock_state().pool.ready[0].clone();
+    let result = engine.handle(Request::Claim {
+        target: ClaimTarget::Image {
+            image: "box".into(),
+            name_prefix: None,
+        },
+        owner: owner(OwnerKind::Agent),
+        policy: LeasePolicy {
+            network: NetworkPolicy::Offline,
+            ..LeasePolicy::disposable(30)
+        },
+    });
+    assert!(matches!(result, Err(Error::Unsupported(reason)) if reason.contains("desktop image")));
+    assert_eq!(claim(&engine, "box")?.machine, ready.as_str());
+    Ok(())
 }
 
 #[test]

@@ -69,6 +69,10 @@ impl SheprdWindow {
                 .ok_or(sheprd_github::pr_actions::Error::Target)?;
             if self.menu.merge_target.is_none()
                 || self.menu.merge_target.as_ref() != self.pr_actions.target()
+                || (change == QueueOp::Add
+                    && !self
+                        .git_open_pull_request()
+                        .is_some_and(|pr| pr.stack_known()))
             {
                 return Err(sheprd_github::pr_actions::Error::MergeChanged.into());
             }
@@ -130,7 +134,9 @@ impl SheprdWindow {
                 fl!("pr-stack-dialog-remove"),
             ),
         };
-        let armed = self.pr_actions.running().is_none() && self.menu.merge_target.is_some();
+        let armed = self.pr_actions.running().is_none()
+            && self.menu.merge_target.is_some()
+            && (change == QueueOp::Remove || pr.as_ref().is_some_and(|pr| pr.stack_known()));
         div()
             .flex()
             .flex_col()

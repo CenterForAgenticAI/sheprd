@@ -7,7 +7,7 @@ pub mod timeline;
 
 use crate::model::{BrokerSnapshot, MenuAction};
 use sheprd_machine_broker_client::protocol::{
-    GuestOs, MachineInfo, MachineState, Owner, OwnerKind,
+    GuestOs, MachineInfo, MachineState, NetworkPolicy, Owner, OwnerKind,
 };
 use std::collections::BTreeSet;
 
@@ -134,6 +134,7 @@ pub enum Primary {
 /// One machine, as the sidebar, its card, and its page show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachineView {
+    pub offline: bool,
     pub name: String,
     pub system: &'static str,
     pub state: MachineState,
@@ -160,6 +161,7 @@ impl MachineView {
             .as_ref()
             .and_then(|lease| lease.paused_for_human.clone());
         Self {
+            offline: machine.network == NetworkPolicy::Offline,
             name: machine.name.clone(),
             system: if machine.sandbox {
                 "Linux sandbox"
