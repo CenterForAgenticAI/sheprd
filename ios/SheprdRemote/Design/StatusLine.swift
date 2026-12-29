@@ -38,7 +38,7 @@ struct StatusLine: View {
 /// A chat's standing as a small mark: the orbit while it works, a dot when
 /// it needs you or finished, a cross when it failed, a ring around a small
 /// dot while only background work goes on, a dashed ring while it starts,
-/// and a ring at rest. Differentiate Without Color gives the two dots
+/// a ringed check once a managed agent reported, and a ring at rest. Differentiate Without Color gives the two dots
 /// symbols of their own.
 struct StatusGlyph: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -87,7 +87,7 @@ extension ChatStatusLine.Glyph {
         switch self {
         case .working, .background: Tokens.Status.working
         case .blocked, .failed: Tokens.Status.blocked
-        case .finished: Tokens.Status.done
+        case .finished, .reported: Tokens.Status.done
         case .starting: Tokens.Status.unknown
         case .idle: Tokens.Status.idle
         }
@@ -99,7 +99,7 @@ extension ChatStatusLine.Glyph {
         switch self {
         case .blocked: Home.AgentStatus.blocked.railSymbol
         case .finished: Home.AgentStatus.done.railSymbol
-        case .working, .failed, .background, .starting, .idle: nil
+        case .working, .failed, .background, .starting, .idle, .reported: nil
         }
     }
 
@@ -146,6 +146,15 @@ extension ChatStatusLine.Glyph {
             return [Mark(path: circle(5.6), stroke: StrokeStyle(lineWidth: 1.8 * unit)), Mark(path: circle(2.1))]
         case .starting:
             return [Mark(path: circle(5.4), stroke: StrokeStyle(lineWidth: 1.8 * unit, dash: [2.6 * unit, 3 * unit]))]
+        case .reported:
+            let check = CGMutablePath()
+            check.move(to: CGPoint(x: 5.2 * unit, y: 8.3 * unit))
+            check.addLine(to: CGPoint(x: 7.2 * unit, y: 10.3 * unit))
+            check.addLine(to: CGPoint(x: 10.8 * unit, y: 6 * unit))
+            return [
+                Mark(path: circle(6.4), stroke: StrokeStyle(lineWidth: 1.6 * unit)),
+                Mark(path: check, stroke: StrokeStyle(lineWidth: 1.8 * unit, lineCap: .round, lineJoin: .round)),
+            ]
         case .idle:
             return [Mark(path: circle(5), stroke: StrokeStyle(lineWidth: 1.8 * unit))]
         }

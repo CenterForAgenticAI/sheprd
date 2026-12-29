@@ -78,6 +78,10 @@ pub struct Transcript {
     /// Prompts another agent wrote, oldest first (revision 4).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub briefs: Vec<crate::Brief>,
+    /// All prompts up to this entry were agent briefs or automatic updates.
+    /// Retained when their entries or brief marks leave the bounded history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_prompts_through: Option<EntryId>,
     /// Parent turn for the initial agent-authored brief.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<crate::brief::DelegatedTask>,

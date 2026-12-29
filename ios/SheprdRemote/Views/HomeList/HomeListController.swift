@@ -57,6 +57,8 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private var feed: HomeListFeed?
     private(set) var state = HomeListState()
     private var unseparated = Set<String>()
+    /// Workers just started, whose lines draw themselves in as they show.
+    private var arriving = Set<String>()
     /// The model changed while the person scrolled; read it at rest.
     private(set) var stale = false
     /// Paused while off-screen (inactive tab or pushed over) so Home does
@@ -401,6 +403,16 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private func apply(_ next: HomeListState) {
         let (reconfigure, reload, heights) = changed(next)
         let rearranged = next.arrangement != state.arrangement
+        let animates = table.window != nil && !UIAccessibility.isReduceMotionEnabled
+        if rearranged {
+            // Workers slide out from under their caller and back; rows of
+            // their own fade.
+            let before = Set(state.contents.keys), after = Set(next.contents.keys)
+            let started = after.subtracting(before), ended = before.subtracting(after)
+            let onlyWorkers = started.isSubset(of: next.workers) && ended.isSubset(of: state.workers)
+            dataSource?.defaultRowAnimation = onlyWorkers ? .top : .fade
+            arriving = animates && !before.isEmpty ? started.intersection(next.workers) : []
+        }
         state = next
         unseparated = next.unseparated
         guard let dataSource else { return }
@@ -411,7 +423,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             let toReconfigure = reconfigure.filter(present.contains)
             if !toReload.isEmpty { snapshot.reloadItems(toReload) }
             if !toReconfigure.isEmpty { snapshot.reconfigureItems(toReconfigure) }
-            dataSource.apply(snapshot, animatingDifferences: table.window != nil && !UIAccessibility.isReduceMotionEnabled)
+            dataSource.apply(snapshot, animatingDifferences: animates)
         } else if !reconfigure.isEmpty || !reload.isEmpty {
             var snapshot = dataSource.snapshot()
             if !reload.isEmpty { snapshot.reloadItems(reload) }
@@ -426,13 +438,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     /// The edge index, once the list is long enough to need it.
     private func showIndex() {
-        let open = state.sections.reduce(0) { $0 + $1.rows.count }
+        let open = state.sections.reduce(0) { $0 + $1.rows.count } - state.workers.count
         strip.isHidden = open < Self.indexedFrom
         guard !strip.isHidden else { return }
         strip.show(state.sections.map { section in
             EdgeIndex.Part(
                 target: ChatList.headerID(section.key), title: section.title,
-                rows: section.rows.map { ($0, state.contents[$0]?.status ?? .unknown) }
+                rows: section.rows.filter { !state.workers.contains($0) }.map { ($0, state.contents[$0]?.status ?? .unknown) }
             )
         })
     }
@@ -676,6 +688,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if let row = cell as? HomeRowCell, let id = row.content?.id, arriving.remove(id) != nil { row.arrive() }
         guard !(cell is HomeRowCell || cell is HomeCardCell), let id = dataSource?.itemIdentifier(for: indexPath) else { return }
         cardHeights[id] = cell.bounds.height
     }
@@ -713,7 +726,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
-        content(at: indexPath).map { $0.card == nil && $0.route != nil } ?? false
+        content(at: indexPath).map { $0.card == nil && ($0.route != nil || $0.folds != nil) } ?? false
     }
 
     func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -723,7 +736,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if let route = content(at: indexPath)?.route { actions.open(route) }
+        let content = content(at: indexPath)
+        if let caller = content?.folds {
+            builder.toggleWorkers(of: caller)
+            refresh()
+        } else if let route = content?.route {
+            actions.open(route)
+        }
     }
 
     // MARK: Jumps
