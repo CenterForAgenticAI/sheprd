@@ -8,10 +8,13 @@ mod shared;
 
 pub(crate) use shared::Reading;
 
-use super::super::{
-    chats::ChatPane,
-    prepared::{Body, Part, Picture},
-    visual::{Drawn, EncodedImage, Shown},
+use super::{
+    super::{
+        chats::ChatPane,
+        prepared::{Body, Part, Picture},
+        visual::{Drawn, EncodedImage, Shown},
+    },
+    gif::Gif,
 };
 use crate::{SheprdWindow, config::corners, i18n::fl, motion};
 use gpui::{prelude::*, *};
@@ -603,9 +606,18 @@ impl SheprdWindow {
                     .min(room_h / drawn.height)
                     .min(MAX_ZOOM);
                 let (width, height) = (drawn.width * scale, drawn.height * scale);
-                img(drawn.texture.clone())
+                let corner = px(corners::CONTROL);
+                let gif = Gif::new(&drawn.texture, (width, height), corner, theme);
+                div()
                     .debug_selector(|| "chat-viewer-picture".into())
                     .id(("chat-viewer-image", drawn.texture.id.0))
+                    .child(match gif {
+                        Some(gif) => gif.into_any_element(),
+                        None => img(drawn.texture.clone())
+                            .size_full()
+                            .rounded(corner)
+                            .into_any_element(),
+                    })
                     .rounded(px(corners::CONTROL))
                     .shadow_lg()
                     .with_animation(

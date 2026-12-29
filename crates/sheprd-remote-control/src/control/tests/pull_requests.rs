@@ -213,3 +213,17 @@ fn live_recommendations_are_bounded_and_round_trip_on_the_control_wire() {
     }
     assert!(!report.valid());
 }
+
+#[test]
+fn cleaning_up_a_merged_worktree_runs_the_command_that_asks_first() {
+    let mut checkout = recommendations::Checkout {
+        cleanup: Some(1),
+        ..Default::default()
+    };
+    let hints = checkout.suggest(&Default::default()).hints;
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].label, "Clean up worktree");
+    assert_eq!(hints[0].run.as_deref(), Some("sheprd worktree delete"));
+    checkout.dirty = true;
+    assert!(checkout.suggest(&Default::default()).hints.is_empty());
+}

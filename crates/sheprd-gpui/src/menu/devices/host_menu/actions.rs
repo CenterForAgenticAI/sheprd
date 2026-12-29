@@ -6,6 +6,8 @@ pub(super) enum Action {
     Rename,
     /// Shows and picks which transport route connects to this SSH device.
     Route,
+    /// Shows whether the device's own Sheprd app runs, and starts it.
+    App,
     /// Toggles the device's mute, which silences everything on it.
     Mute,
     /// Toggles whether the device is paused: listed, but not connected.
@@ -49,6 +51,7 @@ impl Action {
 pub(super) const SSH_ACTIONS: &[(Action, &str)] = &[
     (Action::Rename, "host-menu-rename"),
     (Action::Route, "host-menu-route"),
+    (Action::App, "host-menu-app"),
     (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
     (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
     (Action::Mute, "host-menu-mute"),

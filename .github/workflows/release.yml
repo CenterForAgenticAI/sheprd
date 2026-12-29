@@ -1195,10 +1195,12 @@ jobs:
           bash scripts/release/render-cask.sh "$VERSION" "$checksum" sheprd > rendered-sheprd-cask.rb
       - name: Commit only the tap cask using its dedicated deploy key
         env:
+          GH_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
         run: bash scripts/release/update-homebrew.sh "$VERSION" rendered-cask.rb penso/homebrew-tap
       - name: Commit only the Sheprd tap cask using its dedicated deploy key
         env:
+          GH_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_SSH_KEY: ${{ secrets.SHEPRD_TAP_SSH_KEY }}
         run: bash scripts/release/update-homebrew.sh "$VERSION" rendered-sheprd-cask.rb sheprd-labs/homebrew-tap
 

@@ -1,5 +1,8 @@
 use super::*;
-use crate::teleport::{carry, launch::claude_project_dir};
+use crate::teleport::{
+    carry,
+    launch::{Program, claude_project_dir},
+};
 
 const SESSION_HERDR: &str = r#"#!/bin/sh
 printf '%s: %s\n' "$SIDE" "$*" >> "$CARRY_LOG"
@@ -155,7 +158,13 @@ fn session_only_review_and_run_transfer_history_and_flags_without_git_or_files()
     };
     assert_eq!(session.cwd, f.mapped.to_str().unwrap());
     let (_, action) = session.resume().unwrap();
-    assert_eq!(action, Action::Resume(AgentKind::Claude));
+    assert_eq!(
+        action,
+        Action::Resume(AgentRun {
+            agent: AgentKind::Claude,
+            program: Program::Other("claude"),
+        })
+    );
     let mut steps = Vec::new();
     let moved = carry::run(
         &f.origin,
@@ -427,7 +436,7 @@ fn an_agent_that_never_starts_keeps_the_source_and_closes_the_workspace() {
     .unwrap();
     let error = carry::run(&f.origin, &review, |_| {}, &AtomicBool::new(false)).unwrap_err();
     assert!(
-        matches!(&error, Error::SessionNotStarted { agent: "claude", host } if host == "There"),
+        matches!(&error, Error::SessionNotStarted { program: "claude", host } if host == "There"),
         "{error:?}"
     );
     let log = fs::read_to_string(f.events).unwrap();

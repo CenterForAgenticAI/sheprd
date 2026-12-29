@@ -4,6 +4,7 @@ fn settings(vm_size: &str) -> Settings {
     let config = AzureConfig {
         subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
         vm_size: Some(vm_size.into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
     Settings::resolve(&config, |_| None).unwrap().unwrap()

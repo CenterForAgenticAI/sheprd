@@ -32,6 +32,9 @@ chat-show-chat = 聊天
 chat-jump-to-end = 滚动到最新消息
 chat-jump-waiting = 下方有新内容
 chat-pinned-prompt = 跳转到此提示词
+chat-first-prompt = 首个提示词
+chat-first-prompt-go = 跳转到首个提示词
+chat-first-prompt-copied = 已复制首个提示词
 chat-empty-starting-title = 正在启动智能体
 chat-empty-starting-hint = 智能体正在准备，其回复会显示在这里。
 chat-empty-working-title = 智能体正在工作
@@ -245,6 +248,8 @@ chat-form-range = { $min } 至 { $max }
 chat-form-not-ready = 智能体尚无法接收此表单
 chat-form-busy = 请先完成当前消息，再发送此表单
 
+chat-gif-play = 播放 GIF
+chat-gif-pause = 暂停 GIF
 chat-viewer-previous = 上一张
 chat-viewer-next = 下一张
 

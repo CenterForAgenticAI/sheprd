@@ -73,6 +73,7 @@ fn everything_a_person_should_decide_is_refused() {
     let handoff = Action::Handoff {
         note: "note".into(),
         to: AgentKind::Codex,
+        program: Program::Other("codex"),
     };
     assert_eq!(refused(&with(fixture(), handoff)), lost);
     let afresh = Action::NewChat(sheprd_chat_protocol::Agent::Codex);
@@ -119,6 +120,7 @@ fn an_agent_in_a_terminal_never_starts_on_another_host_unasked() {
         let mut pane = fixture.review.tabs[0].panes[0].clone();
         pane.work = Work::Session {
             agent: AgentKind::Codex,
+            program: Program::Other("codex"),
             session: AgentSession {
                 source: "test".into(),
                 agent: "codex".into(),
@@ -127,7 +129,10 @@ fn an_agent_in_a_terminal_never_starts_on_another_host_unasked() {
             },
             flags,
         };
-        pane.action = Action::Resume(AgentKind::Codex);
+        pane.action = Action::Resume(AgentRun {
+            agent: AgentKind::Codex,
+            program: Program::Other("codex"),
+        });
         fixture.review.tabs[0].panes.push(pane);
         assert_eq!(
             refused(&fixture),

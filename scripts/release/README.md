@@ -578,7 +578,8 @@ cask to an untrusted tap. Run only after the
 published DMG checksum has been verified. It requires `git`, `ssh`, `curl`, `jq`,
 and the literal private deploy key in `HOMEBREW_TAP_SSH_KEY`, supplied only to the
 approved Homebrew workflow step. It uses HTTPS GitHub metadata for strict SSH host
-verification, stages only the cask, and skips identical same-version content.
+verification (authenticating with `GH_TOKEN` via a temporary `0600` curl config when
+set so Actions runners do not hit unauthenticated API rate limits), stages only the cask, and skips identical same-version content.
 It rejects numeric version downgrades, changed same-version content (including
 checksums), and malformed or missing versions in an existing cask without
 evaluating Ruby. Leave newer tap releases intact; publish a new version for changed

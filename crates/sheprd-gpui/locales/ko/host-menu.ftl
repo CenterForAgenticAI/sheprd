@@ -64,6 +64,7 @@ host-menu-route-using = { $route } 사용 중
 host-menu-route-active = 사용 중
 host-menu-route-recheck = 다시 확인
 host-menu-route-probing = 확인하는 중…
+host-menu-route-busy = 사용 중
 host-menu-route-offline = 오프라인
 host-menu-route-unknown = —
 host-menu-route-kind-lan = 로컬

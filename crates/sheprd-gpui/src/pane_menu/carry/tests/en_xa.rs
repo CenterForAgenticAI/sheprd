@@ -4,7 +4,9 @@
 //! and paths the move reports.
 use super::*;
 use crate::i18n::leak_tests::{assert_translated, draw, uncut, under_en_xa};
-use crate::teleport::{AgentKind, Error, Warning, carry::session_review};
+use crate::teleport::{
+    AgentKind, AgentRun, Error, Warning, carry::session_review, launch::Program,
+};
 
 fn window(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -76,7 +78,10 @@ fn moving_a_pane_to_another_device_shows_only_messages_under_en_xa() {
                         head: "abc".into(),
                         fast_forward: true,
                     };
-                    review.action = carry::Action::Resume(AgentKind::Claude);
+                    review.action = carry::Action::Resume(AgentRun {
+                        agent: AgentKind::Claude,
+                        program: Program::Other("claude"),
+                    });
                 }),
             ),
             (
@@ -124,7 +129,7 @@ fn moving_a_pane_to_another_device_shows_only_messages_under_en_xa() {
 fn warnings() -> Vec<Warning> {
     vec![
         Warning::AgentStartedAfresh {
-            agent: AgentKind::Claude,
+            program: Program::Other("claude"),
             source: Error::PaneGone,
         },
         Warning::EnvrcTracked,

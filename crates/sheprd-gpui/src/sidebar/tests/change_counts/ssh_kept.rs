@@ -77,3 +77,64 @@ fn ssh_kept_badge_and_counts_read_the_prefetch_input_without_h1_lookup() {
         "another checkout cannot borrow the answer"
     );
 }
+
+#[test]
+fn ssh_rows_show_the_pencil_and_only_confirmed_unopened_commits() {
+    use crate::{sidebar::workspaces::workspace_badge_with_saved_pr, uncommitted::Source};
+    use sheprd_remote_control::control::pull_requests::{
+        AbsentPullRequest, PullRequests, UncommittedCheckout, UnopenedBranch,
+    };
+
+    let mut workspace = crate::session_model::of_snapshot(&layout_tests::snapshot(6))
+        .workspaces
+        .remove(4);
+    workspace.keeper = sheprd_session::Keeper::App;
+    let branch = workspace.branch.clone().unwrap();
+    let mut report = PullRequests {
+        boot_id: "boot".into(),
+        absent: vec![AbsentPullRequest {
+            workspace_id: workspace.id.clone(),
+            cwd: workspace.cwd.clone(),
+            branch: branch.clone(),
+        }],
+        ..Default::default()
+    };
+    let badge = |report: &PullRequests| {
+        let source = Source::Reported(Some(Arc::new(report.clone())));
+        workspace_badge_with_saved_pr(
+            &workspace,
+            None,
+            None,
+            (None, ChangeCounts::PullRequest, Some(&source)),
+            (&crate::teleport::Marks::detached(), "ssh:box"),
+            (None, false),
+            &Theme::default(),
+        )
+    };
+    assert!(badge(&report).is_none(), "a new branch alone needs no PR");
+    report.uncommitted.push(UncommittedCheckout {
+        workspace_id: workspace.id.clone(),
+        cwd: workspace.cwd.clone(),
+        branch: branch.clone(),
+    });
+    let staged = badge(&report).unwrap();
+    assert!(staged.dirty && staged.pr.is_none());
+    report.unopened.push(UnopenedBranch {
+        workspace_id: workspace.id.clone(),
+        cwd: workspace.cwd.clone(),
+        branch: branch.clone(),
+        commits: 1,
+    });
+    let both = badge(&report).unwrap();
+    assert!(both.dirty);
+    let mark = both.pr.unwrap();
+    assert_eq!(mark.number, "+PR");
+    assert!(mark.url.is_none());
+    report.uncommitted.clear();
+    assert!(!badge(&report).unwrap().dirty);
+    report.unopened[0].branch = "other".into();
+    assert!(badge(&report).is_none());
+    report.unopened[0].branch = branch;
+    report.unopened[0].cwd = "/another".into();
+    assert!(badge(&report).is_none());
+}

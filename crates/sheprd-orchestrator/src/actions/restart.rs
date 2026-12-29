@@ -74,6 +74,9 @@ pub(super) fn restart(site: &Site, id: &str, cancelled: &AtomicBool) -> Result<(
             name: &next,
             model: run.model.as_deref(),
             prompt: None,
+            // Left unset on purpose: an automated run carries its own model
+            // and prompt; the interactive chat's pi build choice is not applied.
+            pi_program: None,
         };
         let started =
             work::owned_agent::start(&host, &tree, &agent, herdr2::owner(&next), cancelled)?;

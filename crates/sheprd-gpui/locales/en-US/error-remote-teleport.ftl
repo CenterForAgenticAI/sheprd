@@ -76,8 +76,8 @@ error-remote-teleport-destination-directory-missing = The directory { $path } is
 error-remote-teleport-outside-home = The pane is in { $path }, outside its host's home directory; only home-relative directories can move
 error-remote-teleport-session-agent-working = The agent is working. Move it once it is idle.
 error-remote-teleport-session-cwd-unavailable = The pane's working directory could not be read
-error-remote-teleport-session-not-started = { $agent } did not start on { $host }; the pane here keeps running
-error-remote-teleport-session-program-missing = { $agent } is not installed on { $host }; a session-only move needs the same agent
+error-remote-teleport-session-not-started = { $program } did not start on { $host }; the pane here keeps running
+error-remote-teleport-session-program-missing = { $program } is not installed on { $host }; a session-only move needs the same agent
 error-remote-teleport-session-required = Only an agent with a transferable session can move without a Git repository
 # $workspace is the ID of the workspace the move opened on the destination.
 error-remote-teleport-session-workspace-left-behind = { $error }; the new workspace { $workspace } could not be closed

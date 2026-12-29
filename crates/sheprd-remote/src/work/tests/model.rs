@@ -20,6 +20,7 @@ fn herdr2_agent(model: Option<&str>) -> Vec<String> {
         name: "cursor-1",
         model,
         prompt: None,
+        pi_program: None,
     };
     start_agent(&fixture.host(), &worktree, &agent, &never()).unwrap();
     fixture.calls()
@@ -63,6 +64,7 @@ fn herdr_1_passes_the_model_to_the_agent_after_its_own_options() {
         name: "claude-3",
         model: Some("opus"),
         prompt: None,
+        pi_program: None,
     };
     start_agent(&fixture.host(), &worktree, &agent, &never()).unwrap();
     assert_eq!(

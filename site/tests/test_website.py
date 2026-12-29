@@ -30,7 +30,7 @@ def download_routes():
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return set(module.ROUTES)
+    return {slug for family in module.FAMILIES for slug in family.routes}
 
 
 class Page(HTMLParser):
@@ -155,23 +155,38 @@ class WebsiteTests(unittest.TestCase):
         self.assertEqual(connect, ["https://api.digitalocean.com", "https://raw.githubusercontent.com", "https://*.sslip.io"])
 
     def test_vm_standalone_page_is_static_and_linked_from_homepage(self):
-        """sheprd.org/vm documents standalone SheprdVMMenuBar.app installs with
+        """sheprd.org/vm documents standalone Sheprd VM.app installs with
         no scripts or inline styles and is linked from the homepage install section."""
         page = (WEBSITE / "vm/index.html").read_text()
         self.assertNotIn("<script", page)
         self.assertNotIn("style=", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml", page)
-        self.assertIn("SheprdVMMenuBar.app", page)
+        self.assertIn("Sheprd VM.app", page)
         self.assertIn("sheprd-machine-broker", page)
         rule = (WEBSITE / "_headers").read_text().split("\n/vm/*\n", 1)[1].split("\n\n", 1)[0]
         policy = re.search(r"Content-Security-Policy: (.*)", rule).group(1)
         self.assertIn("default-src 'none'", policy)
         self.assertNotIn("script-src", policy)
+        self.assertIn("media-src 'self'", policy)
+        for path in re.findall(r'(?:src|poster)="(/assets/[^"]+)"', page):
+            with self.subTest(asset=path):
+                self.assertTrue((WEBSITE / path.lstrip("/")).is_file())
         homepage = (WEBSITE / "index.html").read_text()
         get_section = homepage.split('id="get"', 1)[1].split("</section>", 1)[0]
         self.assertIn('href="/vm/"', get_section)
+        self.assertIn('class="vm-promo wrap"', homepage)
+        self.assertIn('href="/download/vm"', homepage)
+        for slug in ("vm", "vm-zip"):
+            self.assertIn(f'href="/download/{slug}"', page)
         self.assertIn('href="/relay/"', get_section)
+
+    def test_deploy_fetches_the_videos_from_git_lfs(self):
+        """Without LFS files, the site would serve a text pointer as the film."""
+        self.assertIn("/assets/shots/sheprd-vm.mp4", (WEBSITE / "vm/index.html").read_text())
+        workflow = (ROOT / ".github/workflows/site.yml").read_text()
+        checkout = workflow.split("\n  deploy:\n", 1)[1].split("actions/checkout@", 1)[1].split("- uses:", 1)[0]
+        self.assertIn("lfs: true", checkout)
 
     def test_scripts_are_served_as_text(self):
         headers = (WEBSITE / "_headers").read_text()
