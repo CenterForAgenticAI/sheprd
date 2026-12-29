@@ -742,19 +742,27 @@ send any, and neither does one whose pane is closed while it works.
 
 ### Waiting for a less busy computer
 
-`sheprd chat watch cpu --below PERCENT [--for DURATION]` wakes the agent once,
-when CPU use on the chat's computer falls below what it asked for
-(`watch/cpu.rs`, `sheprd_chat_protocol::cpu_watch`). The chat program reads the
-use of all cores every five seconds, only while a chat waits, and tells the
-agent when both the average over the whole duration (30 seconds unless asked)
-and the newest reading are below the percentage: a short spike delays it, a
-short dip does not trigger it. Use that cannot be read never counts as idle. A
-watch that never fires tells the agent so after a day and ends.
+`sheprd chat watch cpu --below PERCENT [--for DURATION]`, or `memory` in place
+of `cpu`, wakes the agent once, when that use on the chat's computer falls
+below what it asked for (`watch/load.rs`, `sheprd_chat_protocol::load_watch`).
+The chat program reads the use of all cores, or of memory without droppable
+caches, every five seconds, only while a chat waits, and tells the agent when
+both the average over the whole duration (30 seconds unless asked) and the
+newest reading are below the percentage: a short spike delays it, a short dip
+does not trigger it. Use that cannot be read never counts as idle. A watch that
+never fires tells the agent so after a day and ends.
 
 The rail lists it under **Watching**, with a figure that changes at most every
-30 seconds. A chat has one such watch, and a new one replaces it. Its update
-reaches the agent as pull requests' do, and says that other agents may have
-been woken at the same time: nothing reserves the CPU for one of them.
+30 seconds. A chat has one such watch for each of the two, and a new one
+replaces it. Its update reaches the agent as pull requests' do, and says that
+other agents may have been woken at the same time: nothing reserves the CPU or
+memory for one of them.
+
+`sheprd chat watch disk --free SIZE` waits the same way for free space on the
+volume holding the chat's folder (`watch/disk.rs`,
+`sheprd_chat_protocol::disk_watch`). It is read every 30 seconds, each time on
+a thread of its own, so a network volume that stopped answering cannot block
+the chat.
 
 ### The Get PRs ready panel
 

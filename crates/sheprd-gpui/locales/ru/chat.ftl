@@ -75,6 +75,9 @@ chat-show-chat = Чат
 chat-jump-to-end = Перейти к последнему сообщению
 chat-jump-waiting = Новый вывод ниже
 chat-pinned-prompt = Перейти к этому запросу
+chat-first-prompt = Первый запрос
+chat-first-prompt-go = Перейти к первому запросу
+chat-first-prompt-copied = Первый запрос скопирован
 
 # Центр подключённого чата до первого сообщения.
 chat-empty-starting-title = Запуск агента
@@ -396,6 +399,8 @@ chat-file-copy = Копировать
 chat-file-copied = Файл скопирован
 chat-file-on-host = Файл на компьютере агента
 
+chat-gif-play = Воспроизвести GIF
+chat-gif-pause = Приостановить GIF
 chat-viewer-previous = Предыдущее
 chat-viewer-next = Следующее
 chat-viewer-copy = Копировать

@@ -35,5 +35,5 @@ chat-shortcuts-palette-results = { $count ->
 }
 chat-shortcuts-palette-skills = Навыки
 chat-shortcuts-palette-model = Сменить модель
-chat-shortcuts-palette-wait = Доступно после завершения этого хода
+chat-shortcuts-palette-wait = Встанет в очередь до конца этого хода
 chat-shortcuts-palette-standalone = Сначала отправьте или очистите черновик и вложения

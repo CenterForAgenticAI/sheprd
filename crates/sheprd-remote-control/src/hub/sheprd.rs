@@ -1,6 +1,7 @@
 //! Native `sheprd-acp daemon` terminals, chats, and shared `Spaces` for
 //! paired phones and web clients (`TerminalBackend::Sheprd`).
 
+mod landing;
 mod screen;
 
 use std::{
@@ -17,7 +18,7 @@ use std::{
 
 use serde_json::{Value, json};
 use sheprd_backend::{AgentStatus, Backend, Role, Size, SurfaceUpdate, Terminal, TerminalId};
-use sheprd_chat_protocol::{Agent, ClientKind, ENDPOINT_ENV, EndpointId, TOKEN, thread::ThreadId};
+use sheprd_chat_protocol::{Agent, ClientKind, EndpointId, PiProgram, TOKEN, thread::ThreadId};
 use sheprd_client::herdr::worktree;
 use sheprd_daemon::{
     client::{
@@ -595,6 +596,7 @@ pub(super) fn open_chat(
     workspace: &str,
     cwd: &str,
     continuation: Option<Continuation>,
+    pi_program: Option<PiProgram>,
 ) -> Result<String> {
     let client = connect_client(true)?;
     let (resume_session_id, continue_from) = match continuation {
@@ -614,6 +616,7 @@ pub(super) fn open_chat(
         resume_session_id,
         continue_from,
         find_file: None,
+        pi_program,
     })?;
     Ok(format!("{CHAT_PANE_PREFIX}{}", record.thread_id))
 }
@@ -695,11 +698,12 @@ pub(super) fn create_workspace_sync(
                 resume_session_id,
                 continue_from,
                 find_file: launcher.find.clone(),
+                pi_program: launcher.pi_program,
             })?;
             format!("{CHAT_PANE_PREFIX}{}", chat.thread_id)
         }
-        Landing::Shell | Landing::Agent(_) | Landing::T3 { .. } => {
-            let spawn = landing_spawn_args(landing)?;
+        Landing::Shell | Landing::Agent(..) | Landing::T3 { .. } => {
+            let spawn = landing::spawn_args(landing)?;
             let term = client.spawn_terminal(SpawnTerminalRequest {
                 workspace_id: Some(ws_id.clone()),
                 cwd: target_cwd,
@@ -718,38 +722,6 @@ pub(super) fn create_workspace_sync(
         workspace: format!("{WORKSPACE_PREFIX}{ws_id}"),
         pane,
     })
-}
-
-#[derive(Default)]
-struct LandingSpawn {
-    argv: Vec<String>,
-    env: Vec<(String, String)>,
-    labels: BTreeMap<String, String>,
-}
-
-fn landing_spawn_args(landing: &Landing) -> Result<LandingSpawn> {
-    match landing {
-        Landing::Agent(kind) => Ok(LandingSpawn {
-            argv: kind.start_argv(None),
-            ..Default::default()
-        }),
-        Landing::T3 { .. } => {
-            let endpoint = EndpointId::random().to_string();
-            let argv = landing
-                .chat_argv(&endpoint)
-                .ok_or(Error::BackendUnavailable(
-                    sheprd_backend::WorktreeBackend::T3,
-                ))?;
-            let mut labels = BTreeMap::new();
-            labels.insert(TOKEN.to_owned(), endpoint.clone());
-            Ok(LandingSpawn {
-                argv,
-                env: vec![(ENDPOINT_ENV.to_owned(), endpoint)],
-                labels,
-            })
-        }
-        Landing::Shell | Landing::Chat(_, _) => Ok(LandingSpawn::default()),
-    }
 }
 
 impl Hub {

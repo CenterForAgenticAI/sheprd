@@ -5,9 +5,11 @@
 //! first next time, in every window and across runs.
 
 mod backend;
+mod installed;
 mod prompt;
 mod remembered;
 
+use installed::{Installed, installed_on};
 pub(crate) use prompt::Kept;
 pub(crate) use remembered::Remembered;
 #[cfg(test)]
@@ -17,6 +19,7 @@ use crate::{
     SheprdWindow,
     config::ChatAgents,
     i18n::{Localize, fl},
+    menu::worktree_backend::Backend,
     teleport::{AgentKind, Host},
 };
 use gpui::{
@@ -24,7 +27,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder,
     px, rgb,
 };
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, PiProgram};
 use std::{
     path::PathBuf,
     sync::{
@@ -114,7 +117,16 @@ fn chat_binaries(agent: Agent) -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|(program, _)| *program)
         .filter(|program| *program != "npx");
-    native.into_iter().chain(acp)
+    // A Pi chat runs whichever pi build is there when its choice is not.
+    let builds: &[PiProgram] = if agent == Agent::Pi {
+        PiProgram::ALL
+    } else {
+        &[]
+    };
+    native
+        .into_iter()
+        .chain(builds.iter().map(|program| program.name()))
+        .chain(acp)
 }
 
 /// The dialog's landing rows: what is chosen, and the agents its host has.
@@ -123,17 +135,15 @@ pub(crate) struct Picker {
     /// Whether this window can start a chat on the host, so the chat row
     /// shows.
     chats: bool,
-    /// The installed agents, in [`AgentKind::ALL`] order; `None` while the
-    /// host is being looked at.
-    installed: Option<Vec<AgentKind>>,
+    /// The agents found on the host; `None` while it is being looked at.
+    installed: Option<Installed>,
     /// Chat agents reported by `herdr-acp agents`, in [`Agent::ALL`] order;
-    /// takes precedence over `installed_chats` when known.
+    /// takes precedence over the chats in `installed` when known.
     probed_chats: Option<Vec<Agent>>,
-    /// Chat agents found by the dialog's host lookup, in [`Agent::ALL`]
-    /// order, used until `probed_chats` answers.
-    installed_chats: Option<Vec<Agent>>,
     /// `[chat] agents`: the chats offered among those the host has.
     allowed: ChatAgents,
+    /// The `[chat] pi_program` the host is looked at for, once it is.
+    pi_program: Option<PiProgram>,
     host: Host,
     /// Set when the dialog closes, ending a lookup still running.
     cancelled: Arc<AtomicBool>,
@@ -156,8 +166,8 @@ impl Picker {
             chats,
             installed: None,
             probed_chats: None,
-            installed_chats: None,
             allowed: ChatAgents::default(),
+            pi_program: None,
             host,
             cancelled: Arc::new(AtomicBool::new(false)),
             prompt: None,
@@ -183,7 +193,7 @@ impl Picker {
     fn available_chats(&self) -> Option<Vec<Agent>> {
         self.probed_chats
             .as_deref()
-            .or(self.installed_chats.as_deref())
+            .or(self.installed.as_ref().map(|found| found.chats.as_slice()))
             .map(|agents| self.allowed.filter(agents))
     }
 
@@ -194,7 +204,7 @@ impl Picker {
                 if self
                     .installed
                     .as_ref()
-                    .is_some_and(|installed| !installed.contains(&kind))
+                    .is_some_and(|installed| !installed.any(kind))
                 {
                     self.chosen = Landing::Terminal;
                 }
@@ -205,7 +215,7 @@ impl Picker {
                         .filter(|kind| {
                             self.installed
                                 .as_ref()
-                                .is_none_or(|installed| installed.contains(kind))
+                                .is_none_or(|installed| installed.any(*kind))
                         })
                         .map_or(Landing::Terminal, Landing::Agent);
                 } else if !self.allowed.allows(agent)
@@ -242,7 +252,11 @@ impl Picker {
                 .copied()
                 .filter(|agent| kinds.iter().any(|&kind| chat_agent(kind) == Some(*agent)))
                 .collect();
-            (kinds, chats)
+            Installed {
+                herdr1: kinds.clone(),
+                others: kinds,
+                chats,
+            }
         });
         self.offer_found(found);
     }
@@ -251,16 +265,11 @@ impl Picker {
     /// chosen, so a remembered one that is missing lands in the terminal
     /// instead. A host that could not be looked at offers every agent rather
     /// than none; the start then reports one that is missing.
-    pub(crate) fn offer_found(
-        &mut self,
-        found: sheprd_client::Result<(Vec<AgentKind>, Vec<Agent>)>,
-    ) {
-        let (installed, chats) = found.unwrap_or_else(|error| {
+    pub(crate) fn offer_found(&mut self, found: sheprd_client::Result<Installed>) {
+        self.installed = Some(found.unwrap_or_else(|error| {
             tracing::warn!(%error, "Cannot look up the host's agents");
-            (AgentKind::ALL.to_vec(), Agent::ALL.to_vec())
-        });
-        self.installed = Some(installed);
-        self.installed_chats = Some(chats);
+            Installed::every()
+        }));
         self.reconcile_chosen();
     }
 
@@ -275,18 +284,6 @@ impl Picker {
                 .collect(),
         );
         self.reconcile_chosen();
-    }
-
-    /// The landings to show, the terminal first. While the host is looked
-    /// at, the chosen agent shows alone so the remembered pick is visible.
-    pub(crate) fn offered(&self) -> Vec<Landing> {
-        let agents = match &self.installed {
-            Some(installed) => installed.clone(),
-            None => self.chosen.agent().into_iter().collect(),
-        };
-        std::iter::once(Landing::Terminal)
-            .chain(agents.into_iter().map(Landing::Agent))
-            .collect()
     }
 
     /// The chats to show, in [`Agent::ALL`] order: every available chat agent
@@ -304,41 +301,6 @@ impl Picker {
             },
         }
     }
-
-    /// Choose `landing` when it is offered.
-    pub(crate) fn choose(&mut self, landing: Landing) -> bool {
-        let offered = self.offered().contains(&landing) || self.offered_chats().contains(&landing);
-        if offered {
-            self.chosen = landing;
-        }
-        offered
-    }
-}
-
-/// The terminal and chat agents installed on `host`.
-fn installed_on(
-    host: &Host,
-    cancelled: &AtomicBool,
-) -> sheprd_client::Result<(Vec<AgentKind>, Vec<Agent>)> {
-    let mut binaries: Vec<&str> = AgentKind::ALL.map(AgentKind::binary).into_iter().collect();
-    for agent in Agent::ALL {
-        for binary in chat_binaries(*agent) {
-            if !binaries.contains(&binary) {
-                binaries.push(binary);
-            }
-        }
-    }
-    let found = host.installed_programs(&binaries, cancelled)?;
-    let terminal = AgentKind::ALL
-        .into_iter()
-        .filter(|kind| found.iter().any(|binary| binary == kind.binary()))
-        .collect();
-    let chats = Agent::ALL
-        .iter()
-        .copied()
-        .filter(|agent| chat_binaries(*agent).any(|bin| found.iter().any(|binary| binary == bin)))
-        .collect();
-    Ok((terminal, chats))
 }
 
 /// A Herdr agent name for `kind` that no other agent uses: Herdr's names
@@ -360,15 +322,16 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    /// `picker`'s choice. A shell has no agent to ask, so it keeps no prompt.
-    pub(crate) fn new(picker: &Picker) -> Self {
+    /// `picker`'s choice on `backend`. A shell has no agent to ask, so it keeps no prompt.
+    pub(crate) fn new(picker: &Picker, backend: Backend) -> Self {
+        let landing = picker.chosen_on(backend);
         Self {
-            landing: picker.chosen,
+            landing,
             host: picker.host.clone(),
             prompt: picker
                 .prompt
                 .clone()
-                .filter(|_| picker.chosen != Landing::Terminal),
+                .filter(|_| landing != Landing::Terminal),
         }
     }
 }
@@ -490,6 +453,8 @@ impl SheprdWindow {
             .clone();
         let mut picker =
             Picker::new(host.clone(), chosen, self.landing_chats_at(index)).allowing(allowed);
+        let pi_program = Some(self.config.chat.pi_program);
+        picker.pi_program = pi_program;
         if let Some(agents) = self.probed_chat_agents_at(index) {
             picker.offer_chats(agents);
         }
@@ -505,7 +470,7 @@ impl SheprdWindow {
         let cancelled = picker.cancelled.clone();
         let lookup = cx.background_executor().spawn({
             let cancelled = cancelled.clone();
-            async move { installed_on(&host, &cancelled) }
+            async move { installed_on(&host, pi_program, &cancelled) }
         });
         cx.spawn(async move |this, cx| {
             let result = lookup.await;
@@ -523,6 +488,30 @@ impl SheprdWindow {
         })
         .detach();
         Some(picker)
+    }
+
+    /// Follow a changed `[chat] pi_program` while the dialog is open: its
+    /// agents were looked up for the old build, so look at the host again.
+    pub(crate) fn refresh_landing_pi(&mut self, cx: &mut Context<Self>) {
+        self.with_worktree(|this| {
+            let Some(index) = this.worktree_host_index() else {
+                return;
+            };
+            let current = this.config.chat.pi_program;
+            // Dropping the old picker cancels its lookup.
+            let Some(mut old) = this
+                .menu
+                .landing
+                .take_if(|picker| picker.pi_program.is_some_and(|checked| checked != current))
+            else {
+                return;
+            };
+            let mut landing = this.landing_on(index, old.chosen, cx);
+            if let Some(picker) = &mut landing {
+                picker.prompt = old.prompt.take();
+            }
+            this.menu.landing = landing;
+        });
     }
 
     /// Brings the open dialog's chat row up to date with whether a chat can
@@ -756,6 +745,7 @@ impl SheprdWindow {
             .clone();
         let launch_target = target.clone();
         let path = checkout.to_string_lossy().into_owned();
+        let pi_program = self.config.chat.pi_program;
         let started = cx.background_executor().spawn(async move {
             let host = sheprd_remote::work::host_for_kept(&launch_target)?;
             let worktree = sheprd_remote::work::Worktree {
@@ -767,6 +757,7 @@ impl SheprdWindow {
                 name: &agent_name(kind),
                 model: None,
                 prompt: prompt.as_deref(),
+                pi_program: Some(pi_program),
             };
             let started = sheprd_remote::work::start_agent(
                 &host,
@@ -843,7 +834,7 @@ impl SheprdWindow {
                     .children(tiles)
             };
         let mut terminal: Vec<AnyElement> = Vec::new();
-        for landing in picker.offered() {
+        for landing in picker.offered(self.worktree_backend()) {
             terminal.push(self.render_landing_tile(picker, landing, cx));
             if landing == Landing::Terminal {
                 terminal.push(
@@ -901,7 +892,7 @@ impl SheprdWindow {
     ) -> AnyElement {
         let theme = &self.theme;
         let (foreground, surface) = (theme.foreground, theme.surface);
-        let on = picker.chosen == landing;
+        let on = picker.chosen_on(self.worktree_backend()) == landing;
         let (key, name, icon) = landing.face();
         let name = SharedString::from(name);
         let hint = name.clone();
@@ -933,8 +924,9 @@ impl SheprdWindow {
             .when(!on, |tile| {
                 tile.cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        let backend = this.worktree_backend();
                         if let Some(picker) = &mut this.menu.landing
-                            && picker.choose(landing)
+                            && picker.choose(landing, backend)
                         {
                             cx.notify();
                         }

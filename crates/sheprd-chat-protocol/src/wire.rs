@@ -39,7 +39,10 @@ pub const VERSION: u32 = 1;
 /// `Command::WriteRailTab`, `Command::LoadRailTab`, `Command::CloseRailTab`,
 /// `Command::ReopenRailTab`, `Command::SetRailTabs`, and
 /// `ServerMessage::RailTabSource`.
-pub const REVISION: u32 = 19;
+/// Revision 20 adds sleeping agents: `Transcript::asleep`,
+/// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
+/// `Command::Wake`, and `Command::SetIdleSleep`.
+pub const REVISION: u32 = 20;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -316,7 +319,7 @@ pub enum Command {
     },
     /// Wakes the agent once, when CPU use on the chat's computer averages
     /// under `below` percent of all cores over `seconds`, or has not for a
-    /// day ([`crate::cpu_watch`]). Replaces the chat's earlier CPU watch.
+    /// day ([`crate::load_watch`]). Replaces the chat's earlier CPU watch.
     /// Programs before it refuse it as [`Rejection::Unsupported`].
     WatchCpu {
         below: u8,
@@ -324,8 +327,26 @@ pub enum Command {
     },
     /// Stops waiting for the CPU.
     UnwatchCpu,
-    /// Stops watching the pull request at `url`, or, when `None`, every one
-    /// and the CPU.
+    /// As [`Self::WatchCpu`], for the share of memory in use on the chat's
+    /// computer; the two wait side by side. Programs before it refuse it as
+    /// [`Rejection::Unsupported`].
+    WatchMemory {
+        below: u8,
+        seconds: u32,
+    },
+    /// Stops waiting for memory.
+    UnwatchMemory,
+    /// Wakes the agent once, when at least `free_gb` gigabytes are free on
+    /// the volume holding the chat's folder, or were not for a day
+    /// ([`crate::disk_watch`]). Replaces the chat's earlier disk watch.
+    /// Programs before it refuse it as [`Rejection::Unsupported`].
+    WatchDisk {
+        free_gb: u32,
+    },
+    /// Stops waiting for disk space.
+    UnwatchDisk,
+    /// Stops watching the pull request at `url`, or, when `None`, every one,
+    /// the CPU, memory, and disk space too.
     /// A stopped pull request is not watched again when the agent pushes to it.
     UnwatchPullRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -428,6 +449,17 @@ pub enum Command {
     /// Send it only to a chat whose [`Status`](crate::Status) says it
     /// `restarts` (revision 14).
     Restart,
+    /// Starts a sleeping agent again, continuing its session, as the person
+    /// returns to its chat. Does nothing to an agent that is awake
+    /// (revision 20).
+    Wake,
+    /// How many idle minutes pass before the agent sleeps, 0 for never.
+    /// Send it only to a chat whose [`Transcript::idle_sleep`] differs. The
+    /// app sends it by itself, so it is no use of the chat and leaves its
+    /// idle time running (revision 20).
+    SetIdleSleep {
+        minutes: u32,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

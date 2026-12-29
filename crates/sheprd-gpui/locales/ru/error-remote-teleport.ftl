@@ -76,8 +76,8 @@ error-remote-teleport-destination-directory-missing = Каталог { $path } �
 error-remote-teleport-outside-home = Панель находится в { $path }, вне домашнего каталога хоста; переносить можно только пути относительно домашнего каталога
 error-remote-teleport-session-agent-working = Агент работает. Перенесите его, когда он будет простаивать.
 error-remote-teleport-session-cwd-unavailable = Не удалось прочитать рабочий каталог панели
-error-remote-teleport-session-not-started = { $agent } не запустился на { $host }; панель здесь продолжает работать
-error-remote-teleport-session-program-missing = { $agent } не установлен на { $host }; перенос только сессии требует того же агента
+error-remote-teleport-session-not-started = { $program } не запустился на { $host }; панель здесь продолжает работать
+error-remote-teleport-session-program-missing = { $program } не установлен на { $host }; перенос только сессии требует того же агента
 error-remote-teleport-session-required = Без репозитория Git можно переносить только агента с переносимой сессией
 # $workspace — ID рабочего пространства, открытого переносом на месте назначения.
 error-remote-teleport-session-workspace-left-behind = { $error }; не удалось закрыть новое рабочее пространство { $workspace }

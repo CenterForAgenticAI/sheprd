@@ -38,6 +38,8 @@ pub(super) fn name(kind: Automatic) -> String {
         Automatic::PullRequests => fl!("chat-automatic-pull-requests"),
         Automatic::Workers => fl!("chat-automatic-workers"),
         Automatic::Cpu => fl!("chat-automatic-cpu"),
+        Automatic::Memory => fl!("chat-automatic-memory"),
+        Automatic::Disk => fl!("chat-automatic-disk"),
         Automatic::Move => fl!("chat-automatic-move"),
     }
 }

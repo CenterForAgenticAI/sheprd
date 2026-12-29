@@ -1,5 +1,5 @@
-//! Waiting for this computer to be less busy (`sheprd chat watch cpu`): CPU
-//! use is read every few seconds, only while a chat waits, and the agent is
+//! Waiting for this computer to be less busy (`sheprd chat watch cpu` and
+//! `sheprd chat watch memory`): use is read every few seconds, only while a chat waits, and the agent is
 //! woken once, when its average falls below what the agent asked for or has
 //! not for a day.
 
@@ -10,10 +10,10 @@ use std::{
 
 use sheprd_chat_protocol::{
     RailTone,
-    cpu_watch::{BELOW, CpuListed, CpuNews, FOOTER, LIFETIME_HOURS, SECONDS},
+    load_watch::{BELOW, LIFETIME_HOURS, LoadListed, LoadNews, Metric, SECONDS},
 };
 
-/// How often CPU use is read.
+/// How often use is read.
 pub(super) const EVERY: Duration = Duration::from_secs(5);
 /// How often the figure the rail shows changes, as each change goes to every
 /// client.
@@ -21,12 +21,31 @@ const SHOW: Duration = Duration::from_secs(30);
 /// How long a watch lasts.
 pub(super) const LIFETIME: Duration = Duration::from_secs(LIFETIME_HOURS as u64 * 60 * 60);
 
-/// Reads the share of all cores busy since its last call, in percent;
-/// `None` when the system does not say.
+/// Reads the share in use, in percent; `None` when the system does not say.
+/// For the CPU that is since its last call.
 pub(crate) type Sample = Box<dyn FnMut() -> Option<f32> + Send>;
 
-/// The system's own figure.
-pub(super) fn system() -> Sample {
+/// The system's own figure for `metric`.
+pub(super) fn system(metric: Metric) -> Sample {
+    match metric {
+        Metric::Cpu => cpu(),
+        Metric::Memory => memory(),
+    }
+}
+
+/// Counted as the app's own gauges count it, without droppable caches.
+fn memory() -> Sample {
+    let mut system = None;
+    Box::new(move || {
+        let system = system.get_or_insert_with(sysinfo::System::new);
+        system.refresh_memory();
+        // Without a total the use is unknown, which is not free.
+        let total = system.total_memory();
+        (total > 0).then(|| (system.used_memory() as f64 / total as f64 * 100.) as f32)
+    })
+}
+
+fn cpu() -> Sample {
     let mut system = None;
     Box::new(move || {
         let system = system.get_or_insert_with(sysinfo::System::new);
@@ -36,11 +55,12 @@ pub(super) fn system() -> Sample {
     })
 }
 
-pub(crate) struct CpuWatch {
+pub(crate) struct LoadWatch {
+    metric: Metric,
     sample: Sample,
     waiting: Option<Waiting>,
     /// News the chat has yet to take, and when to offer it.
-    pending: Option<(Instant, CpuNews)>,
+    pending: Option<(Instant, LoadNews)>,
 }
 
 struct Waiting {
@@ -56,16 +76,17 @@ struct Waiting {
     shown: Option<(Instant, Option<u8>)>,
 }
 
-impl CpuWatch {
-    pub(crate) fn new(sample: Sample) -> Self {
+impl LoadWatch {
+    pub(crate) fn new(metric: Metric, sample: Sample) -> Self {
         Self {
+            metric,
             sample,
             waiting: None,
             pending: None,
         }
     }
 
-    /// Waits for CPU use to average under `below` percent over `seconds`,
+    /// Waits for use to average under `below` percent over `seconds`,
     /// in place of what it waited for before.
     pub(crate) fn watch(&mut self, below: u8, seconds: u32, now: Instant) {
         // The next reading covers the time from here.
@@ -94,14 +115,14 @@ impl CpuWatch {
         reading.into_iter().chain(offer).min()
     }
 
-    /// Reads CPU use when that is due, and returns the news due by `now`,
+    /// Reads the use when that is due, and returns the news due by `now`,
     /// which ends the watch.
-    pub(crate) fn poll(&mut self, now: Instant) -> Option<CpuNews> {
+    pub(crate) fn poll(&mut self, now: Instant) -> Option<LoadNews> {
         if let Some(waiting) = &mut self.waiting
             && now >= waiting.next
         {
             waiting.next = now + EVERY;
-            let news = waiting.take((self.sample)(), now);
+            let news = waiting.take(self.metric, (self.sample)(), now);
             if let Some(news) = news {
                 self.waiting = None;
                 self.pending = Some((now, news));
@@ -113,19 +134,23 @@ impl CpuWatch {
     }
 
     /// Takes back `news`, which the chat could not take, to offer at `at`.
-    pub(crate) fn hold(&mut self, news: CpuNews, at: Instant) {
+    pub(crate) fn hold(&mut self, news: LoadNews, at: Instant) {
         self.pending = Some((at, news));
     }
 
     /// The watch as the rail lists it.
-    pub(crate) fn listed(&self) -> Option<CpuListed> {
+    pub(crate) fn listed(&self) -> Option<LoadListed> {
         let waiting = self.waiting.as_ref()?;
         let (status, tone) = match waiting.shown {
             None => ("measuring\u{2026}".to_owned(), RailTone::Muted),
-            Some((_, None)) => ("cannot read CPU use".to_owned(), RailTone::Warning),
+            Some((_, None)) => (
+                format!("cannot read {} use", self.metric.name()),
+                RailTone::Warning,
+            ),
             Some((_, Some(percent))) => (format!("now {percent}%"), RailTone::Accent),
         };
-        Some(CpuListed {
+        Some(LoadListed {
+            metric: self.metric,
             below: waiting.below,
             status,
             tone,
@@ -135,7 +160,7 @@ impl CpuWatch {
 
 impl Waiting {
     /// Takes one reading; the news that ends the watch, if any.
-    fn take(&mut self, reading: Option<f32>, now: Instant) -> Option<CpuNews> {
+    fn take(&mut self, metric: Metric, reading: Option<f32>, now: Instant) -> Option<LoadNews> {
         let reading = reading.filter(|percent| percent.is_finite());
         let span = now.saturating_duration_since(self.read);
         self.read = now;
@@ -146,7 +171,10 @@ impl Waiting {
             self.shown = Some((now, reading.map(whole)));
         }
         let expired = now.saturating_duration_since(self.since) >= LIFETIME;
-        let busy = expired.then_some(CpuNews::StayedBusy { below: self.below });
+        let busy = expired.then_some(LoadNews::StayedBusy {
+            metric,
+            below: self.below,
+        });
         let Some(reading) = reading else {
             // An average over a gap would say more than was read.
             self.readings.clear();
@@ -160,7 +188,8 @@ impl Waiting {
             && average < below
             && reading < below
         {
-            return Some(CpuNews::Fell {
+            return Some(LoadNews::Fell {
+                metric,
                 // Rounded down, as 39.6% must not read as 40% under 40%.
                 average: average.clamp(0., 100.) as u8,
                 seconds: self.seconds,
@@ -200,6 +229,7 @@ fn whole(percent: f32) -> u8 {
 }
 
 /// What the agent reads of `news`.
-pub(crate) fn words(news: CpuNews) -> String {
-    format!("{news}\n\n{FOOTER}")
+pub(crate) fn words(news: LoadNews) -> String {
+    let (LoadNews::Fell { metric, .. } | LoadNews::StayedBusy { metric, .. }) = news;
+    format!("{news}\n\n{}", metric.footer())
 }

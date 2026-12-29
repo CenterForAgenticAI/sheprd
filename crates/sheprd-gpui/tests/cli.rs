@@ -28,7 +28,8 @@ fn cli(args: &[&str]) -> Output {
 }
 
 /// Runs with `state` as the only state directory, and without the variables
-/// a Herdr pane would set, so no running app or daemon is ever reached.
+/// that identify a Herdr pane, terminal, tmux tab, or Sheprd chat, so no
+/// running app or daemon is ever reached.
 /// What tells the CLI which pane, terminal, or chat runs it.
 const CALLER_VARIABLES: &[&str] = &[
     "HERDR_SOCKET_PATH",
@@ -37,13 +38,13 @@ const CALLER_VARIABLES: &[&str] = &[
     "HERDR_PANE_ID",
     "HERDR_TAB_ID",
     "HC_SOCKET",
+    "HC_SESSION",
     "HC_SCOPE",
     "HC_TERMINAL_ID",
     "HC_TERMINAL_SOCKET",
     "SHEPRD_TERMINAL_ID",
     "SHEPRD_CHAT_ENDPOINT",
 ];
-
 fn cli_in(args: &[&str], state: Option<&std::path::Path>) -> Output {
     warm_up();
     let mut command = Command::new(env!("CARGO_BIN_EXE_sheprd"));
@@ -371,7 +372,7 @@ fn control_commands_list_and_explain_themselves_without_the_app() {
         "{commands}"
     );
     usage_error(&["window", "size", "huge"], "Invalid WIDTHxHEIGHT");
-    usage_error(&["app"], "app requires focus|hide|quit");
+    usage_error(&["app"], "app requires start|focus|hide|quit");
     usage_error(&["tab", "focus", "x"], "Invalid ID");
 }
 

@@ -123,3 +123,11 @@ fn a_herdr_1_removal_leaves_closing_to_its_daemon() {
     fan_out.poll();
     assert_eq!(fan_out.take_kept(), (Vec::new(), Vec::new()));
 }
+
+#[test]
+fn the_origin_is_kept_by_the_herdr_that_opens_its_lanes() {
+    let mut origin = origin();
+    assert_eq!(origin.keeper(), Keeper::Herdr1);
+    origin.checkout = Some("/tmp/repo".into());
+    assert_eq!(origin.keeper(), Keeper::App);
+}

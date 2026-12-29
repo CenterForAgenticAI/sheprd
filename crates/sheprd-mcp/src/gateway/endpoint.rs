@@ -123,6 +123,14 @@ fn request<T: serde::de::DeserializeOwned>(config: &Config, context: Context) ->
 pub fn reconnect(config: &Config, name: String, revision: String) -> Result<usize> {
     request::<Option<usize>>(config, Context::Reconnect(name, revision))?.ok_or(Error::Remote)
 }
+/// Whether no gateway can be running there: none listens, or the folder's path
+/// is longer than a socket's may be, so none ever could.
+fn nothing_there(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::InvalidInput
+    )
+}
 /// Test the saved endpoint in the running gateway, with its own credentials.
 pub fn probe(config: &Config, r: &super::Record) -> Result<Probe> {
     let key = r.key()?;
@@ -133,12 +141,7 @@ pub fn probe(config: &Config, r: &super::Record) -> Result<Probe> {
     };
     match request::<Option<_>>(config, Context::Inspect(name.clone(), key.clone())) {
         Ok(tools) => tools.map(found).ok_or(Error::Remote),
-        Err(Error::Io(e))
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
+        Err(Error::Io(e)) if nothing_there(&e) => {
             Host::new(config.clone()).probe(name, &key).map(found)
         }
         // A gateway from before `Inspect` hangs up without an answer.
@@ -171,12 +174,7 @@ pub fn forward_to(config: Config, agent: String) -> Result<()> {
     let input = BufReader::new(io::stdin());
     let connection = match Connection::connect(&address(&config)?, Duration::from_secs(2)) {
         Ok(c) => c,
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
+        Err(e) if nothing_there(&e) => {
             return Ok(serve_with_limit(
                 info(&config),
                 input,

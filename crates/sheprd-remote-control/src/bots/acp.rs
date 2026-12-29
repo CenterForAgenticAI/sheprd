@@ -13,12 +13,16 @@
 //! staged into the turn's ephemeral `HOME` only for tool-disabled CLIs or
 //! owner-only turns — never for tool-capable guest turns.
 
+mod launch;
+
 use super::{
     AgentInfo, Backend, Error, Result, Runtime, Turn,
     credentials::Credentials,
     proxy::AuthProxy,
     sandbox::{self, ChildGuard, DeadlineWriter, NetworkPolicy, TurnSandbox},
 };
+use launch::host_pi_program;
+pub(super) use launch::{is_installed, launch_command};
 use serde_json::{Value, json};
 use sheprd_chat_protocol::Agent;
 use sheprd_client::agent_manage::{find_program, search_path};
@@ -36,19 +40,23 @@ use std::{
 const TIMEOUT: Duration = Duration::from_secs(55);
 const MAX_LINE_BYTES: usize = 256 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024;
-const FETCHER: &str = "npx";
 
 /// Returns every built-in Sheprd agent and whether a local binary (never `npx`)
-/// is installed on this computer.
+/// is installed on this computer. A pi program choice that cannot be read
+/// counts as unset, so it hides no agent; a Pi bot's turn reports the error.
 pub(super) fn installed_agents() -> Vec<AgentInfo> {
     let path = host_search_path();
+    let pi_program = sheprd_client::settings_files::chat_pi_program().unwrap_or_else(|error| {
+        tracing::warn!(%error, "Could not read the pi program choice for bots");
+        None
+    });
     Agent::ALL
         .iter()
         .copied()
         .map(|agent| AgentInfo {
             id: agent.name().to_owned(),
             name: agent.display_name().to_owned(),
-            installed: is_installed(agent, Some(&path)),
+            installed: is_installed(agent, pi_program, Some(&path)),
         })
         .collect()
 }
@@ -56,20 +64,6 @@ pub(super) fn installed_agents() -> Vec<AgentInfo> {
 pub(super) fn host_search_path() -> OsString {
     let home = sheprd_client::local_path::home_dir();
     search_path(std::env::var_os("PATH").as_deref(), home.as_deref())
-}
-
-fn is_installed(agent: Agent, path: Option<&OsStr>) -> bool {
-    if matches!(agent, Agent::Claude) && find_program("claude", path).is_some() {
-        return true;
-    }
-    if matches!(agent, Agent::Codex) && find_program("codex", path).is_some() {
-        return true;
-    }
-    agent
-        .candidates()
-        .iter()
-        .filter(|(program, _)| *program != FETCHER)
-        .any(|(program, _)| find_program(program, path).is_some())
 }
 
 pub(super) fn answer(
@@ -151,29 +145,20 @@ pub(super) fn answer(
         _ => {}
     }
 
-    let (program, args) = agent
-        .candidates()
-        .iter()
-        .filter(|(program, _)| *program != FETCHER)
-        .find_map(|(program, args)| {
-            find_program(program, Some(&path)).map(|found| {
-                (
-                    found.into_os_string(),
-                    args.iter().map(OsString::from).collect::<Vec<_>>(),
-                )
-            })
-        })
-        .ok_or(Error::Model)?;
+    let pi_program = host_pi_program(agent, sheprd_client::settings_files::chat_pi_program)?;
+    let (program, args, pi_env) = launch_command(agent, pi_program, &path)?;
     let auth = prepare_agent_auth(agent, &turn_sandbox, creds, runtime.is_guest, false)?;
     let network = auth.network_policy();
     let prompt = format_conversation(system, turns, question);
+    let mut env = auth.env;
+    env.extend(pi_env);
     let cmd = sandbox::build_command(
         &program,
         &args,
         &turn_sandbox,
         &[],
         &path,
-        &auth.env,
+        &env,
         false,
         false,
         network,

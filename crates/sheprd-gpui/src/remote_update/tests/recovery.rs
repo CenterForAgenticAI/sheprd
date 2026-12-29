@@ -6,7 +6,11 @@ fn a_new_version_clears_a_timeout_or_a_lost_install_reply() {
     let start = Instant::now();
     for error in [Error::Timeout, Error::NotRunning] {
         let failure = Arc::new(error);
-        for phase in [Phase::Current, Phase::Offered, Phase::Working] {
+        for phase in [
+            Phase::Current,
+            Phase::Offered,
+            Phase::Working(Step::Checking),
+        ] {
             let mut host = HostUpdate::new(crate::automations::Wanted {
                 machine: Machine::Ssh("studio".into()),
                 label: "Studio".into(),

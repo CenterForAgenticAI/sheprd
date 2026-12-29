@@ -1,7 +1,12 @@
 package org.sheprd.model
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonContentPolymorphicSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
@@ -24,12 +29,21 @@ data class AuthOption(
     val kind: AuthMethodKind = AuthMethodKind.OTHER,
 )
 
-@Serializable
-enum class AuthMethodKind {
-    @SerialName("oauth") OAUTH,
-    @SerialName("device_code") DEVICE_CODE,
-    @SerialName("api_key") API_KEY,
-    @SerialName("other") OTHER,
+@Serializable(with = AuthMethodKind.Serializer::class)
+enum class AuthMethodKind(val wire: String) {
+    OAUTH("oauth"), DEVICE_CODE("device_code"), API_KEY("api_key"), OTHER("other");
+
+    /** Reads an unknown kind as [OTHER], so a newer daemon cannot make a whole transcript unreadable. */
+    object Serializer : KSerializer<AuthMethodKind> {
+        override val descriptor = PrimitiveSerialDescriptor("AuthMethodKind", PrimitiveKind.STRING)
+        override fun serialize(encoder: Encoder, value: AuthMethodKind) = encoder.encodeString(value.wire)
+        override fun deserialize(decoder: Decoder): AuthMethodKind {
+            val raw = decoder.decodeString()
+            // Older daemons send OAuth as "o_auth".
+            if (raw == "o_auth") return OAUTH
+            return entries.firstOrNull { it.wire == raw } ?: OTHER
+        }
+    }
 }
 
 @Serializable(with = AuthState.Serializer::class)

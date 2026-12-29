@@ -28,6 +28,8 @@ pub(super) enum Availability {
     FollowingSystemTheme,
     /// Only on platforms with launch-at-login support (Windows and Linux).
     LaunchAtLogin,
+    /// Only where `sheprd-notify` can start the app (Linux and macOS).
+    KeepRunning,
     /// Only while chats play message effects; Settings > Chat hides the
     /// rows that tune them otherwise.
     MessageEffects,

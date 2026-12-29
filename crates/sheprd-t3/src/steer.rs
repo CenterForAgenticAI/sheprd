@@ -319,8 +319,14 @@ pub fn dispatch(
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
         | Command::SetPrsReady { .. }
+        | Command::WatchMemory { .. }
+        | Command::UnwatchMemory
+        | Command::WatchDisk { .. }
+        | Command::UnwatchDisk
         | Command::SetShared { .. }
         | Command::SetVirtualPods { .. }
+        | Command::Wake
+        | Command::SetIdleSleep { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }
         | Command::CloseRailTab { .. }
