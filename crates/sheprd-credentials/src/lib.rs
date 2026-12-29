@@ -11,6 +11,8 @@ mod error;
 pub mod file;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod quiet;
 #[cfg(target_os = "linux")]
 mod secret_service;
 pub mod vault;
@@ -187,42 +189,6 @@ pub fn seal_keyring() {
 
 fn sealed() -> bool {
     SEALED.load(Ordering::Acquire)
-}
-
-/// The desktop keyring for callers that run with nobody there. None of these
-/// ever prompts: a keyring that is locked, or not running, is
-/// [`quiet::Error::Locked`].
-#[cfg(target_os = "linux")]
-pub mod quiet {
-    pub use crate::secret_service::quiet::Error;
-    use crate::{sealed, secret_service::quiet};
-    use secrecy::SecretString;
-
-    /// Whether the person's session has the keyring unlocked now.
-    pub fn unlocked() -> bool {
-        !sealed() && quiet::unlocked()
-    }
-
-    /// The entry `account` under `service`, or `None` when nothing is saved.
-    pub fn read(service: &str, account: &str) -> Result<Option<SecretString>, Error> {
-        if sealed() {
-            return Ok(None);
-        }
-        quiet::read(service, account)
-    }
-
-    /// Saves `token`, shown as `label`, or removes it when it is `None`.
-    pub fn save(
-        service: &str,
-        label: &str,
-        token: Option<&SecretString>,
-        account: &str,
-    ) -> Result<(), Error> {
-        if sealed() {
-            return Err(crate::Error::Policy.into());
-        }
-        quiet::save(service, label, token, account)
-    }
 }
 
 /// The keyring entry `account` under `service`, or `None` when nothing is

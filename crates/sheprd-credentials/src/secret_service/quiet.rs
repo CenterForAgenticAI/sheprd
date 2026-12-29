@@ -4,7 +4,7 @@
 //! saves or removes, so those two ask the service directly.
 
 use super::{attributes, credential_bytes, read_error, unavailable, write_error};
-use crate::Error as Keyring;
+use crate::{Error as Keyring, quiet::Error};
 use futures_lite::future::block_on;
 use oo7::{
     dbus::{Collection, Error as DBus, Service, ServiceError},
@@ -20,15 +20,6 @@ const BUS: &str = "org.freedesktop.secrets";
 const LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 /// The path that stands for no object: here, no prompt to run.
 const NONE: &str = "/";
-
-/// Why the keyring did not do as asked, without asking anyone.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error(transparent)]
-    Keyring(#[from] Keyring),
-    #[error("The desktop keyring is locked or not running.")]
-    Locked,
-}
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -60,7 +51,7 @@ pub(crate) fn unlocked() -> bool {
     matches!(block_on(open()), Ok(Some(_)))
 }
 
-pub(crate) fn read(service: &str, account: &str) -> Result<Option<SecretString>> {
+pub(crate) fn read_quietly(service: &str, account: &str) -> Result<Option<SecretString>> {
     let found = block_on(async {
         let Some(collection) = open().await? else {
             return Ok(None);
@@ -83,7 +74,7 @@ pub(crate) fn read(service: &str, account: &str) -> Result<Option<SecretString>>
 }
 
 /// Saves `token`, or removes the entry when it is `None`.
-pub(crate) fn save(
+pub(crate) fn save_quietly(
     service: &str,
     label: &str,
     token: Option<&SecretString>,

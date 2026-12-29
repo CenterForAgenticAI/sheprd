@@ -3,9 +3,10 @@
 //! its system key together (`systemd-creds --user`), which opens on this
 //! computer and for this user alone, after a restart and with nobody logged
 //! in; without a TPM, the desktop's keyring that Sheprd's sign-ins use
-//! (`sheprd_credentials`), as long as it is unlocked. Nothing here ever
-//! prompts for its password, as nobody may be there. None of these stops a
-//! program that runs as the person from asking.
+//! (`sheprd_credentials`), as long as it is unlocked. Agents may run with
+//! nobody there, so nothing prompts for a password on their behalf; only the
+//! app, on a Mac, may have the Keychain ask the person using it. None of
+//! these stops a program that runs as the person from asking.
 
 use secrecy::SecretString;
 use sheprd_client::link::ops::Protection;
@@ -32,6 +33,17 @@ pub enum Error {
     #[error("this computer has no protected place for a signing key")]
     Unsupported,
     // keep-sorted end
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl From<sheprd_credentials::quiet::Error> for Error {
+    fn from(error: sheprd_credentials::quiet::Error) -> Self {
+        use sheprd_credentials::quiet::Error as Quiet;
+        match error {
+            Quiet::Locked => Self::Locked,
+            Quiet::Keyring(error) => error.into(),
+        }
+    }
 }
 
 /// Keeps one seed for the folder it is given.
@@ -107,6 +119,9 @@ mod linux {
     };
 
     const FILE: &str = "agent-key.sealed";
+    /// There from before the seed goes in the keyring until it is out of it:
+    /// a save cut short leaves no record that says so.
+    const MARK: &str = "agent-key.keyring";
     /// Binds a sealed file to its use.
     const NAME: &str = "--name=sheprd-commit-key";
     /// A TPM takes about a second.
@@ -157,15 +172,17 @@ mod linux {
         matches!(commit_key::held(dir), Ok(Some(held)) if held.protection == Some(Protection::Keyring))
     }
 
-    fn locked(error: quiet::Error) -> Error {
-        match error {
-            quiet::Error::Locked => Error::Locked,
-            quiet::Error::Keyring(error) => error.into(),
-        }
+    /// Whether the keyring may have the seed, whatever the record says.
+    pub(super) fn maybe_in_keyring(dir: &Path) -> bool {
+        in_keyring(dir) || !matches!(dir.join(MARK).try_exists(), Ok(false))
     }
 
-    fn remove_sealed(dir: &Path) -> Result<(), Error> {
-        match fs::remove_file(dir.join(FILE)) {
+    pub(super) fn mark(dir: &Path) -> io::Result<()> {
+        replace(dir, MARK, &[])
+    }
+
+    fn remove(dir: &Path, name: &str) -> Result<(), Error> {
+        match fs::remove_file(dir.join(name)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
@@ -173,10 +190,11 @@ mod linux {
 
     impl System {
         fn remove_from_keyring(self, dir: &Path) -> Result<(), Error> {
-            if !in_keyring(dir) {
+            if !maybe_in_keyring(dir) {
                 return Ok(());
             }
-            quiet::save(SERVICE, LABEL, None, self.account()).map_err(locked)
+            quiet::save(SERVICE, LABEL, None, self.account())?;
+            remove(dir, MARK)
         }
     }
 
@@ -195,14 +213,15 @@ mod linux {
                 replace(dir, FILE, &sealed)?;
                 return Ok(Protection::Tpm);
             }
-            quiet::save(SERVICE, LABEL, Some(seed), self.account()).map_err(locked)?;
-            remove_sealed(dir)?;
+            mark(dir)?;
+            quiet::save(SERVICE, LABEL, Some(seed), self.account())?;
+            remove(dir, FILE)?;
             Ok(Protection::Keyring)
         }
 
         fn read(&self, dir: &Path) -> Result<Option<SecretString>, Error> {
             if in_keyring(dir) {
-                return quiet::read(SERVICE, self.account()).map_err(locked);
+                return Ok(quiet::read(SERVICE, self.account())?);
             }
             let sealed = match fs::read(dir.join(FILE)) {
                 Ok(sealed) => sealed,
@@ -216,7 +235,7 @@ mod linux {
 
         fn forget(&self, dir: &Path) -> Result<(), Error> {
             self.remove_from_keyring(dir)?;
-            remove_sealed(dir)
+            remove(dir, FILE)
         }
     }
 }
@@ -224,6 +243,8 @@ mod linux {
 #[cfg(not(target_os = "linux"))]
 mod keyring {
     use super::{Error, Keeper, LABEL, Path, Protection, SERVICE, SecretString, System};
+    #[cfg(target_os = "macos")]
+    use sheprd_credentials::quiet;
     use sheprd_credentials::{KEYRING, keyring_read, keyring_save};
 
     const PROBE: &str = "probe";
@@ -238,6 +259,22 @@ mod keyring {
                 _ => None,
             }
         }
+
+        fn load(self, account: &str) -> Result<Option<SecretString>, Error> {
+            #[cfg(target_os = "macos")]
+            if matches!(self, Self::Agents) {
+                return Ok(quiet::read(SERVICE, account)?);
+            }
+            Ok(keyring_read(SERVICE, account)?)
+        }
+
+        fn store(self, seed: Option<&SecretString>, account: &str) -> Result<(), Error> {
+            #[cfg(target_os = "macos")]
+            if matches!(self, Self::Agents) {
+                return Ok(quiet::save(SERVICE, LABEL, seed, account)?);
+            }
+            Ok(keyring_save(SERVICE, LABEL, seed, account)?)
+        }
     }
 
     impl Keeper for System {
@@ -245,15 +282,15 @@ mod keyring {
         fn can(&self, _: &Path) -> Option<Protection> {
             let protection = self.protection()?;
             let probe = SecretString::from(PROBE);
-            keyring_save(SERVICE, LABEL, Some(&probe), PROBE).ok()?;
-            let read = keyring_read(SERVICE, PROBE).ok().flatten();
-            keyring_save(SERVICE, LABEL, None, PROBE).ok()?;
+            self.store(Some(&probe), PROBE).ok()?;
+            let read = self.load(PROBE).ok().flatten();
+            self.store(None, PROBE).ok()?;
             read.map(|_| protection)
         }
 
         fn save(&self, _: &Path, seed: &SecretString) -> Result<Protection, Error> {
             let protection = self.protection().ok_or(Error::Unsupported)?;
-            keyring_save(SERVICE, LABEL, Some(seed), self.account())?;
+            self.store(Some(seed), self.account())?;
             Ok(protection)
         }
 
@@ -261,14 +298,18 @@ mod keyring {
             if self.protection().is_none() {
                 return Ok(None);
             }
-            Ok(keyring_read(SERVICE, self.account())?)
+            self.load(self.account())
         }
 
         fn forget(&self, _: &Path) -> Result<(), Error> {
             if self.protection().is_some() {
-                keyring_save(SERVICE, LABEL, None, self.account())?;
+                self.store(None, self.account())?;
             }
             Ok(())
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[allow(clippy::unwrap_used)]
+mod tests;
