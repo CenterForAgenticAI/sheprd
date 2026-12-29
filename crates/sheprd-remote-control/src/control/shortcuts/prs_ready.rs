@@ -70,6 +70,23 @@ fn only_news(text: &str) -> bool {
         && Automatic::news(text).iter().all(|news| news.url.is_some())
 }
 
+/// Whether the agent may already have been told in `transcript` to work on
+/// pull requests, also with more said in the same prompt: withdrawing one
+/// still queued leaves it that.
+pub fn heard(transcript: &Transcript) -> bool {
+    let tells = |text: &str| {
+        text.contains(OPENING)
+            || text.contains(GET_PRS_READY)
+            || Automatic::of(text) == Some(Automatic::PullRequests)
+    };
+    let shown = transcript.entries.iter().any(|entry| match &entry.kind {
+        EntryKind::User { text, .. } => tells(text),
+        _ => false,
+    });
+    let steered = transcript.queued.iter().filter(|queued| queued.steered);
+    shown || steered.into_iter().any(|queued| tells(&queued.text))
+}
+
 /// Whether the turn running in `transcript` only gets pull requests ready,
 /// so stopping that may cancel it: nothing else the person asked for is
 /// part of it.

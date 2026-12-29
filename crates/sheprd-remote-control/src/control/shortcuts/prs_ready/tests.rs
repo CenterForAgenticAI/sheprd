@@ -72,3 +72,24 @@ fn only_a_turn_that_gets_them_ready_is_cancelled() {
     idle.turn = None;
     assert!(!holds_turn(&idle));
 }
+
+#[test]
+fn it_was_heard_once_a_prompt_of_it_reached_the_agent() {
+    let text = prompt(&own());
+    assert!(!heard(&running(&["Also rename it"])));
+    assert!(heard(&running(&[&text, "Also rename it"])));
+    assert!(heard(&running(&[&format!("{text} Also rename it")])));
+    let mut transcript = running(&["Also rename it"]);
+    transcript.queued = vec![sheprd_chat_protocol::Queued {
+        edit_token: None,
+        attachments: Vec::new(),
+        guest: None,
+        held: false,
+        id: sheprd_chat_protocol::CommandId::random(),
+        steered: false,
+        text,
+    }];
+    assert!(!heard(&transcript), "still queued");
+    transcript.queued[0].steered = true;
+    assert!(heard(&transcript));
+}

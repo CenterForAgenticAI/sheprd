@@ -8,8 +8,8 @@ use super::{
 use crate::{SheprdWindow, chat::rail_folds::RailSection};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use sheprd_chat_protocol::{
-    Command, CommandId, PullRequest, PullRequestAction, RailAction, RailBadge, RailComponent,
-    RailListItem, RailPanel, Rejection, SessionInfo, Turn,
+    Command, CommandId, PullRequest, PullRequestAction, Queued, RailAction, RailBadge,
+    RailComponent, RailListItem, RailPanel, Rejection, SessionInfo, Turn,
     prs_ready::{PANEL_ID, State},
 };
 use sheprd_client::ConnectTarget;
@@ -270,7 +270,12 @@ fn work_on_another_pull_request_keeps_its_panel_and_get_ready(cx: &mut TestAppCo
 }
 
 /// Stop while the turn also does what else the person asked for.
-fn stop_beside_other_work(can_steer: bool, cx: &mut TestAppContext) -> Vec<(CommandId, Command)> {
+fn stop_beside_other_work(
+    can_steer: bool,
+    earlier: Option<&str>,
+    queued: Vec<Queued>,
+    cx: &mut TestAppContext,
+) -> Vec<(CommandId, Command)> {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut transcript = chat(vec![panel(State::On, &[OWN])]);
@@ -284,15 +289,18 @@ fn stop_beside_other_work(can_steer: bool, cx: &mut TestAppContext) -> Vec<(Comm
         id: "s".into(),
         title: None,
     });
-    transcript.entries.push(Entry {
-        id: EntryId(2),
-        kind: EntryKind::User {
-            files: 0,
-            guest: None,
-            note: None,
-            text: "Also rename it".into(),
-        },
-    });
+    transcript.queued = queued;
+    for (id, text) in (2..).zip(earlier.into_iter().chain(["Also rename it"])) {
+        transcript.entries.push(Entry {
+            id: EntryId(id),
+            kind: EntryKind::User {
+                files: 0,
+                guest: None,
+                note: None,
+                text: text.into(),
+            },
+        });
+    }
     let green = crate::pull_request::green_fixture().unwrap();
     let mut stream = show(&view, &program, transcript, green, cx);
     click(&view, &program, STOP, cx);
@@ -312,7 +320,7 @@ fn stop_beside_other_work(can_steer: bool, cx: &mut TestAppContext) -> Vec<(Comm
 
 #[gpui::test]
 fn stop_reaches_an_agent_busy_with_other_work_at_once(cx: &mut TestAppContext) {
-    let commands = stop_beside_other_work(true, cx);
+    let commands = stop_beside_other_work(true, None, Vec::new(), cx);
     let [
         _,
         (told, Command::Prompt { text, .. }),
@@ -327,9 +335,69 @@ fn stop_reaches_an_agent_busy_with_other_work_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn stop_never_cancels_other_work_of_an_agent_that_cannot_steer(cx: &mut TestAppContext) {
-    let commands = stop_beside_other_work(false, cx);
+    let commands = stop_beside_other_work(false, None, Vec::new(), cx);
     assert!(
         matches!(&commands[..], [_, (_, Command::Prompt { text, .. })] if text == STOPPED),
         "{commands:?}"
     );
+}
+
+#[gpui::test]
+fn withdrawing_a_queued_start_still_stops_an_agent_told_before(cx: &mut TestAppContext) {
+    let start = sheprd_remote_control::control::shortcuts::prs_ready::prompt(
+        &PullRequest::parse(OWN).unwrap(),
+    );
+    let queued = Queued {
+        edit_token: None,
+        attachments: Vec::new(),
+        guest: None,
+        held: false,
+        id: CommandId::random(),
+        steered: false,
+        text: start.clone(),
+    };
+    let commands = stop_beside_other_work(true, Some(&start), vec![queued.clone()], cx);
+    assert!(
+        matches!(&commands[..], [
+            _,
+            (_, Command::Unqueue { id }),
+            (_, Command::Prompt { text, .. }),
+            (_, Command::SendNow { .. }),
+        ] if *id == queued.id && text == STOPPED),
+        "{commands:?}"
+    );
+}
+
+#[gpui::test]
+fn a_start_that_never_reached_the_agent_is_only_withdrawn(cx: &mut TestAppContext) {
+    let queued = Queued {
+        edit_token: None,
+        attachments: Vec::new(),
+        guest: None,
+        held: false,
+        id: CommandId::random(),
+        steered: false,
+        text: sheprd_remote_control::control::shortcuts::prs_ready::prompt(
+            &PullRequest::parse(OWN).unwrap(),
+        ),
+    };
+    let commands = stop_beside_other_work(true, None, vec![queued], cx);
+    assert!(
+        matches!(&commands[..], [_, (_, Command::Unqueue { .. })]),
+        "{commands:?}"
+    );
+}
+
+#[gpui::test]
+fn a_stopped_panel_shows_how_each_pull_request_stood(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let green = crate::pull_request::green_fixture().unwrap();
+    let other = "https://github.com/sheprd-labs/herdr-gpui/pull/9";
+    let stopped = panel(State::Stopped, &[OWN, other]);
+    let _stream = show(&view, &program, chat(vec![stopped]), green, cx);
+    view.read_with(cx, |view, _| {
+        let chat = view.chats.pane("w1:p1").unwrap();
+        assert!(!view.prs_ready_card_shows(chat, PANEL_ID));
+    });
 }

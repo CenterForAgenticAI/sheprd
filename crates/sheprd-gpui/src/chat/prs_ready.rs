@@ -157,7 +157,7 @@ impl SheprdWindow {
                 .as_ref()
                 .is_some_and(|session| session.can_steer);
         // One that never reached the agent leaves it nothing to forget.
-        let heard = unsent.is_empty() || cancels;
+        let heard = unsent.is_empty() || prs_ready::heard(transcript);
         for id in unsent {
             self.chat_send(pane_id, Command::Unqueue { id }, cx);
         }

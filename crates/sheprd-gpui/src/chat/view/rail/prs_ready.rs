@@ -48,12 +48,16 @@ impl SheprdWindow {
             && chat.prs_ready_covers(&pr.url, now)
     }
 
-    /// Whether the card stands in for the agent panel `id`. Once done, the
-    /// panel offers to merge each pull request, so it shows, as does one
-    /// about other pull requests than the card's.
+    /// Whether the card stands in for the agent panel `id`: while the work is
+    /// on and about the card's pull request. Ended, the panel tells how each
+    /// one stood and offers to merge, which the card does not.
     pub(in crate::chat) fn prs_ready_card_shows(&self, chat: &ChatPane, id: &str) -> bool {
+        let now = Instant::now();
+        // One just stopped stays out until its panel says so too.
+        let on = chat.prs_ready(now) == Some(Ready::On)
+            || Ready::of(&chat.session.transcript().rail_panels) == Some(Ready::On);
         id == PANEL_ID
-            && chat.prs_ready(Instant::now()) != Some(Ready::Done)
+            && on
             && !super::is_hidden(
                 &self.chat_rail_hidden,
                 super::section_key(RailSection::PullRequests),
@@ -61,9 +65,7 @@ impl SheprdWindow {
             && self
                 .chat_own_pull_request(chat)
                 .and_then(|pull| self.rail_pull_request(&pull.url))
-                .is_some_and(|pr| {
-                    pr.state == State::Open && chat.prs_ready_covers(&pr.url, Instant::now())
-                })
+                .is_some_and(|pr| pr.state == State::Open && chat.prs_ready_covers(&pr.url, now))
     }
 
     fn render_prs_ready_button(
