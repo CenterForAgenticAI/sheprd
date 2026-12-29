@@ -29,7 +29,8 @@ nothing to set up. `sheprd metrics` prints the same.
 The Sheprd remote control service on each computer takes a reading every five
 seconds, also while the app is closed. It keeps each minute for a day in
 `metrics-minutes.jsonl` and each half hour for about 90 days in
-`metrics-history.json`, in its state directory. They hold counts and a random
+`metrics-history.json`, in its state directory. A service started with another
+`--state-dir` is found too. They hold counts and a random
 ID for the computer, no name, path or command. The app reads them over the
 connection it already has, once a minute while the page shows. A computer whose
 Sheprd is older, or whose remote control service never ran, says so in its row.

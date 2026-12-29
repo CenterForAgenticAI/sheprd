@@ -1,7 +1,7 @@
 //! `metrics.history`: what this host's daemon recorded, read from its files,
 //! so the history also answers while the daemon is down.
 
-use crate::load::metrics::History;
+use crate::load::metrics::{History, recorded_in};
 use sheprd_client::link::{
     Refusal, RefusalKind,
     ops::{Metrics, MetricsRange},
@@ -15,6 +15,7 @@ pub(super) fn history(range: MetricsRange) -> Result<Metrics, Refusal> {
             "this host has no state directory".to_owned(),
         )
     })?;
+    let dir = recorded_in(&dir);
     let now = SystemTime::now();
     let mut metrics = History::read(&dir).view(range, now);
     crate::load::history::Store::open(&dir).fill(range, now, &mut metrics);

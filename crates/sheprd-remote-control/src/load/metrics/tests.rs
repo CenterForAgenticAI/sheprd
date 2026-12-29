@@ -162,3 +162,31 @@ fn older_load_peaks_fill_what_the_minutes_do_not_reach() {
     assert_eq!(metrics.cpu[46], Some(80));
     assert_eq!(metrics.memory[46], Some(60));
 }
+
+#[test]
+fn a_service_given_another_directory_is_found_from_the_default() {
+    let root = tempfile::tempdir().unwrap();
+    let (default, other) = (root.path().join("app/remote"), root.path().join("remote"));
+    std::fs::create_dir(&other).unwrap();
+    assert_eq!(recorded_in(&default), default);
+
+    announce(&other, &default).unwrap();
+    // Announced, but nothing recorded there yet.
+    assert_eq!(recorded_in(&default), default);
+    let mut recorder = Recorder::open(&other);
+    run(&mut recorder, START, START + 10, sample(10, 1, 0));
+    assert_eq!(recorded_in(&default), other);
+
+    // The default service took over since.
+    announce(&default, &default).unwrap();
+    let mut recorder = Recorder::open(&default);
+    run(&mut recorder, START + 7, START + 9, sample(10, 1, 0));
+    assert_eq!(recorded_in(&default), default);
+}
+
+#[test]
+fn a_relative_directory_note_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(ELSEWHERE_FILE), "elsewhere").unwrap();
+    assert_eq!(recorded_in(dir.path()), dir.path());
+}

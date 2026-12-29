@@ -21,6 +21,12 @@ use std::{
 
 const MINUTES_FILE: &str = "metrics-minutes.jsonl";
 const HALVES_FILE: &str = "metrics-history.json";
+/// In the default state directory: the directory of a service that was
+/// given another, so that [`recorded_in`] finds its history.
+const ELSEWHERE_FILE: &str = "metrics-directory";
+/// How much later another directory's last minute must be to be read
+/// instead: two services at once must not take turns.
+const NEWER_MINUTES: u32 = 5;
 const VERSION: u32 = 1;
 const HALF: u32 = 30;
 /// Minutes kept: a day, and the half hour a day's first step may start in.
@@ -248,6 +254,41 @@ impl History {
     }
 }
 
+/// Where this computer's service records: `default`, or the directory it
+/// was last given when that has the later history.
+pub(crate) fn recorded_in(default: &Path) -> PathBuf {
+    let elsewhere = std::fs::read_to_string(default.join(ELSEWHERE_FILE))
+        .map(PathBuf::from)
+        .ok()
+        .filter(|dir| dir.is_absolute());
+    let last = |dir: &Path| History::read(dir).minutes.back().map(|minute| minute.at);
+    match elsewhere {
+        Some(dir) if last(&dir) > last(default).map(|at| at.saturating_add(NEWER_MINUTES)) => dir,
+        _ => default.to_owned(),
+    }
+}
+
+/// Says in `default` that the service records in `dir`, when they differ.
+fn announce(dir: &Path, default: &Path) -> std::io::Result<()> {
+    let dir = std::path::absolute(dir)?;
+    if dir == default {
+        return Ok(());
+    }
+    // A path that is not Unicode stays unannounced.
+    let Some(text) = dir.to_str() else {
+        return Ok(());
+    };
+    if let Some(parent) = default.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::desktop::files::create_private_dir(default).map_err(std::io::Error::other)?;
+    let mut file = tempfile::NamedTempFile::new_in(default)?;
+    file.write_all(text.as_bytes())?;
+    file.persist(default.join(ELSEWHERE_FILE))
+        .map_err(|error| error.error)?;
+    Ok(())
+}
+
 /// Records into the files of one state directory, which one daemon owns.
 struct Recorder {
     dir: PathBuf,
@@ -381,6 +422,11 @@ pub(crate) fn start<S: Send + Sync + 'static>(
     let spawned = thread::Builder::new()
         .name("sheprd-metrics".into())
         .spawn(move || {
+            if let Some(default) = crate::app::enroll::default_state_dir()
+                && let Err(error) = announce(&dir, &default)
+            {
+                tracing::warn!(%error, "Could not say where this computer's metrics are");
+            }
             let mut recorder = Recorder::open(&dir);
             while let Some(source) = source.upgrade() {
                 let sample = sample(&source);
