@@ -1,23 +1,15 @@
 use super::{ops::Capabilities, *};
-use std::{
-    io::Write as _,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// A stand-in `sheprd-remote-control` that answers with `body`, run with
 /// its arguments and standard input saved beside it.
 fn fake(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("sheprd-remote-control");
-    let mut file = std::fs::File::create(&path).unwrap();
-    writeln!(
-        file,
-        "#!/bin/sh\nprintf '%s ' \"$@\" > {dir}/args\ncat > {dir}/input\n{body}",
+    let script = format!(
+        "#!/bin/sh\nprintf '%s ' \"$@\" > {dir}/args\ncat > {dir}/input\n{body}\n",
         dir = dir.display()
-    )
-    .unwrap();
-    drop(file);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
+    crate::test_executable::write(&path, script, 0o755).unwrap();
     path
 }
 
