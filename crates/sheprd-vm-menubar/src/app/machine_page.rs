@@ -4,7 +4,9 @@ use super::{
     live_screen::LiveScreen,
     shell::{AppView, Page, ScreenLayout, empty, title_strip},
     theme::Palette,
-    widgets::{Weight, button, icon, icon_button, machine_chip, place_line, section, tip},
+    widgets::{
+        Weight, WindowButtons, button, icon, icon_button, machine_chip, place_line, section, tip,
+    },
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, ObjectFit, Window, div, img,
@@ -339,7 +341,8 @@ impl AppView {
             )
             .children(self.screen_buttons(&machine, window, colors, cx))
             .children(self.primary_button(&machine, colors, cx))
-            .children(self.power_buttons(&machine, colors, cx));
+            .children(self.power_buttons(&machine, colors, cx))
+            .when(!fullscreen, |strip| strip.child(WindowButtons(*colors)));
 
         div()
             .flex()
