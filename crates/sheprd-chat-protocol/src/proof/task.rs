@@ -264,9 +264,11 @@ fn recipes(words: &[&str]) -> Option<Check> {
 }
 
 /// The script a package manager runs, or the task of a tool known to have
-/// some, as in `pnpm turbo run test`. The rest are its arguments.
+/// some, as in `pnpm turbo run test`. The rest are its arguments. What `exec`
+/// names is a program and no script: `pnpm exec test -f a` is the shell's.
 fn script(flags: &Flags, words: &[&str]) -> Option<Check> {
     let mut run = false;
+    let mut exec = false;
     let mut words = words.iter().copied();
     loop {
         match unquoted(words.next()?) {
@@ -276,13 +278,15 @@ fn script(flags: &Flags, words: &[&str]) -> Option<Check> {
                     words.next();
                 }
             }
+            "nx" | "playwright" | "turbo" if !run => exec = false,
+            _ if exec => return None,
             "run" | "run-script" if !run => run = true,
+            "exec" if !run => exec = true,
             // What these name is where it runs.
             "workspace" if !run => {
                 words.next();
             }
-            "exec" | "foreach" | "nx" | "playwright" | "recursive" | "turbo" | "workspaces"
-                if !run => {}
+            "foreach" | "recursive" | "workspaces" if !run => {}
             // It only installs.
             "ci" if !run => return None,
             name => return task(name),
