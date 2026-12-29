@@ -96,6 +96,10 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
+        if let Command::SpaceLeft { folder } = &command {
+            self.briefs.children.space_left(folder);
+            return self.ack(conn, id, None);
+        }
         if let Command::HoldStartedChat { chat } = command {
             return self.hold_started_chat(conn, *chat);
         }
@@ -248,6 +252,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::LoadRailTab { .. }
             | Command::LoadOutline { .. }
             | Command::HoldStartedChat { .. }
+            | Command::SpaceLeft { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();

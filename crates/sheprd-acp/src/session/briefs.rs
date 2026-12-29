@@ -15,7 +15,8 @@ pub(super) use workers::deliver;
 use std::path::PathBuf;
 
 use sheprd_chat_protocol::{
-    Brief, Change, CommandId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel, thread::CreatorThread,
+    Brief, Change, CommandId, EndpointId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel,
+    thread::CreatorThread,
 };
 
 use super::{Session, Update};
@@ -36,8 +37,10 @@ pub(super) struct Briefs {
     /// Tells the chat that started this one with a brief when it finishes,
     /// asks, or fails.
     reporter: Option<workers::Reporter>,
+    /// Where this chat listens; `None` when its closing is no news.
+    pub(super) own: Option<EndpointId>,
     /// Shows the chat that started this one that it still runs.
-    link: Option<link::Link>,
+    pub(super) link: Option<link::Link>,
     /// The chats and worktrees this chat's agent started.
     pub(super) children: children::Children,
     /// The first line of what it was started with, which its creator knows
@@ -48,17 +51,13 @@ pub(super) struct Briefs {
 }
 
 /// The chat whose agent started this one.
-fn creator() -> Option<sheprd_chat_protocol::EndpointId> {
-    std::env::var(sheprd_chat_protocol::EndpointId::CREATOR_ENV)
-        .ok()?
-        .parse()
-        .ok()
+fn creator() -> Option<EndpointId> {
+    std::env::var(EndpointId::CREATOR_ENV).ok()?.parse().ok()
 }
 
 impl<R: FnMut(Update)> Session<R> {
     /// Unlike a Live Activity, the launching chat need not be in a turn.
     pub(crate) fn link_creator(&mut self) {
-        use sheprd_chat_protocol::EndpointId;
         if let Ok(value) = std::env::var(EndpointId::CREATOR_ENV)
             && let Ok(endpoint) = value.parse::<EndpointId>()
         {
@@ -72,13 +71,25 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Has the chat that started this one, at `own`, hear when it is closed.
     /// Called once its task is known.
-    pub(crate) fn hold_creator(&mut self, own: &sheprd_chat_protocol::EndpointId) {
+    pub(crate) fn hold_creator(&mut self, own: &EndpointId) {
+        self.briefs.own = Some(own.clone());
         if let Some(creator) = creator() {
+            self.hold_on_to(creator, self.briefs.task.clone());
+        }
+    }
+
+    /// Holds on to the chat at `creator`, which knows this one by `task`: from
+    /// the start, or for a continued chat once its creator writes to it.
+    fn hold_on_to(&mut self, creator: EndpointId, task: Option<String>) {
+        if let Some(link) = &self.briefs.link {
+            link.address(creator);
+        } else if let Some(own) = &self.briefs.own {
             let chat = sheprd_chat_protocol::StartedChat {
                 endpoint: own.clone(),
+                finished: false,
                 folder: self.config.cwd.clone(),
                 pane: self.config.pane.clone(),
-                task: self.briefs.task.clone(),
+                task,
             };
             self.briefs.link = Some(link::Link::start(creator, chat));
         }
@@ -99,16 +110,12 @@ impl<R: FnMut(Update)> Session<R> {
     /// Reports to the chat that started this one with a task but no brief:
     /// the app sends the task as the first prompt, as for a new worktree.
     pub(crate) fn link_task(&mut self) {
-        let task = std::env::var(sheprd_chat_protocol::EndpointId::TASK_ENV).ok();
+        let task = std::env::var(EndpointId::TASK_ENV).ok();
         self.take_task(task, creator());
     }
 
     /// A continued chat has done its task, or said how it went.
-    pub(super) fn take_task(
-        &mut self,
-        task: Option<String>,
-        creator: Option<sheprd_chat_protocol::EndpointId>,
-    ) {
+    pub(super) fn take_task(&mut self, task: Option<String>, creator: Option<EndpointId>) {
         if self.config.load.is_none()
             && let Some(task) = task
             && let Some(creator) = creator
@@ -126,7 +133,7 @@ impl<R: FnMut(Update)> Session<R> {
         &mut self,
         brief: &str,
         parent: Option<sheprd_chat_protocol::brief::Delegation>,
-        creator: Option<sheprd_chat_protocol::EndpointId>,
+        creator: Option<EndpointId>,
     ) {
         use sheprd_chat_protocol::brief::{DelegatedTask, label};
         self.briefs.parent = parent

@@ -315,6 +315,7 @@ pub fn dispatch(
         | Command::MessageWorker { .. }
         | Command::HoldStartedChat { .. }
         | Command::WatchWorktree { .. }
+        | Command::SpaceLeft { .. }
         | Command::HearMove { .. }
         | Command::WatchPullRequest { .. }
         | Command::UnwatchPullRequest { .. }

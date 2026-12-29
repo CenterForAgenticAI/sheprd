@@ -8,6 +8,7 @@ use sheprd_chat_protocol::{Automatic, StartedChat, StartedWorktree};
 fn chat(folder: &Path) -> StartedChat {
     StartedChat {
         endpoint: EndpointId::random(),
+        finished: false,
         folder: folder.to_owned(),
         pane: Some("p_7".to_owned()),
         task: Some("Fix the relay".to_owned()),
@@ -124,7 +125,7 @@ fn a_deleted_worktree_and_its_chat_make_one_line() {
     watch(&mut harness, &path);
     let _held = hold(&mut harness, 5, &chat(&path));
     std::fs::remove_dir_all(&path).unwrap();
-    poll(&mut harness, Duration::from_secs(5));
+    poll(&mut harness, LATER);
     harness.input(Input::Detach(ConnId(5)));
     poll(&mut harness, LATER);
     let told = woken(&harness);
@@ -155,6 +156,79 @@ fn a_deleted_worktree_without_a_chat_is_told() {
     );
 }
 
+/// What Sheprd sends as it closes the space in `folder` or deletes it.
+fn left(harness: &mut Harness, folder: &Path) {
+    harness.command(
+        9,
+        Command::SpaceLeft {
+            folder: folder.to_owned(),
+        },
+    );
+}
+
+#[test]
+fn a_worktree_sheprd_deletes_is_told_without_waiting_for_a_look() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    // Said before the folder is gone, by two apps.
+    left(&mut harness, &path);
+    left(&mut harness, &path);
+    std::fs::remove_dir_all(&path).unwrap();
+    poll(&mut harness, Duration::from_secs(7));
+    let told = woken(&harness);
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        Automatic::headline(&told[0]).unwrap(),
+        "Worktree \u{201c}fix/relay\u{201d} was deleted"
+    );
+}
+
+#[test]
+fn a_closed_space_whose_folder_stays_is_told_once_and_its_deletion_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    left(&mut harness, dir.path());
+    left(&mut harness, Path::new("/elsewhere"));
+    poll(&mut harness, Duration::from_secs(7));
+    assert!(woken(&harness).is_empty(), "not a worktree it made");
+
+    left(&mut harness, &path.join("crates"));
+    poll(&mut harness, Duration::from_secs(7));
+    left(&mut harness, &path);
+    poll(&mut harness, Duration::from_secs(7));
+    let told = woken(&harness).join("\n");
+    assert_eq!(told.matches("had its space closed").count(), 1, "{told}");
+    assert_eq!(
+        Automatic::headline(&told).unwrap(),
+        "Worktree \u{201c}fix/relay\u{201d} had its space closed"
+    );
+
+    std::fs::remove_dir_all(&path).unwrap();
+    left(&mut harness, &path);
+    poll(&mut harness, Duration::from_secs(7));
+    assert!(woken(&harness).join("\n").contains("was deleted"));
+}
+
+#[test]
+fn a_chat_that_finished_before_its_creator_restarted_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let mut chat = chat(dir.path());
+    chat.finished = true;
+    let _held = hold(&mut harness, 5, &chat);
+    harness.input(Input::Detach(ConnId(5)));
+    poll(&mut harness, LATER);
+    let told = woken(&harness).join("\n");
+    assert!(
+        told.contains("It had reported its task finished."),
+        "{told}"
+    );
+}
+
 #[test]
 fn a_worktree_the_agent_removed_itself_is_no_news() {
     let dir = tempfile::tempdir().unwrap();
@@ -171,6 +245,27 @@ fn a_worktree_the_agent_removed_itself_is_no_news() {
     poll(&mut harness, LATER);
     poll(&mut harness, LATER * 2);
     assert!(woken(&harness).is_empty());
+}
+
+#[test]
+fn a_removal_that_failed_or_named_another_folder_hides_nothing() {
+    for (status, folder) in [("failed", "fix-relay"), ("completed", "fix-relay-2")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = ready();
+        let path = worktree(dir.path(), "fix-relay");
+        watch(&mut harness, &path);
+        prompt(&mut harness, 0, "clean up");
+        let named = dir.path().join(folder);
+        harness.update(json!({
+            "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "git",
+            "kind": "execute", "status": status,
+            "rawInput": {"command": format!("git worktree remove '{}'", named.display())},
+        }));
+        std::fs::remove_dir_all(&path).unwrap();
+        left(&mut harness, &path);
+        poll(&mut harness, Duration::from_secs(7));
+        assert_eq!(woken(&harness).len(), 1, "{status} {folder}");
+    }
 }
 
 #[test]

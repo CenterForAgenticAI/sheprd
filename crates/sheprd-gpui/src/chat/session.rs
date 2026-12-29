@@ -91,7 +91,8 @@ pub(crate) struct Session {
     pending: Vec<Pending>,
     // Connection preferences must never enter the reconnect resend queue.
     pods: bool,
-    pod_updates: Vec<CommandId>,
+    /// Commands whose answer shows nowhere.
+    quiet: Vec<CommandId>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
@@ -124,7 +125,7 @@ impl Session {
     pub(crate) fn begin(&mut self) {
         self.welcomed = false;
         self.pods = false;
-        self.pod_updates.clear();
+        self.quiet.clear();
     }
 
     pub(super) fn sync_pods(&mut self, on: bool, send: impl FnOnce(ClientMessage) -> Result<()>) {
@@ -135,11 +136,28 @@ impl Session {
         let command = Command::SetVirtualPods { on };
         if send(ClientMessage::Command { command, id }).is_ok() {
             self.pods = on;
-            if self.pod_updates.len() >= MAX_PENDING {
-                self.pod_updates.remove(0);
-            }
-            self.pod_updates.push(id);
+            self.expect_quietly(id);
         }
+    }
+
+    /// Sends `command`, which nobody waits on: it goes out on this
+    /// connection or not at all, and an older program's refusal is not shown.
+    pub(super) fn tell(
+        &mut self,
+        command: Command,
+        send: impl FnOnce(ClientMessage) -> Result<()>,
+    ) {
+        let id = CommandId::random();
+        if self.live() && send(ClientMessage::Command { command, id }).is_ok() {
+            self.expect_quietly(id);
+        }
+    }
+
+    fn expect_quietly(&mut self, id: CommandId) {
+        if self.quiet.len() >= MAX_PENDING {
+            self.quiet.remove(0);
+        }
+        self.quiet.push(id);
     }
 
     /// Seeds the session with a cached transcript loaded from disk before the
@@ -783,8 +801,8 @@ impl Session {
             ServerMessage::Ack { id, rejected } => {
                 // A previous-version host can decline the optional feature
                 // without showing a rejection for the user's last prompt.
-                if let Some(index) = self.pod_updates.iter().position(|pending| *pending == id) {
-                    self.pod_updates.swap_remove(index);
+                if let Some(index) = self.quiet.iter().position(|pending| *pending == id) {
+                    self.quiet.swap_remove(index);
                     return Ok(false);
                 }
                 if self.outline.refused(id) {

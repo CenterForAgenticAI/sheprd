@@ -333,6 +333,11 @@ fn a_deleted_worktree_is_an_update_and_other_words_about_one_are_not() {
         Automatic::headline(&deleted).as_deref(),
         Some("Worktree \u{201c}fix/relay\u{201d} was deleted")
     );
+    let closed = deleted.replace("was deleted", "had its space closed");
+    assert_eq!(
+        Automatic::headline(&closed).as_deref(),
+        Some("Worktree \u{201c}fix/relay\u{201d} had its space closed")
+    );
     let typed = format!("{header}\n\nWorktree \"fix/relay\" should be deleted.");
     assert_eq!(Automatic::of(&typed), None);
 }

@@ -313,6 +313,13 @@ pub enum Command {
     WatchWorktree {
         worktree: crate::StartedWorktree,
     },
+    /// Sheprd closed the space in `folder`, or deleted its worktree: tells
+    /// the agent when this chat made it, and is ignored otherwise. Sent by
+    /// the app and the remote control daemon, never by a phone itself;
+    /// programs before it refuse it as [`Rejection::Unsupported`].
+    SpaceLeft {
+        folder: std::path::PathBuf,
+    },
     /// How the automatic move this chat's agent asked for ended: wakes the
     /// agent to go on. Sent only over the local attach socket; programs
     /// before it refuse it as [`Rejection::Unsupported`].

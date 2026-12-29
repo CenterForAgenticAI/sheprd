@@ -661,6 +661,13 @@ impl SheprdWindow {
     ) {
         self.forget_kept_removal(scope, id);
         let host = Host::of(scope);
+        let folder = cx
+            .try_global::<Store>()
+            .and_then(|store| store.kept_workspace(scope, id))
+            .map(|workspace| workspace.cwd.clone());
+        if let Some(folder) = folder {
+            self.tell_space_left(scope, &folder);
+        }
         let tabs = Store::update(cx, |store| store.forget_kept(scope, id));
         let closed: Vec<String> = tabs.iter().map(|tab| tab.id.to_string()).collect();
         crate::notification_mutes::Mutes::update(cx, |mutes| {
@@ -689,6 +696,15 @@ impl SheprdWindow {
         self.refresh_core_session(cx);
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Has the chats on the host of `scope` hear that the space in `folder`
+    /// was closed: one whose agent made that worktree tells it.
+    pub(crate) fn tell_space_left(&mut self, scope: &Scope, folder: &str) {
+        let host = (self.endpoints.iter()).find(|host| crate::browser::scope(host) == *scope);
+        if let Some(host) = host {
+            self.chats.space_left(&host.connection.target, folder);
+        }
     }
 
     /// Closes the kept workspace `id` of `scope` when it has no tab left and no

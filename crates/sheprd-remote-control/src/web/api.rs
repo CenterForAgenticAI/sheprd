@@ -430,6 +430,7 @@ pub(super) async fn command(
         | Command::MessageWorker { .. }
         | Command::HoldStartedChat { .. }
         | Command::WatchWorktree { .. }
+        | Command::SpaceLeft { .. }
         | Command::HearMove { .. }
         | Command::SetShared { .. } => {
             return Err(ApiError::Invalid("local chats only"));

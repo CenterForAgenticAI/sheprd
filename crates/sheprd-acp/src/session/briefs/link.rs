@@ -7,7 +7,7 @@
 use std::{
     io::{BufReader, BufWriter, Write},
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -23,15 +23,15 @@ const FIRST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(60);
 const CONNECT: Duration = Duration::from_secs(5);
 
-/// Where the creator listens now.
+/// Where the creator listens now, and what it is told.
 #[derive(Clone, Debug)]
-pub(super) struct Link(Arc<Mutex<EndpointId>>);
+pub(in crate::session) struct Link(Arc<Mutex<(EndpointId, StartedChat)>>);
 
 impl Link {
     /// Starts holding on to the chat at `creator` as `chat`, on a thread that
     /// lasts as long as the program.
     pub(super) fn start(creator: EndpointId, chat: StartedChat) -> Self {
-        let link = Self(Arc::new(Mutex::new(creator)));
+        let link = Self(Arc::new(Mutex::new((creator, chat))));
         let followed = link.clone();
         // Without the thread the creator only misses that this chat closed.
         let _ = std::thread::Builder::new()
@@ -39,7 +39,8 @@ impl Link {
             .spawn(move || {
                 let mut wait = FIRST;
                 loop {
-                    if let Some(address) = endpoint_address(&followed.endpoint()) {
+                    let (creator, chat) = followed.lock().clone();
+                    if let Some(address) = endpoint_address(&creator) {
                         match hold(&address, &chat) {
                             Ok(Held::Lost) => wait = FIRST,
                             Ok(Held::Refused) | Err(_) => {}
@@ -53,16 +54,20 @@ impl Link {
         link
     }
 
-    /// The creator runs at `endpoint` since.
+    /// The creator runs at `endpoint` since, and gave the chat more to do.
     pub(super) fn address(&self, endpoint: EndpointId) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = endpoint;
+        let mut link = self.lock();
+        link.0 = endpoint;
+        link.1.finished = false;
     }
 
-    fn endpoint(&self) -> EndpointId {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    /// The chat reported its task finished.
+    pub(super) fn finished(&self) {
+        self.lock().1.finished = true;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, (EndpointId, StartedChat)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

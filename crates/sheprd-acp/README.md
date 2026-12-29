@@ -746,12 +746,17 @@ that it ended (`session/briefs/children.rs`). One that is back within six
 seconds was not closed. The update says whether the task was reported finished
 and whether the folder was deleted too.
 
-A worktree the agent makes with `sheprd worktree create --yes` is watched as
-well (`Command::WatchWorktree`), with or without a chat in it: the parent looks
-every five seconds whether its folder is still there, also after it was
-continued. What is closed or deleted together makes one update, and what the
-agent removed itself in the same turn makes none. Closing a worktree's space
-while keeping its folder is told only through the chats that ran in it.
+A worktree the agent makes with `sheprd worktree create --yes` is known to the
+parent as well (`Command::WatchWorktree`), with or without a chat in it, also
+after it was continued. When Sheprd closes the worktree's space or deletes it,
+the app tells every chat it is attached to on that host, and the phone service
+every chat on its own computer (`Command::SpaceLeft`); only the one that made
+the worktree takes notice. The agent hears whether the folder is still there.
+As a fallback, for a worktree deleted without Sheprd or by an app not connected
+to the parent, the parent looks once a minute whether the folder is gone.
+
+What is closed or deleted together makes one update. What the agent removed
+itself in the same turn makes none.
 
 Reports go over the parent's local socket, so a worker on another host does not
 send any. A parent that was closed and continued has another socket, which its

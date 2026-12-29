@@ -206,6 +206,11 @@ impl<R: FnMut(Update)> Session<R> {
         let state = ended.state;
         reporter.ended = None;
         reporter.failed = state == WorkerState::Failed;
+        if state == WorkerState::Finished
+            && let Some(link) = &self.briefs.link
+        {
+            link.finished();
+        }
         let text = self.last_words(state);
         let report = self.worker_report(state, text, running);
         // The brief is done: what the person asks here next is theirs. A

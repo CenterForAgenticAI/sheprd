@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 import uuid
@@ -500,10 +501,29 @@ def watch_worktrees(response):
                 "worktree": {"path": tree["path"], "branch": tree.get("branch")}}})
         data = b"".join(len(frame).to_bytes(4, "little") + frame
                         for frame in (json.dumps(frame).encode() for frame in frames))
+        waiting = {frame["id"] for frame in frames[1:]}
         acp = shutil.which("sheprd-acp") or os.path.expanduser("~/.herdr/bin/sheprd-acp")
-        subprocess.run([acp, "connect", chat], input=data, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=5, check=False)
-    except (OSError, KeyError, TypeError, subprocess.SubprocessError):
+        relay = subprocess.Popen([acp, "connect", chat], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        timer = threading.Timer(5, relay.kill)
+        timer.start()
+        try:
+            relay.stdin.write(data)
+            relay.stdin.flush()
+            # Closing the input ends the connection, so it stays open until
+            # the chat answered every command.
+            while waiting:
+                size = relay.stdout.read(4)
+                if len(size) < 4:
+                    break
+                message = json.loads(relay.stdout.read(int.from_bytes(size, "little")))
+                if message.get("type") == "ack":
+                    waiting.discard(message.get("id"))
+        finally:
+            timer.cancel()
+            relay.kill()
+            relay.communicate()
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
         pass
 
 

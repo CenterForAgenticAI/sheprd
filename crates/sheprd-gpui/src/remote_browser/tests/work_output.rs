@@ -387,6 +387,30 @@ fn remote_teleport_replies_read_as_in_the_full_cli() {
     assert_eq!(status, 4);
 }
 
+/// A relay to a chat that takes its time: it keeps what it was sent only if
+/// its input is still open when it answers, as the chat drops a client that
+/// left.
+#[cfg(unix)]
+const RELAY: &str = r#"#!/usr/bin/env python3
+import json, os, select, sys
+out = os.environ["OUT"]
+open(out + ".args", "w").write(" ".join(sys.argv[1:]))
+def frame():
+    size = sys.stdin.buffer.read(4)
+    return size + sys.stdin.buffer.read(int.from_bytes(size, "little"))
+def answer(message):
+    data = json.dumps(message).encode()
+    sys.stdout.buffer.write(len(data).to_bytes(4, "little") + data)
+    sys.stdout.buffer.flush()
+sent = frame() + (command := frame())
+answer({"type": "welcome"})
+if select.select([sys.stdin], [], [], 0.3)[0]:
+    sys.exit("left before the answer")
+open(out, "wb").write(sent)
+answer({"type": "ack", "id": json.loads(command[4:])["id"]})
+sys.stdin.buffer.read()
+"#;
+
 /// The chat an agent runs in hears of the worktrees it made, over the
 /// program that relays to its socket.
 #[cfg(unix)]
@@ -395,11 +419,7 @@ fn a_created_worktree_is_named_to_the_callers_chat() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let relay = dir.path().join("sheprd-acp");
-    std::fs::write(
-        &relay,
-        "#!/bin/sh\necho \"$@\" > \"$OUT.args\"\ncat > \"$OUT\"\n",
-    )
-    .unwrap();
+    std::fs::write(&relay, RELAY).unwrap();
     std::fs::set_permissions(&relay, std::fs::Permissions::from_mode(0o700)).unwrap();
     let response = r#"{"status":"work","reply":{"kind":"worktrees","worktrees":[{"host":"box","workspace":"w","path":"/w/fix","branch":"fix","linked":true}]}}"#;
     let program = format!(

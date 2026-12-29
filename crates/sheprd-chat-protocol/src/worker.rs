@@ -78,6 +78,9 @@ impl WorkerMessage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StartedChat {
     pub endpoint: EndpointId,
+    /// It reported its task finished. A creator that restarts forgets that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finished: bool,
     /// The folder it runs in.
     pub folder: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]

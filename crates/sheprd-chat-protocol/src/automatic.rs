@@ -246,13 +246,19 @@ fn worker_row(line: &str) -> Option<String> {
     ))
 }
 
-/// The first sentence of the line that tells of a deleted worktree.
+/// The first sentence of the line that tells of a worktree deleted, or left
+/// without its space.
 fn worktree_row(line: &str) -> Option<String> {
     let (branch, rest) = line.strip_prefix("Worktree \"")?.split_once('"')?;
-    rest.starts_with(" was deleted.").then(|| {
-        one_line(
-            &format!("Worktree \u{201c}{branch}\u{201d} was deleted"),
-            MAX_ROW,
-        )
-    })
+    let what = ["was deleted", "had its space closed"]
+        .into_iter()
+        .find(|what| {
+            rest.strip_prefix(' ')
+                .and_then(|rest| rest.strip_prefix(what))
+                .is_some_and(|rest| rest.starts_with('.'))
+        })?;
+    Some(one_line(
+        &format!("Worktree \u{201c}{branch}\u{201d} {what}"),
+        MAX_ROW,
+    ))
 }
