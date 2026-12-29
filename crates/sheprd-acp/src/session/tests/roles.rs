@@ -301,6 +301,7 @@ fn dropping_the_owner_prompt_does_not_make_an_active_role_pending_again() {
                 None,
                 vec![],
                 Some(sheprd_chat_protocol::Guest::new("Bob", "tma")),
+                role::PromptRole::Skip,
             );
         } else {
             set(&mut h, None);
@@ -308,6 +309,22 @@ fn dropping_the_owner_prompt_does_not_make_an_active_role_pending_again() {
         let roles = h.transcript().roles.as_ref().unwrap();
         assert_eq!(roles.at(reply), Some(&auditor().role));
     }
+}
+
+#[test]
+fn a_prepared_prompt_sent_as_the_next_turn_keeps_its_role_after_a_clear() {
+    let mut h = ready();
+    set(&mut h, Some(auditor()));
+    let first = prompt(&mut h, 0, "start");
+    let prepared = h.session.outgoing("follow up", &[], None, false).unwrap();
+    set(&mut h, None);
+    h.respond(first, json!({"stopReason":"end_turn"}));
+    h.session.send_outgoing(prepared);
+    let delayed = h.transcript().last_entry_id().unwrap();
+    let roles = h.transcript().roles.as_ref().unwrap();
+    assert_eq!(roles.at(delayed), Some(&auditor().role));
+    assert_eq!(roles.current(), None);
+    assert!(h.session.picks.role_pending);
 }
 
 #[test]

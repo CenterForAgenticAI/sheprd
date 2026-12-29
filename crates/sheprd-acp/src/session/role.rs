@@ -4,11 +4,19 @@
 //! is continued.
 
 use sheprd_chat_protocol::{
-    Change, EntryId, OptionCategory, OptionKind, OptionValue, Rejection, RoleBrief, Setting,
+    Change, EntryId, OptionCategory, OptionKind, OptionValue, Rejection, Role, RoleBrief, Setting,
     Settings, Transcript,
 };
 
 use super::{Session, Update, known::Deferred};
+
+/// A guest or command leaves the pending pick alone. An owner prompt
+/// can explicitly carry no role, even if one is picked before delivery.
+#[derive(Debug)]
+pub(super) enum PromptRole {
+    Skip,
+    Owner(Option<Role>),
+}
 
 /// Recover the role from history only for chats that can take a role.
 pub(super) fn seed(transcript: &mut Transcript, told: &mut crate::context::Told) {
@@ -96,20 +104,53 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    /// Guests and slash commands skip the role note. Keep the selected badge
-    /// but move a still-unused switch past this prompt for every client.
-    pub(super) fn role_for_prompt(&mut self, prompt: EntryId, skips_role: bool) {
-        if !skips_role {
-            self.picks.role_pending = false;
+    pub(super) fn prompt_role(&self, skip: bool) -> PromptRole {
+        if skip {
+            PromptRole::Skip
+        } else {
+            PromptRole::Owner(
+                self.transcript
+                    .roles
+                    .as_ref()
+                    .and_then(|r| r.current())
+                    .cloned(),
+            )
+        }
+    }
+
+    /// A steer can wait for a hook or fall back to the next turn. Record
+    /// what went with it and keep any newer pick for the following prompt.
+    pub(super) fn role_for_prompt(&mut self, prompt: EntryId, prepared: PromptRole) {
+        let Some(roles) = &self.transcript.roles else {
             return;
-        }
-        if self.picks.role_pending
-            && let Some(mut roles) = self.transcript.roles.clone()
-            && let Some(last) = roles.stretches.last_mut()
-        {
-            last.after = Some(prompt);
-            self.emit(Change::Roles { roles });
-        }
+        };
+        let updated = match prepared {
+            PromptRole::Skip => {
+                if !self.picks.role_pending {
+                    return;
+                }
+                let mut updated = roles.clone();
+                if let Some(last) = updated.stretches.last_mut() {
+                    last.after = Some(prompt);
+                }
+                updated
+            }
+            PromptRole::Owner(role) if role.as_ref() == roles.current() => {
+                self.picks.role_pending = false;
+                return;
+            }
+            PromptRole::Owner(role) => {
+                let mut updated = roles.clone();
+                if self.picks.role_pending {
+                    updated.stretches.pop();
+                }
+                updated.switch(role, self.transcript.last_entry_id());
+                updated.switch(roles.current().cloned(), Some(prompt));
+                self.picks.role_pending = true;
+                updated
+            }
+        };
+        self.emit(Change::Roles { roles: updated });
     }
 
     /// At startup, merge these choices into the ordered settings queue,

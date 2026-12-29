@@ -24,6 +24,7 @@ pub(super) struct Outgoing {
     /// its own path, for hook-based steering.
     pub(super) hook_text: String,
     pub(super) images: Vec<sheprd_chat_protocol::Image>,
+    pub(super) role: super::role::PromptRole,
     pub(super) sent: Option<String>,
     pub(super) shown: String,
 }
@@ -550,6 +551,7 @@ impl<R: FnMut(Update)> Session<R> {
             automated,
             blocks,
             files: attachments.len(),
+            role: self.prompt_role(command || guest.is_some()),
             guest,
             handoff,
             hook_text: hook_parts.join("\n\n"),
@@ -605,6 +607,7 @@ impl<R: FnMut(Update)> Session<R> {
             handoff,
             hook_text: _,
             images,
+            role,
             sent,
             shown,
         } = outgoing;
@@ -614,7 +617,7 @@ impl<R: FnMut(Update)> Session<R> {
                 && guest.is_none()
                 && sheprd_chat_protocol::Automatic::of(&shown).is_some());
         let note = sent.clone();
-        self.show_prompt(&shown, files, sent, images, guest.clone());
+        self.show_prompt(&shown, files, sent, images, guest.clone(), role);
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
             // Only the session knows which text came from the composer. For
@@ -677,14 +680,14 @@ impl<R: FnMut(Update)> Session<R> {
         sent: Option<String>,
         images: Vec<sheprd_chat_protocol::Image>,
         guest: Option<sheprd_chat_protocol::Guest>,
+        role: super::role::PromptRole,
     ) {
         self.end_agent_text();
-        let skips_role = guest.is_some() || (sent.is_none() && self.runs_command(shown));
         let mut prompt = self.projector.prompt(shown, files, sent);
         if let Change::Push { entry } = &mut prompt
             && let sheprd_chat_protocol::EntryKind::User { guest: by, .. } = &mut entry.kind
         {
-            self.role_for_prompt(entry.id, skips_role);
+            self.role_for_prompt(entry.id, role);
             *by = guest;
         }
         self.emit(prompt);
