@@ -139,6 +139,7 @@ fn stream0_frames_roundtrip_over_length_prefixed_wire() {
                 resume_session_id: Some("sess-1".into()),
                 continue_from: None,
                 find_file: Some("/tmp/find.json".into()),
+                pi_program: Some(PiProgram::PiBolt),
             },
         }),
         ClientFrame::Request(Request {
@@ -196,6 +197,7 @@ fn server_frames_and_state_snapshot_roundtrip() {
         workspace_id: Some("space-1".into()),
         cwd: "/work".into(),
         agent: Agent::Codex,
+        pi_program: None,
         adapter: 1,
         session_id: Some("sess-99".into()),
         title: Some("Refactor store".into()),

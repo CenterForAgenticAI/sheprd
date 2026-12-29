@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sheprd_chat_protocol::PiProgram;
+
 /// The first line of Sheprd's managed `sheprd/config-gpui.toml`, which it
 /// rewrites at every launch and never reads. A file without it is a
 /// personal config from before `config-gpui.local.toml`, which Sheprd moves
@@ -131,6 +133,109 @@ fn temporary(dir: &Path, text: &str) -> io::Result<tempfile::NamedTempFile> {
     file.write_all(text.as_bytes())?;
     file.as_file().sync_all()?;
     Ok(file)
+}
+
+/// Why the pi-program settings could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// The settings directory could not be located.
+    #[error("failed to locate the settings directory")]
+    ConfigDir(#[from] crate::local_path::PathError),
+    /// A settings file could not be read.
+    #[error("failed to read settings file `{}`", .path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    /// A settings file is not valid TOML.
+    #[error("failed to parse settings file `{}`", .path.display())]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: Box<toml::de::Error>,
+    },
+}
+
+/// The pi-family program this host's Sheprd settings start new Pi chats
+/// with: `[chat] pi_program` from the user's overrides, then the managed
+/// file, then a legacy personal config. `Ok(None)` when unset or not a
+/// known program, which starts the first installed one; `Err` when a
+/// settings file exists but cannot be read or parsed. The hub and the
+/// isolated bots read the key through this resolver; the desktop app reads
+/// the same `[chat] pi_program` through its serde `ChatConfig`, so the two
+/// readers must agree on what the key means.
+pub fn chat_pi_program() -> Result<Option<PiProgram>, SettingsError> {
+    let dir = crate::local_path::config_dir()?;
+    chat_pi_program_at(&dir.join("config-gpui.toml"))
+}
+
+/// [`chat_pi_program`] for the settings file at `path`.
+pub fn chat_pi_program_at(path: &Path) -> Result<Option<PiProgram>, SettingsError> {
+    fn name(doc: &toml::Table) -> Option<String> {
+        doc.get("chat")?
+            .as_table()?
+            .get("pi_program")?
+            .as_str()
+            .map(str::to_owned)
+    }
+    let (overrides, settings) = settings_tables(path)?;
+    Ok(overrides
+        .as_ref()
+        .and_then(name)
+        .or_else(|| settings.as_ref().and_then(name))
+        .and_then(|found| PiProgram::from_name(&found)))
+}
+
+/// The overrides beside the settings at `path`, then those settings. When
+/// neither exists, a legacy personal config in the old directory stands in.
+/// A file that exists but cannot be read or parsed is an error, not an
+/// absence.
+fn settings_tables(
+    path: &Path,
+) -> Result<(Option<toml::Table>, Option<toml::Table>), SettingsError> {
+    let (overrides, settings) = settings_paths(path);
+    Ok((table(&overrides)?, table(&settings)?))
+}
+
+/// The same two tables for a reader that treats settings it cannot read as
+/// unset: each file is read on its own, so a broken one never hides what the
+/// other says.
+pub fn readable_tables(path: &Path) -> (Option<toml::Table>, Option<toml::Table>) {
+    let (overrides, settings) = settings_paths(path);
+    (
+        table(&overrides).ok().flatten(),
+        table(&settings).ok().flatten(),
+    )
+}
+
+/// The overrides and settings files that apply for the settings at `path`.
+fn settings_paths(path: &Path) -> (PathBuf, PathBuf) {
+    let overrides = overrides_path(path);
+    let exists = fs::symlink_metadata(&overrides).is_ok() || fs::symlink_metadata(path).is_ok();
+    if !exists
+        && let Some(legacy_dir) = path
+            .parent()
+            .and_then(crate::local_path::legacy_config_dir_for)
+    {
+        let legacy = legacy_dir.join("config-gpui.toml");
+        return (overrides_path(&legacy), legacy);
+    }
+    (overrides, path.to_path_buf())
+}
+
+/// The settings file at `path`, `None` when there is none.
+fn table(path: &Path) -> Result<Option<toml::Table>, SettingsError> {
+    let text = read(path).map_err(|source| SettingsError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    text.map(|text| text.parse::<toml::Table>())
+        .transpose()
+        .map_err(|source| SettingsError::Parse {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })
 }
 
 #[cfg(test)]

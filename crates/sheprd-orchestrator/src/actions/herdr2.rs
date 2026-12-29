@@ -173,6 +173,9 @@ pub(super) fn launch(
         name,
         model: request.model.as_deref(),
         prompt: None,
+        // Left unset on purpose: an automated run carries its own model and
+        // prompt; the interactive chat's pi build choice is not applied.
+        pi_program: None,
     };
     // From the launch intent onward, a lost reply can mean the agent is
     // already working. Keep its checkout and receipt; never replay a prompt.
@@ -249,6 +252,7 @@ pub(super) fn inspect(
         name: &session.agent_name,
         model: run.model.as_deref(),
         prompt: None,
+        pi_program: None,
     };
     let expected = match &session.pane {
         Pane::Herdr2 { terminal } => Some(terminal.as_str()),

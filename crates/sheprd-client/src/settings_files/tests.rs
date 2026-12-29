@@ -23,6 +23,62 @@ fn a_missing_file_reads_as_none() {
 }
 
 #[test]
+fn chat_pi_program_prefers_overrides_then_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.toml");
+    fs::write(&path, "[chat]\npi_program = \"pig\"\n").unwrap();
+    assert_eq!(chat_pi_program_at(&path).unwrap(), Some(PiProgram::Pig));
+
+    fs::write(overrides_path(&path), "[chat]\npi_program = \"pi-bolt\"\n").unwrap();
+    assert_eq!(chat_pi_program_at(&path).unwrap(), Some(PiProgram::PiBolt));
+}
+
+#[test]
+fn chat_pi_program_is_none_when_unset_or_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.toml");
+    assert_eq!(chat_pi_program_at(&path).unwrap(), None);
+    fs::write(&path, "[chat]\npi_program = \"nope\"\n").unwrap();
+    assert_eq!(chat_pi_program_at(&path).unwrap(), None);
+}
+
+#[test]
+fn chat_pi_program_falls_back_to_a_legacy_personal_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sheprd").join("config-gpui.toml");
+    let legacy = dir.path().join("herdr").join("config-gpui.toml");
+    fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    fs::write(&legacy, "[chat]\npi_program = \"pi-bolt\"\n").unwrap();
+    assert_eq!(chat_pi_program_at(&path).unwrap(), Some(PiProgram::PiBolt));
+
+    // Sheprd's own files existing ends the legacy fallback, overrides win.
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(overrides_path(&path), "[chat]\npi_program = \"pig\"\n").unwrap();
+    assert_eq!(chat_pi_program_at(&path).unwrap(), Some(PiProgram::Pig));
+}
+
+#[test]
+fn chat_pi_program_reports_a_parse_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.toml");
+    fs::write(&path, "[chat\npi_program = \"pig\"").unwrap();
+    let error = chat_pi_program_at(&path).unwrap_err();
+    assert!(matches!(error, SettingsError::Parse { .. }));
+    assert!(std::error::Error::source(&error).is_some());
+}
+
+#[test]
+fn chat_pi_program_reports_a_read_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.toml");
+    // A directory where the settings file belongs fails to read as text.
+    fs::create_dir(&path).unwrap();
+    let error = chat_pi_program_at(&path).unwrap_err();
+    assert!(matches!(error, SettingsError::Read { .. }));
+    assert!(std::error::Error::source(&error).is_some());
+}
+
+#[test]
 fn create_refuses_an_existing_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");

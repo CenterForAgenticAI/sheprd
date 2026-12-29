@@ -75,6 +75,10 @@ final class ChatChromeState {
     /// The latest prompt whole, a brief included, as the prompt panel shows it.
     private(set) var latestPromptFull: String?
     private(set) var latestTurnId: EntryId?
+    /// What the chat was started with, once known.
+    private(set) var firstPrompt: ChatTitle.Prompt?
+    /// Whether its row is loaded, so the chat can go to it.
+    private(set) var firstPromptLoaded = false
     @ObservationIgnored weak var controller: ChatTableController?
 
     func update(away: Bool, stickyPrompt: StickyPrompt?, topBarsHidden: Bool) {
@@ -115,6 +119,18 @@ final class ChatChromeState {
         if latestPrompt != prompt { latestPrompt = prompt }
         if latestPromptFull != full { latestPromptFull = full }
         if latestTurnId != turnId { latestTurnId = turnId }
+    }
+
+    func updateFirst(prompt: ChatTitle.Prompt?, loaded: Bool) {
+        if firstPrompt != prompt { firstPrompt = prompt }
+        if firstPromptLoaded != loaded { firstPromptLoaded = loaded }
+    }
+
+    /// The title ribbon of a chat called `title`, when it shows prompts.
+    func ribbon(title: String) -> ChatTitle.Ribbon? {
+        guard let latestPrompt, let latestTurnId else { return nil }
+        let latest = ChatTitle.Prompt(id: latestTurnId, line: latestPrompt, full: latestPromptFull ?? latestPrompt)
+        return ChatTitle.ribbon(title: title, first: firstPrompt, latest: latest)
     }
 
     /// A prompt's plain text as pinned, a brief's goal alone, and whole.

@@ -1,0 +1,16 @@
+/* /vm/: the recording and the screenshots of Sheprd VM. */
+.vm-film { margin: 2.5rem 0 0; scroll-margin-top: 5rem; }
+.vm-film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #120c08; border: 1px solid var(--rule); border-radius: 14px; box-shadow: 0 28px 60px -28px rgba(42, 22, 11, .45); }
+.vm-film figcaption { max-width: 44rem; margin: 1rem 0 0; font: 400 .92rem/1.6 var(--sans); color: var(--ink-2); }
+
+.vm-features { display: grid; gap: clamp(3rem, 7vw, 5rem); margin: clamp(3.5rem, 8vw, 5.5rem) 0; }
+.vm-feature { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: clamp(1.5rem, 5vw, 4rem); align-items: center; }
+.vm-feature h2 { margin: 0 0 .7rem; font: 600 clamp(1.5rem, 2.6vw, 2rem)/1.2 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
+.vm-feature p { margin: 0; font: 400 1rem/1.6 var(--sans); color: var(--ink-2); }
+.vm-feature strong { color: var(--ink); }
+.vm-feature img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 14px; }
+.vm-feature-tall img { max-width: 24rem; justify-self: center; }
+@media (max-width: 52rem) {
+  .vm-feature { grid-template-columns: minmax(0, 1fr); }
+  .vm-feature-tall img { max-width: 20rem; justify-self: start; }
+}

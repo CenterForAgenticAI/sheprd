@@ -282,6 +282,12 @@ final class UIKitListTests: XCTestCase {
         controller.view.layoutIfNeeded()
         controller.table.layoutIfNeeded()
 
+        // A title cut from the latest prompt gives way to the first one.
+        let ribbon = chrome.ribbon(title: "Second turn…")
+        XCTAssertEqual(ribbon?.title, "First turn prompt")
+        XCTAssertEqual(ribbon?.latest.id, 3)
+        XCTAssertTrue(chrome.firstPromptLoaded)
+
         // Initially scrolled to the bottom of turn 2 -> turn 2's prompt sticks.
         XCTAssertEqual(chrome.stickyPrompt, StickyPrompt(turnId: 3, text: "Second turn prompt"))
 

@@ -2,8 +2,11 @@
 //! switch to another installed agent later, as the desktop's chats do.
 
 use super::{Error, Hub, Result, on_core};
-use sheprd_chat_protocol::{Agent, find};
-use sheprd_client::agent_choice::{self, AgentChoice};
+use sheprd_chat_protocol::{Agent, PiProgram, find};
+use sheprd_client::{
+    agent_choice::{self, AgentChoice},
+    settings_files::SettingsError,
+};
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
@@ -18,6 +21,9 @@ pub(crate) struct Launcher {
     pub(crate) choice: AgentChoice,
     /// The file a finder's chat looks with.
     pub(crate) find: Option<String>,
+    /// The pi-family program a Pi chat starts, from this host's `[chat]
+    /// pi_program`; `None` starts the first installed program.
+    pub(crate) pi_program: Option<PiProgram>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,9 +94,11 @@ impl Asked {
 }
 
 impl Hub {
-    /// The program new chats run, asked once whether it offers the choice.
-    pub(super) async fn launcher(&self) -> Result<Launcher> {
+    /// The program `agent`'s new chat runs, asked once whether it offers the
+    /// choice.
+    pub(super) async fn launcher(&self, agent: Agent) -> Result<Launcher> {
         let program = self.program().ok_or(Error::ProgramMissing)?;
+        let pi_program = pi_program(agent, sheprd_client::settings_files::chat_pi_program())?;
         let asked = &self.asked;
         let path = program.clone();
         let modified = on_core(move || Ok(modified(&path))).await?;
@@ -100,6 +108,7 @@ impl Hub {
                 choice,
                 find: None,
                 continuation: None,
+                pi_program,
             });
         }
         let path = program.clone();
@@ -110,13 +119,14 @@ impl Hub {
             choice,
             find: None,
             continuation: None,
+            pi_program,
         })
     }
 
     /// [`Self::launcher`] for a finder that looks with `file`; a program
     /// that predates finders would refuse it, so its chat goes without.
-    pub(super) async fn finder(&self, file: Option<&Path>) -> Result<Launcher> {
-        let mut launcher = self.launcher().await?;
+    pub(super) async fn finder(&self, agent: Agent, file: Option<&Path>) -> Result<Launcher> {
+        let mut launcher = self.launcher(agent).await?;
         if let Some(file) = file.and_then(Path::to_str) {
             let program = launcher.program.clone();
             let offers = on_core(move || Ok(agent_choice::offers(&program, find::FILE_OPTION)));
@@ -125,6 +135,21 @@ impl Hub {
             }
         }
         Ok(launcher)
+    }
+}
+
+/// The pi choice `agent`'s new chat carries. Another agent's chat only needs
+/// it to switch to Pi later, so settings that cannot be read do not stop it.
+fn pi_program(
+    agent: Agent,
+    choice: std::result::Result<Option<PiProgram>, SettingsError>,
+) -> Result<Option<PiProgram>> {
+    match choice {
+        Err(error) if agent != Agent::Pi => {
+            tracing::warn!(%error, "Could not read the pi program choice for a new chat");
+            Ok(None)
+        }
+        choice => Ok(choice?),
     }
 }
 

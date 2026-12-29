@@ -239,6 +239,7 @@ impl Index {
         path: &Path,
         before: EntryId,
         exclude: &BTreeSet<EntryId>,
+        is_brief: impl Fn(&str) -> bool,
     ) -> Result<(Vec<OutlineTurn>, Option<OutlineGap>), Error> {
         let mut turns: Vec<(Span, Option<Span>)> = Vec::new();
         // Whether the next reply is the last turn's: the one that came
@@ -274,7 +275,7 @@ impl Index {
             .flat_map(|(prompt, reply)| std::iter::once(prompt).chain(reply))
             .collect();
         let (entries, _) = read_spans(path, &mut spans)?;
-        let mut turns = outline::turns(&entries);
+        let mut turns = outline::turns_with_briefs(&entries, |_, text| is_brief(text));
         outline::bound_summaries(&mut turns, MAX_OUTLINE_SUMMARIES);
         let gap = turns
             .first()
