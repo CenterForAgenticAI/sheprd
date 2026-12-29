@@ -113,8 +113,8 @@ fn second_workspace(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
             pane.tab_id = "w2:t2".into();
             pane.workspace_id = "w2".into();
             snapshot.panes.push(pane);
-            let group = view.active_group().unwrap();
-            view.ensure_layout().unwrap().follow_terminal(group);
+            let layout = view.ensure_layout().unwrap();
+            layout.follow_terminal(layout.active());
             window.focus(&view.focus, cx);
             view.observe_recent_focus(window, cx);
             let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
@@ -122,6 +122,86 @@ fn second_workspace(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
             snapshot.focused_tab_id = Some("w2:t2".into());
             snapshot.focused_pane_id = Some("w2:p2".into());
             view.observe_recent_focus(window, cx);
+        })
+    });
+}
+
+#[gpui::test]
+fn pane_link_waits_for_the_workspace_and_restores_the_named_split(cx: &mut TestAppContext) {
+    let (view, cx, tab) = window_with_split(cx, &["t1", "t2"]);
+    second_workspace(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            // Only the saved layout knows this tab, with t1 active by default.
+            view.core_terminals.tabs.remove(&tab);
+            let target = crate::chat::screen_link::target("sheprd://chat/t2").unwrap();
+            view.open_place(None, &target, window, cx);
+            view.reveal_linked_pane(window, cx);
+            assert_eq!(view.browser_key().unwrap().1, "w2");
+            assert!(view.focus.is_focused(window));
+            let focus = view.pending_navigation.take();
+            assert_eq!(focus, Some(crate::NavigationTarget::Workspace("w1".into())));
+            view.live.activation = Some(crate::state::SurfaceActivation {
+                request: "link".into(),
+                boot: "boot-v1".into(),
+                revision: None,
+                failed: false,
+                focus,
+                active: true,
+            });
+            view.reveal_linked_pane(window, cx);
+            assert!(view.core_terminals.pending_link.is_some());
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.focused_workspace_id = Some("w1".into());
+            snapshot.focused_tab_id = Some("w1:t1".into());
+            snapshot.focused_pane_id = Some("w1:p1".into());
+            let activation = view.live.activation.as_mut().unwrap();
+            activation.revision = Some(7);
+            activation.focus = None;
+            // Reuse the fixture's scripted views rather than starting a backend.
+            view.load_core_tab(tab, cx);
+            assert_eq!(view.core_tab_active_terminal(tab), Some(id("t1")));
+            view.sync_core_tabs(window, cx);
+            view.reveal_linked_pane(window, cx);
+            assert_eq!(
+                view.group_shown(view.active_group().unwrap(), cx),
+                Shown::Page(tab)
+            );
+            assert_eq!(view.core_command_pane(window, cx), Some((tab, id("t2"))));
+        })
+    });
+}
+
+#[gpui::test]
+fn a_legacy_workspace_link_waits_for_the_snapshot_but_not_a_reconnect(cx: &mut TestAppContext) {
+    let (view, cx, _) = window_with_split(cx, &["t1", "t2"]);
+    second_workspace(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.supports_surface = false;
+            assert!(view.show_local_core_terminal(&id("t2"), window, cx));
+            view.pending_navigation = None;
+            view.reveal_linked_pane(window, cx);
+            assert!(view.core_terminals.pending_link.is_some());
+            view.selection_epoch += 1;
+            view.reveal_linked_pane(window, cx);
+            assert!(view.core_terminals.pending_link.is_none());
+        })
+    });
+}
+
+#[gpui::test]
+fn a_newer_navigation_cancels_a_waiting_pane_link(cx: &mut TestAppContext) {
+    let (view, cx, tab) = window_with_split(cx, &["t1", "t2"]);
+    second_workspace(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.show_local_core_terminal(&id("t2"), window, cx));
+            assert!(view.core_terminals.pending_link.is_some());
+            view.pending_navigation = Some(crate::NavigationTarget::Pane("w2:p2".into()));
+            view.reveal_linked_pane(window, cx);
+            assert!(view.core_terminals.pending_link.is_none());
+            assert_eq!(view.core_tab_active_terminal(tab), Some(id("t1")));
         })
     });
 }

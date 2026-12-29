@@ -213,6 +213,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         crate::library::service::Service::install(cx);
         crate::roles::Store::install(cx);
         crate::text_shortcuts::Store::install(cx);
+        if !demo {
+            crate::text_shortcuts::approved::Approved::install(cx);
+        }
         if !demo && primary {
             crate::text_shortcuts::ensure_prompt_files(cx);
         }

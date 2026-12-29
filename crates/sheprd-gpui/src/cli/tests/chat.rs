@@ -148,6 +148,7 @@ fn chat_new_names_a_built_in_agent() {
         assert_eq!(
             command(&["chat", "new", agent.name()]),
             ControlCommand::Chat(ChatCommand::New {
+                model: None,
                 no_push: false,
                 agent: Some(*agent),
                 pane: None,
@@ -158,6 +159,7 @@ fn chat_new_names_a_built_in_agent() {
     assert_eq!(
         command(&["chat", "new", "--pane", "w1:p2", "codex"]),
         ControlCommand::Chat(ChatCommand::New {
+            model: None,
             no_push: false,
             agent: Some(sheprd_chat_protocol::Agent::Codex),
             pane: Some("w1:p2".into()),
@@ -172,6 +174,7 @@ fn chat_new_names_a_built_in_agent() {
     assert_eq!(
         command(&["chat", "new", "--pane", "w1:p2"]),
         ControlCommand::Chat(ChatCommand::New {
+            model: None,
             no_push: false,
             agent: None,
             pane: Some("w1:p2".into()),

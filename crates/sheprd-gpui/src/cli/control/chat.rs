@@ -21,6 +21,8 @@ pub enum ChatCommand {
         agent: Option<sheprd_chat_protocol::Agent>,
         /// The pane whose workspace and folder it starts in, else the caller's.
         pane: Option<String>,
+        /// A model for this chat alone, by id or display name.
+        model: Option<String>,
         /// A brief it starts with, as another agent's first prompt.
         brief: Option<BriefSource>,
         no_push: bool,
@@ -28,6 +30,8 @@ pub enum ChatCommand {
     NewSpace {
         agent: Option<sheprd_chat_protocol::Agent>,
         label: String,
+        /// A model for this chat alone, by id or display name.
+        model: Option<String>,
         brief: Option<BriefSource>,
         no_push: bool,
         /// The host to create the space on, by ID or label; absent, the
@@ -273,6 +277,7 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             let space = args.text_option("--new-space")?;
             let host = args.text_option("--host")?;
             let no_push = args.flag("--no-push");
+            let model = args.text_option("--model")?;
             let brief = brief(args)?;
             if no_push && brief.is_none() {
                 return Err(CliError::MissingArgument {
@@ -292,6 +297,7 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 return Ok(ChatCommand::NewSpace {
                     agent,
                     label,
+                    model,
                     brief,
                     no_push,
                     host,
@@ -306,6 +312,7 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             return Ok(ChatCommand::New {
                 agent,
                 pane,
+                model,
                 brief,
                 no_push,
             });

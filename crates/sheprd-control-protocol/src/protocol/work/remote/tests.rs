@@ -61,6 +61,7 @@ fn a_new_chat_travels_as_work_with_room_for_its_brief() {
     let operation = WorkOp::Chat {
         chat: Box::new(ChatOp::New {
             agent: None,
+            model: Some("sonnet".into()),
             pane: None,
             prompt: Some("x".repeat(64 * 1024)),
             no_push: true,

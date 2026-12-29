@@ -655,6 +655,7 @@ what Sheprd shows or keeps.
 | To | Run |
 | --- | --- |
 | See which computers have the agents' own commit signing key, or offer the person its settings | `sheprd signing status`, `sheprd signing open` |
+| Make that key when there is none, once the person said yes | `sheprd signing create` |
 | List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` (`--auth keys --header NAME --param NAME` for secret headers and URL parameters, `--auth bearer\|client-credentials\|none`, or `--client-id ID --scope SCOPES` for an own OAuth app) or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | Show iOS Simulators live beside the chat, one or several, when the person wants to see or try the app | On the Mac: `sheprd simulator list`, `sheprd simulator open "iPhone 17"` (`--beside` only when they ask for a split), then `sheprd simulator stop NAME` for those you opened |
@@ -713,6 +714,7 @@ what Sheprd shows or keeps.
 | Start another agent like yourself, in a chat (see [Starting another agent](#starting-another-agent)) | `sheprd chat new --pane ID` from a chat, then `sheprd chat` for its status |
 | See the roles an agent can act in, such as reviewer or security auditor, or switch a chat to one | `sheprd chat role`; `sheprd chat role reviewer --pane ID`; `sheprd chat role none` |
 | Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
+| Start a chat on a given model without changing the person's usual one | `sheprd chat new [AGENT] --model MODEL --pane ID` |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |
 | Tell a chat yours started something more, while it works or after | `sheprd chat message --pane ID --prompt TEXT` |
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |

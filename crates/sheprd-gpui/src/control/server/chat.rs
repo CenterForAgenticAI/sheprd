@@ -7,6 +7,7 @@ use crate::control::protocol::{
     chat::{ChatOp, MAX_BRIEF, Reply, valid_brief},
 };
 use gpui::App;
+use sheprd_chat_protocol::Settings;
 use std::time::Duration;
 
 fn target_pane(
@@ -44,9 +45,13 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
         ChatOp::New {
             agent,
             pane,
+            model,
             prompt: None,
             no_push: false,
-        } => start_new(&caller, agent, Destination::Tab(pane), None, cx).answer(cx),
+        } => {
+            let asked = Asked { agent, model };
+            start_new(&caller, asked, Destination::Tab(pane), None, cx).answer(cx)
+        }
         ChatOp::New {
             prompt: None,
             no_push: true,
@@ -99,16 +104,17 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 return not_found(format!("Pane {pane_id} has no available chat"));
             };
             let shortcuts = crate::text_shortcuts::Store::current(cx);
+            let transcript = chat.session.transcript();
             let suggestions = crate::chat::next_steps::with_history(
-                chat.session.transcript(),
+                transcript,
                 &shortcuts,
                 &view.chat_recommendations(chat, cx),
             )
             .into_iter()
             .map(|row| crate::control::protocol::chat::SuggestionInfo {
+                run: row.chip.runs(transcript),
                 label: row.chip.label,
                 shortcut: row.chip.shortcut,
-                run: row.chip.run,
                 sent: row.sent,
             })
             .collect();
@@ -317,6 +323,13 @@ enum Destination {
     Space(String, Option<String>),
 }
 
+/// The agent and model a request names, each left out for the caller's own.
+#[derive(Clone)]
+struct Asked {
+    agent: Option<String>,
+    model: Option<String>,
+}
+
 struct Opening {
     handle: MainWindow,
     wait: spaces::KeptWait,
@@ -382,12 +395,15 @@ impl Started {
 /// first be copied to the chat's host, which is handed back for that.
 fn start_new(
     caller: &Caller,
-    agent: Option<String>,
+    asked: Asked,
     destination: Destination,
     mut brief: Option<Brief>,
     cx: &mut App,
 ) -> Started {
-    let named = match agent.map(|agent| agent.parse::<sheprd_chat_protocol::Agent>()) {
+    let named = match asked
+        .agent
+        .map(|agent| agent.parse::<sheprd_chat_protocol::Agent>())
+    {
         None => None,
         Some(Ok(agent)) => Some(agent),
         Some(Err(_)) => {
@@ -428,10 +444,8 @@ fn start_new(
         if let Some(brief) = &mut brief {
             brief.from = like.as_ref().map(|(agent, _)| *agent);
         }
-        let carry = like
-            .as_ref()
-            .filter(|(own, _)| *own == agent)
-            .map(|(_, settings)| settings);
+        let carry = Settings::starting(agent, like.as_ref(), asked.model.as_deref());
+        let carry = carry.as_ref();
         let creator = own
             .as_deref()
             .and_then(|key| view.chats.launching_chat(key))
@@ -561,20 +575,32 @@ pub(super) fn serve_parked(
         return convert::serve_parked(&caller, pane, incoming, watches, cx);
     }
     let timeout = Duration::from_secs(op.wait_seconds());
-    let (agent, destination, prompt, no_push) = match op {
+    let (asked, destination, prompt, no_push) = match op {
         ChatOp::New {
             agent,
             pane,
+            model,
             prompt: Some(prompt),
             no_push,
-        } => (agent, Destination::Tab(pane), Some(prompt), no_push),
+        } => (
+            Asked { agent, model },
+            Destination::Tab(pane),
+            Some(prompt),
+            no_push,
+        ),
         ChatOp::NewSpace {
             agent,
             label,
+            model,
             prompt,
             no_push,
             host,
-        } => (agent, Destination::Space(label, host), prompt, no_push),
+        } => (
+            Asked { agent, model },
+            Destination::Space(label, host),
+            prompt,
+            no_push,
+        ),
         op => {
             incoming.respond(serve(Call { caller, op }, cx));
             return;
@@ -605,7 +631,7 @@ pub(super) fn serve_parked(
                     Err(error) => return Some(brief_copy::refusal(&error)),
                 },
             };
-            match start_new(&caller, agent.clone(), destination.clone(), brief, cx) {
+            match start_new(&caller, asked.clone(), destination.clone(), brief, cx) {
                 Started::Copy(copy) if copied.is_none() => {
                     let (brief, target) = *copy;
                     copied = Some(brief_copy::copy(brief, target, abandon.flag(), cx));
@@ -683,7 +709,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
         | StartError::Line
         | StartError::NotLocal
         | StartError::ProgramMissing => ErrorCode::Unsupported,
-        StartError::NoWorkspace => ErrorCode::NotFound,
+        StartError::NoWorkspace | StartError::PaneClosed => ErrorCode::NotFound,
         StartError::SlotBusy | StartError::ProgramUnknown | StartError::ResumeStarting => {
             ErrorCode::Busy
         }

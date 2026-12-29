@@ -36,6 +36,7 @@ error-chat-start-resume-starting = a chat for this session is still starting
 error-chat-start-disabled = ACP chats are off in Settings
 error-chat-start-line = the chat's command cannot be typed into a shell
 error-chat-start-no-workspace = no workspace is focused
+error-chat-start-pane-closed = the chat it was picked in has closed
 error-chat-start-not-connected = Sheprd is not connected
 error-chat-start-not-local = this pane has no supported chat route
 error-chat-start-program-missing = sheprd-acp was not found beside Sheprd or on PATH

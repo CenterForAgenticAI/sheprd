@@ -34,16 +34,21 @@ pub(in crate::chat) fn one_line(text: &str) -> String {
 }
 
 /// The mark before a shortcut's label, the same as in the phones' menus: a
-/// pin for a pinned one, a speech bubble for the rest. Screen readers hear
-/// the pin as "Pinned"; the bubble says nothing the list does not.
+/// pin for a pinned one, a terminal for one that runs a command, a speech
+/// bubble for the rest. A pinned one that runs a command has the terminal
+/// after its pin. Screen readers hear the pin as "Pinned"; the others say
+/// nothing the list does not.
 pub(in crate::chat) fn shortcut_mark(
     row: &'static str,
     index: usize,
     pinned: bool,
+    runs: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
     let (icon, kind) = if pinned {
         ("icons/pin.svg", "pin")
+    } else if runs {
+        ("icons/terminal.svg", "terminal")
     } else {
         ("icons/chat.svg", "bubble")
     };
@@ -57,12 +62,35 @@ pub(in crate::chat) fn shortcut_mark(
         .flex_none()
         .flex()
         .items_center()
+        .gap(px(3.))
         .child(
             svg()
                 .path(icon)
                 .size(px(MARK))
                 .text_color(rgb(theme.subtext())),
         )
+        .when(pinned && runs, |mark| {
+            mark.child(
+                div()
+                    .debug_selector(move || format!("{row}-terminal-{index}"))
+                    .child(
+                        svg()
+                            .path("icons/terminal.svg")
+                            .size(px(MARK))
+                            .text_color(rgb(theme.subtext())),
+                    ),
+            )
+        })
+}
+
+/// The first `limit` characters of `text`, saying so when there are more: a
+/// command must not end out of sight unmarked.
+fn clipped(text: &str, limit: usize) -> String {
+    let mut shown = safe_text(text, limit);
+    if text.chars().nth(limit).is_some() {
+        shown.push(crate::truncate::ELLIPSIS);
+    }
+    shown
 }
 
 /// How the popover says several shortcuts can be added to the draft before sending.
@@ -118,6 +146,8 @@ impl SheprdWindow {
         let pane = chat.target.pane_id.clone();
         let hover_pane = pane.clone();
         let choice = row.choice();
+        let runs = matches!(row, Completion::Shortcut(s)
+            if crate::chat::shortcuts::run::runs(&s.text, chat.session.transcript()));
         let mut staged = 0;
         let (selector, label, detail) = match row {
             Completion::Shortcut(s) => {
@@ -193,6 +223,7 @@ impl SheprdWindow {
                 },
                 number,
                 s.pinned,
+                runs,
                 theme,
             )
             .into_any_element(),
@@ -211,6 +242,14 @@ impl SheprdWindow {
             None
         } else {
             Some(match row {
+                Completion::Shortcut(_) if runs => (
+                    "chat-completion-action-run",
+                    if chat.long_form.open {
+                        fl!("chat-shortcuts-palette-action-tab-run")
+                    } else {
+                        fl!("chat-shortcuts-palette-action-run")
+                    },
+                ),
                 Completion::Shortcut(_) if sends_shortcut => {
                     if chat.long_form.open {
                         (
@@ -253,7 +292,7 @@ impl SheprdWindow {
         } else if matches!(row, Completion::Command(_)) {
             "↖"
         } else if matches!(row, Completion::Shortcut(_)) {
-            if sends_shortcut { "" } else { "↖" }
+            if sends_shortcut || runs { "" } else { "↖" }
         } else {
             "›"
         };
@@ -264,7 +303,7 @@ impl SheprdWindow {
         };
         let pill_border = mix(theme.surface, theme.primary(), 28);
         let pill_size = (self.chat_small_text() - px(1.)).max(px(10.));
-        let hint = SharedString::from(safe_text(&format!("{label}  {detail}"), 400));
+        let hint = SharedString::from(clipped(&format!("{label}  {detail}"), 400));
         let detail = if quick { String::new() } else { detail };
         let (foreground, surface) = (theme.foreground, theme.surface);
         div()
@@ -320,7 +359,7 @@ impl SheprdWindow {
                     .truncate()
                     .text_size(self.chat_small_text())
                     .text_color(rgb(theme.subtext()))
-                    .child(safe_text(&detail, 200)),
+                    .child(clipped(&detail, 200)),
             )
             .when(staged > 0, |row| {
                 row.child(

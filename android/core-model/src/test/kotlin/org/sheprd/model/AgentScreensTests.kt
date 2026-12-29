@@ -100,9 +100,30 @@ class AgentScreensTests {
     }
 
     @Test
+    fun desktopTmuxLinksRouteToTheListedPhonePane() {
+        val address = "tmux-0123abcd-0123-4567-89ab-0123456789ab"
+        val listed = "tmux:$address"
+        val workspace = home.workspaces.single().copy(
+            chats = listOf(Home.ChatRow(pane = listed, tab = "t1", title = "Build")),
+            terminals = listOf(Home.TerminalRow(tab = "t1", label = "zsh", panes = listOf(Home.TerminalRow.Pane(listed)))),
+        )
+        val machine = home.copy(workspaces = listOf(workspace))
+        val key = PaneKey("dev", listed)
+        fun route(kind: String) = AgentRoute.of(ScreenLink.parse("sheprd://$kind/core:$address")!!.screen, "dev", machine)
+        assertEquals(AgentRoute.Chat(key, "Build"), route("chat"))
+        assertEquals(AgentRoute.Term(key, "zsh"), route("term"))
+        assertFalse(AgentRoute.paneNamed(listed, address))
+        assertFalse(AgentRoute.paneNamed("tmux:tmux-invalid", "core:tmux-invalid"))
+        assertFalse(AgentRoute.paneNamed(listed, "core:${address.dropLast(1)}c"))
+    }
+
+    @Test
     fun aCorePaneIsNamedByItsDesktopAddress() {
         // "ab" is 0x61 0x62.
         assertTrue(AgentRoute.paneNamed("core:0123abcd-6162", "core:ab"))
+        assertTrue(AgentRoute.paneNamed("core:0123abcd-74313364", "t13d"))
+        assertFalse(AgentRoute.paneNamed("core:0123abcd-74313364", "t13D"))
+        assertFalse(AgentRoute.paneNamed("core:0123abcd-7031", "p1"))
         assertFalse(AgentRoute.paneNamed("core:0123abcd-6162", "core:ac"))
         assertFalse(AgentRoute.paneNamed("core:0123abc-6162", "core:ab"))
         assertFalse(AgentRoute.paneNamed("core:0123abcd-6162", "core:a-b"))

@@ -465,6 +465,7 @@ fn new_options_carries_models_thought_levels_and_modes_from_inventory() {
             },
         ],
         picked: Some(Settings {
+            model: None,
             agent: "claude".into(),
             auto_accept: false,
             mode: None,

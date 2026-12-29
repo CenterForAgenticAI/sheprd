@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Agent, OptionCategory, OptionKind, OptionValue, Transcript};
+use crate::{Agent, OptionCategory, OptionKind, OptionValue, Status, Transcript};
 
 /// The environment variable that carries [`Settings`] as JSON.
 pub const SETTINGS_ENV: &str = "SHEPRD_CHAT_SETTINGS";
@@ -30,6 +30,12 @@ pub struct Settings {
     /// The session mode's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// A model named for this chat alone, by id or display name, as
+    /// `sheprd chat new --model` does: it stands in for the model among
+    /// `options`, and other chats keep starting with the one picked last.
+    /// A program before this field starts with its own model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Setting values, in the order to apply them: the model before the
     /// settings of the model.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -51,6 +57,31 @@ const CARRIED: [OptionCategory; 4] = [
     OptionCategory::ThoughtLevel,
     OptionCategory::Mode,
 ];
+
+impl Transcript {
+    /// The model named for this chat alone, while the chat runs it, or until
+    /// its agent says which models it offers.
+    pub fn runs_named_model(&self) -> Option<&str> {
+        let named = self.named_model.as_deref()?;
+        let Some(option) = self.option(OptionCategory::Model) else {
+            return Some(named);
+        };
+        let choice = option.find_choice(named)?;
+        matches!(&option.kind, OptionKind::Select { current, .. } if *current == choice.id)
+            .then_some(named)
+    }
+
+    /// Forgets the model named for this chat once the chat runs another. An
+    /// agent still starting shows its own model until it is given that one.
+    /// Every side does so from the same changes, so none keeps a stale name.
+    pub(crate) fn settle_named_model(&mut self) {
+        if matches!(self.status, Status::Idle | Status::Working)
+            && self.runs_named_model().is_none()
+        {
+            self.named_model = None;
+        }
+    }
+}
 
 impl Settings {
     /// What `transcript`'s chat, running `agent`, uses now.
@@ -77,8 +108,30 @@ impl Settings {
             agent: agent.name().to_owned(),
             auto_accept: transcript.auto_accept,
             mode: transcript.modes.as_ref().map(|modes| modes.current.clone()),
+            model: transcript.runs_named_model().map(str::to_owned),
             options,
         }
+    }
+
+    /// The settings a new chat with `agent` starts with: those `like`, a
+    /// chat's agent and settings, holds when it runs the same agent, with
+    /// `model` in place of its model when one is named.
+    pub fn starting(
+        agent: Agent,
+        like: Option<&(Agent, Self)>,
+        model: Option<&str>,
+    ) -> Option<Self> {
+        let carried = like
+            .filter(|(own, _)| *own == agent)
+            .map(|(_, settings)| settings.clone());
+        let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
+            return carried;
+        };
+        Some(Self {
+            agent: agent.name().to_owned(),
+            model: Some(model.to_owned()),
+            ..carried.unwrap_or_default()
+        })
     }
 
     /// Whether they are for `agent`.
