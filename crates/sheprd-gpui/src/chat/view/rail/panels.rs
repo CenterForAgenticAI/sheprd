@@ -12,7 +12,7 @@ use crate::{
     SheprdWindow,
     chat::{chats::ChatPane, rail_state::worktree_state_key},
     config::corners,
-    i18n::fl,
+    i18n::{Localize, fl},
     notifications::safe_text,
     window::Flash,
 };
@@ -261,26 +261,23 @@ impl SheprdWindow {
         pane_id: &str,
         prompt: &str,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin(cx)) else {
-            return false;
-        };
-        self.chat_send(
+    ) -> Option<sheprd_chat_protocol::CommandId> {
+        let target = self.chats.pane(pane_id)?.target.clone();
+        let sent = self.chat_send_tracked(
             pane_id,
+            &target,
             sheprd_chat_protocol::Command::Prompt {
                 attachments: Vec::new(),
-                origin: Some(origin),
+                origin: Some(target.origin(cx)),
                 text: prompt.to_owned(),
             },
             cx,
         );
-        let refused = self.chats.pane(pane_id).and_then(|chat| chat.error.clone());
-        let taken = refused.is_none();
-        let flash = match refused {
-            None => Flash::success(fl!("chat-rail-sent")),
-            Some(error) => Flash::warning(fl!("chat-rail-send-failed", error = error.to_string())),
+        let flash = match &sent {
+            Ok(_) => Flash::success(fl!("chat-rail-sent")),
+            Err(error) => Flash::warning(fl!("chat-rail-send-failed", error = error.localize())),
         };
         self.show_flash(flash, cx);
-        taken
+        sent.ok()
     }
 }

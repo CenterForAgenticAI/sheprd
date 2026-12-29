@@ -11,7 +11,10 @@ fn a_brief_no_chat_takes_is_deleted(cx: &mut gpui::TestAppContext) {
     let response = cx.cx.update(|cx| {
         start_new(
             &Caller::default(),
-            Some("claude".into()),
+            Asked {
+                agent: Some("claude".into()),
+                model: None,
+            },
             Destination::Tab(None),
             Some(brief),
             cx,
@@ -33,7 +36,10 @@ fn a_brief_with_an_unknown_agent_is_deleted(cx: &mut gpui::TestAppContext) {
     let response = cx.cx.update(|cx| {
         start_new(
             &Caller::default(),
-            Some("cursor".into()),
+            Asked {
+                agent: Some("cursor".into()),
+                model: None,
+            },
             Destination::Tab(None),
             Some(brief),
             cx,
@@ -51,6 +57,7 @@ fn a_brief_is_only_answered_once_written(cx: &mut gpui::TestAppContext) {
     cx.cx.update(|cx| {
         let response = serve(
             call(ChatOp::New {
+                model: None,
                 no_push: false,
                 agent: Some("claude".into()),
                 pane: None,

@@ -33,6 +33,8 @@ pub struct TranscriptMeta {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub runs_commands: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox: Option<crate::inbox::State>,
@@ -40,6 +42,10 @@ pub struct TranscriptMeta {
     pub auto_accept: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub briefs: Vec<crate::Brief>,
+    /// All prompts up to this entry were agent briefs or automatic updates.
+    /// Retained when their entries or brief marks leave the bounded history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_prompts_through: Option<EntryId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<crate::brief::DelegatedTask>,
     /// Immediate creator's opaque chat target. Remains after the initial turn.
@@ -126,9 +132,11 @@ impl Transcript {
             idle_sleep,
             prompt_delivery_v1,
             runs_commands,
+            named_model,
             auth,
             auto_accept,
             briefs,
+            agent_prompts_through,
             delegation,
             creator,
             creator_thread,
@@ -164,9 +172,11 @@ impl Transcript {
             idle_sleep: *idle_sleep,
             prompt_delivery_v1: *prompt_delivery_v1,
             runs_commands: *runs_commands,
+            named_model: named_model.clone(),
             auth: auth.clone(),
             auto_accept: *auto_accept,
             briefs: briefs.clone(),
+            agent_prompts_through: *agent_prompts_through,
             delegation: delegation.clone(),
             creator: creator.clone(),
             creator_thread: creator_thread.clone(),
@@ -205,9 +215,11 @@ impl Transcript {
             idle_sleep,
             prompt_delivery_v1,
             runs_commands,
+            named_model,
             auth,
             auto_accept,
             briefs,
+            agent_prompts_through,
             delegation,
             creator,
             creator_thread,
@@ -241,9 +253,11 @@ impl Transcript {
         self.idle_sleep = idle_sleep;
         self.prompt_delivery_v1 = prompt_delivery_v1;
         self.runs_commands = runs_commands;
+        self.named_model = named_model;
         self.auth = auth;
         self.auto_accept = auto_accept;
         self.briefs = briefs;
+        self.agent_prompts_through = agent_prompts_through;
         self.delegation = delegation;
         self.creator = creator;
         self.creator_thread = creator_thread;

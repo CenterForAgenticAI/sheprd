@@ -19,6 +19,8 @@ final class ChatStore {
     var draftPreview = ""
     private(set) var transcript: Transcript?
     private(set) var history = ChatHistory()
+    /// The desktop's right pane, from a computer that sends it.
+    private(set) var rail = ChatRail()
 
     var displayedTranscript: Transcript? {
         guard var live = transcript, !history.entries.isEmpty else { return transcript }
@@ -81,8 +83,9 @@ final class ChatStore {
 
     /// A chat no computer sends, current as it is: the demo's chats and
     /// the simulator loop's `-sampleChat YES`.
-    init(key: PaneKey, sample: Transcript) {
+    init(key: PaneKey, sample: Transcript, rail: ChatRail = ChatRail()) {
         self.key = key
+        self.rail = rail
         transcript = sample
         connected = true
         stale = false
@@ -224,6 +227,8 @@ final class ChatStore {
             effects.live(current, changed: changes.compactMap(\.change.entry))
         case let .chatConnection(_, connected):
             self.connected = connected
+        case let .chatRail(_, rail):
+            self.rail = rail
         default:
             break
         }

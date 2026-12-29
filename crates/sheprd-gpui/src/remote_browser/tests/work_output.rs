@@ -83,6 +83,8 @@ fn remote_progress_requests_decode_as_the_apps_own() {
     };
     for (args, expected) in [
         (&["progress"][..], WorkOp::ProgressStatus),
+        (&["signing", "create"], WorkOp::SigningOpen {}),
+        (&["signing", "open"], WorkOp::SigningOpen {}),
         (&["progress", "status"], WorkOp::ProgressStatus),
         (
             &["progress", "clear"],

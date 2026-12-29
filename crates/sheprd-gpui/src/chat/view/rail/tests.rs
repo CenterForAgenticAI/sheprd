@@ -5,6 +5,7 @@ mod automations;
 #[allow(clippy::unwrap_used)]
 mod merge_now;
 mod order;
+mod prs_ready;
 mod pull_requests;
 #[allow(clippy::unwrap_used)]
 mod verdict;

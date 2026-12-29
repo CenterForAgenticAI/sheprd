@@ -10,7 +10,7 @@ pub enum Error {
     #[error("{0}")]
     Lua(#[from] mlua::Error),
     #[error(transparent)]
-    Luau(#[from] sheprd_luau::Error),
+    Luau(#[from] moonkit_luau::Error),
     #[error("mod.toml: {at}: {problem}")]
     Manifest { at: String, problem: Problem },
     #[error("{at}: {problem}")]
@@ -42,7 +42,7 @@ impl Error {
             return None;
         };
         if error
-            .downcast_ref::<sheprd_luau::OutOfInstructions>()
+            .downcast_ref::<moonkit_luau::OutOfInstructions>()
             .is_some()
         {
             return Some(Budget::Instructions);

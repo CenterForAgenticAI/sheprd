@@ -167,10 +167,25 @@ data class ChatLink(
     val fingerprintPrefix: String?,
     val computer: String?,
     val pane: String,
+    val device: String? = null,
 ) {
+    /** Resolve against all pairings, even when a filter hides the chat. Older Android
+     * notifications carried exactly 16 hex digits. Only accept a unique match. */
+    fun target(computers: List<Computer>): PaneKey? {
+        val id = fingerprintPrefix ?: return null
+        val match = if (device == null && id.length == 16) {
+            computers.singleOrNull { it.fingerprint.hex.startsWith(id, ignoreCase = true) }
+        } else {
+            val fingerprint = Fingerprint.parse(id) ?: return null
+            computers.singleOrNull { it.fingerprint == fingerprint && (device == null || it.device == device) }
+        }
+        return match?.let { PaneKey(it.device, pane) }
+    }
+
     fun toUriString(): String = buildString {
         append("sheprd://chat?pane=").append(encodeQuery(pane))
         if (!fingerprintPrefix.isNullOrEmpty()) append("&id=").append(encodeQuery(fingerprintPrefix))
+        if (device != null) append("&device=").append(encodeQuery(device))
         if (!computer.isNullOrEmpty()) append("&computer=").append(encodeQuery(computer))
     }
 
@@ -178,6 +193,8 @@ data class ChatLink(
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     companion object {
+        fun forChat(computer: Computer, pane: String) = ChatLink(computer.fingerprint.hex, computer.name, pane, computer.device)
+
         fun parse(raw: String): ChatLink? {
             val uri = try { URI(raw) } catch (_: Exception) { return null }
             val scheme = uri.scheme?.lowercase()
@@ -195,6 +212,7 @@ data class ChatLink(
                 fingerprintPrefix = params["id"]?.takeIf { it.isNotBlank() },
                 computer = params["computer"]?.takeIf { it.isNotBlank() },
                 pane = pane,
+                device = params["device"],
             )
         }
     }

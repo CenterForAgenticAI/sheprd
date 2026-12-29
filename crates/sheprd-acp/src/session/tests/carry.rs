@@ -17,6 +17,7 @@ fn options(model: &str, effort: &str) -> Value {
 
 fn carried(agent: &str) -> Settings {
     Settings {
+        model: None,
         agent: agent.into(),
         auto_accept: true,
         mode: Some("plan".into()),

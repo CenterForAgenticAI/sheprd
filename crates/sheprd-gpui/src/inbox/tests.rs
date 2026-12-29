@@ -10,16 +10,21 @@ use crate::{
     SheprdWindow,
     agent_answers::Outbox,
     chat::Surface,
+    i18n::fl,
     overview::{
         Marks, State,
         tests::answers::{ask, attach, permission, sent},
     },
     sidebar::layout_tests::{fixture_window, snapshot},
     state::ConnectionStatus,
+    text_shortcuts::Store,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
-use sheprd_chat_protocol::{Command, Cursor, Entry, EntryId, EntryKind, PermissionId, Transcript};
+use sheprd_chat_protocol::{
+    Command, Cursor, Entry, EntryId, EntryKind, PermissionId, ServerMessage, Status, Transcript,
+};
 use sheprd_client::protocol::AgentStatus;
+use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -501,4 +506,64 @@ fn a_choice_that_runs_a_command_is_marked(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("inbox-choice-1").is_some());
     assert!(cx.debug_bounds("inbox-choice-runs-0").is_none());
     assert!(cx.debug_bounds("inbox-choice-runs-1").is_some());
+}
+
+#[gpui::test]
+fn a_shortcut_not_approved_yet_is_asked_about_in_its_chat(cx: &mut TestAppContext) {
+    let (window, view) = main(cx);
+    cx.update(|cx| {
+        let shortcut = TextShortcut {
+            id: "run".into(),
+            title: "Go".into(),
+            text: "$ just test".into(),
+            uses: 0,
+            pinned: false,
+        };
+        Store::hold(cx, TextShortcuts::new([shortcut], 10));
+    });
+    view.update(cx, |view, _| {
+        attach(view, "done", Surface::Herdr, Vec::new());
+        let entry = Entry {
+            id: EntryId(1),
+            kind: EntryKind::Agent {
+                text: "Done.\n::next shortcut:run".into(),
+            },
+        };
+        let transcript = Transcript {
+            agent: "claude".into(),
+            entries: vec![entry],
+            runs_commands: true,
+            status: Status::Idle,
+            ..Transcript::default()
+        };
+        let session = &mut view.chats.pane_mut("done").unwrap().session;
+        session
+            .receive(ServerMessage::Snapshot {
+                cursor: Cursor::new_epoch(),
+                transcript: Box::new(transcript),
+            })
+            .unwrap();
+    });
+    let panel = open(cx);
+    panel
+        .update(cx, |panel, window, cx| {
+            let done = panel.items.iter().find(|item| !item.waiting()).unwrap();
+            assert_eq!(done.choices().len(), 1);
+            panel.selected = Some(done.pick());
+            panel.choose(0, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(shown(cx).is_none(), "the chat is shown instead");
+    assert!(cx.has_pending_prompt());
+    let mut main_cx = VisualTestContext::from_window(window.into(), cx);
+    assert!(sent(&view, &mut main_cx, "done").is_empty());
+    main_cx.simulate_prompt_answer(&fl!("chat-shortcuts-approve-run"));
+    main_cx.run_until_parked();
+    assert_eq!(
+        sent(&view, &mut main_cx, "done"),
+        [Command::RunCommand {
+            line: "just test".into()
+        }]
+    );
 }

@@ -50,6 +50,8 @@ async fn an_open_list_hears_when_a_phone_saw_a_finished_agent() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![crate::hub::Workspace {
             id: "w1".into(),
             label: "work".into(),

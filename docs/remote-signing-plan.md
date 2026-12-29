@@ -272,6 +272,13 @@ copy.
   The app keeps the original, and each computer seals its own copy
   (`sheprd_remote_control::control::commit_key`). `STATE_DIR/signing/agent.json`
   says which key and what protects it.
+- **Made** by the person in Settings, or by an agent with `sheprd signing
+  create`, which never replaces a key. An agent in a chat where there is none
+  is told to offer it when a commit cannot be signed, and to wait for a yes.
+  That yes is an instruction, not a lock: a program running as the person can
+  run the command too. All it gains is a key GitHub does not know yet, and
+  Settings opens on it at once. An MCP client is refused, and from an SSH host the
+  command only opens Settings for the person to make the key.
 - **Copied** to this computer's agents and every fleet host this computer may
   reach when the key is made, over the host's `Link`. Any member of the fleet
   can add a host, so one that joins later is told the public half alone and

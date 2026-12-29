@@ -15,6 +15,8 @@ data class ChatItem(
     val computer: Computer,
     val workspace: Home.Workspace,
     val chat: Home.ChatRow,
+    /** The agents this chat's agent runs, listed under its row ([nested]). */
+    val workers: List<ChatItem> = emptyList(),
 ) {
     val key: PaneKey get() = PaneKey(computer.device, chat.pane)
     val id: String get() = "${computer.device}/${chat.pane}"
@@ -23,6 +25,20 @@ data class ChatItem(
     val working: Boolean get() = !needsYou && (chat.status == Home.AgentStatus.WORKING || chat.summary?.status == TranscriptStatus.Working)
     val favorite: Boolean get() = chat.favorite == true
     val unread: Boolean get() = chat.unread == true
+
+    /** Whether Unread Only lists it: unread itself, or leading to a worker that waits on the person. */
+    val listsAsUnread: Boolean get() = unread || workers.any { it.needsYou }
+
+    /** How many of its workers still work while it is at rest itself. */
+    val waitsOn: Int
+        get() = when {
+            workers.isEmpty() || chat.stillRuns -> 0
+            ChatRowStatus.of(chat, 0L).state !in setOf(ChatRowState.IDLE, ChatRowState.FINISHED) -> 0
+            else -> workers.count { it.busy }
+        }
+
+    /** In a turn, or the turn ended with something it started, such as a background shell, still running. */
+    val busy: Boolean get() = working || (!needsYou && chat.stillRuns)
     val lastActivityMs: Long get() = chat.summary?.lastTurnEndedMs ?: chat.summary?.turnStartedMs ?: 0L
 }
 
@@ -60,8 +76,10 @@ sealed class HomeRow {
         override val id: String get() = "chat:${item.id}"
         override val computer: Computer get() = item.computer
         override val workspace: Home.Workspace get() = item.workspace
-        override val needsYou: Boolean get() = item.needsYou
-        override val working: Boolean get() = item.working
+
+        // A worker's question lifts its caller, whose row leads to it.
+        override val needsYou: Boolean get() = item.needsYou || item.workers.any { it.needsYou }
+        override val working: Boolean get() = !needsYou && (item.working || item.waitsOn > 0)
         override val favorite: Boolean get() = item.favorite
         override val unread: Boolean get() = item.unread
         override val recencyMs: Long get() = item.lastActivityMs
@@ -81,6 +99,16 @@ sealed class HomeRow {
     }
 }
 
+/** Unread targets for the rows on screen, with nested replies left to their caller. */
+fun unreadPanes(chats: List<ChatItem>, agents: List<TerminalItem>): Map<String, List<String>> {
+    val keys = chats.filter { it.unread }.map { it.key } +
+        // The terminal's focused shell is a navigation fallback, not a read target.
+        agents.filter { it.unread }.mapNotNull { item ->
+            item.agent?.pane?.let { PaneKey(item.computer.device, it) }
+        }
+    return keys.distinct().groupBy({ it.device }, { it.pane })
+}
+
 /** Sorting modes for Home and Tablet Sidebar, matching iOS `AgentSort`. */
 enum class AgentSort(val label: String) {
     PRIORITY("Priority"),
@@ -93,6 +121,11 @@ enum class AgentSort(val label: String) {
             val hosts = if (id == "recent") items.mapTo(mutableSetOf()) { it.computer.device }.size else 0
             if (hosts > 1) "${items.size} on $hosts hosts" else items.size.toString()
         }
+
+        /** With each worker as a row of its own after its caller, so any can be selected. */
+        fun unnested() = copy(items = items.flatMap { row ->
+            if (row is HomeRow.Chat) (listOf(row.item.copy(workers = emptyList())) + row.item.workers).map { HomeRow.Chat(it) } else listOf(row)
+        })
     }
 
     companion object {

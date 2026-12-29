@@ -146,13 +146,29 @@ impl Children {
         space: Option<&str>,
         open: &[PathBuf],
     ) {
-        let own = |tree: &&StartedWorktree| space.is_some() && tree.space.as_deref() == space;
-        let tree = (self.worktrees.iter().find(own))
-            .or_else(|| (self.worktrees.iter()).find(|tree| folder.starts_with(&tree.path)));
+        // A different space can have its shell in this checkout. Fall
+        // back to the closest folder only where an ID is unavailable.
+        let tree = self
+            .worktrees
+            .iter_mut()
+            .filter(|tree| match (space, tree.space.as_deref()) {
+                (Some(closed), Some(known)) => closed == known,
+                _ => folder.starts_with(&tree.path),
+            })
+            .max_by_key(|tree| {
+                (
+                    space.is_some() && tree.space.is_some(),
+                    tree.path.components().count(),
+                )
+            });
         let Some(tree) = tree else {
             return;
         };
         if open.iter().any(|open| open.starts_with(&tree.path)) {
+            // The original ID no longer identifies the last shared space.
+            if space.is_some() {
+                tree.space = None;
+            }
             let soon = Instant::now() + GRACE;
             self.look = Some(self.look.map_or(soon, |look| look.min(soon)));
         } else if !self.left.contains(&tree.path) {
@@ -206,14 +222,16 @@ impl Children {
         let said = std::mem::take(&mut self.left);
         self.told
             .retain(|(_, at)| now.saturating_duration_since(*at) < SAME);
-        let left: Vec<_> = self
-            .worktrees
-            .iter()
-            .filter(|tree| {
-                said.contains(&tree.path) && !self.told.iter().any(|(path, _)| *path == tree.path)
-            })
-            .cloned()
-            .collect();
+        let mut left = Vec::new();
+        for tree in &mut self.worktrees {
+            if said.contains(&tree.path) {
+                // A reopened space can have a different ID.
+                tree.space = None;
+                if !self.told.iter().any(|(path, _)| *path == tree.path) {
+                    left.push(tree.clone());
+                }
+            }
+        }
         self.told
             .extend(left.iter().map(|tree| (tree.path.clone(), now)));
         Some(News { closed, gone, left })
@@ -307,9 +325,8 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::Other);
         }
         let children = &mut self.briefs.children;
-        children
-            .worktrees
-            .retain(|known| known.path != worktree.path);
+        // Reusing the path supersedes pending news about the old checkout.
+        children.forget_worktree(&worktree.path);
         if children.worktrees.len() >= MAX_WORKTREES {
             children.worktrees.remove(0);
         }

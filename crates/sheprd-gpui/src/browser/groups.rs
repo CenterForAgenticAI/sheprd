@@ -42,6 +42,13 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
+    /// What fills the window's body in place of the groups. `GroupIds` hands
+    /// out no 0.
+    pub(crate) const BODY: Self = Self {
+        id: GroupId(0),
+        index: 0,
+    };
+
     /// The first group keeps the unsplit names, so a window that never
     /// splits reads as it always has.
     pub(crate) fn selector(self, name: &str) -> String {

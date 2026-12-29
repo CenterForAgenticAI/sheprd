@@ -1,5 +1,5 @@
 use crate::reviews::threads::{
-    Author, MAX_THREAD_PAGES, PageInfo, Thread, Threads, apply, collect_threads, reconcile,
+    Author, MAX_THREAD_PAGES, Need, PageInfo, Thread, Threads, apply, collect_threads, reconcile,
 };
 use serde_json::json;
 use sheprd_review::{
@@ -113,7 +113,11 @@ fn ambiguous_threads_security_and_unrelated_reports_are_untouched() {
     assert!(rows.iter().all(|r| r.status == FindingStatus::Open));
     let mut insights = ChatInsights::default();
     insights.set_findings(rows);
-    reconcile(&mut insights, &[target()], None);
+    reconcile(
+        &mut insights,
+        &[(target(), Need::new(None, false, false))],
+        None,
+    );
     assert!(insights.incomplete);
     assert_eq!(insights.total_open(), 6);
 }

@@ -42,8 +42,9 @@ data class ScreenLink(
                 "changes" -> AgentScreen.Changes(id)
                 else -> return null
             }
-            val on = uri.rawQuery.orEmpty().split('&').firstOrNull { it == "on" || it.startsWith("on=") }
-            return ScreenLink(screen, on?.let { decode(it.substringAfter('=', "")) })
+            val hosts = uri.rawQuery.orEmpty().split('&').filter { decode(it.substringBefore('=')) == "on" }
+            if (hosts.size > 1) return null
+            return ScreenLink(screen, hosts.singleOrNull()?.let { decode(it.substringAfter('=', "")) })
         }
 
         /** `sheprd://KIND/ID?on=COMPUTER`, with [id] as one path segment. */

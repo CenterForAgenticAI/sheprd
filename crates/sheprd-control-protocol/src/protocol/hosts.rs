@@ -4,12 +4,14 @@ use serde::{Deserialize, Serialize};
 
 mod calls;
 mod capacity;
+mod metrics;
 mod rank;
 pub use calls::{CallTally, FeatureCalls, HostCalls};
 pub use capacity::{
     CAPACITY_MOST_STEPS, CAPACITY_SLOT_SECONDS, CAPACITY_SLOTS_PER_DAY, Capacity, CapacityHost,
     CapacityMetric, CapacityRange, CapacityReason, CapacityVerdict,
 };
+pub use metrics::{AgentHistory, FleetMetrics, HostMetrics, MetricsFault, MetricsRange};
 pub use rank::{HostRank, RankedHost, RepositoryState, TeleportBlock};
 
 /// How long a pull request's comments may take to load.
@@ -21,6 +23,8 @@ pub const FORWARD_WAIT_SECONDS: u64 = 20;
 pub const LOCAL_PORTS_WAIT_SECONDS: u64 = 20;
 /// How long `host rank` may wait for every host's load.
 pub const RANK_WAIT_SECONDS: u64 = 10;
+/// How long `metrics` may wait for every host to answer.
+pub const METRICS_WAIT_SECONDS: u64 = 30;
 /// How long `host pause|resume --tag` may wait for every device's pause write.
 pub const PAUSE_TAG_WAIT_SECONDS: u64 = 30;
 
@@ -133,6 +137,12 @@ pub enum HostOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<CapacityRange>,
     },
+    /// The agents and load every host's own service recorded over `range` (a
+    /// day when absent), and the fleet's sums.
+    Metrics {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<MetricsRange>,
+    },
     /// The Dependabot alerts the Security section last read.
     Security,
     /// Show an alert's (`item` a number) or a private report's (`item` a
@@ -195,6 +205,7 @@ impl HostOp {
             // A command waits for a fresh scan before it lists or asks.
             Self::LocalPorts | Self::SignalPort { .. } => LOCAL_PORTS_WAIT_SECONDS,
             Self::Rank => RANK_WAIT_SECONDS,
+            Self::Metrics { .. } => METRICS_WAIT_SECONDS,
             Self::PauseTag { .. } | Self::PauseAll { .. } => PAUSE_TAG_WAIT_SECONDS,
             _ => 0,
         }
@@ -515,6 +526,7 @@ pub enum Reply {
         note: Option<String>,
     },
     Capacity(Box<Capacity>),
+    Metrics(Box<FleetMetrics>),
     Security {
         repositories: Vec<SecurityRepoInfo>,
         /// Why the listing may be empty or cut short.
