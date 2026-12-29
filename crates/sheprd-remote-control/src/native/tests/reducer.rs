@@ -293,6 +293,8 @@ fn session() -> Vector {
         Change::Turn {
             turn: Some(Turn {
                 started_ms: 1_761_670_000_000,
+                automated: false,
+                answered: false,
             }),
         },
         Change::Queue {

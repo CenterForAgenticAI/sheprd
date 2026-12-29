@@ -328,7 +328,8 @@ fn a_hold_lasts_until_the_connection_ends_and_an_old_program_ends_it_for_good() 
         let creator = std::thread::spawn(move || {
             let (reader, writer, _closer) = listener.accept().unwrap().split().unwrap();
             let (mut reader, mut writer) = (BufReader::new(reader), BufWriter::new(writer));
-            let _hello: ClientMessage = read_frame(&mut reader).unwrap().unwrap();
+            let hello: ClientMessage = read_frame(&mut reader).unwrap().unwrap();
+            assert!(matches!(hello, ClientMessage::Hello { reports: false, .. }));
             let Some(ClientMessage::Command {
                 command: Command::HoldStartedChat { chat },
                 id,

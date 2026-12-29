@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 pub struct Origin {
     pub device: Device,
     pub via: Via,
+    /// An automation sent it with nobody at a client, as when a webhook
+    /// arrives. Set by the automation daemon only; older programs omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automated: bool,
     /// The authenticated phone's id on the computer receiving this prompt.
     /// Older clients omit it. Never a bearer token or a device name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,12 +44,20 @@ impl Origin {
         Self {
             device,
             via,
+            automated: false,
             phone: None,
             guest: None,
             spoken: false,
             suggests: false,
             shortcuts: Vec::new(),
         }
+    }
+
+    /// A prompt an automation on this computer sent.
+    pub const fn automation() -> Self {
+        let mut origin = Self::new(Device::Other, Via::Local);
+        origin.automated = true;
+        origin
     }
 
     /// A prompt `guest` wrote, relayed into the chat by a tool.

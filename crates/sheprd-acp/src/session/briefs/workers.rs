@@ -48,6 +48,8 @@ const HEADER: &str = sheprd_chat_protocol::Automatic::Workers.header();
 #[derive(Debug)]
 pub(super) struct Reporter {
     endpoint: EndpointId,
+    /// What clients know `endpoint` by.
+    target: String,
     label: String,
     ended: Option<Ended>,
     /// Questions still open and not reported, oldest first.
@@ -70,6 +72,7 @@ struct Ended {
 impl Reporter {
     pub(super) fn new(endpoint: EndpointId, label: String) -> Self {
         Self {
+            target: endpoint.chat_target(),
             endpoint,
             label,
             ended: None,
@@ -81,6 +84,7 @@ impl Reporter {
 
     /// Reports to `endpoint` from now on: its creator may run elsewhere since.
     pub(super) fn address(&mut self, endpoint: EndpointId) {
+        self.target = endpoint.chat_target();
         self.endpoint = endpoint;
     }
 
@@ -112,8 +116,34 @@ impl super::Briefs {
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// The chat that hears from this one once its work is over: it is at it,
+    /// or its report is not sent yet. One that failed owes nothing more
+    /// until it is continued.
+    pub(in crate::session) fn awaited(&self) -> Option<&str> {
+        let reporter = self.briefs.reporter.as_ref()?;
+        let owes = !reporter.failed
+            && (reporter.ended.is_some()
+                || self.transcript.turn.is_some()
+                || self.transcript.status == Status::Starting);
+        owes.then_some(reporter.target.as_str())
+    }
+
+    /// Tells clients when [`Self::awaited`] is no longer what they know.
+    fn show_awaited(&mut self) {
+        let target = self.awaited();
+        if self.transcript.reports_to.as_deref() != target {
+            let target = target.map(str::to_owned);
+            self.emit(Change::ReportsTo { target });
+        }
+    }
+
     /// Notes what `change` means for the chat that delegated this one.
     pub(in crate::session) fn observe_worker(&mut self, change: &Change) {
+        self.note_worker(change);
+        self.show_awaited();
+    }
+
+    fn note_worker(&mut self, change: &Change) {
         // A prompt's turn is still open as its end lands. A reply to a
         // background task has none, and is no news of the delegated work.
         let prompted = self.transcript.turn.is_some();
@@ -221,6 +251,7 @@ impl<R: FnMut(Update)> Session<R> {
         if state != WorkerState::Failed {
             self.briefs.reporter = None;
         }
+        self.show_awaited();
         Some(report)
     }
 

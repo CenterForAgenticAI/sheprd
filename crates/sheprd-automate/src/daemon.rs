@@ -673,6 +673,8 @@ impl Daemon<'_> {
             time: local.strftime("%H:%M").to_string(),
             input,
             on_pr: reason == Reason::PullRequest,
+            // A graph starts its tasks as if by hand.
+            by_hand: reason == Reason::Manual && task.is_none(),
             hook,
             stop: stop.clone(),
         };

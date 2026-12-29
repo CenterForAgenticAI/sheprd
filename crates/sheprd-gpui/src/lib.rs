@@ -207,6 +207,7 @@ mod space_progress;
 mod stagger;
 mod state;
 mod state_file;
+mod stepped_card;
 mod storage_warning;
 mod suggestions;
 mod system_load;
