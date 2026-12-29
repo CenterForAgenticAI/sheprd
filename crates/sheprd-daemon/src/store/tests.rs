@@ -1,5 +1,5 @@
 use sheprd_backend::ResumeCommand;
-use sheprd_chat_protocol::{Agent, EndpointId};
+use sheprd_chat_protocol::{Agent, EndpointId, PiProgram};
 use sheprd_session::spaces::Workspace;
 
 use super::*;
@@ -42,6 +42,7 @@ fn sample_chat(boot: Option<&str>, run_state: RunState, auto_continue: bool) -> 
         workspace_id: Some("space-1".into()),
         cwd: "/work/repo".into(),
         agent: Agent::Claude,
+        pi_program: None,
         adapter: 1,
         session_id: Some("sess-abc".into()),
         title: Some("Fix tests".into()),
@@ -57,6 +58,41 @@ fn sample_chat(boot: Option<&str>, run_state: RunState, auto_continue: bool) -> 
         archived: false,
         updated_at: 200,
     }
+}
+
+#[test]
+fn chat_pi_program_persists_across_upsert_and_reload() {
+    let store = Store::open_in_memory().unwrap();
+    let mut chat = sample_chat(None, RunState::Idle, true);
+    chat.pi_program = Some(PiProgram::PiBolt);
+    store.upsert_chat(&chat).unwrap();
+
+    // The chosen program survives a store round trip so a wake or revival restarts
+    // the worker with the program the session belongs to.
+    assert_eq!(
+        store.get_chat(&chat.thread_id).unwrap().unwrap().pi_program,
+        Some(PiProgram::PiBolt)
+    );
+
+    // Re-upserting the same thread updates the persisted program (ON CONFLICT path).
+    chat.pi_program = Some(PiProgram::Pi);
+    store.upsert_chat(&chat).unwrap();
+    assert_eq!(
+        store.get_chat(&chat.thread_id).unwrap().unwrap().pi_program,
+        Some(PiProgram::Pi)
+    );
+
+    // A chat without an explicit program stays on the default (None).
+    let plain = sample_chat(None, RunState::Idle, true);
+    store.upsert_chat(&plain).unwrap();
+    assert_eq!(
+        store
+            .get_chat(&plain.thread_id)
+            .unwrap()
+            .unwrap()
+            .pi_program,
+        None
+    );
 }
 
 #[test]

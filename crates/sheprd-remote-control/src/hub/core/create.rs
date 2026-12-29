@@ -9,7 +9,7 @@
 use super::{Error, HubError, Result, Source, lock, pane_id, worktree};
 use crate::hub::{Launcher, Layout, new_workspace::Landing};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, EndpointId, TOKEN};
+use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, EndpointId, PI_PROGRAM_ENV, PiProgram, TOKEN};
 use sheprd_core_client::wire::Run;
 use sheprd_session::{
     Labelled, NEW_WORKSPACE_LABEL, NEW_WORKSPACE_TITLE_LABEL, SESSION_LABEL, WORKSPACE_LABEL,
@@ -97,12 +97,18 @@ impl Source {
         cwd: &str,
         place: Option<Place<'_>>,
     ) -> Result<String> {
-        if let Landing::Agent(agent) = landing {
+        if let Landing::Agent(agent, pi_program) = landing {
+            // Carries the host's pi choice; see `PI_PROGRAM_ENV`.
+            let env = agent
+                .selected_pi_program(*pi_program)
+                .map(|program| BTreeMap::from([(PI_PROGRAM_ENV, program.name())]))
+                .unwrap_or_default();
             return self.run(&Run {
-                argv: &agent.start_argv(None),
+                argv: &agent.start_argv_for(*pi_program, None),
                 cwd: Some(cwd),
                 keep: true,
                 labels: place_labels(place),
+                env,
                 ..Run::default()
             });
         }
@@ -110,7 +116,7 @@ impl Source {
         let Some(argv) = landing.chat_argv(&endpoint) else {
             return self.open_shell(cwd, place);
         };
-        self.run_chat(&argv, &endpoint, cwd, place)
+        self.run_chat(&argv, &endpoint, cwd, place, landing.pi_program())
     }
 
     /// A moved chat gets its own workspace and keeps the incoming thread.
@@ -128,6 +134,7 @@ impl Source {
             &EndpointId::random().to_string(),
             cwd,
             Some(Place::New { cwd, title: None }),
+            launcher.pi_program,
         )
     }
 
@@ -137,13 +144,19 @@ impl Source {
         endpoint: &str,
         cwd: &str,
         place: Option<Place<'_>>,
+        pi_program: Option<PiProgram>,
     ) -> Result<String> {
         let mut labels = place_labels(place);
         labels.insert(TOKEN, endpoint);
+        let mut env = BTreeMap::from([(ENDPOINT_ENV, endpoint), (PANE_ENV, "")]);
+        // Every chat carries the host's pi choice; see `PI_PROGRAM_ENV`.
+        if let Some(program) = pi_program {
+            env.insert(PI_PROGRAM_ENV, program.name());
+        }
         self.run(&Run {
             argv,
             cwd: Some(cwd).filter(|cwd| !cwd.is_empty()),
-            env: BTreeMap::from([(ENDPOINT_ENV, endpoint), (PANE_ENV, "")]),
+            env,
             // Keep the tab and folder after an unexpected loss, as on desktop.
             // Core still ends normal exits and explicit kills. Chat projection
             // checks the foreground program, so a recovery shell is a terminal,

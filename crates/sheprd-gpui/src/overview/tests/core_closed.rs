@@ -100,13 +100,16 @@ fn a_reopened_herdr_2_agent_returning_takes_no_twin_off_the_list() {
 
 #[test]
 fn a_herdr_2_agent_starts_again_as_its_program() {
-    assert_eq!(reopen::argv(AgentKind::Claude), ["claude", "--continue"]);
     assert_eq!(
-        reopen::argv(AgentKind::Codex),
+        reopen::argv(AgentKind::Claude, None),
+        ["claude", "--continue"]
+    );
+    assert_eq!(
+        reopen::argv(AgentKind::Codex, None),
         ["codex", "resume", "--last"]
     );
     assert_eq!(
-        reopen::command_line(AgentKind::Codex),
+        reopen::command_line(AgentKind::Codex, None),
         "codex resume --last"
     );
 }

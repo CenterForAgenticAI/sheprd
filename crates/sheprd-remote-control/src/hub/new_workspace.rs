@@ -11,13 +11,13 @@
 //! workspace for either way, or to Herdr 1 when no core answers.
 
 use super::{
-    ApiMethod, CreatedWorkspace, Error, Hub, Launcher, Layout, Result, command_line, core,
-    created_tab, direct_command_line, on_core, sessions, tab_params,
+    ApiMethod, CreatedWorkspace, Error, Hub, Launcher, Layout, Result, command_line,
+    command_line_with_pi, core, created_tab, direct_command_line, on_core, sessions, tab_params,
 };
 use crate::native::changes::local::git;
 use serde_json::{Value, json};
 use sheprd_backend::WorktreeBackend as Backend;
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, PiProgram};
 use sheprd_client::herdr::AgentKind;
 use std::path::{Path, PathBuf};
 
@@ -70,15 +70,31 @@ impl NewWorkspace<'_> {
 pub(super) enum Landing {
     Chat(Agent, Launcher),
     Shell,
-    Agent(AgentKind),
-    T3 { program: PathBuf, token: PathBuf },
+    /// A terminal agent, with the host's `[chat] pi_program` choice the
+    /// launch runs its Pi with; other kinds ignore it.
+    Agent(AgentKind, Option<PiProgram>),
+    T3 {
+        program: PathBuf,
+        token: PathBuf,
+    },
 }
 
 impl Landing {
+    /// The pi-family program a landing starts its Pi with, from the host's
+    /// `[chat] pi_program` setting: the launcher's for chats, the landing's
+    /// for terminal agents. `None` for shells and T3, and when unset.
+    pub(super) fn pi_program(&self) -> Option<PiProgram> {
+        match self {
+            Self::Chat(_, launcher) => launcher.pi_program,
+            Self::Agent(_, pi_program) => *pi_program,
+            Self::Shell | Self::T3 { .. } => None,
+        }
+    }
+
     /// T3 reads its endpoint from the command line, unlike a regular chat.
     pub(super) fn chat_argv(&self, endpoint: &str) -> Option<Vec<String>> {
         match self {
-            Self::Shell | Self::Agent(_) => None,
+            Self::Shell | Self::Agent(..) => None,
             Self::Chat(agent, launcher) => Some(launcher.argv(*agent)),
             Self::T3 { program, token } => Some(vec![
                 program.to_string_lossy().into_owned(),
@@ -90,6 +106,24 @@ impl Landing {
                 endpoint.to_owned(),
             ]),
         }
+    }
+}
+
+/// The line typed to start a terminal agent in a pane Herdr 1 already has:
+/// the pi choice, when it applies to the agent, travels in the line, as the
+/// desktop's worktree root pane does, since the pane has no environment to
+/// attach it to. Other agents, and the pi agent with no choice made, keep
+/// their stock program.
+fn agent_command_line(agent: AgentKind, pi_program: Option<PiProgram>) -> String {
+    // The selected build is both the program the line runs and the
+    // `PI_PROGRAM_ENV` value; without a choice the agent keeps its stock
+    // program, so only `selected_pi_program` is needed.
+    match agent.selected_pi_program(pi_program) {
+        Some(selected) => {
+            let name = selected.name();
+            command_line_with_pi(name, Some(name), "")
+        }
+        None => agent.binary().to_owned(),
     }
 }
 
@@ -135,9 +169,14 @@ impl Hub {
                     offered.push(Backend::T3);
                 }
             }
+            // Pi is offered as the build it would start; the start itself
+            // reports settings that cannot be read.
+            let pi_program = search
+                .then(sheprd_client::settings_files::chat_pi_program)
+                .and_then(|choice| choice.ok().flatten());
             let terminals = AgentKind::ALL
                 .into_iter()
-                .filter(|agent| installed(agent.binary()))
+                .filter(|agent| installed(agent.start_program(pi_program)))
                 .collect();
             Ok((offered, terminals))
         })
@@ -169,7 +208,7 @@ impl Hub {
         start: super::Continuation,
     ) -> Result<String> {
         let core = self.active_core().ok_or(Error::NotConnected)?;
-        let mut launcher = self.launcher().await?;
+        let mut launcher = self.launcher(agent).await?;
         launcher.continuation = Some(start);
         let new = NewWorkspace {
             agent,
@@ -217,11 +256,17 @@ impl Hub {
                 token,
             }
         } else if let Some(agent) = terminal {
-            Landing::Agent(agent)
+            // Only Pi has a choice; unreadable settings stop no other agent.
+            let pi_program = if agent == AgentKind::Pi {
+                sheprd_client::settings_files::chat_pi_program()?
+            } else {
+                None
+            };
+            Landing::Agent(agent, pi_program)
         } else if new.shell {
             Landing::Shell
         } else {
-            Landing::Chat(new.agent, self.finder(find).await?)
+            Landing::Chat(new.agent, self.finder(new.agent, find).await?)
         };
         // An explicit choice takes precedence over the repository owner and
         // host preference. Never start a different daemon on a failed choice.
@@ -394,7 +439,7 @@ impl Hub {
             let named = match &landing {
                 Landing::Chat(agent, _) => agent.display_name(),
                 Landing::Shell => SHELL_TITLE,
-                Landing::Agent(agent) => agent.name(),
+                Landing::Agent(agent, _) => agent.name(),
                 Landing::T3 { .. } => Backend::T3.label(),
             };
             // Kept in the core's shared document at once, titled as the
@@ -482,7 +527,10 @@ impl Hub {
                 self.run_line(pane, &direct_command_line(launcher, *agent))
                     .await
             }
-            Landing::Agent(agent) => self.run_line(pane, agent.binary()).await,
+            Landing::Agent(agent, pi_program) => {
+                self.run_line(pane, &agent_command_line(*agent, *pi_program))
+                    .await
+            }
             Landing::Shell => Ok(()),
             Landing::T3 { .. } => Err(Error::BackendUnavailable(Backend::T3)),
         }
@@ -521,7 +569,13 @@ impl Hub {
             let response = self
                 .call(
                     ApiMethod::TabCreate,
-                    tab_params(&workspace, new.cwd, *agent, &launcher.program),
+                    tab_params(
+                        &workspace,
+                        new.cwd,
+                        *agent,
+                        &launcher.program,
+                        launcher.pi_program,
+                    ),
                 )
                 .await?;
             let (_, pane) = created_tab(&response).ok_or(Error::Response)?;

@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, result::Result as StdResult};
 use serde::{Deserialize, Serialize};
 use sheprd_daemon::{
     boot::BootId,
-    protocol::{CommandId, EndpointId, RpcError, RpcErrorCode, TerminalId, ThreadId},
+    protocol::{CommandId, EndpointId, PiProgram, RpcError, RpcErrorCode, TerminalId, ThreadId},
     store::Store,
 };
 
@@ -25,6 +25,15 @@ pub(super) struct PendingChatClaim {
     pub worker_pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_id: Option<BootId>,
+    /// The pi build resolved for this create. Persisted before the worker is
+    /// spawned so a crash-and-retry of the same command reuses it instead of
+    /// re-reading the host's `[chat] pi_program`, which may have changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_program: Option<PiProgram>,
+    /// Whether [`Self::pi_program`] was resolved, so a resolved `None` is
+    /// told from a claim whose create crashed before it resolved one.
+    #[serde(default)]
+    pub pi_program_resolved: bool,
     #[serde(default)]
     pub auto_accept_acked: bool,
     #[serde(default)]
@@ -81,6 +90,8 @@ pub(super) fn claim_pending_chat(
         endpoint_id: EndpointId::random(),
         worker_pid: None,
         boot_id: Some(boot_id.clone()),
+        pi_program: None,
+        pi_program_resolved: false,
         auto_accept_acked: false,
         mode_acked: false,
         model_acked: false,
