@@ -7,7 +7,7 @@
 use super::{
     Check, is_prose,
     shell::{self, Part, Then, Write},
-    task::{self, task},
+    task,
     variables::Variables,
 };
 
@@ -82,11 +82,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
                 decides,
                 last: !cut && index + 1 == parts.len(),
                 countless: countless(&words, check),
-                words: words
-                    .iter()
-                    .map(|word| bare(word))
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                words: words.join(" "),
             }));
             // Its output lands there once it looked at the code.
             steps.extend(
@@ -157,18 +153,8 @@ pub(super) fn words(part: &Part) -> Vec<&str> {
         .collect()
 }
 
-/// `word` without quotes around it that change nothing, as in `"--fix"`. They
-/// stay on what may name a task, as `just commit "check"` runs no `check`.
+/// `word` without quotes around it that change nothing, as in `"--fix"`.
 fn plain(word: &str) -> &str {
-    let inner = bare(word);
-    if !inner.starts_with('-') && task(inner).is_some() {
-        return word;
-    }
-    inner
-}
-
-/// `word` without quotes around it that the shell reads the same without.
-fn bare(word: &str) -> &str {
     ['\'', '"']
         .into_iter()
         .find_map(|quote| word.strip_prefix(quote)?.strip_suffix(quote))

@@ -242,13 +242,12 @@ fn targets(words: &[&str]) -> Option<Check> {
     check
 }
 
-/// `just` reads flags up to the first recipe. What follows that is another
-/// recipe, or the arguments of one, which a quoted word more often is.
+/// `just` reads flags up to the first recipe. Whether what follows is another
+/// recipe or the arguments of that one, only the justfile says.
 fn recipes(words: &[&str]) -> Option<Check> {
     let mut words = words.iter().copied();
-    let first = loop {
-        let word = words.next()?;
-        match unquoted(word) {
+    loop {
+        match unquoted(words.next()?) {
             "--" => {}
             "--set" => {
                 words.nth(1);
@@ -259,18 +258,17 @@ fn recipes(words: &[&str]) -> Option<Check> {
                 }
             }
             value if assigns(value) => {}
-            recipe => break recipe,
+            recipe => return task(recipe),
         }
-    };
-    task(first).or_else(|| words.find_map(later))
+    }
 }
 
-/// The script a package manager runs. After `run` it is the next word alone,
-/// and else maybe one of a tool's own tasks, as in `pnpm turbo run test`.
+/// The script a package manager runs, or the task of a tool known to have
+/// some, as in `pnpm turbo run test`. The rest are its arguments.
 fn script(flags: &Flags, words: &[&str]) -> Option<Check> {
     let mut run = false;
     let mut words = words.iter().copied();
-    let first = loop {
+    loop {
         match unquoted(words.next()?) {
             "--" => {}
             flag if flag.starts_with('-') => {
@@ -283,50 +281,17 @@ fn script(flags: &Flags, words: &[&str]) -> Option<Check> {
             "workspace" if !run => {
                 words.next();
             }
-            "foreach" | "recursive" | "workspaces" if !run => {}
-            name => break name,
+            "exec" | "foreach" | "nx" | "playwright" | "recursive" | "turbo" | "workspaces"
+                if !run => {}
+            // It only installs.
+            "ci" if !run => return None,
+            name => return task(name),
         }
-    };
-    if run {
-        return task(first);
     }
-    // These are a package manager's own, and what follows names packages.
-    if matches!(
-        first,
-        "add"
-            | "ci"
-            | "create"
-            | "i"
-            | "info"
-            | "init"
-            | "install"
-            | "link"
-            | "publish"
-            | "remove"
-            | "rm"
-            | "un"
-            | "uninstall"
-            | "unlink"
-            | "up"
-            | "upgrade"
-            | "view"
-            | "why"
-    ) {
-        return None;
-    }
-    task(first).or_else(|| words.take_while(|word| *word != "--").find_map(later))
-}
-
-/// What a word after the first task checks, if it may be a task as well.
-fn later(word: &str) -> Option<Check> {
-    if word.starts_with(['-', '\'', '"']) || assigns(word) {
-        return None;
-    }
-    task(word)
 }
 
 /// What a repository's own task checks, by its name.
-pub(super) fn task(name: &str) -> Option<Check> {
+fn task(name: &str) -> Option<Check> {
     let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
     if has("test") || has("tests") {
         return Some(Check::Tests);
