@@ -34,3 +34,9 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 [[profile.ci.overrides]]
 filter = 'test(=tests::server::windows::a_distant_session_outgrows_the_small_window)'
 threads-required = "num-test-threads"
+
+# Each 24 MiB frame must arrive within the client's ten-second deadline
+# while an image upload is blocked. Keep other tests off the worker's CPU.
+[[profile.ci.overrides]]
+filter = 'test(=tests::clipboard_tests::session::uploads::sustained_inbound_progress_survives_a_backpressured_outgoing_image)'
+threads-required = "num-test-threads"
