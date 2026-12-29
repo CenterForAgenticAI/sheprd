@@ -89,7 +89,7 @@ fn an_attached_client_sees_the_threads_status_change() {
         conn: ConnId(1),
         delta: false,
         local: false,
-        outbox,
+        outbox: outbox.into(),
         since: None,
     }));
     let mut client = match (queue.recv().unwrap(), queue.recv().unwrap()) {

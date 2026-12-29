@@ -33,6 +33,7 @@ chat-html-render-default = On click
 # button back to the chat from the agent's own terminal.
 chat-status-starting = Starting
 chat-status-idle = Idle
+chat-status-frozen = Frozen
 chat-status-working = Working
 chat-status-failed = Failed
 chat-status-exited = Exited

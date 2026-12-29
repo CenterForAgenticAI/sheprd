@@ -58,7 +58,7 @@ pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
     let mut downgrade =
         Downgrade::new(revision, false, false, false).with_lazy_media(caps.lazy_media);
     let mut observer = Observer::open(options)?;
-    let (outbox, outgoing) = bounded(OUTBOX);
+    let (outbox, outgoing) = crate::session::Outbox::new(OUTBOX);
     observer.mirror.input(Input::Attach(Attach {
         caps,
         conn: CONN,

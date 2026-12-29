@@ -283,7 +283,7 @@ fn an_attached_client_sees_a_request_asked_then_answered() {
         conn: ConnId(1),
         delta: false,
         local: false,
-        outbox,
+        outbox: outbox.into(),
         since: None,
     }));
     let mut client = match (queue.recv().unwrap(), queue.recv().unwrap()) {

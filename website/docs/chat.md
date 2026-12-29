@@ -98,7 +98,7 @@ You can also turn **Choose agents by plan usage** on or off in **Settings > Chat
 
 ## Idle chats
 
-On Linux, native Codex and Claude agents can sleep after 30 idle minutes following a successful turn. Your chat and worktree stay open. Reading the conversation leaves the agent asleep. Sending a message or changing the model or mode resumes the same session. If it cannot resume or restore your settings, the message waits for your review.
+On Linux, native Codex and Claude agents can sleep after 30 idle minutes following a successful turn. Your chat and worktree stay open. The chat then shows as **Frozen**. Opening it, sending a message, or changing the model or mode resumes the same session. Change the time in **Settings > Chat > Freeze idle agents after**; `0` turns it off. If it cannot resume or restore your settings, the message waits for your review.
 
 Drafts, queued prompts, permission requests, running tasks and unrecognized child processes keep the agent awake. The agent needs a verified session log. Tool processes restart with the agent, so temporary state such as REPL variables can be lost.
 

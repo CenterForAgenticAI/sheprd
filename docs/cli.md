@@ -355,7 +355,7 @@ after ten minutes or on restart and may be evicted under pressure.
 The host passes `sheprd-acp --continuation ID AGENT` a private one-use
 launch identifier. The quoted conversation never appears in shell arguments.
 
-On Linux, set `SHEPRD_CHAT_HIBERNATE_MINUTES` for `sheprd-acp` to change when eligible native Claude and Codex agents sleep (30 minutes by default, `0` to disable). See [Idle chat memory](rich-chat.md#idle-chat-memory).
+On Linux, eligible native Claude and Codex agents sleep after 30 idle minutes and start again when you return to their chat. Change the time with `sheprd config set chat.sleep_after 60` (minutes, `0` to disable), or fix it for one chat with `SHEPRD_CHAT_HIBERNATE_MINUTES` in the environment of its `sheprd-acp`. `chat list` shows them as `frozen` (`asleep` in `--json`). See [Idle chat memory](rich-chat.md#idle-chat-memory).
 
 ### Hosts
 

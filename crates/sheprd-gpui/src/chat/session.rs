@@ -3,6 +3,7 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+mod idle;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -93,7 +94,9 @@ pub(crate) struct Session {
     pending: Vec<Pending>,
     // Connection preferences must never enter the reconnect resend queue.
     pods: bool,
-    pod_updates: Vec<CommandId>,
+    idle: idle::Idle,
+    /// Commands sent for the app itself, whose refusal is not shown.
+    quiet: Vec<CommandId>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
@@ -127,21 +130,16 @@ impl Session {
         self.welcomed = false;
         self.catch_up = Default::default();
         self.pods = false;
-        self.pod_updates.clear();
+        self.idle.begin();
+        self.quiet.clear();
     }
 
     pub(super) fn sync_pods(&mut self, on: bool, send: impl FnOnce(ClientMessage) -> Result<()>) {
         if on == self.pods || !self.live() || self.transcript.read_only {
             return;
         }
-        let id = CommandId::random();
-        let command = Command::SetVirtualPods { on };
-        if send(ClientMessage::Command { command, id }).is_ok() {
+        if self.send_quietly(Command::SetVirtualPods { on }, send) {
             self.pods = on;
-            if self.pod_updates.len() >= MAX_PENDING {
-                self.pod_updates.remove(0);
-            }
-            self.pod_updates.push(id);
         }
     }
 
@@ -791,8 +789,9 @@ impl Session {
                 }
                 // A previous-version host can decline the optional feature
                 // without showing a rejection for the user's last prompt.
-                if let Some(index) = self.pod_updates.iter().position(|pending| *pending == id) {
-                    self.pod_updates.swap_remove(index);
+                if let Some(index) = self.quiet.iter().position(|pending| *pending == id) {
+                    self.quiet.swap_remove(index);
+                    self.idle.answered(id);
                     return Ok(false);
                 }
                 if self.outline.refused(id) {
