@@ -5,6 +5,8 @@ mod host;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod serial;
 
 pub use host::HostBackend;
 #[cfg(target_os = "macos")]
@@ -100,10 +102,14 @@ pub trait Backend: Send + Sync {
         ))
     }
 
-    /// Return a socket bound to one boot. Never write a request or reconnect
-    /// by name here. The engine must recheck the lease after connecting.
+    /// Run one exchange on a socket bound to this boot. The engine checks
+    /// the lease again inside the callback, before sending any bytes.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn connect_offline(&self, _name: &Name) -> Result<std::os::unix::net::UnixStream> {
+    fn with_offline_socket(
+        &self,
+        _name: &Name,
+        _exchange: &dyn Fn(std::os::unix::net::UnixStream) -> Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
         Err(crate::Error::Unsupported(
             "offline guest control unavailable".into(),
         ))

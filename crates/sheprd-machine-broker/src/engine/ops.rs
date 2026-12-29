@@ -555,9 +555,8 @@ impl<B: Backend> BrokerEngine<B> {
         // once authorized so human `take_over` / `handoff` can preempt
         // immediately without blocking behind guest execution, while
         // `InFlightGuard` still shields the lease from premature expiry.
-        // Read-only captures release it too, so a watcher's screenshot never
-        // delays the driver's clicks (the guest agent serves each connection
-        // on its own thread).
+        // Captures release it too. KVM serializes its single stream
+        // separately, so no guest I/O blocks ownership changes.
         // Offline guests must never hold the gate needed to revoke a share.
         if offline || release_gate_before_io {
             drop(gate);
@@ -567,8 +566,9 @@ impl<B: Backend> BrokerEngine<B> {
         let payload = if offline {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             {
-                let socket = self.backend.connect_offline(&name)?;
-                self.exchange_offline(lease_id, generation, clock, &name, socket, &request)?
+                self.backend.with_offline_socket(&name, &|socket| {
+                    self.exchange_offline(lease_id, generation, clock, &name, socket, &request)
+                })?
             }
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             return Err(Error::Unsupported(

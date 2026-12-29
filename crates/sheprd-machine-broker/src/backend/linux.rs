@@ -1,6 +1,6 @@
 //! Linux QEMU/KVM runtime adapter backed by `sheprd-machine-host`.
 
-use crate::{Error, Result, guest_io::AGENT_SLACK};
+use crate::{Error, Result, backend::serial::Serial, guest_io::AGENT_SLACK};
 use sheprd_machine_broker_client::protocol::{MachineState, ProjectShare};
 use sheprd_machine_host::{
     Name,
@@ -18,7 +18,6 @@ use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
     os::unix::net::UnixStream,
-    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -31,7 +30,7 @@ const STOP_POLL: Duration = Duration::from_millis(100);
 #[derive(Clone)]
 enum ResolvedTransport {
     None,
-    VirtioSerial(PathBuf),
+    VirtioSerial(Arc<Serial>),
     Tcp { host_port: u16, auth_token: String },
     Vsock,
 }
@@ -45,13 +44,6 @@ struct RunningQemu {
 
 pub(super) struct LinuxRuntime {
     running: Arc<Mutex<HashMap<String, RunningQemu>>>,
-}
-
-fn connect_serial(name: &Name, path: PathBuf) -> Result<UnixStream> {
-    UnixStream::connect(path).map_err(|error| Error::AgentUnreachable {
-        machine: name.as_str().to_owned(),
-        reason: error.to_string(),
-    })
 }
 
 impl LinuxRuntime {
@@ -119,7 +111,7 @@ impl LinuxRuntime {
         let transport = match spec.agent_transport {
             AgentTransport::None => ResolvedTransport::None,
             AgentTransport::VirtioSerial => {
-                ResolvedTransport::VirtioSerial(runtime.agent_sock.clone())
+                ResolvedTransport::VirtioSerial(Arc::new(Serial::new(runtime.agent_sock)))
             }
             AgentTransport::Tcp {
                 guest_port,
@@ -199,13 +191,34 @@ impl LinuxRuntime {
             .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))
     }
 
-    pub(super) fn connect_offline(&self, name: &Name) -> Result<UnixStream> {
-        let ResolvedTransport::VirtioSerial(path) = self.transport(name, true)? else {
+    pub(super) fn with_offline_socket(
+        &self,
+        name: &Name,
+        exchange: &dyn Fn(UnixStream) -> Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let ResolvedTransport::VirtioSerial(serial) = self.transport(name, true)? else {
             return Err(Error::Unsupported(
                 "offline KVM requires virtio serial".into(),
             ));
         };
-        connect_serial(name, path)
+        self.serial_exchange(name, &serial, true, exchange)
+    }
+
+    fn serial_exchange(
+        &self,
+        name: &Name,
+        serial: &Arc<Serial>,
+        offline: bool,
+        exchange: impl FnOnce(UnixStream) -> Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        serial.exchange(name, |socket| {
+            // A cold boot can reuse the socket path while we connect.
+            let current = self.transport(name, offline)?;
+            if !matches!(current, ResolvedTransport::VirtioSerial(vm) if Arc::ptr_eq(&vm, serial)) {
+                return Err(Error::MachineNotRunning(name.as_str().to_owned()));
+            }
+            exchange(socket)
+        })
     }
 
     pub(super) fn agent_request(
@@ -214,8 +227,10 @@ impl LinuxRuntime {
         request: &AgentRequest,
     ) -> Result<serde_json::Value> {
         let bytes = match self.transport(name, false)? {
-            ResolvedTransport::VirtioSerial(path) => {
-                return crate::guest_io::request(name, connect_serial(name, path)?, request);
+            ResolvedTransport::VirtioSerial(serial) => {
+                return self.serial_exchange(name, &serial, false, |socket| {
+                    crate::guest_io::request(name, socket, request)
+                });
             }
             ResolvedTransport::Tcp {
                 host_port,

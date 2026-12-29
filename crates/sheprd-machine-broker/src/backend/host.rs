@@ -71,8 +71,15 @@ impl Backend for HostBackend {
         self.runtime.grant_viewer(name, ticket)
     }
 
-    fn connect_offline(&self, name: &Name) -> Result<std::os::unix::net::UnixStream> {
-        self.runtime.connect_offline(name)
+    fn with_offline_socket(
+        &self,
+        name: &Name,
+        exchange: &dyn Fn(std::os::unix::net::UnixStream) -> Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        #[cfg(target_os = "macos")]
+        return exchange(self.runtime.connect_offline(name)?);
+        #[cfg(target_os = "linux")]
+        self.runtime.with_offline_socket(name, exchange)
     }
 
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {

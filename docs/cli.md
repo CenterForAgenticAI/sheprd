@@ -806,6 +806,11 @@ persistent, non-Linux, resume, fork and snapshot requests are unsupported for
 offline leases. A second start on a live offline guest fails. A cold restart
 keeps the NIC absent. Older helpers reject the new boot request.
 
+On Linux KVM the guest agent handles one virtio-serial request at a time.
+If another command is running, the broker returns `busy` before sending the
+new request. Retry it after the first command finishes. Release and takeover
+do not wait for the serial port.
+
 On Apple silicon, start the stdio server **in the Git checkout root** with
 `sheprd-machine-broker mcp --share-project`. Use a trusted, already provisioned
 Linux image with Sheprd Agent, virtiofs and passwordless sudo for the guest
