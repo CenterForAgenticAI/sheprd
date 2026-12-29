@@ -154,11 +154,11 @@ class WebsiteTests(unittest.TestCase):
         connect = re.search(r"connect-src ([^;]*)", policy).group(1).split()
         self.assertEqual(connect, ["https://api.digitalocean.com", "https://raw.githubusercontent.com", "https://*.sslip.io"])
 
-    def test_vm_standalone_page_is_static_and_linked_from_homepage(self):
+    def test_vm_standalone_page_is_self_contained_and_linked_from_homepage(self):
         """sheprd.org/vm documents standalone Sheprd VM.app installs with
-        no scripts or inline styles and is linked from the homepage install section."""
+        no inline scripts or styles and is linked from the homepage install section."""
         page = (WEBSITE / "vm/index.html").read_text()
-        self.assertNotIn("<script", page)
+        self.assertEqual(re.findall(r"<script.*", page), ['<script src="/assets/download.js" defer></script>'])
         self.assertNotIn("style=", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml", page)
@@ -167,7 +167,7 @@ class WebsiteTests(unittest.TestCase):
         rule = (WEBSITE / "_headers").read_text().split("\n/vm/*\n", 1)[1].split("\n\n", 1)[0]
         policy = re.search(r"Content-Security-Policy: (.*)", rule).group(1)
         self.assertIn("default-src 'none'", policy)
-        self.assertNotIn("script-src", policy)
+        self.assertIn("script-src 'self';", policy)
         self.assertIn("media-src 'self'", policy)
         for path in re.findall(r'(?:src|poster)="(/assets/[^"]+)"', page):
             with self.subTest(asset=path):
@@ -180,6 +180,17 @@ class WebsiteTests(unittest.TestCase):
         for slug in ("vm", "vm-zip"):
             self.assertIn(f'href="/download/{slug}"', page)
         self.assertIn('href="/relay/"', get_section)
+
+    def test_vm_downloads_and_film_give_feedback(self):
+        """Every download button can say "Downloading…", and the film has sound."""
+        page = (WEBSITE / "vm/index.html").read_text()
+        buttons = re.findall(r'<a class="btn[^>]*href="/download/.*', page)
+        self.assertEqual(len(buttons), 4)
+        for button in buttons:
+            self.assertIn('class="dl-label"', button)
+        self.assertNotIn(" muted", page)
+        self.assertIn('<track kind="captions"', page)
+        self.assertNotIn("no sound", page)
 
     def test_deploy_fetches_the_videos_from_git_lfs(self):
         """Without LFS files, the site would serve a text pointer as the film."""

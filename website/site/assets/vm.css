@@ -14,3 +14,10 @@
   .vm-feature { grid-template-columns: minmax(0, 1fr); }
   .vm-feature-tall img { max-width: 20rem; justify-self: start; }
 }
+
+/* Shown by download.js once a download link is clicked. */
+.dl-status { margin: .8rem 0 0; font: 400 .95rem/1.5 var(--sans); color: var(--ink); }
+.dl-status:empty { display: none; }
+.is-downloading .dl-ico { animation: dl-drop 1s ease-in-out infinite; }
+@keyframes dl-drop { 50% { transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .is-downloading .dl-ico { animation: none; } }
