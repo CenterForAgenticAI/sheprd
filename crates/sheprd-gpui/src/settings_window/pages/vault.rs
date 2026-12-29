@@ -14,6 +14,7 @@ use gpui::{prelude::*, *};
 use sheprd_credentials::vault::UnlockDuration;
 use std::time::{Duration, Instant};
 
+pub(in crate::settings_window) mod commit_key;
 mod entries;
 mod form;
 mod sync;
@@ -26,6 +27,12 @@ pub(in crate::settings_window) struct VaultPage {
     deleting: Option<String>,
     /// The entry `sheprd secret open NAME` named.
     focus: Option<String>,
+    /// The commit signing card's button that waits for a second click.
+    commit_confirm: Option<commit_key::Confirm>,
+    /// The public key was copied, so its button says so.
+    commit_copied: bool,
+    /// Follows the signing key while the page shows.
+    commit_keys: Option<Subscription>,
     /// A redraw is due in a second, for a countdown.
     ticking: bool,
 }
@@ -72,6 +79,7 @@ fn pill(theme: &crate::config::Theme, id: String, text: String) -> Div {
 impl SettingsWindow {
     /// The page shows: install the vault and read its list.
     pub(in crate::settings_window) fn open_vault_page(&mut self, cx: &mut Context<Self>) {
+        self.watch_commit_keys(cx);
         DesktopVault::ensure(cx);
         DesktopVault::refresh(cx);
         DesktopVault::read_sync_source(cx);
@@ -146,6 +154,7 @@ impl SettingsWindow {
         page.child(ui::rows_card(&theme, self.vault_status_rows(now, cx)).mt(px(8.)))
             .children(self.render_vault_form(cx))
             .child(self.render_vault_entries(now, cx))
+            .child(ui::rows_card(&theme, self.commit_key_rows(cx)).mt(px(8.)))
             .child(ui::rows_card(&theme, self.vault_sync_rows(cx)).mt(px(8.)))
     }
 
