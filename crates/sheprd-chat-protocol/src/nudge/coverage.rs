@@ -8,11 +8,12 @@
 
 use std::{
     collections::BTreeSet,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use crate::nudge::Stamp;
 use serde::{Deserialize, Serialize};
 
 /// How long a list holds after it was written.
@@ -50,11 +51,11 @@ fn read(path: &Path) -> io::Result<Covered> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-/// The file as a [`super::Reader`] last saw it.
+/// The file as a [`crate::nudge::Reader`] last saw it.
 #[derive(Debug, Default)]
 pub(super) struct Seen {
     path: Option<PathBuf>,
-    stamp: Option<SystemTime>,
+    stamp: Option<Stamp>,
     covered: Covered,
 }
 
@@ -70,15 +71,17 @@ impl Seen {
         let Some(path) = &self.path else {
             return;
         };
-        let stamp = fs::metadata(path)
-            .and_then(|metadata| metadata.modified())
-            .ok();
-        if stamp == self.stamp {
+        let Some(stamp) = Stamp::of(path) else {
+            self.stamp = None;
+            self.covered = Covered::default();
+            return;
+        };
+        if stamp.unchanged(self.stamp) {
             return;
         }
         // One that cannot be read covers nothing.
         self.covered = read(path).unwrap_or_default();
-        self.stamp = stamp;
+        self.stamp = Some(stamp);
     }
 
     /// The repositories covered at `now`: none once the list lapsed, or

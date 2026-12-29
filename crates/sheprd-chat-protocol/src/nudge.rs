@@ -209,12 +209,39 @@ pub fn covers_pull(repos: &BTreeSet<String>, url: &str) -> bool {
         .is_some_and(|pull| repos.contains(&pull.repo.to_ascii_lowercase()))
 }
 
+/// Both files are published by rename. Two successive versions can have
+/// the same size and modification time, even when their contents differ.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Stamp {
+    modified: SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    inode: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            modified: meta.modified().ok()?,
+            len: meta.len(),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(&meta),
+        })
+    }
+
+    fn unchanged(self, previous: Option<Self>) -> bool {
+        // Without a file identity, reread at the usual bounded poll interval.
+        cfg!(unix) && Some(self) == previous
+    }
+}
+
 /// One program's place in the file. The first look only learns it: what
 /// changed before a program started, it reads anyway.
 #[derive(Debug, Default)]
 pub struct Reader {
     path: Option<PathBuf>,
-    stamp: Option<(SystemTime, u64)>,
+    stamp: Option<Stamp>,
     seen: Option<u64>,
     next: Option<Instant>,
     coverage: coverage::Seen,
@@ -263,21 +290,19 @@ impl Reader {
         }
         self.next = Some(now + LOOK_EVERY);
         self.coverage.look();
-        let stamp = fs::metadata(path)
-            .ok()
-            .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-        if stamp.is_none() {
+        let Some(stamp) = Stamp::of(path) else {
+            self.stamp = None;
             // Nothing was sent yet: whatever comes is new.
             self.seen.get_or_insert(0);
             return Vec::new();
-        }
-        if stamp == self.stamp {
+        };
+        if stamp.unchanged(self.stamp) {
             return Vec::new();
         }
         let Ok(sent) = read(path) else {
             return Vec::new();
         };
-        self.stamp = stamp;
+        self.stamp = Some(stamp);
         let last = sent.last().map_or(0, |sent| sent.seq);
         let Some(seen) = self.seen.replace(last) else {
             return Vec::new();

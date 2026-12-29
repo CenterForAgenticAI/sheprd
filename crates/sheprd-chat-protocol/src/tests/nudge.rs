@@ -122,3 +122,31 @@ fn coverage_holds_only_while_it_is_kept_up() {
     assert!(!reader.covers("org/app"));
     assert!(!Reader::default().covers("org/app"));
 }
+
+#[test]
+fn replacements_with_the_same_size_and_timestamp_are_seen() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let stamp = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let set_stamp = |name| {
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    };
+    let now = Instant::now();
+    let ms = crate::github_calls::now_ms();
+    let mut reader = Reader::new(dir);
+    for (index, repo) in ["org/one", "org/two"].into_iter().enumerate() {
+        coverage::publish(dir, [repo.to_owned()], ms).unwrap();
+        set_stamp("coverage.json");
+        // A full journal stays the same length as one entry replaces another.
+        publish(dir, (1..=KEPT).map(|_| pull(1)), ms + index as u64 * 100).unwrap();
+        set_stamp("journal.json");
+        let got = reader.poll(now + LOOK_EVERY * index as u32);
+        assert!(reader.covers(repo), "{repo}");
+        assert_eq!(got.len(), index * KEPT);
+    }
+}
