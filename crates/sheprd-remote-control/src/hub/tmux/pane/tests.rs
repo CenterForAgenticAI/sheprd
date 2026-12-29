@@ -29,6 +29,7 @@ fn layout() -> Layout {
             chats: vec![],
             terminals: vec![terminal],
         }],
+        ..Layout::default()
     }
 }
 

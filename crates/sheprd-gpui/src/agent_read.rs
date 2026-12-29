@@ -56,6 +56,23 @@ impl Sets {
             .is_some_and(|marks| marks.panes.contains(pane))
     }
 
+    /// What `device`'s marks call `pane` of its Herdr 1 session at `boot`;
+    /// `None` for a session its daemon does not follow.
+    pub(crate) fn herdr_pane(&self, device: &str, boot: &str, pane: &str) -> Option<String> {
+        self.devices.get(device).map_or_else(
+            || Some(pane.to_owned()),
+            |marks| marks.herdr_pane(boot, pane),
+        )
+    }
+
+    /// `marks` as `device`'s daemon answered, for tests of what draws them.
+    #[cfg(test)]
+    pub(crate) fn answered(device: &str, marks: Unread) -> Self {
+        Self {
+            devices: BTreeMap::from([(device.to_owned(), marks)]),
+        }
+    }
+
     /// Skip building per-pane keys in the common case of an empty inbox.
     pub(crate) fn has_attention(&self, device: &str) -> bool {
         self.devices

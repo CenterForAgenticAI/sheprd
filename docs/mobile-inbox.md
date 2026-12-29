@@ -17,6 +17,8 @@ The counts include connected agents this window can open. Paired devices
 share read marks. Older daemons send only unread marks, so a desktop
 connected to one can still show snoozed replies and relies on the agent’s
 reported status for requests.
+They also do not say which session a mark belongs to, so on a computer with
+several named Herdr 1 sessions the count is exact only once its daemon is updated.
 
 Choose **Home → Filter agents → Online Computers Only** to hide chats and
 terminal agents on disconnected computers, including chats in inbox folders.

@@ -41,7 +41,7 @@ use super::{
 
 const DRAIN: Duration = Duration::from_millis(250);
 const PENDING_SIZES: usize = 4;
-const PANE_PREFIX: &str = "sheprd:";
+const PANE_PREFIX: &str = crate::control::favorites::SHEPRD_PREFIX;
 const CHAT_PANE_PREFIX: &str = "sheprd:chat:";
 const CHAT_TAB_PREFIX: &str = "sheprd-tab:chat:";
 const TAB_PREFIX: &str = "sheprd-tab:";
@@ -413,6 +413,7 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
         boot,
         working,
         workspaces,
+        ..Layout::default()
     }
 }
 

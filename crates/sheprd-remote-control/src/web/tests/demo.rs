@@ -31,6 +31,7 @@ fn demo_state(dir: &std::path::Path, project_dir: &std::path::Path) -> Shared {
         boot: "demo-boot".into(),
         working: 0,
         workspaces: vec![workspace],
+        ..Layout::default()
     };
     let base = Arc::try_unwrap(state(dir)).ok().unwrap();
     Arc::new(State {

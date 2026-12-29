@@ -32,6 +32,7 @@ fn layout(agent: Agent) -> Layout {
             chats: Vec::new(),
             terminals: vec![terminal],
         }],
+        ..Layout::default()
     }
 }
 

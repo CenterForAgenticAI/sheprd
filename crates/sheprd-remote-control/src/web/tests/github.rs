@@ -52,6 +52,7 @@ async fn saved_and_daemon_owned_workspaces_answer_without_desktop_or_herdr_one()
         boot: "core-only".into(),
         working: 0,
         workspaces,
+        ..Layout::default()
     });
     let mut state = state_with(dir.path(), hub);
     Arc::get_mut(&mut state).unwrap().github = Reader::fixture(cwd);

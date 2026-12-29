@@ -6,6 +6,7 @@ fn lists_html(summaries: HashMap<String, Summary>, board_view: bool) -> String {
         boot: "b".into(),
         working: 0,
         workspaces: vec![workspace(vec![row("p1"), row("p2")])],
+        ..Layout::default()
     };
     let lists = Lists {
         pull_requests: None,
@@ -66,6 +67,7 @@ fn a_chat_idle_after_its_turn_with_a_shell_running_shows_working() {
         boot: "b".into(),
         working: 0,
         workspaces: vec![workspace(vec![chat])],
+        ..Layout::default()
     };
     let render = |running: usize, board_view: bool| {
         let summaries = HashMap::from([(
@@ -115,6 +117,7 @@ fn a_title_from_daemon_data_is_escaped() {
         boot: "b".into(),
         working: 0,
         workspaces: vec![workspace(vec![chat])],
+        ..Layout::default()
     };
     let summaries = HashMap::new();
     let html = home(&Lists {
@@ -150,6 +153,7 @@ fn rows_show_the_daemons_status_dot_and_no_path() {
         boot: "b".into(),
         working: 0,
         workspaces: vec![workspace],
+        ..Layout::default()
     };
     let summaries = HashMap::new();
     let lists = Lists {

@@ -15,7 +15,7 @@ use crate::{
 };
 use sheprd_client::protocol::AgentStatus;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -74,6 +74,9 @@ pub(crate) struct Seen {
     pub(crate) unread: BTreeSet<String>,
     pub(crate) requests: BTreeSet<String>,
     pub(crate) deferred: BTreeSet<String>,
+    /// The primary session's boot, and the named sessions by theirs.
+    pub(crate) boot: Option<String>,
+    pub(crate) sessions: BTreeMap<String, String>,
 }
 
 impl Seen {
@@ -82,6 +85,8 @@ impl Seen {
             deferred: self.deferred,
             requests: self.requests,
             panes: self.unread,
+            boot: self.boot,
+            sessions: self.sessions,
         }
     }
 }
@@ -281,6 +286,8 @@ impl Opened {
             unread,
             requests,
             deferred,
+            boot: Some(layout.boot.clone()).filter(|boot| !boot.is_empty()),
+            sessions: layout.sessions.clone(),
         }
     }
 

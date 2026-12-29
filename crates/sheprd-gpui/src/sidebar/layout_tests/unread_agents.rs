@@ -162,3 +162,92 @@ fn attention_pills_scope_requests_and_replies_without_unfolding(cx: &mut gpui::T
         assert!(cx.debug_bounds("sidebar-search-results").is_none());
     }
 }
+
+fn marks(value: serde_json::Value) -> Sets {
+    Sets::answered(
+        crate::endpoint::LOCAL,
+        serde_json::from_value(value).unwrap(),
+    )
+}
+
+#[gpui::test]
+fn attention_names_panes_as_the_daemon_does(cx: &mut gpui::TestAppContext) {
+    use crate::sidebar::{CoreAgent, agents::listed::Listed};
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        let mut listing = snapshot(2);
+        for agent in &mut listing.agents {
+            agent.agent_status = AgentStatus::Idle;
+        }
+        view.live.snapshot = Some(Arc::new(listing));
+        view.live.status = ConnectionStatus::Connected;
+        view.endpoints[0].live = view.live.clone();
+        view
+    });
+    view.update(cx, |view, cx| {
+        let boot = view.live.snapshot.as_ref().unwrap().boot_id.clone();
+        let mut count = |boots: serde_json::Value| {
+            let mut answer = serde_json::json!({
+                "panes": ["herdr:work:p1"], "requests": ["p0"],
+            });
+            answer
+                .as_object_mut()
+                .unwrap()
+                .extend(boots.as_object().unwrap().clone());
+            view.agent_read = Arc::new(marks(answer));
+            view.sidebar_attention(cx).counts[0]
+        };
+        // The primary's request, never the named session's reply.
+        assert_eq!(count(serde_json::json!({ "boot": boot })), 1);
+        // The named session's reply, never the primary's request.
+        let sessions = serde_json::json!({ "boot": "other", "sessions": { &boot: "work" } });
+        assert_eq!(count(sessions), 1);
+        let snapshot = view.live.snapshot.clone().unwrap();
+        let listed = |agent: usize| Listed::Herdr1 {
+            agent: &snapshot.agents[agent],
+            snapshot: &snapshot,
+        };
+        assert_eq!(view.read_agent(0, &listed(1)).unwrap().key, "herdr:work:p1");
+        assert_eq!(view.read_pane("p1").unwrap().key, "herdr:work:p1");
+        // A session its daemon does not follow has no marks at all.
+        view.agent_read = Arc::new(marks(
+            serde_json::json!({ "panes": ["p1"], "requests": ["p0"], "boot": "other" }),
+        ));
+        assert_eq!(view.sidebar_attention(cx).counts[0], 0);
+        assert!(view.read_agent(0, &listed(0)).is_none());
+
+        let session = core_agents::session("kept", "1");
+        let agent = sheprd_session::Agent {
+            pane: "sheprd-7".into(),
+            ..session.agents[0].clone()
+        };
+        let native = Listed::Core(CoreAgent {
+            agent: &agent,
+            core: None,
+            session: &session,
+            snapshot: None,
+            info: None,
+            focused: false,
+        });
+        assert_eq!(view.read_agent(0, &native).unwrap().key, "sheprd:sheprd-7");
+    });
+}
+
+#[gpui::test]
+fn a_plugin_view_never_hides_an_agent_that_waits(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        let mut listing = snapshot(2);
+        listing.agents[0].agent_status = AgentStatus::Idle;
+        listing.agents[1].agent_status = AgentStatus::Blocked;
+        listing.agent_view_label = Some("mine".into());
+        listing.agent_order = vec!["p0".into()];
+        view.live.snapshot = Some(Arc::new(listing));
+        view.live.status = ConnectionStatus::Connected;
+        view.endpoints[0].live = view.live.clone();
+        view
+    });
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.sidebar_attention(cx).counts[0], 1);
+    });
+}

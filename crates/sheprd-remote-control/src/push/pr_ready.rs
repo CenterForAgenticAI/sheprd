@@ -160,6 +160,7 @@ mod tests {
                 chats: Vec::new(),
                 terminals: Vec::new(),
             }],
+            ..Layout::default()
         }
     }
 

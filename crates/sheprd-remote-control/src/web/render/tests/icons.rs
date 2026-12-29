@@ -10,6 +10,7 @@ fn home_draws_its_controls_as_line_icons() {
         boot: "b".into(),
         working: 0,
         workspaces: vec![workspace(vec![row("p1")])],
+        ..Layout::default()
     };
     let summaries = HashMap::new();
     let lists = Lists {

@@ -51,8 +51,7 @@ impl Spaces {
         let mut layout = Layout {
             boot: format!("core:{boot}"),
             connected: true,
-            working: 0,
-            workspaces: Vec::new(),
+            ..Layout::default()
         };
         let held = kept.map(Kept::held).unwrap_or_default();
         let mut assigned = HashSet::new();

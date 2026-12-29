@@ -46,6 +46,7 @@ fn with_checkouts(dir: &std::path::Path, checkout: &std::path::Path) -> Shared {
             workspace("linked", &checkout, Some(true)),
             workspace("plain", "", None),
         ],
+        ..Layout::default()
     };
     let state = Arc::try_unwrap(state(dir)).ok().unwrap();
     Arc::new(State {
@@ -198,6 +199,7 @@ async fn phone_close_notifies_open_desktop_before_calling_herdr() {
         boot: "b".into(),
         working: 0,
         workspaces: vec![workspace("w2", "/code/app", None)],
+        ..Layout::default()
     };
     let state = state_with(dir.path(), Hub::offline_with_api(layout, client_socket));
     let (stop, _) = tokio::sync::watch::channel(false);
@@ -292,6 +294,7 @@ async fn phone_refused_worktree_remove_cancels_desktop_close_mark() {
             &checkout.path().to_string_lossy(),
             Some(true),
         )],
+        ..Layout::default()
     };
     let state = state_with(dir.path(), Hub::offline_with_api(layout, client_socket));
     let (stop, _) = tokio::sync::watch::channel(false);
@@ -408,6 +411,7 @@ async fn closing_a_herdr_2_only_workspace_never_asks_herdr_1() {
         boot: "b".into(),
         working: 0,
         workspaces: vec![core_only],
+        ..Layout::default()
     };
     let state = state_with(dir.path(), Hub::offline(layout));
     let (_, token) = signed_in(&state, 7);
@@ -431,6 +435,7 @@ async fn a_herdr_app_space_is_left_to_the_herdr_app() {
         boot: "b".into(),
         working: 0,
         workspaces: vec![space],
+        ..Layout::default()
     };
     let state = state_with(dir.path(), Hub::offline(layout));
     let (_, token) = signed_in(&state, 7);

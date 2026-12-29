@@ -11,6 +11,13 @@ use crate::{
     agent_read::{Agent, AgentRead},
 };
 use gpui::{prelude::*, *};
+use sheprd_backend::TerminalId;
+use sheprd_remote_control::control::favorites::sheprd_pane;
+
+/// Whether the native Sheprd daemon runs the terminal at `address`.
+fn is_sheprd(address: &str) -> bool {
+    TerminalId::new(address).is_ok_and(|terminal| terminal.is_sheprd())
+}
 
 impl SheprdWindow {
     /// Follows the unread agents as their daemons answer.
@@ -22,10 +29,35 @@ impl SheprdWindow {
     }
 
     /// `agent`, of the host at `index`, as read marks know it.
-    fn read_agent(&self, index: usize, agent: &Listed<'_>) -> Option<Agent> {
+    pub(crate) fn read_agent(&self, index: usize, agent: &Listed<'_>) -> Option<Agent> {
+        let endpoint = self.endpoints.get(index)?.id.clone();
+        let key = match agent {
+            Listed::Herdr1 { agent, snapshot } => {
+                self.agent_read
+                    .herdr_pane(&endpoint, &snapshot.boot_id, &agent.pane_id)?
+            }
+            Listed::Core(core) if is_sheprd(&core.agent.pane) => sheprd_pane(&core.agent.pane),
+            Listed::Core(_) => agent.favorite_key()?,
+        };
+        Some(Agent { endpoint, key })
+    }
+
+    /// The agent in `pane`, as [`Self::starred_pane`] takes it, as read
+    /// marks know it.
+    pub(crate) fn read_pane(&self, pane: &str) -> Option<Agent> {
+        let starred = self.starred_pane(pane)?;
+        let key = match self.core_terminals.terminal_keyed(pane) {
+            Some((_, terminal)) if terminal.is_sheprd() => sheprd_pane(terminal.as_str()),
+            Some(_) => starred.key,
+            None => {
+                let snapshot = self.live.snapshot.as_ref()?;
+                self.agent_read
+                    .herdr_pane(&starred.endpoint, &snapshot.boot_id, pane)?
+            }
+        };
         Some(Agent {
-            endpoint: self.endpoints.get(index)?.id.clone(),
-            key: agent.favorite_key()?,
+            endpoint: starred.endpoint,
+            key,
         })
     }
 

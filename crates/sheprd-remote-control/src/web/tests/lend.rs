@@ -37,6 +37,7 @@ fn lending_state(dir: &std::path::Path, lending: Lending) -> Shared {
                 chats: Vec::new(),
                 terminals: Vec::new(),
             }],
+            ..Layout::default()
         }),
         lending,
     )

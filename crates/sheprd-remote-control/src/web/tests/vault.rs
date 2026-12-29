@@ -67,6 +67,7 @@ impl Computer {
                 }],
                 terminals: Vec::new(),
             }],
+            ..Layout::default()
         };
         let hub = Hub::offline_with_chats(layout, dir.path().to_path_buf());
         let state = state_with(dir.path(), hub);

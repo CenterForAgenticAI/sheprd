@@ -4,11 +4,7 @@ use super::{Hit, Kind, Target};
 use crate::{
     SheprdWindow,
     i18n::fl,
-    preferences::AgentSort,
-    sidebar::{
-        agents::{listed::Listed, sorted_agents},
-        line_height, scaled,
-    },
+    sidebar::{agents::listed::Listed, line_height, scaled},
 };
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
@@ -44,7 +40,7 @@ impl SheprdWindow {
             let has_marks = self.agent_read.has_attention(&endpoint.id);
             let mut visit = |agent: Listed<'_>| {
                 let key = if has_marks {
-                    agent.favorite_key()
+                    self.read_agent(index, &agent).map(|agent| agent.key)
                 } else {
                     None
                 };
@@ -117,7 +113,9 @@ impl SheprdWindow {
                 .as_deref()
                 .filter(|_| live.status.is_connected())
             {
-                for agent in sorted_agents(snapshot, AgentSort::Grouped) {
+                // Not the panel's rows: a plugin's view may leave out an
+                // agent that waits, and its pane still opens.
+                for agent in &snapshot.agents {
                     visit(Listed::Herdr1 { agent, snapshot });
                 }
             }

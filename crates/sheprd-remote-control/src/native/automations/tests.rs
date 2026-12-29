@@ -253,6 +253,7 @@ fn open_checkout() -> (tempfile::TempDir, Status, Layout) {
             chats: vec![],
             terminals: vec![],
         }],
+        ..Layout::default()
     };
     (dir, status, layout)
 }

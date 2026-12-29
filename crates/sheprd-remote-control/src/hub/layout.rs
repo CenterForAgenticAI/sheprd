@@ -6,7 +6,7 @@ use sheprd_chat_protocol::{Agent, EndpointId, TOKEN};
 use sheprd_client::protocol::{
     AgentStatus, ClientShellAgent, ClientShellSnapshot, ClientShellWorktree,
 };
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// The most chats one Herdr daemon may list, and all its sessions together:
 /// the rest are left out. Each listed chat holds a thread here.
@@ -22,6 +22,9 @@ pub(crate) struct Layout {
     /// lists only its most pressing agent, so this counts every one.
     pub(crate) working: usize,
     pub(crate) workspaces: Vec<Workspace>,
+    /// The named sessions merged in, by the boot each answers with, so a
+    /// desktop can name its session's panes as this computer does.
+    pub(crate) sessions: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -372,6 +375,7 @@ pub(crate) fn project_with(snapshot: &ClientShellSnapshot, listed: Chats) -> Lay
             .filter(|agent| agent.agent_status == AgentStatus::Working)
             .count(),
         workspaces,
+        ..Layout::default()
     }
 }
 

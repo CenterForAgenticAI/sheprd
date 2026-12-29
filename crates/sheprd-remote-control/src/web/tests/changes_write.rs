@@ -63,6 +63,7 @@ fn listing(dir: &Path, cwd: &Path, branch: Option<&str>) -> Shared {
                 chats: Vec::new(),
                 terminals: Vec::new(),
             }],
+            ..Layout::default()
         }),
     )
 }

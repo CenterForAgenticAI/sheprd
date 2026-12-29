@@ -304,8 +304,21 @@ fn a_chat_nests_only_under_a_caller_that_is_listed() {
         }),
         ..Summary::default()
     };
-    let put_away = vec![managed.clone(), ("caller".to_owned(), away)];
+    let put_away = vec![managed.clone(), ("caller".to_owned(), away.clone())];
     assert_eq!(list(&both, put_away), panes([]));
+    // One put away that needs an answer is listed again, its worker under it.
+    let asking = Summary {
+        questions: 1,
+        ..away.clone()
+    };
+    let asks = vec![managed.clone(), ("caller".to_owned(), asking)];
+    assert_eq!(list(&both, asks), panes(["worker"]));
+    let blocked = layout(
+        vec![chat("caller", AgentStatus::Blocked), worker.clone()],
+        Vec::new(),
+    );
+    let stuck = vec![managed.clone(), ("caller".to_owned(), away.clone())];
+    assert_eq!(list(&blocked, stuck), panes(["worker"]));
     let circle = vec![managed, ("caller".to_owned(), run_by(&worker))];
     assert_eq!(list(&both, circle), panes([]));
 }
