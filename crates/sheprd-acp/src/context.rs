@@ -371,15 +371,20 @@ impl Context {
 
     /// The role block, when the agent has not heard it. An agent never given
     /// a role hears nothing of its absence.
-    fn role(&mut self) -> Option<String> {
+    pub(crate) fn pending_role(&self) -> Option<&str> {
         let block = self.role.as_ref()?;
         if self.told.role.as_ref() == Some(block)
             || (self.told.role.is_none() && *block == note::role(None))
         {
             return None;
         }
+        Some(block)
+    }
+
+    fn role(&mut self) -> Option<String> {
+        let block = self.pending_role()?.to_owned();
         self.told.role = Some(block.clone());
-        Some(block.clone())
+        Some(block)
     }
 
     /// The agent summarized its conversation, which may have dropped its
