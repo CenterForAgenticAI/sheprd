@@ -20,14 +20,10 @@ use crate::{
         Chat, Delivery, Hold, Kind, Notification, Outcome, Privacy, SeenAgent, Subscription,
         TerminalAgents, Throttle, TurnPull, decide, decide_terminal,
     },
-    web::{State, now_ms},
+    web::{State, attention::Seen, now_ms},
 };
 use sheprd_chat_protocol::{Cursor, Transcript};
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{broadcast::error::RecvError, mpsc};
 
 /// How often held-back notifications are checked.
@@ -43,7 +39,7 @@ pub(super) async fn run(state: Arc<State>) {
     let mut throttles: HashMap<DeviceId, Throttle> = HashMap::new();
     let mut outbox = Outbox::default();
     let mut holds: HashMap<DeviceId, Hold> = HashMap::new();
-    let mut needing = BTreeSet::new();
+    let mut seen = Seen::default();
     let mut terminals = TerminalAgents::default();
     let (told, mut finishes) = mpsc::unbounded_channel::<Notification>();
     let mut ticker = tokio::time::interval(TICK);
@@ -152,8 +148,8 @@ pub(super) async fn run(state: Arc<State>) {
                     dispatch(&state, &mut holds, &mut outbox, device, notification);
                 }
                 release(&state, &mut holds, &mut outbox, now);
-                let was = std::mem::replace(&mut needing, state.attention());
-                for notification in badge_changes(&was, &needing) {
+                let was = std::mem::replace(&mut seen, state.seen());
+                for notification in badge_changes(&was, &seen) {
                     offer(&state, &mut throttles, &mut holds, &mut outbox, notification);
                 }
                 // Forget chats that left the layout.
@@ -419,15 +415,16 @@ pub(super) fn waiting(state: &State) -> u32 {
     state.badge()
 }
 
-/// What tells phones the badge moved. A pane that stopped counting closes
-/// its notification, whoever dealt with it; a count that only grew may have
-/// no alert of its own, as a terminal's agent has none.
-fn badge_changes(was: &BTreeSet<String>, now: &BTreeSet<String>) -> Vec<Notification> {
+/// Clear alerts only for panes no longer needing attention. Each clear
+/// carries the count. A nested question can be answered while its chat
+/// stays unread, so the count can also change without a clear.
+fn badge_changes(was: &Seen, now: &Seen) -> Vec<Notification> {
     let left: Vec<Notification> = was
-        .difference(now)
+        .needing
+        .difference(&now.needing)
         .map(|pane| Notification::cleared(pane))
         .collect();
-    if left.is_empty() && was != now {
+    if left.is_empty() && was.badge != now.badge {
         return vec![Notification::badge()];
     }
     left
