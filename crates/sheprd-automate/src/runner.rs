@@ -49,6 +49,8 @@ pub struct Job {
     /// The daemon started it on pull requests that `on_pr` recorded as fired:
     /// those the run never gets to are put back for a later one.
     pub on_pr: bool,
+    /// The person started it themselves.
+    pub by_hand: bool,
     /// The delivery an `on_webhook` trigger fired on: its `{hook.…}` values.
     pub hook: Option<HookValues>,
     pub stop: Arc<AtomicBool>,
@@ -319,6 +321,7 @@ pub fn execute(
             reserve_agent: &reserve_agent,
             pr: (trigger.for_each == Some(InputKind::Pr) && !trigger.batch).then_some(&pr),
             picked: (job.input.is_some() && !job.on_pr && for_pr).then_some(picked_head.as_str()),
+            by_hand: job.by_hand,
             now,
         };
         let agents_before = agents.get();

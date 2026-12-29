@@ -125,6 +125,7 @@ async fn home_lists_active_machines_and_serves_conditional_jpeg_frames() {
     let raw = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     assert_eq!(raw.as_ref(), jpeg_bytes.as_slice());
 
+    state.machine_frames.hold_cache();
     // 4. Conditional repeat with `since=hash-v1` hits the short-TTL cache and
     // returns 304 Not Modified with 0 bytes!
     let (status, headers, body) = send(
@@ -159,7 +160,7 @@ async fn home_lists_active_machines_and_serves_conditional_jpeg_frames() {
             },
         );
     });
-    // Use a different width bucket to bypass the 200ms cache from step 3.
+    // Use a different width bucket to bypass the cache from step 3.
     let (status, _, _) = send(
         &state,
         signed(

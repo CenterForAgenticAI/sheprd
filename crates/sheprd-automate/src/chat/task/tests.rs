@@ -77,7 +77,10 @@ fn mock(end: TurnEnd, foreign: bool) -> Result<String> {
         client,
         &EndpointId::random(),
         "binding",
-        "task",
+        Prompt {
+            text: "task",
+            by_hand: false,
+        },
         Until {
             deadline: Instant::now() + Duration::from_secs(2),
             stop: &AtomicBool::new(false),
@@ -158,7 +161,10 @@ fn graph_never_treats_ack_or_idle_as_success() {
             client,
             &EndpointId::random(),
             "binding",
-            "task",
+            Prompt {
+                text: "task",
+                by_hand: false,
+            },
             Until {
                 deadline: Instant::now() + Duration::from_secs(2),
                 stop: &AtomicBool::new(false),

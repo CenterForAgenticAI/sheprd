@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn panes_run_cluster_by_cluster_and_own_every_section() {
     assert_eq!(Pane::ALL.first(), Some(&Pane::General));
-    assert_eq!(Pane::General.nav_item(), 0);
+    assert_eq!(Pane::General.nav_item(Pane::ALL.iter().copied()), 0);
     let clusters: Vec<_> = Pane::ALL.iter().map(|pane| pane.cluster()).collect();
     let mut sorted = clusters.clone();
     sorted.sort();
@@ -19,7 +19,7 @@ fn panes_run_cluster_by_cluster_and_own_every_section() {
     }
     let mut prev_item = None;
     for &pane in Pane::ALL {
-        let item = pane.nav_item();
+        let item = pane.nav_item(Pane::ALL.iter().copied());
         if let Some(prev) = prev_item {
             assert!(item > prev, "{pane:?} nav_item must increase");
         }

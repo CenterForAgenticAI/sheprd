@@ -1,17 +1,16 @@
-use crate::{
-    context::{Context, Facts, Prompts, Told},
-    signing::GUIDE,
-};
+use crate::context::{Context, Facts, Prompts, Told};
 use sheprd_chat_protocol::{Device, Origin, Via};
 
-fn context(signing: bool) -> Context {
+const GUIDE: &str = "How commits are signed here.\n";
+
+fn context(signing: Option<&'static str>) -> Context {
     Context::new(Prompts::default(), Facts::default(), Told::default()).with_signing(signing)
 }
 
 #[test]
-fn the_signing_note_is_sent_with_the_place_and_only_where_a_device_signs() {
+fn the_signing_note_is_sent_with_the_place_and_only_where_something_signs() {
     let phone = Origin::new(Device::PhoneApp, Via::Relay);
-    let mut signed = context(true);
+    let mut signed = context(Some(GUIDE));
     let first = signed.before_prompt(Some(phone.clone()), "one").unwrap();
     assert!(first.contains(GUIDE.trim()), "{first}");
     // It corrects what the place says of hardware keys, so it comes after.
@@ -20,6 +19,6 @@ fn the_signing_note_is_sent_with_the_place_and_only_where_a_device_signs() {
     let second = signed.before_prompt(Some(phone.clone()), "two");
     assert!(!second.unwrap_or_default().contains(GUIDE.trim()));
 
-    let without = context(false).before_prompt(Some(phone), "one").unwrap();
+    let without = context(None).before_prompt(Some(phone), "one").unwrap();
     assert!(!without.contains(GUIDE.trim()));
 }
