@@ -24,6 +24,9 @@ const GRACE: Duration = Duration::from_secs(6);
 /// How often the worktrees' folders are looked at, for one deleted without
 /// Sheprd or by an app that could not reach this chat.
 const LOOK: Duration = Duration::from_secs(60);
+/// How long after a space was told closed another word of it is the same
+/// news from another app, rather than of a space opened and closed again.
+const SAME: Duration = Duration::from_secs(60);
 /// How long news waits for room in a full queue.
 const RETRY: Duration = Duration::from_secs(30);
 /// Chats held at once; one more is refused.
@@ -53,8 +56,9 @@ pub(in crate::session) struct Children {
     gone: Vec<StartedWorktree>,
     /// Folders whose space Sheprd said it closed, still to be told.
     left: Vec<PathBuf>,
-    /// Those told of while their folder stands: more than one app may say so.
-    told: Vec<PathBuf>,
+    /// Those told of while their folder stands, and when: more than one app
+    /// may say so ([`SAME`]).
+    told: Vec<(PathBuf, Instant)>,
     /// When to look at the folders again.
     look: Option<Instant>,
     /// When to tell what is gone.
@@ -169,14 +173,17 @@ impl Children {
         }
         let said = std::mem::take(&mut self.left);
         self.told
-            .retain(|path| self.worktrees.iter().any(|tree| tree.path == *path));
+            .retain(|(_, at)| now.saturating_duration_since(*at) < SAME);
         let left: Vec<_> = self
             .worktrees
             .iter()
-            .filter(|tree| said.contains(&tree.path) && !self.told.contains(&tree.path))
+            .filter(|tree| {
+                said.contains(&tree.path) && !self.told.iter().any(|(path, _)| *path == tree.path)
+            })
             .cloned()
             .collect();
-        self.told.extend(left.iter().map(|tree| tree.path.clone()));
+        self.told
+            .extend(left.iter().map(|tree| (tree.path.clone(), now)));
         Some(News { closed, gone, left })
     }
 
@@ -185,7 +192,7 @@ impl Children {
         self.chats.extend(news.closed);
         self.gone.extend(news.gone);
         for tree in news.left {
-            self.told.retain(|path| *path != tree.path);
+            self.told.retain(|(path, _)| *path != tree.path);
             self.left.push(tree.path);
         }
         self.due = Some(now + RETRY);
@@ -231,7 +238,8 @@ impl<R: FnMut(Update)> Session<R> {
         let children = &mut self.briefs.children;
         let known = |child: &&mut Child| child.chat.endpoint == chat.endpoint;
         if let Some(child) = children.chats.iter_mut().find(known) {
-            child.finished |= chat.finished;
+            // It connects again when that changes, as when it gets more to do.
+            child.finished = chat.finished;
             child.chat = chat;
             child.held = Some(held);
         } else {

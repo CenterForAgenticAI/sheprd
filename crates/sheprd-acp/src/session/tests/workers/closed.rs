@@ -334,7 +334,7 @@ fn a_hold_lasts_until_the_connection_ends_and_an_old_program_ends_it_for_good() 
                 writer.flush().unwrap();
             }
         });
-        assert_eq!(hold(&address, &sent).unwrap(), ended);
+        assert_eq!(hold(&address, &sent, drop).unwrap(), ended);
         creator.join().unwrap();
     }
 }
@@ -394,4 +394,83 @@ fn long_names_do_not_cost_the_kept_file() {
     let kept = continued.session.briefs.children.worktrees();
     assert_eq!(kept.len(), 32);
     assert_eq!(kept[0].branch, None);
+}
+
+#[test]
+fn a_space_opened_and_closed_again_is_told_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    let told = |harness: &Harness| {
+        let words = woken(harness).join("\n");
+        words.matches("had its space closed").count()
+    };
+    left(&mut harness, &path);
+    poll(&mut harness, Duration::from_secs(7));
+    // Another app, soon after.
+    left(&mut harness, &path);
+    poll(&mut harness, Duration::from_secs(20));
+    assert_eq!(told(&harness), 1);
+    left(&mut harness, &path);
+    poll(&mut harness, Duration::from_secs(70));
+    assert_eq!(told(&harness), 2);
+}
+
+#[test]
+fn a_finished_chat_given_more_to_do_is_unfinished_when_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let mut chat = chat(dir.path());
+    let _first = hold(&mut harness, 5, &chat);
+    assert_eq!(hear(&mut harness, report("Fix the relay", "Done.")), None);
+    // It connects again before the old connection is seen to end.
+    chat.finished = false;
+    let _second = hold(&mut harness, 6, &chat);
+    harness.input(Input::Detach(ConnId(5)));
+    poll(&mut harness, LATER);
+    let closed = |harness: &Harness| woken(harness).join("\n");
+    assert!(!closed(&harness).contains("was closed"));
+    harness.input(Input::Detach(ConnId(6)));
+    poll(&mut harness, LATER);
+    let told = closed(&harness);
+    assert!(
+        told.contains("had not reported its task finished"),
+        "{told}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn news_for_the_creator_ends_the_connection_to_tell_it() {
+    use crate::session::briefs::Link;
+    use sheprd_client::private_endpoint::{Connection, Listener};
+    use std::io::Read;
+
+    let dir = tempfile::tempdir().unwrap();
+    let address = dir.path().join("creator.sock");
+    let listener = Listener::bind(&address).unwrap();
+    let creator = EndpointId::random();
+    let link = Link::new(creator.clone(), chat(dir.path()));
+    let connect = || {
+        let ours = Connection::connect(&address, Duration::from_secs(5)).unwrap();
+        let theirs = listener.accept().unwrap();
+        let (_, _, closer) = ours.split().unwrap();
+        link.connected(closer);
+        theirs.split().unwrap().0
+    };
+    let ended = |mut reader: Box<dyn Read>| assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+
+    assert!(!link.next().1.finished);
+    let held = connect();
+    link.finished();
+    ended(Box::new(held));
+    assert!(link.wait(Duration::ZERO), "connects again at once");
+    assert!(link.next().1.finished);
+    let held = connect();
+    link.address(creator);
+    ended(Box::new(held));
+    // What changed while it connected ends that one too.
+    ended(Box::new(connect()));
+    assert!(!link.next().1.finished);
 }

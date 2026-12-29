@@ -16,7 +16,7 @@ use sheprd_chat_protocol::{
     ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, Rejection, ServerMessage,
     StartedChat, VERSION, endpoint_address, read_frame, write_frame,
 };
-use sheprd_client::private_endpoint::Connection;
+use sheprd_client::private_endpoint::{Closer, Connection};
 
 /// The first wait before connecting again, doubled up to [`LONGEST`]. Well
 /// within the time a creator allows before it takes the chat for closed.
@@ -26,17 +26,34 @@ const LONGEST: Duration = Duration::from_secs(60);
 const OLDER: Duration = Duration::from_secs(10 * 60);
 const CONNECT: Duration = Duration::from_secs(5);
 
-/// Where the creator listens now, and what it is told. A wait to connect
-/// again ends when that changes.
-#[derive(Clone, Debug)]
+/// Where the creator listens now, and what it is told. A change ends the wait
+/// to connect again, or the connection, so that the creator hears it.
+#[derive(Clone)]
 pub(in crate::session) struct Link(Arc<(Mutex<Creator>, Condvar)>);
 
-#[derive(Debug)]
+impl std::fmt::Debug for Link {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Link").field(&self.held()).finish()
+    }
+}
+
 struct Creator {
     endpoint: EndpointId,
     chat: StartedChat,
-    /// It wrote to this chat since the thread last connected.
-    wrote: bool,
+    /// It wrote to this chat, or is to hear something else, since the thread
+    /// last connected.
+    news: bool,
+    /// Ends the connection held now.
+    closer: Option<Closer>,
+}
+
+impl Creator {
+    fn connect_again(&mut self) {
+        self.news = true;
+        if let Some(closer) = self.closer.take() {
+            closer.close();
+        }
+    }
 }
 
 /// What an updated program needs to go on holding.
@@ -70,7 +87,7 @@ impl Link {
                 loop {
                     let (endpoint, chat) = followed.next();
                     if let Some(address) = endpoint_address(&endpoint) {
-                        match hold(&address, &chat) {
+                        match hold(&address, &chat, |closer| followed.connected(closer)) {
                             Ok(Held::Lost) => wait = FIRST,
                             Ok(Held::Refused) | Err(_) => {}
                             // It may be updated in place.
@@ -91,37 +108,60 @@ impl Link {
         let creator = Creator {
             endpoint,
             chat,
-            wrote: false,
+            news: false,
+            closer: None,
         };
         Self(Arc::new((Mutex::new(creator), Condvar::new())))
     }
 
     /// Whom to connect to now, and as what.
-    fn next(&self) -> (EndpointId, StartedChat) {
+    pub(in crate::session) fn next(&self) -> (EndpointId, StartedChat) {
         let mut creator = self.lock();
-        creator.wrote = false;
+        creator.news = false;
         (creator.endpoint.clone(), creator.chat.clone())
     }
 
-    /// Waits `long`, or until the creator writes; says whether it did.
+    /// Waits `long`, or until there is news for the creator or from it; says
+    /// whether there is.
     pub(in crate::session) fn wait(&self, long: Duration) -> bool {
-        let quiet = |creator: &mut Creator| !creator.wrote;
-        let waited = (self.0.1).wait_timeout_while(self.lock(), long, quiet);
-        waited.unwrap_or_else(PoisonError::into_inner).0.wrote
+        let mut creator = self.lock();
+        // It would keep the connection that ended open.
+        creator.closer = None;
+        let quiet = |creator: &mut Creator| !creator.news;
+        let waited = (self.0.1).wait_timeout_while(creator, long, quiet);
+        waited.unwrap_or_else(PoisonError::into_inner).0.news
     }
 
     /// The creator runs at `endpoint` since, and gave the chat more to do.
     pub(in crate::session) fn address(&self, endpoint: EndpointId) {
         let mut creator = self.lock();
-        creator.endpoint = endpoint;
-        creator.chat.finished = false;
-        creator.wrote = true;
+        if creator.endpoint != endpoint || creator.chat.finished {
+            creator.endpoint = endpoint;
+            creator.chat.finished = false;
+            creator.connect_again();
+        }
+        creator.news = true;
         self.0.1.notify_all();
     }
 
     /// The chat reported its task finished.
-    pub(super) fn finished(&self) {
-        self.lock().chat.finished = true;
+    pub(in crate::session) fn finished(&self) {
+        let mut creator = self.lock();
+        if !creator.chat.finished {
+            creator.chat.finished = true;
+            creator.connect_again();
+            self.0.1.notify_all();
+        }
+    }
+
+    /// Connected: `closer` ends it, at once when there is news already.
+    pub(in crate::session) fn connected(&self, closer: Closer) {
+        let mut creator = self.lock();
+        if creator.news {
+            closer.close();
+        } else {
+            creator.closer = Some(closer);
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Creator> {
@@ -141,10 +181,14 @@ pub(in crate::session) enum Held {
 }
 
 /// Tells the chat at `address` that `chat` runs, and blocks until the
-/// connection ends.
-pub(in crate::session) fn hold(address: &Path, chat: &StartedChat) -> std::io::Result<Held> {
+/// connection ends. `connected` gets what ends it.
+pub(in crate::session) fn hold(
+    address: &Path,
+    chat: &StartedChat,
+    connected: impl FnOnce(Closer),
+) -> std::io::Result<Held> {
     let connection = Connection::connect(address, CONNECT)?;
-    let (reader, writer, _closer) = connection.split()?;
+    let (reader, writer, closer) = connection.split()?;
     let mut reader = BufReader::new(reader);
     let mut writer = BufWriter::new(writer);
     let hello = ClientMessage::Hello {
@@ -169,6 +213,7 @@ pub(in crate::session) fn hold(address: &Path, chat: &StartedChat) -> std::io::R
     write_frame(&mut writer, &hello).map_err(std::io::Error::other)?;
     write_frame(&mut writer, &command).map_err(std::io::Error::other)?;
     writer.flush()?;
+    connected(closer);
     loop {
         match read_frame(&mut reader) {
             // A creator that takes the chat never answers: it sends nothing
