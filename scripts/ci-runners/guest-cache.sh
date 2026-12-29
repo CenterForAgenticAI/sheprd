@@ -82,7 +82,7 @@ install_sccache() {
 # server of its own: the second must come from the cache. The wrapper alone
 # would hide a cache that is down, as it then runs the compiler itself.
 cache_works() {
-  local tmp status=0
+  local tmp stats status=0
   tmp="$(mktemp -d)" || return 1
   (
     cd "$tmp" || exit 1
@@ -93,7 +93,9 @@ cache_works() {
     echo 'int runner_cache_probe(void) { return 1; }' >probe.c
     "$wrapper" cc -c probe.c -o probe.o && rm probe.o &&
       "$wrapper" cc -c probe.c -o probe.o && [[ -s probe.o ]] &&
-      "$wrapper" --show-stats | grep -qE '^Cache hits \(C/C\+\+\) +[1-9]'
+      # Read whole first: sccache fails when grep -q closes a pipe on it.
+      stats="$("$wrapper" --show-stats)" &&
+      grep -qE '^Cache hits \(C/C\+\+\) +[1-9]' <<<"$stats"
     status=$?
     "$wrapper" --stop-server >/dev/null 2>&1
     exit "$status"
@@ -119,24 +121,29 @@ stop_build_cache() { [[ -z "${RUSTC_WRAPPER:-}" ]] || "$RUSTC_WRAPPER" --stop-se
 
 swap_env() { mv .env.cache .env; }
 
+# Whether the service manager runs the runner whose directory this is.
+online() {
+  if [[ "$(uname -s)" == Darwin ]]; then
+    launchctl list "$(plutil -extract Label raw "$(cat .service)")" >/dev/null 2>&1
+  else
+    systemctl is-active --quiet "$(cat .service)"
+  fi
+}
+
 # Runs in a runner's directory. The runner reads .env only when it starts, so
 # a running one is stopped for the change, never while a job runs.
 load_env() {
   local unit
-  if [[ "$(uname -s)" == Darwin ]]; then
-    # A Mac runner setup left offline stays offline.
-    if launchctl list "$(plutil -extract Label raw "$(cat .service)")" >/dev/null 2>&1; then
-      provision_mac_runner swap_env
-    else
-      swap_env
-    fi
-    return
-  fi
-  unit="$(cat .service)" || return 1
-  if ! systemctl is-active --quiet "$unit"; then
+  # A runner left offline stays offline.
+  if ! online; then
     swap_env
     return
   fi
+  if [[ "$(uname -s)" == Darwin ]]; then
+    provision_mac_runner swap_env
+    return
+  fi
+  unit="$(cat .service)" || return 1
   if pgrep -f '[b]in([.][^/]+)?/Runner[.]Worker' >/dev/null; then
     echo "runner busy, run cache again when idle" >&2
     return 1
@@ -146,10 +153,10 @@ load_env() {
   sudo systemctl start "$unit"
 }
 
-# Runs in a runner's directory, with the settings file and its repository.
+# Runs in a runner's directory, with the settings file, its repository and that
+# repository's prefix. Returns 2 when the cache did not work.
 configure() {
-  local settings="$1" prefix
-  prefix="$(prefix_for "$2")" || { echo "$2: no place in the cache, skipped"; return 0; }
+  local settings="$1" prefix="$3" offline=""
   {
     grep -vE '^(SCCACHE_|AWS_|CARGO_INCREMENTAL=|RUSTC_WRAPPER=)' .env | awk 1
     # sccache does not cache incremental builds. The keys stay out of .env,
@@ -161,23 +168,27 @@ configure() {
   } >.env.cache
   if cmp -s <(sort .env) <(sort .env.cache); then
     rm .env.cache
-    echo "$2: cache already on"
+    online || offline=", runner offline"
+    echo "$2: cache already on$offline"
     return 0
   fi
   if ! cache_works "$PWD/.env.cache"; then
     rm .env.cache
     echo "$2: the cache does not work from here, runner unchanged" >&2
-    return 1
+    return 2
   fi
   if ! load_env; then
     rm -f .env.cache
+    online || echo "$2: runner left offline: run setup, or start its service" >&2
     return 1
   fi
-  echo "$2: cache on"
+  online || offline=", runner offline"
+  echo "$2: cache on$offline"
 }
 
 apply() {
-  local settings="$1" here="$2" name dir repo status=0
+  local settings="$1" here="$2" name dir repo prefix code status=0
+  local new_keys=false worked=false failed=false
   for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY SCCACHE_ENDPOINT SCCACHE_BUCKET; do
     grep -q "^$name=." "$settings" || { echo "the cache settings lack $name" >&2; return 1; }
   done
@@ -185,7 +196,8 @@ apply() {
   # Settings already here win: this VM may reach the cache another way.
   if [[ ! -e "$keys" ]]; then
     mkdir -p "${keys%/*}" || return 1
-    grep -E '^(AWS_[A-Z_]+|SCCACHE_ENDPOINT)=' "$settings" >"$keys" || return 1
+    grep -E '^(AWS_[A-Z_]+|SCCACHE_ENDPOINT)=' "$settings" >"$keys" || { rm -f "$keys"; return 1; }
+    new_keys=true
   fi
   # A rename, as a job may be running the installed wrapper.
   mkdir -p "${wrapper%/*}" && install -m 755 "$here/sccache-wrap.sh" "$wrapper.new" &&
@@ -197,8 +209,18 @@ apply() {
       status=1
       continue
     fi
-    (cd "$dir" && configure "$settings" "$repo") || status=1
+    prefix="$(prefix_for "$repo")" || { echo "$repo: no place in the cache, skipped"; continue; }
+    code=0
+    (cd "$dir" && configure "$settings" "$repo" "$prefix") || code=$?
+    [[ "$code" == 0 ]] || status=1
+    if [[ "$code" == 2 ]]; then failed=true; else worked=true; fi
   done
+  if $failed && ! $worked && $new_keys; then
+    # Kept, they would win over corrected settings the next time.
+    rm -f "$keys"
+  elif $failed && ! $new_keys; then
+    echo "used the keys and address already in $keys: delete it to take new ones" >&2
+  fi
   return "$status"
 }
 

@@ -349,7 +349,7 @@ has awake still takes jobs. The XPS 14 runs with 4.
 
 The runners build through `sccache` on a cache on the LAN. A runner without
 it still works, only slower, so nothing fails when a new VM lacks it:
-`status` says `NO cache`. `runners.sh cache` (`guest-cache.sh` in the VM) sets
+`status` says `NO cache` and names the runners. `runners.sh cache` (`guest-cache.sh` in the VM) sets
 up each of the VM's runners, Sheprd's and Moonframe's:
 
 - `sccache` itself: a release with a pinned checksum on Ubuntu, Homebrew's on
@@ -369,7 +369,8 @@ up each of the VM's runners, Sheprd's and Moonframe's:
 
 A runner is switched only after C compiled twice through the wrapper came
 back from the cache, and restarted only while no job runs: run `cache` again
-for one that was busy. One that is already set up is not restarted.
+for one that was busy. One that is already set up is not restarted. Keys that
+worked for no runner are not kept, so correct the settings and run it again.
 
 The settings come from the first VM on the host that has them, so the keys
 never leave it. On a host with none `cache` fails, though `warm` still runs:

@@ -23,8 +23,9 @@ compiling=true
 
 if $compiling; then
   [[ -x "$sccache" && -r "$settings" ]] || exec "$@"
-  # Found down within the last minute: do not wait for it again.
-  [[ -z "$(find "$down" -mmin -1 2>/dev/null)" ]] || exec "$@"
+  # Found down within the last minute or so: do not wait for it again. macOS's
+  # find rounds an age up to whole minutes, so -1 would match nothing there.
+  [[ -z "$(find "$down" -mmin -2 2>/dev/null)" ]] || exec "$@"
 fi
 
 set -a

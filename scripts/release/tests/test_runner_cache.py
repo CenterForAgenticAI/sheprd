@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -18,9 +19,11 @@ SCCACHE_BUCKET=sccache
 SCCACHE_REGION=garage
 """
 # Compiles by leaving an object file, and has a hit from the second one on.
+# Its statistics outgrow a pipe, so it fails if the reader leaves early.
 SCCACHE = """
 case "$1" in
-  --show-stats) [ "$(cat "$HOME/sccache.log" 2>/dev/null | wc -l)" -lt 2 ] || echo "Cache hits (C/C++)      1" ;;
+  --show-stats) [ "$(cat "$HOME/sccache.log" 2>/dev/null | wc -l)" -lt 2 ] || echo "Cache hits (C/C++)      1"
+     seq 1 20000 ;;
   --stop-server) ;;
   *) echo "compiled prefix=$SCCACHE_S3_KEY_PREFIX key=${AWS_SECRET_ACCESS_KEY:-none}" >> "$HOME/sccache.log"
      echo object > probe.o ;;
@@ -109,6 +112,53 @@ class RunnerCache(unittest.TestCase):
                 self.assertFalse((home / "actions-runner/.env.cache").exists())
                 self.assertEqual(self.services(home), [])
 
+    def test_settings_that_do_not_work_are_not_kept(self):
+        home = self.guest("vm", ("actions-runner", "sheprd-labs/sheprd"))
+        self.stub("curl", 'for url; do :; done; [ "$url" = http://cache.test:3900 ]')
+        wrong = SETTINGS.replace("cache.test", "wrong.test")
+        self.assertEqual(self.run_guest(home, "apply", wrong).returncode, 1)
+        keys = home / ".config/sccache-aws.env"
+        self.assertFalse(keys.exists())
+        self.assertEqual(self.run_guest(home, "apply", SETTINGS).returncode, 0)
+        # A file from before stays, and the failure names it.
+        keys.write_text(wrong)
+        (home / "sccache.log").unlink()
+        (home / "actions-runner/.env").write_text("LANG=C\n")
+        result = self.run_guest(home, "apply", SETTINGS)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{keys}: delete it", result.stderr)
+        self.assertEqual(keys.read_text(), wrong)
+
+    def test_a_runner_that_does_not_start_again_is_reported(self):
+        home = self.guest("vm", ("actions-runner", "sheprd-labs/sheprd"))
+        self.stub("systemctl", 'case "$1" in is-active) [ ! -e "$HOME/offline" ] ;; '
+                               'stop) touch "$HOME/offline" ;; *) exit 1 ;; esac')
+        result = self.run_guest(home, "apply", SETTINGS)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("runner left offline", result.stderr)
+        self.assertIn("cache already on, runner offline", self.run_guest(home, "apply", SETTINGS).stdout)
+
+    def test_a_mac_runner_is_restarted_through_launchd(self):
+        self.stub("uname", "echo Darwin")
+        self.stub("plutil", "echo runner.test")
+        self.stub("launchctl", """
+echo "$1" >> "$HOME/launchctl.log"
+case "$1" in
+  list) if [ -n "$2" ]; then [ ! -e "$HOME/offline" ]; else [ -e "$HOME/offline" ] || echo "1 0 runner.test"; fi ;;
+  bootout) touch "$HOME/offline" ;;
+  bootstrap) [ ! -e "$HOME/broken" ] && rm "$HOME/offline" ;;
+esac""")
+        for name, code, said in (("mac", 0, "cache on\n"), ("broken-mac", 1, "runner left offline")):
+            with self.subTest(name):
+                home = self.guest(name, ("actions-runner", "sheprd-labs/sheprd"))
+                if code:
+                    (home / "broken").touch()
+                result = self.run_guest(home, "apply", SETTINGS)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn(said, result.stdout + result.stderr)
+                calls = [call for call in (home / "launchctl.log").read_text().split() if call != "list"]
+                self.assertEqual(calls, ["disable", "bootout", "enable", "bootstrap"])
+
     def test_a_stopped_runner_stays_stopped(self):
         home = self.guest("vm", ("actions-runner", "sheprd-labs/sheprd"))
         (home / "offline").touch()
@@ -168,17 +218,31 @@ class RunnerCache(unittest.TestCase):
         for vm in ("new", "old"):
             (agents / f"com.sheprd.tartvm.{vm}.plist").touch()
         # Each VM is a home folder, with a /tmp of its own.
-        self.stub("tart", f"""
+        tart = f"""
+[ "$1" != get ] || {{ printf 'OS\\nlinux 4 8192 100 running\\n'; exit; }}
 [ "$1" = exec ] || exit 1
 shift; [ "$1" != -i ] || shift
 export HOME="{self.root}/$1" TMPDIR="{self.root}/$1/tmp"; shift
 [ "$1" != pgrep ] || exit 1
-exec "${{@//\\/tmp\\//$HOME/tmp/}}"
-""")
+"""
+        run = 'exec "${@//\\/tmp\\//$HOME/tmp/}"'
         host = self.root / "host"
         (host / "tmp").mkdir()
-        result = subprocess.run(["/bin/bash", SCRIPTS / "host.sh", "cache"], env=self.env(host),
-                                capture_output=True, text=True, timeout=30)
+
+        def run_host(action):
+            return subprocess.run(["/bin/bash", SCRIPTS / "host.sh", action], env=self.env(host),
+                                  capture_output=True, text=True, timeout=30)
+
+        # A script that did not arrive must not leave an older one to run.
+        for home in (old, new):
+            (home / "tmp/guest-cache.sh").write_text("echo stale script ran\n")
+        self.stub("tart", tart + 'case "$*" in *"cat > /tmp/guest-cache.sh"*) exit 1 ;; esac\n' + run)
+        result = run_host("cache")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("stale", result.stdout)
+
+        self.stub("tart", tart + run)
+        result = run_host("cache")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("new: sheprd-labs/sheprd: cache on", result.stdout)
         self.assertIn("old: sheprd-labs/sheprd: cache already on", result.stdout)
@@ -186,6 +250,12 @@ exec "${{@//\\/tmp\\//$HOME/tmp/}}"
         self.assertEqual(self.services(old), [])
         left = [path for path in self.root.rglob("tmp/*") if path.is_file() and SECRET in path.read_text()]
         self.assertEqual(left, [])
+        # A runner beside Sheprd's counts too.
+        (new / "actions-runner-moonframe").mkdir()
+        (new / "actions-runner-moonframe/.runner").touch()
+        status = {line.split(":")[0]: line for line in run_host("status").stdout.splitlines()}
+        self.assertIn("; cache on;", status["old"])
+        self.assertIn("; NO cache: actions-runner-moonframe;", status["new"])
 
     def test_the_wrapper_runs_the_compiler_while_the_cache_is_down(self):
         home = self.guest("vm")
@@ -198,6 +268,12 @@ exec "${{@//\\/tmp\\//$HOME/tmp/}}"
         self.assertEqual(result.returncode, 3)
         self.assertEqual(result.stdout, "cc -c key=none\n")
         self.assertIn("compiling without the cache", result.stderr)
+        # Known to be down for a minute, on macOS's find too.
+        marker = home / f"tmp/sccache-wrap-down-{os.getuid()}"
+        os.utime(marker, (time.time() - 30,) * 2)
+        result = subprocess.run([SCRIPTS / "sccache-wrap.sh", "cc", "-c"], env=self.env(home),
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual((result.returncode, result.stderr), (3, ""))
 
 
 if __name__ == "__main__":

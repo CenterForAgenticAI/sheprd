@@ -62,7 +62,7 @@ wait_up() {
 copy_in() {
   local file
   for file in guest-setup.sh guest-warm.sh guest-job-started.sh guest-cache.sh sccache-wrap.sh; do
-    tart exec -i "$1" /bin/bash -c "cat > /tmp/$file" < "$here/$file"
+    tart exec -i "$1" /bin/bash -c "cat > /tmp/$file" < "$here/$file" || return 1
   done
 }
 
@@ -174,7 +174,13 @@ status() {
     echo "$state${last:+, last ran ${last%.log}}"' 2>/dev/null || echo "job hook unknown")"
   # A runner without the cache still builds, only slower, so say so here.
   cache="$(tart exec "$vm" /bin/bash -c '
-    if grep -q "^RUSTC_WRAPPER=.*/sccache$" ~/actions-runner/.env; then echo "cache on"; else echo "NO cache"; fi' \
+    without="" found=""
+    for runner in ~/actions-runner*; do
+      [[ -f "$runner/.runner" ]] || continue
+      found=1
+      grep -qs "^RUSTC_WRAPPER=.*/sccache$" "$runner/.env" || without+=" ${runner##*/}"
+    done
+    if [[ -n "$found" && -z "$without" ]]; then echo "cache on"; else echo "NO cache:$without"; fi' \
     2>/dev/null || echo "cache unknown")"
   echo "$vm: $size; runner $runner; $hook; $cache; $last"
 }
