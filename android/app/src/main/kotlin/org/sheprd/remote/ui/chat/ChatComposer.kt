@@ -70,7 +70,7 @@ internal fun ChatComposer(
         onSelection = { if (context != null) context.field = it },
         pictures = if (images.isEmpty() && !pasting) null else ({ PictureStrip(images, pasting, onRemoveImage) }),
     ) {
-        ComposerButton(Icons.Rounded.Add, "Add photos, context, commands, shortcuts or skills", onClick = onAttach)
+        ComposerButton(Icons.Rounded.Add, "Add photos, context, commands, shortcuts, skills or suggestions", onClick = onAttach)
     }
 }
 
