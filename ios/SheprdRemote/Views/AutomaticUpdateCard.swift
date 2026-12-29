@@ -35,6 +35,8 @@ struct AutomaticUpdateCard: View {
         case .pullRequests: "arrow.triangle.pull"
         case .workers: "arrow.triangle.branch"
         case .cpu: "cpu"
+        case .memory: "memorychip"
+        case .disk: "internaldrive"
         case .move: "arrow.left.arrow.right"
         case .other: "bell"
         }

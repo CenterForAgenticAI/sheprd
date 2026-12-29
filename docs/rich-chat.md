@@ -347,8 +347,8 @@ conversation, pictures, panels, pull requests and settings stay, clients
 reconnect by themselves, and the agent starts with the next prompt.
 
 A chat waits on the old program while it could lose something: everything that
-keeps an agent awake, and also a watched pull request or CPU wait, unsent text
-in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
+keeps an agent awake, and also a watched pull request, a wait for the CPU,
+memory, or disk space, unsent text in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
 has not reported to the chat that started it. Chats that never sleep stay on
 the program they were started with until they are closed: those with
 `SHEPRD_CHAT_HIBERNATE_MINUTES=0`, with extra agent arguments or MCP servers,

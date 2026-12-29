@@ -79,7 +79,7 @@ fn comments_and_hosts_read_one_per_entry() {
         "octocat approved (2026-09-20)\n    Ship it"
     );
     assert_eq!(text::comments(&[]), "No comments yet");
-    let hosts = [
+    let mut hosts = [
         HostInfo {
             id: "local".into(),
             label: "Local".into(),
@@ -88,6 +88,7 @@ fn comments_and_hosts_read_one_per_entry() {
             muted: false,
             tags: Vec::new(),
             update: None,
+            update_status: None,
             route: None,
             routes: Vec::new(),
         },
@@ -99,6 +100,7 @@ fn comments_and_hosts_read_one_per_entry() {
             muted: true,
             tags: vec!["work".into(), "lab".into()],
             update: Some("20261109.1".into()),
+            update_status: None,
             route: Some(sheprd_control_protocol::protocol::app::HostRouteInfo {
                 kind: "tailscale".into(),
                 target: "devbox.tail1.ts.net".into(),
@@ -113,6 +115,17 @@ fn comments_and_hosts_read_one_per_entry() {
         text::hosts(&hosts),
         "> Local (local): online\n  Devbox (ssh:devbox): offline, via tailscale (8 ms), muted [work, lab], Sheprd 20261109.1 available"
     );
+    hosts[1].update = None;
+    hosts[1].update_status = Some(crate::control::protocol::app::HostUpdateStatus {
+        state: "downloading".into(),
+        current: None,
+        download: Some(crate::control::protocol::settings::Download {
+            received: 20,
+            total: 40,
+        }),
+        detail: None,
+    });
+    assert!(text::hosts(&hosts).ends_with("Sheprd downloading 20 bytes of 40"));
 }
 
 #[test]

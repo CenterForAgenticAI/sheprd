@@ -290,7 +290,7 @@ impl Location {
     /// What an agent's prompt names it by, in English like the prompt.
     pub(crate) fn display(&self) -> String {
         match self {
-            Self::Web { url } => url.as_str().to_owned(),
+            Self::Web { url } => url.shown().to_owned(),
             Self::Local { file } => file.path().display().to_string(),
             Self::HostFile { file } => file.path(),
             // i18n: data
@@ -354,6 +354,15 @@ impl Location {
         }
     }
 
+    /// Whether both show one page: an address is the same with a sign-in and
+    /// without, as it is once its page has loaded.
+    pub(crate) fn same_page(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Web { url }, Self::Web { url: other }) => url.shown() == other.shown(),
+            _ => self == other,
+        }
+    }
+
     /// Where a page reported it went, relative to this tab: a local page
     /// stays in its folder, so another file there keeps the same root.
     pub(crate) fn visited(&self, reported: &str) -> Option<Self> {
@@ -378,7 +387,8 @@ impl Location {
                 },
             });
         }
-        WebUrl::try_from(reported).ok().map(|url| Self::Web { url })
+        let url = WebUrl::try_from(reported).ok()?.signed_in();
+        Some(Self::Web { url })
     }
 }
 

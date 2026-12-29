@@ -115,3 +115,96 @@ fn removed_or_disabled_hosts_drop_tracking_and_close_their_dialog(cx: &mut gpui:
         });
     }
 }
+
+#[gpui::test]
+fn a_request_replaces_stale_status_then_shows_its_own_error(cx: &mut gpui::TestAppContext) {
+    use crate::remote_update::{Activity, batch::begin_in_flight};
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update_in(cx, |view, _, cx| {
+        let now = Instant::now();
+        let machine = seed(view, now);
+        let id = begin_in_flight(cx);
+        let mut install = Install::new(Some("20261101.1".into()), now);
+        install.request_id = Some(id);
+        let host = view.remote_updates.host_mut(&machine).unwrap();
+        host.install = Some(install);
+        assert!(matches!(host.activity(), Activity::Sending));
+        assert!(!host.startable());
+        view.remote_update_requested(&machine, id, Err(Error::Refused("disk full".into())), cx);
+        let host = view.remote_updates.host(&machine).unwrap();
+        assert!(matches!(host.activity(), Activity::Failed(Error::Refused(message)) if message == "disk full"));
+        assert!(host.startable());
+        let report = view.remote_update_status(&view.endpoints[1]).unwrap();
+        assert_eq!(report.state, "error");
+        assert!(report.detail.unwrap().contains("disk full"));
+    });
+}
+
+#[gpui::test]
+fn hosts_page_follows_disconnected_enabled_machines_and_live_downloads(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::remote_update::fetch;
+    use std::time::Duration;
+    let (view, main) = cx.add_window_view(fixture_window);
+    view.update_in(main, |view, _, cx| {
+        let now = Instant::now();
+        let machine = seed(view, now);
+        view.endpoints[1].live.snapshot = None;
+        assert!(view.remote_update_hosts().is_empty());
+        view.show_host_updates(cx);
+        let host = view.remote_updates.host_mut(&machine).unwrap();
+        assert!(host.refreshing());
+        host.last = Some(now);
+        host.take(
+            fetch::parse(br#"{"state":"downloading","download":{"received":1,"total":4}}"#),
+            now,
+        );
+        assert!(host.due_in_view(now + Duration::from_secs(2), true));
+        assert!(!host.due(now + Duration::from_secs(2)));
+        let report = view.remote_update_status(&view.endpoints[1]).unwrap();
+        assert_eq!(report.state, "downloading");
+        assert_eq!(report.download.unwrap().received, 1);
+        view.endpoints[1].enabled = false;
+        assert!(view.remote_update_hosts().is_empty());
+    });
+}
+
+#[gpui::test]
+fn host_review_never_installs_a_changed_offer_and_shows_live_progress(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::{
+        remote_update::fetch, sidebar::layout_tests::full_draw, update_panel::test_window,
+    };
+    let (view, main) = cx.add_window_view(fixture_window);
+    let machine = view.update_in(main, |view, _, cx| {
+        let machine = seed(view, Instant::now());
+        view.show_host_updates(cx);
+        view.remote_updates.host_mut(&machine).unwrap().last = Some(Instant::now());
+        machine
+    });
+    let panel = test_window(&view, main);
+    let click = panel.debug_bounds("update-host-action").unwrap().center();
+    panel.simulate_click(click, gpui::Modifiers::default());
+    panel.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(panel.debug_bounds("update-host-confirm").is_some());
+    panel.simulate_keystrokes("enter");
+    view.update(main, |view, cx| {
+        let host = view.remote_updates.host_mut(&machine).unwrap();
+        assert!(host.install.is_none());
+        host.take(
+            fetch::parse(br#"{"state":"downloading","download":{"received":3,"total":4}}"#),
+            Instant::now(),
+        );
+        cx.notify();
+    });
+    panel.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(panel.debug_bounds("update-host-confirm").is_none());
+    panel.simulate_keystrokes("escape");
+    panel.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(panel.debug_bounds("update-host-action").is_none());
+    let bar = panel.debug_bounds("update-host-progress").unwrap();
+    let fill = panel.debug_bounds("update-host-progress-fill").unwrap();
+    assert!((f32::from(fill.size.width) / f32::from(bar.size.width) - 0.75).abs() < 0.01);
+}

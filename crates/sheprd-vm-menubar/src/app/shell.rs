@@ -2,6 +2,7 @@
 //! Settings, or the menu bar panel.
 
 use super::{
+    ExitExpanded,
     machine_page::LiveScreen,
     screens::{HasScreens, Screens},
     settings_page::Pane,
@@ -24,6 +25,7 @@ use sheprd_vm_menubar::{
 };
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -36,8 +38,20 @@ const NOW_STEP_MS: u64 = 5_000;
 /// What a change of settings is pending as.
 const SETTINGS: &str = "settings/";
 const TOAST: Duration = Duration::from_secs(4);
+/// A capture toast offers a Finder button, so it stays a little longer.
+const CAPTURE_TOAST: Duration = Duration::from_secs(6);
 /// A failure takes longer to read.
 const FAILED_TOAST: Duration = Duration::from_secs(9);
+
+/// How the open running machine's screen fills the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ScreenLayout {
+    /// Sidebar, facts aside, and recent activity beside the screen.
+    #[default]
+    Normal,
+    /// Only a compact header and the live screen, filling the window.
+    Expanded,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -75,6 +89,7 @@ type LiveShown = (Option<&'static str>, Option<(u32, u32)>);
 struct Toast {
     text: SharedString,
     failed: bool,
+    reveal: Option<PathBuf>,
     until: Instant,
 }
 
@@ -83,6 +98,15 @@ pub(crate) struct AppView {
     pub(crate) data: Data,
     pub(crate) clock: Clock<Local>,
     pub(crate) page: Page,
+    /// Whether the open running machine fills the whole window.
+    pub(crate) screen_layout: ScreenLayout,
+    /// Whether entering full screen is what expanded the machine's screen.
+    pub(crate) expanded_for_fullscreen: bool,
+    /// Last seen native full-screen state, to react to green-button toggles.
+    pub(crate) was_fullscreen: bool,
+    /// Whether a full-size screenshot is currently being encoded and saved.
+    pub(crate) capturing: bool,
+    pub(crate) capture_task: Option<Task<()>>,
     pub(crate) group_by: GroupBy,
     /// The timeline bar whose details show.
     pub(crate) selected_bar: Option<i64>,
@@ -161,6 +185,11 @@ impl AppView {
             data,
             clock,
             page: Page::Overview,
+            screen_layout: ScreenLayout::Normal,
+            expanded_for_fullscreen: false,
+            was_fullscreen: false,
+            capturing: false,
+            capture_task: None,
             group_by: GroupBy::default(),
             selected_bar: None,
             screens: Screens::default(),
@@ -258,6 +287,16 @@ impl AppView {
             && self.machine(name).is_none()
         {
             self.page = Page::Overview;
+            self.screen_layout = ScreenLayout::Normal;
+            self.expanded_for_fullscreen = false;
+            cx.notify();
+        }
+        if self.screen_layout == ScreenLayout::Expanded && !self.viewing_running_machine() {
+            self.screen_layout = ScreenLayout::Normal;
+            self.expanded_for_fullscreen = false;
+            cx.notify();
+        }
+        if self.sync_fullscreen(window) {
             cx.notify();
         }
 
@@ -360,7 +399,23 @@ impl AppView {
         self.toast = Some(Toast {
             text: text.into(),
             failed,
+            reveal: None,
             until: Instant::now() + lasts,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn say_capture(
+        &mut self,
+        text: impl Into<SharedString>,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            failed: false,
+            reveal: Some(path),
+            until: Instant::now() + CAPTURE_TOAST,
         });
         cx.notify();
     }
@@ -370,6 +425,10 @@ impl AppView {
         if self.is_panel() {
             cx.defer(|cx| windows::open_main(Some(page), cx));
             return;
+        }
+        if self.page != page {
+            self.screen_layout = ScreenLayout::Normal;
+            self.expanded_for_fullscreen = false;
         }
         self.page = page;
         cx.notify();
@@ -646,7 +705,18 @@ impl AppView {
         .children(mark)
     }
 
-    fn main_window(&mut self, page: Page, colors: &Palette, cx: &mut Context<Self>) -> Div {
+    fn main_window(
+        &mut self,
+        page: Page,
+        window: &Window,
+        colors: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if let Page::Machine(ref name) = page
+            && self.is_expanded_running(name)
+        {
+            return self.expanded_machine_window(name, window, colors, cx);
+        }
         let content = match page {
             Page::Machine(name) => self.machine_page(&name, colors, cx),
             Page::Images => self.images_page(colors, cx),
@@ -665,7 +735,7 @@ impl AppView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.header(colors, cx))
+                    .child(self.header(window, colors, cx))
                     .child(
                         div()
                             .id("page")
@@ -680,7 +750,12 @@ impl AppView {
             )
     }
 
-    fn header(&self, colors: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(
+        &self,
+        window: &Window,
+        colors: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let title = match &self.page {
             Page::Overview => "Overview".to_owned(),
             Page::Machine(name) => name.clone(),
@@ -711,8 +786,9 @@ impl AppView {
                     .child(title),
             )
             .children(machine.into_iter().flat_map(|machine| {
-                self.primary_button(&machine, colors, cx)
+                self.screen_buttons(&machine, window, colors, cx)
                     .into_iter()
+                    .chain(self.primary_button(&machine, colors, cx))
                     .chain(self.power_buttons(&machine, colors, cx))
                     .collect::<Vec<_>>()
             }))
@@ -753,7 +829,7 @@ impl AppView {
         })
     }
 
-    fn power_buttons(
+    pub(crate) fn power_buttons(
         &self,
         machine: &MachineView,
         colors: &Palette,
@@ -790,6 +866,7 @@ impl AppView {
 
     fn toast(&self, colors: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let toast = self.toast.as_ref()?;
+        let reveal = toast.reveal.clone();
         Some(
             div()
                 .absolute()
@@ -804,7 +881,10 @@ impl AppView {
                         .role(Role::Status)
                         .aria_label(toast.text.clone())
                         .occlude()
-                        .max_w(px(520.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .max_w(px(640.))
                         .px(px(14.))
                         .py(px(9.))
                         .rounded(px(8.))
@@ -817,6 +897,26 @@ impl AppView {
                         .text_color(colors.window)
                         .cursor_pointer()
                         .child(toast.text.clone())
+                        .children(reveal.map(|path| {
+                            div()
+                                .id("toast-reveal")
+                                .role(Role::Button)
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(px(5.))
+                                .bg(colors.window.opacity(0.16))
+                                .hover(|style| style.bg(colors.window.opacity(0.26)))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .whitespace_nowrap()
+                                .child("Show in Finder")
+                                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.reveal_path(&path);
+                                    view.toast = None;
+                                    cx.notify();
+                                }))
+                        }))
                         .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                             view.toast = None;
                             cx.notify();
@@ -846,17 +946,30 @@ pub(crate) fn title_strip(id: &'static str) -> Stateful<Div> {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Apply any native fullscreen transition before laying out this frame,
+        // without calling `cx.notify()` from inside `render`.
+        self.sync_fullscreen(window);
         let colors = self.dark.map_or_else(|| Palette::of(window), Palette::new);
         let panel = self.is_panel();
         let content = match self.page.clone() {
             Page::Panel => self.panel(&colors, cx),
             Page::Settings(pane) => self.settings_window(pane, &colors, cx).into_any_element(),
-            page => self.main_window(page, &colors, cx).into_any_element(),
+            page => self
+                .main_window(page, window, &colors, cx)
+                .into_any_element(),
         };
+        let expanded_context = self.screen_layout == ScreenLayout::Expanded
+            && self.viewing_running_machine()
+            && self.sheet.is_none();
         div()
             .id("sheprd-vm")
             .track_focus(&self.focus)
-            .key_context("SheprdVm")
+            .key_context(if expanded_context {
+                "SheprdVm ExpandedMachine"
+            } else {
+                "SheprdVm"
+            })
+            .on_action(cx.listener(|view, _: &ExitExpanded, _, cx| view.exit_expanded(cx)))
             .relative()
             .size_full()
             .when(!panel, |window| window.bg(colors.window))

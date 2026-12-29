@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class UpdateDigest(
-    /** `pull_requests`, `workers`, `cpu`, or `move`. */
+    /** `pull_requests`, `workers`, `cpu`, `memory`, `disk`, or `move`. */
     val kind: String = "",
     /** `passed`, `failed`, or `note`. */
     val mark: String = "",
