@@ -24,13 +24,33 @@ struct WorkspaceAttention {
                 replies.append(.chat(item))
             }
         }
-        for item in agents where includes(item.computer.device) && item.route != nil {
+        func append(_ item: TerminalItem) {
+            guard item.route != nil else { return }
             if item.needsYou {
                 requests.append(.agent(item))
             } else if item.unread {
                 replies.append(.agent(item))
             }
         }
+        for item in agents where includes(item.computer.device) {
+            if item.agent != nil { append(item) }
+            for pane in item.terminal.panes {
+                guard let agent = pane.agent, agent.pane == pane.pane, agent.pane != item.agent?.pane,
+                      agent.status == .blocked || agent.unread == true else { continue }
+                var split = item.terminal
+                split.agent = agent
+                split.panes = [pane]
+                append(TerminalItem(computer: item.computer, workspace: item.workspace, terminal: split))
+            }
+        }
+    }
+}
+
+extension HomeRow {
+    /// Home identifies a terminal tab. Needs You can show several of its panes.
+    var attentionID: String {
+        guard case let .agent(item) = self, let pane = item.terminal.agentPane else { return id }
+        return "\(id)/\(pane.pane)"
     }
 }
 
@@ -44,7 +64,7 @@ struct WorkspaceAttentionList: View {
             scope: scope,
             shown: model.tagFilter.shown(among: computers),
             chats: model.fleet.chatItems,
-            agents: model.fleet.agentTerminals
+            agents: model.fleet.terminalItems
         )
         List {
             if case let .computer(device) = scope, let computer = computers.first(where: { $0.device == device }) {
@@ -66,7 +86,7 @@ struct WorkspaceAttentionList: View {
     private func section(_ title: LocalizedStringKey, rows: [HomeRow]) -> some View {
         if !rows.isEmpty {
             Section(title) {
-                ForEach(rows) { row in
+                ForEach(rows, id: \.attentionID) { row in
                     switch row {
                     case let .chat(item):
                         RouteLink(.chat(item.key, title: item.chat.title)) { ChatRowLabel(item: item) }

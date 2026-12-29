@@ -8,9 +8,16 @@ class WorkspaceAttention(shown: Set<String>, chats: List<ChatItem>, agents: List
             if (chat.computer.device !in shown || chat.inboxFolder != InboxFolder.ACTIVE) continue
             if (chat.needsYou || (chat.unread && chat.key !in nested)) add(HomeRow.Chat(chat))
         }
-        for (agent in agents) {
-            if (agent.computer.device !in shown || agent.paneId == null) continue
-            if (agent.needsYou || agent.unread) add(HomeRow.AgentTerminal(agent))
+        for (item in agents) {
+            if (item.computer.device !in shown) continue
+            if ((item.needsYou || item.unread) && item.paneId != null) add(HomeRow.AgentTerminal(item))
+            for (pane in item.terminal.panes) {
+                val agent = pane.agent ?: continue
+                if (agent.pane != pane.pane || agent.pane == item.agent?.pane) continue
+                if (agent.status != Home.AgentStatus.BLOCKED && agent.unread != true) continue
+                val split = item.terminal.copy(agent = agent, panes = listOf(pane))
+                add(HomeRow.AgentTerminal(item.copy(terminal = split)))
+            }
         }
     }.partition { it.needsYou }
 

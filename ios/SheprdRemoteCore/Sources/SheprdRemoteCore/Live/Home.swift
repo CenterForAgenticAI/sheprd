@@ -632,6 +632,8 @@ public struct Home: Codable, Hashable, Sendable {
             /// Herdr does not say, as Herdr 1 does not, and from older
             /// computers.
             public var job: Job? = nil
+            /// A split agent other than the primary one on the tab.
+            public var agent: DetectedAgent? = nil
             /// Whether this pane runs an agent whose conversation opens as a
             /// read-only chat; absent from older computers.
             public var transcript: Bool? = nil

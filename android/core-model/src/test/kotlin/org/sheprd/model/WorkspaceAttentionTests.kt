@@ -27,4 +27,27 @@ class WorkspaceAttentionTests {
         val all = WorkspaceAttention(setOf(DemoData.studio.device, DemoData.laptop.device), chats, listOf(terminal))
         assertEquals(single.replies + HomeRow.AgentTerminal(terminal), all.replies)
     }
+
+    @Test fun splitPanesOpenTheirOwnAgentsEvenWithABusyPrimary() {
+        val workspace = Home.Workspace(id = "w", label = "app", cwd = "/app")
+        val device = DemoData.studio
+        val busy = Home.TerminalRow.DetectedAgent(pane = "a", status = Home.AgentStatus.WORKING)
+        val blocked = busy.copy(pane = "b", status = Home.AgentStatus.BLOCKED, unread = true)
+        val reply = busy.copy(pane = "c", status = Home.AgentStatus.DONE, unread = true, transcript = true)
+        val tab = Home.TerminalRow(
+            tab = "t", label = "Shell", agent = busy, panes = listOf(
+                Home.TerminalRow.Pane("a", focused = true),
+                Home.TerminalRow.Pane("b", agent = blocked),
+                Home.TerminalRow.Pane("c", agent = reply),
+            ),
+        )
+        fun attention(primary: Home.TerminalRow.DetectedAgent) = WorkspaceAttention(
+            setOf(device.device), emptyList(), listOf(TerminalItem(device, workspace, tab.copy(agent = primary))),
+        )
+        val first = attention(busy)
+        assertEquals(listOf("b"), first.requests.map { it.paneKey?.pane })
+        assertEquals("c", first.replies.single().paneKey?.pane)
+        assertEquals(true, (first.replies.single() as HomeRow.AgentTerminal).item.opensAsChat)
+        assertEquals(listOf("a", "b"), attention(blocked.copy(pane = "a")).requests.map { it.paneKey?.pane })
+    }
 }

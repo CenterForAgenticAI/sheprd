@@ -402,6 +402,8 @@ data class Home(
             val cwd: String? = null,
             val focused: Boolean = false,
             val job: Job? = null,
+            /** Split agent other than the primary one on the tab. */
+            val agent: DetectedAgent? = null,
         )
 
         @Serializable(with = Job.Serializer::class)

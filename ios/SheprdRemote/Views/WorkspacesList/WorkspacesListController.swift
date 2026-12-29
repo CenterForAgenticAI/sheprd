@@ -41,6 +41,18 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
     var summary: WorkspacesSummary?
     let table = UITableView(frame: .zero, style: .insetGrouped)
     private let follower = ModelFollower()
+    var covered = false {
+        didSet {
+            guard covered != oldValue else { return }
+            table.scrollsToTop = !covered
+            if covered {
+                follower.pause()
+            } else if viewIfLoaded?.window != nil {
+                claimBars(for: table)
+                follower.resume()
+            }
+        }
+    }
     private var dataSource: IndexedWorkspacesDataSource?
     private(set) var state = WorkspacesListState()
     private var currentStyle: WorkspacesStyle?
@@ -111,6 +123,7 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        guard !covered else { return }
         claimBars(for: table)
         follower.resume()
     }
@@ -122,6 +135,7 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
 
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
+        guard !covered else { return }
         claimBars(for: table)
     }
 

@@ -41,7 +41,7 @@ internal fun WorkspaceAttentionList(
     onClear: () -> Unit,
 ) {
     BackHandler(onBack = onClear)
-    val attention = remember(state, shown) { WorkspaceAttention(shown, state.chatItems, state.agentTerminals) }
+    val attention = remember(state, shown) { WorkspaceAttention(shown, state.chatItems, state.terminalItems) }
     val title = RowLines.clamp(settings.titleLines)
     val detail = RowLines.clamp(settings.detailLines)
     Column(Modifier.fillMaxSize()) {
@@ -67,7 +67,7 @@ internal fun WorkspaceAttentionList(
             for ((heading, rows) in listOf("Waiting for you" to attention.requests, "Unread replies" to attention.replies)) {
                 if (rows.isEmpty()) continue
                 item(key = heading) { Text(heading, style = MaterialTheme.typography.titleSmall) }
-                items(rows, key = { it.id }) { row ->
+                items(rows, key = { "${it.id}:${it.paneKey?.pane}" }) { row ->
                     when (row) {
                         is HomeRow.Chat -> ChatAgentRow(row.item, title, detail,
                             onClick = { onOpenChat(row.item.key, row.item.chat.title) })

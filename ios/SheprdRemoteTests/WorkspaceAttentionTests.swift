@@ -55,4 +55,33 @@ final class WorkspaceAttentionTests: XCTestCase {
         let hidden = WorkspaceAttention(scope: .shown, shown: [], chats: chats, agents: [terminal])
         XCTAssertTrue(hidden.requests.isEmpty && hidden.replies.isEmpty)
     }
+
+    func testSplitTerminalRowsKeepTheirOwnIdentityAndRoute() throws {
+        let json = """
+        {"id":"w","label":"app","cwd":"/app","chats":[],"terminals":[
+          {"tab":"t","label":"Shell","zoomed":false,"agent":{"pane":"a","status":"working"},"panes":[
+            {"pane":"a","focused":true},
+            {"pane":"b","focused":false,"agent":{"pane":"b","status":"blocked","unread":true}},
+            {"pane":"c","focused":false,"agent":{"pane":"c","title":"Tests","status":"done","unread":true,"transcript":true}}
+          ]}
+        ]}
+        """
+        let workspace = try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+        let computer = DemoData.studio
+        var tab = try XCTUnwrap(workspace.terminals.first)
+        func attention() -> WorkspaceAttention {
+            let item = TerminalItem(computer: computer, workspace: workspace, terminal: tab)
+            return WorkspaceAttention(scope: .shown, shown: [computer.device], chats: [], agents: [item])
+        }
+        let result = attention()
+        guard case let .agent(ask)? = result.requests.first, case let .agent(done)? = result.replies.first else {
+            return XCTFail("Both waiting split panes should be listed")
+        }
+        XCTAssertEqual(ask.route, .term(PaneKey(device: computer.device, pane: "b"), title: "Shell"))
+        XCTAssertEqual(done.route, .chat(PaneKey(device: computer.device, pane: "c"), title: "Tests"))
+        tab.agent?.status = .blocked
+        let both = attention().requests
+        XCTAssertEqual(both.count, 2)
+        XCTAssertEqual(Set(both.map(\.attentionID)).count, both.count)
+    }
 }

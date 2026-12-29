@@ -63,10 +63,15 @@ struct WorkspacesTab: View {
         Group {
             if !query.isEmpty {
                 SearchResults(query: query)
-            } else if let attention {
-                WorkspaceAttentionList(scope: attention)
             } else {
-                list
+                // Retain the table and its scroll position while inspecting a badge.
+                ZStack {
+                    list
+                        .opacity(attention == nil ? 1 : 0)
+                        .allowsHitTesting(attention == nil)
+                        .accessibilityHidden(attention != nil)
+                    if let attention { WorkspaceAttentionList(scope: attention) }
+                }
             }
         }
         // The rows' pull request badges; the lists have a tab of their own.
@@ -136,6 +141,7 @@ struct WorkspacesTab: View {
         WorkspacesTable(
             model: model,
             summary: summary,
+            covered: attention != nil,
             actions: WorkspacesListController.Actions(
                 openWorkspace: { key in
                     if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
@@ -194,14 +200,16 @@ struct WorkspacesTab: View {
 private struct WorkspacesTable: UIViewControllerRepresentable, Equatable {
     let model: AppModel
     let summary: WorkspacesSummary
+    let covered: Bool
     let actions: WorkspacesListController.Actions
 
-    nonisolated static func == (lhs: WorkspacesTable, rhs: WorkspacesTable) -> Bool { true }
+    nonisolated static func == (lhs: WorkspacesTable, rhs: WorkspacesTable) -> Bool { lhs.covered == rhs.covered }
 
     func makeUIViewController(context: Context) -> WorkspacesListController {
         let controller = WorkspacesListController(model: model)
         controller.summary = summary
         controller.actions = actions
+        controller.covered = covered
         controller.loadViewIfNeeded()
         return controller
     }
@@ -209,6 +217,7 @@ private struct WorkspacesTable: UIViewControllerRepresentable, Equatable {
     func updateUIViewController(_ controller: WorkspacesListController, context: Context) {
         controller.summary = summary
         controller.actions = actions
+        controller.covered = covered
     }
 }
 
