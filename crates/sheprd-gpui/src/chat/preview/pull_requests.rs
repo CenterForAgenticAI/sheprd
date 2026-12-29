@@ -146,7 +146,7 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
             if case != "pull-requests-ready" {
                 pr.review_decision = crate::pull_request::ReviewDecision::ChangesRequested;
                 pr.review_threads_unresolved = 2;
-                view.rail_reviewers.seed_fixture(&pr.url);
+                view.seed_rail_reviewers(&pr.url);
             }
             view.seed_chat_own_pull_request(pane, pr);
             // Work still waiting for a commit, as the sidebar's pencil says.

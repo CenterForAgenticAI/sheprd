@@ -122,6 +122,18 @@ fn confirm(cx: &mut TestAppContext, login: &str) -> (String, Vec<(bool, Value)>)
         cx.simulate_click(button.center(), Modifiers::default());
         cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     }
+    // The store every other view reads still has it open.
+    let state = |cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, _| {
+            view.menu.pr_cache.by_url(PR).map(|pr| pr.state)
+        })
+    };
+    view.update(cx, |view, _| {
+        let mut open = crate::pull_request::green_fixture().unwrap();
+        open.url = PR.into();
+        view.menu.pr_cache.record_read(open, Instant::now());
+    });
+    assert_eq!(state(cx), Some(crate::pull_request::State::Open));
     let mut flash = String::new();
     wait_until(|| {
         cx.run_until_parked();
@@ -133,6 +145,12 @@ fn confirm(cx: &mut TestAppContext, login: &str) -> (String, Vec<(bool, Value)>)
         });
         flash.contains("Merged pull request") || flash.contains("Could not merge")
     });
+    // A merge from the rail is known everywhere at once, not at the next read.
+    let merged = flash.contains("Merged pull request");
+    assert_eq!(
+        state(cx) == Some(crate::pull_request::State::Merged),
+        merged
+    );
     drop(stop);
     (flash, server.join().unwrap())
 }

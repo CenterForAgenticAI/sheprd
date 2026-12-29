@@ -106,6 +106,14 @@ pub(crate) struct Check {
     pub url: Option<String>,
 }
 
+impl Check {
+    /// Whether it is a commit status still to come, whose end webhooks made
+    /// before `status` was among their events do not report.
+    pub(crate) fn awaits_status(&self) -> bool {
+        self.outcome == Outcome::Pending && self.id.starts_with("status:")
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Outcome {
     Pending,

@@ -9,6 +9,7 @@ use super::{
     model::{self, ChatSnapshot},
     wire::{ByeReason, ClientMessage, MAX_SCROLL_LINES, ServerMessage, Step, TermSize, View},
 };
+use crate::hub::Rail;
 use crate::{
     control::DeviceId,
     hub::{Chat, Event},
@@ -244,6 +245,7 @@ fn handle(
             drafts,
             auth,
             roles,
+            rail,
             changes,
         } => {
             // Only a chat is followed in the background.
@@ -252,6 +254,7 @@ fn handle(
                 drafts,
                 auth,
                 roles,
+                rail: rail && !background,
             };
             (view, since, size, background, reads, changes)
         }
@@ -453,13 +456,17 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     }
 }
 
-/// The chat changes a phone said it reads; an app that predates one fails
-/// on it.
+/// The least time between two sends of a chat's right pane: a test run
+/// redraws its panel many times a second, and each send is the whole pane.
+const RAIL_PACE: Duration = Duration::from_millis(500);
+
+/// What a phone said it reads of a chat.
 #[derive(Clone, Copy)]
 struct Reads {
     drafts: bool,
     auth: bool,
     roles: bool,
+    rail: bool,
 }
 
 /// `event` as a phone reads it: one that does not read drafts gets the
@@ -489,6 +496,7 @@ struct Batch {
     reset: Option<(Arc<Transcript>, Cursor)>,
     steps: Vec<Step>,
     connection: bool,
+    rail: bool,
 }
 
 impl Batch {
@@ -499,6 +507,7 @@ impl Batch {
             Event::Reset { transcript, cursor } => {
                 self.steps.clear();
                 self.reset = Some((transcript, cursor));
+                self.rail = true;
                 *held = Some(cursor);
             }
             Event::Change { change, cursor } => {
@@ -513,6 +522,7 @@ impl Batch {
                 }
             }
             Event::Connection => self.connection = true,
+            Event::Rail => self.rail = true,
             // Only the lists show it, through home.
             Event::Summary => {}
         }
@@ -625,9 +635,28 @@ async fn follow_chat(
         return;
     }
     let mut layout = state.hub.watch_layout();
+    // None sent yet: the first goes out even when empty, since the phone
+    // may hold panels removed while it was away.
+    let mut shown_rail: Option<Rail> = None;
+    // The opening's own; then at most every [`RAIL_PACE`].
+    let mut rail_due = reads.rail.then(tokio::time::Instant::now);
+    let mut rail_sent = None;
     loop {
         let mut batch = Batch::default();
         tokio::select! {
+            () = tokio::time::sleep_until(rail_due.unwrap_or_else(tokio::time::Instant::now)), if rail_due.is_some() => {
+                rail_due = None;
+                let rail = link.rail();
+                if shown_rail.as_ref() != Some(&rail) {
+                    let message = ServerMessage::ChatRail { pane: pane.clone(), rail: rail.clone() };
+                    if out.send(message).await.is_err() {
+                        return;
+                    }
+                    shown_rail = Some(rail);
+                    rail_sent = Some(tokio::time::Instant::now());
+                }
+                continue;
+            }
             event = events.recv() => match event {
                 Ok(event) => batch.take(for_phone(event, reads, &link), &mut held),
                 Err(_) => {
@@ -662,6 +691,10 @@ async fn follow_chat(
                     }
                 },
             }
+        }
+        if batch.rail && reads.rail && rail_due.is_none() {
+            let now = tokio::time::Instant::now();
+            rail_due = Some(rail_sent.map_or(now, |sent| now.max(sent + RAIL_PACE)));
         }
         if !send_all(&out, batch.messages(&pane, link.summary().connected)).await {
             return;

@@ -10,6 +10,7 @@ use super::{
     parse::object_id,
 };
 use crate::{Server, Tokens};
+use sheprd_client::github_calls;
 use std::time::Instant;
 
 /// How many checks one read lists; GitHub pages past it.
@@ -99,6 +100,13 @@ impl BranchChecks {
         self.counts()[Outcome::Pending as usize] > 0 || (self.rollup == Some(Outcome::Pending))
     }
 
+    /// Whether what still runs may end without a nudge: a commit status, or
+    /// something not listed that GitHub's verdict waits for.
+    pub fn awaits_status(&self) -> bool {
+        self.checks.iter().any(Check::awaits_status)
+            || (self.running() && self.counts()[Outcome::Pending as usize] == 0)
+    }
+
     /// The short commit id.
     pub fn short_oid(&self) -> &str {
         self.oid.get(..7).unwrap_or(&self.oid)
@@ -128,9 +136,14 @@ pub fn default_branch_checks(
         return Ok(None);
     };
     let base = super::remote::base_repository(checkout, deadline, &cancelled)?;
-    let token = tokens
-        .for_owner(&base.server, &base.owner)
+    let (token, account) = tokens
+        .reader(&base.server, &base.owner)
         .ok_or(Error::Origin)?;
+    // Whoever asked could not tell which account this takes.
+    if let Some(refused) = github_calls::pace(Some(account)).refused {
+        *cooldown = Some(refused);
+        return Err(crate::Error::RateLimit { reset: None });
+    }
     let response = crate::graphql(
         "default_branch_checks",
         token,

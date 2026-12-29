@@ -3,9 +3,10 @@
 //! it merged), and what it does to one: re-run jobs, resolve
 //! conversations, merge.
 
-use super::{Error, Keep, Result, graphql, repo_slug, run_gh};
+use super::{Error, GRAPHQL, Keep, Result, graphql, repo_slug, run_gh};
 use serde_json::Value;
 use sheprd_automation::MergeMethod;
+use sheprd_chat_protocol::github_calls;
 use sheprd_core_client::agent::Until;
 use std::path::Path;
 
@@ -447,7 +448,11 @@ pub fn resolve(repo: &Path, gh: Option<&Path>, thread: &str, until: Until<'_>) -
         "-f".to_owned(),
         format!("thread={thread}"),
     ];
-    run_gh(repo, gh, "api graphql", &args, Keep::Start, until).map(drop)
+    let answer = run_gh(repo, gh, GRAPHQL, &args, Keep::Start, until)?;
+    // A mutation's answer does not say what it cost.
+    let mut answer = serde_json::from_slice(&answer).unwrap_or_default();
+    github_calls::record_gh("automation", &mut answer);
+    Ok(())
 }
 
 /// Merges pull request `number` if `head` is still its newest commit, past

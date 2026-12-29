@@ -3,7 +3,8 @@
 //! hourly while it stays up, each active hook with a repository webhook
 //! asks GitHub to deliver again what never reached this computer in the
 //! last day; hourly, a webhook someone deleted on GitHub is forgotten, so
-//! nothing says it is connected; and while a trigger takes only GitHub's addresses, their
+//! nothing says it is connected; every minute, the repositories whose changes
+//! reach this computer are published, so timers there slow down; and while a trigger takes only GitHub's addresses, their
 //! ranges are fetched, then refreshed daily.
 
 use super::{Registry, address, forget_deleted, ranges};
@@ -11,8 +12,12 @@ use crate::{
     github::webhooks,
     logbook::Logbook,
     paths::Paths,
-    store::{Store, hooks::DeliveryRow},
+    store::{
+        Store,
+        hooks::{DeliveryRow, KEEP_SECONDS},
+    },
 };
+use sheprd_chat_protocol::nudge::{self, coverage};
 use sheprd_core_client::agent::Until;
 use std::{
     cell::RefCell,
@@ -57,6 +62,26 @@ impl Fetches {
         };
         self.next = now + if fetched { RANGES_EVERY } else { self.wait };
     }
+}
+
+/// The repositories whose own webhook works: GitHub knows its present URL
+/// and secret, and a signed delivery came within the days the log is kept.
+/// A script's webhook does not count, as it reports only what it filters.
+/// The log drops old deliveries only as new ones come, so one that stopped
+/// is told by the time of its last.
+fn covered(store: &Store, now: i64) -> crate::Result<Vec<String>> {
+    let mut repos = Vec::new();
+    for hook in store.hooks()? {
+        if let Some(repo) = hook.repository()
+            && hook.github.is_some()
+            && !hook.github_pending
+            && let Some((at, _)) = store.last_accepted(&hook.path, &hook.name)?
+            && now.saturating_sub(at) <= KEEP_SECONDS
+        {
+            repos.push(repo.to_owned());
+        }
+    }
+    Ok(repos)
 }
 
 /// Which hooks catch up when.
@@ -116,7 +141,9 @@ impl Keeper {
             {
                 fetches.done(self.fetch_ranges(), now);
             }
-            let due = catch_ups.due(address::base().is_ok(), active, now);
+            let ready = address::base().is_ok();
+            self.publish_coverage(ready, now);
+            let due = catch_ups.due(ready, active, now);
             if !due.is_empty() {
                 self.catch_up(&due, now);
             }
@@ -162,6 +189,26 @@ impl Keeper {
                 )),
                 Err(error) => self.log.warn(format!("webhooks: {slug}: {error}")),
             }
+        }
+    }
+
+    /// Tells the desktop app and the chats which repositories' changes reach
+    /// this computer as nudges, so their timers slow down. When deliveries
+    /// cannot come, the list is left to lapse.
+    fn publish_coverage(&self, ready: bool, now: i64) {
+        let Some(rail) = self.paths.worktree_rail.as_ref().filter(|_| ready) else {
+            return;
+        };
+        let now_ms = u64::try_from(now).unwrap_or_default().saturating_mul(1_000);
+        let published = Store::open(&self.paths.database())
+            .and_then(|store| covered(&store, now))
+            .and_then(|repos| {
+                let dir = nudge::dir_beside(rail);
+                coverage::publish(&dir, repos, now_ms).map_err(crate::Error::io(dir))
+            });
+        if let Err(error) = published {
+            self.log
+                .warn(format!("webhooks: could not say what they cover: {error}"));
         }
     }
 
@@ -338,6 +385,51 @@ mod tests {
     use crate::hooks::Entry;
     use sheprd_automation::{Webhook, webhook::Verify};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn only_a_connected_repository_webhook_that_delivered_covers_its_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::under(dir.path());
+        std::fs::create_dir_all(&paths.state).unwrap();
+        let store = Store::open(&paths.database()).unwrap();
+        let now = 2_000_000_000;
+        let delivery = |id: &str, status| DeliveryRow {
+            about: Default::default(),
+            delivery: id.into(),
+            event: "push".into(),
+            size: 2,
+            received_at: now,
+            status,
+            outcome: if status == 202 { "nudged" } else { "unsigned" }.into(),
+        };
+        let row = store.repository_hook("Org/App", now).unwrap();
+        // A delivery, but GitHub was never given the webhook.
+        store
+            .record_delivery(&row.path, &row.name, &delivery("refused", 401))
+            .unwrap();
+        assert!(covered(&store, now).unwrap().is_empty());
+        store
+            .set_hook_github(&row.path, &row.name, Some(("Org/App", 9)))
+            .unwrap();
+        // Registered, but nothing signed ever arrived.
+        assert!(covered(&store, now).unwrap().is_empty());
+        store
+            .record_delivery(&row.path, &row.name, &delivery("signed", 202))
+            .unwrap();
+        assert_eq!(covered(&store, now).unwrap(), ["org/app"]);
+        // It stopped: its last delivery stays in the log, as none follows.
+        assert_eq!(covered(&store, now + KEEP_SECONDS).unwrap(), ["org/app"]);
+        assert!(covered(&store, now + KEEP_SECONDS + 1).unwrap().is_empty());
+        // A script's webhook reports only what its script filters for.
+        store.hook("/s/ci.luau", "main-ci", now).unwrap();
+        store
+            .set_hook_github("/s/ci.luau", "main-ci", Some(("o/r", 10)))
+            .unwrap();
+        store
+            .record_delivery("/s/ci.luau", "main-ci", &delivery("script", 202))
+            .unwrap();
+        assert_eq!(covered(&store, now).unwrap(), ["org/app"]);
+    }
 
     #[test]
     fn catching_up_asks_once_for_what_never_arrived() {

@@ -77,6 +77,8 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.RailPickBook
+import org.sheprd.model.RailPicks
 import org.sheprd.model.PromptOrigin
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.ProviderUsage
@@ -145,6 +147,14 @@ class FleetController(
 
     /** Each chat's agent picks, sent in order, and the agent it switches to next. */
     val agentPicks = AgentPicks(scope) { key, command -> sendChatCommand(key, command) }
+
+    private val _railPicks = MutableStateFlow(RailPickBook())
+
+    /** What the person set in the panels beside each chat. */
+    internal val railPicks = _railPicks.asStateFlow()
+
+    internal fun pickInRail(chat: PaneKey, panel: String, change: (RailPicks) -> RailPicks) =
+        _railPicks.update { it.with(chat, panel, change) }
 
     /** Each computer's latest address attempts, for its page. */
     val attempts = LinkAttempts()
@@ -639,6 +649,7 @@ class FleetController(
             chats.remove(key)?.value = ChatViewState(key)
         }
         paneCommands.keys.removeAll { it.device == device }
+        _railPicks.update { it.forgetting(device) }
         chatCache.forget(device)
         // Composers read the drafts on the main thread, and links end on others.
         scope.launch(Dispatchers.Main.immediate) { ChatDrafts.forget(device) }
@@ -1832,6 +1843,12 @@ class FleetController(
 
             is LiveEvent.ChatConnection -> {
                 chats[PaneKey(device, event.pane)]?.update { if (it.stale) it else it.copy(connected = event.connected) }
+            }
+
+            is LiveEvent.ChatRailEvent -> {
+                val key = PaneKey(device, event.pane)
+                chats[key]?.update { it.copy(rail = event.rail) }
+                _railPicks.update { it.keeping(key, event.rail) }
             }
 
             is LiveEvent.TermScreenEvent -> {

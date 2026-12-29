@@ -77,7 +77,7 @@ fn hidden_layers_and_remote_text_are_dropped_or_cleaned() {
 
 #[test]
 fn reads_at_most_the_layer_limit_the_query_asks_for() {
-    let query = crate::pull_request::fetch::FIELDS;
+    let query = crate::pull_request::fetch::NUMBER_QUERY;
     assert!(query.contains(&format!("entries(first: {LAYER_LIMIT})")));
     let entries = (1..=LAYER_LIMIT as u64 + 4)
         .map(|position| layer(position, "OPEN", "CLEAN", None, None))

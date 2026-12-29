@@ -30,12 +30,14 @@ use tokio::sync::{broadcast, oneshot};
 mod continuation;
 mod first_prompt;
 mod managed;
+pub(crate) mod rail;
 
 pub(crate) use first_prompt::FirstPrompt;
 
-/// Revision 8 adds private history replies. Keep projecting guest names
-/// and handoffs for phones that still read revision 4.
-const PHONE_REVISION: u32 = 8;
+/// Revision 15 adds the right pane's panels, which stay out of the phones'
+/// transcript ([`rail`]). Keep projecting guest names and handoffs for
+/// phones that still read revision 4.
+const PHONE_REVISION: u32 = 15;
 
 enum Reply {
     Ack(Option<Rejection>),
@@ -68,6 +70,8 @@ pub(crate) enum Event {
         change: Arc<sheprd_chat_protocol::Change>,
         cursor: Cursor,
     },
+    /// The right pane's panels changed ([`Chat::rail`]).
+    Rail,
     /// The program became reachable, or stopped being.
     Connection,
     /// The row's summary started, arrived, or failed; only lists redraw.
@@ -173,6 +177,9 @@ struct State {
     reports_to: Option<String>,
     cursor: Option<Cursor>,
     transcript: Transcript,
+    /// Only the panels are ever set, so the protocol's own rules apply
+    /// changes to them.
+    rail: Transcript,
     connected: bool,
     // The cached cursor survives a disconnect for replay. Welcome carries
     // no epoch, so only a cursor received on this writer can guard a send.
@@ -428,7 +435,7 @@ impl Chat {
                 .delegated_brief()
                 .map(|(owner, _)| owner.endpoint.chat_target()),
             managed: managed::managed(transcript),
-            failed_tests: crate::control::recommendations::failed_tests(transcript),
+            failed_tests: crate::control::recommendations::failed_tests(&state.rail),
             epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,
             thread_id: state.thread.as_ref().map(|thread| thread.id),
@@ -666,6 +673,9 @@ impl Chat {
                         state.cursor = None;
                         return false;
                     }
+                    let mut transcript = std::mem::take(&mut state.transcript);
+                    state.phone_snapshot(&mut transcript);
+                    state.transcript = transcript;
                     state.confirm(delta.cursor);
                     Arc::new(state.transcript.clone())
                 };
@@ -679,6 +689,7 @@ impl Chat {
                 true
             }
             ServerMessage::Change { change, cursor } => {
+                let to_rail = rail::changes_rail(&change);
                 let change = {
                     let mut state = lock(&self.state);
                     if state.cursor.is_none_or(|known| known.epoch != cursor.epoch) {
@@ -695,6 +706,9 @@ impl Chat {
                     Arc::new(change)
                 };
                 self.publish(Event::Change { change, cursor }, all);
+                if to_rail {
+                    self.publish(Event::Rail, all);
+                }
                 true
             }
             // History precedes its Ack. Only the requesting phone gets the
