@@ -245,6 +245,8 @@ chat-form-range = { $min } 至 { $max }
 chat-form-not-ready = 智能体尚无法接收此表单
 chat-form-busy = 请先完成当前消息，再发送此表单
 
+chat-gif-play = 播放 GIF
+chat-gif-pause = 暂停 GIF
 chat-viewer-previous = 上一张
 chat-viewer-next = 下一张
 

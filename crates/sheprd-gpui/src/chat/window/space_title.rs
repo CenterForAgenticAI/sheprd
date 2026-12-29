@@ -9,7 +9,7 @@ use crate::{
     core_terminals::Host,
 };
 use gpui::Context;
-use sheprd_chat_protocol::{EntryKind, Transcript, assist, naming};
+use sheprd_chat_protocol::{EntryKind, Transcript, naming};
 
 impl SheprdWindow {
     /// Renames any kept linked-worktree workspace that still holds a generated
@@ -92,20 +92,15 @@ impl SheprdWindow {
 }
 
 /// The first user prompt in `transcript` that says something, formatted as a
-/// space label (at most [`naming::MAX_CHARS`] characters, no agent prefix).
+/// space label (at most [`naming::MAX_CHARS`] characters, no agent prefix). A
+/// prompt of files alone says nothing: the next one names the space.
 pub(in crate::chat) fn first_prompt_label(transcript: &Transcript) -> Option<String> {
     transcript
         .entries
         .iter()
         .find_map(|entry| match &entry.kind {
             EntryKind::User { text, files, .. } => {
-                let body = assist::typed(text, *files);
-                let source = if body.trim().is_empty() {
-                    text.as_str()
-                } else {
-                    body
-                };
-                naming::prompt_label(source)
+                naming::prompt_label(&naming::without_files(text, *files))
             }
             _ => None,
         })

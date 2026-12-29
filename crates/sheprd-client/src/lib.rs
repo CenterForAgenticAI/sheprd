@@ -7,6 +7,7 @@
 
 pub mod agent_choice;
 pub mod agent_manage;
+pub mod app_host;
 mod catalog;
 pub mod clipboard;
 mod compat;

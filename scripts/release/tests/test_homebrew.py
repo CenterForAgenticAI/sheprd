@@ -22,9 +22,9 @@ class HomebrewTests(unittest.TestCase):
             "legacy-semver": "0.1.0", "legacy-leading-zero": "01.2.3",
             "invalid-existing": "garbage",
         }
-        successes = ("publish", "legacy-tap", "unchanged", "upgrade-counter", "upgrade-date",
+        successes = ("publish", "with-token", "legacy-tap", "unchanged", "upgrade-counter", "upgrade-date",
                      "upgrade-old-date", "upgrade-numeric", "legacy-semver")
-        for case in ("publish", "legacy-tap", "unknown-tap", "wrong-cask", "unchanged", "missing-key", "bad-version", "symlink",
+        for case in ("publish", "with-token", "bad-token", "legacy-tap", "unknown-tap", "wrong-cask", "unchanged", "missing-key", "bad-version", "symlink",
                      "curl", "clone", "push", "bad-meta", "directory", "diff-error",
                      "version-mismatch", "missing-cask", "changed-checksum", "changed-content",
                      "missing-version", "duplicate-version", "ruby-version", *existing_versions):
@@ -99,14 +99,23 @@ args = sys.argv[1:]
 work = pathlib.Path(os.environ["WORK"])
 case = os.environ["CASE"]
 assert "HOMEBREW_TAP_SSH_KEY" not in os.environ
+assert "GH_TOKEN" not in os.environ
 if tool == "curl":
     assert "https://api.github.com/meta" in args
     assert args[args.index("--proto") + 1] == "=https"
+    assert "dummy-github-token" not in args
+    if case == "with-token":
+        cfg = pathlib.Path(args[args.index("--config") + 1])
+        assert stat.S_IMODE(cfg.stat().st_mode) == 0o600
+        assert cfg.read_text() == 'header = "Authorization: Bearer dummy-github-token"\\n'
+    else:
+        assert "--config" not in args
     if case == "curl": sys.exit(22)
     print(json.dumps({"ssh_keys": [] if case == "bad-meta" else ["ssh-ed25519 dummy"]}))
     sys.exit(0)
 if "clone" in args:
     temp = pathlib.Path(args[-1]).parent
+    assert not (temp / "curl.cfg").exists()
     assert stat.S_IMODE((temp / "key").stat().st_mode) == 0o600
     assert stat.S_IMODE(temp.stat().st_mode) == 0o700
     ssh = os.environ["GIT_SSH_COMMAND"]
@@ -130,11 +139,17 @@ sys.exit(subprocess.call([os.environ["REAL_GIT"], *args]))
                     (tools / tool).symlink_to(mock)
                 if case == "missing-key":
                     del env["HOMEBREW_TAP_SSH_KEY"]
+                if case == "with-token":
+                    env["GH_TOKEN"] = "dummy-github-token"
+                if case == "bad-token":
+                    env["GH_TOKEN"] = 'bad"token\nurl = https://evil.example'
                 result = subprocess.run(
                     ["bash", str(SCRIPT), "020260920.3" if case == "bad-version" else version, str(cask),
                      "someone/homebrew-tap" if case == "unknown-tap" else tap],
                     env=env, text=True, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode == 0, case in successes, result.stderr)
+                if case == "bad-token":
+                    self.assertIn("GH_TOKEN contains invalid characters", result.stderr)
                 if case in ("old-job-rerun", "lower-date", "lower-counter", "large-component"):
                     self.assertIn("Refusing Homebrew downgrade", result.stderr)
                 if case == "wrong-cask":
@@ -149,6 +164,8 @@ sys.exit(subprocess.call([os.environ["REAL_GIT"], *args]))
                     self.assertIn("already up to date", result.stdout)
                 self.assertFalse((work / "executed").exists())
                 self.assertNotIn("dummy-private-key", result.stdout + result.stderr)
+                self.assertNotIn("dummy-github-token", result.stdout + result.stderr)
+                self.assertNotIn("evil.example", result.stdout + result.stderr)
                 self.assertEqual(list(temporary.iterdir()), [])
                 after = git("--git-dir", remote, "rev-parse", "HEAD")
                 self.assertEqual(before == after, case not in successes or case == "unchanged")
@@ -157,3 +174,17 @@ sys.exit(subprocess.call([os.environ["REAL_GIT"], *args]))
                                          "--name-only", "-r", "HEAD").strip(), path)
                     self.assertEqual(git("--git-dir", remote, "log", "-1", "--format=%s").strip(),
                                      "chore: release " + token + " " + version)
+
+    def test_workflows_authenticate_github_meta_lookup(self):
+        root = SCRIPT.parents[2]
+        for workflow in ("release.yml", "promote.yml"):
+            text = (root / ".github/workflows" / workflow).read_text()
+            for tap, secret in (("penso/homebrew-tap", "HOMEBREW_TAP_SSH_KEY"),
+                                ("sheprd-labs/homebrew-tap", "SHEPRD_TAP_SSH_KEY")):
+                expected = (
+                    "        env:\n"
+                    "          GH_TOKEN: ${{ github.token }}\n"
+                    f"          HOMEBREW_TAP_SSH_KEY: ${{{{ secrets.{secret} }}}}\n"
+                    f'        run: bash scripts/release/update-homebrew.sh "$VERSION" '
+                )
+                self.assertIn(expected, text, f"{workflow} ({tap})")

@@ -50,6 +50,7 @@ impl Localize for Error {
                 key = *key,
                 max = max.to_string()
             ),
+            Self::InvalidSleepAfter => fl!("error-config-invalid-sleep-after"),
             Self::InvalidSoundVolume => fl!("error-config-invalid-sound-volume"),
             Self::InvalidTerminalPadding(key) => {
                 fl!("error-config-invalid-terminal-padding", key = *key)

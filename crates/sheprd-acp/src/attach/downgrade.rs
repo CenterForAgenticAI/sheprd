@@ -49,6 +49,9 @@ const LIVE_BUTTONS: u32 = 15;
 const DELTA_SNAPSHOT: u32 = 16;
 /// The revision that added tabs in the chat right sidebar.
 const RAIL_TABS: u32 = 19;
+/// The revision that added sleeping agents: `Change::Asleep` and
+/// `Change::IdleSleep`.
+const ASLEEP: u32 = 20;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -220,6 +223,7 @@ fn since(change: &Change) -> u32 {
         | Change::RailTabClose { .. }
         | Change::RailTabReopen { .. }
         | Change::RailTabsOn { .. } => RAIL_TABS,
+        Change::Asleep { .. } | Change::IdleSleep { .. } => ASLEEP,
         _ => 0,
     }
 }

@@ -278,9 +278,23 @@ fn a_move_reads_as_where_the_chat_runs_now() {
         host: "Build box".into(),
         from: "Mac".into(),
         left: vec!["bot".into()],
+        files: false,
     }
     .prompt();
     assert_eq!(Automatic::of(&moved), Some(Automatic::Move));
+    let files = crate::MoveNews::Moved {
+        host: "Build box".into(),
+        from: "Mac".into(),
+        left: Vec::new(),
+        files: true,
+    }
+    .prompt();
+    assert!(files.contains("ignored files, such as local settings, were copied"));
+    assert_eq!(
+        Automatic::headline(&files),
+        Automatic::headline(&moved),
+        "its footer is known too"
+    );
     assert_eq!(
         Automatic::headline(&moved).as_deref(),
         Some("Moved to Build box from Mac")

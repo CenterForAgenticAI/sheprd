@@ -164,7 +164,7 @@ fn shared_keeper_repersists_latest_state_until_ended() {
 
     let spy = Spy::default();
     let events = Arc::clone(&spy.0);
-    let shared = SharedKeeper::new(Box::new(spy), 101);
+    let shared = SharedKeeper::new(Box::new(spy), Some(101));
     shared.opened("sess-1");
 
     // A same-agent restart calls hold_for_switch without switched(): repersist

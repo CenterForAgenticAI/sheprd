@@ -86,13 +86,31 @@ impl Runs {
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.next_poll
     }
+
+    pub(super) fn any(&self) -> bool {
+        !self.running.is_empty()
+    }
 }
 
 type Started = (OwnedAgent, Arc<Mutex<Output>>, Receiver<Option<i32>>);
 
-fn start(line: &str, cwd: &Path) -> crate::Result<Started> {
+/// `path` with the folder of `sheprd` last, so a command finds it where only
+/// the app's own folder holds it, and the person's own choice still wins.
+fn path_with(path: Option<OsString>, sheprd: Option<&Path>) -> Option<String> {
+    let folder = sheprd.filter(|program| program.is_absolute())?.parent()?;
+    let mut folders: Vec<_> = std::env::split_paths(&path?).collect();
+    if folders.iter().any(|known| known == folder) {
+        return None;
+    }
+    folders.push(folder.to_owned());
+    std::env::join_paths(folders).ok()?.into_string().ok()
+}
+
+fn start(line: &str, cwd: &Path, sheprd: Option<&Path>) -> crate::Result<Started> {
     let args = ["-c", SCRIPT, "sh", line].map(OsString::from);
-    let spawned = process::spawn(&OsString::from("sh"), &args, &[], cwd)?;
+    let path = path_with(std::env::var_os("PATH"), sheprd);
+    let env: Vec<_> = path.iter().map(|path| ("PATH", path.as_str())).collect();
+    let spawned = process::spawn(&OsString::from("sh"), &args, &env, cwd)?;
     // Nobody can type an answer: a command that asks reads the end of input.
     drop(spawned.input);
     let owned = spawned.process.owned();
@@ -146,7 +164,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.runs.running.len() >= MAX_RUNS {
             return Err(Rejection::TooManyCommands);
         }
-        let started = start(line, &self.config.cwd);
+        let started = start(line, &self.config.cwd, self.config.sheprd.as_deref());
         let mut tool = Tool {
             call_id: format!("sheprd-run-{}", uuid::Uuid::new_v4()),
             content: Vec::new(),
@@ -253,7 +271,11 @@ impl<R: FnMut(Update)> Session<R> {
                 self.runs.running.push(run);
             }
         }
-        self.runs.next_poll = (!self.runs.running.is_empty()).then(|| now + POLL);
+        self.runs.next_poll = self.runs.any().then(|| now + POLL);
+        if !self.runs.any() {
+            // They kept the conversation in memory.
+            self.shelve_later(now);
+        }
     }
 }
 

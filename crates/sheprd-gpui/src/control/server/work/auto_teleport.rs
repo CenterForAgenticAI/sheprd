@@ -113,7 +113,7 @@ fn begin(
         return Err(refused(auto::Reason::from(auto::Stay::Off).localize()));
     }
     if let Some((id, label)) = &host
-        && !view.config.teleport.allows(id)
+        && view.config.teleport.refuses(id)
     {
         let host = label.clone();
         return Err(refused(auto::Reason::NotAllowed { host }.localize()));
@@ -154,7 +154,7 @@ fn begin(
         })?;
     if when_idle {
         return Ok(Asked::Now(Response::done(format!(
-            "Queued: {branch} moves to {to} once every agent in its worktree is idle, if there is still reason to. End your turn now; this chat is told how it went and goes on there or here. It is dropped after 30 minutes or when Sheprd quits, which this chat hears once Sheprd runs again. `sheprd teleport cancel` drops it."
+            "Queued: {branch} moves to {to} once every agent in its worktree is idle, if there is still reason to. The first time, Sheprd asks the person whether work may move to that host. End your turn now; this chat is told how it went and goes on there or here. It is dropped after 30 minutes or when Sheprd quits, which this chat hears once Sheprd runs again. `sheprd teleport cancel` drops it."
         ))));
     }
     Ok(Asked::Later(Asking {
@@ -241,6 +241,14 @@ impl Asking {
                 })
             }
             What::Dialog(deciding) => Some(match deciding.poll(view, Instant::now(), cx)? {
+                // The person confirms this one in the dialog, whatever they
+                // have said about moves without it.
+                Err(auto::Reason::Stay(auto::Stay::NotAnswered { endpoint_id, .. }))
+                    if view.menu.page.is_none() =>
+                {
+                    let id = view.auto_move_offered(deciding.subject(), endpoint_id);
+                    flows::teleport(view, caller, &id, window, cx)
+                }
                 Err(reason) => refused(reason.for_agent()),
                 Ok(_) if view.menu.page.is_some() => Response::error(
                     ErrorCode::WindowBusy,

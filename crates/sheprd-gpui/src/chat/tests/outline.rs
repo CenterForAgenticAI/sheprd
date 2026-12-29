@@ -472,3 +472,66 @@ fn page_asked_polling(
     });
     page_asked(stream)
 }
+
+#[gpui::test]
+fn go_to_chat_pages_back_to_a_reply_and_keeps_the_card_of_a_lost_one(cx: &mut TestAppContext) {
+    use crate::agent_interactions::{
+        EntryModalState, EscalationLevel, InteractionStore, SourceKey, UpsertInteraction,
+        parse::{BlockDirective, parse_block},
+    };
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = outlined(&view, &program, None, cx);
+    let go = |entry: u64, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let window_id = window.window_handle().window_id();
+            let store = InteractionStore::global(cx);
+            let item = store.update(cx, |store, _| {
+                store.upsert(UpsertInteraction {
+                    source: SourceKey {
+                        window_id: Some(window_id),
+                        endpoint_id: None,
+                        pane_id: Some(PANE.into()),
+                    },
+                    agent_label: "Claude".into(),
+                    workspace_label: "api".into(),
+                    workspace_root: None,
+                    entry_id: Some(EntryId(entry)),
+                    source_revision: None,
+                    directive_index: None,
+                    parsed: parse_block(BlockDirective::Runbook, "Rotate", "- [ ] you: rotate"),
+                    display_level: EscalationLevel::WindowModal,
+                    manual_open: false,
+                    now: Instant::now(),
+                    volume: 0,
+                });
+                store.for_window(window_id, Instant::now())[0].clone()
+            });
+            view.update(cx, |view, cx| view.go_to_interaction(&item, window, cx));
+            store
+                .read(cx)
+                .entry_modal_state(PANE, EntryId(entry), false)
+        })
+    };
+
+    // The outline names prompts alone, and this is a reply.
+    assert!(matches!(go(55, cx), EntryModalState::InlineOnly(_)));
+    let (id, before) = page_asked(&mut stream);
+    assert_eq!(before, EntryId(100));
+    page(&mut stream, id, 1, 100);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane(PANE).unwrap().session.history_state() == HistoryState::Complete
+        })
+    });
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.pane(PANE).unwrap();
+        let top = pane.list.logical_scroll_top().item_ix;
+        assert_eq!(pane.session.transcript().entries[top].id, EntryId(55));
+        assert_eq!(pane.seeking(), None);
+    });
+
+    // Nothing older can be loaded, so no message could hold this card.
+    assert!(matches!(go(0, cx), EntryModalState::Open(_)));
+}

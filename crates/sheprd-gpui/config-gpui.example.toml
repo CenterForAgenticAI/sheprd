@@ -154,6 +154,12 @@ sidebar_load = "compact"
 # kept. Taking one never changes the index or files. Also under
 # Settings > General.
 agent_checkpoints = true
+# Start Sheprd again when it is not running: after a crash or a kill, or when
+# the desktop did not open it at login. The sheprd-notify user service does it,
+# once somebody is signed in to a desktop, and tries less often when Sheprd
+# keeps ending. Quitting Sheprd yourself keeps it closed until you open it or
+# restart the computer. Linux and macOS. Also under Settings > General.
+keep_running = true
 # Show the TCP ports each workspace's servers listen on, under its sidebar row
 # and in the status bar; click one to open it in a browser tab. Hosts are
 # scanned every five seconds with ss or lsof, a remote one over SSH; false
@@ -687,6 +693,11 @@ message_effects = true
 # ::wizz, in percent of the widest shake (0-100). 0 keeps the chat still.
 # Settings > Chat edits this.
 # wizz_shake = 30
+# Stop a chat's Claude or Codex agent after this many idle minutes (0-10080),
+# to free its memory; it starts again in the same session as you come back.
+# 0 never stops it. Agents on Linux computers only. Settings > Chat edits this.
+# Command line: sheprd config set chat.sleep_after 60
+# sleep_after = 30
 # When a chat uses Android tools such as adb, show a device button ("button"),
 # open the live screen automatically ("auto"), or skip detection ("off").
 # An explicit sheprd display open works in every mode.
@@ -2018,17 +2029,20 @@ replicate = true
 # [prometheus]
 # port = 9464
 
-# Let agents move their own worktree to a less busy computer with Teleport,
-# without asking. Off by default. Set both keys in Settings > General >
-# Automatic moves, or here: `sheprd config set` and `unset` refuse them, so an
-# agent cannot grant itself permission with a command. An agent with a shell
-# can still edit this file, as it can any file of yours.
+# Let agents ask to move their own worktree to a less busy computer with
+# Teleport. Sheprd asks you once for each computer. Set these keys in Settings >
+# General > Automatic moves, or here: `sheprd config set` and `unset` refuse
+# them, so an agent cannot grant itself permission with a command. An agent with
+# a shell can still edit this file, as it can any file of yours.
 [teleport]
-auto_moves = false
+auto_moves = true
 # The saved devices worktrees may move to by themselves, by the ids `sheprd host
 # list` prints, such as ["ssh:0123456789abcdef0123456789abcdef"]. "local" is
-# this computer: work moves back here only when it is listed. Empty means none.
-auto_move_hosts = []
+# this computer. Small ignored files, such as .env, go along. A device in
+# neither list is asked about the first time work would move there.
+auto_move_allowed_hosts = []
+# Those they may not move to. Sheprd does not ask about them.
+auto_move_refused_hosts = []
 
 [locks]
 # Automatically claim path-scoped file locks from managed agent PreToolUse hooks
