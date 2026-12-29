@@ -1,7 +1,7 @@
 //! The controller's worker thread: the broker connection (or the embedded
 //! broker), access keys, and the person's leases.
 
-use super::{
+use crate::controller::{
     ControllerConfig, Feedback, SharedState, Ticket, lock,
     machine_ops::{self, Caller, HUMAN_LEASE_TTL_SECONDS, human_owner},
 };
@@ -69,6 +69,20 @@ pub(super) struct WorkerRuntime<B: Backend + 'static> {
     prefs: Prefs,
 }
 
+/// Sheprd holds the LaunchAgent definition locked across a managed restart.
+/// A missing definition is normal for the standalone menu bar.
+#[cfg(target_os = "macos")]
+fn embedding_guard(definition: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
+    match std::fs::File::open(definition) {
+        Ok(file) => {
+            file.try_lock()?;
+            Ok(Some(file))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 impl<B: Backend + 'static> WorkerRuntime<B> {
     pub(super) fn new(
         config: ControllerConfig,
@@ -123,6 +137,14 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         if !self.config.embed_broker_if_offline {
             return;
         }
+        #[cfg(target_os = "macos")]
+        let Some(_guard) = service::definition_path()
+            .ok()
+            .and_then(|path| embedding_guard(&path).ok())
+        else {
+            // A later refresh retries after the replacement has bound.
+            return;
+        };
         let engine = Arc::new(BrokerEngine::new((self.make_backend)()));
         // Before anyone can connect, so no agent slips past the person's rules.
         if let Err(error) = engine.keep_settings(self.beside(paths::SETTINGS_NAME)) {
@@ -807,5 +829,29 @@ pub(super) fn run_worker<B: Backend + 'static>(
     runtime.suspend_before_quitting(shared, suspend);
     if let Some(handle) = runtime.http_mcp.take() {
         handle.shutdown();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use crate::controller::worker::embedding_guard;
+
+    #[test]
+    fn managed_restart_prevents_fallback_until_the_replacement_is_ready() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let definition = dir.path().join("broker.plist");
+        assert!(embedding_guard(&definition)?.is_none());
+        std::fs::write(&definition, b"service")?;
+        let restart = std::fs::File::open(&definition)?;
+        restart.try_lock()?;
+        assert_eq!(
+            embedding_guard(&definition).err().map(|err| err.kind()),
+            Some(std::io::ErrorKind::WouldBlock)
+        );
+        drop(restart);
+        let fallback = embedding_guard(&definition)?;
+        assert!(fallback.is_some());
+        assert!(std::fs::File::open(&definition)?.try_lock().is_err());
+        Ok(())
     }
 }
