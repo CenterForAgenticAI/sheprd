@@ -25,7 +25,7 @@ mod tests;
 use super::{Watches, in_free_window, in_window, socket, target, window_for};
 use crate::{
     SheprdWindow,
-    browser::PageOpened,
+    browser::{PageOpened, TabsFull},
     control::protocol::{
         Call, Caller, ErrorCode, Response,
         hosts::{HostOp, LoadInfo, Reply, UsageInfo, UsageWindow},
@@ -583,8 +583,8 @@ pub(super) fn page_answer(how: Option<PageOpened>, done: impl FnOnce() -> String
     match how {
         Some(PageOpened::Tab | PageOpened::SystemBrowser) => Response::done(done()),
         None => Response::done(format!("{}, once its tunnel connects", done())),
-        Some(PageOpened::Full) => {
-            Response::error(ErrorCode::TabLimit, "Too many browser tabs are open")
+        Some(PageOpened::Full(full)) => {
+            Response::error(ErrorCode::TabLimit, TabsFull::answer(full))
         }
         Some(PageOpened::Unreachable) => Response::error(
             ErrorCode::Failed,

@@ -28,10 +28,18 @@ pub(in crate::teleport) struct Room {
 }
 
 /// What does not fit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NoRoom {
     Workspace(Refused),
-    Tabs { count: usize },
+    /// `count` more tabs, across every host.
+    AllTabs {
+        count: usize,
+    },
+    /// `count` more tabs on `host`, the source's or the destination's.
+    HostTabs {
+        count: usize,
+        host: String,
+    },
 }
 
 impl Room {
@@ -73,14 +81,26 @@ impl Room {
             .count();
         let count = rebuilt + kept_source;
         // The closing tabs make room on the source's host alone.
-        let hosts_fit = match self.source {
-            Some(source) => {
-                self.tabs.host_fits(rebuilt, 0) && source.host_fits(kept_source, closing)
-            }
-            None => self.tabs.host_fits(count, closing),
+        let (there, freed) = match self.source {
+            Some(_) => (rebuilt, 0),
+            None => (count, closing),
         };
-        if !hosts_fit || !self.tabs.all_fit(count, closing) {
-            return Err(NoRoom::Tabs { count });
+        if !self.tabs.host_fits(there, freed) {
+            return Err(NoRoom::HostTabs {
+                count: there,
+                host: candidate.place.label.clone(),
+            });
+        }
+        if let Some(here) = self.source
+            && !here.host_fits(kept_source, closing)
+        {
+            return Err(NoRoom::HostTabs {
+                count: kept_source,
+                host: source.place.label.clone(),
+            });
+        }
+        if !self.tabs.all_fit(count, closing) {
+            return Err(NoRoom::AllTabs { count });
         }
         Ok(())
     }
@@ -90,7 +110,12 @@ impl Localize for NoRoom {
     fn localize(&self) -> String {
         match self {
             Self::Workspace(refused) => crate::core_terminals::refused_text(*refused),
-            Self::Tabs { count } => fl!("teleport-too-many-tabs", count = *count),
+            Self::AllTabs { count } => fl!("teleport-too-many-tabs", count = *count),
+            Self::HostTabs { count, host } => fl!(
+                "teleport-too-many-tabs-host",
+                count = *count,
+                host = host.as_str()
+            ),
         }
     }
 }

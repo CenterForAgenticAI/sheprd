@@ -39,6 +39,17 @@ impl fmt::Display for TabsFull {
     }
 }
 
+impl TabsFull {
+    /// What the command line says of a tab that did not open: the limit
+    /// reached, or `None` when it was refused for another reason.
+    pub(crate) fn answer(full: Option<Self>) -> String {
+        full.map_or_else(
+            || "The tab could not open".to_owned(), // i18n: data
+            |full| full.to_string(),
+        )
+    }
+}
+
 /// How many tabs are open, to tell whether more fit. Counts rather than the
 /// room left: a host's shared document can take it past [`MAX_HOST_TABS`],
 /// and tabs closing there make no room until it is back under.

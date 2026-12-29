@@ -3,7 +3,7 @@
 //! open one.
 use super::Annotations;
 use super::{
-    Location, Scope, Store, TabId, WebUrl,
+    Location, Scope, Store, TabId, TabsFull, WebUrl,
     groups::{GroupId, GroupIds, Layout, Pick, SavedLayout},
 };
 use crate::i18n::fl;
@@ -205,8 +205,8 @@ pub(crate) enum PageOpened {
     Tab,
     /// In the system browser, on a build without page tabs.
     SystemBrowser,
-    /// Not opened: too many tabs are open.
-    Full,
+    /// Not opened: the limit reached, or `None` for another reason.
+    Full(Option<TabsFull>),
     /// Not opened: the window has no such host, or cannot go to the workspace.
     Unreachable,
 }
@@ -352,7 +352,7 @@ impl SheprdWindow {
         });
         let Some(id) = opened else {
             self.flash_tabs_full(&scope, cx);
-            return PageOpened::Full;
+            return PageOpened::Full(store(cx).and_then(|store| store.tabs_full(&scope)));
         };
         if !focus {
             cx.notify();

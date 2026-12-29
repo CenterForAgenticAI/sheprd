@@ -281,6 +281,26 @@ fn a_record_with_no_room_is_taken_once_room_is_made() {
     assert_eq!(desk.tabs(), [tab("api", &["t1"])]);
 }
 
+/// The host's own limit is for tabs opened here: one its document already
+/// holds is open there, and shows however many pages this computer has.
+#[test]
+fn a_shared_tab_shows_on_a_host_at_its_own_limit() {
+    let mut core = FakeCore::default();
+    let mut desk = Client::new();
+    let api = desk.keep("api", "/src/api");
+    desk.settle(&mut core);
+    let mut laptop = Client::new();
+    laptop.settle(&mut core);
+    laptop.open(&api, "t1");
+    laptop.settle(&mut core);
+
+    desk.store
+        .crowd_for_test(&scope(), crate::browser::MAX_HOST_TABS);
+    assert!(desk.store.open(scope(), &api, None, None).is_none());
+    desk.settle(&mut core);
+    assert_eq!(desk.tabs(), [tab("api", &["t1"])]);
+}
+
 #[test]
 fn a_folder_followed_here_keeps_a_rename_made_elsewhere_meanwhile() {
     let mut core = FakeCore::default();

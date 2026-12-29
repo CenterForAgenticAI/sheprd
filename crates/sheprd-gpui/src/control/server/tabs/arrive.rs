@@ -4,7 +4,7 @@ use super::{busy, closed};
 use crate::window::main_window::MainWindow;
 use crate::{
     SheprdWindow,
-    browser::{Location, OrchestratorRepo, Store},
+    browser::{Location, OrchestratorRepo, Store, TabsFull},
     control::{
         protocol::{
             Caller, ErrorCode, Response,
@@ -118,11 +118,10 @@ pub(super) fn background_tab(
 
 /// The answer to a tab that did not open on `scope`'s host.
 fn tabs_full(store: &Store, scope: &crate::browser::Scope) -> Response {
-    let message = (store.tabs_full(scope)).map_or_else(
-        || "The tab could not open".to_owned(),
-        |full| full.to_string(),
-    );
-    Response::error(ErrorCode::TabLimit, message)
+    Response::error(
+        ErrorCode::TabLimit,
+        TabsFull::answer(store.tabs_full(scope)),
+    )
 }
 
 /// Switches the window to the caller's workspace, then, once the switch

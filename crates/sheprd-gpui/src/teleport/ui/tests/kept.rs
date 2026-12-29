@@ -218,8 +218,60 @@ fn a_crowded_sources_idle_shell_needs_room_once_its_tabs_close(cx: &mut TestAppC
                 matches!(view.teleport.as_ref().unwrap().stage, Stage::Ready(..)),
                 "nothing started"
             );
+            let said = view.flash_shown().unwrap().0.text.clone();
+            assert!(said.contains("laptop"), "names the full host: {said}");
+            assert!(!said.contains("buildbox"), "{said}");
         });
     });
+}
+
+/// Each limit a move can run into is told apart, with the tabs that host
+/// alone would take, so the person closes tabs where it helps.
+#[gpui::test]
+fn a_refused_move_names_the_host_without_room(cx: &mut TestAppContext) {
+    use crate::{browser::MAX_HOST_TABS, i18n::errors::Localize, teleport::ui::NoRoom};
+    let source = Source {
+        keeping: Keeping::App {
+            checkout: "/src/app-feature".into(),
+        },
+        ..source()
+    };
+    let review = review(GitHubAccess::Direct);
+    let rebuilt = (review.tabs.iter())
+        .filter(|tab| tab.into != TerminalBackend::Herdr)
+        .count();
+    let (from, to) = (Scope::endpoint("laptop"), Scope::endpoint("buildbox"));
+    let refused = |cx: &mut TestAppContext, fill: &dyn Fn(&mut Store)| {
+        cx.update(|cx| {
+            let mut store = Store::default();
+            fill(&mut store);
+            cx.set_global(store);
+            Room::at(&to, &from, cx)
+                .fits(&source, &candidate(), &review, 0)
+                .unwrap_err()
+        })
+    };
+    let there = refused(cx, &|store| store.crowd_for_test(&to, MAX_HOST_TABS));
+    assert_eq!(
+        there,
+        NoRoom::HostTabs {
+            count: rebuilt,
+            host: "buildbox".into()
+        }
+    );
+    assert!(there.localize().contains("buildbox"));
+    let here = refused(cx, &|store| store.crowd_for_test(&from, MAX_HOST_TABS));
+    assert_eq!(
+        here,
+        NoRoom::HostTabs {
+            count: 1,
+            host: "laptop".into()
+        }
+    );
+    let all = refused(cx, &|store| {
+        store.fill_for_test(0);
+    });
+    assert_eq!(all, NoRoom::AllTabs { count: rebuilt + 1 });
 }
 
 /// The idle shell left in a kept source comes to the front after a move from
