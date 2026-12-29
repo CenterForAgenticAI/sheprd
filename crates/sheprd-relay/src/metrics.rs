@@ -6,15 +6,17 @@
 //! dashboards keep working ([`with_neutral_names`]).
 
 mod signals;
+mod webhooks;
 
 pub use crate::ops::metrics::Login;
 pub use signals::{
     Arrival, AuthFailure, Dropped, Fault, Handshake, HandshakeFailure, RateLimited, Refusal,
     Signals, Stage,
 };
+pub use webhooks::Webhooks;
 
 use crate::{
-    labels,
+    RouteId, labels,
     ops::{
         histogram::Histogram,
         metrics::{family, labelled, series, single},
@@ -160,6 +162,8 @@ pub struct Metrics {
     started: Instant,
     started_unix: u64,
     throttled_us: [AtomicU64; Throttled::ALL.len()],
+    /// Forwarded webhooks, distinct hosts, and distinct repositories.
+    pub webhooks: Webhooks,
 }
 
 impl Default for Metrics {
@@ -186,6 +190,7 @@ impl Default for Metrics {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
             throttled_us: Default::default(),
+            webhooks: Webhooks::default(),
         }
     }
 }
@@ -293,6 +298,12 @@ impl Metrics {
         if end == End::Idle {
             self.signals.timed_out(Stage::SessionIdle);
         }
+    }
+
+    /// Records a webhook forwarded to `route` and accepted by its listener.
+    pub fn webhook_forwarded(&self, route: &RouteId, repo_hash: Option<u64>) {
+        self.webhooks
+            .record_at(route, repo_hash, self.uptime().as_secs());
     }
 
     #[must_use]
@@ -500,6 +511,7 @@ impl Metrics {
             "How long sessions lasted.",
         );
         self.signals.render(&mut out);
+        self.webhooks.render_at(&mut out, self.uptime().as_secs());
         out
     }
 }

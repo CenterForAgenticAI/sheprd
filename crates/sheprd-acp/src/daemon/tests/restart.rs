@@ -639,7 +639,11 @@ fn wake_chat_live_queue_is_not_replayed_twice_by_reboot_recovery() {
     daemon.wait_for_revival();
 
     assert_eq!(chat_launcher.spawn_count(), 1);
-    thread::sleep(Duration::from_millis(40));
+    // Revival waits for the worker's acknowledgements before returning.
+    assert!(!crate::daemon::recovery_queue::has(
+        &daemon.shared.lock_state().store,
+        &thread_id,
+    ));
     let worker = chat_launcher.worker_state(&endpoint_id).unwrap();
     let prompts = worker.received_prompts.lock().unwrap().clone();
     assert_eq!(

@@ -435,7 +435,7 @@ impl Handler for Gateway {
         match self.invoke(call) {
             Ok(value) => Ok(value),
             Err(Error::Invalid | Error::Changed) => Err(UnknownTool),
-            Err(err) => Ok(json!(ToolResult::error(err.to_string()))),
+            Err(err) => Ok(json!(ToolResult::error(err.told(self.host.config.owner)))),
         }
     }
 }
