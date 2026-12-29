@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 
+GIT = "/usr/bin/git"
 MIB = 1024 * 1024
 MAX_FILES = 20000
 MAX_FILE = 16 * MIB
@@ -41,10 +42,10 @@ SECRET = re.compile(
 def git(*args, limit=4096):
     # No inherited Git directory, hooks, external fsmonitor, user filters,
     # trace files, optional index updates or interactive credential prompts.
-    env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+    env = {"PATH": os.path.dirname(GIT) + ":/bin", "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_OPTIONAL_LOCKS": "0",
            "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"}
-    command = ["/usr/bin/git", "--no-pager", "-c", "core.fsmonitor=false",
+    command = [GIT, "--no-pager", "-c", "core.fsmonitor=false",
                "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", *args]
     with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
@@ -254,6 +255,10 @@ def review():
 if __name__ == "__main__":
     operation, *args = sys.argv[1:]
     if operation == "pack":
+        # The host packer supplies an absolute path. The guest uses Ubuntu Git.
+        GIT, = args
+        if not os.path.isabs(GIT):
+            sys.exit(12)
         pack()
     elif operation == "receive":
         receive(args[0], int(args[1]), args[2] == "last", *args[3:])

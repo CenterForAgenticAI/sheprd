@@ -54,6 +54,24 @@ fn upload(dir: &Path, tree: &[u8]) {
 }
 
 #[test]
+fn packing_uses_the_supplied_host_tools_only() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let python = dir.join("host python");
+    let git = dir.join("host git");
+    symlink("/usr/bin/python3", &python).unwrap();
+    // An empty index produces error 15. Invoking the system Git in this
+    // non-repository instead would fail with error 12.
+    fs::write(&git, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(
+        snapshot::read_with(dir, &python, &git),
+        Err(Error::Refused("no eligible tracked files to import"))
+    ));
+    assert_eq!(command("diff")[0], "/usr/bin/python3");
+}
+
+#[test]
 fn compares_final_worktree_with_import_even_after_commits_and_host_edits() {
     let checkout = tempfile::tempdir().unwrap();
     let host = checkout.path();

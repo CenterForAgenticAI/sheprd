@@ -28,7 +28,7 @@ const PATCH_LIMIT: usize = 768 * 1024;
 pub(super) enum Error {
     #[error(transparent)]
     Broker(#[from] sheprd_machine_broker_client::Error),
-    #[error("cannot read the checkout with /usr/bin/python3: {0}")]
+    #[error("cannot pack the checkout with host Python 3: {0}")]
     Checkout(#[from] io::Error),
     #[error("cannot generate an upload name: {0}")]
     Random(#[from] getrandom::Error),
@@ -100,6 +100,7 @@ pub(super) fn run(
     Ok(ExitCode::SUCCESS)
 }
 
+/// Only the Ubuntu guest runs these commands. Host paths never cross the socket.
 fn command(operation: &str) -> Vec<String> {
     ["/usr/bin/python3", "-ISB", "-c", SCRIPT, operation]
         .map(str::to_owned)

@@ -76,7 +76,9 @@ tracked file in the guest fails these checks, review stops to avoid
 printing sensitive data. Remove it from the guest index or undo the unsafe
 change before retrying.
 
-Both ends use `/usr/bin/python3` (3.8 or newer) and `/usr/bin/git`.
+The Linux Nix package uses Python and Git from the Nix store to pack the
+checkout. Other builds use `/usr/bin/python3` (3.8 or newer) and `/usr/bin/git`.
+The Ubuntu guest always uses its own tools under `/usr/bin`.
 The index listing is limited to 8 MiB and 20,000 entries. File contents
 are limited to 16 MiB each and 256 MiB total, with at most 128 MiB
 compressed. Uploads use chunks of at most 144 KiB before base64 encoding.

@@ -203,9 +203,18 @@
               pkgs.libiconv
             ];
 
-          env = lib.optionalAttrs isDarwin {
-            MACOSX_DEPLOYMENT_TARGET = "14.2";
-          };
+          env =
+            if isDarwin then
+              {
+                MACOSX_DEPLOYMENT_TARGET = "14.2";
+              }
+            else
+              {
+                # Host tools only. The Ubuntu guest uses its own paths.
+                SHEPRD_SANDBOX_HOST_PYTHON = "${pkgs.python3}/bin/python3";
+                SHEPRD_SANDBOX_HOST_GIT = "${pkgs.gitMinimal}/bin/git";
+                SHEPRD_SANDBOX_HOST_GETENT = "${lib.getBin pkgs.glibc}/bin/getent";
+              };
 
           # No updater key is embedded, so this build never replaces itself;
           # Nix owns the store path and upgrades come from the flake.
@@ -251,6 +260,10 @@
               ''
             else
               ''
+                # Catch a missing runtime tool in the package build itself.
+                test -x "$SHEPRD_SANDBOX_HOST_PYTHON"
+                test -x "$SHEPRD_SANDBOX_HOST_GIT"
+                test -x "$SHEPRD_SANDBOX_HOST_GETENT"
                 ln -s ${herdrCore}/bin/herdr-core "$out/bin/herdr-core"
                 install -Dm644 ${herdrCore}/share/herdr-core-licenses.txt \
                   "$out/share/licenses/sheprd/HERDR-CORE-LICENSES.txt"

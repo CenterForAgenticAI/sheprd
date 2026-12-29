@@ -43,7 +43,8 @@ The sandbox agent sets lower- and upper-case `http_proxy`, `https_proxy` and
 then there is no host listener to connect to. Tools that ignore proxy
 variables cannot connect directly. No host tap device, firewall change,
 privileged helper, guest DNS server or extra CA is needed. The Linux host
-uses `/usr/bin/getent -s dns ahostsv4` for absolute DNS queries. Failure
+uses `getent -s dns ahostsv4` for absolute DNS queries. The Nix build
+pins the executable in the Nix store. Other builds use `/usr/bin/getent`. Failure
 to resolve or enumerate interfaces denies the connection.
 
 - Plain HTTP supports one bodyless GET or HEAD per connection. The broker

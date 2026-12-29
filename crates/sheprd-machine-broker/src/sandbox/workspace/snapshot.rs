@@ -1,6 +1,6 @@
 //! Build the complete, size-checked snapshot before sending any source.
 
-use super::{Error, Result, command, failure};
+use super::{Error, Result, SCRIPT, failure};
 use std::{io::Read as _, path::Path, process::Stdio};
 
 const MAX_PACKED: usize = 128 * 1024 * 1024;
@@ -12,9 +12,16 @@ pub(super) struct Snapshot {
 }
 
 pub(super) fn read(dir: &Path) -> Result<Snapshot> {
-    let argv = command("pack");
-    let mut child = sheprd_client::new_command(&argv[0])
-        .args(&argv[1..])
+    // Package builds can pin host tools without trusting a checkout's PATH.
+    let python = option_env!("SHEPRD_SANDBOX_HOST_PYTHON").unwrap_or("/usr/bin/python3");
+    let git = option_env!("SHEPRD_SANDBOX_HOST_GIT").unwrap_or("/usr/bin/git");
+    read_with(dir, Path::new(python), Path::new(git))
+}
+
+pub(super) fn read_with(dir: &Path, python: &Path, git: &Path) -> Result<Snapshot> {
+    let mut child = sheprd_client::new_command(python)
+        .args(["-ISB", "-c", SCRIPT, "pack"])
+        .arg(git)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

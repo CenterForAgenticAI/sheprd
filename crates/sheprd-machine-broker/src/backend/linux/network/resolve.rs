@@ -41,7 +41,8 @@ pub(super) fn select(
 
 fn lookup(host: &str, cancel: &UnixStream) -> io::Result<Vec<Ipv4Addr>> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    let mut child = sheprd_client::new_command("/usr/bin/getent")
+    let getent = option_env!("SHEPRD_SANDBOX_HOST_GETENT").unwrap_or("/usr/bin/getent");
+    let mut child = sheprd_client::new_command(getent)
         .env_clear()
         .args(["-s", "dns", "ahostsv4", &format!("{host}.")])
         .stdin(Stdio::null())
