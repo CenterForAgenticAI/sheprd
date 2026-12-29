@@ -8,9 +8,9 @@ use crate::{
     vm::{self, Limits},
 };
 use mlua::{Function, Lua, Table, Value};
+use moonkit_luau::Meter;
 use serde_json::Value as Json;
 use sheprd_chat_protocol::RailPanel;
-use sheprd_luau::Meter;
 
 const SOURCE: &str = include_str!("prs_ready.luau");
 const SITE: Site = Site {
@@ -22,7 +22,7 @@ pub fn prs_ready_panel(facts: &Json) -> Result<RailPanel> {
     let meter = Meter::default();
     let lua = vm::open(Limits::default(), &meter)?;
     vm::seal(&lua)?;
-    let draw: Function = sheprd_luau::text(&lua, SOURCE, "prs_ready.luau").eval()?;
+    let draw: Function = moonkit_luau::text(&lua, SOURCE, "prs_ready.luau").eval()?;
     let drawn: Table = draw.call(to_lua(&lua, facts)?)?;
     Ok(rail::panel(SITE, &drawn)?)
 }
