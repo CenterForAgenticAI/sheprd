@@ -88,6 +88,7 @@ struct SharingPolicy {
 
     private var pendingUntil: TimeInterval = 0
     private var idleUntil: TimeInterval = 0
+    private var settlesUntil: TimeInterval = 0
     private var temporaryUntil: TimeInterval = .infinity
     var hasSaved: Bool { grants.values.contains(where: \.saved) }
     private(set) var running = false
@@ -139,6 +140,7 @@ struct SharingPolicy {
         if let active { return active == who ? .active : .busy }
         if let pending { return pending == who ? .pending : .busy }
         requestID = UUID()
+        settlesUntil = 0
         if grant.approval != .ask {
             active = who
             idleUntil = now + 300
@@ -149,13 +151,15 @@ struct SharingPolicy {
         return .pending
     }
 
-    mutating func decide(_ who: Principal, allow: Bool, now: TimeInterval) {
+    /// `here` when the person answered on this Mac, with its own pointer.
+    mutating func decide(_ who: Principal, allow: Bool, here: Bool = false, now: TimeInterval) {
         expire(now: now)
         guard running, pending == who, active == nil, grants[who.token] != nil else { return }
         pending = nil
         if allow {
             active = who
             idleUntil = now + 300
+            settlesUntil = here ? now + 5 : 0
         } else {
             // A denied agent cannot bring back the prompt by polling.
             revoke(who.token)
@@ -168,9 +172,16 @@ struct SharingPolicy {
     }
 
     /// Whether the person's own typing and pointer end the session. An agent
-    /// that reads app windows shares neither with them, so they work on.
-    var endsOnLocalInput: Bool {
-        active.flatMap { grants[$0.token] }.map { $0.access != .apps } ?? false
+    /// that reads app windows shares neither with them, so they work on. One
+    /// that views stays while the pointer that allowed it here moves off the
+    /// button. One that controls never does: a moved pointer takes over.
+    func endsOnLocalInput(moved: Bool, now: TimeInterval) -> Bool {
+        guard let active, let access = grants[active.token]?.access else { return false }
+        return switch access {
+        case .apps: false
+        case .view: !(moved && now < settlesUntil)
+        case .control: true
+        }
     }
 
     mutating func authorize(_ who: Principal, for needed: Grant.Access, now: TimeInterval) -> Bool {

@@ -656,6 +656,7 @@ impl SheprdWindow {
             && slots
                 .first()
                 .is_some_and(|first| self.tabs_in_titlebar(first.id, cx));
+        self.tick_cover(merged, window);
         let count = slots.len();
         let mut groups = Vec::with_capacity(count);
         for (slot, shown) in slots.into_iter().zip(shown) {

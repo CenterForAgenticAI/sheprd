@@ -205,7 +205,17 @@ fn desktop_guidance_preserves_window_target_and_rejects_extra_input() {
     for (args, wanted) in [
         (
             vec!["ui", "settings", "notifications"],
-            UiCommand::Settings(Some("notifications".into())),
+            UiCommand::Settings {
+                page: Some("notifications".into()),
+                host: None,
+            },
+        ),
+        (
+            vec!["ui", "settings", "sidebar", "--host", "linux"],
+            UiCommand::Settings {
+                page: Some("sidebar".into()),
+                host: Some("linux".into()),
+            },
         ),
         (
             vec!["ui", "highlight", "notif-sound"],

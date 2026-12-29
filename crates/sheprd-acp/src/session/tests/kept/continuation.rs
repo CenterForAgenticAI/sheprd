@@ -233,3 +233,57 @@ fn continuation_rechecks_the_active_turn_and_revision_on_the_writer() {
     });
     assert!(!continuation::idle(&pending));
 }
+
+#[test]
+fn a_space_closed_during_a_move_that_fails_is_told_after() {
+    use sheprd_chat_protocol::{
+        Automatic, EntryKind, StartedWorktree,
+        continuation::{self, Fence},
+    };
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    let turn = prompt(&mut h, 1, "first");
+    h.respond(turn, json!({"stopReason":"end_turn"}));
+    let path = dir.path().join("fix-relay");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join(".git"), "gitdir: elsewhere").unwrap();
+    let worktree = StartedWorktree {
+        branch: None,
+        path: path.clone(),
+        space: None,
+    };
+    h.session.watch_worktree(worktree).unwrap();
+    let told = |h: &Harness| {
+        h.transcript().entries.iter().any(|entry| {
+            matches!(&entry.kind, EntryKind::User { text, .. }
+                if Automatic::of(text) == Some(Automatic::Workers)
+                    && text.contains("had its space closed"))
+        })
+    };
+
+    let last = h.transcript().last_entry_id().unwrap();
+    let job = Uuid::new_v4();
+    continuation::store(dir.path(), id, Some(&Fence::Preparing { job, last })).unwrap();
+    let sync = |locked| Command::SyncHandoff { thread: id, locked };
+    h.command(1, sync(true));
+    assert!(h.transcript().read_only);
+    h.command(
+        2,
+        Command::SpaceLeft {
+            folder: path,
+            open: Vec::new(),
+            space: None,
+        },
+    );
+    h.session.tick(Instant::now() + Duration::from_secs(7));
+    assert!(!told(&h), "nothing is written while it moves");
+    assert_eq!(h.transcript().last_entry_id(), Some(last));
+
+    continuation::store(dir.path(), id, None).unwrap();
+    h.command(1, sync(false));
+    h.session.tick(Instant::now() + Duration::from_secs(60));
+    assert!(told(&h));
+}

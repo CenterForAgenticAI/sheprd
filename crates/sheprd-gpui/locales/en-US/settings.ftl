@@ -679,3 +679,25 @@ settings-mcp-page-expired-detail = Start a new one from Sheprd.
 settings-mcp-page-no-token = The server did not give Sheprd access.
 settings-mcp-page-other-server = Another server answered this sign-in.
 settings-mcp-page-open = Open Sheprd
+
+# Settings for another host, picked in the tabs above the window's pages. $host
+# is the host's name in the sidebar.
+settings-place-label = Settings for
+settings-place-here = This computer
+# The button after the tabs, which lists the hosts that did not fit.
+settings-place-more = { $count } more
+# A listed host that is not connected. $via is SSH or WSL.
+settings-place-offline = { $via }, offline
+settings-place-note = Accounts, devices and services are set up under This computer.
+settings-host-title = Settings — { $host }
+settings-host-loading = Reading the settings on { $host }…
+settings-host-failed = Could not read the settings on { $host }
+settings-host-retry = Try again
+settings-host-saving = Saving to { $host }…
+settings-host-quitting = Saving to { $host } before quitting. Quit again to leave without waiting.
+settings-host-saved = All changes saved on { $host }
+settings-host-save-failed = Not saved on { $host }: { $error }
+# Someone changed the file on the host since Settings read it.
+settings-host-conflict = Not saved: the settings on { $host } had changed. Here is what it has now, so make your change again.
+settings-host-no-colours = This host has not coloured any others.
+settings-host-file = On { $host }
