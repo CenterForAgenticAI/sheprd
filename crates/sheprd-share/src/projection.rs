@@ -123,19 +123,7 @@ impl Projection {
             agent: text(&source.agent, 128),
             entries: projected,
             read_only: true,
-            status: match &source.status {
-                Status::Starting => Status::Starting,
-                Status::Idle => Status::Idle,
-                Status::Working => Status::Working,
-                Status::Failed { .. } => Status::Failed {
-                    message: String::new(),
-                    restarts: false,
-                },
-                Status::Exited { .. } => Status::Exited {
-                    message: String::new(),
-                    restarts: false,
-                },
-            },
+            status: public_status(&source.status),
             truncated,
             ..Transcript::default()
         };
@@ -278,7 +266,7 @@ pub fn shared(source: &Transcript, boundary: Option<EntryId>, content: Content) 
         agent: text(&source.agent, 128),
         entries,
         read_only: true,
-        status: source.status.clone(),
+        status: public_status(&source.status),
         ..Transcript::default()
     }
 }
@@ -316,22 +304,26 @@ pub fn static_snapshot(source: &Transcript, content: Content) -> Result<Transcri
         agent: text(&source.agent, 128),
         entries,
         read_only: true,
-        status: match &source.status {
-            Status::Starting => Status::Starting,
-            Status::Idle => Status::Idle,
-            Status::Working => Status::Working,
-            Status::Failed { .. } => Status::Failed {
-                message: String::new(),
-                restarts: false,
-            },
-            Status::Exited { .. } => Status::Exited {
-                message: String::new(),
-                restarts: false,
-            },
-        },
+        status: public_status(&source.status),
         truncated,
         ..Transcript::default()
     })
+}
+
+fn public_status(status: &Status) -> Status {
+    match status {
+        Status::Starting => Status::Starting,
+        Status::Idle => Status::Idle,
+        Status::Working => Status::Working,
+        Status::Failed { .. } => Status::Failed {
+            message: String::new(),
+            restarts: false,
+        },
+        Status::Exited { .. } => Status::Exited {
+            message: String::new(),
+            restarts: false,
+        },
+    }
 }
 
 /// Tool call IDs are the host's; a guest sees one derived from the public ID.

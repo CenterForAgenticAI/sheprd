@@ -309,3 +309,43 @@ fn owner_preview_matches_the_first_guest_page_for_each_history_policy() {
         assert_eq!(preview, first_page);
     }
 }
+
+#[test]
+fn all_projections_hide_diagnostics_and_restart_flags() {
+    use crate::projection::{preview, shared, static_snapshot};
+
+    let content = Content::default();
+    for (status, expected) in [
+        (Status::Starting, Status::Starting),
+        (Status::Idle, Status::Idle),
+        (Status::Working, Status::Working),
+        (
+            Status::Failed {
+                message: "private failure".into(),
+                restarts: true,
+            },
+            Status::Failed {
+                message: String::new(),
+                restarts: false,
+            },
+        ),
+        (
+            Status::Exited {
+                message: "private exit".into(),
+                restarts: true,
+            },
+            Status::Exited {
+                message: String::new(),
+                restarts: false,
+            },
+        ),
+    ] {
+        let source = Transcript {
+            status,
+            ..Transcript::default()
+        };
+        assert_eq!(shared(&source, None, content).status, expected);
+        assert_eq!(preview(&source, None, content).unwrap().status, expected);
+        assert_eq!(static_snapshot(&source, content).unwrap().status, expected);
+    }
+}
