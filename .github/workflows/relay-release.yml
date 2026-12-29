@@ -95,7 +95,8 @@ jobs:
             ], path: "Sources")])
           EOF
           echo 'import RelayClient; print(try RelayAddress("relay.example.org"))' > Sources/main.swift
-          swift build
+          # SwiftPM clones the local checkout, which has only LFS pointers for website videos.
+          GIT_LFS_SKIP_SMUDGE=1 swift build
 
   publish:
     if: >-
