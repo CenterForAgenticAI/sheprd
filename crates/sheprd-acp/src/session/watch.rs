@@ -1,17 +1,36 @@
 //! The chat's side of [`crate::watch`]: `sheprd chat watch`, watching the
 //! pull requests the agent opens or pushes to, the rail panel that lists
-//! them, waiting for the CPU, and waking the agent with what changed.
+//! them, waiting for the CPU, memory, or disk space, and waking the agent with what changed.
 
 use std::time::Instant;
 
 use sheprd_chat_protocol::{
-    Automatic, CommandId, PullRequest, PullRequestAction, Rejection,
+    Automatic, Command, CommandId, PullRequest, PullRequestAction, Rejection,
+    load_watch::{LoadListed, Metric},
     watch::{PANEL_ID, panel},
 };
 
 use super::{Session, Update};
+use crate::watch::load::LoadWatch;
 
 impl<R: FnMut(Update)> Session<R> {
+    /// What `sheprd chat watch` asks for.
+    pub(super) fn watch_command(&mut self, command: Command) -> Result<(), Rejection> {
+        match command {
+            Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
+            Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
+            Command::WatchCpu { below, seconds } => self.watch_load(Metric::Cpu, below, seconds),
+            Command::UnwatchCpu => self.unwatch_load(Metric::Cpu),
+            Command::WatchMemory { below, seconds } => {
+                self.watch_load(Metric::Memory, below, seconds)
+            }
+            Command::UnwatchMemory => self.unwatch_load(Metric::Memory),
+            Command::WatchDisk { free_gb } => self.watch_disk(free_gb),
+            Command::UnwatchDisk => self.unwatch_disk(),
+            _ => Err(Rejection::Other),
+        }
+    }
+
     /// Watches the pull request at `url`, as `sheprd chat watch pr` asks.
     pub(super) fn watch_pull_request(&mut self, url: &str, each: bool) -> Result<(), Rejection> {
         let pull = PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest)?;
@@ -25,25 +44,51 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    /// Waits for CPU use to average under `below` percent over `seconds`, as
-    /// `sheprd chat watch cpu` asks.
-    pub(super) fn watch_cpu(&mut self, below: u8, seconds: u32) -> Result<(), Rejection> {
+    /// Waits for use of `metric` to average under `below` percent over
+    /// `seconds`, as `sheprd chat watch cpu` and `memory` ask.
+    pub(super) fn watch_load(
+        &mut self,
+        metric: Metric,
+        below: u8,
+        seconds: u32,
+    ) -> Result<(), Rejection> {
         if !self.watch_panel_fits() {
             return Err(Rejection::TooManyRailPanels);
         }
-        self.watches.cpu.watch(below, seconds, Instant::now());
+        let now = Instant::now();
+        self.watches.load(metric).watch(below, seconds, now);
         self.show_watches();
         Ok(())
     }
 
-    /// Stops waiting for the CPU.
-    pub(super) fn unwatch_cpu(&mut self) -> Result<(), Rejection> {
-        self.watches.cpu.stop();
+    /// Stops waiting for `metric`.
+    pub(super) fn unwatch_load(&mut self, metric: Metric) -> Result<(), Rejection> {
+        self.watches.load(metric).stop();
         self.show_watches();
         Ok(())
     }
 
-    /// Stops watching the pull request at `url`, or everything, the CPU too.
+    /// Waits for `free_gb` gigabytes to be free where the chat works, as
+    /// `sheprd chat watch disk` asks.
+    pub(super) fn watch_disk(&mut self, free_gb: u32) -> Result<(), Rejection> {
+        if !self.watch_panel_fits() {
+            return Err(Rejection::TooManyRailPanels);
+        }
+        let now = Instant::now();
+        self.watches.disk.watch(free_gb, now);
+        self.poll_watches(now);
+        Ok(())
+    }
+
+    /// Stops waiting for disk space.
+    pub(super) fn unwatch_disk(&mut self) -> Result<(), Rejection> {
+        self.watches.disk.stop();
+        self.show_watches();
+        Ok(())
+    }
+
+    /// Stops watching the pull request at `url`, or everything, the CPU,
+    /// memory, and disk space too.
     pub(super) fn unwatch_pull_request(&mut self, url: Option<&str>) -> Result<(), Rejection> {
         let url = match url.map(str::trim).filter(|url| !url.is_empty()) {
             Some(url) => Some(
@@ -54,7 +99,7 @@ impl<R: FnMut(Update)> Session<R> {
             None => None,
         };
         if url.is_none() {
-            self.watches.cpu.stop();
+            self.watches.stop_loads();
         }
         self.watches.stop(url.as_deref());
         self.show_watches();
@@ -81,18 +126,33 @@ impl<R: FnMut(Update)> Session<R> {
     /// the agent with the update due by `now`.
     pub(super) fn poll_watches(&mut self, now: Instant) {
         let update = self.watches.poll(now, &self.config.cwd);
-        let cpu = self.watches.cpu.poll(now);
+        let loads = Metric::ALL.map(|metric| (metric, self.watches.load(metric).poll(now)));
+        let disk = self.watches.disk.poll(&self.config.cwd, now);
         self.show_watches();
-        if cpu.is_some() || update.is_some() {
+        let waited = disk.is_some() || loads.iter().any(|(_, news)| news.is_some());
+        if waited || update.is_some() {
             self.unshelve();
         }
-        if let Some(news) = cpu {
-            let words = crate::watch::cpu::words(news);
-            let header = Automatic::Cpu.header();
+        for (metric, news) in loads {
+            let Some(news) = news else {
+                continue;
+            };
+            let words = crate::watch::load::words(news);
+            let header = metric.automatic().header();
             if let Err(Rejection::QueueFull) =
                 self.wake_with(CommandId::random(), header, &words, None)
             {
-                self.watches.cpu.hold(news, now + crate::watch::RETRY);
+                let retry = now + crate::watch::RETRY;
+                self.watches.load(metric).hold(news, retry);
+            }
+        }
+        if let Some(news) = disk {
+            let words = crate::watch::disk::words(news);
+            let header = Automatic::Disk.header();
+            if let Err(Rejection::QueueFull) =
+                self.wake_with(CommandId::random(), header, &words, None)
+            {
+                self.watches.disk.hold(news, now + crate::watch::RETRY);
             }
         }
         let Some(update) = update else {
@@ -128,7 +188,13 @@ impl<R: FnMut(Update)> Session<R> {
             .rail_panels
             .iter()
             .find(|known| known.id == PANEL_ID);
-        let new = panel(&listed, self.watches.cpu.listed().as_ref());
+        let loads: Vec<LoadListed> = self
+            .watches
+            .loads
+            .iter()
+            .filter_map(LoadWatch::listed)
+            .collect();
+        let new = panel(&listed, &loads, self.watches.disk.listed().as_ref());
         if old == new.as_ref() {
             return;
         }
@@ -140,7 +206,8 @@ impl<R: FnMut(Update)> Session<R> {
             self.notice(
                 sheprd_chat_protocol::NoticeLevel::Warning,
                 "Sheprd stopped this chat's watches: the side rail has no room to list them. \
-                 Remove a panel, then run `sheprd chat watch pr URL` or `sheprd chat watch cpu`."
+                 Remove a panel, then run `sheprd chat watch pr URL`, or `sheprd chat watch` \
+                 with `cpu`, `memory`, or `disk`."
                     .to_owned(),
             );
         }

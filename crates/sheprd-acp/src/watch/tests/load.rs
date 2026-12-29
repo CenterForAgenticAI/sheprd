@@ -3,20 +3,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sheprd_chat_protocol::{RailTone, cpu_watch::CpuNews};
+use sheprd_chat_protocol::{
+    RailTone,
+    load_watch::{LoadNews, Metric},
+};
 
-use crate::watch::cpu::{CpuWatch, EVERY, LIFETIME};
+use crate::watch::load::{EVERY, LIFETIME, LoadWatch, system};
 
 /// A watch reading what the returned cell holds.
-fn reading(percent: Option<f32>) -> (CpuWatch, Arc<Mutex<Option<f32>>>) {
+fn reading(percent: Option<f32>) -> (LoadWatch, Arc<Mutex<Option<f32>>>) {
     let cell = Arc::new(Mutex::new(percent));
     let read = Arc::clone(&cell);
-    let watch = CpuWatch::new(Box::new(move || *read.lock().unwrap()));
+    let watch = LoadWatch::new(Metric::Cpu, Box::new(move || *read.lock().unwrap()));
     (watch, cell)
 }
 
 /// Polls each time a reading is due, `count` times; the first news.
-fn run(watch: &mut CpuWatch, now: &mut Instant, count: usize) -> Option<CpuNews> {
+fn run(watch: &mut LoadWatch, now: &mut Instant, count: usize) -> Option<LoadNews> {
     (0..count).find_map(|_| {
         *now += EVERY;
         watch.poll(*now)
@@ -33,7 +36,8 @@ fn it_tells_once_when_the_average_over_the_whole_time_is_below() {
     assert_eq!(run(&mut watch, &mut now, 20), None);
     *cpu.lock().unwrap() = Some(39.6);
     assert_eq!(run(&mut watch, &mut now, 5), None, "not for long enough");
-    let fell = CpuNews::Fell {
+    let fell = LoadNews::Fell {
+        metric: Metric::Cpu,
         average: 39,
         seconds: 30,
         below: 40,
@@ -68,7 +72,7 @@ fn the_average_covers_the_time_asked_for_and_no_more() {
     *cpu.lock().unwrap() = Some(0.);
     assert_eq!(run(&mut watch, &mut now, 1), None);
     let news = run(&mut watch, &mut now, 1);
-    let Some(CpuNews::Fell { average, .. }) = news else {
+    let Some(LoadNews::Fell { average, .. }) = news else {
         panic!("{news:?}");
     };
     assert_eq!(average, 8, "one second of 90% in 11");
@@ -111,7 +115,10 @@ fn a_day_of_a_busy_computer_is_told_and_ends_it() {
     assert_eq!(watch.poll(start + LIFETIME - Duration::from_secs(1)), None);
     assert_eq!(
         watch.poll(start + LIFETIME + EVERY),
-        Some(CpuNews::StayedBusy { below: 40 })
+        Some(LoadNews::StayedBusy {
+            metric: Metric::Cpu,
+            below: 40
+        })
     );
     assert_eq!(watch.listed(), None);
 }
@@ -134,9 +141,26 @@ fn news_the_chat_could_not_take_is_offered_again_unless_stopped() {
 
 #[test]
 fn the_system_says_how_busy_it_is() {
-    let mut sample = super::super::cpu::system();
+    let mut sample = system(Metric::Cpu);
     sample();
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     let percent = sample().unwrap();
     assert!((0. ..=100.).contains(&percent), "{percent}");
+}
+
+#[test]
+fn the_system_says_how_much_memory_is_in_use() {
+    let percent = system(Metric::Memory)().unwrap();
+    assert!(percent > 0. && percent <= 100., "{percent}");
+}
+
+#[test]
+fn memory_news_names_memory_and_how_to_wait_again() {
+    let mut watch = LoadWatch::new(Metric::Memory, Box::new(|| Some(55.)));
+    let mut now = Instant::now();
+    watch.watch(60, 10, now);
+    let news = run(&mut watch, &mut now, 2).unwrap();
+    let words = crate::watch::load::words(news);
+    assert!(words.starts_with("Memory use is now 55%"), "{words}");
+    assert!(words.contains("sheprd chat watch memory"), "{words}");
 }

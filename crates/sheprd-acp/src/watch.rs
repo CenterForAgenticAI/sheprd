@@ -5,9 +5,10 @@
 //! that runs between turns and spends none of the agent's tokens; only the
 //! update itself is a prompt.
 
-pub(crate) mod cpu;
+pub(crate) mod disk;
 mod github;
 mod inert;
+pub(crate) mod load;
 #[cfg(test)]
 mod tests;
 mod track;
@@ -27,7 +28,9 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    PullRequest, Rejection, nudge,
+    PullRequest, Rejection,
+    load_watch::Metric,
+    nudge,
     watch::{FOOTER, Listed, MAX_WATCHES},
 };
 
@@ -84,7 +87,9 @@ pub(crate) struct Watches {
     due: Option<Instant>,
     next_generation: u64,
     /// The computer being less busy, which the chat may wait for as well.
-    pub(crate) cpu: cpu::CpuWatch,
+    pub(crate) loads: [load::LoadWatch; 2],
+    /// Disk space being free, which it may wait for too.
+    pub(crate) disk: disk::DiskWatch,
     /// What webhooks say changed, read while there is something to watch.
     nudges: nudge::Reader,
 }
@@ -141,7 +146,8 @@ impl Watches {
             pending: Vec::new(),
             due: None,
             next_generation: 0,
-            cpu: cpu::CpuWatch::new(cpu::system()),
+            disk: disk::DiskWatch::new(Arc::new(disk::system)),
+            loads: Metric::ALL.map(|metric| load::LoadWatch::new(metric, load::system(metric))),
             nudges: nudge::Reader::default(),
         }
     }
@@ -246,10 +252,33 @@ impl Watches {
         self.entries.len() != before
     }
 
+    /// The chat's wait for `metric`.
+    pub(crate) fn load(&mut self, metric: Metric) -> &mut load::LoadWatch {
+        let [cpu, memory] = &mut self.loads;
+        match metric {
+            Metric::Cpu => cpu,
+            Metric::Memory => memory,
+        }
+    }
+
+    /// When a wait for the computer has something to do next; `None` when
+    /// the chat has none and all it had to tell was taken.
+    fn loads_deadline(&self) -> Option<Instant> {
+        let loads = self.loads.iter().filter_map(load::LoadWatch::deadline);
+        loads.chain(self.disk.deadline()).min()
+    }
+
+    /// Stops waiting for the computer; whether the chat was.
+    pub(crate) fn stop_loads(&mut self) -> bool {
+        self.loads
+            .iter_mut()
+            .fold(self.disk.stop(), |any, load| load.stop() || any)
+    }
+
     /// Stops every watch without marking any as stopped, so a push watches
     /// it again; whether any was.
     pub(crate) fn clear(&mut self) -> bool {
-        let any = self.cpu.stop() || !self.entries.is_empty();
+        let any = self.stop_loads() || !self.entries.is_empty();
         self.entries.clear();
         self.pending.clear();
         self.due = None;
@@ -287,7 +316,7 @@ impl Watches {
 
     /// Whether nothing is watched or waits to be told.
     pub(crate) fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.pending.is_empty() && self.cpu.deadline().is_none()
+        self.entries.is_empty() && self.pending.is_empty() && self.loads_deadline().is_none()
     }
 
     /// The pull requests stopped, which a push does not watch again.
@@ -311,7 +340,7 @@ impl Watches {
         looks
             .chain(self.due)
             .chain(nudges)
-            .chain(self.cpu.deadline())
+            .chain(self.loads_deadline())
             .min()
     }
 

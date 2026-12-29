@@ -3,6 +3,7 @@ use control::{
     ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun, ChatWatchCommand, ControlCommand,
     Invocation,
 };
+use sheprd_chat_protocol::load_watch::Metric;
 
 fn chat(args: &[&str]) -> Result<Invocation, CliError> {
     let mut all = vec!["chat", "pr"];
@@ -108,9 +109,31 @@ fn chat_watch_lists_watches_and_stops_one_or_all() {
 }
 
 #[test]
-fn chat_watch_cpu_takes_a_percentage_and_how_long() {
+fn chat_watch_cpu_and_memory_take_a_percentage_and_how_long() {
     let of = |command| ControlCommand::Chat(ChatCommand::Watch(command));
-    let cpu = |below, seconds| of(ChatWatchCommand::Cpu { below, seconds });
+    let load = |metric, below, seconds| {
+        of(ChatWatchCommand::Load {
+            metric,
+            below,
+            seconds,
+        })
+    };
+    let cpu = |below, seconds| load(Metric::Cpu, below, seconds);
+    assert_eq!(
+        watch(&["memory", "--below", "60"]).unwrap(),
+        load(Metric::Memory, 60, 30)
+    );
+    assert_eq!(
+        watch(&["stop", "memory"]).unwrap(),
+        of(ChatWatchCommand::StopLoad(Metric::Memory))
+    );
+    assert!(matches!(
+        watch(&["memory"]),
+        Err(CliError::MissingArgument {
+            command: "chat watch memory",
+            ..
+        })
+    ));
     assert_eq!(watch(&["cpu", "--below", "40"]).unwrap(), cpu(40, 30));
     assert_eq!(
         watch(&["cpu", "--for", "2m", "--below", "25"]).unwrap(),
@@ -118,7 +141,7 @@ fn chat_watch_cpu_takes_a_percentage_and_how_long() {
     );
     assert_eq!(
         watch(&["stop", "cpu"]).unwrap(),
-        of(ChatWatchCommand::StopCpu)
+        of(ChatWatchCommand::StopLoad(Metric::Cpu))
     );
     assert!(matches!(
         watch(&["cpu"]),
@@ -132,6 +155,28 @@ fn chat_watch_cpu_takes_a_percentage_and_how_long() {
             watch(&["cpu", "--below", "40", "--for", bad]).is_err(),
             "{bad}"
         );
+    }
+}
+
+#[test]
+fn chat_watch_disk_takes_a_size() {
+    let of = |command| ControlCommand::Chat(ChatCommand::Watch(command));
+    for (size, free_gb) in [("50GB", 50), ("50gb", 50), ("2TB", 2000)] {
+        assert_eq!(
+            watch(&["disk", "--free", size]).unwrap(),
+            of(ChatWatchCommand::Disk { free_gb })
+        );
+    }
+    assert_eq!(
+        watch(&["stop", "disk"]).unwrap(),
+        of(ChatWatchCommand::StopDisk)
+    );
+    assert!(matches!(
+        watch(&["disk"]),
+        Err(CliError::MissingArgument { .. })
+    ));
+    for bad in ["50", "0GB", "50%", "1.5TB", "GB", "-1GB", "5000000TB"] {
+        assert!(watch(&["disk", "--free", bad]).is_err(), "{bad}");
     }
 }
 
