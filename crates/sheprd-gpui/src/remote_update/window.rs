@@ -30,15 +30,25 @@ impl SheprdWindow {
             }
             cx.notify();
         }
+        let watching = self.update_window.showing_hosts();
         let now = Instant::now();
-        let due: Vec<Machine> = self
+        // Bound status probes, including disconnected machines listed on demand.
+        let running = self
             .remote_updates
             .hosts
             .iter()
-            .filter(|host| host.due(now))
-            .map(|host| host.machine.clone())
+            .filter(|h| h.task.is_some())
+            .count();
+        let mut due: Vec<_> = self
+            .remote_updates
+            .hosts
+            .iter()
+            .filter(|host| host.due_in_view(now, watching))
+            .map(|host| (host.last, host.machine.clone()))
             .collect();
-        for machine in due {
+        // A slow connection must not keep winning the next slot.
+        due.sort_by_key(|(last, _)| *last);
+        for (_, machine) in due.into_iter().take(8usize.saturating_sub(running)) {
             self.read_remote_update(&machine, cx);
         }
         self.prompt_remote_passwords(window, cx);
@@ -68,7 +78,7 @@ impl SheprdWindow {
                 .remote_updates
                 .host(&machine)
                 .is_some_and(|host| host.install.is_some());
-            if !core_connected && !installing {
+            if !core_connected && !installing && !self.update_window.showing_hosts() {
                 continue;
             }
             let Ok(host) = Host::new(&endpoint.connection.target) else {
@@ -82,6 +92,21 @@ impl SheprdWindow {
             });
         }
         wanted
+    }
+
+    /// Refresh even when the cached response would normally last for hours.
+    pub(crate) fn refresh_remote_updates(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.remote_update_hosts();
+        let (_, dropped) = self.remote_updates.sync(wanted);
+        for id in dropped {
+            super::batch::finish_in_flight(id, cx);
+        }
+        for host in &mut self.remote_updates.hosts {
+            if host.task.is_none() && !host.following() {
+                host.last = None;
+            }
+        }
+        cx.notify();
     }
 
     fn read_remote_update(&mut self, machine: &Machine, cx: &mut Context<Self>) {
@@ -159,10 +184,13 @@ impl SheprdWindow {
         self.dismiss_menu(window, cx);
         match dialog {
             Some(Dialog::One(machine)) => {
-                self.start_remote_update(&machine, cx);
+                if self.start_remote_update(&machine, cx) {
+                    self.show_host_updates(cx);
+                }
             }
             Some(Dialog::All(batch)) => {
                 self.start_batch_remote_update(batch, cx);
+                self.show_host_updates(cx);
             }
             Some(Dialog::Password(_)) | None => {}
         }
@@ -212,6 +240,8 @@ impl SheprdWindow {
         install.request_id = Some(request_id);
         install.task = Some(gpui::Task::ready(()));
         if let Some(host) = self.remote_updates.host_mut(machine) {
+            // A refresh started before this click must not settle the new request.
+            host.task = None;
             host.install = Some(install);
         }
         cx.notify();
@@ -270,5 +300,6 @@ impl HostUpdate {
         self.install
             .as_ref()
             .is_none_or(|install| install.failed.is_some())
+            && !self.remote().is_some_and(|remote| remote.phase.busy())
     }
 }

@@ -15,7 +15,12 @@ pub(super) fn register<E: InteractiveElement>(element: E, cx: &mut Context<Shepr
             this.updater.check();
         }))
         .on_action(cx.listener(|this, _: &UpdateAllSheprd, window, cx| {
-            this.ask_remote_update_all(crate::remote_update::Scope::Everywhere, window, cx);
+            if this.menu.page.is_some() {
+                this.dismiss_menu(window, cx);
+            }
+            if this.menu.page.is_none() {
+                this.show_host_updates(cx);
+            }
         }))
         .on_action(cx.listener(|this, _: &SetUpAllHosts, window, cx| {
             this.open_host_setup(window, cx);

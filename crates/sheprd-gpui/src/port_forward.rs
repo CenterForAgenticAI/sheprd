@@ -12,7 +12,7 @@ pub(crate) use error::Error;
 
 use crate::Result;
 use sheprd_client::{ForwardEvent, PortForward};
-use std::num::NonZeroU16;
+use std::{net::Ipv4Addr, num::NonZeroU16};
 
 /// Each forward is a process; a window never runs more than this many.
 const LIMIT: usize = 32;
@@ -31,6 +31,9 @@ pub(crate) enum State {
 pub(crate) struct Forward {
     target: String,
     remote_port: NonZeroU16,
+    /// Whether it reaches the host's `127.0.0.1` and nothing else, rather
+    /// than what the host reads `localhost` as.
+    exact: bool,
     state: State,
     /// None once ended, and in tests that drive the state by hand.
     handle: Option<PortForward>,
@@ -43,6 +46,11 @@ impl Forward {
 
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Whether a page that signs itself in may go through it.
+    pub fn exact(&self) -> bool {
+        self.exact
     }
 
     /// The page to open for a listening forward. The address, not
@@ -137,15 +145,33 @@ impl PortForwards {
     /// Starts forwarding `remote_port` on `target`. An ended forward of the
     /// same port is replaced; a running one is left alone.
     pub fn start(&mut self, target: &str, remote_port: NonZeroU16) -> Result<()> {
-        self.insert(target, remote_port, || {
+        self.insert(target, remote_port, false, || {
             PortForward::start(target, remote_port).map_err(crate::Error::from)
         })
+    }
+
+    /// [`Self::start`] to the host's `127.0.0.1` alone, for a page given a
+    /// secret: on its `::1` another user could listen. Replaces a running
+    /// forward of the port that is not as strict.
+    pub fn start_exact(&mut self, target: &str, remote_port: NonZeroU16) -> Result<()> {
+        self.drop_inexact(target, remote_port);
+        self.insert(target, remote_port, true, || {
+            PortForward::start_to(target, Some(Ipv4Addr::LOCALHOST.into()), remote_port)
+                .map_err(crate::Error::from)
+        })
+    }
+
+    fn drop_inexact(&mut self, target: &str, remote_port: NonZeroU16) {
+        self.forwards.retain(|forward| {
+            forward.target != target || forward.remote_port != remote_port || forward.exact
+        });
     }
 
     fn insert(
         &mut self,
         target: &str,
         remote_port: NonZeroU16,
+        exact: bool,
         start: impl FnOnce() -> Result<PortForward>,
     ) -> Result<()> {
         let same =
@@ -165,6 +191,7 @@ impl PortForwards {
         self.forwards.push(Forward {
             target: target.to_owned(),
             remote_port,
+            exact,
             state: State::Starting,
             handle: Some(handle),
         });
@@ -197,6 +224,7 @@ impl PortForwards {
         self.forwards.push(Forward {
             target: target.into(),
             remote_port: NonZeroU16::new(remote_port).unwrap_or(NonZeroU16::MIN),
+            exact: false,
             state,
             handle: None,
         });

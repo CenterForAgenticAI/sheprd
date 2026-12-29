@@ -12,7 +12,8 @@ pub(crate) use error::{Error, Result};
 use sheprd_chat_protocol::{
     ClientKind, ClientMessage, Command, CommandId, EndpointId, PullRequest, REVISION,
     ServerMessage, VERSION,
-    cpu_watch::{self, CpuListed},
+    disk_watch::{self, DiskListed},
+    load_watch::{self, LoadListed, Metric},
     read_frame, watch, write_frame,
 };
 use sheprd_client::private_endpoint::Connection;
@@ -87,13 +88,23 @@ pub(crate) fn add(chat: &Path, url: &str) -> Result<PullRequest> {
     Ok(pull)
 }
 
-/// The pull requests the chat watches for its agent
-/// ([`sheprd_chat_protocol::watch`]), and the CPU use it waits for.
-pub(crate) fn watches(chat: &Path) -> Result<(Vec<watch::Listed>, Option<CpuListed>)> {
+/// What the chat watches for its agent ([`sheprd_chat_protocol::watch`]).
+pub(crate) struct Watching {
+    pub(crate) pulls: Vec<watch::Listed>,
+    pub(crate) loads: Vec<LoadListed>,
+    pub(crate) disk: Option<DiskListed>,
+}
+
+/// Everything the chat watches for its agent.
+pub(crate) fn watches(chat: &Path) -> Result<Watching> {
     let (mut reader, _writer) = connect(chat)?;
     let (_, transcript) = read_snapshot(&mut reader)?;
     let panels = &transcript.rail_panels;
-    Ok((watch::listed(panels), cpu_watch::listed(panels)))
+    Ok(Watching {
+        pulls: watch::listed(panels),
+        loads: load_watch::listed(panels),
+        disk: disk_watch::listed(panels),
+    })
 }
 
 /// Has the chat watch the pull request at `url`; the one it watches.
@@ -104,15 +115,34 @@ pub(crate) fn watch(chat: &Path, url: &str, each: bool) -> Result<PullRequest> {
     Ok(pull)
 }
 
-/// Has the chat wake its agent once CPU use averages under `below` percent
-/// over `seconds`.
-pub(crate) fn watch_cpu(chat: &Path, below: u8, seconds: u32) -> Result<()> {
-    send(chat, Command::WatchCpu { below, seconds })
+/// Has the chat wake its agent once use of `metric` averages under `below`
+/// percent over `seconds`.
+pub(crate) fn watch_load(chat: &Path, metric: Metric, below: u8, seconds: u32) -> Result<()> {
+    let command = match metric {
+        Metric::Cpu => Command::WatchCpu { below, seconds },
+        Metric::Memory => Command::WatchMemory { below, seconds },
+    };
+    send(chat, command)
 }
 
-/// Has the chat stop waiting for the CPU.
-pub(crate) fn unwatch_cpu(chat: &Path) -> Result<()> {
-    send(chat, Command::UnwatchCpu)
+/// Has the chat stop waiting for `metric`.
+pub(crate) fn unwatch_load(chat: &Path, metric: Metric) -> Result<()> {
+    let command = match metric {
+        Metric::Cpu => Command::UnwatchCpu,
+        Metric::Memory => Command::UnwatchMemory,
+    };
+    send(chat, command)
+}
+
+/// Has the chat wake its agent once `free_gb` gigabytes are free where it
+/// works.
+pub(crate) fn watch_disk(chat: &Path, free_gb: u32) -> Result<()> {
+    send(chat, Command::WatchDisk { free_gb })
+}
+
+/// Has the chat stop waiting for disk space.
+pub(crate) fn unwatch_disk(chat: &Path) -> Result<()> {
+    send(chat, Command::UnwatchDisk)
 }
 
 /// Has the chat stop watching the pull request at `url`, or every one.
