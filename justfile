@@ -40,10 +40,11 @@ run *args:
     if [ "$(uname -s)" != Darwin ]; then
         # The app starts chats with the sheprd-acp, finds the automation
         # daemon, starts Remote control with the sheprd-remote-control,
-        # notifications while it is closed with the sheprd-notify, and
-        # Bluetooth pairing and presence with the sheprd-nearby, all beside
-        # its own executable.
-        cargo build --locked --release -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
+        # notifications while it is closed with the sheprd-notify,
+        # Bluetooth pairing and presence with the sheprd-nearby, and installs
+        # the sheprd-machine-broker as a service, all beside its own
+        # executable.
+        cargo build --locked --release -p sheprd-acp -p sheprd-automate -p sheprd-machine-broker -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
         exec cargo run --locked --release -p sheprd-gpui -- {{args}}
     fi
     {{just_executable()}} bundle release
@@ -65,7 +66,7 @@ run-debug *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "$(uname -s)" != Darwin ]; then
-        cargo build --locked -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
+        cargo build --locked -p sheprd-acp -p sheprd-automate -p sheprd-machine-broker -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
         exec cargo run --locked -p sheprd-gpui -- {{args}}
     fi
     {{just_executable()}} bundle debug

@@ -37,6 +37,9 @@ pub struct ControllerConfig {
     /// Where agents with a key connect while the person lets them; `None`
     /// never listens.
     pub mcp_http_bind: Option<SocketAddr>,
+    /// Whether an embedded broker's machines run in this process's children,
+    /// as QEMU does, rather than in a service that outlives it.
+    pub machines_end_with_app: bool,
     /// What opens the app at login, where something can.
     pub login: Option<LoginItem>,
 }

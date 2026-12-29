@@ -26,9 +26,11 @@ FORMATS = (("deb", "deb"), ("rpm", "rpm"), ("archlinux", "pkg.tar.zst"))
 HELPER_LINKS = {f"bin/herdr-{helper}": f"sheprd-{helper}"
                 for helper in ("acp", "automate", "nearby", "remote-control")}
 TREE = {
-    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd", "bin/sheprd-notify",
+    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd", "bin/sheprd-machine-broker", "bin/sheprd-notify",
+    "bin/sheprd-vm-menubar",
     *HELPER_LINKS, *(f"bin/{program}" for program in HELPER_LINKS.values()),
     "share/applications/org.sheprd.Sheprd.desktop",
+    "share/applications/org.sheprd.SheprdVM.desktop",
     "share/icons/hicolor/scalable/apps/sheprd.svg",
     *(f"share/licenses/herdr-gpui/{name}" for name in (
         "LICENSE", "NOTICE", "LICENSE-octicons", "LICENSE-APACHE", "NOTICE.md",

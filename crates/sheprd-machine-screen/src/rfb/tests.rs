@@ -2,6 +2,47 @@ use super::*;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::AtomicUsize;
 
+/// A session, and the last picture it showed with its number.
+struct Watched {
+    session: Session,
+    latest: Arc<Mutex<Option<(Frame, u64)>>>,
+}
+
+impl Watched {
+    fn start(sock: PathBuf, on_frame: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+        let latest = Arc::new(Mutex::new(None));
+        let shown = Arc::clone(&latest);
+        let mut seq = 0;
+        let session = Session::start(
+            sock,
+            move |frame| {
+                seq += 1;
+                if let Ok(mut shown) = shown.lock() {
+                    *shown = Some((frame, seq));
+                }
+                on_frame();
+            },
+            || {},
+        )?;
+        Ok(Self { session, latest })
+    }
+
+    fn frame(&self) -> Option<(u16, u16, u64)> {
+        let latest = self.latest.lock().ok()?;
+        latest
+            .as_ref()
+            .map(|(frame, seq)| (frame.width, frame.height, *seq))
+    }
+}
+
+impl std::ops::Deref for Watched {
+    type Target = Session;
+
+    fn deref(&self) -> &Session {
+        &self.session
+    }
+}
+
 fn server_handshake(s: &mut UnixStream, width: u16, height: u16) -> std::io::Result<()> {
     s.write_all(b"RFB 003.008\n")?;
     let mut client_ver = [0u8; 12];
@@ -105,7 +146,7 @@ fn decodes_raw_bgra_frame_and_sends_pointer_input() {
 
     let notified = Arc::new(AtomicBool::new(false));
     let notified_cb = notified.clone();
-    let session = RfbSession::start(sock, move || {
+    let session = Watched::start(sock, move || {
         notified_cb.store(true, Ordering::Relaxed);
     });
     assert!(session.is_ok());
@@ -116,13 +157,8 @@ fn decodes_raw_bgra_frame_and_sends_pointer_input() {
     while !notified.load(Ordering::Relaxed) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
-    let frame = session.frame();
-    assert!(frame.is_some());
-    if let Some(frame) = frame {
-        assert_eq!((frame.width, frame.height), (2, 2));
-        assert_eq!(frame.seq, 1);
-    }
-    session.send_input(RfbInput::Pointer {
+    assert_eq!(session.frame(), Some((2, 2, 1)));
+    session.send_input(Input::Pointer {
         x: 1,
         y: 1,
         button_mask: 1,
@@ -158,7 +194,7 @@ fn slow_handshake_past_active_window_still_delivers_first_frame() {
 
     let notified = Arc::new(AtomicBool::new(false));
     let notified_cb = notified.clone();
-    let session = RfbSession::start(sock, move || {
+    let session = Watched::start(sock, move || {
         notified_cb.store(true, Ordering::Relaxed);
     });
     let Ok(session) = session else { return };
@@ -178,7 +214,7 @@ fn slow_handshake_past_active_window_still_delivers_first_frame() {
 /// Reproduces QEMU's live `-vnc unix:<display.sock>,lossy=off` startup wire
 /// sequence where the first `FramebufferUpdate` contains only the
 /// `ENC_QEMU_EXTENDED_KEY (-258)` pseudo-rectangle and zero pixel rectangles.
-/// Verifies `RfbSession` does not stall past `ACTIVE_WINDOW`, keeps requesting
+/// Verifies `Session` does not stall past `ACTIVE_WINDOW`, keeps requesting
 /// `incremental = false` until pixels arrive, publishes the frame, switches to
 /// `incremental = true`, and uses QEMU Extended Key events for subsequent keys.
 #[test]
@@ -279,7 +315,7 @@ fn recovers_from_qemu_initial_extended_key_pseudo_rect_past_active_window() {
 
     let frame_count = Arc::new(AtomicUsize::new(0));
     let frame_count_cb = frame_count.clone();
-    let session = RfbSession::start(sock, move || {
+    let session = Watched::start(sock, move || {
         frame_count_cb.fetch_add(1, Ordering::Relaxed);
     });
     assert!(session.is_ok());
@@ -292,16 +328,11 @@ fn recovers_from_qemu_initial_extended_key_pseudo_rect_past_active_window() {
         thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(frame_count.load(Ordering::Relaxed), 1);
-    let frame = session.frame();
-    assert!(frame.is_some());
-    if let Some(frame) = frame {
-        assert_eq!((frame.width, frame.height), (16, 12));
-        assert_eq!(frame.seq, 1);
-    }
+    assert_eq!(session.frame(), Some((16, 12, 1)));
 
     // Trigger next poll and verify QEMU Extended Key event encoding is active.
     session.mark_drawn();
-    session.send_input(RfbInput::Key {
+    session.send_input(Input::Key {
         keysym: b'a' as u32,
         xt_scancode: Some(0x1E),
         down: true,
@@ -403,7 +434,7 @@ fn desktop_size_resize_triggers_non_incremental_refresh_without_blank_frame() {
 
     let frame_count = Arc::new(AtomicUsize::new(0));
     let frame_count_cb = frame_count.clone();
-    let session = RfbSession::start(sock, move || {
+    let session = Watched::start(sock, move || {
         frame_count_cb.fetch_add(1, Ordering::Relaxed);
     });
     let Ok(session) = session else { return };
@@ -415,10 +446,7 @@ fn desktop_size_resize_triggers_non_incremental_refresh_without_blank_frame() {
         thread::sleep(Duration::from_millis(10));
     }
     let first = session.frame();
-    assert_eq!(
-        first.as_ref().map(|f| (f.width, f.height, f.seq)),
-        Some((8, 8, 1))
-    );
+    assert_eq!(first, Some((8, 8, 1)));
 
     // Trigger incremental poll; server responds with DesktopSize(12x10) only.
     session.mark_drawn();
@@ -426,10 +454,7 @@ fn desktop_size_resize_triggers_non_incremental_refresh_without_blank_frame() {
 
     // Before resized pixels arrive, NO blank 12x10 frame may have been published!
     assert_eq!(frame_count.load(Ordering::Relaxed), 1);
-    assert_eq!(
-        session.frame().as_ref().map(|f| (f.width, f.height, f.seq)),
-        Some((8, 8, 1))
-    );
+    assert_eq!(session.frame(), Some((8, 8, 1)));
 
     // Release resized pixels and wait for frame #2.
     let _ = release_pixels_tx.send(());
@@ -437,10 +462,7 @@ fn desktop_size_resize_triggers_non_incremental_refresh_without_blank_frame() {
     while frame_count.load(Ordering::Relaxed) < 2 && Instant::now() < deadline2 {
         thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(
-        session.frame().as_ref().map(|f| (f.width, f.height, f.seq)),
-        Some((12, 10, 2))
-    );
+    assert_eq!(session.frame(), Some((12, 10, 2)));
 
     // Next mark_drawn should poll incrementally at 12x10.
     session.mark_drawn();
@@ -464,4 +486,26 @@ fn desktop_size_resize_triggers_non_incremental_refresh_without_blank_frame() {
         requests,
         vec![(false, 8, 8), (true, 8, 8), (false, 12, 10), (true, 12, 10),]
     );
+}
+
+#[test]
+fn a_connection_that_closes_says_so() {
+    let Ok(dir) = tempfile::tempdir() else { return };
+    let sock = dir.path().join("gone.sock");
+    let Ok(listener) = UnixListener::bind(&sock) else {
+        return;
+    };
+    let server = thread::spawn(move || drop(listener.accept()));
+    let (over, ended) = mpsc::channel();
+    let session = Session::start(
+        sock,
+        |_| {},
+        move || {
+            let _ = over.send(());
+        },
+    );
+    let Ok(session) = session else { return };
+    assert!(ended.recv_timeout(Duration::from_secs(3)).is_ok());
+    assert!(session.has_ended());
+    let _ = server.join();
 }

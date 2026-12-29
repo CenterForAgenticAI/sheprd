@@ -58,6 +58,8 @@ class LinuxDistroTests(unittest.TestCase):
         (self.work / "sheprd-automate").write_bytes(b"automation daemon")
         (self.work / "sheprd-notify").write_bytes(b"notification daemon")
         (self.work / "sheprd-nearby").write_bytes(b"bluetooth helper")
+        (self.work / "sheprd-machine-broker").write_bytes(b"machine broker")
+        (self.work / "sheprd-vm-menubar").write_bytes(b"vm app")
         (self.work / "herdr-core").write_bytes(b"herdr-core daemon")
         (self.work / "herdr-core-licenses.txt").write_bytes(b"herdr-core notices")
         self.notices = self.work / "notices.txt"

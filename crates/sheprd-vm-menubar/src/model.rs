@@ -17,11 +17,23 @@ use sheprd_machine_broker_client::protocol::{
 };
 use std::collections::BTreeSet;
 
+/// Whether a machine can be suspended here. QEMU's cannot yet.
+pub const CAN_SUSPEND: bool = cfg!(target_os = "macos");
+
+/// This computer, in the middle of a sentence.
+pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+
 /// Snapshot of broker, MCP, and token state rendered by the menu bar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrokerSnapshot {
     pub connected: bool,
     pub embedded_broker: bool,
+    /// Whether the machines run inside this app, so quitting shuts them down.
+    pub machines_end_with_app: bool,
     pub socket_display: String,
     pub broker_bin_path: String,
     pub machines: Vec<MachineInfo>,
@@ -215,8 +227,9 @@ impl BrokerSnapshot {
     }
 
     /// The machines quitting would suspend: those that run and that nobody
-    /// else uses. The agents of an embedded broker lose theirs with it.
-    pub fn suspended_by_quitting(&self) -> Vec<String> {
+    /// else uses. The agents of an embedded broker lose theirs with it. Where
+    /// the machines end with the app, every one that runs, to shut down.
+    pub fn ended_by_quitting(&self) -> Vec<String> {
         self.machines
             .iter()
             .filter(|machine| {
@@ -226,6 +239,7 @@ impl BrokerSnapshot {
                 )
             })
             .filter(|machine| match &machine.driver {
+                _ if self.machines_end_with_app => true,
                 None => true,
                 // One of this app's buttons is at work on it.
                 Some(lease) if lease.owner.id == BUTTON_OWNER => true,

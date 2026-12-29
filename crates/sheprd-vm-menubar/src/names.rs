@@ -49,13 +49,18 @@ pub fn free(base: &str, taken: &[&str]) -> String {
         .unwrap_or_else(|| base.to_owned())
 }
 
-/// What quitting asks about: the machines called `names`, which run.
-pub fn running(names: &[String]) -> String {
+/// What quitting asks about: the machines called `names`, which run, and
+/// which it always shuts down if they `end` with the app.
+pub fn running(names: &[String], end: bool) -> String {
     let (which, are) = match names {
         [only] => (only.clone(), "is"),
         [first, second] => (format!("{first} and {second}"), "are"),
         more => (format!("{} machines", more.len()), "are"),
     };
+    if end {
+        let them = if names.len() == 1 { "it" } else { "them" };
+        return format!("{which} {are} running. Quitting shuts {them} down first.");
+    }
     format!(
         "{which} {are} running. Suspended machines carry on where they were once you resume them. Machines left running keep using this Mac’s memory."
     )
@@ -82,11 +87,19 @@ mod tests {
 
     #[test]
     fn quitting_names_the_machines_it_asks_about() {
-        let names =
-            |names: &[&str]| running(&names.iter().map(|n| (*n).into()).collect::<Vec<_>>());
+        let names = |names: &[&str]| {
+            running(
+                &names.iter().map(|n| (*n).into()).collect::<Vec<_>>(),
+                false,
+            )
+        };
         assert!(names(&["dev"]).starts_with("dev is running."));
         assert!(names(&["dev", "qa"]).starts_with("dev and qa are running."));
         assert!(names(&["a", "b", "c"]).starts_with("3 machines are running."));
+        assert_eq!(
+            running(&["dev".to_owned()], true),
+            "dev is running. Quitting shuts it down first."
+        );
     }
 
     #[test]

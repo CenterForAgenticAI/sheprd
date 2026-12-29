@@ -274,6 +274,8 @@ gdk.workspace          = true
 gtk.workspace          = true
 nix                    = { features = ["signal"], workspace = true }
 oo7.workspace          = true
+# The screens of virtual machines.
+sheprd-machine-screen.workspace = true
 webkit2gtk.workspace   = true
 x11rb.workspace        = true
 

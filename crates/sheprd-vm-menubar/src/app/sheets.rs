@@ -430,14 +430,22 @@ impl AppView {
                 .find(|(known, _)| known == agent)
                 .map(|(_, name)| MenuAction::ConnectAgent((*name).to_owned())),
             Sheet::Confirm { action, .. } => Some(action.clone()),
+            Sheet::Quit { .. } if self.data.snapshot.machines_end_with_app => {
+                Some(MenuAction::Quit)
+            }
             Sheet::Quit { .. } => Some(MenuAction::QuitWith { suspend: true }),
         }
     }
 
     pub(crate) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(action) = self.sheet_action(cx) {
+            let quits = matches!(self.sheet, Some(Sheet::Quit { .. }));
             self.close_sheet(window, cx);
             self.act(action, cx);
+            if quits {
+                // The worker only gets to the machines after other cleanup.
+                self.tell_quitting(cx);
+            }
         }
     }
 
@@ -448,6 +456,7 @@ impl AppView {
     ) -> Option<impl IntoElement> {
         let sheet = self.sheet.as_ref()?;
         let ready = self.sheet_action(cx).is_some();
+        let ends = self.data.snapshot.machines_end_with_app;
         let (title, label, weight, wide) = match sheet {
             Sheet::New { .. } => ("New machine".to_owned(), "Create", Weight::Primary, true),
             Sheet::Name { title, button, .. } => (title.clone(), *button, Weight::Primary, false),
@@ -460,7 +469,11 @@ impl AppView {
             Sheet::Confirm { title, button, .. } => (title.clone(), *button, Weight::Danger, false),
             Sheet::Quit { .. } => (
                 "Quit Sheprd VM?".to_owned(),
-                "Suspend and quit",
+                if ends {
+                    "Shut down and quit"
+                } else {
+                    "Suspend and quit"
+                },
                 Weight::Primary,
                 false,
             ),
@@ -478,7 +491,7 @@ impl AppView {
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
             Sheet::Quit { machines } => {
-                vec![words(names::running(machines), colors).into_any_element()]
+                vec![words(names::running(machines, ends), colors).into_any_element()]
             }
         };
         let sheet = div()
@@ -519,7 +532,7 @@ impl AppView {
                                 view.close_sheet(window, cx);
                             })),
                     )
-                    .when(matches!(sheet, Sheet::Quit { .. }), |buttons| {
+                    .when(!ends && matches!(sheet, Sheet::Quit { .. }), |buttons| {
                         buttons.child(
                             button(
                                 "sheet-leave",
@@ -607,7 +620,11 @@ impl AppView {
                 "Install macOS",
                 "Downloads about 26 GB from Apple · 30 minutes or more",
             ),
-        ] {
+        ]
+        .into_iter()
+        // Apple's terms allow it only on a Mac.
+        .filter(|(choice, ..)| cfg!(target_os = "macos") || *choice != Source::Macos)
+        {
             let detail = if self.installing() {
                 "Another install is under way"
             } else {

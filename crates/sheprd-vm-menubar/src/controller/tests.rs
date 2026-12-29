@@ -115,6 +115,7 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
         broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
         embed_broker_if_offline: true,
         mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+        machines_end_with_app: false,
         login: None,
     };
 
@@ -200,6 +201,7 @@ fn keys_that_cannot_be_removed_close_the_door_and_are_not_called_gone() {
             broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
             embed_broker_if_offline: true,
             mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+            machines_end_with_app: false,
             login: None,
         };
         MenuController::start_with_backend(config, EmptyBackend::default)
@@ -278,6 +280,7 @@ fn copy_http_config_does_not_mint_token_when_endpoint_is_unreachable() {
         broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
         embed_broker_if_offline: false,
         mcp_http_bind: Some(unused_addr),
+        machines_end_with_app: false,
         login: None,
     };
 
@@ -353,6 +356,7 @@ fn install_messages_end_with_the_install() {
         broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
         embed_broker_if_offline: true,
         mcp_http_bind: None,
+        machines_end_with_app: false,
         login: None,
     };
     let backend = EmptyBackend::default();
@@ -413,6 +417,7 @@ fn config(dir: &TempDir) -> ControllerConfig {
         broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
         embed_broker_if_offline: true,
         mcp_http_bind: None,
+        machines_end_with_app: false,
         login: None,
     }
 }

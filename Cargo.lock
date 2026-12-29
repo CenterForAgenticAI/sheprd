@@ -12795,6 +12795,7 @@ dependencies = [
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
  "sheprd-machine-protocol",
+ "sheprd-machine-screen",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
@@ -12987,6 +12988,7 @@ name = "sheprd-machine-screen"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -13629,6 +13631,7 @@ dependencies = [
  "sheprd-machine-broker",
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
+ "sheprd-machine-screen",
  "sheprd-vm",
  "tempfile",
  "tracing",

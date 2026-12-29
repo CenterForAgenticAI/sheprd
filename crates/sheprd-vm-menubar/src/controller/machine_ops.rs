@@ -42,7 +42,12 @@ impl<B: Backend + 'static> Caller<B> {
 pub(super) fn human_owner() -> Owner {
     Owner {
         id: "vm-menubar".into(),
-        label: "macOS Menu Bar".into(),
+        label: if cfg!(target_os = "macos") {
+            "macOS Menu Bar"
+        } else {
+            "Sheprd VM"
+        }
+        .into(),
         kind: OwnerKind::Human,
         context: None,
     }

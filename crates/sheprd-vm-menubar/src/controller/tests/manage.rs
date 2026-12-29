@@ -133,7 +133,7 @@ impl Bench {
         let dir = TempDir::new().unwrap();
         let shelf = Shelf::default();
         shelf.disks().images.push("base".into());
-        let controller = Self::start(&dir, &shelf);
+        let controller = Self::start(&dir, &shelf, false);
         Self {
             controller,
             shelf,
@@ -141,9 +141,21 @@ impl Bench {
         }
     }
 
-    fn start(dir: &TempDir, shelf: &Shelf) -> MenuController {
+    fn ending_with_app() -> Self {
+        let (dir, shelf) = (TempDir::new().unwrap(), Shelf::default());
+        shelf.disks().images.push("base".into());
+        let controller = Self::start(&dir, &shelf, true);
+        Self {
+            controller,
+            shelf,
+            dir,
+        }
+    }
+
+    fn start(dir: &TempDir, shelf: &Shelf, ends: bool) -> MenuController {
         let config = ControllerConfig {
             mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+            machines_end_with_app: ends,
             ..config(dir)
         };
         let shelf = shelf.clone();
@@ -160,7 +172,7 @@ impl Bench {
             assert!(Instant::now() < deadline, "still quitting");
             thread::sleep(Duration::from_millis(10));
         }
-        self.controller = Self::start(&self.dir, &self.shelf);
+        self.controller = Self::start(&self.dir, &self.shelf, false);
     }
 
     /// Runs `action` to its end and returns what the person is told.
@@ -323,6 +335,23 @@ fn quitting_suspends_running_machines_when_told_to() {
     wait_for(&bench.controller, "its ticket", |_| {
         bench.controller.is_done(ticket)
     });
+    let shelf = bench.shelf.clone();
+    bench.controller.shutdown();
+    assert_eq!(shelf.disks().machines["dev"], MachineState::Stopped);
+}
+
+/// QEMU ends with the app that started it, so leaving machines running would
+/// cut their power.
+#[test]
+fn quitting_shuts_down_machines_that_would_end_with_the_app() {
+    let bench = Bench::ending_with_app();
+    bench.create("dev", true);
+    wait_for(&bench.controller, "the snapshot", |snapshot| {
+        snapshot.machines_end_with_app && snapshot.ended_by_quitting() == ["dev"]
+    });
+    bench
+        .controller
+        .dispatch(MenuAction::QuitWith { suspend: false });
     let shelf = bench.shelf.clone();
     bench.controller.shutdown();
     assert_eq!(shelf.disks().machines["dev"], MachineState::Stopped);

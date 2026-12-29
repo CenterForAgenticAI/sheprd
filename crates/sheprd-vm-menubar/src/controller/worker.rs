@@ -231,6 +231,8 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         let mut snapshot = BrokerSnapshot {
             connected: false,
             embedded_broker: self.embedded_engine.is_some(),
+            machines_end_with_app: self.config.machines_end_with_app
+                && self.embedded_engine.is_some(),
             socket_display: self.config.socket_path.display().to_string(),
             broker_bin_path: self.config.broker_bin_path.clone(),
             mcp_http_url,
@@ -560,28 +562,35 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
     }
 
     /// Suspends what quitting should, all at once, and waits for it. A machine
-    /// that cannot be suspended keeps running.
-    fn suspend_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
-        let machines = {
+    /// that cannot be suspended keeps running. Machines that would lose their
+    /// power with this process are shut down instead, whatever was `asked`.
+    fn end_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
+        let (machines, shut_down) = {
             let mut shared = lock(shared);
-            let wanted = asked.unwrap_or_else(|| {
-                let settings = shared.snapshot.settings.as_ref();
-                settings.is_some_and(|settings| settings.on_quit == OnQuit::Suspend)
-            });
-            let machines = shared.snapshot.suspended_by_quitting();
+            let shut_down = shared.snapshot.machines_end_with_app;
+            let wanted = shut_down
+                || asked.unwrap_or_else(|| {
+                    let settings = shared.snapshot.settings.as_ref();
+                    settings.is_some_and(|settings| settings.on_quit == OnQuit::Suspend)
+                });
+            let machines = shared.snapshot.ended_by_quitting();
             if !wanted || machines.is_empty() {
                 return;
             }
             shared.finishing = true;
-            machines
+            (machines, shut_down)
         };
         thread::scope(|scope| {
             for name in machines {
                 let caller = self.caller();
                 scope.spawn(move || {
-                    let suspended = machine_ops::run(&caller, None, MenuAction::SuspendVm(name));
-                    if let Err(error) = suspended {
-                        tracing::warn!(%error, "A machine keeps running after quitting");
+                    let action = if shut_down {
+                        MenuAction::StopVm { name, force: false }
+                    } else {
+                        MenuAction::SuspendVm(name)
+                    };
+                    if let Err(error) = machine_ops::run(&caller, None, action) {
+                        tracing::warn!(%error, "A machine still ran when quitting");
                     }
                 });
             }
@@ -804,7 +813,7 @@ pub(super) fn run_worker<B: Backend + 'static>(
     for lease_id in leases {
         let _ = runtime.call_broker(Request::Release { lease_id });
     }
-    runtime.suspend_before_quitting(shared, suspend);
+    runtime.end_before_quitting(shared, suspend);
     if let Some(handle) = runtime.http_mcp.take() {
         handle.shutdown();
     }

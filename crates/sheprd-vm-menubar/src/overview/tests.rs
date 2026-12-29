@@ -150,3 +150,25 @@ fn slots_show_who_needs_you_first_and_count_other_programs() {
     assert_eq!(names, ["asks", "idle", "elsewhere", "free"]);
     assert_eq!(slots_label(&snapshot), "3 of 4 slots in use");
 }
+
+/// Linux has room for dozens, which only fill a row.
+#[test]
+fn free_slots_fill_the_row_and_no_more() {
+    let free = |running: usize, limit| {
+        let names: Vec<String> = (0..running).map(|n| format!("vm-{n}")).collect();
+        let snapshot = BrokerSnapshot {
+            machines: names
+                .iter()
+                .map(|name| machine(name, MachineState::Running, None))
+                .collect(),
+            capacity: Some(CapacityInfo::new(running as u32, 0, limit)),
+            ..BrokerSnapshot::default()
+        };
+        slots(&snapshot).len() - running
+    };
+    assert_eq!(
+        [free(0, 29), free(1, 29), free(2, 29), free(3, 29)],
+        [2, 1, 0, 1]
+    );
+    assert_eq!([free(0, 2), free(0, 1), free(1, 1)], [2, 1, 0]);
+}

@@ -160,6 +160,10 @@
           ++ lib.optionals isLinux [
             "-p"
             "sheprd-nearby"
+            "-p"
+            "sheprd-machine-broker"
+            "-p"
+            "sheprd-vm-menubar"
           ];
           # The optimized CLI suite CI's main-branch build runs; the rest of
           # the workspace suite needs a desktop or a live daemon.
@@ -247,12 +251,14 @@
                   "$out/share/licenses/sheprd/HERDR-CORE-LICENSES.txt"
                 install -Dm644 scripts/release/org.sheprd.Sheprd.desktop \
                   $out/share/applications/org.sheprd.Sheprd.desktop
+                install -Dm644 scripts/release/org.sheprd.SheprdVM.desktop \
+                  $out/share/applications/org.sheprd.SheprdVM.desktop
                 install -Dm644 assets/icons/sheprd-linux.svg \
                   $out/share/icons/hicolor/scalable/apps/sheprd.svg
               '';
 
           postFixup = lib.optionalString isLinux ''
-            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/sheprd
+            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/sheprd $out/bin/sheprd-vm-menubar
             wrapProgram $out/bin/sheprd \
               --prefix PATH : ${
                 lib.makeBinPath [

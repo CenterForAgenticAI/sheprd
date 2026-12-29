@@ -4,7 +4,7 @@ use super::{
     alerts,
     shell::{AppView, Page, empty, title_strip},
     theme::Palette,
-    widgets::{Weight, button, icon, section, segments},
+    widgets::{Weight, WindowButtons, button, icon, section, segments},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*,
@@ -16,7 +16,7 @@ use sheprd_machine_broker_client::protocol::{
 };
 use sheprd_machine_host::{Display, Limits};
 use sheprd_vm_menubar::{
-    model::{MenuAction, format_bytes},
+    model::{MenuAction, THIS_COMPUTER, format_bytes},
     prefs::Pref,
 };
 use std::sync::LazyLock;
@@ -38,7 +38,7 @@ const PANES: [(Pane, &str, &str); 5] = [
     (Pane::Storage, "icons/library.svg", "Storage"),
 ];
 
-/// What this Mac can give a machine.
+/// What this computer can give a machine.
 static LIMITS: LazyLock<Limits> = LazyLock::new(Limits::host);
 const CPUS: [u16; 4] = [4, 6, 8, 12];
 const MEMORY: [u16; 4] = [8, 12, 16, 32];
@@ -84,12 +84,16 @@ impl AppView {
                     .min_w_0()
                     .h_full()
                     .child(
-                        title_strip("settings-title").px(px(22.)).child(
-                            div()
-                                .text_size(px(17.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        ),
+                        title_strip("settings-title")
+                            .px(px(22.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(17.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(WindowButtons(*colors)),
                     )
                     .child(
                         div()
@@ -221,7 +225,7 @@ impl AppView {
                     cx,
                 )
             }))
-            .child(on_quit)
+            .when(!snapshot.machines_end_with_app, |page| page.child(on_quit))
             .child(self.switch_row(
                 "Notify me when an agent needs me",
                 "",
@@ -230,14 +234,16 @@ impl AppView {
                 colors,
                 cx,
             ))
-            .child(self.switch_row(
-                format!("Disconnect all agents with {}", alerts::KEYS_LABEL),
-                shortcut,
-                prefs.shortcut,
-                |on| MenuAction::SetPref(Pref::Shortcut(on)),
-                colors,
-                cx,
-            ))
+            .when(alerts::HAS_SHORTCUT, |page| {
+                page.child(self.switch_row(
+                    format!("Disconnect all agents with {}", alerts::KEYS_LABEL),
+                    shortcut,
+                    prefs.shortcut,
+                    |on| MenuAction::SetPref(Pref::Shortcut(on)),
+                    colors,
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 
@@ -301,7 +307,7 @@ impl AppView {
             )
             .child(setting(
                 "Processors",
-                format!("This Mac has {}.", LIMITS.cpus.end()),
+                format!("Up to {} on {THIS_COMPUTER}.", LIMITS.cpus.end()),
                 self.choices(
                     "cpus",
                     &cpus,
@@ -314,7 +320,7 @@ impl AppView {
             ))
             .child(setting(
                 "Memory",
-                format!("Up to {} GB on this Mac.", LIMITS.memory_gib.end()),
+                format!("Up to {} GB on {THIS_COMPUTER}.", LIMITS.memory_gib.end()),
                 self.choices(
                     "memory",
                     &memory,
@@ -325,7 +331,8 @@ impl AppView {
                 ),
                 colors,
             ))
-            .child(
+            // Only Apple's machines take one.
+            .when(cfg!(target_os = "macos"), |page| page.child(
                 div()
                     .py(px(11.))
                     .border_b_1()
@@ -339,7 +346,7 @@ impl AppView {
                         colors,
                         cx,
                     ))),
-            )
+            ))
             .child(section("Sharing").pt(px(20.)))
             .child(self.switch_row(
                 "Keep one slot for me",
@@ -362,7 +369,7 @@ impl AppView {
                     .to_owned(),
             };
             self.switch_row(
-                "Accept connections from apps on this Mac",
+                format!("Accept connections from apps on {THIS_COMPUTER}"),
                 detail,
                 snapshot.prefs.connections,
                 |on| MenuAction::SetPref(Pref::Connections(on)),
@@ -394,7 +401,7 @@ impl AppView {
         div()
             .children(self.unread_notice(colors))
             .child(note(
-                "Agents only reach virtual machines here, never this Mac. These rules are for agents that connect to Sheprd VM. Agents you run in Sheprd follow Sheprd’s own.",
+                format!("Agents only reach virtual machines here, never {THIS_COMPUTER}. These rules are for agents that connect to Sheprd VM. Agents you run in Sheprd follow Sheprd’s own."),
                 colors,
             ))
             .child(section("Agents may").pt(px(16.)))
@@ -460,7 +467,11 @@ impl AppView {
                 button(
                     "show-folder",
                     None,
-                    "Show in Finder",
+                    if cfg!(target_os = "macos") {
+                        "Show in Finder"
+                    } else {
+                        "Show files"
+                    },
                     Weight::Plain,
                     true,
                     colors,

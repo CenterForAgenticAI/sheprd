@@ -2,12 +2,12 @@
 //! Settings, or the menu bar panel.
 
 use super::{
-    machine_page::LiveScreen,
+    live_screen::LiveScreen,
     screens::{HasScreens, Screens},
     settings_page::Pane,
     sheets::Sheet,
     theme::Palette,
-    widgets::{Weight, button, icon, icon_button, state_dot},
+    widgets::{Weight, WindowButtons, button, icon, icon_button, state_dot},
     windows,
 };
 use chrono::Local;
@@ -19,7 +19,7 @@ use sheprd_machine_broker_client::protocol::History;
 use sheprd_vm_menubar::{
     clock::{Clock, now_ms},
     controller::{MenuController, Ticket},
-    model::{BrokerSnapshot, MenuAction, install},
+    model::{BrokerSnapshot, CAN_SUSPEND, MenuAction, install},
     overview::{self, Driving, MachineView, timeline::GroupBy},
 };
 use std::{
@@ -49,6 +49,7 @@ pub(crate) enum Page {
     /// A window of its own.
     Settings(Pane),
     /// The panel under the menu bar item.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Panel,
 }
 
@@ -235,13 +236,8 @@ impl AppView {
         {
             self.say(said.text, said.failed, cx);
         }
-        if controller.is_finishing() && !self.told_quitting {
-            self.told_quitting = true;
-            self.say(
-                "Finishing work on your machines before quitting. Quit again to leave now.",
-                false,
-                cx,
-            );
+        if controller.is_finishing() {
+            self.tell_quitting(cx);
         }
         if self
             .toast
@@ -348,6 +344,22 @@ impl AppView {
             },
         );
         cx.notify();
+    }
+
+    /// Says once what quitting waits for.
+    pub(crate) fn tell_quitting(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.told_quitting, true) {
+            return;
+        }
+        self.say(
+            if self.data.snapshot.machines_end_with_app {
+                "Shutting down your machines before quitting. Quit again to cut their power."
+            } else {
+                "Finishing work on your machines before quitting. Quit again to leave now."
+            },
+            false,
+            cx,
+        );
     }
 
     pub(crate) fn say(
@@ -717,6 +729,7 @@ impl AppView {
                     .collect::<Vec<_>>()
             }))
             .children(buttons)
+            .child(WindowButtons(*colors))
     }
 
     fn new_button(&self, colors: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -778,6 +791,7 @@ impl AppView {
             ),
         ]
         .into_iter()
+        .filter(|(.., action)| CAN_SUSPEND || !matches!(action, MenuAction::SuspendVm(_)))
         .map(|(id, path, label, action)| {
             icon_button(id, path, label, Weight::Plain, colors)
                 .on_click(
@@ -836,7 +850,9 @@ pub(crate) fn title_strip(id: &'static str) -> Stateful<Div> {
         .gap(px(10.))
         .h(px(50.))
         .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
+            if event.click_count == 2 && !cfg!(target_os = "macos") {
+                window.zoom_window();
+            } else if event.click_count == 2 {
                 window.titlebar_double_click();
             } else {
                 window.start_window_move();

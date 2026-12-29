@@ -3,17 +3,17 @@
 //!
 //! `cargo run -p sheprd-vm-menubar --example capture_app -- /tmp/shots`
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("capture_app is only supported on macOS");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../src/app/mod.rs"]
 mod app;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() -> gpui::Result<()> {
     let out = std::env::args_os()
         .nth(1)
@@ -21,7 +21,7 @@ fn main() -> gpui::Result<()> {
     capture::run(&out)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod capture {
     use crate::app::{
         assets::Assets,

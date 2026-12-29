@@ -320,6 +320,9 @@ pub enum Slot {
     Free,
 }
 
+/// How many slots the overview shows side by side.
+const ROW: usize = 2;
+
 /// The slots, machines that need the person first.
 pub fn slots(snapshot: &BrokerSnapshot) -> Vec<Slot> {
     let mut live: Vec<MachineView> = machines(snapshot)
@@ -333,7 +336,15 @@ pub fn slots(snapshot: &BrokerSnapshot) -> Vec<Slot> {
         .collect();
     if let Some(capacity) = &snapshot.capacity {
         slots.extend((0..capacity.other_vms).map(|_| Slot::Elsewhere));
-        slots.extend((0..capacity.available).map(|_| Slot::Free));
+        // Linux has room for dozens, which are not drawn one by one.
+        let row = ROW - slots.len() % ROW;
+        let shown = if slots.is_empty() || row < ROW {
+            row
+        } else {
+            0
+        };
+        let free = shown.min(capacity.available as usize);
+        slots.extend((0..free).map(|_| Slot::Free));
     }
     slots
 }

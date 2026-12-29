@@ -188,7 +188,9 @@ or resolve shared libraries. Output is `Sheprd-VERSION-TARGET.tar.gz`, with a
 same-named root containing `bin/sheprd`, `bin/sheprd-acp`,
 `bin/sheprd-remote-control`, `bin/sheprd-automate`, `bin/sheprd-notify`, the
 daemon that posts notifications while the app is closed, and `bin/sheprd-nearby`, the
-Bluetooth helper for nearby pairing and presence (all taken from beside the binary), a scalable SVG icon, desktop entry, license and
+Bluetooth helper for nearby pairing and presence, `bin/sheprd-machine-broker`, which
+runs virtual machines for agents, and `bin/sheprd-vm-menubar`, the Sheprd VM app
+(all taken from beside the binary), a scalable SVG icon, a desktop entry for each app, license and
 notice under `share/`, plus the legacy names as links: `herdr-gpui -> sheprd` and
 `herdr-HELPER -> sheprd-HELPER`.
 The relative main-command symlink follows standalone updates to `sheprd`.
