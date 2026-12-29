@@ -566,6 +566,30 @@ pub(super) fn security(reply: &Reply) -> String {
     text.trim_end().to_owned()
 }
 
+pub(super) fn github_calls(totals: &[sheprd_client::github_calls::Total], hours: usize) -> String {
+    let span = if hours == 1 { "hour" } else { "hours" };
+    if totals.is_empty() {
+        return format!("No GitHub calls logged in the last {hours} {span}");
+    }
+    let points: u64 = totals.iter().map(|total| total.points).sum();
+    let calls: u64 = totals.iter().map(|total| total.calls).sum();
+    let mut text =
+        format!("{points} points in {calls} calls from this computer, last {hours} {span}\n");
+    text.push_str(&format!(
+        "{:>7} {:>6} {:>8}  {}\n",
+        "points", "calls", "refused", "program / feature"
+    ));
+    for total in totals {
+        let via = if total.gh { ", gh" } else { "" };
+        let account = total.account.as_deref().unwrap_or("unknown account");
+        text.push_str(&format!(
+            "{:>7} {:>6} {:>8}  {} / {} ({account}{via})\n",
+            total.points, total.calls, total.refused, total.program, total.source
+        ));
+    }
+    text.trim_end().to_owned()
+}
+
 pub(super) fn quotas(accounts: &[crate::control::protocol::hosts::AccountQuota]) -> String {
     if accounts.is_empty() {
         return "No GitHub accounts signed in".into();

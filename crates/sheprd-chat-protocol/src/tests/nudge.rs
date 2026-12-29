@@ -1,5 +1,5 @@
-use crate::nudge::{KEPT, Kind, LOOK_EVERY, Nudge, Reader, Target, publish};
-use std::time::Instant;
+use crate::nudge::{KEPT, Kind, LOOK_EVERY, Nudge, Reader, Target, coverage, publish};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn pull(number: u64) -> Nudge {
     Nudge::new("Org/App", Kind::PullRequest, Target::Pull(number)).unwrap()
@@ -85,4 +85,40 @@ fn a_nudge_says_what_it_is_about_and_refuses_odd_parts() {
     ] {
         assert!(Nudge::new("org/app", Kind::Review, target).is_none());
     }
+}
+
+#[test]
+fn coverage_holds_only_while_it_is_kept_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    let ms = |at: Duration| u64::try_from(at.as_millis()).unwrap();
+    let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let mut reader = Reader::new(&dir);
+    let mut now = Instant::now();
+    let mut look = |reader: &mut Reader| {
+        now += LOOK_EVERY;
+        reader.poll(now);
+    };
+    look(&mut reader);
+    assert!(!reader.covers("org/app"), "nobody said so");
+
+    coverage::publish(&dir, ["Org/App".to_owned()], ms(clock)).unwrap();
+    look(&mut reader);
+    assert!(reader.covers("org/APP"));
+    assert!(reader.covers_pull("https://github.com/org/app/pull/7"));
+    assert!(!reader.covers("org/other"));
+
+    // Left behind by a daemon that stopped, or by a clock set back.
+    for at in [clock - coverage::LASTS, clock + coverage::LASTS] {
+        coverage::publish(&dir, ["org/app".to_owned()], ms(at)).unwrap();
+        look(&mut reader);
+        assert!(!reader.covers("org/app"));
+    }
+    coverage::publish(&dir, ["org/app".to_owned()], ms(clock)).unwrap();
+    look(&mut reader);
+    assert!(reader.covers("org/app"));
+    std::fs::write(dir.join("coverage.json"), "not json").unwrap();
+    look(&mut reader);
+    assert!(!reader.covers("org/app"));
+    assert!(!Reader::default().covers("org/app"));
 }

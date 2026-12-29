@@ -1,0 +1,183 @@
+use super::*;
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+const NOW: u64 = 1_800_000_000_000;
+const MINUTE: u64 = 60_000;
+
+fn call(account: &str, remaining: u64, reset_ms: u64) -> Call {
+    Call {
+        at_ms: NOW,
+        program: "app".into(),
+        source: "pull_request".into(),
+        account: Some(account.into()),
+        resource: GRAPHQL.into(),
+        cost: Some(3),
+        left: Some(Left {
+            limit: 5000,
+            remaining,
+            used: 5000 - remaining,
+            reset_ms,
+        }),
+        ..Call::default()
+    }
+}
+
+fn budget(dir: &Path, calls: &[Call]) -> Budget {
+    for call in calls {
+        append(dir, call).unwrap();
+    }
+    let mut budget = Budget::new(dir);
+    budget.poll(Instant::now());
+    budget
+}
+
+#[test]
+fn github_times_are_read_as_unix_milliseconds() {
+    assert_eq!(unix_ms("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(unix_ms("2024-02-29T12:30:05Z"), Some(1_709_209_805_000));
+    assert_eq!(unix_ms("2026-12-28T18:30:00Z"), Some(1_798_482_600_000));
+    for bad in [
+        "",
+        "2026-12-28",
+        "2026-13-28T18:30:00Z",
+        "2026-12-28T25:30:00Z",
+    ] {
+        assert_eq!(unix_ms(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_metered_query_asks_its_cost_and_the_reader_never_sees_it() {
+    let query = with_budget(
+        "query($n: Int!, $k: [ID!] = []) {\n  repository { id }\n}\nfragment F on X { y }",
+    );
+    assert!(query.starts_with("query($n: Int!, $k: [ID!] = []) { sheprdBudget: rateLimit"));
+    assert!(query.ends_with("fragment F on X { y }"));
+    let mutation = "mutation($id: ID!) { merge(id: $id) { x } }";
+    assert_eq!(with_budget(mutation), mutation);
+    let mut answer = json!({"data": {
+        "sheprdBudget": {"cost": 2, "limit": 5000, "remaining": 10, "used": 4990,
+            "resetAt": "2026-12-28T18:30:00Z"},
+        "sheprdAccount": {"login": "Mona"},
+        "repository": {"id": 1}
+    }});
+    let call = metering(&mut answer).unwrap();
+    assert_eq!(answer, json!({"data": {"repository": {"id": 1}}}));
+    assert_eq!(call.account.as_deref(), Some("mona"));
+    assert_eq!(call.cost, Some(2));
+    assert_eq!(call.left.unwrap().reset_ms, 1_798_482_600_000);
+    assert_eq!(metering(&mut json!({"data": {"sheprdBudget": null}})), None);
+}
+
+#[test]
+fn timers_slow_down_only_when_what_is_left_would_not_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let budget = budget(
+        dir.path(),
+        &[
+            call("plenty", 3000, NOW + 59 * MINUTE),
+            call("low", 500, NOW + 30 * MINUTE),
+            call("refills", 500, NOW + 2 * MINUTE),
+        ],
+    );
+    let stretch = |login| budget.pace(Some(login), NOW).stretch;
+    assert_eq!(stretch("plenty"), 1.0);
+    assert_eq!(
+        stretch("Low"),
+        5.0,
+        "half the hour on a tenth of the points"
+    );
+    assert_eq!(stretch("refills"), 1.0);
+    assert_eq!(stretch("unknown"), 1.0);
+    let wait = Duration::from_secs(60);
+    assert_eq!(budget.pace(Some("low"), NOW).apply(wait), wait * 5);
+}
+
+#[test]
+fn a_spent_counter_holds_though_another_has_points_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let spent = call("mona", 0, NOW + 20 * MINUTE);
+    let budget = budget(dir.path(), &[spent, call("mona", 3178, NOW + 24 * MINUTE)]);
+    let pace = budget.pace(Some("mona"), NOW);
+    assert_eq!(pace.refused, Some(Duration::from_millis(20 * MINUTE)));
+    assert_eq!(budget.tightest("mona", NOW).unwrap().left.remaining, 0);
+    let later = NOW + 21 * MINUTE;
+    assert_eq!(budget.pace(Some("mona"), later).refused, None);
+    assert_eq!(budget.tightest("mona", later).unwrap().left.remaining, 3178);
+}
+
+#[test]
+fn a_refusal_of_gh_is_its_last_known_account_s() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut asked = call("mona", 4000, NOW + 30 * MINUTE);
+    asked.gh = true;
+    let refused = Call {
+        at_ms: NOW,
+        gh: true,
+        resource: GRAPHQL.into(),
+        refused: is_refusal("gh: API rate limit already exceeded for user ID 1."),
+        ..Call::default()
+    };
+    let budget = budget(dir.path(), &[asked, refused]);
+    assert_eq!(
+        budget.pace(None, NOW).refused,
+        Some(Duration::from_secs(300))
+    );
+    assert_eq!(budget.pace(None, NOW), budget.pace(Some("mona"), NOW));
+}
+
+#[test]
+fn a_reader_follows_the_log_past_a_half_written_line_and_a_new_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut budget = budget(dir.path(), &[call("mona", 4000, NOW + 30 * MINUTE)]);
+    let remaining = |budget: &Budget| budget.tightest("mona", NOW).unwrap().left.remaining;
+    let look = |budget: &mut Budget| {
+        budget.poll(Instant::now() + Duration::from_secs(60));
+    };
+    let mut line = serde_json::to_vec(&call("mona", 3000, NOW + 30 * MINUTE)).unwrap();
+    line.push(b'\n');
+    let path = dir.path().join(FILE);
+    let (first, rest) = line.split_at(40);
+    let write = |bytes: &[u8]| {
+        crate::private::open_append(&path)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    };
+    write(first);
+    look(&mut budget);
+    assert_eq!(remaining(&budget), 4000);
+    write(rest);
+    budget.poll(Instant::now() + Duration::from_secs(120));
+    assert_eq!(remaining(&budget), 3000);
+    fs::remove_file(&path).unwrap();
+    append(dir.path(), &call("mona", 2000, NOW + 30 * MINUTE)).unwrap();
+    budget.poll(Instant::now() + Duration::from_secs(180));
+    assert_eq!(remaining(&budget), 2000);
+}
+
+#[test]
+fn totals_add_up_each_feature_since_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut old = call("mona", 4000, NOW);
+    old.at_ms = NOW - 1;
+    let mut watch = call("mona", 4000, NOW);
+    watch.source = "watch".into();
+    watch.cost = Some(10);
+    watch.refused = true;
+    for call in [
+        &old,
+        &call("mona", 4000, NOW),
+        &call("mona", 4000, NOW),
+        &watch,
+    ] {
+        append(dir.path(), call).unwrap();
+    }
+    let totals = totals(dir.path(), NOW).unwrap();
+    let seen: Vec<_> = totals
+        .iter()
+        .map(|t| (t.source.as_str(), t.calls, t.points, t.refused))
+        .collect();
+    assert_eq!(seen, [("watch", 1, 10, 1), ("pull_request", 2, 6, 0)]);
+}

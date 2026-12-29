@@ -1,0 +1,179 @@
+//! What GitHub last answered about a pull request, shared by the chats of one
+//! computer: several often watch the same one, and each is a process of its
+//! own. Whoever looks first asks and leaves the answer here; the others,
+//! waiting or a little later, take it instead of asking again.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest as _, Sha256};
+
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// How long an answer nobody replaced is kept.
+const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
+/// What makes `gh` ask as someone else, whose answer is not everyone's.
+const IDENTITY: [&str; 4] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR"];
+
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// When GitHub was asked, in Unix milliseconds: what changed later may
+    /// not be in it.
+    began_ms: u64,
+    answer: Value,
+}
+
+/// The folder answers are shared in on this computer.
+pub fn directory() -> Option<PathBuf> {
+    crate::nudge::directory().map(|nudges| nudges.with_file_name("pull-looks"))
+}
+
+/// Tells apart the accounts programs with other environments ask as.
+pub fn identity(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
+    let mut all = Sha256::new();
+    for name in IDENTITY {
+        let value = var(name).unwrap_or_default();
+        let bytes = value.as_encoded_bytes();
+        all.update((bytes.len() as u64).to_le_bytes());
+        all.update(bytes);
+    }
+    hex(&all.finalize())
+}
+
+/// The answer about `subject`, asked for at or after `since_ms`: one another
+/// program left in `dir`, or else what `ask` gives, left there for others.
+/// Waits while another asks the same. `ask` gets the answer there was, too
+/// old to do. Blocks. Without a folder that works, `ask` answers alone.
+pub fn share<E>(
+    dir: &Path,
+    subject: &str,
+    since_ms: u64,
+    ask: impl FnOnce(Option<&Value>) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let name = hex(&Sha256::digest(subject.as_bytes()));
+    let path = dir.join(format!("{name}.json"));
+    let fresh = |kept: &Kept| kept.began_ms >= since_ms;
+    if let Some(kept) = read(&path).filter(fresh) {
+        return Ok(kept.answer);
+    }
+    // Held to the end of this look; the system lets go of it in a crash.
+    let _turn = turn(dir, &dir.join(format!("{name}.lock"))).ok();
+    let last = read(&path);
+    if let Some(kept) = last.as_ref().filter(|kept| fresh(kept)) {
+        return Ok(kept.answer.clone());
+    }
+    let began_ms = crate::github_calls::now_ms();
+    let answer = ask(last.as_ref().map(|kept| &kept.answer))?;
+    let kept = Kept { began_ms, answer };
+    if let Ok(bytes) = serde_json::to_vec(&kept)
+        && bytes.len() as u64 <= MAX_BYTES
+    {
+        // Not kept, it is only asked again.
+        let _ = crate::private::write(dir, &path, &bytes);
+    }
+    clean(dir);
+    Ok(kept.answer)
+}
+
+fn turn(dir: &Path, path: &Path) -> io::Result<fs::File> {
+    crate::private::create_dir(dir)?;
+    let file = crate::private::open_append(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn read(path: &Path) -> Option<Kept> {
+    let bytes = crate::private::read_up_to(path, MAX_BYTES).ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    let kept: Kept = serde_json::from_slice(&bytes).ok()?;
+    // One from the future would never grow old.
+    (kept.began_ms <= crate::github_calls::now_ms()).then_some(kept)
+}
+
+/// Drops answers nobody replaced for [`KEEP`]. Their locks stay: removing
+/// one another program waits for would let two ask at once.
+fn clean(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|file| file.modified())
+            .is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEEP));
+        if old && entry.path().extension().is_some_and(|kind| kind == "json") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn those_looking_at_once_ask_github_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = AtomicUsize::new(0);
+        let since = crate::github_calls::now_ms();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let answer = share(dir.path(), "o/r#1", since, |_| {
+                        asked.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(50));
+                        Ok::<_, ()>(json!("open"))
+                    });
+                    assert_eq!(answer, Ok(json!("open")));
+                });
+            }
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn an_answer_from_before_the_change_is_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |since, answer: &str| {
+            share(dir.path(), "o/r#1", since, |last| {
+                Ok::<_, ()>(json!([answer, last]))
+            })
+            .unwrap()
+        };
+        assert_eq!(ask(0, "first"), json!(["first", null]));
+        assert_eq!(ask(0, "second"), json!(["first", null]));
+        let later = crate::github_calls::now_ms() + 60_000;
+        assert_eq!(ask(later, "third"), json!(["third", ["first", null]]));
+        // A failure is not kept.
+        let failed = share(dir.path(), "o/r#1", later, |_| Err("offline"));
+        assert_eq!(failed, Err("offline"));
+        assert_eq!(ask(0, "fourth")[0], "third");
+    }
+
+    #[test]
+    fn another_account_is_told_apart() {
+        let one = identity(|name| (name == "GH_TOKEN").then(|| "a".into()));
+        let other = identity(|name| (name == "GITHUB_TOKEN").then(|| "a".into()));
+        assert_ne!(one, other);
+        assert_ne!(one, identity(|_| None));
+    }
+}

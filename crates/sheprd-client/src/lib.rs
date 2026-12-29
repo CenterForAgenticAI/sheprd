@@ -26,6 +26,7 @@ pub mod filesystem;
 mod forward;
 mod frame;
 pub mod gh;
+pub use sheprd_chat_protocol::{github_calls, nudge};
 mod handle;
 pub mod herdr;
 mod host_theme;
