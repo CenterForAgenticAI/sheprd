@@ -12,6 +12,9 @@ data class ComposerChoice(
 
     val opensSession get() = insertion.isEmpty()
 
+    /** While a turn runs, the chat queues a command until it finishes. */
+    val queuedDetail get() = listOf("Queued until this turn finishes", detail).filter { it.isNotEmpty() }.joinToString(" · ")
+
     /** A slash query counts as a draft, so completing one always leaves the text editable. */
     fun sendsImmediately(draft: String, hasAttachments: Boolean, canSend: Boolean) =
         shortcut != null && canSend && draft.isEmpty() && !hasAttachments

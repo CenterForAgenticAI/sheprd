@@ -31,6 +31,7 @@ fn a_queued_move_waits_for_every_agent_then_tells_the_chat_there(cx: &mut TestAp
         host: "box".into(),
         from: scene.update(|view, _, _| view.endpoints[0].label.clone()),
         left: vec!["db".into()],
+        files: true,
     };
     let chat = chat_there(&scene.chats[0]);
     assert_eq!(told, [("ssh:box".to_owned(), chat, expected)]);
@@ -181,7 +182,7 @@ fn the_settings_that_count_are_those_when_it_would_move(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_named_host_taken_off_the_list_is_refused(cx: &mut TestAppContext) {
+fn a_named_host_the_person_refuses_meanwhile_is_refused(cx: &mut TestAppContext) {
     let mut scene = Scene::new(cx);
     scene.agents(["working", "idle"]);
     let terms = Terms {
@@ -192,7 +193,7 @@ fn a_named_host_taken_off_the_list_is_refused(cx: &mut TestAppContext) {
     scene.ask(0, terms).unwrap();
     scene.steps(3);
     scene.update(|view, _, _| {
-        view.config.teleport.auto_move_hosts = vec!["ssh:box".into()];
+        view.config.teleport.answer("ssh:farm", false);
     });
     scene.until_ended();
     let host = "farm".into();
@@ -250,7 +251,7 @@ fn nothing_starts_that_cannot_be_recorded(cx: &mut TestAppContext) {
     let id = format!("ssh:{}", "x".repeat(4096));
     scene.update(|view, _, _| {
         view.endpoints[1].id.clone_from(&id);
-        view.config.teleport.auto_move_hosts = vec![id.clone()];
+        view.config.teleport.auto_move_allowed_hosts = vec![id.clone()];
     });
     scene.queue();
     scene.until_ended();
@@ -321,7 +322,7 @@ fn work_moves_to_the_allowed_entry_of_a_host_saved_twice(cx: &mut TestAppContext
     let mut scene = Scene::new(cx);
     let offered = scene.update(|view, _, _| {
         view.endpoints[2].connection.target = target("box");
-        view.config.teleport.auto_move_hosts = vec!["ssh:farm".into()];
+        view.config.teleport.auto_move_allowed_hosts = vec!["ssh:farm".into()];
         let from = crate::teleport::host_for(&view.endpoints[0].connection.target).unwrap();
         view.teleport_destinations(0, &from).len()
     });

@@ -20,7 +20,8 @@ pub use host::Host;
 pub use keys::Keys;
 mod endpoint;
 pub use endpoint::{
-    Connections, Inventory, Probe, connections, forward, listen, probe, reconnect, tools,
+    Connections, Inventory, Probe, connections, forward, forward_to, listen, probe, reconnect,
+    tools,
 };
 mod listing;
 pub use listing::{ToolDetail, by_access};

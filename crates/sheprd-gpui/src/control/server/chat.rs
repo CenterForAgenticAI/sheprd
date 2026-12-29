@@ -696,6 +696,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
 mod brief_copy;
 mod convert;
 mod inbox;
+pub(super) mod remote;
 mod resume;
 mod switch;
 
@@ -760,6 +761,7 @@ mod info {
                         .as_ref()
                         .map(|session| session.id.clone()),
                     status: status.into(),
+                    asleep: transcript.asleep,
                     attached: chat.attached(),
                     shown: view.chats.shown(&chat.target.pane_id),
                     permissions: transcript.permissions.len(),

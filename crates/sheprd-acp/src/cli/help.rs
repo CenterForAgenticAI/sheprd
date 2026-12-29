@@ -192,6 +192,9 @@ Options:
                  \"args\": [..], \"env\": [{\"name\": VAR, \"value\": TEXT}]}.
                  Repeatable; ACP agents get it in their sessions, Claude
                  and Codex on their command lines, Pi not at all
+  --no-gateway   Leave out the MCP servers set up in Sheprd, for an app with
+                 servers of its own (given with --mcp-server).
+                 Sheprd does not restore such a chat; that app does
   --brief-file FILE
                  Send FILE's text as the first prompt, marked as another
                  agent's brief, then remove FILE (sheprd chat new --prompt)
@@ -209,7 +212,8 @@ Options:
 
 Idle chats on Linux:
   SHEPRD_CHAT_HIBERNATE_MINUTES sets the idle time before a saved native
-  Claude or Codex agent sleeps (default 30, 0 disables). A prompt wakes it.
+  Claude or Codex agent sleeps (default 30, 0 disables), in place of the
+  attached app's setting. Returning to the chat or a prompt wakes it.
 
 Keys:
   Enter          Send the prompt, or queue it while the agent works

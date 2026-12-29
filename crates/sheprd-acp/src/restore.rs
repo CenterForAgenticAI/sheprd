@@ -43,11 +43,11 @@ struct SharedKeeperState {
 }
 
 impl SharedKeeper {
-    pub(crate) fn new(keeper: Box<dyn Continuity>, pid: u32) -> Self {
+    pub(crate) fn new(keeper: Box<dyn Continuity>, pid: Option<u32>) -> Self {
         Self(Arc::new(Mutex::new(SharedKeeperState {
             ended: false,
             keeper,
-            pid: Some(pid),
+            pid,
             session: None,
         })))
     }
@@ -118,7 +118,7 @@ pub(crate) fn keeper(
     agent: &AgentChoice,
     adapter: bool,
     cwd: &Path,
-    pid: u32,
+    pid: Option<u32>,
     thread: Option<ThreadId>,
 ) -> Option<Box<dyn Continuity>> {
     let dir = restore::restore_dir();
@@ -134,7 +134,7 @@ pub(crate) fn keeper(
         Keeper::new(dir, target, endpoint, agent, adapter, cwd)
     }?
     .with_thread(thread);
-    keeper.child = Some(pid);
+    keeper.child = pid;
     Some(Box::new(keeper))
 }
 

@@ -28,11 +28,16 @@ fn connect(port: NonZeroU16) -> TcpStream {
 }
 
 pub(super) fn ask(port: NonZeroU16, request: &str) -> String {
+    try_ask(port, request).unwrap()
+}
+
+fn try_ask(port: NonZeroU16, request: &str) -> std::io::Result<String> {
     let mut stream = connect(port);
-    stream.write_all(request.as_bytes()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.write_all(request.as_bytes())?;
     let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    answer
+    stream.read_to_string(&mut answer)?;
+    Ok(answer)
 }
 
 pub(super) const SCRAPE: &str = "GET /metrics HTTP/1.1\r\nHost: localhost:9464\r\n\r\n";
@@ -84,7 +89,17 @@ fn a_taken_port_is_asked_for_again() {
     let _server = Server::start(port).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     drop(held);
-    assert!(ask(port, SCRAPE).starts_with("HTTP/1.1 200 OK"));
+    // Until the server asks again the port is anyone's: a test beside this
+    // one may be given it, or a process being started still hold it open,
+    // and either ends the connection. A scraper asks again, and so does this.
+    let due = Instant::now() + Duration::from_secs(10);
+    loop {
+        match try_ask(port, SCRAPE) {
+            Ok(answer) if answer.starts_with("HTTP/1.1 200 OK") => break,
+            other => assert!(Instant::now() < due, "{other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

@@ -14,7 +14,8 @@ pub const REPLY_PREFIX: &str = "sheprd-work-reply-";
 /// A window's claim on a request, beside it: the caller removes the request
 /// to cancel, which a claim can therefore never recreate.
 pub const CLAIM_PREFIX: &str = "sheprd-work-claim-";
-pub const MAX_REQUEST: usize = 4096;
+/// Room for a chat's brief beside its settings.
+pub const MAX_REQUEST: usize = 128 * 1024;
 pub const MAX_REPLY: usize = 16 * 1024;
 pub const VERSION: u8 = 1;
 
@@ -59,4 +60,5 @@ pub fn encode_reply(response: &Response) -> Result<String, Error> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;

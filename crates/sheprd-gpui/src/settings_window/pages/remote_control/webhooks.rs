@@ -3,6 +3,8 @@
 //! repositories use them is in the activity bar's Webhooks section.
 // i18n: migrated
 
+mod how;
+
 use super::{Edit, SettingsWindow, ui};
 use crate::{i18n::fl, remote::Health, sidebar::ActivityPanel, window::main_window::MainWindow};
 use gpui::{prelude::*, *};
@@ -60,6 +62,7 @@ impl SettingsWindow {
         let on = self.config.remote.webhooks;
         let row = ui::row(theme, "remote-webhooks", fl!("settings-webhooks-title"))
             .description(fl!("settings-webhooks-note"))
+            .control(self.webhooks_how_button(cx))
             .switch(
                 ui::toggle(theme, "remote-webhooks-toggle", on, !self.busy()).when(
                     !self.busy(),

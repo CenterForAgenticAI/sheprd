@@ -10,6 +10,7 @@ fn replaying_an_arrival_does_not_duplicate_or_stop_its_terminals(cx: &mut TestAp
     let scope = cx.update(|_, cx| view.read(cx).endpoint_scope("local"));
     let outcome = Outcome {
         chats: Vec::new(),
+        ignored_files: 0,
         source_retired: false,
         endpoint_id: "local".into(),
         workspace: Landed::New {
