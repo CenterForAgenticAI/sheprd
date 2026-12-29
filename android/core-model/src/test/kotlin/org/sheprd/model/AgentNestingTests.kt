@@ -61,6 +61,18 @@ class AgentNestingTests {
     }
 
     @Test
+    fun accountCountsAnUnreadWorkerWhoseCallerIsInAnotherFolder() {
+        val inbox = ChatInbox("session", 1, settled = true, limited = false, scheduled = false, changed = false, attempted = false, expired = false)
+        val summary = Home.Summary(connected = true, status = TranscriptStatus.Idle, inbox = inbox)
+        val worker = chat("worker", "lead").copy(unread = true)
+        fun unread(lead: Home.ChatRow) = unreadPanes(items(lead, worker).nested(), emptyList()).values.flatten()
+        assertEquals(listOf("worker"), unreadPanes(items(worker).nested(), emptyList()).values.flatten())
+        assertTrue(unread(chat("lead")).isEmpty())
+        assertEquals(listOf("worker"), unread(chat("lead").copy(summary = summary)))
+        assertEquals(listOf("worker"), unread(chat("lead").copy(summary = summary.copy(inbox = inbox.copy(settled = false, untilMs = now)))))
+    }
+
+    @Test
     fun unreadOnlyKeepsAReadCallerWhoseWorkerWaitsOnThePerson() {
         fun lists(status: Home.AgentStatus) =
             items(chat("lead"), chat("w", "lead", status = status).copy(unread = true)).nested().single().listsAsUnread

@@ -46,7 +46,9 @@ object AgentNesting {
 fun List<ChatItem>.nested(): List<ChatItem> {
     if (none { it.chat.managed }) return this
     val callers = buildMap {
-        for ((device, items) in this@nested.groupBy { it.computer.device }) {
+        // A caller put away in another folder cannot stand in for a visible worker.
+        for ((group, items) in this@nested.groupBy { it.computer.device to it.inboxFolder }) {
+            val device = group.first
             for ((pane, caller) in AgentNesting.callers(items.map { it.chat })) put(PaneKey(device, pane), PaneKey(device, caller))
         }
     }

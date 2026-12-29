@@ -1,9 +1,9 @@
 package org.sheprd.remote.ui.account
 
-import org.sheprd.model.PaneKey
 import org.sheprd.model.ProviderAccounts
 import org.sheprd.model.ProviderReading
 import org.sheprd.model.nested
+import org.sheprd.model.unreadPanes
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.UsageWindow
 import org.sheprd.remote.data.FleetUiState
@@ -94,9 +94,5 @@ internal fun usageLine(window: UsageWindow, nowMs: Long): String {
 }
 
 /** The panes with a reply no one read, by computer. A managed agent replies to its caller, not to the person. */
-internal fun unreadPanes(state: FleetUiState): Map<String, List<String>> {
-    val keys = state.chatItems.nested().filter { it.unread }.map { it.key } + state.agentTerminals.filter { it.unread }.mapNotNull { item ->
-        item.agent?.pane?.let { PaneKey(item.computer.device, it) }
-    }
-    return keys.distinct().groupBy({ it.device }, { it.pane })
-}
+internal fun unreadPanes(state: FleetUiState): Map<String, List<String>> =
+    unreadPanes(state.chatItems.nested(), state.agentTerminals)

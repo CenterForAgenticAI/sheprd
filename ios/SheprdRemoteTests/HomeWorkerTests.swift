@@ -29,6 +29,7 @@ final class HomeWorkerTests: XCTestCase {
             chat.summary?.status = .idle
             chat.summary?.standing = .idle
             chat.summary?.running = nil
+            chat.summary?.inbox = nil
             return chat
         }
         var chats = [chat("lead")]
@@ -103,10 +104,29 @@ final class HomeWorkerTests: XCTestCase {
     }
 
     func testAWorkersQuestionShowsItsOwnPullRequest() throws {
-        let caller = try XCTUnwrap(try items(workers: 1, asking: true).nested().first)
+        var chats = try items(workers: 1, asking: true)
+        let worker = chats[1]
+        var other = worker.workspace
+        other.id = "worker-workspace"
+        chats[1] = ChatItem(computer: worker.computer, workspace: other, chat: worker.chat)
+        let caller = try XCTUnwrap(chats.nested().first)
         var asked: [String] = []
         _ = HomeRowContent.workers(of: caller, expanded: false, pullRequest: { asked.append($0.id); return nil }, now: now, offline: false)
         XCTAssertEqual(asked, caller.workers.map(\.workspace.id))
+    }
+
+    func testAccountCountsAnUnreadWorkerWhoseCallerIsSettled() throws {
+        var chats = try items(workers: 1, unread: true)
+        let lead = chats[0]
+        var chat = lead.chat
+        let json = """
+        {"session":"00000000-0000-0000-0000-000000000001","revision":1,"settled":true,
+         "limited":false,"scheduled":false,"changed":false,"attempted":false,"expired":false}
+        """
+        chat.summary?.inbox = try JSONDecoder().decode(ChatInbox.self, from: Data(json.utf8))
+        XCTAssertTrue(chats.nested().filter(\.unread).isEmpty)
+        chats[0] = ChatItem(computer: lead.computer, workspace: lead.workspace, chat: chat)
+        XCTAssertEqual(chats.nested().filter(\.unread).map(\.chat.pane), ["w0"])
     }
 
     func testUnreadOnlyKeepsACallerWhoseWorkerAsks() throws {

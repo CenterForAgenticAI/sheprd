@@ -55,9 +55,13 @@ extension [ChatItem] {
     func nested() -> [ChatItem] {
         guard contains(where: { $0.chat.managed == true }) else { return self }
         var callers: [PaneKey: PaneKey] = [:]
-        for (device, items) in Dictionary(grouping: self, by: \.computer.device) {
-            for (pane, caller) in AgentNesting.callers(of: items.map(\.chat)) {
-                callers[PaneKey(device: device, pane: pane)] = PaneKey(device: device, pane: caller)
+        // Account sees every folder. A caller put away in another folder
+        // cannot stand in for a visible worker.
+        for (device, chats) in Dictionary(grouping: self, by: \.computer.device) {
+            for items in Dictionary(grouping: chats, by: \.inboxFolder).values {
+                for (pane, caller) in AgentNesting.callers(of: items.map(\.chat)) {
+                    callers[PaneKey(device: device, pane: pane)] = PaneKey(device: device, pane: caller)
+                }
             }
         }
         let workers = Dictionary(grouping: filter { callers[$0.key] != nil }, by: { callers[$0.key] })
