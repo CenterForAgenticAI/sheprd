@@ -168,6 +168,19 @@ data class ChatLink(
     val computer: String?,
     val pane: String,
 ) {
+    /** Resolve against all pairings, even when a filter hides the chat. Older Android
+     * notifications carried exactly 16 hex digits. Only accept a unique match. */
+    fun target(computers: List<Computer>): PaneKey? {
+        val id = fingerprintPrefix ?: return null
+        val match = if (id.length == 16) {
+            computers.singleOrNull { it.fingerprint.hex.startsWith(id, ignoreCase = true) }
+        } else {
+            val fingerprint = Fingerprint.parse(id) ?: return null
+            computers.singleOrNull { it.fingerprint == fingerprint }
+        }
+        return match?.let { PaneKey(it.device, pane) }
+    }
+
     fun toUriString(): String = buildString {
         append("sheprd://chat?pane=").append(encodeQuery(pane))
         if (!fingerprintPrefix.isNullOrEmpty()) append("&id=").append(encodeQuery(fingerprintPrefix))
@@ -178,6 +191,8 @@ data class ChatLink(
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     companion object {
+        fun forChat(computer: Computer, pane: String) = ChatLink(computer.fingerprint.hex, computer.name, pane)
+
         fun parse(raw: String): ChatLink? {
             val uri = try { URI(raw) } catch (_: Exception) { return null }
             val scheme = uri.scheme?.lowercase()

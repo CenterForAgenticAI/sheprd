@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.workspaces
 
 import org.sheprd.model.Computer
+import org.sheprd.model.ComputerTags
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 
@@ -50,4 +51,4 @@ internal val Computer.isServer: Boolean
  * a server that just finished deploying, so Workspaces should drop the filter.
  */
 internal fun tagHidesNewComputer(tag: String?, before: Set<String>, machines: List<MachineState>): Boolean =
-    tag != null && machines.any { it.computer.device !in before && tag !in it.computer.tags }
+    tag != null && machines.any { it.computer.device !in before && !ComputerTags.matches(it.computer.tags, tag) }

@@ -67,12 +67,10 @@ object PushMessageHandler {
                     SheprdNotifications.cancelChatAlert(context, opened.deviceId, alert.pane)
                     return
                 }
-                val computer = pairedComputers.firstOrNull { it.device == opened.deviceId }
+                val computer = pairedComputers.firstOrNull { it.device == opened.deviceId } ?: return
                 SheprdNotifications.postSealedAlert(
                     context = context,
-                    deviceId = opened.deviceId,
-                    computerName = computer?.name ?: "Computer",
-                    computerFingerprintShort = computer?.fingerprint?.hex?.take(16) ?: alert.computer.take(16),
+                    computer = computer,
                     alert = alert,
                     liveStyle = liveStyle,
                 )

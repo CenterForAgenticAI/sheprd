@@ -1,0 +1,104 @@
+package org.sheprd.remote.data
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.sheprd.model.Computer
+import org.sheprd.model.ComputerTags
+import org.sheprd.model.Home
+
+/** The daemon and phone each keep the latest complete edit, including a cleared list.
+ * Serialize decisions across UI edits, live homes and HTTP responses. Disk and network
+ * work run on the fleet's IO scope. */
+internal class ComputerTagSync(
+    private val scope: CoroutineScope,
+    private val state: MutableStateFlow<FleetUiState>,
+    private val save: (Computer) -> Unit,
+    private val send: suspend (String, Home.Tags) -> Home.Tags,
+) {
+    private val writes = OrderedRequests(scope)
+    private val sending = mutableMapOf<String, Home.Tags>()
+    private val waiting = mutableMapOf<String, Computer>()
+
+    private fun current(device: String) = state.value.machines.firstOrNull { it.computer.device == device }?.computer
+
+    @Synchronized
+    fun edit(device: String, change: (List<String>) -> List<String>) {
+        val pc = current(device) ?: return
+        val tags = ComputerTags.normalized(change(pc.tags))
+        if (tags == pc.tags) return
+        val edited = pc.copy(tags = tags, tagsUpdatedMs = maxOf(System.currentTimeMillis(), pc.tagsUpdatedMs + 1))
+        apply(edited)
+        if (!state.value.demoMode) offer(edited)
+    }
+
+    @Synchronized
+    fun home(device: String, remote: Home.Tags) {
+        val pc = current(device) ?: return
+        if (state.value.demoMode) return
+        // Earlier Android builds stored local tags with timestamp zero. They beat
+        // an untouched daemon, but any actual desktop edit takes precedence.
+        when {
+            remote.updatedMs > pc.tagsUpdatedMs -> apply(pc.adopt(remote))
+            remote.updatedMs < pc.tagsUpdatedMs -> offer(pc)
+            pc.tagsUpdatedMs == 0L && pc.tags.isNotEmpty() -> {
+                val migrated = pc.copy(tags = ComputerTags.normalized(pc.tags), tagsUpdatedMs = 1)
+                apply(migrated)
+                offer(migrated)
+            }
+        }
+    }
+
+    private fun Computer.adopt(remote: Home.Tags) =
+        copy(tags = ComputerTags.normalized(remote.tags), tagsUpdatedMs = remote.updatedMs)
+
+    private fun apply(pc: Computer) {
+        state.update { st ->
+            st.copy(machines = st.machines.map { machine ->
+                if (machine.computer.device != pc.device || machine.computer.fingerprint != pc.fingerprint) machine
+                else machine.copy(computer = machine.computer.copy(tags = pc.tags, tagsUpdatedMs = pc.tagsUpdatedMs))
+            })
+        }
+        if (!state.value.demoMode) writes.launch(pc.device) { save(pc) }
+    }
+
+    private fun offer(pc: Computer) {
+        val tags = Home.Tags(pc.tags, pc.tagsUpdatedMs)
+        val active = sending[pc.device]
+        if (active != null) {
+            if (active != tags) waiting[pc.device] = pc
+            return
+        }
+        sending[pc.device] = tags
+        scope.launch {
+            val answer = try {
+                send(pc.device, tags)
+            } catch (_: Exception) {
+                // Losing a shared dial can cancel just this request. Release its
+                // slot so the next live home can retry the saved edit.
+                currentCoroutineContext().ensureActive()
+                null
+            }
+            finished(pc, answer)
+        }
+    }
+
+    @Synchronized
+    private fun finished(sent: Computer, answer: Home.Tags?) {
+        sending.remove(sent.device)
+        val next = waiting.remove(sent.device)
+        val pc = current(sent.device) ?: return
+        if (state.value.demoMode || pc.fingerprint != sent.fingerprint) return
+        // A newer edit supersedes this response. Otherwise even a lower
+        // timestamp is authoritative when the daemon corrected a fast clock.
+        if (next != null && pc.tagsUpdatedMs == next.tagsUpdatedMs) {
+            offer(next)
+        } else if (answer != null && pc.tagsUpdatedMs == sent.tagsUpdatedMs) {
+            val updated = pc.adopt(answer)
+            if (updated != pc) apply(updated)
+        }
+    }
+}

@@ -246,12 +246,13 @@ internal fun WorkspacesScreen(
     // A computer added while a tag hides it, like a server that just deployed, drops the filter.
     var seenDevices by remember { mutableStateOf(state.machines.map { it.computer.device }.toSet()) }
     LaunchedEffect(state.machines) {
-        if (tagHidesNewComputer(selectedTag, seenDevices, state.machines)) selectedTag = null
+        selectedTag = if (tagHidesNewComputer(selectedTag, seenDevices, state.machines)) null
+        else allTags.firstOrNull { it.equals(selectedTag, ignoreCase = true) }
         seenDevices = state.machines.map { it.computer.device }.toSet()
     }
     val machines = remember(state.machines, selectedTag) {
         if (selectedTag == null) state.machines
-        else state.machines.filter { selectedTag in it.computer.tags }
+        else state.machines.filter { ComputerTags.matches(it.computer.tags, selectedTag) }
     }
 
     val allCollapsed = machines.isNotEmpty() && machines.all { it.computer.device in collapsed }

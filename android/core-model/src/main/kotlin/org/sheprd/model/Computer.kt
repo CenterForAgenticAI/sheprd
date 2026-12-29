@@ -69,11 +69,23 @@ data class RelayRecord(
 
 /** Tag utility matching iOS `ComputerTags`. */
 object ComputerTags {
-    fun normalize(raw: String): String =
-        raw.trim().lowercase().replace(Regex("\\s+"), "-").take(32)
+    const val MAX_PER_COMPUTER = 8
+
+    fun normalized(tags: List<String>): List<String> = tags.asSequence()
+        .map { raw ->
+            val text = raw.trim().split(Regex("\\s+")).filterNot { word -> word.any(Char::isISOControl) }.joinToString(" ")
+            text.take(text.offsetByCodePoints(0, minOf(24, text.codePointCount(0, text.length)))).trimEnd()
+        }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .take(MAX_PER_COMPUTER)
+        .toList()
+
+    fun matches(tags: List<String>, filter: String?): Boolean =
+        filter == null || tags.any { it.equals(filter, ignoreCase = true) }
 
     fun all(computers: List<Computer>): List<String> =
-        computers.flatMap { it.tags }.distinct().sorted()
+        computers.flatMap { it.tags }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
 }
 
 /** How text shortcuts are ordered below any pinned shortcuts. */

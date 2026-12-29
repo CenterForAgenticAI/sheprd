@@ -246,11 +246,20 @@ fun HomeScreen(
 
     val offlineDevices = remember(state.machines) { state.offlineDevices() }
     val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
+    LaunchedEffect(state.machines, selectedTag, selectedDevice) {
+        selectedTag = allTags.firstOrNull { it.equals(selectedTag, ignoreCase = true) }
+        val selected = state.machines.firstOrNull { it.computer.device == selectedDevice }
+        if (selected == null || !ComputerTags.matches(selected.computer.tags, selectedTag)) selectedDevice = null
+    }
+    fun toggleDevice(computer: org.sheprd.model.Computer) {
+        if (!ComputerTags.matches(computer.tags, selectedTag)) selectedTag = null
+        selectedDevice = computer.device.takeUnless { it == selectedDevice }
+    }
     val repoChoices = remember(state.machines, selectedTag, selectedDevice) {
         val map = linkedMapOf<String, MutableList<Triple<String, String, String>>>()
         val labels = mutableMapOf<String, String>()
         for (m in state.machines) {
-            if (selectedTag != null && selectedTag !in m.computer.tags) continue
+            if (!ComputerTags.matches(m.computer.tags, selectedTag)) continue
             if (selectedDevice != null && m.computer.device != selectedDevice) continue
             for (group in m.home?.sessionGroups().orEmpty()) {
                 for (repo in group.repositories) {
@@ -281,7 +290,7 @@ fun HomeScreen(
     }
 
     fun matchesFilters(device: String, tags: List<String>, workspaceId: String): Boolean {
-        if (selectedTag != null && selectedTag !in tags) return false
+        if (!ComputerTags.matches(tags, selectedTag)) return false
         if (selectedDevice != null && device != selectedDevice) return false
         return when (val s = selectedScope) {
             null -> true
@@ -484,7 +493,7 @@ fun HomeScreen(
                                         },
                                         onClick = {
                                             showFilterMenu = false
-                                            selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device
+                                            toggleDevice(m.computer)
                                         },
                                     )
                                 }
@@ -672,7 +681,7 @@ fun HomeScreen(
                                 items(listing.machines, key = { "host:${it.computer.device}" }) { m ->
                                     FilterChip(
                                         selected = selectedDevice == m.computer.device,
-                                        onClick = { selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device },
+                                        onClick = { toggleDevice(m.computer) },
                                         label = { Text(m.computer.name) },
                                         leadingIcon = if (m.computer.device in offlineDevices) {
                                             { MachineStatusBadge(MachineLinkState.OFFLINE) }
