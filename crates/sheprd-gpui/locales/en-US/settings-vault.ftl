@@ -124,6 +124,9 @@ settings-vault-hardware-checking = Checking…
 # The commit signing card: the key agents sign Git commits with.
 settings-vault-commit = Commit signing key for agents
 settings-vault-commit-description = Lets agents sign commits without your hardware key or passphrase. The key can only sign. Sheprd copies it to the computers in your fleet that can protect it, in the Keychain on a Mac, or with a TPM or the desktop keyring on Linux, and to new ones as they join.
+settings-vault-commit-elsewhere = Another Sheprd on this computer manages this key. Open Settings in the one you started first.
+settings-vault-commit-lost = The list of computers with this key could not be read, so some may be missing below. To be safe, make a new key.
+settings-vault-commit-unsaved = Sheprd could not write down which computer the key goes to, so it did not copy it.
 settings-vault-commit-create = Create key
 settings-vault-commit-on = Agents in new chats sign commits with this key. Nobody can copy it off a disk, but anything running as you on a computer below can sign with it.
 settings-vault-commit-failed = That did not work: { $error }

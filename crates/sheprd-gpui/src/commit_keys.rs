@@ -12,12 +12,14 @@
 //! as one that may have it. Files, keychains, and SSH run on the background
 //! executor.
 
+mod ledger;
 mod plan;
 
 pub(crate) use crate::control::protocol::signing::{Computer, State};
 
-use crate::{relay_sharing::FleetHosts, state_file};
+use crate::relay_sharing::FleetHosts;
 use gpui::{App, BorrowAppContext, Global};
+use ledger::{Book, Ledger};
 use plan::{Entry, Force, Next};
 use secrecy::ExposeSecret as _;
 use sheprd_client::{
@@ -44,7 +46,6 @@ const REFRESH: Duration = Duration::from_secs(1800);
 /// This computer's own agents, among the computers. Hosts' ids have a colon.
 pub(crate) const HERE: &str = "here";
 const LEDGER: &str = "hosts.json";
-const LEDGER_LIMIT: u64 = 4 * 1024 * 1024;
 
 /// Asks computers; `None` is this one. Blocking.
 pub(crate) trait Carrier: Send + Sync {
@@ -57,7 +58,6 @@ pub(crate) trait Carrier: Send + Sync {
 }
 
 type Original = Store<Arc<dyn Keeper + Send + Sync>>;
-type Ledger = BTreeMap<String, Entry>;
 
 #[derive(Clone, Debug, Default)]
 struct Link {
@@ -83,8 +83,9 @@ pub(crate) struct CommitKeys {
     held: Option<CommitKeyHeld>,
     /// `None` until read: nothing is sent before.
     ledger: Option<Ledger>,
-    file: Option<PathBuf>,
-    writer: Option<state_file::Writer<Ledger>>,
+    book: Option<Arc<Book>>,
+    /// The number of the ledger's latest save.
+    saves: u64,
     /// The fleet's, `None` until first heard.
     hosts: Option<BTreeMap<String, (String, Option<ConnectTarget>)>>,
     links: HashMap<String, Link>,
@@ -113,19 +114,16 @@ impl CommitKeys {
         keeper: Arc<dyn Keeper + Send + Sync>,
         carrier: Arc<dyn Carrier>,
     ) -> Self {
-        let file = dir.as_ref().map(|dir| dir.join(LEDGER));
-        let writer = file.clone().and_then(|file| {
-            state_file::Writer::start("commit-keys", file)
-                .inspect_err(|error| tracing::warn!(%error, "Cannot save where signing keys are"))
-                .ok()
-        });
+        let book = dir
+            .as_ref()
+            .map(|dir| Arc::new(Book::new(dir.join(LEDGER))));
         Self {
             original: dir.map(|dir| Arc::new(Store::new(dir, keeper))),
             carrier,
             held: None,
             ledger: None,
-            file,
-            writer,
+            book,
+            saves: 0,
             hosts: None,
             links: HashMap::new(),
             busy: None,
@@ -136,19 +134,12 @@ impl CommitKeys {
     /// Reads what the app keeps, then asks the computers.
     fn start(cx: &mut App) {
         let this = cx.global::<Self>();
-        let (Some(original), Some(file)) = (this.original.clone(), this.file.clone()) else {
+        let (Some(original), Some(book)) = (this.original.clone(), this.book.clone()) else {
             return;
         };
-        let task = cx.background_executor().spawn(async move {
-            let held = original.held();
-            let ledger = state_file::read(&file, LEDGER_LIMIT).and_then(|bytes| {
-                Ok(match bytes {
-                    Some(bytes) => serde_json::from_slice(&bytes)?,
-                    None => Ledger::new(),
-                })
-            });
-            (held, ledger)
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { (original.held(), book.read()) });
         cx.spawn(async move |cx| {
             let (held, ledger) = task.await;
             cx.update(|cx| {
@@ -161,6 +152,7 @@ impl CommitKeys {
                     }
                     this.ledger = Some(ledger.unwrap_or_else(|error| {
                         tracing::warn!(%error, "Could not read where signing keys are");
+                        this.error = Some(crate::i18n::fl!("settings-vault-commit-lost"));
                         Ledger::new()
                     }));
                 });
@@ -168,6 +160,12 @@ impl CommitKeys {
             });
         })
         .detach();
+    }
+
+    /// Whether this app manages the key: a second one started beside it does
+    /// not.
+    pub(crate) fn managed(cx: &App) -> bool {
+        cx.has_global::<Self>()
     }
 
     /// The public key in use, for a person to register.
@@ -247,6 +245,7 @@ impl CommitKeys {
             let now = this.hosts.as_ref();
             this.links.retain(|id, link| {
                 let same = now.and_then(|now| now.get(id)) == before.get(id);
+                link.due |= link.running && !same;
                 link.running || id == HERE || (same && before.contains_key(id))
             });
             true
@@ -301,7 +300,7 @@ impl CommitKeys {
                         Err(error) => this.error = Some(error.to_string()),
                     }
                 });
-                Self::check(cx);
+                Self::ask_all(cx);
             });
         })
         .detach();
@@ -309,6 +308,13 @@ impl CommitKeys {
 
     /// Asks every computer again now.
     pub(crate) fn check(cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.update_global::<Self, _>(|this, _| this.error = None);
+            Self::ask_all(cx);
+        }
+    }
+
+    fn ask_all(cx: &mut App) {
         if !cx.has_global::<Self>() {
             return;
         }
@@ -334,7 +340,7 @@ impl CommitKeys {
         if !cx.has_global::<Self>() {
             return;
         }
-        cx.update_global::<Self, _>(|this, _| {
+        cx.update_global::<Self, _>(|this, cx| {
             let name = this.name(id);
             let Some(ledger) = &mut this.ledger else {
                 return;
@@ -342,7 +348,7 @@ impl CommitKeys {
             let entry = ledger.entry(id.to_owned()).or_default();
             entry.name = name;
             entry.excluded = force == Force::Remove;
-            this.save();
+            this.save(cx);
             let link = this.links.entry(id.to_owned()).or_default();
             link.due = true;
             link.force = Some(force);
@@ -355,18 +361,31 @@ impl CommitKeys {
         if !cx.has_global::<Self>() {
             return;
         }
-        cx.update_global::<Self, _>(|this, _| {
+        cx.update_global::<Self, _>(|this, cx| {
             if let Some(ledger) = &mut this.ledger {
                 ledger.remove(id);
             }
-            this.save();
+            this.save(cx);
         });
     }
 
-    fn save(&self) {
-        if let (Some(writer), Some(ledger)) = (&self.writer, &self.ledger) {
-            writer.save(ledger.clone());
-        }
+    /// The ledger as it is now, to write.
+    fn page(&mut self) -> Option<(Arc<Book>, u64, Ledger)> {
+        let (book, ledger) = (self.book.clone()?, self.ledger.clone()?);
+        self.saves += 1;
+        Some((book, self.saves, ledger))
+    }
+
+    fn save(&mut self, cx: &App) {
+        let Some((book, number, ledger)) = self.page() else {
+            return;
+        };
+        let write = async move {
+            if let Err(error) = book.write(number, &ledger) {
+                tracing::warn!(%error, "Could not save where signing keys are");
+            }
+        };
+        cx.background_executor().spawn(write).detach();
     }
 
     fn name(&self, id: &str) -> String {
@@ -429,7 +448,18 @@ impl CommitKeys {
                 }
             };
             let can = standing.can;
-            let next = cx.update(|cx| Self::next(cx, &id, &standing));
+            // The fleet may have withdrawn it, or it moved, while it answered.
+            let gone = |cx: &mut App| {
+                let still = cx.global::<Self>().reachable().get(&id) == Some(&*target);
+                if !still {
+                    Self::settle(cx, &id, State::Unreachable);
+                }
+                !still
+            };
+            if cx.update(gone) {
+                return;
+            }
+            let (next, before) = cx.update(|cx| Self::next(cx, &id, &standing));
             let (mut offer, private) = match next {
                 Next::Stay(state) => {
                     cx.update(|cx| Self::settle(cx, &id, state));
@@ -437,34 +467,54 @@ impl CommitKeys {
                 }
                 Next::Offer { offer, private } => (offer, private),
             };
-            let original = cx.update(|cx| cx.global::<Self>().original.clone());
-            let task = cx.background_executor().spawn(async move {
-                if private {
-                    let seed = original.map(|original| original.seed()).transpose()?;
-                    offer.seed = seed.flatten().map(|seed| seed.expose_secret().to_owned());
+            if private {
+                let (original, page) = cx.update(|cx| {
+                    cx.update_global::<Self, _>(|this, _| (this.original.clone(), this.page()))
+                });
+                let ready = cx.background_executor().spawn(async move {
+                    let seed = original.map(|original| original.seed()).transpose();
+                    let seed = seed.map_err(|error| error.to_string())?.flatten();
+                    // Never sent before it is written down.
+                    let (book, number, ledger) = page.ok_or_else(String::new)?;
+                    book.write(number, &ledger).map_err(|error| {
+                        tracing::warn!(%error, "Could not save where a signing key goes");
+                        crate::i18n::fl!("settings-vault-commit-unsaved")
+                    })?;
+                    Ok::<_, String>(seed)
+                });
+                let ready = ready.await;
+                let failed = ready.is_err();
+                match ready {
+                    Ok(seed) => offer.seed = seed.map(|seed| seed.expose_secret().to_owned()),
+                    Err(error) => cx.update(|cx| {
+                        cx.update_global::<Self, _>(|this, _| this.error = Some(error));
+                        Self::settle(cx, &id, State::Unreachable);
+                    }),
                 }
-                Ok::<_, Error>(carrier.offer(target.as_ref().as_ref(), &offer))
-            });
+                if failed || cx.update(gone) {
+                    // It was not sent, so it is not there.
+                    cx.update(|cx| Self::unsend(cx, &id, before));
+                    return;
+                }
+            }
+            let task = cx
+                .background_executor()
+                .spawn(async move { carrier.offer(target.as_ref().as_ref(), &offer) });
             let answer = task.await;
             cx.update(|cx| {
                 let state = match answer {
-                    Ok(Ok(held)) => {
+                    Ok(held) => {
                         let standing = CommitKeyStanding {
                             held: Some(held),
                             can,
                         };
-                        match Self::next(cx, &id, &standing) {
+                        match Self::next(cx, &id, &standing).0 {
                             Next::Stay(state) => state,
                             // The key changed meanwhile, or it did not take it.
                             Next::Offer { .. } => State::Unreachable,
                         }
                     }
-                    Ok(Err(error)) => failed(&id, &error),
-                    Err(error) => {
-                        tracing::warn!(%error, "Could not read the agents' signing key to copy it");
-                        cx.update_global::<Self, _>(|this, _| this.error = Some(error.to_string()));
-                        State::Unreachable
-                    }
+                    Err(error) => failed(&id, &error),
                 };
                 Self::settle(cx, &id, state);
             });
@@ -472,13 +522,14 @@ impl CommitKeys {
         .detach();
     }
 
-    /// Writes down what `id` answered, and what it may be about to hold.
-    fn next(cx: &mut App, id: &str, standing: &CommitKeyStanding) -> Next {
-        cx.update_global::<Self, _>(|this, _| {
+    /// Notes what `id` answered, and what it may be about to hold. Also
+    /// what was known before, for [`Self::unsend`].
+    fn next(cx: &mut App, id: &str, standing: &CommitKeyStanding) -> (Next, Entry) {
+        cx.update_global::<Self, _>(|this, cx| {
             let name = this.name(id);
             let force = this.links.get(id).and_then(|link| link.force);
             let (Some(ours), Some(ledger)) = (&this.held, &mut this.ledger) else {
-                return Next::Stay(State::Waiting);
+                return (Next::Stay(State::Waiting), Entry::default());
             };
             let known = this.hosts.iter().flatten().any(|(host, _)| host == id);
             let before = ledger.get(id).cloned().unwrap_or_default();
@@ -489,10 +540,24 @@ impl CommitKeys {
             let next = plan::next(ours, &mut entry, force, standing);
             if entry != before {
                 ledger.insert(id.to_owned(), entry);
-                this.save();
+                this.save(cx);
             }
-            next
+            (next, before)
         })
+    }
+
+    /// Takes back the note of a copy that was never sent, but not what a
+    /// button changed since.
+    fn unsend(cx: &mut App, id: &str, before: Entry) {
+        cx.update_global::<Self, _>(|this, cx| {
+            let entry = this.ledger.as_mut().and_then(|ledger| ledger.get_mut(id));
+            if let Some(entry) = entry {
+                entry.sent = before.sent;
+                entry.unsure = before.unsure;
+                entry.protection = before.protection;
+                this.save(cx);
+            }
+        });
     }
 
     fn settle(cx: &mut App, id: &str, state: State) {

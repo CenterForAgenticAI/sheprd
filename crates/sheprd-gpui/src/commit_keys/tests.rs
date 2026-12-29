@@ -110,7 +110,12 @@ fn sharing(cx: &mut TestAppContext, root: &Path) -> Arc<Fake> {
 }
 
 fn fleet(cx: &mut TestAppContext, names: &[&str]) {
-    let hosts = FleetHosts::of(
+    cx.update(|cx| CommitKeys::fleet(cx, &hosts(names)));
+    cx.run_until_parked();
+}
+
+fn hosts(names: &[&str]) -> FleetHosts {
+    FleetHosts::of(
         "f",
         names.iter().map(|name| {
             let target = (*name != "withheld").then(|| ConnectTarget::Ssh {
@@ -119,9 +124,7 @@ fn fleet(cx: &mut TestAppContext, names: &[&str]) {
             });
             ((*name).to_owned(), target)
         }),
-    );
-    cx.update(|cx| CommitKeys::fleet(cx, &hosts));
-    cx.run_until_parked();
+    )
 }
 
 fn act(cx: &mut TestAppContext, act: impl FnOnce(&mut App)) {
@@ -225,10 +228,6 @@ fn a_computer_that_may_have_the_key_stays_listed(cx: &mut TestAppContext) {
     fleet(cx, &["one"]);
     assert_eq!(listed(cx)[1], row("two", State::Left, true));
 
-    let writer = cx.update(|cx| cx.update_global::<CommitKeys, _>(|this, _| this.writer.take()));
-    if let Some(writer) = writer {
-        writer.finish();
-    }
     let fake = sharing(cx, root.path());
     fleet(cx, &["one"]);
     assert_eq!(listed(cx), [row("two", State::Left, true)]);
@@ -256,4 +255,57 @@ fn a_later_key_from_another_computer_stays_until_told(cx: &mut TestAppContext) {
     act(cx, |cx| CommitKeys::remove_from(cx, "one"));
     assert_eq!(listed(cx), [row("one", State::Removed, false)]);
     assert!(!fake.signs("me@one"));
+}
+
+/// Withdrawn, or moved, while it answers what it can protect.
+#[gpui::test]
+fn a_computer_withdrawn_while_asked_is_sent_nothing(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    act(cx, CommitKeys::create);
+    fake.offered();
+    let target = |target: Option<&str>| {
+        let ssh = |target: &str| ConnectTarget::Ssh {
+            target: target.into(),
+            session: "default".into(),
+        };
+        FleetHosts::of("f", [("one".to_owned(), target.map(ssh))])
+    };
+    cx.update(|cx| {
+        CommitKeys::fleet(cx, &target(Some("me@one")));
+        CommitKeys::fleet(cx, &target(None));
+    });
+    cx.run_until_parked();
+    assert!(fake.offered().is_empty());
+    assert_eq!(listed(cx), [row("one", State::Unreachable, false)]);
+
+    cx.update(|cx| {
+        CommitKeys::fleet(cx, &target(Some("me@one")));
+        CommitKeys::fleet(cx, &target(Some("me@moved")));
+    });
+    cx.run_until_parked();
+    assert_eq!(fake.offered(), [sent("me@moved", true)]);
+}
+
+/// The note of where a copy goes is on disk first, or it does not go.
+#[gpui::test]
+fn a_copy_that_cannot_be_written_down_is_not_sent(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    act(cx, CommitKeys::create);
+    fake.offered();
+    let file = root.path().join("app").join(LEDGER);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("in the way")).unwrap();
+    fleet(cx, &["one"]);
+    assert!(fake.offered().is_empty() && !fake.signs("me@one"));
+    assert_eq!(listed(cx), [row("one", State::Unreachable, false)]);
+    assert!(cx.update(|cx| CommitKeys::error(cx)).is_some());
+
+    std::fs::remove_dir_all(&file).unwrap();
+    act(cx, CommitKeys::check);
+    assert_eq!(fake.offered(), [sent("me@one", true)]);
+    assert_eq!(cx.update(|cx| CommitKeys::error(cx)), None);
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("\"one\""), "{written}");
 }

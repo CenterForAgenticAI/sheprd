@@ -4,6 +4,8 @@
 //! no runtime: zbus drives its own connection thread and these calls block the
 //! background worker that makes them. Never call them on the UI thread.
 
+pub(crate) mod quiet;
+
 use crate::{Error, Result, credential_bytes};
 use futures_lite::future::block_on;
 use oo7::{Keyring, zbus};
@@ -62,21 +64,6 @@ async fn open() -> Result<Option<Keyring>> {
     };
     keyring.unlock().await.map_err(read_error)?;
     Ok(Some(keyring))
-}
-
-/// Whether the default collection can be used now, without a prompt.
-/// [`Keyring::new`] will not do: with no such collection yet it makes one,
-/// which asks for its new password.
-pub(crate) fn unlocked() -> bool {
-    use oo7::dbus::Service;
-    let found: std::result::Result<bool, oo7::dbus::Error> = block_on(async {
-        let service = Service::new().await?;
-        match service.with_alias(Service::DEFAULT_COLLECTION).await? {
-            Some(collection) => Ok(!collection.is_locked().await?),
-            None => Ok(false),
-        }
-    });
-    found.unwrap_or(false)
 }
 
 fn attributes<'a>(service: &'a str, account: &'a str) -> [(&'static str, &'a str); 2] {

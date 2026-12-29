@@ -4,7 +4,7 @@ use super::{in_window, window_for};
 use crate::{
     commit_keys::CommitKeys,
     control::protocol::{
-        Call, Response,
+        Call, ErrorCode, Response,
         signing::{Reply, SigningOp},
     },
 };
@@ -21,6 +21,12 @@ pub(super) fn serve(call: Call<SigningOp>, cx: &mut App) -> Response {
         SigningOp::Status => {
             if let Err(response) = window_for(&caller, cx) {
                 return response;
+            }
+            if !CommitKeys::managed(cx) {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "Another Sheprd on this computer manages the signing key",
+                );
             }
             Response::Signing {
                 reply: Reply {

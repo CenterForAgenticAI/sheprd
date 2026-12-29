@@ -278,7 +278,8 @@ copy.
   operation gives it back. A host the fleet withholds is never asked, nor is a
   machine outside the fleet.
 - **Listed** in Settings, one row per computer, with Remove. A copy is written
-  down before it is sent, so a computer that never answered, cannot be reached,
+  to disk before it is sent, and not sent if that fails, so a computer that
+  never answered, cannot be reached,
   or left the fleet still shows as one that may have it.
 - **Used** by the same helper, in its own memory, before any device is asked,
   in Sheprd's chats. On Linux the TPM takes about a second for each commit.

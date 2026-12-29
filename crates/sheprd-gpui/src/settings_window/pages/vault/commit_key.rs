@@ -66,6 +66,9 @@ impl SettingsWindow {
         let busy = CommitKeys::busy(cx);
         let idle = busy.is_none();
         let mut row = ui::row(theme, "vault-commit-key", fl!("settings-vault-commit"));
+        if !CommitKeys::managed(cx) {
+            return vec![row.description(fl!("settings-vault-commit-elsewhere"))];
+        }
         if let Some(error) = CommitKeys::error(cx) {
             row = row.dot(theme.ink(theme.palette[1])).description(fl!(
                 "settings-vault-commit-failed",

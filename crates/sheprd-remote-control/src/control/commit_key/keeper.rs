@@ -22,7 +22,7 @@ pub enum Error {
     #[error("the system's keychain refused the signing key")]
     Keyring(#[from] sheprd_credentials::Error),
     #[error(
-        "this computer's keyring, which holds the signing key, is locked; it unlocks when the person logs in there"
+        "this computer's keyring, which keeps the signing key, is locked or not running; it unlocks when the person logs in there"
     )]
     Locked,
     #[error("the system could not seal or open the signing key")]
@@ -97,7 +97,7 @@ mod linux {
     };
     use secrecy::ExposeSecret as _;
     use sheprd_client::commit_key;
-    use sheprd_credentials::{keyring_read, keyring_save, keyring_unlocked};
+    use sheprd_credentials::quiet;
     use std::{
         fs,
         io::{Read as _, Write as _},
@@ -157,6 +157,13 @@ mod linux {
         matches!(commit_key::held(dir), Ok(Some(held)) if held.protection == Some(Protection::Keyring))
     }
 
+    fn locked(error: quiet::Error) -> Error {
+        match error {
+            quiet::Error::Locked => Error::Locked,
+            quiet::Error::Keyring(error) => error.into(),
+        }
+    }
+
     fn remove_sealed(dir: &Path) -> Result<(), Error> {
         match fs::remove_file(dir.join(FILE)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
@@ -169,10 +176,7 @@ mod linux {
             if !in_keyring(dir) {
                 return Ok(());
             }
-            if !keyring_unlocked() {
-                return Err(Error::Locked);
-            }
-            Ok(keyring_save(SERVICE, LABEL, None, self.account())?)
+            quiet::save(SERVICE, LABEL, None, self.account()).map_err(locked)
         }
     }
 
@@ -182,7 +186,7 @@ mod linux {
             if sealed.is_ok_and(|opened| opened == b"probe") {
                 return Some(Protection::Tpm);
             }
-            keyring_unlocked().then_some(Protection::Keyring)
+            quiet::unlocked().then_some(Protection::Keyring)
         }
 
         fn save(&self, dir: &Path, seed: &SecretString) -> Result<Protection, Error> {
@@ -191,24 +195,14 @@ mod linux {
                 replace(dir, FILE, &sealed)?;
                 return Ok(Protection::Tpm);
             }
-            if !keyring_unlocked() {
-                return Err(if in_keyring(dir) {
-                    Error::Locked
-                } else {
-                    Error::Unsupported
-                });
-            }
-            keyring_save(SERVICE, LABEL, Some(seed), self.account())?;
+            quiet::save(SERVICE, LABEL, Some(seed), self.account()).map_err(locked)?;
             remove_sealed(dir)?;
             Ok(Protection::Keyring)
         }
 
         fn read(&self, dir: &Path) -> Result<Option<SecretString>, Error> {
             if in_keyring(dir) {
-                if !keyring_unlocked() {
-                    return Err(Error::Locked);
-                }
-                return Ok(keyring_read(SERVICE, self.account())?);
+                return quiet::read(SERVICE, self.account()).map_err(locked);
             }
             let sealed = match fs::read(dir.join(FILE)) {
                 Ok(sealed) => sealed,

@@ -336,6 +336,14 @@ fn the_commit_signing_key_is_made_copied_and_removed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("vault-commit-computers").is_none());
 }
 
+/// A second app beside the one that keeps the key offers no button.
+#[gpui::test]
+fn an_app_that_does_not_manage_the_key_says_so(cx: &mut TestAppContext) {
+    let (_view, cx, _vault) = page(cx);
+    assert!(cx.debug_bounds("vault-commit-key").is_some());
+    assert!(cx.debug_bounds("vault-commit-create").is_none());
+}
+
 #[test]
 fn a_computers_row_says_whether_it_may_have_the_key() {
     use crate::{
