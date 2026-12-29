@@ -115,6 +115,31 @@ fn direct_tcp_probe_succeeds_for_ssh_banner_and_rejects_non_ssh() {
     let rtt = probe_direct_tcp("127.0.0.1", bad_port, Duration::from_secs(2));
     bad_server.join().unwrap();
     assert_eq!(rtt, RouteProbeOutcome::Unreachable);
+
+    // Accepted by the system, but the server never gets to answer.
+    let busy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    let rtt = probe_direct_tcp("127.0.0.1", busy_port, Duration::from_millis(300));
+    assert_eq!(rtt, RouteProbeOutcome::Busy);
+}
+
+#[test]
+fn a_silent_direct_route_is_busy_only_once_accepted_and_still_waiting() {
+    let accepted = format!("{}\n", relay_host::LOCAL_HOST_ACCEPTED);
+    assert_eq!(silence(&accepted, true), RouteProbeOutcome::Busy);
+    // It ended: another machine at that address, or no SSH server.
+    assert_eq!(silence(&accepted, false), RouteProbeOutcome::Unreachable);
+    assert_eq!(silence("", true), RouteProbeOutcome::Unreachable);
+    // One address took it and failed while another was still being tried.
+    let dropped = format!("{accepted}{}\n", relay_host::LOCAL_HOST_DROPPED);
+    assert_eq!(silence(&dropped, true), RouteProbeOutcome::Unreachable);
+    let second = format!("{dropped}{accepted}");
+    assert_eq!(silence(&second, true), RouteProbeOutcome::Busy);
+    let refused = format!("{}\r\n", relay_host::LOCAL_NETWORK_REFUSED);
+    assert_eq!(
+        silence(&refused, true),
+        RouteProbeOutcome::LocalNetworkDenied
+    );
 }
 
 #[test]
