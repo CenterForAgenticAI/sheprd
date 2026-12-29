@@ -165,7 +165,7 @@ impl SheprdWindow {
             return Err(crate::chat::StartError::NotConnected);
         };
         let target_scope = scope(endpoint);
-        if self.core_terminals.lacks_core(&Host::of(&target_scope)) {
+        if self.needs_missing_core(&target_scope) {
             self.show_flash(
                 Flash::warning(fl!("core-terminals-workspaces-need-core")),
                 cx,
@@ -222,7 +222,7 @@ impl SheprdWindow {
             return Ok(None);
         };
         let target_scope = scope(&self.endpoints[endpoint_index]);
-        if self.core_terminals.lacks_core(&Host::of(&target_scope)) {
+        if self.needs_missing_core(&target_scope) {
             self.show_flash(
                 Flash::warning(fl!("core-terminals-workspaces-need-core")),
                 cx,
@@ -312,7 +312,7 @@ impl SheprdWindow {
         matches!(
             self.config.terminal_backend,
             crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
-        ) || self.config.herdr_2_terminals
+        ) || self.config.herdr_2_terminals && !self.core_terminals.lacks_core(&Host::Local)
             || live.missing_installation
     }
 
@@ -540,6 +540,13 @@ impl SheprdWindow {
         Some(id)
     }
 
+    /// Whether terminals of a kept workspace on `scope`'s host would run in a
+    /// herdr-core it lacks. tmux and Sheprd terminals need none.
+    fn needs_missing_core(&self, scope: &Scope) -> bool {
+        self.kept_space_provider() == crate::config::TerminalBackend::Core
+            && self.core_terminals.lacks_core(&Host::of(scope))
+    }
+
     /// Keeps a new workspace on the selected host, named for `label`, else
     /// its folder, without bringing it to the front.
     fn keep_workspace(
@@ -548,7 +555,7 @@ impl SheprdWindow {
         cwd: Option<&Path>,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        if self.core_terminals.lacks_core(&Host::of(&scope_of(self))) {
+        if self.needs_missing_core(&scope_of(self)) {
             self.show_flash(
                 Flash::warning(fl!("core-terminals-workspaces-need-core")),
                 cx,

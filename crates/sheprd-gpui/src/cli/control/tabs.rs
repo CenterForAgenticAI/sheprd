@@ -146,9 +146,11 @@ pub enum MachineCommand {
         name: String,
         timeout: u64,
     },
+    /// Types `text`, or what is piped in when there is none, which keeps it
+    /// out of the process list.
     Type {
         name: String,
-        text: String,
+        text: Option<String>,
     },
     Key {
         name: String,

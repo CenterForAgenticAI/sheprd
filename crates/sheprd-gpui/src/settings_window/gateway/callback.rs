@@ -67,6 +67,7 @@ pub(in crate::settings_window) fn return_page(record: &Record) -> ReturnPage {
             other_server: fl!("settings-mcp-page-other-server"),
             open: fl!("settings-mcp-page-open"),
         },
+        ..ReturnPage::default()
     }
 }
 

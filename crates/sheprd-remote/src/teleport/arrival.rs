@@ -57,6 +57,7 @@ impl Receipt {
             warnings: Vec::new(),
             source_retired: false,
             chats: Vec::new(),
+            ignored_files: 0,
         }
     }
 

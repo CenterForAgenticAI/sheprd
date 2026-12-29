@@ -115,6 +115,15 @@ impl Completion<'_> {
         }
     }
 
+    /// What to say of a command sent now, which waits for the running turn:
+    /// the chat queues it, as an agent runs a command only in its own turn.
+    pub(super) fn waits(self, transcript: &Transcript) -> Option<String> {
+        (matches!(self, Self::Command(_))
+            && self.category() == Category::Commands
+            && transcript.status == Status::Working)
+            .then(|| fl!("chat-shortcuts-palette-wait"))
+    }
+
     pub(super) fn unavailable(self, chat: &ChatPane, cx: &App) -> Option<String> {
         let Self::Command(command) = self else {
             return None;
@@ -123,9 +132,6 @@ impl Completion<'_> {
             return None;
         }
         let transcript = chat.session.transcript();
-        if transcript.status == Status::Working {
-            return Some(fl!("chat-shortcuts-palette-wait"));
-        }
         if transcript.agent.eq_ignore_ascii_case("codex")
             && matches!(command.name.as_str(), "review" | "compact")
         {

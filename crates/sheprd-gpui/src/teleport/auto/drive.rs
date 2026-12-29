@@ -4,7 +4,7 @@
 //! decision to make it, and starts once that is saved.
 
 use super::{
-    History, Move, Request, Stay, Worktree, decide,
+    History, Move, Request, Stay, Worktree, consent, decide,
     ledger::{Entry, Stage},
     mover::{Ending, Note, Order, Running, stand},
     queue::{self, Check, Full, Queue, Queued, Saving, State, Subject, Terms},
@@ -43,7 +43,7 @@ const MISSING: Duration = Duration::from_secs(60);
 /// How long a recorded move waits to be saved, a few tries, before it is
 /// given up.
 const SAVE_WAIT: Duration = Duration::from_secs(10);
-const WAITING: State = State::Waiting {
+pub(super) const WAITING: State = State::Waiting {
     idle: None,
     after: None,
 };
@@ -66,7 +66,7 @@ pub(crate) struct Target {
 }
 
 /// What a move does next.
-enum Next {
+pub(super) enum Next {
     Keep,
     End(Reason),
     Finish(Ending),
@@ -169,10 +169,13 @@ impl SheprdWindow {
             return Next::End(Stay::Off.into());
         }
         if let Some((id, label)) = &queued.terms.host
-            && !self.config.teleport.allows(id)
+            && self.config.teleport.refuses(id)
         {
             let host = label.clone();
             return Next::End(Reason::NotAllowed { host });
+        }
+        if let Some(next) = consent::step_question(queued, &self.config.teleport, now, cx) {
+            return next;
         }
         if now >= queued.until {
             return Next::End(Reason::Expired);
@@ -252,7 +255,7 @@ impl SheprdWindow {
                 }
                 let sampling = check.sampling;
                 match self.auto_target(&queued.subject, &queued.terms, sampling, &standing, cx) {
-                    Err(reason) => Next::End(reason),
+                    Err(reason) => consent::wants_answer(queued, reason, now, cx),
                     Ok(target) => {
                         match self.record_auto_move(queued, seen.index, target, now, cx) {
                             Ok(saving) => {
@@ -265,7 +268,7 @@ impl SheprdWindow {
                     }
                 }
             }
-            State::Saving(_) | State::Moving(_) => Next::Keep,
+            State::Asking(_) | State::Saving(_) | State::Moving(_) => Next::Keep,
         }
     }
 

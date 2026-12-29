@@ -87,3 +87,17 @@ fn a_prompt_the_agent_never_got_is_not_passed_on() {
     );
     assert!(harness.prompts.borrow().is_empty());
 }
+
+/// The pane and its tab keep the name the person's own words gave them.
+#[test]
+fn an_update_sheprd_sent_names_nothing() {
+    let mut harness = ready();
+    let id = prompt(&mut harness, 0, "finish webhooks");
+    harness.respond(id, json!({"stopReason": "end_turn"}));
+    let update = format!(
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
+        sheprd_chat_protocol::Automatic::PullRequests.header()
+    );
+    prompt(&mut harness, 0, &update);
+    assert_eq!(*harness.prompts.borrow(), ["finish webhooks"]);
+}

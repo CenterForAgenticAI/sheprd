@@ -37,6 +37,14 @@ muted until you point at them. **OpenCode** uses the terminal's font, draws
 prompts and open tool calls as tinted blocks behind a bar, folds finished calls
 to one line, and adds a status row under the composer.
 
+When Sheprd wakes the agent itself, with news of a pull request the chat
+watches or a report from an agent it started, the turn starts with one line
+rather than a message: an icon, `#7 · A check failed`, and when it ended.
+**Timeline** sets it on its line; the other layouts draw it as a divider.
+Updates that say only that more checks passed share one line with their count.
+Click a line for the replies, **Open pull request** and **Full text**. A turn
+that failed, changed files or shows a card never folds away.
+
 Once your prompt scrolls away, every layout pins it over the top of the
 conversation, drawn in that layout's style and cut to two lines. Reading back
 through earlier turns pins the prompt of the turn you are in. Click it to go to
@@ -310,6 +318,27 @@ Use whole minutes, or `0` to disable automatic sleep.
 On all hosts, an idle chat releases the replay log and cached image copies
 after five minutes. Reconnecting clients can request a snapshot or delta.
 The live transcript and image locations remain available.
+
+### Moving to an installed update
+
+A chat runs the `sheprd-acp` it was started with. When a Sheprd update on
+Linux replaces that file, a native Claude or Codex chat moves to the new
+program once it is idle: it rests for two to four minutes, its agent goes to
+sleep as above, and the new program takes the chat over in the same pane. The
+conversation, pictures, panels, pull requests and settings stay, clients
+reconnect by themselves, and the agent starts with the next prompt.
+
+A chat waits on the old program while it could lose something: everything that
+keeps an agent awake, and also a watched pull request or CPU wait, unsent text
+in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
+has not reported to the chat that started it. Chats that never sleep stay on
+the program they were started with until they are closed: those with
+`SHEPRD_CHAT_HIBERNATE_MINUTES=0`, with extra agent arguments or MCP servers,
+and chats on macOS and Windows. So does one started from a folder named after
+its version, where an update replaces no file. Local builds never move, so
+rebuilding a working copy restarts nothing. The new program must first answer
+`--version`; if it cannot read what the chat left, it continues the agent's
+session as a restored chat does.
 
 ## Resuming an earlier session
 
@@ -1025,6 +1054,8 @@ and a choice from slash completion replaces the query. Next chips send in one
 click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
 keeps the **+** menu open. Cmd/Ctrl-Enter does the same for a selected shortcut
 above **Attach files** or in the **Text shortcuts** submenu.
+While the agent works, commands stay in the list, marked **Queued until this
+turn finishes**: send one and it waits in the queue, then runs in a turn of its own.
 When the agent offers a model picker and no `/model` command, that row
 opens the native picker while idle.
 

@@ -135,14 +135,14 @@ private fun PaletteRow(row: ComposerChoice, busy: Boolean, sends: Boolean = fals
             else -> Icons.Outlined.Terminal
         }
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = Tokens.Size.tapTargetAndroid).clickable(enabled = !waiting, onClick = onClick)
+    Row(Modifier.fillMaxWidth().heightIn(min = Tokens.Size.tapTargetAndroid).clickable(onClick = onClick)
         .padding(vertical = Tokens.Space.m), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
-        Icon(icon, null, tint = if (waiting) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f)) {
             Text(row.title, fontWeight = FontWeight.SemiBold, fontFamily = if (row.tab == Tab.Commands) FontFamily.Monospace else null)
             if (waiting || row.detail.isNotBlank()) Text(
-                if (waiting) "Available when this turn finishes" else row.detail, maxLines = 2,
+                if (waiting) row.queuedDetail else row.detail, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

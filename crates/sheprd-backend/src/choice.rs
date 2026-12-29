@@ -1,5 +1,4 @@
-/// The user's choice for new terminals. With no explicit
-/// choice the older herdr_2_terminals setting still selects Herdr 1 or 2.
+/// What runs a terminal. A settings file names one as a [`SavedBackend`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TerminalBackend {
     #[serde(rename = "herdr")]
@@ -17,11 +16,13 @@ impl TerminalBackend {
         self != Self::Tmux || tmux
     }
 
-    /// An unavailable backend falls back to the pre-selector preference.
-    pub fn selected(choice: Option<Self>, legacy_core: bool, tmux: bool) -> Self {
+    /// The backend for new terminals: `choice`, else Herdr 2, as for one this
+    /// build cannot run. The older `herdr_2_terminals` is not asked: true is
+    /// the default now, and false is what every settings file was written with.
+    pub fn selected(choice: Option<Self>, tmux: bool) -> Self {
         choice
             .filter(|backend| backend.available(tmux))
-            .unwrap_or(if legacy_core { Self::Core } else { Self::Herdr })
+            .unwrap_or(Self::Core)
     }
 
     pub fn owner(id: &crate::TerminalId) -> Self {
@@ -46,6 +47,45 @@ impl TerminalBackend {
             Self::Core => "herdr-core",
             Self::Tmux => "tmux",
             Self::Sheprd => "sheprd",
+        }
+    }
+}
+
+/// `terminal_backend` as a settings file holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SavedBackend {
+    /// Herdr 1, saved before Herdr 2 became the default. It asks for nothing
+    /// now, so its users move to Herdr 2 where a host has it.
+    #[serde(rename = "herdr")]
+    OldHerdr1,
+    /// Herdr 1, chosen since.
+    #[serde(rename = "herdr-1")]
+    Herdr1,
+    #[serde(rename = "herdr-core")]
+    Core,
+    #[serde(rename = "tmux")]
+    Tmux,
+    #[serde(rename = "sheprd")]
+    Sheprd,
+}
+
+impl SavedBackend {
+    /// The backend the user chose, if this still says one.
+    pub fn choice(self) -> Option<TerminalBackend> {
+        match self {
+            Self::OldHerdr1 => None,
+            Self::Herdr1 => Some(TerminalBackend::Herdr),
+            Self::Core => Some(TerminalBackend::Core),
+            Self::Tmux => Some(TerminalBackend::Tmux),
+            Self::Sheprd => Some(TerminalBackend::Sheprd),
+        }
+    }
+
+    /// The value that saves a choice of `backend`.
+    pub fn name(backend: TerminalBackend) -> &'static str {
+        match backend {
+            TerminalBackend::Herdr => "herdr-1",
+            other => other.name(),
         }
     }
 }

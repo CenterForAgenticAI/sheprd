@@ -309,6 +309,8 @@ data class Home(
         val questions: Int = 0,
         @SerialName("last_text") val lastText: String? = null,
         @SerialName("first_prompt") val firstPrompt: String? = null,
+        /** The update Sheprd sent that woke the latest turn; absent when the person's own prompt did. */
+        val update: UpdateDigest? = null,
         @SerialName("row_summary") val rowSummary: RowSummary? = null,
         @SerialName("turn_started_ms") val turnStartedMs: Long? = null,
         @SerialName("last_turn_ended_ms") val lastTurnEndedMs: Long? = null,

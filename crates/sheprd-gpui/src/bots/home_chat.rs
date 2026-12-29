@@ -399,7 +399,7 @@ impl SheprdWindow {
         extra_prompt: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.focus_chat_pane_by_id(&pane_id, cx);
+        self.navigate(crate::NavigationTarget::Pane(&pane_id), cx);
         self.focus_chat_surface(&pane_id, cx);
 
         let slug = detail.config.slug.clone();

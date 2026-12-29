@@ -210,6 +210,18 @@ fn a_phone_scans_claims_and_is_allowed(cx: &mut TestAppContext) {
         cx.opened_url().as_deref(),
         Some("https://sheprd.org/testflight/")
     );
+    // The Android app's page has a link and a key of its own.
+    let android = cx.debug_bounds("remote-pair-get-android-app").unwrap();
+    cx.simulate_click(android.center(), Modifiers::default());
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://sheprd.org/android/")
+    );
+    cx.simulate_keystrokes("enter a");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://sheprd.org/android/")
+    );
     assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
     CLAIMED.store(true, Ordering::SeqCst);
     wait(cx);

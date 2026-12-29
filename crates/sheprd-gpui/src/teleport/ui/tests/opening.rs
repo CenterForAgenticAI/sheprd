@@ -17,6 +17,7 @@ fn a_moves_herdr_2_tabs_open_in_the_destination_workspace(cx: &mut TestAppContex
     let tabs = vec![split, Panes::single(id("t7"))];
     let outcome = Outcome {
         chats: Vec::new(),
+        ignored_files: 0,
         source_retired: true,
         endpoint_id: "buildbox".into(),
         workspace: Landed::Workspace("w9".into()),
@@ -62,6 +63,7 @@ fn another_window_finishes_a_move_whose_window_closed(cx: &mut TestAppContext) {
     });
     let outcome = || Outcome {
         chats: Vec::new(),
+        ignored_files: 0,
         source_retired: true,
         endpoint_id: "buildbox".into(),
         workspace: Landed::Workspace("w9".into()),

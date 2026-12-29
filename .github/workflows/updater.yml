@@ -37,7 +37,7 @@ permissions: {}
 # left another run queued, and stale ones delayed release builds for hours.
 concurrency:
   group: updater-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   rust-harness:

@@ -407,8 +407,8 @@ impl Prepared {
 
     /// Apply before `update`: folded records contribute only their visible
     /// label/gist, never undisclosed source text between selected messages.
-    pub(super) fn set_inspected_tool(&mut self, id: Option<EntryId>) {
-        self.text.inspected_tool = id;
+    pub(super) fn set_folds(&mut self, tool: Option<EntryId>, hidden: HashSet<EntryId>) {
+        (self.text.inspected_tool, self.text.hidden) = (tool, hidden);
     }
 
     pub(crate) fn set_expanded(&mut self, expanded: &HashSet<EntryId>) {

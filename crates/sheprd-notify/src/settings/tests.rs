@@ -166,3 +166,15 @@ fn a_setup_from_before_delivery_keeps_what_herdr_chose() {
         Delivery::Off
     );
 }
+
+#[test]
+fn keeping_the_app_running_needs_the_service_without_notifications() {
+    let off = Config::parse("keep_running = false\n[notifications]\ndelivery = 'off'").unwrap();
+    assert!(!off.keep_running() && !off.wants_service());
+    // On unless turned off, except on Windows, where nothing starts the app.
+    let kept = Config::parse("[notifications]\ndelivery = 'off'").unwrap();
+    assert_eq!(kept.keep_running(), cfg!(not(windows)));
+    assert_eq!(kept.wants_service(), cfg!(not(windows)));
+    assert_eq!(Config::default().keep_running(), cfg!(not(windows)));
+    assert!(!kept.notifications.background());
+}

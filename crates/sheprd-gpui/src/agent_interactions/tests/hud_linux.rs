@@ -30,6 +30,7 @@ fn sample_interaction(directive: BlockDirective, body: &str) -> ActiveInteractio
         id: "hud-test".to_owned(),
         source: SourceKey {
             window_id: None,
+            endpoint_id: None,
             pane_id: None,
         },
         agent_label: "Agent".to_owned(),

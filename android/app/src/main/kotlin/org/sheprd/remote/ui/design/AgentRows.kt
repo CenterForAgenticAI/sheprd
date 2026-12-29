@@ -61,6 +61,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.sheprd.model.ChatDetailKind
+import org.sheprd.remote.ui.chat.color
+import org.sheprd.remote.ui.chat.icon
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatRowState
 import org.sheprd.model.ChatRowStatus
@@ -432,6 +434,21 @@ fun ChatAgentRow(
                 }
             }
 
+            RowText.update(item)?.let { update ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                ) {
+                    Icon(update.icon, contentDescription = null, tint = update.color, modifier = Modifier.size(Tokens.Icon.xs))
+                    Text(
+                        text = update.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (update.failed) update.color else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             IconPrefixedPreview(
                 icon = detailIcon,
                 text = detail.text,

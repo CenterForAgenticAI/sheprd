@@ -356,7 +356,7 @@ fn dial(endpoint: &Endpoint) -> Result<Core> {
 
 /// The first `herdr-core` on `PATH`, where installers put it, or beside
 /// this executable, as a release bundles it.
-fn find() -> Option<PathBuf> {
+pub(crate) fn find() -> Option<PathBuf> {
     let name = sheprd_core_client::PROGRAM;
     let path = login_env::path()
         .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())

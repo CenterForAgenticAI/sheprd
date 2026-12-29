@@ -96,6 +96,7 @@ pub(super) fn app(command: AppCommand, context: &Context) -> crate::Result<Outpu
     context.act(
         Request::App,
         match command {
+            AppCommand::Start => return super::open::start(),
             AppCommand::Focus => AppOp::Focus,
             AppCommand::Hide => AppOp::Hide,
             AppCommand::Quit => AppOp::Quit,

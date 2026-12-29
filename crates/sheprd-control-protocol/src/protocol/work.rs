@@ -159,6 +159,11 @@ pub enum WorkOp {
     TeleportCancel {},
     /// Open the fan-out dialog with this prompt and these agents.
     FanOut(FanOutRequest),
+    /// Start a chat from a terminal on another host ([`remote`]). A caller
+    /// on the app's own computer sends the chat request itself.
+    Chat {
+        chat: Box<super::chat::ChatOp>,
+    },
     /// Read-only listing of tabs strictly in the caller's workspace and host.
     Tabs {},
     /// Close only Herdr 2 terminal tabs in the caller's workspace and host
@@ -414,6 +419,7 @@ impl WorkOp {
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
             Self::ClosedList { .. } | Self::ClosedForget(_) => closed::CHECK_WAIT_SECONDS,
             Self::SpaceCreate { .. } => SPACE_CREATE_WAIT_SECONDS,
+            Self::Chat { chat } => chat.wait_seconds(),
             Self::TeleportAuto(auto) if auto.waits() => teleport::DECIDE_WAIT_SECONDS,
             _ => 0,
         }

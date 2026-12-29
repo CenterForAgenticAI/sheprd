@@ -6,7 +6,7 @@
 //! works on a turn. The composer is a round field with the attach button
 //! before it and send inside it.
 
-use super::{ChatLayout, ComposerParts, CopyPlacement, Look, Row, Side, UpdateFold, summary_row};
+use super::{ChatLayout, ComposerParts, CopyPlacement, Look, Row, Side, summary_row};
 use crate::config::mix;
 use crate::i18n::fl;
 use gpui::{prelude::*, *};
@@ -144,10 +144,6 @@ impl ChatLayout for IMessage {
                 .pt(px(4.))
                 .child(button),
         }
-    }
-
-    fn update_fold(&self) -> UpdateFold {
-        UpdateFold::List
     }
 
     /// Prose takes the bubble's own text color.

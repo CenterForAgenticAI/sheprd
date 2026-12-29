@@ -8,7 +8,10 @@ background checks highlight **Update available** in the status bar and wait
 for approval in the App Updates window. Enabling **Settings > General >
 Automatically install updates** lets Sheprd download, install, and restart
 automatically with the same signature and digest checks. Updating the GUI
-must not stop or upgrade the daemon or its terminals. Virtual machines on a Mac
+must not stop or upgrade the daemon or its terminals. Idle chats on Linux move to
+the installed build by themselves (see
+[Moving to an installed update](rich-chat.md#moving-to-an-installed-update)).
+Virtual machines on a Mac
 also keep running: `sheprd-vm`, a launch agent, owns them. An updated
 `sheprd-vm` takes over once its last machine has stopped, or, when the new app
 cannot talk to the old one, after it has saved or shut down its machines.

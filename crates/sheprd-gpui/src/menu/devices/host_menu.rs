@@ -16,6 +16,7 @@ use crate::{
 #[cfg(feature = "cloud")]
 use actions::CLOUD_ACTIONS;
 use actions::{Action, LOCAL_ACTIONS, LOCAL_ACTIONS_WITH_REMOTES, SSH_ACTIONS};
+pub(crate) use app::HostApp;
 use gpui::{prelude::*, *};
 use sheprd_client::ConnectTarget;
 
@@ -278,6 +279,7 @@ impl SheprdWindow {
         self.menu.host = Some(menu);
         if is_ssh {
             self.probe_host_routes(id, false);
+            self.check_host_app(id, cx);
         }
     }
 
@@ -317,6 +319,11 @@ impl SheprdWindow {
                 self.menu.page = Some(Page::RenameDevice);
             }
             Action::Route => self.open_device_routes(cx),
+            Action::App => {
+                if let Some(id) = self.menu.host.as_ref().map(|host| host.id.clone()) {
+                    self.start_host_app(&id, cx);
+                }
+            }
             Action::Mute => {
                 if let Some(id) = self.menu.host.as_ref().map(|host| host.id.clone()) {
                     let muted = crate::notification_mutes::Mutes::of(cx)
@@ -753,6 +760,7 @@ mod destroy;
 #[cfg(feature = "cloud")]
 use destroy::remove_label;
 mod actions;
+mod app;
 mod forwards;
 mod rename;
 mod routes;

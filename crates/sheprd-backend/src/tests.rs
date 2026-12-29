@@ -42,6 +42,33 @@ fn a_saved_terminal_id_is_checked_on_load() {
 }
 
 #[test]
+fn new_terminals_use_herdr_2_unless_another_backend_is_chosen() {
+    use TerminalBackend::{Core, Herdr, Tmux};
+    assert_eq!(TerminalBackend::selected(None, true), Core);
+    assert_eq!(TerminalBackend::selected(Some(Herdr), true), Herdr);
+    assert_eq!(TerminalBackend::selected(Some(Tmux), true), Tmux);
+    assert_eq!(TerminalBackend::selected(Some(Tmux), false), Core);
+}
+
+#[test]
+fn only_an_old_herdr_1_choice_is_dropped_from_a_settings_file() {
+    use TerminalBackend::{Core, Herdr, Sheprd, Tmux};
+    let read = |name: &str| {
+        serde_json::from_value::<SavedBackend>(name.into())
+            .unwrap()
+            .choice()
+    };
+    assert_eq!(read("herdr"), None);
+    for backend in [Core, Herdr, Sheprd, Tmux] {
+        assert_eq!(read(SavedBackend::name(backend)), Some(backend));
+    }
+    // What the other backends were saved as still reads the same.
+    for backend in [Core, Sheprd, Tmux] {
+        assert_eq!(SavedBackend::name(backend), backend.name());
+    }
+}
+
+#[test]
 fn sheprd_terminal_ids_and_choices_roundtrip() {
     let sheprd_id = TerminalId::new("sheprd-0123456789abcdef0123456789abcdef").unwrap();
     assert!(sheprd_id.is_sheprd());
@@ -72,7 +99,7 @@ fn sheprd_terminal_ids_and_choices_roundtrip() {
     assert_eq!(TerminalBackend::Sheprd.name(), "sheprd");
     assert!(TerminalBackend::Sheprd.available(false));
     assert_eq!(
-        TerminalBackend::selected(Some(TerminalBackend::Sheprd), false, false),
+        TerminalBackend::selected(Some(TerminalBackend::Sheprd), false),
         TerminalBackend::Sheprd
     );
     let json = serde_json::to_string(&TerminalBackend::Sheprd).unwrap();
