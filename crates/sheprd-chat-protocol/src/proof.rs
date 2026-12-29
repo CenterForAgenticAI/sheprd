@@ -12,6 +12,7 @@
 mod command;
 mod place;
 mod shell;
+mod variables;
 
 use self::{
     command::{Found, Step},
@@ -110,11 +111,7 @@ impl Proof {
                 continue;
             }
             let steps = steps(tool);
-            let alone = steps
-                .iter()
-                .filter(|step| matches!(step, Step::Check(_)))
-                .count()
-                == 1;
+            let beside = Beside::of(&steps);
             for step in steps.into_iter().rev() {
                 match step {
                     Step::Edit => {
@@ -126,7 +123,7 @@ impl Proof {
                     Step::Check(_) if changed => proof.earlier = true,
                     Step::Check(found) => events.push(Event::Run(Run {
                         check: found.check,
-                        outcome: ended(tool, &found, alone),
+                        outcome: ended(tool, &found, beside),
                         suspect: tool.status == ToolStatus::Failed,
                         words: found.words,
                     })),
@@ -260,8 +257,38 @@ fn steps(tool: &Tool) -> Vec<Step> {
     command::steps(script, cut)
 }
 
-/// How `found` ended; `alone` when `tool` ran no other check.
-fn ended(tool: &Tool, found: &Found, alone: bool) -> Outcome {
+/// Which other checks a call ran beside one, for whose its output is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    None,
+    /// Only ones that never print how many tests passed, beside one run of
+    /// tests: such a count is of those.
+    Countless,
+    Others,
+}
+
+impl Beside {
+    fn of(steps: &[Step]) -> Self {
+        let checks = || {
+            steps.iter().filter_map(|step| match step {
+                Step::Check(found) => Some(found),
+                Step::Edit | Step::Move(_) | Step::Unknown => None,
+            })
+        };
+        if checks().count() == 1 {
+            return Self::None;
+        }
+        let mut counting = checks().filter(|found| !found.countless);
+        match (counting.next(), counting.next()) {
+            (Some(found), None) if found.check == Check::Tests => Self::Countless,
+            _ => Self::Others,
+        }
+    }
+}
+
+/// How `found` ended, with these run `beside` it in `tool`.
+fn ended(tool: &Tool, found: &Found, beside: Beside) -> Outcome {
+    let alone = beside == Beside::None;
     match tool.status {
         ToolStatus::Pending | ToolStatus::InProgress => Outcome::Running,
         // Left in the background, its status is only that it started.
@@ -269,15 +296,20 @@ fn ended(tool: &Tool, found: &Found, alone: bool) -> Outcome {
         ToolStatus::Completed if found.decides => Outcome::Passed,
         // One of several failed, or what followed the check did.
         ToolStatus::Failed if alone && found.last => Outcome::Failed,
-        ToolStatus::Completed | ToolStatus::Failed if alone => printed(tool),
+        ToolStatus::Completed | ToolStatus::Failed if alone => printed(tool, true),
+        ToolStatus::Completed if beside == Beside::Countless && found.check == Check::Tests => {
+            printed(tool, false)
+        }
         ToolStatus::Completed | ToolStatus::Failed => Outcome::Unknown,
     }
 }
 
 /// How `tool`'s output says its check ended, a failure in any of it first.
-fn printed(tool: &Tool) -> Outcome {
+/// `alone` is whether an error in it can be of no other check.
+fn printed(tool: &Tool, alone: bool) -> Outcome {
     let script = tool.command();
-    let mut outcome = Outcome::Unknown;
+    let mut passed = false;
+    let mut unclear = false;
     for content in &tool.content {
         // The command itself may lead its output.
         let ToolContent::Text { text } = content else {
@@ -287,12 +319,18 @@ fn printed(tool: &Tool) -> Outcome {
             continue;
         }
         match said(text) {
-            Some(Outcome::Failed) => return Outcome::Failed,
-            Some(said) => outcome = said,
+            Some(Said::Failed) => return Outcome::Failed,
+            Some(Said::Error) if alone => return Outcome::Failed,
+            Some(Said::Error) => unclear = true,
+            Some(Said::Passed) => passed = true,
             None => {}
         }
     }
-    outcome
+    if passed && !unclear {
+        Outcome::Passed
+    } else {
+        Outcome::Unknown
+    }
 }
 
 fn in_background(tool: &Tool) -> bool {
@@ -302,25 +340,37 @@ fn in_background(tool: &Tool) -> bool {
     })
 }
 
+/// What a call's output says of its checks.
+enum Said {
+    /// Something in it failed, though maybe not the tests.
+    Error,
+    /// Tests failed.
+    Failed,
+    Passed,
+}
+
 /// How a check's own output says it ended, when it does.
-fn said(output: &str) -> Option<Outcome> {
+fn said(output: &str) -> Option<Said> {
+    let mut error = false;
     let mut passed = false;
     for line in output.lines().rev().take(200) {
         let line = line.trim().to_ascii_lowercase();
         let failed = line.starts_with("test result: failed")
-            || line.starts_with("error:")
-            || line.starts_with("error[")
             || line.starts_with("failed ")
             || count_before(&line, "failed").is_some_and(|count| count > 0)
             || count_before(&line, "failing").is_some_and(|count| count > 0);
         if failed {
-            return Some(Outcome::Failed);
+            return Some(Said::Failed);
         }
+        error |= line.starts_with("error:") || line.starts_with("error[");
         passed |= line.starts_with("test result: ok")
             || count_before(&line, "passed").is_some_and(|count| count > 0)
             || count_before(&line, "passing").is_some_and(|count| count > 0);
     }
-    passed.then_some(Outcome::Passed)
+    if error {
+        return Some(Said::Error);
+    }
+    passed.then_some(Said::Passed)
 }
 
 /// The number right before `word`, as in "3 failed".

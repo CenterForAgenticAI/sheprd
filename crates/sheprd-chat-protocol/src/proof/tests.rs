@@ -1,6 +1,9 @@
 use super::*;
 use crate::{Entry, EntryId};
 
+mod tools;
+mod variables;
+
 fn transcript(tools: Vec<Tool>) -> Transcript {
     Transcript {
         entries: tools

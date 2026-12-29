@@ -7,7 +7,14 @@
 use super::{
     Check, is_prose,
     shell::{self, Part, Then, Write},
+    variables::Variables,
 };
+
+/// Words of the shell's own grammar, and its built-in commands, that a
+/// command follows.
+pub(super) const KEYWORDS: [&str; 12] = [
+    "!", "{", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while",
+];
 
 /// One thing a command did, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +37,9 @@ pub(super) struct Found {
     pub(super) decides: bool,
     /// Whether nothing runs after it, so the command's failure is its own.
     pub(super) last: bool,
+    /// Whether it never prints how many tests passed, so that such a count
+    /// beside it is of another check.
+    pub(super) countless: bool,
     /// What it ran, to tell the same check run again from one of other code.
     pub(super) words: String,
 }
@@ -40,8 +50,10 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
     let script = inner.as_deref().unwrap_or(script);
     let parts = shell::split(script);
     let pipefail = parts.first().is_some_and(sets_pipefail);
+    let variables = Variables::of(&parts);
     let mut steps = Vec::new();
     for (index, part) in parts.iter().enumerate() {
+        let part = &variables.fill(part, index);
         for inner in &part.inner {
             steps.extend(changes(inner));
         }
@@ -65,6 +77,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
                 check,
                 decides,
                 last: !cut && index + 1 == parts.len(),
+                countless: countless(&words, check),
                 words: words.join(" "),
             }));
             // Its output lands there once it looked at the code.
@@ -112,8 +125,8 @@ fn moves(words: &[&str], sure: bool) -> Option<Step> {
     Some(Step::Move(folder.map(str::to_owned)))
 }
 
-/// The words of `part`, a quoted one whole, with its quotes.
-fn words(part: &Part) -> Vec<&str> {
+/// The words of `part`, a quoted one whole, with its quotes when they matter.
+pub(super) fn words(part: &Part) -> Vec<&str> {
     let mut quote = None;
     let mut escaped = false;
     part.text
@@ -132,7 +145,24 @@ fn words(part: &Part) -> Vec<&str> {
             false
         })
         .filter(|word| !word.is_empty())
+        .map(plain)
         .collect()
+}
+
+/// `word` without quotes around it that change nothing, as in `"--fix"`.
+fn plain(word: &str) -> &str {
+    ['\'', '"']
+        .into_iter()
+        .find_map(|quote| word.strip_prefix(quote)?.strip_suffix(quote))
+        .filter(|inner| {
+            // Quoted, `A=1` is a command's name and gives nothing.
+            !inner.is_empty()
+                && !assigns(inner)
+                && inner
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "%+,-./:=@_".contains(c))
+        })
+        .unwrap_or(word)
 }
 
 /// `set -o pipefail`, or flags that end in `o` such as `set -euo pipefail`.
@@ -165,35 +195,54 @@ fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-fn unquoted(word: &str) -> &str {
+pub(super) fn unquoted(word: &str) -> &str {
     word.trim_matches(['\'', '"'])
 }
 
 /// `NAME=value` ahead of a command.
-fn assigns(word: &str) -> bool {
+pub(super) fn assigns(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     })
 }
 
-/// What `words` checks, looking through what only wraps the command.
-fn classify(words: &[&str]) -> Option<Check> {
+/// The command in `words`, past what only wraps it.
+fn unwrapped<'a, 'w>(words: &'a [&'w str]) -> Option<&'a [&'w str]> {
     let (first, rest) = words.split_first()?;
     // An assignment ahead of the command, as in `RUST_LOG=debug cargo test`.
     if assigns(first) {
-        return classify(rest);
+        return unwrapped(rest);
     }
-    let program = program(first);
-    match program {
-        "time" | "nice" | "command" | "exec" | "npx" | "bunx" | "env" => return classify(rest),
-        "timeout" | "gtimeout" => return classify(timed(rest)),
+    match program(first) {
+        "time" | "nice" | "command" | "exec" | "npx" | "bunx" | "env" => unwrapped(rest),
+        "timeout" | "gtimeout" => unwrapped(timed(rest)),
         // `sheprd chat rail run --name Tests -- cargo test`
         "sheprd" | "herdr-gpui" => {
             let at = rest.iter().position(|word| *word == "--")?;
-            return classify(&rest[at + 1..]);
+            unwrapped(&rest[at + 1..])
         }
-        _ => {}
+        _ => Some(words),
     }
+}
+
+/// Whether the `check` in `words` never prints a count of passed tests. A
+/// repository's own task, whatever its name, may run some.
+fn countless(words: &[&str], check: Check) -> bool {
+    matches!(check, Check::Build | Check::Lint)
+        && unwrapped(words)
+            .and_then(<[_]>::first)
+            .is_some_and(|first| {
+                matches!(
+                    program(first),
+                    "cargo" | "eslint" | "oxlint" | "rustfmt" | "tsc" | "tsrs"
+                )
+            })
+}
+
+/// What `words` checks, looking through what only wraps the command.
+fn classify(words: &[&str]) -> Option<Check> {
+    let (first, rest) = unwrapped(words)?.split_first()?;
+    let program = program(first);
     if rest.iter().any(|word| checks_nothing(unquoted(word))) {
         return None;
     }
@@ -257,7 +306,25 @@ fn classify(words: &[&str]) -> Option<Check> {
         "eslint" | "ruff" | "biome" | "clippy-driver" | "swiftlint" | "shellcheck" => {
             Some(Check::Lint)
         }
-        "tsc" | "mypy" | "pyright" => Some(Check::Build),
+        "oxlint" => {
+            let other = rest.iter().any(|word| {
+                let word = unquoted(word);
+                word.starts_with("--fix")
+                    || word.starts_with("--debug")
+                    || matches!(word, "--lsp" | "--print-config" | "--rules" | "-V")
+            });
+            (!other).then_some(Check::Lint)
+        }
+        // They read their flags in any case.
+        "tsc" | "tsrs" => {
+            let other = rest.iter().any(|word| {
+                ["--clean", "--listFilesOnly", "--showConfig", "-v"]
+                    .iter()
+                    .any(|flag| unquoted(word).eq_ignore_ascii_case(flag))
+            });
+            (!other).then_some(Check::Build)
+        }
+        "mypy" | "pyright" => Some(Check::Build),
         _ => None,
     }
 }
@@ -441,6 +508,7 @@ fn change(words: &[&str]) -> Option<Step> {
         "sed" | "perl" if in_place(rest) => Some(Step::Edit),
         "sed" => None,
         "patch" => Some(Step::Edit),
+        "mktemp" => (!makes_scratch(words)).then_some(Step::Unknown),
         "tee" => rest
             .iter()
             .filter(|word| !word.starts_with('-'))
@@ -469,6 +537,23 @@ fn change(words: &[&str]) -> Option<Step> {
                 .then_some(Step::Unknown)
         }
         _ => Some(Step::Unknown),
+    }
+}
+
+/// Whether `words` only make a new file or folder where scratch ones go.
+pub(super) fn makes_scratch(words: &[&str]) -> bool {
+    let Some((&"mktemp", rest)) = words.split_first() else {
+        return false;
+    };
+    let rest = match rest {
+        ["-d" | "-q", rest @ ..] => rest,
+        rest => rest,
+    };
+    match rest {
+        [] => true,
+        ["-t", name] => !name.contains(['/', '$', '`']),
+        [path] => is_scratch(unquoted(path)),
+        _ => false,
     }
 }
 
@@ -540,11 +625,9 @@ fn is_report(write: &Write) -> bool {
         })
 }
 
-/// What writing to `path` changes: nothing for prose, logs, and scratch
-/// files, and there is no saying where a variable points.
-fn written(path: &str) -> Option<Step> {
-    let path = unquoted(path);
-    let scratch = !path.contains("..")
+/// Whether `path` is in a folder for scratch files.
+fn is_scratch(path: &str) -> bool {
+    !path.contains("..")
         && [
             "/dev/",
             "/tmp/",
@@ -554,8 +637,14 @@ fn written(path: &str) -> Option<Step> {
             "${TMPDIR}/",
         ]
         .iter()
-        .any(|folder| path.starts_with(folder));
-    if scratch || is_prose(path) || path.ends_with(".log") {
+        .any(|folder| path.starts_with(folder))
+}
+
+/// What writing to `path` changes: nothing for prose, logs, and scratch
+/// files, and there is no saying where a variable points.
+fn written(path: &str) -> Option<Step> {
+    let path = unquoted(path);
+    if is_scratch(path) || is_prose(path) || path.ends_with(".log") {
         return None;
     }
     Some(if path.contains('$') || path.is_empty() {
