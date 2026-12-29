@@ -143,6 +143,11 @@ pub enum Change {
     IdleSleep {
         minutes: u32,
     },
+    /// Another chat now waits for this one's report, or no longer does
+    /// (revision 21).
+    ReportsTo {
+        target: Option<String>,
+    },
 }
 
 impl Transcript {
@@ -266,6 +271,7 @@ impl Transcript {
             Change::RailTabsOn { on } => self.rail_tabs.on = *on,
             Change::Asleep { on } => self.asleep = *on,
             Change::IdleSleep { minutes } => self.idle_sleep = Some(*minutes),
+            Change::ReportsTo { target } => self.reports_to.clone_from(target),
         }
         Ok(())
     }

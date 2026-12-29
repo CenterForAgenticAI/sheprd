@@ -42,7 +42,9 @@ pub const VERSION: u32 = 1;
 /// Revision 20 adds sleeping agents: `Transcript::asleep`,
 /// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
 /// `Command::Wake`, and `Command::SetIdleSleep`.
-pub const REVISION: u32 = 20;
+/// Revision 21 adds the chat a worker still owes a report:
+/// `Transcript::reports_to` and `Change::ReportsTo`.
+pub const REVISION: u32 = 21;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;

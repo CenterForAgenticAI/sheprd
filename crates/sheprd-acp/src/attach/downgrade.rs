@@ -52,6 +52,8 @@ const RAIL_TABS: u32 = 19;
 /// The revision that added sleeping agents: `Change::Asleep` and
 /// `Change::IdleSleep`.
 const ASLEEP: u32 = 20;
+/// The revision that added `Change::ReportsTo`.
+const REPORTS_TO: u32 = 21;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -224,6 +226,7 @@ fn since(change: &Change) -> u32 {
         | Change::RailTabReopen { .. }
         | Change::RailTabsOn { .. } => RAIL_TABS,
         Change::Asleep { .. } | Change::IdleSleep { .. } => ASLEEP,
+        Change::ReportsTo { .. } => REPORTS_TO,
         _ => 0,
     }
 }

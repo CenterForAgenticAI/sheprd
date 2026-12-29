@@ -65,6 +65,20 @@ fn an_older_client_gets_the_client_count_it_holds_at_the_same_cursor() {
 }
 
 #[test]
+fn a_client_before_awaited_reports_keeps_its_place() {
+    let epoch = Cursor::new_epoch();
+    let awaited = Change::ReportsTo {
+        target: Some("parent".to_owned()),
+    };
+    let mut downgrade = Downgrade::new(REPORTS_TO - 1, false, false, false);
+    assert!(downgrade.message(snapshot(2, epoch)).is_some());
+    assert_eq!(
+        downgrade.message(change(awaited, 1, epoch)),
+        Some(change(Change::Clients { count: 2 }, 1, epoch))
+    );
+}
+
+#[test]
 fn an_older_client_gets_changes_it_knows_unchanged() {
     let mut downgrade = Downgrade::new(0, false, false, false);
     let epoch = Cursor::new_epoch();

@@ -84,6 +84,65 @@ fn a_finished_worker_reports_its_last_reply_once() {
 }
 
 #[test]
+fn a_worker_is_awaited_until_its_report_is_sent() {
+    let mut harness = ready();
+    let creator = EndpointId::random();
+    harness
+        .session
+        .delegate("Fix the relay", None, Some(creator.clone()));
+    let awaited = Some(creator.chat_target());
+    let turn = prompt(&mut harness, 0, "Fix the relay");
+    assert_eq!(harness.transcript().reports_to, awaited);
+    end(&mut harness, turn, "end_turn");
+    assert!(harness.transcript().turn.is_none());
+    assert!(due(&mut harness, Duration::ZERO).is_none(), "too soon");
+    assert_eq!(harness.transcript().reports_to, awaited, "not sent yet");
+    assert!(due(&mut harness, LATER).is_some());
+    assert_eq!(harness.transcript().reports_to, None);
+    // What the person asks it next is not the parent's.
+    prompt(&mut harness, 0, "thanks, now the docs");
+    assert_eq!(harness.transcript().reports_to, None);
+}
+
+#[test]
+fn a_worker_whose_commands_still_run_stays_awaited() {
+    use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState};
+    let mut harness = worker();
+    let turn = prompt(&mut harness, 0, "Fix the relay");
+    harness.session.emit(Change::Activity {
+        activity: Activity {
+            call_id: "tests".to_owned(),
+            detail: None,
+            finished_ms: None,
+            hidden_steps: Vec::new(),
+            kind: ActivityKind::Shell,
+            label: "just test".to_owned(),
+            started_ms: 1,
+            state: ActivityState::Running,
+            stoppable: false,
+        },
+    });
+    end(&mut harness, turn, "end_turn");
+    assert!(due(&mut harness, LATER).is_none(), "its command still runs");
+    assert!(harness.transcript().reports_to.is_some());
+    assert_eq!(due(&mut harness, MUCH_LATER).unwrap().running, 1);
+    assert_eq!(harness.transcript().reports_to, None);
+}
+
+#[test]
+fn a_failed_worker_is_awaited_again_once_continued() {
+    let mut harness = worker();
+    let turn = prompt(&mut harness, 0, "Fix the relay");
+    let awaited = harness.transcript().reports_to.clone();
+    assert!(awaited.is_some());
+    end(&mut harness, turn, "refusal");
+    assert_eq!(due(&mut harness, LATER).unwrap().state, WorkerState::Failed);
+    assert_eq!(harness.transcript().reports_to, None);
+    prompt(&mut harness, 0, "try again");
+    assert_eq!(harness.transcript().reports_to, awaited);
+}
+
+#[test]
 fn a_nested_worker_reports_to_the_chat_that_started_it_not_the_first_one() {
     let mut harness = ready();
     let (root, creator) = (EndpointId::random(), EndpointId::random());

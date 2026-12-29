@@ -87,6 +87,10 @@ pub struct Transcript {
     /// The creator's conversation, which outlives the program `creator` names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_thread: Option<crate::thread::CreatorThread>,
+    /// The opaque target of the chat that still waits to hear how this one's
+    /// work went, until that report is sent (revision 21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
     /// How many attached clients watch, not counting the program's own view.
     #[serde(default)]
     pub clients: u32,

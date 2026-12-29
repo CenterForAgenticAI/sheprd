@@ -22,7 +22,7 @@ use crate::{
     },
     web::{State, now_ms},
 };
-use sheprd_chat_protocol::{Cursor, EndpointId, Status, Transcript};
+use sheprd_chat_protocol::{Cursor, EndpointId, Transcript};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -214,21 +214,13 @@ fn notification(
     .map(|alert| alert.with_shortcuts(&state.shortcuts.current()))
 }
 
-/// Whether a chat that the one at `parent` delegated work to is at it.
+/// Whether a chat that works for the one at `parent` has yet to report to it.
 fn workers_run(state: &State, layout: &Layout, parent: &EndpointId) -> bool {
+    let target = parent.chat_target();
     layout
         .chats()
         .filter_map(|row| state.hub.chat(&row.pane))
-        .any(|chat| chat.read(|worker| works_for(worker, parent)))
-}
-
-/// Whether `worker` is at the brief the chat at `parent` gave it.
-fn works_for(worker: &Transcript, parent: &EndpointId) -> bool {
-    (worker.turn.is_some() || worker.status == Status::Starting)
-        && worker
-            .delegation
-            .as_ref()
-            .is_some_and(|task| &task.parent.endpoint == parent)
+        .any(|chat| chat.read(|worker| worker.reports_to.as_ref() == Some(&target)))
 }
 
 /// Steps every terminal agent's status, starting, updating, or ending its

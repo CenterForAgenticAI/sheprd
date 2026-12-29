@@ -113,6 +113,7 @@ impl<R: FnMut(Update)> Session<R> {
             let task = sheprd_chat_protocol::brief::label(&task);
             self.briefs.task = Some(task.clone());
             self.briefs.reporter = Some(workers::Reporter::new(creator, task));
+            self.transcript.reports_to = self.awaited().map(str::to_owned);
         }
     }
 
@@ -133,6 +134,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.briefs.task = Some(task.clone());
         self.briefs.reporter = creator.map(|creator| workers::Reporter::new(creator, task));
         self.transcript.delegation = parent.map(|parent| DelegatedTask::new(parent, brief));
+        self.transcript.reports_to = self.awaited().map(str::to_owned);
     }
 
     /// Keeps briefs in `dir`, and marks the continued session's earlier
