@@ -40,6 +40,19 @@ fn open(
     context: &Context,
 ) -> crate::Result<Output> {
     let (page, shown) = page(target)?;
+    open_page(page, &shown, workspace, focus, placement, context)
+}
+
+/// Opens `page`, calling it `shown` in the answer, which may leave out a
+/// secret its address carries.
+pub(super) fn open_page(
+    page: Page,
+    shown: &str,
+    workspace: Option<String>,
+    focus: bool,
+    placement: Placement,
+    context: &Context,
+) -> crate::Result<Output> {
     let caller = Caller {
         window: context.window,
         ..caller(workspace)?
