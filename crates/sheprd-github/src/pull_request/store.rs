@@ -4,7 +4,6 @@
 //! rate limit one window hit pauses the others. Bounded like a single cache.
 
 use crate::pull_request::{Input, MergeState, Origin, PullRequest, State};
-use sheprd_client::github_calls::Pace;
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -88,6 +87,8 @@ pub(super) struct Entry {
     /// The `owner/name` its pull requests are in, as the last lookup that
     /// could tell found it.
     pub(super) repository: Option<String>,
+    /// The account the worker selected for the last lookup.
+    pub(super) account: Option<String>,
     pub(super) value: EntryValue,
     pub(super) message: Option<String>,
     pub(super) checked: Instant,
@@ -148,9 +149,6 @@ pub struct Store {
     covered: BTreeSet<String>,
     /// The last nudge taken, as every window passes on each.
     nudged: u64,
-    /// How many times longer lookups wait as an account's hourly allowance
-    /// runs short; 0 before anyone said.
-    stretch: f32,
     /// Counts every change a window could show, so each window redraws
     /// when another one records an answer, a pause, or a lookup.
     pub(super) revision: u64,
@@ -245,28 +243,6 @@ impl Store {
                     && !pr.awaits_status()
                     && !pr.lacks_layers()
             })
-    }
-
-    /// Follows how fast each account's allowance lets timers go: they slow
-    /// with the shortest one, and an account GitHub refused another program
-    /// here is paused as if it had refused this one.
-    pub(super) fn keep_pace(&mut self, paces: &[(String, Pace)], now: Instant) {
-        self.stretch = paces
-            .iter()
-            .map(|(_, pace)| pace.stretch)
-            .fold(1., f32::max);
-        for (login, pace) in paces {
-            if let Some(refused) = pace.refused
-                && self.pause(login, now).is_none()
-            {
-                let error = crate::Error::RateLimit { reset: None };
-                self.set_pause(login, now + refused, Some(&error));
-            }
-        }
-    }
-
-    pub(super) fn stretch(&self) -> f32 {
-        self.stretch.max(1.)
     }
 
     pub fn merge_revision(&self) -> u64 {
@@ -679,6 +655,7 @@ impl Store {
             view: view.clone(),
             input,
             repository: None,
+            account: None,
             value: new_value.unwrap_or(EntryValue::None),
             message,
             checked: now,

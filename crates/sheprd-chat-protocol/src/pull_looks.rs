@@ -19,7 +19,14 @@ const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most read of `gh`'s list of sign-ins.
 const MAX_HOSTS: u64 = 1024 * 1024;
 /// What makes `gh` ask as someone else, whose answer is not everyone's.
-const IDENTITY: [&str; 4] = ["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR"];
+const IDENTITY: [&str; 6] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GH_HOST",
+    "GH_CONFIG_DIR",
+];
 
 #[derive(Serialize, Deserialize)]
 struct Kept {
@@ -183,6 +190,20 @@ mod tests {
         let failed = share(dir.path(), "o/r#1", later, |_| Err("offline"));
         assert_eq!(failed, Err("offline"));
         assert_eq!(ask(0, "fourth")[0], "third");
+    }
+
+    #[test]
+    fn enterprise_tokens_separate_cached_answers_on_the_same_host() {
+        let signed_in = |variable: &str, token: &str| {
+            identity(|name| match name {
+                "GH_HOST" => Some("github.example.com".into()),
+                name if name == variable => Some(token.into()),
+                _ => None,
+            })
+        };
+        for variable in ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] {
+            assert_ne!(signed_in(variable, "one"), signed_in(variable, "two"));
+        }
     }
 
     #[test]

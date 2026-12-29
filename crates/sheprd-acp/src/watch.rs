@@ -130,6 +130,12 @@ struct Watch {
     generation: u64,
 }
 
+impl Watch {
+    fn changed(&mut self, at_ms: u64) {
+        self.changed_ms = Some(self.changed_ms.map_or(at_ms, |old| old.max(at_ms)));
+    }
+}
+
 impl std::fmt::Debug for Watches {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Watches")
@@ -200,7 +206,7 @@ impl Watches {
                     continue;
                 }
                 // Nudges are numbered by when they were sent.
-                watch.changed_ms = Some(sent.seq.min(github_calls::now_ms()));
+                watch.changed(sent.seq.min(github_calls::now_ms()));
                 if watch.failures > 0 {
                     continue;
                 }
@@ -245,7 +251,7 @@ impl Watches {
             watch.next = watch.next.min(now + CHECK);
         }
         if let Some(watch) = self.find(&pull.url) {
-            watch.changed_ms = Some(github_calls::now_ms());
+            watch.changed(github_calls::now_ms());
         }
     }
 
@@ -396,11 +402,14 @@ impl Watches {
         self.entries
             .retain(|watch| now.saturating_duration_since(watch.armed) < LIFETIME);
         // The allowance is every program's: none asks while GitHub refuses.
-        let refused = github_calls::pace(None).refused;
+        self.start_due(now, cwd, github_calls::pace(None).refused);
+        self.flush(now)
+    }
+
+    fn start_due(&mut self, now: Instant, cwd: &Path, refused: Option<Duration>) {
         for watch in &mut self.entries {
             if let Some(wait) = refused
                 && watch.asking.is_none()
-                && watch.looked.is_some()
             {
                 watch.next = watch.next.max(now + wait);
             }
@@ -418,7 +427,6 @@ impl Watches {
                 None => {}
             }
         }
-        self.flush(now)
     }
 
     fn take(&mut self, url: &str, generation: u64, answer: Result<Snapshot, String>, now: Instant) {

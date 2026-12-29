@@ -45,7 +45,7 @@ pub const GRAPHQL: &str = "graphql";
 
 /// What a GraphQL query asks besides its own fields, so the answer says what
 /// it cost and what is left. GitHub charges nothing for it.
-const ASK: &str = " sheprdBudget: rateLimit { cost limit remaining used resetAt } sheprdAccount: viewer { login }";
+const ASK: &str = " sheprdBudget: rateLimit { cost limit remaining used resetAt } sheprdAccount: viewer { login url }";
 
 /// One call, as GitHub answered it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,14 +254,19 @@ fn with_budget(query: &str) -> String {
     }
 }
 
-/// What the answer to a [`metered`] query says it cost, taken out of
-/// `answer` so its reader sees only what it asked. `None` when it does not
-/// say, as an enterprise server without limits.
+/// Take the viewer and cost out of the answer to a metered query. Enterprise
+/// servers without rate limits can still identify the account that read it.
 pub fn metering(answer: &mut Value) -> Option<Call> {
     let data = answer.get_mut("data")?.as_object_mut()?;
-    let budget = data.remove("sheprdBudget");
-    let account = data.remove("sheprdAccount");
-    let budget = budget.filter(|budget| !budget.is_null())?;
+    let budget = data.remove("sheprdBudget").unwrap_or_default();
+    let account = data
+        .remove("sheprdAccount")
+        .as_ref()
+        .and_then(|account| account.pointer("/login")?.as_str())
+        .map(str::to_ascii_lowercase);
+    if budget.is_null() && account.is_none() {
+        return None;
+    }
     let number = |name: &str| budget.get(name).and_then(Value::as_u64);
     let reset = budget
         .get("resetAt")
@@ -277,10 +282,7 @@ pub fn metering(answer: &mut Value) -> Option<Call> {
     );
     Some(Call {
         at_ms: now_ms(),
-        account: account
-            .as_ref()
-            .and_then(|account| account.pointer("/login")?.as_str())
-            .map(str::to_ascii_lowercase),
+        account,
         resource: GRAPHQL.to_owned(),
         cost: number("cost"),
         left,
@@ -291,28 +293,60 @@ pub fn metering(answer: &mut Value) -> Option<Call> {
 /// Logs the answer `gh` gave `source`'s [`metered`] query, taking what it
 /// says of the allowance out of it.
 pub fn record_gh(source: &str, answer: &mut Value) {
-    let call = metering(answer).unwrap_or_else(|| Call {
+    let call = gh_call(source, answer, std::env::var("GH_HOST").ok().as_deref());
+    record(call);
+}
+
+fn gh_call(source: &str, answer: &mut Value, host: Option<&str>) -> Call {
+    // Prefer the host GitHub reports, including when gh inferred it.
+    let host = answer
+        .pointer("/data/sheprdAccount/url")
+        .and_then(Value::as_str)
+        .and_then(|url| url.strip_prefix("https://"))
+        .and_then(|url| url.split('/').next())
+        .or(host)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host = host.strip_suffix(":443").unwrap_or(&host);
+    let mut call = metering(answer).unwrap_or_else(|| Call {
         at_ms: now_ms(),
         resource: GRAPHQL.to_owned(),
         ..Call::default()
     });
-    record(Call {
+    if !matches!(host, "" | "github.com" | "api.github.com") {
+        // Never put a URL, user info or an arbitrary environment value in the log.
+        call.account = call
+            .account
+            .filter(|_| {
+                host.len() <= 260
+                    && host
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".-:".contains(&c))
+            })
+            .map(|login| format!("{login}@{host}"));
+    }
+    Call {
         source: source.to_owned(),
         gh: true,
         ..call
-    });
+    }
 }
 
-/// Logs a REST call, or a mutation, `gh` made for `source`: only counted, as
-/// `gh` does not say what it cost.
-pub fn record_gh_rest(source: &str) {
-    record(Call {
+/// Records a REST command as one call, including a refusal that gh only
+/// reports on stderr. REST failures do not spend the GraphQL allowance.
+pub fn record_gh_rest(source: &str, error: Option<&str>) {
+    record(gh_rest(source, error));
+}
+
+fn gh_rest(source: &str, error: Option<&str>) -> Call {
+    Call {
         at_ms: now_ms(),
         source: source.to_owned(),
         gh: true,
         resource: "core".to_owned(),
+        refused: error.is_some_and(is_refusal),
         ..Call::default()
-    });
+    }
 }
 
 /// Logs that `gh` failed `source`'s call, saying `error`.

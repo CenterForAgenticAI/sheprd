@@ -218,6 +218,14 @@ impl Stack {
 }
 
 impl super::PullRequest {
+    /// Simulates a successful batch whose follow-up layer read failed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn omit_stack_layers(&mut self) {
+        if let Some(stack) = &mut self.stack {
+            stack.layers.clear();
+        }
+    }
+
     /// Whether it is in a stack whose layers the last read did not get.
     pub(super) fn lacks_layers(&self) -> bool {
         self.stack

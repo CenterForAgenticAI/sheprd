@@ -56,9 +56,15 @@ pub(super) struct Batch {
     /// Checkouts read by an account that was already paused, never asked,
     /// with that account's login.
     pub held: Vec<(Input, String)>,
-    /// The `owner/name` each checkout's pull requests are in, for every one
-    /// identified, whether or not GitHub answered.
-    pub repositories: Vec<(Input, String)>,
+    /// Where each checkout was routed, even when GitHub returned no PR.
+    pub routes: Vec<(Input, Route)>,
+}
+
+pub(super) struct Route {
+    /// Only github.com repositories receive webhook nudges.
+    pub repository: Option<String>,
+    /// The account that reads this checkout, including the Enterprise host.
+    pub account: String,
 }
 
 /// An account GitHub asked to wait, for how long, and the checkouts its
@@ -88,11 +94,6 @@ pub(super) fn fetch_batch(
         |input, deadline| target(input, origin, origins, deadline, &cancelled),
         &mut batch,
     );
-    batch.repositories = targets
-        .iter()
-        .filter(|(_, target)| !target.server.is_enterprise())
-        .map(|(input, target)| (input.clone(), format!("{}/{}", target.owner, target.repo)))
-        .collect();
     let (groups, unread) = by_token(targets, tokens);
     batch.found.extend(
         unread
@@ -100,6 +101,17 @@ pub(super) fn fetch_batch(
             .map(|input| (input, Err(super::Error::Origin.into()))),
     );
     for (login, token, targets) in groups {
+        batch.routes.extend(targets.iter().map(|(input, target)| {
+            let repository = (!target.server.is_enterprise())
+                .then(|| format!("{}/{}", target.owner, target.repo));
+            (
+                input.clone(),
+                Route {
+                    repository,
+                    account: login.clone(),
+                },
+            )
+        }));
         if paused.contains(&login) {
             batch
                 .held

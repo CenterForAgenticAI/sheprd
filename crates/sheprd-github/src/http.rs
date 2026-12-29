@@ -2,8 +2,7 @@
 //! headers, the GraphQL call, and the account-wide rate-limit cooldown. Remote
 //! diagnostics stay bounded so a hostile response cannot flood the UI.
 
-use super::{Result, Server, ServerToken, log};
-use crate::Error;
+use crate::{Error, Result, Server, ServerToken, log};
 use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, ExposeSecretMut, SecretBox as Secret, SecretString};
 use serde::de::DeserializeOwned;
@@ -281,6 +280,9 @@ pub fn rest<T: DeserializeOwned>(
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("Authorization", authorization(&token.token)?)
             .call()
+            .inspect(|reply| {
+                crate::quota::log_rest(context, token, reply.status().as_u16(), reply.headers())
+            })
             .map_err(log::network(context))
     };
     let mut reply = read(&format!("{}{path}", token.server.rest_root()))?;
@@ -299,7 +301,6 @@ pub fn rest<T: DeserializeOwned>(
         }
         reply = read(&url)?;
     }
-    crate::quota::log_rest(context, token, reply.headers());
     if cancelled() {
         return Err(crate::pull_request::Error::Cancelled.into());
     }
@@ -344,6 +345,7 @@ pub fn rest_put(
         .send(body.to_string().as_bytes())
         .map_err(log::network(context))?;
     let status = reply.status().as_u16();
+    crate::quota::log_rest(context, token, status, reply.headers());
     if matches!(status, 400 | 409 | 422) {
         log::http(context, status, reply.headers());
         let answer: Value = self::body(context, status, reply)?;

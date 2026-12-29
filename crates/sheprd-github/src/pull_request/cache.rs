@@ -75,6 +75,8 @@ pub struct Cache {
     pub(super) next_scan: Option<Instant>,
     /// No window of this cache is in front, so routine refreshes wait longer.
     pub idle: bool,
+    /// Only this window's accounts. Another window may have different routes.
+    paces: Vec<(String, github_calls::Pace)>,
     /// The store's revision this window last showed.
     pub(super) seen: u64,
     /// Last paint check, so a rate-limit countdown updates even without replies.
@@ -86,26 +88,6 @@ impl Drop for Cache {
     fn drop(&mut self) {
         self.release_active();
     }
-}
-
-/// When an entry is next due: its own time, stretched for an idle window or
-/// a repository webhooks report on, and as the hourly allowance runs short,
-/// unless someone asked for it. Never more than [`IDLE_STRETCH`], within
-/// which an answer still counts as live.
-fn due(store: &Store, entry: &Entry, idle: bool) -> Instant {
-    let wait = entry.due.saturating_duration_since(entry.checked);
-    if entry.urgent {
-        return entry.checked + wait;
-    }
-    let stretch = if idle {
-        IDLE_STRETCH
-    } else if store.covers(entry) {
-        COVERED_STRETCH
-    } else {
-        1
-    };
-    let stretch = (stretch as f32 * store.stretch()).min(IDLE_STRETCH as f32);
-    entry.checked + wait.mul_f32(stretch)
 }
 
 /// How long an answer stays fresh: the less a pull request can still change,
@@ -193,6 +175,7 @@ impl Cache {
     /// answer to the stopped batch is discarded by its generation.
     pub fn suspend(&mut self) {
         self.prefetch.clear();
+        self.paces.clear();
         self.queue.clear();
         self.release_active();
         self.next_scan = None;
@@ -375,7 +358,7 @@ impl Cache {
 
     /// Slows lookups as the hourly allowance of this window's accounts runs
     /// short, which every program here spends, and stops while it is spent.
-    pub fn keep_pace(&self, now: Instant) {
+    pub fn keep_pace(&mut self, now: Instant) {
         let Some(token) = &self.token else {
             return;
         };
@@ -383,9 +366,46 @@ impl Cache {
             .logins()
             .map(|login| (login.to_owned(), github_calls::glance(Some(login))))
             .collect();
+        self.apply_paces(paces, now);
+    }
+
+    pub(super) fn apply_paces(&mut self, paces: Vec<(String, github_calls::Pace)>, now: Instant) {
+        self.paces = paces;
         if let Ok(mut store) = self.store.try_borrow_mut() {
-            store.keep_pace(&paces, now);
+            for (login, pace) in &self.paces {
+                if let Some(refused) = pace.refused
+                    && store.pause(login, now).is_none()
+                {
+                    let error = crate::Error::RateLimit { reset: None };
+                    store.set_pause(login, now + refused, Some(&error));
+                }
+            }
         }
+    }
+
+    /// When an entry is next due: its own time, stretched for an idle window or
+    /// a repository webhooks report on, and as the hourly allowance runs short,
+    /// unless someone asked for it. Never more than [`IDLE_STRETCH`], within
+    /// which an answer still counts as live.
+    fn due(&self, store: &Store, entry: &Entry) -> Instant {
+        let wait = entry.due.saturating_duration_since(entry.checked);
+        if entry.urgent {
+            return entry.checked + wait;
+        }
+        let stretch = if self.idle {
+            IDLE_STRETCH
+        } else if store.covers(entry) {
+            COVERED_STRETCH
+        } else {
+            1
+        };
+        let pace = self
+            .paces
+            .iter()
+            .find(|(login, _)| entry.account.as_ref() == Some(login))
+            .map_or(1., |(_, pace)| pace.stretch);
+        let stretch = (stretch as f32 * pace).min(IDLE_STRETCH as f32);
+        entry.checked + wait.mul_f32(stretch)
     }
 
     /// Asks sooner about the checkouts nudge number `seq` `concerns`, given
@@ -443,7 +463,7 @@ impl Cache {
                 && !self.queue.contains(&input)
                 && store
                     .entry(&self.view, &input)
-                    .is_none_or(|entry| now >= due(&store, entry, self.idle))
+                    .is_none_or(|entry| now >= self.due(&store, entry))
             {
                 self.queue.push_back(input);
             }
@@ -516,7 +536,7 @@ impl Cache {
                 continue;
             }
             let existing = store.entry(&self.view, &input);
-            if existing.is_some_and(|entry| now < due(&store, entry, self.idle))
+            if existing.is_some_and(|entry| now < self.due(&store, entry))
                 || (existing.is_none()
                     && store.entries.len() == CACHE_LIMIT
                     && store.entries.iter().all(|entry| now < entry.due))
@@ -555,7 +575,7 @@ impl Cache {
         };
         let active = std::mem::take(&mut self.active);
         store.release(&self.view, &active);
-        let (found, failed, repositories) = match finished {
+        let (found, failed, routes) = match finished {
             Finished::Answered(batch) => {
                 // Rate/auth failures pause the account that hit them, never
                 // the others; a bad local repo must not prevent the remaining
@@ -592,14 +612,14 @@ impl Cache {
                 let Batch {
                     found,
                     failed,
-                    repositories,
+                    routes,
                     ..
                 } = batch;
                 let failed = failed
                     .into_iter()
                     .map(|(inputs, error)| (inputs, error.to_string()))
                     .collect();
-                (found, failed, repositories)
+                (found, failed, routes)
             }
             Finished::Failed(message) => (
                 Vec::new(),
@@ -637,9 +657,10 @@ impl Cache {
                 store.record(&self.view, input, None, Some(message.clone()), (now, due));
             }
         }
-        for (input, repository) in repositories {
+        for (input, route) in routes {
             if let Some(entry) = store.entry_mut(&self.view, &input) {
-                entry.repository = Some(repository);
+                entry.repository = route.repository;
+                entry.account = Some(route.account);
             }
         }
         true

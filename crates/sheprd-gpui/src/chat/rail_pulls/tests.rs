@@ -1,6 +1,10 @@
-use super::*;
+use crate::chat::rail_pulls::*;
 use crate::pull_request::fixture;
 use sheprd_chat_protocol::{RailButton, RailTone, RailWhen};
+
+fn key(url: &str) -> Key {
+    Key::new(url, "mona")
+}
 
 const URL: &str = "https://github.com/Example/Project/pull/8";
 
@@ -8,26 +12,26 @@ const URL: &str = "https://github.com/Example/Project/pull/8";
 fn a_shown_pull_request_is_read_again_only_after_a_while() {
     let mut pulls = RailPulls::default();
     let now = Instant::now();
-    assert!(pulls.due(URL, true, now));
-    pulls.start(URL);
-    assert!(!pulls.due(URL, true, now), "one read at a time");
-    pulls.finish(URL, Some(&fixture().unwrap()), now);
+    assert!(pulls.due(&key(URL), true, now));
+    pulls.start(&key(URL));
+    assert!(!pulls.due(&key(URL), true, now), "one read at a time");
+    pulls.finish(key(URL), Some(&fixture().unwrap()), now);
     assert!(
-        !pulls.due("https://github.com/example/project/pull/8", true, now),
+        !pulls.due(&key("https://github.com/example/project/pull/8"), true, now),
         "kept by address, whatever its case"
     );
-    assert!(!pulls.due(URL, true, now + Duration::from_secs(30)));
-    assert!(pulls.due(URL, true, now + EVERY));
+    assert!(!pulls.due(&key(URL), true, now + Duration::from_secs(30)));
+    assert!(pulls.due(&key(URL), true, now + EVERY));
 
     // A failed read waits to retry, even when the store lost the answer,
     // as does one never found.
-    pulls.finish(URL, None, now);
-    assert!(!pulls.due(URL, false, now + EVERY));
-    assert!(pulls.due(URL, false, now + RETRY));
+    pulls.finish(key(URL), None, now);
+    assert!(!pulls.due(&key(URL), false, now + EVERY));
+    assert!(pulls.due(&key(URL), false, now + RETRY));
     let gone = "https://github.com/example/project/pull/9";
-    pulls.finish(gone, None, now);
-    assert!(!pulls.due(gone, true, now + EVERY));
-    assert!(pulls.due(gone, true, now + RETRY));
+    pulls.finish(key(gone), None, now);
+    assert!(!pulls.due(&key(gone), true, now + EVERY));
+    assert!(pulls.due(&key(gone), true, now + RETRY));
 }
 
 #[test]
@@ -36,12 +40,16 @@ fn reads_in_flight_and_kept_pull_requests_are_bounded() {
     let now = Instant::now();
     let url = |number: usize| format!("https://github.com/o/r/pull/{number}");
     for number in 1..=MAX_IN_FLIGHT {
-        pulls.start(&url(number));
+        pulls.start(&key(&url(number)));
     }
-    assert!(!pulls.due(&url(99), true, now));
+    assert!(!pulls.due(&key(&url(99)), true, now));
     let mut pulls = RailPulls::default();
     for number in 1..=(MAX_KEPT + 5) {
-        pulls.finish(&url(number), None, now + Duration::from_secs(number as u64));
+        pulls.finish(
+            key(&url(number)),
+            None,
+            now + Duration::from_secs(number as u64),
+        );
     }
     assert_eq!(pulls.read.len(), MAX_KEPT);
     assert!(!pulls.read.contains_key(&key(&url(1))));
@@ -87,26 +95,26 @@ fn a_nudge_reads_sooner_but_not_after_a_failure() {
     let now = Instant::now();
     let nudge =
         |number| Nudge::new("example/project", Kind::PullRequest, Target::Pull(number)).unwrap();
-    pulls.finish(URL, Some(&fixture().unwrap()), now);
+    pulls.finish(key(URL), Some(&fixture().unwrap()), now);
     let soon = now + nudge::FLOOR;
     pulls.nudge(1, &nudge(9));
-    assert!(!pulls.due(URL, true, soon));
+    assert!(!pulls.due(&key(URL), true, soon));
     pulls.nudge(2, &nudge(8));
     assert!(
-        !pulls.due(URL, true, now),
+        !pulls.due(&key(URL), true, now),
         "a little time between two reads"
     );
-    assert!(pulls.due(URL, true, soon));
+    assert!(pulls.due(&key(URL), true, soon));
 
     // One that comes during a read asks once more.
-    pulls.start(URL);
+    pulls.start(&key(URL));
     pulls.nudge(3, &nudge(8));
-    pulls.finish(URL, Some(&fixture().unwrap()), soon);
-    assert!(pulls.due(URL, true, soon + nudge::FLOOR));
-    pulls.start(URL);
-    pulls.finish(URL, None, soon);
+    pulls.finish(key(URL), Some(&fixture().unwrap()), soon);
+    assert!(pulls.due(&key(URL), true, soon + nudge::FLOOR));
+    pulls.start(&key(URL));
+    pulls.finish(key(URL), None, soon);
     pulls.nudge(4, &nudge(8));
-    assert!(!pulls.due(URL, true, soon + nudge::FLOOR));
+    assert!(!pulls.due(&key(URL), true, soon + nudge::FLOOR));
 }
 
 #[test]
@@ -115,9 +123,9 @@ fn a_merged_or_closed_pull_request_is_read_again_less_often() {
     let now = Instant::now();
     let mut merged = fixture().unwrap();
     merged.state = State::Merged;
-    pulls.finish(URL, Some(&merged), now);
-    assert!(!pulls.due(URL, true, now + EVERY));
-    assert!(pulls.due(URL, true, now + SETTLED));
+    pulls.finish(key(URL), Some(&merged), now);
+    assert!(!pulls.due(&key(URL), true, now + EVERY));
+    assert!(pulls.due(&key(URL), true, now + SETTLED));
 }
 
 #[test]
@@ -126,15 +134,18 @@ fn a_found_pull_request_the_store_dropped_is_read_again_soon() {
     let now = Instant::now();
     let mut merged = fixture().unwrap();
     merged.state = State::Merged;
-    pulls.finish(URL, Some(&merged), now);
-    assert!(!pulls.due(URL, true, now + DROPPED));
+    pulls.finish(key(URL), Some(&merged), now);
+    assert!(!pulls.due(&key(URL), true, now + DROPPED));
     // Signed out or evicted: back well before its settled wait, but never
     // straight away, so windows cannot evict each other in a loop.
-    assert!(!pulls.due(URL, false, now));
-    assert!(pulls.due(URL, false, now + DROPPED));
+    assert!(!pulls.due(&key(URL), false, now));
+    assert!(pulls.due(&key(URL), false, now + DROPPED));
     let gone = "https://github.com/example/project/pull/9";
-    pulls.finish(gone, None, now);
-    assert!(!pulls.due(gone, false, now), "never found: waits to retry");
+    pulls.finish(key(gone), None, now);
+    assert!(
+        !pulls.due(&key(gone), false, now),
+        "never found: waits to retry"
+    );
 }
 
 #[test]
@@ -144,19 +155,22 @@ fn a_pull_request_webhooks_report_on_is_read_less_often() {
     let now = Instant::now();
     let mut open = fixture().unwrap();
     open.merge_state_status = MergeState::Clean;
-    pulls.finish(URL, Some(&open), now);
+    pulls.finish(key(URL), Some(&open), now);
     pulls.cover(&covered);
-    assert!(!pulls.due(URL, true, now + EVERY));
-    assert!(pulls.due(URL, true, now + COVERED), "should one get lost");
+    assert!(!pulls.due(&key(URL), true, now + EVERY));
+    assert!(
+        pulls.due(&key(URL), true, now + COVERED),
+        "should one get lost"
+    );
     // No webhook says when GitHub worked out whether it can merge.
     open.merge_state_status = MergeState::Unknown;
-    pulls.finish(URL, Some(&open), now);
-    assert!(pulls.due(URL, true, now + EVERY));
+    pulls.finish(key(URL), Some(&open), now);
+    assert!(pulls.due(&key(URL), true, now + EVERY));
     // They stopped: back to the timer.
     open.merge_state_status = MergeState::Clean;
-    pulls.finish(URL, Some(&open), now);
+    pulls.finish(key(URL), Some(&open), now);
     pulls.cover(&BTreeSet::new());
-    assert!(pulls.due(URL, true, now + EVERY));
+    assert!(pulls.due(&key(URL), true, now + EVERY));
 }
 
 #[test]
@@ -165,18 +179,18 @@ fn a_short_allowance_slows_the_timer_and_a_refusal_stops_it() {
     let now = Instant::now();
     let mut open = fixture().unwrap();
     open.merge_state_status = MergeState::Clean;
-    pulls.finish(URL, Some(&open), now);
+    pulls.finish(key(URL), Some(&open), now);
     let mut pace = Pace {
         stretch: 2.,
         refused: None,
     };
-    assert!(!pulls.due_at(URL, true, pace, now + EVERY));
-    assert!(pulls.due_at(URL, true, pace, now + EVERY * 2));
+    assert!(!pulls.due_at(&key(URL), true, pace, now + EVERY));
+    assert!(pulls.due_at(&key(URL), true, pace, now + EVERY * 2));
     pace.refused = Some(Duration::from_secs(60));
-    assert!(!pulls.due_at(URL, true, pace, now + SETTLED));
-    assert!(!pulls.due_at("https://github.com/o/r/pull/1", false, pace, now));
+    assert!(!pulls.due_at(&key(URL), true, pace, now + SETTLED));
+    assert!(!pulls.due_at(&key("https://github.com/o/r/pull/1"), false, pace, now));
     // Another account still has its own allowance.
-    assert!(pulls.due_at(URL, true, Pace::default(), now + EVERY));
+    assert!(pulls.due_at(&key(URL), true, Pace::default(), now + EVERY));
 }
 
 #[test]
@@ -186,11 +200,29 @@ fn a_nudge_every_window_passes_on_counts_once() {
     let now = Instant::now();
     let mut open = fixture().unwrap();
     open.merge_state_status = MergeState::Clean;
-    pulls.finish(URL, Some(&open), now);
+    pulls.finish(key(URL), Some(&open), now);
     let nudge = Nudge::new("example/project", Kind::PullRequest, Target::Pull(8)).unwrap();
     pulls.nudge(1, &nudge);
-    pulls.start(URL);
+    pulls.start(&key(URL));
     pulls.nudge(1, &nudge);
-    pulls.finish(URL, Some(&open), now);
-    assert!(!pulls.due(URL, true, now + nudge::FLOOR));
+    pulls.finish(key(URL), Some(&open), now);
+    assert!(!pulls.due(&key(URL), true, now + nudge::FLOOR));
+}
+
+#[test]
+fn one_accounts_in_flight_or_failed_read_does_not_hold_another() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let first = key(URL);
+    let other = Key::new(URL, "sam");
+    pulls.start(&first);
+    assert!(!pulls.due(&Key::new(URL, "MONA"), false, now));
+    assert!(pulls.due(&other, false, now));
+    pulls.finish(first.clone(), None, now);
+    assert!(pulls.due(&other, false, now));
+    pulls.start(&other);
+    pulls.finish(other.clone(), Some(&fixture().unwrap()), now);
+    assert!(!pulls.due(&first, true, now + EVERY));
+    assert!(pulls.due(&other, true, now + EVERY));
+    assert!(pulls.due(&first, true, now + RETRY));
 }

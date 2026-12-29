@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use super::*;
+use crate::service::schedule::*;
 use crate::{ItemKey, Provider, PullRequest, SourceKey, review::Check};
 
 fn pull(number: u64, state: &str, head: &str, updated: DateTime<Utc>) -> Item {
@@ -232,4 +232,20 @@ fn webhooks_only_ever_make_github_reads_rarer() {
     // A nudge read before its webhook stopped does not speed anything up.
     assert_eq!(wait(true, false, true), minutes(1));
     assert_eq!(wait(false, false, true), minutes(20));
+}
+
+#[test]
+fn first_and_manual_syncs_skip_stretch_but_wait_out_a_refusal() {
+    let now = Instant::now();
+    let wait = Duration::from_secs(60);
+    let mut pace = Pace {
+        stretch: 5.0,
+        refused: Some(wait),
+    };
+    assert!(!github_due(None, now, wait, pace));
+    assert!(!github_due(Some(now), now + wait * 10, wait, pace));
+    pace.refused = None;
+    assert!(github_due(None, now, wait, pace));
+    assert!(!github_due(Some(now), now + wait, wait, pace));
+    assert!(github_due(Some(now), now + wait * 5, wait, pace));
 }

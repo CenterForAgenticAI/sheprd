@@ -93,7 +93,13 @@ fn a_nudge_is_given_the_repository_a_lookup_found() {
     peer.cache.poll(start);
     let (generation, inputs, _, _, _) = peer.incoming.try_recv().unwrap();
     let mut batch = answered(input("fix"), Ok(None));
-    batch.repositories = vec![(input("fix"), "org/app".into())];
+    batch.routes = vec![(
+        input("fix"),
+        crate::pull_request::batch::Route {
+            repository: Some("org/app".into()),
+            account: "fixture".into(),
+        },
+    )];
     assert_eq!(inputs, [input("fix")]);
     peer.outgoing.send((generation, batch)).unwrap();
     peer.cache.poll(start);
@@ -166,7 +172,13 @@ fn a_short_allowance_slows_lookups_and_a_refusal_elsewhere_pauses_them() {
             .logins()
             .map(|login| (login.to_owned(), Pace { stretch, refused }))
             .collect();
-        peer.cache.store.borrow_mut().keep_pace(&paces, start);
+        peer.cache
+            .store
+            .borrow_mut()
+            .entry_mut(&peer.cache.view, &input("fix"))
+            .unwrap()
+            .account = Some("fixture".into());
+        peer.cache.apply_paces(paces, start);
         peer
     };
     let mut peer = seeded(2., None);
@@ -218,7 +230,7 @@ fn layers_a_read_could_not_get_still_show_but_let_nothing_merge() {
     let start = Instant::now();
     let full = ready_stacked_fixture().unwrap();
     let mut unread = full.clone();
-    unread.stack.as_mut().unwrap().layers.clear();
+    unread.omit_stack_layers();
     let mut pushed = unread.clone();
     pushed.head_ref_oid = "f".repeat(40);
     let peer = Peer::new();

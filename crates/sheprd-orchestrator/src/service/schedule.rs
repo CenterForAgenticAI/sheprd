@@ -3,8 +3,9 @@
 //! per repository add up past it, so reads are spaced by what the user sees
 //! and by what can have changed.
 
-use super::{CheckState, Item, PrStatus};
+use crate::service::{CheckState, Item, PrStatus};
 use chrono::{DateTime, Utc};
+use sheprd_client::github_calls::Pace;
 use sheprd_github::pull_request::MergeState;
 use std::{
     collections::HashMap,
@@ -46,6 +47,12 @@ pub(super) fn github_wait(sync: Duration, visible: bool, covered: bool, nudged: 
         (false, false) => usual,
         (false, true) => usual * 6,
     }
+}
+
+/// A first or manually requested sync skips the timer but still waits
+/// for GitHub to lift a refusal.
+pub(super) fn github_due(last: Option<Instant>, now: Instant, wait: Duration, pace: Pace) -> bool {
+    pace.refused.is_none() && last.is_none_or(|at| now.duration_since(at) >= pace.apply(wait))
 }
 
 /// `wait` doubled for each failure in a row after the first, up to

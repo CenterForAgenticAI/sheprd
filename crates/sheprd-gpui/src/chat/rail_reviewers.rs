@@ -7,6 +7,7 @@
 use crate::{
     SheprdWindow,
     avatars::ProfileAvatars,
+    chat::rail_pulls::Key,
     github::{Server, ServerToken},
     i18n::{Localize, fl},
     pr_actions::{
@@ -78,22 +79,6 @@ struct Read {
     at: Instant,
     /// A nudge says it changed since the last read began.
     nudged: bool,
-}
-
-/// Windows share results and retries only when they use the same account.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct Key {
-    url: String,
-    account: String,
-}
-
-impl Key {
-    fn new(url: &str, account: &str) -> Self {
-        Self {
-            url: url.to_ascii_lowercase(),
-            account: account.to_ascii_lowercase(),
-        }
-    }
 }
 
 impl RailReviewers {

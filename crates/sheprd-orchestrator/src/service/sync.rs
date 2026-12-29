@@ -1,6 +1,6 @@
 //! Periodic and on-demand source synchronization for the orchestrator worker.
 
-use super::{
+use crate::service::{
     Access, Error, Provider, Result, SourceKey, SyncState, Worker, beads, gitlab, naming,
     recognize, retry_wait, schedule, sources, ssh_slots, statuses,
 };
@@ -25,16 +25,10 @@ impl Worker {
     /// [`schedule::github_wait`]), slower as the account's allowance runs
     /// out and not at all while GitHub refuses it.
     fn github_due(&self, key: &SourceKey, tokens: Option<&Tokens>, now: Instant) -> bool {
-        let Some(read) = self.github_read.get(key) else {
-            return true;
-        };
         let owner = key.repository.split('/').next().unwrap_or_default();
         let login = sheprd_github::Server::of_host(&key.host)
             .and_then(|server| Some(tokens?.reader(&server, owner)?.1.to_owned()));
         let pace = login.map_or_else(Pace::default, |login| github_calls::pace(Some(&login)));
-        if pace.refused.is_some() {
-            return false;
-        }
         let repository = key.repository.to_ascii_lowercase();
         let wait = schedule::github_wait(
             self.request.timing.sync,
@@ -42,7 +36,7 @@ impl Worker {
             self.nudges.covers(&repository),
             self.nudged.contains(&repository),
         );
-        now.duration_since(*read) >= pace.apply(wait)
+        schedule::github_due(self.github_read.get(key).copied(), now, wait, pace)
     }
 
     /// Reads every source, as the user asked or an action needs.

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use super::*;
+use crate::quota::*;
 
 mod contention;
 
@@ -170,4 +170,20 @@ fn an_enterprise_account_is_logged_under_its_server() {
         logged(crate::Server::GitHub, "quota-github").as_deref(),
         Some("mona")
     );
+}
+
+#[test]
+fn rest_calls_distinguish_rate_limits_from_permission_and_merge_errors() {
+    let mut headers = headers();
+    assert_eq!(rest_call(200, &headers).resource, "core");
+    assert!(!rest_call(403, &headers).refused);
+    assert!(!rest_call(409, &headers).refused);
+    assert!(rest_call(429, &headers).refused);
+    headers.insert("x-ratelimit-resource", "search".parse().unwrap());
+    headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
+    let call = rest_call(403, &headers);
+    assert!(call.refused);
+    assert_eq!(call.resource, "search");
+    assert_eq!(call.left.unwrap().remaining, 0);
+    assert!(!rest_call(200, &headers).refused);
 }

@@ -335,11 +335,12 @@ fn run_gh(
         until,
     );
     match &answer {
-        Err(Error::Command { message, .. }) => {
+        Err(Error::Command { message, .. }) if command == GRAPHQL => {
             github_calls::record_gh_failure("automation", message);
         }
-        // The caller counts it, with what its answer says it cost.
-        Ok(_) if command != GRAPHQL => github_calls::record_gh_rest(command),
+        Err(Error::Command { message, .. }) => github_calls::record_gh_rest(command, Some(message)),
+        // The GraphQL caller logs a successful answer with its cost.
+        Ok(_) if command != GRAPHQL => github_calls::record_gh_rest(command, None),
         _ => {}
     }
     answer

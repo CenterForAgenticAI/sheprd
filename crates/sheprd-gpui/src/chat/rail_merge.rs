@@ -96,9 +96,15 @@ pub(crate) enum MergeButton {
 }
 
 /// Whether `pr` can be merged now: open, not a draft, every check passed (or
-/// none reported), and GitHub says it merges cleanly.
+/// none reported), and GitHub says it merges cleanly. Queueing needs
+/// every layer known, direct merging needs each one ready too.
 pub(crate) fn ready(pr: &PullRequest) -> bool {
     sheprd_remote_control::control::recommendations::ready(pr)
+        && if pr.merge_queue {
+            pr.stack_known()
+        } else {
+            pr.stack_mergeable()
+        }
 }
 
 /// What merging `pr` sends: its merge queue when its base has one, else the
@@ -327,7 +333,10 @@ impl SheprdWindow {
             if use_cli && !self.rail_merge.offers_cli(&pr) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }
-            self.finish_rail_read(url, Some(pr.clone()));
+            self.finish_rail_read(
+                crate::chat::rail_pulls::Key::new(url, &login),
+                Some(pr.clone()),
+            );
             if !(ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }

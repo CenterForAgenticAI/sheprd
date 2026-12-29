@@ -327,24 +327,25 @@ timed read. A check that starts again after all had ended sends no nudge
 until it completes. No nudge reports a new issue, so a
 covered Orchestrator shows one at its next timed read or when refreshed.
 
-**One read for everyone.** Pull requests, their reviewers, the default
-branch's CI, and Greptile's threads are each kept once for all windows, so a
-second window or chat asks nothing. Chats are processes of their own: those
-watching one pull request share each look through `pull-looks/`, beside
-`nudges/` (`sheprd_chat_protocol::pull_looks`).
+**Shared reads.** Windows using the same account share a pull request's
+rail reads, reviewer lists and retry delays. Chats watching the same pull
+request share answers in `pull-looks/` beside `nudges/`. The cache key
+includes a digest of the GitHub CLI sign-in, including Enterprise token
+overrides. A push or webhook sets the earliest acceptable start time for
+a shared read, in milliseconds. An older event cannot move that time back.
 
-**The hourly allowance.** GitHub counts GraphQL calls per user, over every
-program signed in as them. Sheprd's programs log each call, never its
-content, to `github-calls/calls.jsonl` (`sheprd_chat_protocol::github_calls`),
-under its account, which on an Enterprise Server is `login@host`,
-which `sheprd pr calls` adds up by program and reason. GraphQL calls through
-`gh` also carry a digest of its sign-in, so an error without a login can
-only pause the account last seen for that sign-in. Windows share reviewer
-answers and retry delays only for the same pull request and account.
-From what GitHub says
-is left, timers slow by up to eight times once half is spent and the rest
-would not last until the reset, and they stop while GitHub refuses. A nudge
-or a person asking is not slowed, but waits out a refusal.
+**The hourly allowance.** GitHub counts GraphQL calls per user, across
+programs. Sheprd logs each call without its content in
+`github-calls/calls.jsonl` under its account (`login@host` on Enterprise).
+`sheprd pr calls` adds them up by program and reason. REST calls and rate
+limits are counted separately. GraphQL calls through `gh` also carry a
+digest of the sign-in, so an error without a login can only pause the
+account last seen for that sign-in.
+
+Once half the allowance is spent, timers slow by up to eight times if the
+remaining points would run out before reset. New watches and manual
+Orchestrator refreshes skip this slowdown but still wait out a known
+refusal for the account they use.
 
 **Bounds.** The daemon sends the first nudge for a target at once and holds
 equal ones for 20 s, sending one more if any came, and sends at most 30 a

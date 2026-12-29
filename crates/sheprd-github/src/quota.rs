@@ -162,23 +162,35 @@ pub(crate) fn log_call(
     });
 }
 
-/// Adds a REST call to the shared log. REST has its own allowance, which
-/// nothing here comes near, so only the call is counted.
-pub(crate) fn log_rest(context: &str, token: &crate::ServerToken, headers: &ureq::http::HeaderMap) {
-    let resource = crate::log::header(headers, "x-ratelimit-resource");
+/// Count every REST response, including redirects and rejected writes.
+pub(crate) fn log_rest(
+    context: &str,
+    token: &crate::ServerToken,
+    status: u16,
+    headers: &ureq::http::HeaderMap,
+) {
+    let account = update(&token.token, |known| known.login.clone()).flatten();
     github_calls::record(Call {
-        at_ms: github_calls::now_ms(),
         source: context.to_owned(),
-        account: update(&token.token, |known| known.login.clone()).flatten(),
+        account,
+        ..rest_call(status, headers)
+    });
+}
+
+fn rest_call(status: u16, headers: &ureq::http::HeaderMap) -> Call {
+    let resource = crate::log::header(headers, "x-ratelimit-resource");
+    Call {
+        at_ms: github_calls::now_ms(),
         resource: if resource.is_empty() {
             "core"
         } else {
             resource
         }
         .to_owned(),
+        refused: status == 429 || (status == 403 && sheprd_updater::quota_exhausted(headers)),
         left: parse(headers).and_then(shared),
         ..Call::default()
-    });
+    }
 }
 
 /// As the shared log keeps an allowance.

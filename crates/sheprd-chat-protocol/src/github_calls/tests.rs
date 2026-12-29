@@ -232,3 +232,52 @@ fn the_same_login_on_an_enterprise_server_is_another_account() {
             .is_some()
     );
 }
+
+#[test]
+fn gh_qualifies_enterprise_logins_and_discards_the_viewer_url() {
+    let logged = |url: Option<&str>, host| {
+        let mut answer = json!({"data":{
+            "sheprdAccount":{"login":"Mona", "url":url},
+            "sheprdBudget":{"cost":1}
+        }});
+        let call = gh_call("watch", &mut answer, host);
+        assert_eq!(answer, json!({"data":{}}));
+        call.account
+    };
+    assert_eq!(
+        logged(Some("https://github.com/Mona"), None).as_deref(),
+        Some("mona")
+    );
+    assert_eq!(
+        logged(Some("https://Git.Example:443/Mona"), None).as_deref(),
+        Some("mona@git.example")
+    );
+    assert_eq!(
+        logged(None, Some("Git.Example:8443")).as_deref(),
+        Some("mona@git.example:8443")
+    );
+    assert_eq!(logged(None, Some("bad@host/path")), None);
+    let mut unlimited = json!({"data":{
+        "sheprdAccount":{"login":"Mona","url":"https://git.example/Mona"},
+        "sheprdBudget":null
+    }});
+    let call = gh_call("watch", &mut unlimited, None);
+    assert_eq!(call.account.as_deref(), Some("mona@git.example"));
+    assert_eq!(call.left, None);
+    assert_eq!(unlimited, json!({"data":{}}));
+}
+
+#[test]
+fn gh_rest_refusals_are_counted_without_stopping_graphql() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut refused = gh_rest("run view", Some("gh: API rate limit exceeded"));
+    refused.at_ms = NOW;
+    refused.account = Some("mona".into());
+    let budget = budget(dir.path(), &[refused]);
+    assert_eq!(budget.pace(Some("mona"), NOW), Pace::default());
+    let total = totals(dir.path(), NOW).unwrap();
+    assert_eq!(total[0].resource, "core");
+    assert_eq!((total[0].calls, total[0].refused), (1, 1));
+    assert!(!gh_rest("run view", None).refused);
+    assert!(!gh_rest("run view", Some("not found")).refused);
+}

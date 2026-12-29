@@ -20,7 +20,7 @@ use sheprd_chat_protocol::{
     nudge::{self, Kind, Nudge, Target},
 };
 
-use super::{
+use crate::watch::{
     COVERED_FAST, COVERED_SLOW, FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
     track::{
         Check, Counted, Event, Note, Outcome, Snapshot, State, Summary, Thread, Tracker, Voice,
@@ -826,4 +826,30 @@ fn many_failing_checks_never_hide_a_merge_or_a_review() {
     assert!(text.contains("8 more checks failed and 1 passed"), "{text}");
     assert!(text.contains("New review from a collaborator."), "{text}");
     assert!(text.contains("It was merged"), "{text}");
+}
+
+#[test]
+fn a_new_watch_respects_a_known_refusal_before_its_first_look() {
+    let mut watches = Watches::default();
+    let now = Instant::now();
+    watches.arm(&pull(1), now);
+    watches.start_due(now, Path::new("."), Some(SLOW));
+    let watch = &watches.entries[0];
+    assert!(watch.asking.is_none());
+    assert_eq!(watch.next, now + SLOW);
+}
+
+#[test]
+fn an_older_nudge_cannot_move_a_push_boundary_backwards() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut watches = Watches::default();
+    watches.follow_nudges(dir.path());
+    let now = Instant::now();
+    watches.arm(&pull(1), now);
+    watches.take_nudges(now);
+    let pushed = watches.entries[0].changed_ms.unwrap();
+    let review = Nudge::new("o/r", Kind::Review, Target::Pull(1)).unwrap();
+    nudge::publish(dir.path(), [review], pushed - 100).unwrap();
+    watches.take_nudges(now + nudge::LOOK_EVERY);
+    assert_eq!(watches.entries[0].changed_ms, Some(pushed));
 }
