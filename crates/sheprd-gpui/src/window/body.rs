@@ -31,7 +31,7 @@ impl SheprdWindow {
         let sidebar = sidebar.map(|(sidebar, width)| {
             let column = match merged {
                 true => self.sidebar_column(sidebar, window, cx).into_any_element(),
-                false => sidebar,
+                false => self.covered_column(sidebar, width),
             };
             self.sliding_sidebar(column, width)
         });
@@ -77,12 +77,20 @@ impl SheprdWindow {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
+                            .map(|area| self.card_room(area))
                             .child(content)
+                            .children(self.card_frame(merged))
                             .children(prompt),
                     )
-                    .children(self.render_notices(cx))
+                    .children(
+                        self.render_notices(cx)
+                            .map(|notices| self.under_card(notices)),
+                    )
                     .when(!self.hosted, |column| {
-                        column.children(self.zen_status_bar(window, cx))
+                        column.children(
+                            self.zen_status_bar(window, cx)
+                                .map(|bar| self.under_card(bar)),
+                        )
                     }),
             )
             // Paint the collapsed-rail pop-out drop drawer above the terminal

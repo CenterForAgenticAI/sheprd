@@ -126,6 +126,10 @@ impl SheprdWindow {
             .w_full()
             .h(px(self.tab_strip_height()))
             .overflow_hidden()
+            // A card sliding over the sidebar leaves the controls their room.
+            .when_some(self.sidebar_slide.cover, |header, cover| {
+                header.w(px(cover.upper))
+            })
             .bg(self.fill().panel(self.theme.sidebar_background()))
             .child(div().flex_none().w(px(LEADING)).h_full())
             .when(self.sidebar_header_has_toggle(window), |header| {
@@ -136,6 +140,11 @@ impl SheprdWindow {
                     .when(self.activity_bar_leads(), |header| {
                         header.child(div().flex_none().w(px(self.header_lead())))
                     })
+                    .children(
+                        self.sidebar_slide
+                            .cover
+                            .map(|cover| div().flex_none().w(px(cover.navigation))),
+                    )
                     .child(self.navigation(cx))
             });
         movable(header, window)
@@ -158,7 +167,7 @@ impl SheprdWindow {
             .w(px(width))
             .min_h_0()
             .child(self.sidebar_header(window, cx))
-            .child(div().flex().flex_1().min_h_0().child(sidebar))
+            .child(self.covered(div().flex().flex_1().min_h_0().child(sidebar)))
     }
 
     /// The strips at the window's foot: the demo's, then the development
@@ -179,6 +188,24 @@ impl SheprdWindow {
                 .children(demo)
                 .children(worktree)
         })
+    }
+
+    /// Where the controls end once the sidebar has collapsed to a column
+    /// `column` wide, and where Back and Forward start among them: what
+    /// [`Self::strip_leading`] will draw, for a slide on its way there.
+    pub(crate) fn collapsed_controls(&self, column: f32) -> (f32, f32) {
+        let toggle_stays = !self.activity_bar_leads() && column >= LEADING + SIDEBAR_TOGGLE_SIZE;
+        let start = if toggle_stays {
+            column + SIDEBAR_TOGGLE_INSET
+        } else {
+            column.max(LEADING) + self.header_lead()
+        };
+        (start, start + Style::NATIVE.width())
+    }
+
+    /// Where the expanded sidebar's header starts Back and Forward.
+    pub(crate) fn header_navigation_start(&self) -> f32 {
+        LEADING + self.header_lead()
     }
 
     /// What leads the leftmost strip: whatever clearance the sidebar column
@@ -216,7 +243,7 @@ impl SheprdWindow {
         }
         let column = self
             .sidebar_column_width(f32::from(window.viewport_size().width))
-            .unwrap_or(0.);
+            .unwrap_or_else(|| self.card_lead());
         Some(
             leading
                 .child(movable(

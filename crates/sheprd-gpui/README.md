@@ -2158,7 +2158,7 @@ Herdr 1 tabs, and nothing moves from one to the other.
 - **Look:** a split takes the style of the tab layout: Classic gives each
   pane a header row, Curved draws panes as rounded cards, Pills floats a label
   in each pane's corner, and Underline ends each pane in a status line. Cards,
-  Outline, and Compact use the closest of these.
+  Outline, Stepped, and Compact use the closest of these.
 - **Mouse:** the wheel scrolls history; a program that reads the mouse gets
   its clicks, drags, and wheel instead, unless Shift is held. Drag to select,
   double-click for a word, triple-click for a line, and Cmd-C copies.

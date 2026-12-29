@@ -89,6 +89,11 @@ impl SheprdWindow {
         if self.sidebar_visible || self.sidebar_slide.closing() {
             return SidebarMode::Expanded;
         }
+        self.collapsed_sidebar_mode()
+    }
+
+    /// What a collapsed sidebar leaves of itself.
+    pub(crate) fn collapsed_sidebar_mode(&self) -> SidebarMode {
         match self
             .settings
             .shared
@@ -103,8 +108,9 @@ impl SheprdWindow {
 
     pub(crate) fn toggle_sidebar(&mut self) {
         self.sidebar_visible = !self.sidebar_visible;
+        let pace = self.sidebar_pace();
         self.sidebar_slide
-            .set(self.sidebar_visible, crate::motion::now());
+            .set(self.sidebar_visible, crate::motion::now(), pace);
         self.sidebar_start_pending = false;
     }
 
