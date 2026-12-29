@@ -30,8 +30,10 @@ pub(crate) struct Snapshot {
     pub summaries: Vec<Summary>,
     /// The latest review threads, for replies on code lines.
     pub threads: Vec<Thread>,
-    /// Whether each of the last 100 review conversations is resolved, by id.
-    pub resolved: BTreeMap<String, bool>,
+    /// Resolution by id for conversations opened by trusted reviewers and bots.
+    pub trusted_resolved: BTreeMap<String, bool>,
+    /// Other open conversations count in the rail but cannot wake the agent.
+    pub other_open: usize,
     /// A reviewer's latest opinion asks for changes, which `decision` leaves
     /// out where reviews are optional.
     pub changes_requested: bool,
@@ -44,10 +46,12 @@ pub(crate) struct Snapshot {
 
 impl Snapshot {
     pub(super) fn unresolved(&self) -> usize {
-        self.resolved
-            .values()
-            .filter(|&&resolved| !resolved)
-            .count()
+        self.other_open
+            + self
+                .trusted_resolved
+                .values()
+                .filter(|&&resolved| !resolved)
+                .count()
     }
 }
 
@@ -329,9 +333,9 @@ impl Tracker {
         if new.state == State::Open
             && new.unresolved() == 0
             && old
-                .resolved
+                .trusted_resolved
                 .iter()
-                .any(|(id, resolved)| !resolved && new.resolved.get(id) == Some(&true))
+                .any(|(id, resolved)| !resolved && new.trusted_resolved.get(id) == Some(&true))
         {
             events.push(Event::ConversationsResolved);
         }

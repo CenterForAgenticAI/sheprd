@@ -6,7 +6,7 @@
 // Tests answer for GitHub (`super::Watches::new`).
 #![cfg_attr(test, allow(dead_code))]
 
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use serde_json::Value;
 use sheprd_chat_protocol::{
@@ -50,7 +50,10 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
       reviews(last: 20) { totalCount nodes { authorAssociation author { __typename login } state } }
       reviewThreads(last: 50) { nodes { id comments(last: 10) { totalCount nodes { authorAssociation author { __typename login } } } } }
       opinions: latestOpinionatedReviews(last: 100) { nodes { state } }
-      conversations: reviewThreads(last: 100) { nodes { id isResolved } }
+      conversations: reviewThreads(last: 100) { nodes {
+        id isResolved
+        comments(first: 1) { nodes { authorAssociation author { __typename login } } }
+      } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -309,13 +312,30 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
             })
         })
         .collect();
-    let resolved = pull
+    // Keep the rail count independent of who can wake the agent. Only
+    // the opening comment identifies the reviewer, never a later reply.
+    let mut trusted_resolved = BTreeMap::new();
+    let mut other_open = 0;
+    for node in pull
         .pointer("/conversations/nodes")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|node| Some((text(node, "id")?, node.get("isResolved")?.as_bool()?)))
-        .collect();
+    {
+        let Some(resolved) = node.get("isResolved").and_then(Value::as_bool) else {
+            continue;
+        };
+        let by = node
+            .pointer("/comments/nodes/0")
+            .map(|first| note(first).by);
+        if let Some(PullAuthor::Trusted(_) | PullAuthor::Bot(_)) = by
+            && let Some(id) = text(node, "id")
+        {
+            trusted_resolved.insert(id, resolved);
+        } else if !resolved {
+            other_open += 1;
+        }
+    }
     let changes_requested = pull
         .pointer("/opinions/nodes")
         .and_then(Value::as_array)
@@ -336,7 +356,8 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         comments,
         summaries,
         threads,
-        resolved,
+        trusted_resolved,
+        other_open,
         changes_requested,
         checks,
         complete: true,

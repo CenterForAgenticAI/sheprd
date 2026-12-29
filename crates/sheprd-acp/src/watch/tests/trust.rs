@@ -9,6 +9,48 @@ fn quiet() -> Snapshot {
 const OUTSIDE: PullAuthor = PullAuthor::Outside;
 
 #[test]
+fn only_resolving_a_trusted_reviewers_thread_can_wake_the_agent() {
+    let look = |author: serde_json::Value, resolved: bool| {
+        let answer = json!({"data": {"viewer": {"login": "me"}, "repository": {"pullRequest": {
+            "state": "OPEN",
+            "conversations": {"nodes": [{
+                "id": "thread", "isResolved": resolved,
+                "comments": {"nodes": [author]}
+            }]}
+        }}}});
+        let pull = super::super::github::parse(&answer, "o/r").unwrap();
+        assert_eq!(pull.unresolved(), usize::from(!resolved));
+        pull
+    };
+    let user = |login: &str, association: &str| {
+        json!({
+            "author": {"__typename": "User", "login": login}, "authorAssociation": association
+        })
+    };
+    let bot = |login: &str| json!({"author": {"__typename": "Bot", "login": login}});
+    for author in [
+        user("stranger", "NONE"),
+        user("me", "OWNER"),
+        bot("github-actions"),
+        json!({"author": null}),
+        json!(null),
+    ] {
+        let mut tracker = Tracker::default();
+        for resolved in [false, true, false, true] {
+            assert!(tracker.observe(look(author.clone(), resolved)).is_empty());
+        }
+    }
+    for author in [user("reviewer", "COLLABORATOR"), bot("greptile-apps")] {
+        let mut tracker = Tracker::default();
+        assert!(tracker.observe(look(author.clone(), false)).is_empty());
+        assert_eq!(
+            tracker.observe(look(author, true)),
+            [Event::ConversationsResolved]
+        );
+    }
+}
+
+#[test]
 fn a_strangers_comment_wakes_nobody_and_is_counted_for_the_person() {
     let stranger = Snapshot {
         comments: notes(1, &[OUTSIDE]),

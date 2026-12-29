@@ -837,9 +837,11 @@ tokens; only the update is a prompt.
 - Greptile editing a comment it already posted, which is how it reports a new
   review, wakes the agent after the same 20 seconds, with the confidence score
   the comment gives. Only Greptile's own bot accounts count.
-- Resolving the last open conversation among the latest 100 review threads
-  wakes the agent even without a reply. Sheprd checks the thread ID so a
-  deletion or a thread falling out of that window cannot trigger the update.
+- When the last open conversation among the latest 100 review threads is
+  resolved without a reply, the agent wakes only if a trusted reviewer or
+  known review bot opened it. Sheprd checks the first comment's author on
+  both looks. Other threads still count in the rail. Deleting a thread or
+  pushing it out of that window cannot trigger the update.
 - The first look only learns where the pull request stands. It also goes back
   through up to 1,000 older comments, a hundred a query, to find Greptile's;
   later looks ask for those by id, and search again only when one was deleted.

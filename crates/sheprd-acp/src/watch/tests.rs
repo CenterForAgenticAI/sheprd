@@ -82,21 +82,21 @@ fn the_first_look_only_learns() {
 fn resolving_the_last_conversation_wakes_once_even_without_a_reply() {
     let mut tracker = Tracker::default();
     let mut pull = snapshot("a", vec![check("1", Outcome::Passed)]);
-    pull.resolved.insert("first".into(), false);
-    pull.resolved.insert("last".into(), false);
+    pull.trusted_resolved.insert("first".into(), false);
+    pull.trusted_resolved.insert("last".into(), false);
     assert!(tracker.observe(pull.clone()).is_empty());
-    pull.resolved.insert("first".into(), true);
+    pull.trusted_resolved.insert("first".into(), true);
     assert!(tracker.observe(pull.clone()).is_empty());
-    pull.resolved.insert("last".into(), true);
+    pull.trusted_resolved.insert("last".into(), true);
     assert_eq!(
         tracker.observe(pull.clone()),
         [Event::ConversationsResolved]
     );
     assert!(Event::ConversationsResolved.wakes(false));
     assert!(tracker.observe(pull.clone()).is_empty());
-    pull.resolved.insert("outside".into(), false);
+    pull.trusted_resolved.insert("deleted".into(), false);
     assert!(tracker.observe(pull.clone()).is_empty());
-    pull.resolved.remove("outside");
+    pull.trusted_resolved.remove("deleted");
     assert!(
         tracker.observe(pull).is_empty(),
         "deletion is not resolution"
