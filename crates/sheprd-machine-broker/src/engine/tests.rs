@@ -61,6 +61,7 @@ pub(crate) mod suite {
                 BackendMachine {
                     name: name.to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state,
                     saved: false,
                     ready: true,
@@ -137,6 +138,7 @@ pub(crate) mod suite {
                 BackendMachine {
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,

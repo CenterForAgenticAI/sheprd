@@ -195,10 +195,8 @@ mod suite {
             "images": [],
             "capacity": { "in_use": 0, "other_vms": 0, "limit": 2, "available": 2 },
         });
-        let WireResponse::Ok {
-            reply: Reply::Status { install, .. },
-        } = serde_json::from_value(old).expect("old status")
-        else {
+        let response: WireResponse = serde_json::from_value(old).expect("old status");
+        let Ok(Reply::Status { install, .. }) = response.into_result() else {
             panic!("expected status");
         };
         assert!(install.is_none());

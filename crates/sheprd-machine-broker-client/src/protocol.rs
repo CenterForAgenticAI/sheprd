@@ -335,6 +335,10 @@ pub struct LeaseInfo {
 pub struct MachineInfo {
     pub name: String,
     pub guest_os: GuestOs,
+    /// Whether it is a headless Firecracker sandbox. Absent when it is not,
+    /// and from brokers older than the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandbox: bool,
     pub state: MachineState,
     pub saved: bool,
     pub ready: bool,
@@ -758,7 +762,7 @@ pub enum Reply {
 pub enum WireResponse {
     Ok {
         #[serde(flatten)]
-        reply: Reply,
+        reply: Box<Reply>,
     },
     Error {
         code: ErrorCode,
@@ -768,7 +772,9 @@ pub enum WireResponse {
 
 impl WireResponse {
     pub fn ok(reply: Reply) -> Self {
-        Self::Ok { reply }
+        Self::Ok {
+            reply: Box::new(reply),
+        }
     }
 
     pub fn error(code: ErrorCode, message: impl Into<String>) -> Self {
@@ -780,7 +786,7 @@ impl WireResponse {
 
     pub fn into_result(self) -> Result<Reply> {
         match self {
-            Self::Ok { reply } => Ok(reply),
+            Self::Ok { reply } => Ok(*reply),
             Self::Error { code, message } => Err(Error::Broker { code, message }),
         }
     }

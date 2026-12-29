@@ -40,6 +40,7 @@ impl Backend for EmptyBackend {
             .map(|name| BackendMachine {
                 name: (*name).to_owned(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 state: MachineState::Stopped,
                 saved: false,
                 ready: false,

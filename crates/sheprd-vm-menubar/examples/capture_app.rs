@@ -231,6 +231,7 @@ mod capture {
         MachineInfo {
             name: name.into(),
             guest_os: os,
+            sandbox: false,
             state: MachineState::Stopped,
             saved: false,
             ready: false,

@@ -5,8 +5,8 @@ use super::{Options, parse_options, resolve_socket};
 use sheprd_machine_broker_client::{
     Client,
     protocol::{
-        ClaimTarget, InstallInfo, InstallPhase, LeasePolicy, MAX_EXEC_TIMEOUT_MS, Owner, OwnerKind,
-        Reply, Request, SANDBOX_IMAGE,
+        ClaimTarget, InstallInfo, InstallPhase, LeasePolicy, MAX_EXEC_TIMEOUT_MS, MachineInfo,
+        Owner, OwnerKind, Reply, Request, SANDBOX_IMAGE,
     },
 };
 use std::{
@@ -90,6 +90,14 @@ fn new(client: &mut Client, opts: &Options) -> Result<ExitCode, String> {
         }
         std::thread::sleep(POLL);
     }
+    // An install someone dismissed or replaced is not listed either. Asked
+    // anew, as the machine may have come after the last answer's list.
+    if find(client, &started.machine)?.is_none() {
+        return Err(format!(
+            "{} was not made: its install ended before this heard why",
+            started.machine
+        ));
+    }
     if opts.json {
         println!("{}", serde_json::json!({ "machine": started.machine }));
     } else {
@@ -105,6 +113,22 @@ fn install_of(client: &mut Client, machine: &str) -> Result<Option<InstallInfo>,
     {
         Reply::Status { install, .. } => Ok(install.filter(|install| install.machine == machine)),
         _ => Err("unexpected reply to status".into()),
+    }
+}
+
+fn find(client: &mut Client, name: &str) -> Result<Option<MachineInfo>, String> {
+    let machines = client.list_machines().map_err(|error| error.to_string())?;
+    Ok(machines.into_iter().find(|machine| machine.name == name))
+}
+
+/// Refuses a desktop machine, which the broker keeps beside the sandboxes.
+fn require_sandbox(client: &mut Client, name: &str) -> Result<(), String> {
+    match find(client, name)? {
+        None => Err(format!("no sandbox is called {name}")),
+        Some(machine) if machine.sandbox => Ok(()),
+        Some(_) => Err(format!(
+            "{name} is not a sandbox: use it in Sheprd or Sheprd VM"
+        )),
     }
 }
 
@@ -155,6 +179,7 @@ fn stop(client: &mut Client, name: &str) -> Result<ExitCode, String> {
 }
 
 fn delete(client: &mut Client, name: &str) -> Result<ExitCode, String> {
+    require_sandbox(client, name)?;
     client
         .call(&Request::DeleteMachine {
             owner: person()?,
@@ -175,6 +200,7 @@ fn driving<T>(
         &sheprd_machine_broker_client::protocol::LeaseId,
     ) -> sheprd_machine_broker_client::Result<T>,
 ) -> Result<T, String> {
+    require_sandbox(client, name)?;
     let target = ClaimTarget::Machine {
         name: name.to_owned(),
     };
@@ -188,36 +214,6 @@ fn driving<T>(
     Ok(done)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(text: &str) -> Vec<String> {
-        text.split_whitespace().map(str::to_owned).collect()
-    }
-
-    #[test]
-    fn the_guests_options_are_not_this_programs() {
-        let args = words("box --socket /s -- ls --json -- x");
-        let (own, command) = split_command(&args);
-        assert_eq!(own, words("box --socket /s"));
-        assert_eq!(command, words("ls --json -- x"));
-        assert!(split_command(&words("box")).1.is_empty());
-    }
-
-    #[test]
-    fn progress_moves_in_tens_and_takes_an_unknown_size() {
-        let downloading = |done_bytes, total_bytes| {
-            progress(&InstallPhase::Downloading {
-                done_bytes,
-                total_bytes,
-            })
-        };
-        assert_eq!(downloading(0, 0), "Downloading");
-        assert_eq!(
-            downloading(19_000_000, 100_000_000),
-            "Downloading 100 MB: 10%"
-        );
-        assert_eq!(downloading(5, 5), "Downloading 0 MB: 100%");
-    }
-}
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod tests;

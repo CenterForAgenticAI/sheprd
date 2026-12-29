@@ -51,6 +51,7 @@ fn map_guest_os(os: sheprd_machine_host::metadata::GuestOs) -> GuestOs {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Backend for HostBackend {
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
+        use sheprd_machine_host::metadata::BootMetadata;
         let listings = sheprd_machine_host::store::list()?;
         let live = self.runtime.states();
         Ok(listings
@@ -61,6 +62,7 @@ impl Backend for HostBackend {
                 BackendMachine {
                     name,
                     guest_os: map_guest_os(item.guest.os),
+                    sandbox: item.guest.boot == BootMetadata::LinuxFirecracker,
                     state,
                     saved: item.saved,
                     ready: item.ready,

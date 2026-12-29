@@ -48,6 +48,7 @@ fn machine(name: &str) -> MachineInfo {
     MachineInfo {
         name: name.into(),
         guest_os: GuestOs::Macos,
+        sandbox: false,
         state: MachineState::Stopped,
         saved: false,
         ready: false,

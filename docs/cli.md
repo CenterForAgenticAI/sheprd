@@ -758,7 +758,8 @@ refused.
 | `sheprd-machine-broker sandbox stop NAME` | Shut it down. Its disk is kept |
 | `sheprd-machine-broker sandbox delete NAME` | Delete a stopped sandbox and its disk |
 
-Each takes `--socket PATH` before the `--`. The broker must be running
+`run`, `stop` and `delete` refuse a machine that is not a sandbox. Each takes
+`--socket PATH` before the `--`. The broker must be running
 (`sheprd-machine-broker service install`).
 
 Agents use the tools above. To give each a sandbox of its own, set one up,

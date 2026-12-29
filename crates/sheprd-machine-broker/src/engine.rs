@@ -467,6 +467,7 @@ impl<B: Backend> BrokerEngine<B> {
         MachineInfo {
             name: item.name,
             guest_os: item.guest_os,
+            sandbox: item.sandbox,
             state: item.state,
             saved: item.saved,
             ready: item.ready,

@@ -14,6 +14,7 @@ fn sample_machine(name: &str, state: MachineState, driver: Option<LeaseSummary>)
     MachineInfo {
         name: name.into(),
         guest_os: GuestOs::Macos,
+        sandbox: false,
         state,
         saved: false,
         ready: true,

@@ -188,6 +188,7 @@ mod tests {
         let info = MachineInfo {
             name: "qa".into(),
             guest_os: GuestOs::Macos,
+            sandbox: false,
             state: MachineState::Running,
             saved: false,
             ready: true,

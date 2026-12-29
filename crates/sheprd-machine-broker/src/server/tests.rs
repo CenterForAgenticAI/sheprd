@@ -36,6 +36,7 @@ mod suite {
                 BackendMachine {
                     name: "work".into(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,
@@ -96,6 +97,7 @@ mod suite {
                 BackendMachine {
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,
@@ -111,6 +113,7 @@ mod suite {
                 BackendMachine {
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,

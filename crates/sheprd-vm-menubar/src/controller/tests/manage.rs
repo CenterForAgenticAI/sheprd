@@ -41,6 +41,7 @@ impl Backend for Shelf {
             .map(|(name, state)| BackendMachine {
                 name: name.clone(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 state: state.clone(),
                 saved: false,
                 ready: false,

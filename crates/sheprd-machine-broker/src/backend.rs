@@ -23,6 +23,8 @@ use std::sync::Arc;
 pub struct BackendMachine {
     pub name: String,
     pub guest_os: GuestOs,
+    /// Whether it is a headless Firecracker sandbox.
+    pub sandbox: bool,
     pub state: MachineState,
     pub saved: bool,
     pub ready: bool,

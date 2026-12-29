@@ -24,6 +24,7 @@ impl Backend for OneMachine {
         Ok(vec![BackendMachine {
             name: "dev".into(),
             guest_os: GuestOs::Macos,
+            sandbox: false,
             state: MachineState::Running,
             saved: false,
             ready: true,

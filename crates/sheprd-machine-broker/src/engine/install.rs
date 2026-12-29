@@ -82,13 +82,14 @@ impl<B: Backend> BrokerEngine<B> {
         self.record_outcome(&mut slot);
         let defaults = self.lock_state().settings.new_machines.clone();
         let install = Arc::new(Install::new(machine.clone(), image.clone(), defaults));
+        // Before it begins, as a sandbox may be made before this looks again.
+        let info = install.info();
         if install.is_macos() {
             self.backend.begin_macos_install(Arc::clone(&install))?;
         } else {
             self.backend.begin_linux_install(Arc::clone(&install))?;
         }
         let action = action(&install);
-        let info = install.info();
         *slot = Slot {
             current: Some(install),
             reported: false,

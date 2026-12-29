@@ -43,6 +43,7 @@ impl DemoBackend {
         let machine = |name: &str, guest_os, saved, gb| BackendMachine {
             name: name.to_owned(),
             guest_os,
+            sandbox: false,
             state: MachineState::Stopped,
             saved,
             ready: false,
@@ -91,6 +92,7 @@ impl DemoBackend {
             machines.push(BackendMachine {
                 name: name.as_str().to_owned(),
                 guest_os,
+                sandbox: false,
                 state: MachineState::Stopped,
                 saved: false,
                 ready: false,
