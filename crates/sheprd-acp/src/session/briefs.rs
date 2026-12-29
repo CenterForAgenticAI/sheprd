@@ -40,6 +40,14 @@ pub(super) struct Briefs {
 }
 
 impl Briefs {
+    pub(super) fn lookup(&self, text: &str) -> Option<&Known> {
+        if self.known.is_empty() {
+            return None;
+        }
+        let sum = briefs::checksum(text);
+        self.known.iter().find(|known| known.sum == sum)
+    }
+
     /// Whether nothing is left to keep or to tell the chat that started
     /// this one.
     pub(super) fn settled(&self) -> bool {
@@ -257,8 +265,7 @@ impl<R: FnMut(Update)> Session<R> {
         let EntryKind::User { text, .. } = &self.transcript.entry(id)?.kind else {
             return None;
         };
-        let sum = briefs::checksum(text);
-        let known = self.briefs.known.iter().find(|known| known.sum == sum)?;
+        let known = self.briefs.lookup(text)?;
         Some(Brief {
             entry: id,
             from: known.from,

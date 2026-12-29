@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Entry, EntryId, EntryKind, assist::typed};
+use crate::{Automatic, Entry, EntryId, EntryKind, WorkerMessage, assist::typed};
 
 /// The most prompts one outline names: the first, then the newest.
 pub const MAX_OUTLINE_TURNS: usize = 5_000;
@@ -30,6 +30,27 @@ pub struct OutlineTurn {
     /// The start of the reply, empty when none came.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub summary: String,
+    /// Whether the person sent this prompt. Older programs only sent the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal: Option<bool>,
+}
+
+impl OutlineTurn {
+    /// Fall back to the truncated headers for older outlines.
+    pub fn is_personal(&self) -> bool {
+        self.personal.unwrap_or_else(|| {
+            self.label.len() != LABEL
+                || ![
+                    Automatic::PullRequests.header(),
+                    Automatic::Workers.header(),
+                    Automatic::Cpu.header(),
+                    Automatic::Move.header(),
+                    WorkerMessage::HEADER,
+                ]
+                .iter()
+                .any(|header| header.starts_with(&self.label))
+        })
+    }
 }
 
 /// Prompts an outline does not name, between the conversation's first prompt,
@@ -77,16 +98,32 @@ fn line(text: &str, max: usize) -> String {
 /// Every prompt of `entries`, which are in order, with the start of the
 /// reply that followed it.
 pub fn turns<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<OutlineTurn> {
+    turns_with_briefs(entries, |_, _| false)
+}
+
+/// Brief authorship lives outside the entry. Check it before shortening the text.
+pub fn turns_with_briefs<'a>(
+    entries: impl IntoIterator<Item = &'a Entry>,
+    is_brief: impl Fn(EntryId, &str) -> bool,
+) -> Vec<OutlineTurn> {
     let mut turns: Vec<OutlineTurn> = Vec::new();
     for entry in entries {
         match &entry.kind {
-            EntryKind::User { text, files, .. } => {
+            EntryKind::User {
+                text, files, guest, ..
+            } => {
                 // A prompt of attachments alone is named by them.
                 let label = Some(line(typed(text, *files), LABEL))
                     .filter(|label| !label.is_empty())
                     .unwrap_or_else(|| line(text, LABEL));
                 turns.push(OutlineTurn {
                     id: entry.id,
+                    personal: Some(
+                        guest.is_none()
+                            && !text.starts_with(WorkerMessage::HEADER)
+                            && Automatic::of(text).is_none()
+                            && !is_brief(entry.id, text),
+                    ),
                     label,
                     summary: String::new(),
                 });

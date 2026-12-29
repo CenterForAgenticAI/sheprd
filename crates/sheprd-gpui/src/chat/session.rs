@@ -741,7 +741,7 @@ impl Session {
                     self.transcript.truncated = true;
                 } else {
                     if let Change::Truncate { before } = &change {
-                        self.outline.keep(&self.transcript.entries, *before);
+                        self.outline.keep(&self.transcript, *before);
                     }
                     self.transcript.apply(&change).map_err(Error::Apply)?;
                     if matches!(change, Change::Truncate { .. })
