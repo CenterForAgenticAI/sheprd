@@ -979,6 +979,9 @@ impl<R: FnMut(Update)> Session<R> {
         row.attachments = files;
         row.text = text;
         row.edit_token = Some(CommandId::random());
+        // The person's words now, not the automation's that queued it.
+        self.queued_origins
+            .retain(|queued, origin| *queued != id || !origin.automated);
         self.publish_queue(queued, receipt)
     }
 

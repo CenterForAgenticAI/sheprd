@@ -169,6 +169,14 @@ impl Transcript {
                 {
                     self.delegation = None;
                 }
+                // Whoever wrote in an automation's turn waits for it. Kept
+                // on the turn, as a long transcript drops its entries.
+                if let EntryKind::User { text, guest, .. } = &entry.kind
+                    && let Some(turn) = self.turn.as_mut()
+                    && (guest.is_some() || crate::Automatic::of(text).is_none())
+                {
+                    turn.automated = false;
+                }
                 self.entries.push(entry.clone());
             }
             Change::Append { id, text } => {

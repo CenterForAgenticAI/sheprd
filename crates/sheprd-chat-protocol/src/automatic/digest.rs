@@ -107,25 +107,16 @@ impl Digest {
 
     /// Whether nothing the person wrote is in the turn `transcript` is in:
     /// an automation's prompt or Sheprd's own updates woke it, and only
-    /// updates joined it since.
+    /// updates joined it since. Not when the turn's start was dropped from a
+    /// long transcript, as the person's prompt may have gone with it.
     pub fn nobody_asked(transcript: &Transcript) -> bool {
-        if Self::of_running_turn(transcript).is_some() {
-            return true;
-        }
-        let update = |kind: &EntryKind| {
-            matches!(kind, EntryKind::User { text, guest: None, .. }
-                if Automatic::of(text).is_some())
-        };
-        transcript.turn.is_some_and(|turn| turn.automated)
-            && transcript
+        let starts_here = !transcript.truncated
+            || transcript
                 .entries
                 .iter()
-                .rev()
-                .map(|entry| &entry.kind)
-                .take_while(|kind| !matches!(kind, EntryKind::Turn(_)))
-                .filter(|kind| matches!(kind, EntryKind::User { .. }) && !update(kind))
-                .count()
-                <= 1
+                .any(|entry| matches!(entry.kind, EntryKind::Turn(_)));
+        transcript.turn.is_some_and(|turn| turn.automated)
+            || (starts_here && Self::of_running_turn(transcript).is_some())
     }
 
     fn woke(turn: &[crate::Entry]) -> Option<Self> {

@@ -342,3 +342,26 @@ fn an_automations_prompt_marks_its_turn_and_leaves_the_persons_place_alone() {
     assert_eq!(sent_prompt(&harness).1, ["triage another"]);
     assert!(harness.transcript().turn.unwrap().automated);
 }
+
+#[test]
+fn an_automations_queued_prompt_the_person_rewrote_is_theirs() {
+    for edited in [false, true] {
+        let mut harness = ready();
+        harness.command(0, from(None, "mine"));
+        let (id, _) = sent_prompt(&harness);
+        harness.command(0, from(Some(Origin::automation()), "triage"));
+        if edited {
+            let row = harness.transcript().queued[0].clone();
+            let edit = Command::EditQueued {
+                id: row.id,
+                edit_token: row.edit_token.unwrap(),
+                text: "triage and label".into(),
+                keep: Vec::new(),
+                attachments: Vec::new(),
+            };
+            harness.command(0, edit);
+        }
+        finish(&mut harness, id);
+        assert_eq!(harness.transcript().turn.unwrap().automated, !edited);
+    }
+}

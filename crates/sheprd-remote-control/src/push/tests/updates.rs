@@ -39,29 +39,40 @@ fn alert_as(
     end: TurnEnd,
     privacy: Privacy,
 ) -> Option<Notification> {
-    alert_in(false, prompts, said, end, privacy)
+    alert_in(false, prompts, 0, said, end, privacy)
 }
 
 fn alert_in(
     automated: bool,
     prompts: Vec<EntryKind>,
+    dropped: u64,
     said: &str,
     end: TurnEnd,
     privacy: Privacy,
 ) -> Option<Notification> {
     let mut before = Transcript::new("Claude");
-    before.turn = Some(Turn {
-        started_ms: 1,
-        automated,
-    });
     let said = EntryKind::Agent { text: said.into() };
-    before.entries = (1..)
-        .zip(prompts.into_iter().chain([said]))
-        .map(|(id, kind)| Entry {
+    for (id, kind) in (1..).zip(prompts.into_iter().chain([said])) {
+        let entry = Entry {
             id: EntryId(id),
             kind,
-        })
-        .collect();
+        };
+        before.apply(&Change::Push { entry }).unwrap();
+        // As a chat program sends them: the prompt, then its turn.
+        if id == 1 {
+            let turn = Some(Turn {
+                started_ms: 1,
+                automated,
+            });
+            before.apply(&Change::Turn { turn }).unwrap();
+        }
+    }
+    if dropped > 0 {
+        let before_id = EntryId(dropped + 1);
+        before
+            .apply(&Change::Truncate { before: before_id })
+            .unwrap();
+    }
     let ended = Change::Push {
         entry: Entry {
             id: EntryId(99),
@@ -110,7 +121,7 @@ fn an_update_leads_the_push_of_an_agent_that_wants_the_person_or_failed() {
 
 #[test]
 fn a_turn_an_automation_started_sends_no_push() {
-    let automated = |prompts, said, end| alert_in(true, prompts, said, end, Privacy::Excerpt);
+    let automated = |prompts, said, end| alert_in(true, prompts, 0, said, end, Privacy::Excerpt);
     let prompt = || user("Triage the new issue");
     assert_eq!(automated(vec![prompt()], "Triaged.", TurnEnd::Done), None);
     let joined = vec![prompt(), update("A check passed")];
@@ -128,4 +139,26 @@ fn a_turn_an_automation_started_sends_no_push() {
 fn a_title_an_update_gave_is_no_task() {
     let sent = alert(vec![user("Fix the login")], "", TurnEnd::Done).unwrap();
     assert!(!sent.body.contains("Automatic update"), "{}", sent.body);
+}
+
+/// A long turn drops its first entries, never whether the person is in it.
+#[test]
+fn a_turn_whose_opening_prompt_was_dropped_is_told_from_the_persons() {
+    let ended = |automated, prompts| {
+        alert_in(
+            automated,
+            prompts,
+            1,
+            "Done.",
+            TurnEnd::Done,
+            Privacy::Excerpt,
+        )
+    };
+    let update = || update("A check failed");
+    // The person joined an automation's turn.
+    assert!(ended(true, vec![user("Triage"), user("Label it too")]).is_some());
+    // An update joined the person's.
+    assert!(ended(false, vec![user("Fix the login"), update()]).is_some());
+    // Nobody joined an automation's.
+    assert_eq!(ended(true, vec![user("Triage"), update()]), None);
 }
