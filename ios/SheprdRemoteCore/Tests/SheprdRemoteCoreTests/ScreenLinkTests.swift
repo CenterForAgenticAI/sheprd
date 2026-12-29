@@ -60,6 +60,16 @@ struct ScreenLinkTests {
         }
     }
 
+    @Test func namesATmuxTerminalAsTheDesktopDoes() {
+        let address = "tmux-0123abcd-0123-4567-89ab-0123456789ab"
+        let listed = "tmux:\(address)"
+        #expect(ScreenLink.pane(listed, isNamed: "core:\(address)"))
+        #expect(ScreenLink.pane(listed, isNamed: listed))
+        #expect(!ScreenLink.pane(listed, isNamed: address))
+        #expect(!ScreenLink.pane(listed, isNamed: "core:\(address.dropLast())c"))
+        #expect(!ScreenLink.pane("tmux:tmux-invalid", isNamed: "core:tmux-invalid"))
+    }
+
     @Test func namesACoreTerminalAsTheDesktopDoes() {
         // `t7` is 74 37 in hex; 0a1b2c3d is the boot's tag.
         #expect(ScreenLink.pane("core:0a1b2c3d-7437", isNamed: "core:t7"))

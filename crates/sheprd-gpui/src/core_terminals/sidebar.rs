@@ -4,12 +4,21 @@
 //! (`sidebar::Listed`). Mirrors are left out: the terminal they watch is
 //! listed where it types.
 
+use super::recent::RecentCorePane;
 use crate::{
     SheprdWindow,
     browser::{Location, Store, TabId},
 };
 use gpui::{prelude::*, *};
 use sheprd_backend::TerminalId;
+
+/// A tab in a Herdr 1 workspace can only take focus once that workspace arrives.
+pub(super) struct PendingLink {
+    epoch: u64,
+    started: std::time::Instant,
+    workspace: String,
+    pane: RecentCorePane,
+}
 
 impl SheprdWindow {
     /// Every pane of the focused workspace's herdr-core tabs that type into
@@ -128,12 +137,16 @@ impl SheprdWindow {
             if !local || self.core_terminals.fallback_terminal() != Some(terminal) {
                 return false;
             }
-            let Some(view) = self.core_fallback_view() else {
+            // The view can still use the shell's name rather than its address.
+            let Some(terminal) = self.core_fallback_terminal(cx) else {
                 return false;
             };
-            window.focus(&view.read(cx).focus_handle().clone(), cx);
-            cx.notify();
-            return true;
+            let shell = RecentCorePane::Shell { terminal };
+            if self.navigate_recent_core(&shell, cx).is_none() {
+                return false;
+            }
+            self.core_terminals.pending_link = None;
+            return self.show_recent_core(&shell, window, cx);
         };
         // Saved tabs can outlive their workspace. Never leave the current
         // space or focus an invisible pane for one of those tabs.
@@ -148,11 +161,77 @@ impl SheprdWindow {
         ) {
             return false;
         }
+        self.core_terminals.pending_link = None;
+        if self
+            .browser_key()
+            .is_none_or(|(host, front)| host != scope || front != workspace)
+        {
+            // navigate_endpoint may only have queued workspace.focus. Never
+            // focus a cached view behind the current space, or lose the split
+            // selection by trying to activate it before its tab is restored.
+            self.core_terminals.pending_link = Some(PendingLink {
+                epoch: self.selection_epoch,
+                started: std::time::Instant::now(),
+                workspace,
+                pane: RecentCorePane::Tab {
+                    tab,
+                    terminal: terminal.clone(),
+                },
+            });
+            self.core_terminals.focus_wanted = None;
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return true;
+        }
         if !self.core_terminals.tabs.contains_key(&tab) {
             self.sync_core_views(cx);
         }
         self.show_core_pane(tab, terminal, window, cx);
         true
+    }
+
+    /// Called after the workspace's saved splits have been restored. A newer
+    /// navigation, connection, or keyboard choice supersedes the link.
+    pub(super) fn reveal_linked_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.core_terminals.pending_link.take() else {
+            return;
+        };
+        if link.epoch != self.selection_epoch
+            || !super::keyboard_free(window.focused(cx).as_ref(), &self.focus)
+            || self.pending_toast.is_some()
+            || self.menu.page.is_some()
+            || self.menu.application.is_some()
+        {
+            return;
+        }
+        let activation = self.live.activation.as_ref();
+        if activation.is_some_and(|a| a.failed) {
+            return;
+        }
+        let pending = self
+            .pending_navigation
+            .as_ref()
+            .or_else(|| activation?.focus.as_ref());
+        if let Some(target) = pending {
+            if target.as_deref() == crate::NavigationTarget::Workspace(link.workspace.as_str()) {
+                self.core_terminals.pending_link = Some(link);
+            }
+            return;
+        }
+        if self
+            .browser_key()
+            .is_some_and(|(_, workspace)| workspace == link.workspace)
+        {
+            // Revalidate ownership: another window may have moved or closed the split.
+            self.show_recent_core(&link.pane, window, cx);
+        } else if !self.live.supports_surface
+            && self.live.status.is_connected()
+            && link.started.elapsed() < std::time::Duration::from_secs(5)
+        {
+            // Older daemons have no activation fence. Wait briefly for the
+            // snapshot instead of dropping the link on the very next tick.
+            self.core_terminals.pending_link = Some(link);
+        }
     }
 
     /// Title reported by `tab`'s `terminal` view, if one is live.

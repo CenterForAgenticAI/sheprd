@@ -51,6 +51,12 @@ public enum ScreenLink {
     public static func pane(_ listed: String, isNamed named: String) -> Bool {
         if listed == named { return true }
         let prefix = "core:"
+        // Desktop uses core: for tmux tabs too; the phone names the backend.
+        if listed.hasPrefix("tmux:"), named.hasPrefix("core:tmux-") {
+            let id = String(named.dropFirst("core:tmux-".count))
+            guard let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id else { return false }
+            return listed == "tmux:tmux-\(id)"
+        }
         guard listed.hasPrefix(prefix) else { return false }
         // Older links use a bare core terminal address (t7), not core:t7.
         let address: Substring

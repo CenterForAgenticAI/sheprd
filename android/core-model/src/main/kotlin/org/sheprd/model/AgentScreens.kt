@@ -155,6 +155,7 @@ sealed class AgentRoute {
         }
 
         private val bareTerminal = Regex("t[0-9A-Za-z]+")
+        private val tmuxTerminal = Regex("tmux-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
         /**
          * Whether [listed], a pane id as the phone lists it, is the pane
@@ -166,6 +167,11 @@ sealed class AgentRoute {
         fun paneNamed(listed: String, named: String): Boolean {
             if (listed == named) return true
             val prefix = "core:"
+            // Desktop uses core: for tmux tabs too; the phone names the backend.
+            if (listed.startsWith("tmux:") && named.startsWith(prefix)) {
+                val address = named.removePrefix(prefix)
+                return tmuxTerminal.matches(address) && listed == "tmux:$address"
+            }
             if (!listed.startsWith(prefix)) return false
             // Older links use a bare core terminal address (t7), not core:t7.
             if (!named.startsWith(prefix) && !bareTerminal.matches(named)) return false
