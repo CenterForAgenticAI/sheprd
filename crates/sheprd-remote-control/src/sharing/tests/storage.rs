@@ -1,9 +1,27 @@
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use crate::sharing::{
     Content, Error, History, Source, Store,
     tests::{Fixture, clock},
 };
+
+/// Opens `directory` again after its store was dropped. A program another test
+/// starts meanwhile holds a copy of the lock until it runs, so wait for it.
+fn reopen(directory: &Path) -> crate::sharing::Result<Store> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match Store::open(directory, clock(0)) {
+            Err(Error::Busy) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            opened => return opened,
+        }
+    }
+}
 
 #[test]
 fn restart_cannot_revive_revoked_or_previously_live_grants() {
@@ -13,7 +31,7 @@ fn restart_cannot_revive_revoked_or_previously_live_grants() {
     f.store.revoke(a.share, a.grant, clock(0)).unwrap();
     let path = f.dir.path().join("sharing");
     drop(f.store);
-    let mut store = Store::open(&path, clock(0)).unwrap();
+    let mut store = reopen(&path).unwrap();
     let source = Source {
         endpoint: &f.endpoint,
         cursor: f.cursor,
@@ -77,7 +95,7 @@ fn unknown_corrupt_oversized_and_semantically_invalid_state_fail_closed() {
         let path = f.dir.path().join("sharing");
         drop(f.store);
         fs::write(path.join("shares.json"), &data).unwrap();
-        assert!(Store::open(&path, clock(0)).is_err());
+        assert!(reopen(&path).is_err());
         assert_eq!(fs::read(path.join("shares.json")).unwrap(), data);
     }
     let mut f = Fixture::new();
@@ -92,10 +110,7 @@ fn unknown_corrupt_oversized_and_semantically_invalid_state_fail_closed() {
         serde_json::to_vec(&state).unwrap(),
     )
     .unwrap();
-    assert!(matches!(
-        Store::open(&path, clock(0)),
-        Err(Error::InvalidState)
-    ));
+    assert!(matches!(reopen(&path), Err(Error::InvalidState)));
 }
 
 #[test]
@@ -116,7 +131,7 @@ fn a_failed_revocation_write_closes_all_live_access_and_restart_stays_closed() {
     sheprd_client::private_file::prepare(&path).unwrap();
     fs::write(&path, saved).unwrap();
     drop(f.store);
-    let mut store = Store::open(path.parent().unwrap(), clock(0)).unwrap();
+    let mut store = reopen(path.parent().unwrap()).unwrap();
     let source = Source {
         endpoint: &f.endpoint,
         cursor: f.cursor,
