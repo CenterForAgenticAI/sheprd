@@ -37,13 +37,7 @@ pub(crate) enum NoRoom {
 impl Room {
     pub(in crate::teleport) fn at(destination: &Scope, source: &Scope, cx: &App) -> Self {
         let store = cx.try_global::<Store>();
-        let room = |scope| {
-            let empty = crate::browser::Room {
-                all: usize::MAX,
-                host: usize::MAX,
-            };
-            store.map_or(empty, |store| store.room(scope))
-        };
+        let room = |scope| store.map_or_else(Default::default, |store| store.room(scope));
         Self {
             tabs: room(destination),
             source: (source != destination).then(|| room(source)),
@@ -81,11 +75,11 @@ impl Room {
         // The closing tabs make room on the source's host alone.
         let hosts_fit = match self.source {
             Some(source) => {
-                rebuilt <= self.tabs.host && kept_source <= source.host.saturating_add(closing)
+                self.tabs.host_fits(rebuilt, 0) && source.host_fits(kept_source, closing)
             }
-            None => count <= self.tabs.host.saturating_add(closing),
+            None => self.tabs.host_fits(count, closing),
         };
-        if !hosts_fit || count > self.tabs.all.saturating_add(closing) {
+        if !hosts_fit || !self.tabs.all_fit(count, closing) {
             return Err(NoRoom::Tabs { count });
         }
         Ok(())

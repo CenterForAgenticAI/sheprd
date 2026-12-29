@@ -184,6 +184,44 @@ fn a_kept_sources_idle_shell_needs_room_for_its_tab(cx: &mut TestAppContext) {
     });
 }
 
+/// A source its shared document took past the limit still has no room for the
+/// idle shell once the moved tab closes, so the move is refused.
+#[gpui::test]
+fn a_crowded_sources_idle_shell_needs_room_once_its_tabs_close(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        let source = Source {
+            keeping: Keeping::App {
+                checkout: "/src/app-feature".into(),
+            },
+            ..source()
+        };
+        let (from, to) = {
+            let view = view.read(cx);
+            (
+                view.endpoint_scope(&source.place.endpoint_id),
+                view.endpoint_scope(&candidate().place.endpoint_id),
+            )
+        };
+        assert_ne!(from, to);
+        let moved = Store::update(cx, |store| {
+            store.crowd_for_test(&from, crate::browser::MAX_HOST_TABS + 1);
+            store.in_scope(&from).next().unwrap().id
+        });
+        view.update(cx, |view, cx| {
+            let mut teleport = Teleport::start(source, "feature".into(), Vec::new())
+                .closing(vec![(moved, panes("t1"))]);
+            teleport.stage = Stage::Ready(candidate(), Box::new(review(GitHubAccess::Direct)));
+            view.teleport = Some(teleport);
+            view.submit_teleport(window, cx);
+            assert!(
+                matches!(view.teleport.as_ref().unwrap().stage, Stage::Ready(..)),
+                "nothing started"
+            );
+        });
+    });
+}
+
 /// The idle shell left in a kept source comes to the front after a move from
 /// the dialog, never after one the person did not start.
 #[gpui::test]

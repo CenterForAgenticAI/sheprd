@@ -382,3 +382,20 @@ fn retitles_compares_the_cleaned_title() {
     assert!(!store.retitles(id, ""));
     assert!(store.retitles(id, "Other"));
 }
+
+/// A shared document can take a host past its limit; closing tabs there
+/// make no room until it is back under.
+#[test]
+fn closing_tabs_make_no_room_on_a_host_still_past_its_limit() {
+    let mut store = Store::default();
+    let host = Scope::endpoint("crowded");
+    store.crowd_for_test(&host, MAX_HOST_TABS + 1);
+    let room = store.room(&host);
+    assert!(!room.host_fits(1, 1));
+    assert!(room.host_fits(1, 2));
+    assert!(
+        room.host_fits(0, 0),
+        "a move that opens none there still goes"
+    );
+    assert!(room.all_fit(1, 0));
+}

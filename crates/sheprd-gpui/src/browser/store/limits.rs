@@ -39,20 +39,35 @@ impl fmt::Display for TabsFull {
     }
 }
 
-/// How many more tabs open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How many tabs are open, to tell whether more fit. Counts rather than the
+/// room left: a host's shared document can take it past [`MAX_HOST_TABS`],
+/// and tabs closing there make no room until it is back under.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Room {
     /// Across every host.
-    pub(crate) all: usize,
-    /// On one host, whatever the others hold.
-    pub(crate) host: usize,
+    all: usize,
+    /// On one host.
+    host: usize,
+}
+
+impl Room {
+    /// Whether the host takes `opening` more tabs once `closing` of its own
+    /// have closed, whatever the other hosts hold.
+    pub(crate) fn host_fits(self, opening: usize, closing: usize) -> bool {
+        opening == 0 || self.host.saturating_sub(closing) + opening <= MAX_HOST_TABS
+    }
+
+    /// Whether the app takes `opening` more tabs once `closing` have closed.
+    pub(crate) fn all_fit(self, opening: usize, closing: usize) -> bool {
+        opening == 0 || self.all.saturating_sub(closing) + opening <= MAX_TABS
+    }
 }
 
 impl Store {
     pub(crate) fn room(&self, scope: &Scope) -> Room {
         Room {
-            all: MAX_TABS.saturating_sub(self.tabs.len()),
-            host: MAX_HOST_TABS.saturating_sub(self.own_tabs_in(scope)),
+            all: self.tabs.len(),
+            host: self.own_tabs_in(scope),
         }
     }
 
@@ -82,15 +97,36 @@ impl Store {
             let scope = Scope::endpoint(&format!("ssh:full-{host}"));
             loop {
                 let room = self.room(&scope);
-                if room.all <= left {
+                if !room.all_fit(left + 1, 0) {
                     return opened;
                 }
-                if room.host == 0 {
+                if !room.host_fits(1, 0) {
                     break;
                 }
                 opened.extend(self.open(scope.clone(), "w", None, None));
             }
         }
         opened
+    }
+
+    /// Gives `scope`'s host `count` tabs whatever its limit, as a shared
+    /// document can.
+    #[cfg(test)]
+    pub(crate) fn crowd_for_test(&mut self, scope: &Scope, count: usize) {
+        for _ in 0..count {
+            let id = super::TabId(self.next);
+            self.next += 1;
+            self.tabs.push(super::Tab {
+                id,
+                scope: scope.clone(),
+                workspace_id: "w".into(),
+                location: None,
+                title: String::new(),
+                origin: None,
+                place: super::Place::Group,
+                space: None,
+                zoom: Default::default(),
+            });
+        }
     }
 }
