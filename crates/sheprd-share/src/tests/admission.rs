@@ -6,7 +6,7 @@ use sheprd_chat_protocol::{
 };
 use uuid::Uuid;
 
-use crate::sharing::{
+use crate::{
     Capability, Clock, Content, Error, GrantId, History, MAX_GRANTS, MAX_LIFETIME, MAX_SHARES,
     MAX_VIEWERS, ShareId, Source,
     tests::{Fixture, agent, clock, request},

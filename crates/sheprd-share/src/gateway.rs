@@ -8,12 +8,13 @@ pub mod peer;
 pub mod proof;
 mod session;
 
-use crate::sharing::{
+use crate::{
     Error, GrantId, MAX_VIEWERS, Result,
     worker::{Access, Lease},
 };
 use p256::ecdsa::SigningKey;
 use secrecy::{ExposeSecret, SecretBox};
+use sha2::{Digest, Sha256};
 use sheprd_relay::{
     RouteId,
     client::{self, Listener},
@@ -59,9 +60,7 @@ impl Route {
     pub fn new() -> Result<Self> {
         Ok(Self {
             route: signing_key()?,
-            seed: SecretBox::new(Box::new(
-                crate::sharing::Capability::generate()?.expose().to_owned(),
-            )),
+            seed: SecretBox::new(Box::new(crate::Capability::generate()?.expose().to_owned())),
             ready: watch::Sender::new(Vec::new()),
             tunnel: Keys::generate()?,
         })
@@ -95,12 +94,12 @@ impl Route {
     fn bootstrap(&self, grant: GrantId) -> SigningKey {
         let mut counter = 0u64;
         loop {
-            let bytes = crate::auth::sha256(&[
-                b"sheprd-share-bootstrap/v0\0",
-                self.seed.expose_secret(),
-                grant.0.as_bytes(),
-                &counter.to_be_bytes(),
-            ]);
+            let bytes = Sha256::new()
+                .chain_update(b"sheprd-share-bootstrap/v0\0")
+                .chain_update(self.seed.expose_secret())
+                .chain_update(grant.0.as_bytes())
+                .chain_update(counter.to_be_bytes())
+                .finalize();
             if let Ok(key) = SigningKey::from_slice(&bytes) {
                 return key;
             }

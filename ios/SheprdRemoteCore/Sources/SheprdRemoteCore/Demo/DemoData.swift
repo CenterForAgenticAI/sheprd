@@ -111,6 +111,7 @@ public enum DemoData {
          "chats": [
            {"pane": "c5", "tab": "t5", "title": "Make the landing page copy shorter and…", "agent": "Codex", "status": "idle",
             "summary": {"connected": true, "status": {"state": "idle"}, "questions": 0,
+                        "update": {"kind": "pull_requests", "mark": "passed", "text": "#57 · Checks passed"},
                         "last_text": "Rewrote the hero and the three feature blurbs."}}
          ],
          "terminals": []}

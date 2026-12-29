@@ -39,13 +39,13 @@ server = [
     "dep:pulldown-cmark",
     "dep:quinn",
     "dep:rcgen",
-    "dep:regex",
     "dep:resvg",
     "dep:rustls",
     "dep:sheprd-apns",
     "sheprd-relay/client",
     # `share-open` dials a live share's route as its browser guest does.
     "sheprd-relay/client-ws",
+    "dep:sheprd-share",
     "dep:sheprd-share-viewer",
     "dep:sheprd-terminal",
     "dep:sheprd-tunnel",
@@ -144,8 +144,6 @@ pulldown-cmark = { optional = true, workspace = true }
 # The relay connection a desktop's claim and `relay-connect` dial over.
 quinn          = { optional = true, workspace = true }
 rcgen          = { optional = true, workspace = true }
-# Masking credential shapes out of shared sessions (`sharing::redact`).
-regex          = { optional = true, workspace = true }
 resvg          = { optional = true, workspace = true }
 rustls         = { optional = true, workspace = true }
 sheprd-automation.workspace = true
@@ -153,6 +151,7 @@ sheprd-backend = { optional = true, workspace = true }
 sheprd-core-client.workspace = true
 sheprd-daemon = { optional = true, workspace = true }
 sheprd-session = { optional = true, workspace = true }
+sheprd-share = { optional = true, workspace = true }
 # `share-open`: the shared-session guest protocol the browser viewer runs.
 sheprd-share-viewer = { optional = true, workspace = true }
 sheprd-terminal = { optional = true, workspace = true }

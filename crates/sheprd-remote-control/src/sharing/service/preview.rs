@@ -5,13 +5,10 @@ use crate::{
     control::sharing::{
         CardImage, PreviewEntry, PreviewRole, ShareCard, ShareHistory, ShareMode, SharePreview,
     },
-    sharing::{
-        Content, Result, card,
-        projection::{self, Projection},
-    },
+    sharing::{Content, Result, card, projection},
 };
 use base64::Engine as _;
-use sheprd_chat_protocol::{EntryKind, ToolContent, Transcript, sharing::Update};
+use sheprd_chat_protocol::{EntryKind, ToolContent, Transcript};
 
 const MAX_PREVIEW_ENTRIES: usize = 32;
 const MAX_PREVIEW_CHARS: usize = 240;
@@ -31,11 +28,7 @@ pub(crate) fn project(
     let content = Content {
         tools: include_tools,
     };
-    let update = Projection::new().read(transcript, boundary, content, None, None)?;
-    Ok(match update {
-        Update::Snapshot { transcript, .. } => *transcript,
-        _ => Transcript::default(),
-    })
+    projection::preview(transcript, boundary, content)
 }
 
 /// Everything a guest of a share starting now could see or page back to,
