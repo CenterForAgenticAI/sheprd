@@ -193,6 +193,8 @@ pub enum LeaseRole {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum NetworkPolicy {
+    /// No NIC. Control remains on vsock or virtio serial.
+    Offline,
     /// Guest reaches the internet without reaching host loopback or LAN.
     Isolated,
     /// Standard host NAT networking.
@@ -200,6 +202,18 @@ pub enum NetworkPolicy {
     HostNat,
     /// Filtered outbound access restricted to the listed domains.
     Allowlist { domains: Vec<String> },
+}
+
+/// Directory authorized by the local launcher. Never inferred from owner labels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectShare {
+    // A path-only reader must reject the grant instead of ignoring its identity.
+    #[serde(rename = "authorized_root")]
+    pub root: std::path::PathBuf,
+    pub device: u64,
+    pub inode: u64,
+    #[serde(default)]
+    pub writable: bool,
 }
 
 /// Parameters controlling how a [`Request::Claim`] lease behaves.
@@ -318,6 +332,9 @@ pub struct LeaseSummary {
 /// Full details returned to the holder of a newly created or renewed lease.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseInfo {
+    /// Older brokers only supported host NAT. Missing fields never confirm isolation.
+    #[serde(default)]
+    pub network: NetworkPolicy,
     pub lease_id: LeaseId,
     pub machine: String,
     pub owner: Owner,
@@ -333,6 +350,9 @@ pub struct LeaseInfo {
 /// Summary of a machine known to the broker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineInfo {
+    /// Older brokers only supported host NAT. Missing fields never confirm isolation.
+    #[serde(default)]
+    pub network: NetworkPolicy,
     pub name: String,
     pub guest_os: GuestOs,
     pub state: MachineState,
@@ -534,6 +554,11 @@ pub enum Request {
     },
     /// Start or resume the leased machine.
     Start { lease_id: LeaseId },
+    /// Local socket only. Boot an offline disposable clone with a project.
+    StartProject {
+        lease_id: LeaseId,
+        project: ProjectShare,
+    },
     /// Save the leased machine's memory state and stop it.
     Suspend { lease_id: LeaseId },
     /// Stop the leased machine (graceful shutdown or forced power-off).
@@ -756,7 +781,7 @@ pub enum Reply {
 pub enum WireResponse {
     Ok {
         #[serde(flatten)]
-        reply: Reply,
+        reply: Box<Reply>,
     },
     Error {
         code: ErrorCode,
@@ -766,7 +791,9 @@ pub enum WireResponse {
 
 impl WireResponse {
     pub fn ok(reply: Reply) -> Self {
-        Self::Ok { reply }
+        Self::Ok {
+            reply: Box::new(reply),
+        }
     }
 
     pub fn error(code: ErrorCode, message: impl Into<String>) -> Self {
@@ -778,7 +805,7 @@ impl WireResponse {
 
     pub fn into_result(self) -> Result<Reply> {
         match self {
-            Self::Ok { reply } => Ok(reply),
+            Self::Ok { reply } => Ok(*reply),
             Self::Error { code, message } => Err(Error::Broker { code, message }),
         }
     }

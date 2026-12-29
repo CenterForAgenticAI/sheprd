@@ -9,7 +9,7 @@ mod install;
 
 use crate::{Error, Result};
 use dispatch2::DispatchQueue;
-use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
+use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState, ProjectShare};
 use sheprd_machine_host::{
     Display, Name,
     configuration::{
@@ -83,11 +83,33 @@ impl MacosRuntime {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    pub(super) fn start(&self, name: &Name) -> Result<MachineState> {
-        let bundle = Bundle::read(name)?;
+    pub(super) fn start(
+        &self,
+        name: &Name,
+        offline: bool,
+        project: Option<ProjectShare>,
+    ) -> Result<MachineState> {
+        let bundle = if offline {
+            Bundle::read_offline(name)?
+        } else {
+            Bundle::read(name)?
+        };
         let spec = build_spec(name, &bundle)?;
         ensure_service_installed()?;
-        self.xpc_request(VmRequest::Start { spec }, Duration::from_secs(90))?;
+        let request = if offline {
+            VmRequest::StartOffline {
+                spec,
+                project: project.map(|p| sheprd_vm::protocol::Project {
+                    root: p.root,
+                    device: p.device,
+                    inode: p.inode,
+                    writable: p.writable,
+                }),
+            }
+        } else {
+            VmRequest::Start { spec }
+        };
+        self.xpc_request(request, Duration::from_secs(90))?;
         let state = MachineState::Running;
         self.record_state(name.as_str(), state.clone());
         Ok(state)
@@ -105,6 +127,16 @@ impl MacosRuntime {
         Ok(state)
     }
 
+    pub(super) fn confirm_stopped(&self, name: &Name) -> Result<()> {
+        // A lease may end before the first boot has registered the service.
+        // Even then, require a fresh inventory before removing its disk.
+        ensure_service_installed()?;
+        let status = self
+            .xpc_request(VmRequest::Hello, Duration::from_secs(5))
+            .map(|(reply, _)| reply);
+        confirmed_stopped(name, status)
+    }
+
     pub(super) fn stop(&self, name: &Name, force: bool) -> Result<MachineState> {
         let request = if force {
             VmRequest::Stop {
@@ -115,7 +147,13 @@ impl MacosRuntime {
                 name: name.as_str().to_owned(),
             }
         };
-        self.xpc_request(request, XPC_TIMEOUT)?;
+        if let Err(error) = self.xpc_request(request, XPC_TIMEOUT) {
+            // Stop also refuses a guest that has already exited. Never infer
+            // that from the cache, which is cleared when XPC disconnects.
+            if !force || self.confirm_stopped(name).is_err() {
+                return Err(error);
+            }
+        }
         let state = MachineState::Stopped;
         self.record_state(name.as_str(), state.clone());
         Ok(state)
@@ -125,11 +163,19 @@ impl MacosRuntime {
         &self,
         name: &Name,
         request: &AgentRequest,
+        offline: bool,
     ) -> Result<serde_json::Value> {
         let (_, socket) = self.xpc_request(
-            VmRequest::Connect {
-                name: name.as_str().to_owned(),
-                port: wire::PORT,
+            if offline {
+                VmRequest::ConnectOffline {
+                    name: name.as_str().to_owned(),
+                    port: wire::PORT,
+                }
+            } else {
+                VmRequest::Connect {
+                    name: name.as_str().to_owned(),
+                    port: wire::PORT,
+                }
             },
             Duration::from_secs(10),
         )?;
@@ -144,12 +190,13 @@ impl MacosRuntime {
             }
             other => other.posting_time(),
         };
-        stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
-        stream.set_write_timeout(Some(AGENT_SLACK))?;
-        let bytes = wire::exchange(&stream, request).map_err(|error| Error::AgentUnreachable {
-            machine: name.as_str().to_owned(),
-            reason: error.to_string(),
-        })?;
+        let bytes =
+            crate::guest_io::exchange(stream, request, extra, AGENT_SLACK).map_err(|error| {
+                Error::AgentUnreachable {
+                    machine: name.as_str().to_owned(),
+                    reason: error.to_string(),
+                }
+            })?;
         serde_json::from_slice(&bytes).map_err(|error| Error::AgentRefused {
             message: format!("invalid agent JSON reply: {error}"),
         })
@@ -284,6 +331,19 @@ fn find_vm_program(exe: &std::path::Path) -> Option<PathBuf> {
     let enclosing_contents = exe.ancestors().nth(5)?;
     let sibling = enclosing_contents.join("Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm");
     sibling.is_file().then_some(sibling)
+}
+
+fn confirmed_stopped(name: &Name, status: Result<VmReply>) -> Result<()> {
+    let VmReply::Hello { machines, .. } = status? else {
+        return Err(Error::Internal("expected VM service status".into()));
+    };
+    if machines
+        .iter()
+        .any(|vm| vm.name == name.as_str() && vm.state.is_live())
+    {
+        return Err(Error::MachineRunning(name.as_str().to_owned()));
+    }
+    Ok(())
 }
 
 fn map_state(state: VmState) -> MachineState {

@@ -39,6 +39,7 @@ impl Backend for Shelf {
             .machines
             .iter()
             .map(|(name, state)| BackendMachine {
+                network: Default::default(),
                 name: name.clone(),
                 guest_os: GuestOs::Macos,
                 state: state.clone(),

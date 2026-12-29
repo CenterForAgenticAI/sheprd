@@ -21,6 +21,17 @@ pub(super) struct Keep {
     pub(super) driver: bool,
 }
 
+impl Keep {
+    // Interacting with a VM normally asks to preserve it. That implicit
+    // preference must never retain a sandbox disk or its parked lease.
+    fn for_machine(self, offline: bool) -> Self {
+        Self {
+            machine: self.machine && !offline,
+            ..self
+        }
+    }
+}
+
 impl<B: Backend> BrokerEngine<B> {
     pub(super) fn renew(
         &self,
@@ -165,11 +176,9 @@ impl<B: Backend> BrokerEngine<B> {
         }
         let name = parse_name(raw_machine)?;
         let canonical = name.as_str().to_owned();
-        if !self.machine_exists(&canonical)? {
-            return Err(Error::NotFound(format!("machine {canonical}")));
-        }
-
         let _gate = self.acquire_machine_gate(&canonical, Some(OWNERSHIP_WAIT_TIMEOUT))?;
+        let offline = self.find_machine(&canonical)?.network == NetworkPolicy::Offline;
+        let keep = keep.for_machine(offline);
         // Sample time AFTER acquiring the gate so waiting never consumes the
         // new lease's lifetime.
         let grant_now = clock.now();
@@ -226,7 +235,15 @@ impl<B: Backend> BrokerEngine<B> {
                     .disposable_machines
                     .get(&canonical)
                     .and_then(Clone::clone);
-                (disposable, source_image, NetworkPolicy::HostNat)
+                (
+                    disposable,
+                    source_image,
+                    if offline {
+                        NetworkPolicy::Offline
+                    } else {
+                        NetworkPolicy::HostNat
+                    },
+                )
             };
 
         // When the human caller explicitly preserves the machine (for example
@@ -412,5 +429,24 @@ impl<B: Backend> BrokerEngine<B> {
             .audit
             .record("received", Some(machine), Some(to), "ok");
         Ok(Reply::Claimed { lease: info })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::control::Keep;
+
+    #[test]
+    fn offline_takeover_never_promotes_the_clone() {
+        for driver in [false, true] {
+            let keep = Keep {
+                machine: true,
+                driver,
+            };
+            assert!(keep.for_machine(false).machine);
+            let scoped = keep.for_machine(true);
+            assert!(!scoped.machine);
+            assert_eq!(scoped.driver, driver);
+        }
     }
 }

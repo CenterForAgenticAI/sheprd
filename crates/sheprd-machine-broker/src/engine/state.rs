@@ -37,6 +37,7 @@ impl ActiveLease {
 
     pub(super) fn to_info(&self, now: Instant) -> LeaseInfo {
         LeaseInfo {
+            network: self.network.clone(),
             lease_id: self.id.clone(),
             machine: self.machine.clone(),
             owner: self.owner.clone(),
@@ -138,6 +139,21 @@ impl LeaseState {
 
     pub(super) fn has_machine_in_flight(&self, machine: &str) -> bool {
         self.in_flight_by_machine.get(machine).copied().unwrap_or(0) > 0
+    }
+
+    /// Offline guest I/O must be interruptible by release, expiry and
+    /// emergency shutdown. Only host lifecycle work can delay their cleanup.
+    pub(super) fn shield_guest_io(
+        &mut self,
+        lease_id: &LeaseId,
+        machine: &str,
+        offline: bool,
+    ) -> bool {
+        if offline {
+            return false;
+        }
+        self.begin_in_flight(lease_id, machine);
+        true
     }
 
     pub(super) fn begin_in_flight(&mut self, lease_id: &LeaseId, machine: &str) {
@@ -406,5 +422,51 @@ impl LeaseState {
         self.waiters
             .iter()
             .any(|waiter| waiter.target == *target && waiter.priority >= priority)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::state::{ActiveLease, LeaseLocator, LeaseState};
+    use sheprd_machine_broker_client::protocol::{
+        LeaseId, LeaseRole, NetworkPolicy, Owner, OwnerKind,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn offline_guest_io_cannot_hold_a_clone_past_expiry() -> crate::Result<()> {
+        let now = Instant::now();
+        for network in [NetworkPolicy::Offline, NetworkPolicy::HostNat] {
+            let mut state = LeaseState::default();
+            let machine = String::from("test");
+            let id = LeaseId::new("test");
+            let offline = network == NetworkPolicy::Offline;
+            let lease = ActiveLease {
+                id: id.clone(),
+                machine: machine.clone(),
+                owner: Owner::new("test", "Test", OwnerKind::Agent)?,
+                role: LeaseRole::Driver,
+                disposable: true,
+                source_image: None,
+                network,
+                ttl: Duration::from_secs(30),
+                expires_at: now,
+                paused_for_human: None,
+            };
+            state.drivers.insert(machine.clone(), lease);
+            state.by_id.insert(
+                id.clone(),
+                LeaseLocator {
+                    machine: machine.clone(),
+                    role: LeaseRole::Driver,
+                },
+            );
+            assert_eq!(state.shield_guest_io(&id, &machine, offline), !offline);
+            assert_eq!(state.has_machine_in_flight(&machine), !offline);
+            assert_eq!(state.prune_expired(now), offline);
+            assert_eq!(state.pending_deletes.contains(&machine), offline);
+            assert_eq!(state.by_id.contains_key(&id), !offline);
+        }
+        Ok(())
     }
 }

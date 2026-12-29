@@ -101,3 +101,64 @@ fn a_screen_is_even_and_within_bounds() {
     assert_eq!(screen_size(1., f64::NAN), (MIN_SIDE, MIN_SIDE));
     assert_eq!(screen_size(1e9, 1e9), (MAX_SIDE, MAX_SIDE));
 }
+
+#[test]
+fn offline_requests_cannot_decode_as_normal_start_or_connect() {
+    let mut spec = Spec {
+        name: "sandbox".into(),
+        cpus: 2,
+        memory_gib: 2,
+        width: 1280,
+        height: 800,
+        fit: false,
+        disk: "/test/disk.img".into(),
+        mac_address: "02:00:00:00:00:01".into(),
+        boot: Boot::LinuxEfi {
+            identity: vec![1],
+            efi_vars: "/test/efi".into(),
+            seed_iso: None,
+            serial_log: None,
+        },
+        state_file: None,
+        resume: false,
+    };
+    let boot = Request::StartOffline {
+        spec: spec.clone(),
+        project: Some(Project {
+            root: "/checkout".into(),
+            device: 1,
+            inode: 2,
+            writable: false,
+        }),
+    };
+    assert_eq!(
+        serde_json::to_value(&boot).unwrap()["request"],
+        "start_offline_owned"
+    );
+    round_trip(boot);
+    let connect = Request::ConnectOffline {
+        name: spec.name.clone(),
+        port: 7470,
+    };
+    assert_eq!(
+        serde_json::to_value(&connect).unwrap()["request"],
+        "connect_offline_owned"
+    );
+    round_trip(connect);
+    spec.resume = true;
+    assert!(matches!(
+        crate::configuration::build_with_devices(&spec, &Devices::Offline(None)),
+        Err(crate::Error::Unsupported)
+    ));
+    spec.resume = false;
+    spec.boot = Boot::Macos {
+        hardware: vec![],
+        identity: vec![],
+        auxiliary: "/test/aux".into(),
+        installer: None,
+    };
+    assert!(matches!(
+        crate::configuration::build_with_devices(&spec, &Devices::Offline(None)),
+        Err(crate::Error::Unsupported)
+    ));
+}

@@ -706,6 +706,7 @@ fn request_timeout(request: &Request) -> Duration {
             extra + WAIT_SLACK
         }
         Request::Start { .. }
+        | Request::StartProject { .. }
         | Request::Suspend { .. }
         | Request::Stop { .. }
         | Request::Snapshot { .. }

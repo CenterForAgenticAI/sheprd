@@ -12,15 +12,55 @@ pub use macos::vm_service;
 
 use crate::{Result, install::Install};
 use sheprd_machine_broker_client::protocol::{
-    CapacityInfo, GuestOs, ImageInfo, MachineState, NetworkPolicy,
+    CapacityInfo, GuestOs, ImageInfo, MachineState, NetworkPolicy, ProjectShare,
 };
 use sheprd_machine_host::Name;
 use sheprd_machine_protocol::Request as AgentRequest;
 use std::sync::Arc;
 
+/// Only a canonical checkout root explicitly selected by the local launcher.
+/// Do not expand to a parent checkout or follow a .git indirection.
+pub(crate) fn validate_project(root: &std::path::Path) -> Result<()> {
+    if !root.is_absolute()
+        || root.parent().is_none()
+        || root.to_str().is_none()
+        || root.canonicalize()? != root
+        || !root.is_dir()
+        || std::env::var_os("HOME")
+            .and_then(|home| std::fs::canonicalize(home).ok())
+            .as_deref()
+            == Some(root)
+        || !root
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() || m.is_file())
+    {
+        return Err(crate::Error::InvalidRequest(
+            "select a Git checkout root other than the home or filesystem root".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_share(share: &ProjectShare) -> Result<()> {
+    validate_project(&share.root)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let current = share.root.symlink_metadata()?;
+        if current.is_dir() && (current.dev(), current.ino()) == (share.device, share.inode) {
+            return Ok(());
+        }
+    }
+    Err(crate::Error::InvalidRequest(
+        "the authorized checkout changed, restart the stdio server".into(),
+    ))
+}
+
 /// Machine metadata and live state reported by a [`Backend`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackendMachine {
+    pub network: NetworkPolicy,
     pub name: String,
     pub guest_os: GuestOs,
     pub state: MachineState,
@@ -42,11 +82,38 @@ pub trait Backend: Send + Sync {
         matches!(policy, NetworkPolicy::HostNat)
     }
 
+    fn create_offline(&self, _name: &Name, _image: &Name) -> Result<()> {
+        Err(crate::Error::Unsupported(
+            "offline clones unavailable".into(),
+        ))
+    }
+
+    fn start_offline(&self, _name: &Name, _project: Option<ProjectShare>) -> Result<MachineState> {
+        Err(crate::Error::Unsupported("offline boot unavailable".into()))
+    }
+
+    fn offline_agent_request(
+        &self,
+        _name: &Name,
+        _request: &AgentRequest,
+    ) -> Result<serde_json::Value> {
+        Err(crate::Error::Unsupported(
+            "offline guest control unavailable".into(),
+        ))
+    }
+
     fn list_machines(&self) -> Result<Vec<BackendMachine>>;
     fn list_images(&self) -> Result<Vec<ImageInfo>>;
     fn capacity(&self) -> Result<CapacityInfo>;
     fn create_from_image(&self, name: &Name, image: &Name) -> Result<()>;
     fn fork_machine(&self, source: &Name, name: &Name) -> Result<()>;
+    /// An authoritative check for manual recovery, independent of list caches.
+    fn confirm_stopped(&self, _name: &Name) -> Result<()> {
+        Err(crate::Error::Unsupported(
+            "cannot verify offline shutdown".into(),
+        ))
+    }
+
     fn delete_machine(&self, name: &Name) -> Result<()>;
     fn rename_machine(&self, name: &Name, new_name: &Name) -> Result<()> {
         let _ = (name, new_name);

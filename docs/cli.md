@@ -730,8 +730,61 @@ and acquire a fresh lease before continuing. Use `vm_release` when done.
 File and clipboard calls run a fixed helper through guest exec as the
 logged-in guest user. They require `/usr/bin/perl` with `MIME::Base64`
 and use `pbcopy` and `pbpaste` on macOS or `wl-clipboard` on Wayland.
-New Sheprd Ubuntu desktop installs include the packages. No host
-directory or clipboard is shared. Treat guest data as untrusted.
+New Sheprd Ubuntu desktop installs include the packages. These calls share no host directory or clipboard. Treat guest data as untrusted.
+
+#### Offline Linux and project sandboxes
+
+For a disposable Linux guest without a network card, call
+`vm_claim_offline {"image":"ubuntu"}`, then `vm_start`.
+Use an installed image name from `vm_images`. Check that the claim and
+machine responses report `network.mode` as `offline`. If the tool is missing,
+update the MCP server. Never substitute `vm_claim`, which uses host NAT.
+Older servers silently ignore a `network` argument to `vm_claim`.
+Offline requires a fresh disposable image clone, Apple silicon with the
+updated Sheprd VM helper (vsock), or Linux KVM with virtio serial. Named,
+persistent, non-Linux, resume, fork and snapshot requests are unsupported for
+offline leases. A second start on a live offline guest fails. A cold restart
+keeps the NIC absent. Older helpers reject the new boot request.
+
+On Apple silicon, start the stdio server **in the Git checkout root** with
+`sheprd-machine-broker mcp --share-project`. Use a trusted, already provisioned
+Linux image with Sheprd Agent, virtiofs and passwordless sudo for the guest
+user. Allow time for a cold boot. The broker must permit making machines and
+running commands. The server pins the checkout directory at startup.
+If you move or replace it, restart the stdio server in the new checkout.
+
+1. Call `vm_sandbox {"image":"ubuntu"}`. It claims, boots and mounts the
+   checkout, checks guest command access and returns `machine` and `cwd`.
+2. Substitute that machine name in
+   `vm_exec {"name":"sandbox-12345678","cwd":"/mnt/project","command":["ls","-la"]}`.
+   For builds that write files, copy the sources to guest storage first.
+3. Call `vm_release {"name":"sandbox-12345678"}` to stop and delete the clone.
+   Failed or cancelled setup releases the lease after the current broker
+   operation returns. If a person takes over during setup, call `vm_sandbox`
+   again for a fresh clone. Human takeover through the broker keeps the
+   mount until shutdown and leaves the clone disposable. Offline clones
+   cannot be made permanent. A new boot does not reattach the share.
+
+The whole directory is visible, including hidden files, secrets and Git
+metadata. Use a clean checkout. The guest cannot select another host path.
+HTTP sessions and project labels cannot grant a share. Host writes require
+**both** `--allow-project-writes` at stdio startup and `"writable":true` on
+`vm_sandbox`. Writes persist after release and can change anything in the
+checkout, including scripts run later on the host. Offline removes external
+networking only. Guest control and the authorized filesystem remain available.
+
+On macOS, only the broker connection that booted an offline Linux guest can drive it.
+Offline guest requests cannot postpone lease expiry. Choose a lease long
+enough for your commands. Release, expiry and emergency disconnect can
+interrupt outstanding requests. The broker retries failed cleanup until
+shutdown is confirmed before deleting the clone.
+
+If the broker crashes, its in-memory leases are lost. On macOS the VM
+service stops offline guests when their broker connection closes. A leftover
+disk stays marked offline and refuses named claims. Use human takeover to
+confirm shutdown and delete it.
+
+#### Live viewer
 
 For a live viewer, send `GET /mcp/watch` to the same loopback HTTP server.
 Include the session's `Authorization: Bearer …`, `Mcp-Session-Id` and

@@ -69,3 +69,35 @@ fn mismatched_os_and_boot_metadata_is_refused() {
         Err(Error::InvalidMetadata { .. })
     ));
 }
+
+#[test]
+fn offline_metadata_requires_a_matching_version_and_non_ip_control() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut linux = GuestMetadata::linux_kvm(GuestArch::X86_64, None, false);
+    linux.offline = true;
+    assert!(write_in(folder.path(), &linux).is_err());
+    linux.version = OFFLINE_VERSION;
+    write_in(folder.path(), &linux).unwrap();
+    assert_eq!(read_in(folder.path()).unwrap(), linux);
+    linux.offline = false;
+    assert!(write_in(folder.path(), &linux).is_err());
+    linux.offline = true;
+    if let BootMetadata::LinuxKvm {
+        agent_transport, ..
+    } = &mut linux.boot
+    {
+        *agent_transport = AgentTransport::Tcp {
+            guest_port: 7470,
+            auth_token: "a".repeat(32),
+        };
+    }
+    assert!(write_in(folder.path(), &linux).is_err());
+    for mut guest in [
+        GuestMetadata::macos_default(),
+        GuestMetadata::windows_kvm(GuestArch::X86_64, None),
+    ] {
+        guest.version = OFFLINE_VERSION;
+        guest.offline = true;
+        assert!(write_in(folder.path(), &guest).is_err());
+    }
+}

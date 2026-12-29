@@ -11,7 +11,7 @@ mod session;
 
 use crate::{
     Result,
-    protocol::{Event, PROTOCOL, Reply, Request, State},
+    protocol::{Devices, Event, PROTOCOL, Reply, Request, State},
     xpc::{self, Connection, Incoming, Listener, Message},
 };
 use machine::Machine;
@@ -146,14 +146,38 @@ fn accept(connection: Connection) -> impl Fn(Incoming) + 'static {
     }
 }
 
-/// Forgets an app that quit. Its machines go on; those no app watches any
-/// more stop drawing.
+/// Ordinary machines outlive their clients. Offline boots belong to one
+/// broker connection, including any directory exported for that boot.
 fn forget(id: u64) {
     let app = APPS.with_borrow_mut(|apps| apps.remove(&id));
+    for machine in machines() {
+        if machine.offline_owner == Some(id) {
+            stop_orphan(Rc::downgrade(&machine));
+        }
+    }
     for name in app.into_iter().flat_map(|app| app.watching.into_keys()) {
         rest(&name);
     }
     installs::forget(id);
+}
+
+/// A disconnect can arrive during start or stop. Follow only this boot,
+/// even if the name is reused before the retry.
+fn stop_orphan(weak: std::rc::Weak<Machine>) {
+    let Some(machine) = weak.upgrade() else {
+        return;
+    };
+    if !machine.state().is_live() {
+        return;
+    }
+    if is_running(&machine) {
+        machine.stop(|result| {
+            if let Err(reason) = result {
+                tracing::warn!(%reason, "Retrying offline shutdown after broker disconnect");
+            }
+        });
+    }
+    xpc::after(Duration::from_secs(1), move || stop_orphan(weak));
 }
 
 /// Closes the screen of machine `name` if no app watches it.
@@ -187,6 +211,17 @@ fn settle(message: &Message, result: Result<(), String>) {
     }
 }
 
+/// XPC identifies a connection independently of the machine name. A
+/// different client may stop a stranded VM, but cannot drive or observe it.
+fn permitted(owner: Option<u64>, client: u64, request: &Request) -> bool {
+    match request {
+        Request::ConnectOffline { .. } => owner == Some(client),
+        Request::Connect { .. } => owner.is_none(),
+        Request::Stop { .. } => true,
+        _ => owner.is_none_or(|id| id == client),
+    }
+}
+
 fn answer(id: u64, request: Request, message: Message) {
     ASKED.set(Some(Instant::now()));
     let name = match request {
@@ -215,7 +250,10 @@ fn answer(id: u64, request: Request, message: Message) {
         }
         Request::InstallProgress { name } => return reply(&message, &installs::progress(&name)),
         Request::CancelInstall { name } => return settle(&message, installs::cancel(&name)),
-        Request::Start { spec } => return start(spec, message),
+        Request::Start { spec } => return start(id, spec, Devices::Nat, message),
+        Request::StartOffline { spec, project } => {
+            return start(id, spec, Devices::Offline(project), message);
+        }
         Request::Unwatch { name } => {
             APPS.with_borrow_mut(|apps| {
                 if let Some(app) = apps.get_mut(&id) {
@@ -228,6 +266,7 @@ fn answer(id: u64, request: Request, message: Message) {
         | Request::Stop { ref name }
         | Request::ShutDown { ref name }
         | Request::Connect { ref name, .. }
+        | Request::ConnectOffline { ref name, .. }
         | Request::Watch { ref name }
         | Request::Resize { ref name, .. }
         | Request::Input { ref name, .. } => name.clone(),
@@ -235,18 +274,23 @@ fn answer(id: u64, request: Request, message: Message) {
     let Some(machine) = find(&name) else {
         return refuse(&message, "The machine is not running");
     };
+    if !permitted(machine.offline_owner, id, &request) {
+        return refuse(&message, "machine requires its original broker connection");
+    }
     match request {
         Request::Suspend { .. } => machine.suspend(move |result| settle(&message, result)),
         Request::Stop { .. } => machine.stop(move |result| settle(&message, result)),
         Request::ShutDown { .. } => settle(&message, machine.shut_down()),
-        Request::Connect { port, .. } => machine.connect(port, move |socket| match socket {
-            Ok(socket) => {
-                if let Some(reply) = message.reply(&Reply::Done) {
-                    reply.with_socket(socket.as_fd()).send_reply();
+        Request::Connect { port, .. } | Request::ConnectOffline { port, .. } => {
+            machine.connect(port, move |socket| match socket {
+                Ok(socket) => {
+                    if let Some(reply) = message.reply(&Reply::Done) {
+                        reply.with_socket(socket.as_fd()).send_reply();
+                    }
                 }
-            }
-            Err(reason) => refuse(&message, &reason),
-        }),
+                Err(reason) => refuse(&message, &reason),
+            })
+        }
         Request::Watch { .. } => {
             APPS.with_borrow_mut(|apps| {
                 if let Some(app) = apps.get_mut(&id) {
@@ -266,6 +310,7 @@ fn answer(id: u64, request: Request, message: Message) {
         Request::Input { input, .. } => machine.input(&input),
         Request::Hello
         | Request::Start { .. }
+        | Request::StartOffline { .. }
         | Request::Unwatch { .. }
         | Request::LatestMacos
         | Request::Install { .. }
@@ -274,19 +319,25 @@ fn answer(id: u64, request: Request, message: Message) {
     }
 }
 
-fn start(spec: crate::protocol::Spec, message: Message) {
+fn start(id: u64, spec: crate::protocol::Spec, devices: Devices, message: Message) {
     if LEAVING.get() {
         return refuse(&message, "The virtual machine service is stopping");
     }
     // Two windows, or two copies of the app, may ask at once.
-    if find(&spec.name).is_some() {
+    if let Some(machine) = find(&spec.name) {
+        if machine.offline() || devices != Devices::Nat {
+            return refuse(
+                &message,
+                "cannot reuse a running machine for an offline boot",
+            );
+        }
         return reply(&message, &Reply::Done);
     }
     if installs::has(&spec.name) {
         return refuse(&message, "macOS is still being installed on this machine");
     }
     let name = spec.name.clone();
-    match Machine::new(spec) {
+    match Machine::new(spec, devices, id) {
         Ok(machine) => {
             MACHINES.with_borrow_mut(|machines| machines.insert(name, machine.clone()));
             changed(&machine);
@@ -419,7 +470,36 @@ fn is_running(machine: &Machine) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::{
+        daemon::{IDLE, idle_for, permitted},
+        protocol::Request,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn offline_access_is_bound_to_the_boot_connection() {
+        let name = String::from("sandbox");
+        let normal = Request::Connect {
+            name: name.clone(),
+            port: 7470,
+        };
+        let offline = Request::ConnectOffline {
+            name: name.clone(),
+            port: 7470,
+        };
+        assert!(permitted(None, 2, &normal));
+        assert!(!permitted(None, 1, &offline));
+        assert!(!permitted(Some(1), 1, &normal));
+        assert!(!permitted(Some(1), 2, &normal));
+        assert!(!permitted(Some(1), 2, &offline));
+        assert!(permitted(Some(1), 1, &offline));
+        assert!(!permitted(
+            Some(1),
+            2,
+            &Request::Watch { name: name.clone() }
+        ));
+        assert!(permitted(Some(1), 2, &Request::Stop { name }));
+    }
 
     #[test]
     fn an_idle_service_waits_for_what_follows_a_request() {

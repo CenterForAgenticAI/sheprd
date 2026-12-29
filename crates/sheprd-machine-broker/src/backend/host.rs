@@ -3,9 +3,9 @@
 
 use super::{Backend, BackendMachine};
 use crate::{Error, Result, install::Install};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use sheprd_machine_broker_client::protocol::GuestOs;
 use sheprd_machine_broker_client::protocol::{CapacityInfo, ImageInfo, MachineState};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use sheprd_machine_broker_client::protocol::{GuestOs, NetworkPolicy, ProjectShare};
 use sheprd_machine_host::Name;
 use sheprd_machine_protocol::Request as AgentRequest;
 use std::sync::Arc;
@@ -50,6 +50,30 @@ fn map_guest_os(os: sheprd_machine_host::metadata::GuestOs) -> GuestOs {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Backend for HostBackend {
+    fn supports_network_policy(&self, policy: &NetworkPolicy) -> bool {
+        matches!(policy, NetworkPolicy::HostNat)
+            || (matches!(policy, NetworkPolicy::Offline)
+                && cfg!(any(target_os = "linux", target_arch = "aarch64")))
+    }
+
+    fn create_offline(&self, name: &Name, image: &Name) -> Result<()> {
+        Ok(sheprd_machine_host::image::create_with_network(
+            name, image, true,
+        )?)
+    }
+
+    fn start_offline(&self, name: &Name, project: Option<ProjectShare>) -> Result<MachineState> {
+        self.runtime.start(name, true, project)
+    }
+
+    fn offline_agent_request(
+        &self,
+        name: &Name,
+        request: &AgentRequest,
+    ) -> Result<serde_json::Value> {
+        self.runtime.agent_request(name, request, true)
+    }
+
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
         let listings = sheprd_machine_host::store::list()?;
         let live = self.runtime.states();
@@ -59,6 +83,11 @@ impl Backend for HostBackend {
                 let name = item.name.as_str().to_owned();
                 let state = live.get(&name).cloned().unwrap_or(MachineState::Stopped);
                 BackendMachine {
+                    network: if item.guest.offline {
+                        NetworkPolicy::Offline
+                    } else {
+                        NetworkPolicy::HostNat
+                    },
                     name,
                     guest_os: map_guest_os(item.guest.os),
                     state,
@@ -93,6 +122,16 @@ impl Backend for HostBackend {
 
     fn fork_machine(&self, source: &Name, name: &Name) -> Result<()> {
         sheprd_machine_host::image::fork(source, name)?;
+        Ok(())
+    }
+
+    fn confirm_stopped(&self, name: &Name) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        self.runtime.confirm_stopped(name)?;
+        #[cfg(target_os = "linux")]
+        if self.runtime.states().contains_key(name.as_str()) {
+            return Err(Error::MachineRunning(name.as_str().to_owned()));
+        }
         Ok(())
     }
 
@@ -147,7 +186,7 @@ impl Backend for HostBackend {
     }
 
     fn start(&self, name: &Name) -> Result<MachineState> {
-        self.runtime.start(name)
+        self.runtime.start(name, false, None)
     }
 
     fn suspend(&self, name: &Name) -> Result<MachineState> {
@@ -159,7 +198,7 @@ impl Backend for HostBackend {
     }
 
     fn agent_request(&self, name: &Name, request: &AgentRequest) -> Result<serde_json::Value> {
-        self.runtime.agent_request(name, request)
+        self.runtime.agent_request(name, request, false)
     }
 
     fn begin_linux_install(&self, install: Arc<Install>) -> Result<()> {

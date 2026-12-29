@@ -1,7 +1,7 @@
 //! Linux QEMU/KVM runtime adapter backed by `sheprd-machine-host`.
 
 use crate::{Error, Result};
-use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
+use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState, ProjectShare};
 use sheprd_machine_host::{
     Name,
     backend::kvm::{
@@ -38,6 +38,7 @@ enum ResolvedTransport {
 }
 
 struct RunningQemu {
+    offline: bool,
     process: QemuProcess,
     qmp: QmpClient,
     transport: ResolvedTransport,
@@ -70,12 +71,29 @@ impl LinuxRuntime {
         u32::try_from(self.states().len()).unwrap_or(u32::MAX)
     }
 
-    pub(super) fn start(&self, name: &Name) -> Result<MachineState> {
+    pub(super) fn start(
+        &self,
+        name: &Name,
+        offline: bool,
+        project: Option<ProjectShare>,
+    ) -> Result<MachineState> {
+        if project.is_some() {
+            return Err(Error::Unsupported(
+                "project sharing requires Apple silicon".into(),
+            ));
+        }
         if self.states().contains_key(name.as_str()) {
+            if offline {
+                return Err(Error::MachineRunning(name.as_str().into()));
+            }
             return Ok(MachineState::Running);
         }
         let folder = store::folder(name)?;
-        let bundle = configuration::Bundle::read(name)?;
+        let bundle = if offline {
+            configuration::Bundle::read_offline(name)?
+        } else {
+            configuration::Bundle::read(name)?
+        };
         let host = HostCapabilities::probe();
         let runtime = prepare_runtime(name, &folder)?;
         let custom = custom::read_in(&folder).ok();
@@ -116,6 +134,7 @@ impl LinuxRuntime {
             .insert(
                 name.as_str().to_owned(),
                 RunningQemu {
+                    offline,
                     process,
                     qmp,
                     transport,
@@ -168,12 +187,14 @@ impl LinuxRuntime {
         &self,
         name: &Name,
         request: &AgentRequest,
+        offline: bool,
     ) -> Result<serde_json::Value> {
         let transport = self
             .running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name.as_str())
+            .filter(|vm| vm.offline == offline)
             .map(|vm| vm.transport.clone())
             .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))?;
         let extra = match request {
@@ -189,11 +210,11 @@ impl LinuxRuntime {
                         machine: name.as_str().to_owned(),
                         reason: error.to_string(),
                     })?;
-                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
-                stream.set_write_timeout(Some(AGENT_SLACK))?;
-                wire::exchange(&stream, request).map_err(|error| Error::AgentUnreachable {
-                    machine: name.as_str().to_owned(),
-                    reason: error.to_string(),
+                crate::guest_io::exchange(stream, request, extra, AGENT_SLACK).map_err(|error| {
+                    Error::AgentUnreachable {
+                        machine: name.as_str().to_owned(),
+                        reason: error.to_string(),
+                    }
                 })?
             }
             ResolvedTransport::Tcp {
