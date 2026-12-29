@@ -153,6 +153,11 @@ fn an_outline_names_prompts_alike_from_a_written_and_a_scanned_index() {
     let exclude = BTreeSet::from([EntryId(5)]);
     let (written, gap) = writer.outline_before(EntryId(8), &exclude).unwrap();
     assert_eq!(gap, None);
+    let (marked, _) = writer
+        .outline_before_with_briefs(EntryId(8), &exclude, |text| text == "one")
+        .unwrap();
+    assert!(!marked[0].is_personal());
+    assert!(marked[1].is_personal());
     let named: Vec<_> = written
         .iter()
         .map(|turn| (turn.id.0, turn.label.as_str(), turn.summary.as_str()))

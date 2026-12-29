@@ -104,6 +104,7 @@ fn the_resume_worker_refuses_an_unknown_terminal_too() {
         &lane,
         &checkout,
         "fix",
+        None,
         &|report| {
             reports.lock().unwrap().push(report);
             Ok(())

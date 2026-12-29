@@ -55,6 +55,8 @@ pub(crate) struct HostProbeOutcome {
     pub(crate) unverified_fleet_targets: Vec<String>,
     pub(crate) verified_routes: Vec<VerifiedRoute>,
     pub(crate) results: Vec<ProbeResult>,
+    /// The probed targets that go over the local network.
+    pub(crate) local_targets: Vec<String>,
     /// Whether macOS refused this app the local network while checking a
     /// route over it; `None` when no check went over it.
     pub(crate) local_network_refused: Option<bool>,
@@ -247,10 +249,14 @@ fn run_host_probe(
             all_targets.push(route.target.clone());
         }
     }
+    let mut local_targets = Vec::new();
     let results = probe_targets_parallel(&all_targets)
         .into_iter()
-        .map(|(result, outcome)| {
-            local_network.note_probe(&result.target, outcome);
+        .map(|(result, outcome, local)| {
+            local_network.note_probe(local, outcome);
+            if local {
+                local_targets.push(result.target.clone());
+            }
             result
         })
         .collect();
@@ -262,11 +268,13 @@ fn run_host_probe(
         unverified_fleet_targets,
         verified_routes,
         results,
+        local_targets,
         local_network_refused: local_network.refused(),
     }
 }
 
-fn probe_targets_parallel(targets: &[String]) -> Vec<(ProbeResult, RouteProbeOutcome)> {
+/// Each target's reading, and whether it goes over the local network.
+fn probe_targets_parallel(targets: &[String]) -> Vec<(ProbeResult, RouteProbeOutcome, bool)> {
     std::thread::scope(|scope| {
         let handles: Vec<_> = targets
             .iter()
@@ -283,6 +291,7 @@ fn probe_targets_parallel(targets: &[String]) -> Vec<(ProbeResult, RouteProbeOut
                         RouteProbeOutcome::Reachable(rtt) => RouteProbe::Reachable {
                             rtt_ms: duration_to_rtt_ms(rtt),
                         },
+                        RouteProbeOutcome::Busy => RouteProbe::Busy,
                         RouteProbeOutcome::Unreachable | RouteProbeOutcome::LocalNetworkDenied => {
                             RouteProbe::Unreachable
                         }
@@ -298,6 +307,7 @@ fn probe_targets_parallel(targets: &[String]) -> Vec<(ProbeResult, RouteProbeOut
                             detail,
                         },
                         outcome,
+                        sheprd_client::reaches_over_local_network(target),
                     )
                 })
             })

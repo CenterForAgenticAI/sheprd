@@ -47,6 +47,16 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// never causes: `ssh` passes it on, and [`crate::SshFailure`] reads it as
 /// the Local Network permission rather than as no route.
 pub const LOCAL_NETWORK_REFUSED: &str = "relay-connect: macOS refused this app the local network";
+/// Set for `relay-connect` by a route check, which then prints
+/// [`LOCAL_HOST_ACCEPTED`]; `ssh` would show the line to the user.
+pub const REPORT_ACCEPTED: &str = "SHEPRD_RELAY_CONNECT_REPORT_ACCEPTED";
+/// The line `relay-connect` prints, when asked by [`REPORT_ACCEPTED`], once a
+/// `d-ID` machine accepts its connection: followed by silence, the machine is
+/// there but too busy to answer yet.
+pub const LOCAL_HOST_ACCEPTED: &str = "relay-connect: the host accepted the connection";
+/// The line that follows [`LOCAL_HOST_ACCEPTED`] when that connection failed:
+/// it reached another machine, or none that carries a tunnel.
+pub const LOCAL_HOST_DROPPED: &str = "relay-connect: the accepted connection failed";
 
 /// The program and state directory `relay-connect` runs with.
 #[derive(Clone, Debug, Eq, PartialEq)]

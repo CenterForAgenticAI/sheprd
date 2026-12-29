@@ -202,17 +202,29 @@ fn closed_agents_are_bounded() {
 
 #[test]
 fn a_reopened_agent_continues_where_it_can() {
-    assert_eq!(reopen::command_line(AgentKind::Claude), "claude --continue");
     assert_eq!(
-        reopen::command_line(AgentKind::Codex),
+        reopen::command_line(AgentKind::Claude, None),
+        "claude --continue"
+    );
+    assert_eq!(
+        reopen::command_line(AgentKind::Codex, None),
         "codex resume --last"
     );
     assert_eq!(
-        reopen::command_line(AgentKind::Opencode),
+        reopen::command_line(AgentKind::Opencode, None),
         "opencode --continue"
     );
     // An agent without a known way to continue starts afresh.
-    assert_eq!(reopen::command_line(AgentKind::Cursor), "cursor-agent");
+    assert_eq!(
+        reopen::command_line(AgentKind::Cursor, None),
+        "cursor-agent"
+    );
+    let bolt = Some(sheprd_chat_protocol::PiProgram::PiBolt);
+    assert_eq!(reopen::command_line(AgentKind::Pi, bolt), "pi-bolt");
+    assert_eq!(
+        reopen::command_line(AgentKind::Claude, bolt),
+        "claude --continue"
+    );
 }
 
 #[test]

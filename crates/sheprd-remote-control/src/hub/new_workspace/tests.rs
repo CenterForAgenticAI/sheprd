@@ -1,7 +1,9 @@
 //! Which Herdr 1 workspace a phone's new worktree grows from.
 
-use super::{Checkout, Source, Worktree, herdr_1_repository};
+use super::{Checkout, Source, Worktree, agent_command_line, herdr_1_repository};
 use crate::hub::{Layout, Workspace};
+use sheprd_chat_protocol::PiProgram;
+use sheprd_client::herdr::AgentKind;
 use sheprd_client::protocol::ClientShellWorktree;
 use std::path::{Path, PathBuf};
 
@@ -281,6 +283,53 @@ fn a_folder_on_disk_is_read_through_git() {
     assert!(feature.linked);
     assert_eq!(feature.branch.as_deref(), Some("refs/heads/feature"));
     assert_eq!(Checkout::of(dir.path()), None, "not a checkout");
+}
+
+#[test]
+fn an_agent_landing_without_an_applicable_pi_choice_types_its_stock_program() {
+    assert_eq!(
+        agent_command_line(AgentKind::Claude, Some(PiProgram::Pig)),
+        "claude",
+        "the pi choice belongs to the pi agent alone"
+    );
+    assert_eq!(agent_command_line(AgentKind::Pi, None), "pi");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_pi_agents_landing_line_carries_the_choice_to_the_program() {
+    assert_eq!(
+        agent_command_line(AgentKind::Pi, Some(PiProgram::PiBolt)),
+        " env SHEPRD_PI_PROGRAM=pi-bolt 'pi-bolt'"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("pi-bolt");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nprintf '%s\\n' \"$SHEPRD_PI_PROGRAM\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &program,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let line = agent_command_line(AgentKind::Pi, Some(PiProgram::PiBolt));
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = sheprd_client::new_command("sh")
+        .args(["-c", &line])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "pi-bolt\n",
+        "{line}"
+    );
 }
 
 #[test]

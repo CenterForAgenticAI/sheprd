@@ -27,8 +27,20 @@ printf '%s\n' "$HOMEBREW_TAP_SSH_KEY" > "$temp/key"
 unset HOMEBREW_TAP_SSH_KEY
 chmod 600 "$temp/key"
 # Bootstrap trust over verified HTTPS, never from an unauthenticated ssh-keyscan.
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
-    --connect-timeout 15 --max-time 60 https://api.github.com/meta > "$temp/meta.json"
+# Authenticate when GH_TOKEN is provided so shared Actions runner IPs do not
+# hit GitHub's unauthenticated API rate limit, without putting the token in argv.
+gh_token=${GH_TOKEN:-}
+unset GH_TOKEN
+curl_args=(--fail --silent --show-error --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60)
+if [[ -n $gh_token ]]; then
+    [[ $gh_token =~ ^[A-Za-z0-9_.-]+$ ]] || fail 'GH_TOKEN contains invalid characters'
+    printf 'header = "Authorization: Bearer %s"\n' "$gh_token" > "$temp/curl.cfg"
+    unset gh_token
+    chmod 600 "$temp/curl.cfg"
+    curl_args+=(--config "$temp/curl.cfg")
+fi
+curl "${curl_args[@]}" https://api.github.com/meta > "$temp/meta.json"
+rm -f "$temp/curl.cfg"
 jq -er '.ssh_keys | select(type == "array" and length > 0) | .[] | "github.com " + .' \
     "$temp/meta.json" > "$temp/known_hosts"
 export GIT_SSH_COMMAND="ssh -F /dev/null -i '$temp/key' -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$temp/known_hosts' -o GlobalKnownHostsFile=/dev/null"

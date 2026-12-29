@@ -73,13 +73,15 @@ impl SheprdWindow {
         if let Some(chosen) = chosen.filter(|_| backend != Backend::T3) {
             Remembered::record(chosen, cx);
         }
+        let pi_program = self.config.chat.pi_program;
         let launch = if backend == Backend::T3 {
             self.t3_worktree_spawn(&host)
         } else {
             match chosen.unwrap_or_default() {
                 Landing::Terminal => Ok(Spawn::default()),
                 Landing::Agent(agent) => Ok(Spawn {
-                    argv: agent.start_argv(None),
+                    argv: agent.start_argv_for(Some(pi_program), None),
+                    env: agent.spawn_env(Some(pi_program)),
                     ..Spawn::default()
                 }),
                 Landing::Chat(agent) => self.prepare_core_chat(agent, &host, None),

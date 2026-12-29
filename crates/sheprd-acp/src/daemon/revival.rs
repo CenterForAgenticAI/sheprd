@@ -676,6 +676,7 @@ fn attempt_chat_auto_continue(
                 resume_session_id: Some(expected_sid.to_owned()),
                 continue_from: None,
                 find_file: None,
+                pi_program: claimed_record.pi_program,
                 title: claimed_record.title.clone(),
             };
             match daemon.chat_launcher.spawn(&spec) {
@@ -751,6 +752,7 @@ fn attempt_chat_auto_continue(
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: claimed_record.pi_program,
                 title: claimed_record.title.clone(),
             };
             let Ok(attached) = daemon.chat_launcher.spawn(&fallback_spec) else {
