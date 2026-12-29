@@ -62,6 +62,9 @@ Usage:
   sheprd-acp chat-import THREAD FOLDER
                         Keep the thread on stdin, which must be THREAD, for a
                         chat in FOLDER.
+  sheprd-acp chat-moved ENDPOINT
+                        Tell a live chat that it goes on on another computer,
+                        so the chat that started it does not hear it was closed.
   sheprd-acp chat-tell ENDPOINT ID
                         Tell a live chat where an automatic Teleport move left
                         it, read as JSON from stdin. ID, a UUID, makes a repeat

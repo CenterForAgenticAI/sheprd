@@ -1,7 +1,7 @@
 #[allow(clippy::expect_used)]
 mod suite {
-    use super::super::*;
     use crate::backend::{Backend, BackendMachine};
+    use crate::server::*;
     use serde_json::json;
     use sheprd_machine_broker_client::{
         Client,
@@ -192,6 +192,18 @@ mod suite {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn restart_handoff_refuses_a_live_linux_guest_without_a_lease() -> Result<()> {
+        let engine = BrokerEngine::new(TestBackend::default());
+        let name = Name::try_from("work".to_owned()).expect("name");
+        engine.backend().start(&name)?;
+        assert!(matches!(engine.prepare_restart(), Err(Error::Busy(_))));
+        engine.backend().stop(&name, false)?;
+        assert!(engine.prepare_restart().is_ok());
+        Ok(())
+    }
+
     #[test]
     fn client_round_trip_lifecycle_preemption_and_disposable_guard() {
         let dir = crate::test_dir::private_dir();
@@ -227,6 +239,7 @@ mod suite {
             )
             .expect("claim work");
         let started = agent.start(&lease.lease_id).expect("start");
+        assert!(matches!(engine.prepare_restart(), Err(Error::Busy(_))));
         assert_eq!(started.state, MachineState::Running);
 
         let exec = agent
@@ -357,4 +370,47 @@ mod suite {
         );
         assert!(matches!(refused, Err(Error::InvalidRequest(_))));
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn restart_handoff_excludes_other_connections_and_releases_on_disconnect() -> crate::Result<()> {
+    use crate::{BrokerEngine, HostBackend, server::serve_on};
+    use sheprd_machine_broker_client::{
+        Client,
+        protocol::{ErrorCode, Reply, Request},
+    };
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let dir = crate::test_dir::private_dir();
+    let socket = dir.path().join("handoff.sock");
+    let engine = Arc::new(BrokerEngine::new(HostBackend::new()));
+    let _server = serve_on(&socket, Arc::clone(&engine))?;
+    let mut caller = Client::connect(&socket)?;
+    let mut other = Client::connect(&socket)?;
+    assert_eq!(caller.peer_pid(), Some(std::process::id()));
+    assert_eq!(caller.call(&Request::PrepareRestart)?, Reply::RestartReady);
+    assert!(matches!(
+        engine.handle(Request::Settings),
+        Err(crate::Error::Busy(_))
+    ));
+    for request in [Request::Settings, Request::PrepareRestart] {
+        assert!(
+            matches!(other.call(&request), Err(error) if error.broker_code() == Some(ErrorCode::Busy))
+        );
+    }
+    drop(caller);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match engine.handle(Request::Settings) {
+            Err(crate::Error::Busy(_)) if Instant::now() < deadline => std::thread::yield_now(),
+            result => {
+                result?;
+                break;
+            }
+        }
+    }
+    Ok(())
 }

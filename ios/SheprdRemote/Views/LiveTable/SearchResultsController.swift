@@ -259,7 +259,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         let search = ListSearch(query)
         let now = Date.now
 
-        let chats = model.fleet.chatItems.filter { Self.finds(search, [$0.chat.title], in: $0.workspace) }
+        let chats = model.fleet.chatItems.filter { Self.finds(search, [$0.chat.title], update: RowText.update(of: $0), in: $0.workspace) }
         let terminals = model.fleet.terminalItems.filter { Self.finds(search, [$0.title, $0.terminal.label], in: $0.workspace) }
         let workspaces = model.fleet.machines.flatMap { machine in
             (machine.home?.workspaces ?? []).filter { Self.finds(search, [], in: $0) }
@@ -398,9 +398,9 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
 
     /// Whether `search` finds something called one of `names` in
     /// `workspace`, by its name, its workspace's, its branch, or the number
-    /// of its pull request.
-    private static func finds(_ search: ListSearch, _ names: [String], in workspace: Home.Workspace) -> Bool {
-        search.matches(names + [workspace.label, workspace.branch], pullRequest: GitHubDirect.shared.badge(for: workspace)?.number)
+    /// of its pull request or one `update` names.
+    private static func finds(_ search: ListSearch, _ names: [String], update: UpdateDigest? = nil, in workspace: Home.Workspace) -> Bool {
+        search.matches(names + [workspace.label, workspace.branch], update: update, pullRequest: GitHubDirect.shared.badge(for: workspace)?.number)
     }
 
     /// The pull requests, then the issues, matching the query among those

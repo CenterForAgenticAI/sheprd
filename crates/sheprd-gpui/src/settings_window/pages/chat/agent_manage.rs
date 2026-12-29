@@ -319,7 +319,7 @@ impl SettingsWindow {
         agent: Agent,
         cx: &mut Context<Self>,
     ) {
-        let ui_cfg = self.config.ui.clone();
+        let ui_cfg = self.ui_font().clone();
         let theme = self.theme.clone();
         let input = cx.new(SearchInput::new);
         input.update(cx, |input, cx| {

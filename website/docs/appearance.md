@@ -124,7 +124,9 @@ edge_rail = false
 
 ### Tab layouts
 
-`tab_layout`, or **View > Tab Layout**, sets how tab strips draw: `classic` (the default), `pills`, `outline`, `underline`, `cards`, `curved`, or `compact` (icons only, the chosen tab named).
+`tab_layout`, or **View > Tab Layout**, sets how tab strips draw: `classic` (the default), `pills`, `outline`, `underline`, `cards`, `curved`, `stepped`, or `compact` (icons only, the chosen tab named).
+
+`stepped` draws plain titles on one card around everything beside the sidebar. With the tabs in the title bar, the card's corner steps around the window's controls, and its lower edge slides under them as the sidebar opens or closes.
 
 ## Title bar
 

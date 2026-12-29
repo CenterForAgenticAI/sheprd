@@ -74,6 +74,19 @@ impl Client {
         Err(Error::Unsupported)
     }
 
+    /// Kernel-reported PID of this connection's peer, independent of its replies.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn peer_pid(&self) -> Option<u32> {
+        use nix::sys::socket::{getsockopt, sockopt};
+        #[cfg(target_os = "macos")]
+        let pid = getsockopt(&self.stream, sockopt::LocalPeerPid).ok()?;
+        #[cfg(target_os = "linux")]
+        let pid = getsockopt(&self.stream, sockopt::PeerCredentials)
+            .ok()?
+            .pid();
+        u32::try_from(pid).ok().filter(|pid| *pid > 0)
+    }
+
     /// Overrides the default I/O timeouts for subsequent calls.
     #[cfg(unix)]
     pub fn set_timeouts(&mut self, write: Duration, read: Duration) -> Result<()> {

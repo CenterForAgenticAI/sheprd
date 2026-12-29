@@ -110,4 +110,18 @@ struct ListSearchTests {
         #expect(!finds("#", ["Fix"], pull: 2206))
         #expect(!finds("#2206 a", ["Fix"], pull: 2206))
     }
+
+    /// A chat's row can show a pull request other than its workspace's.
+    @Test func findsAPullRequestItsUpdateNames() {
+        func finds(_ query: String, _ text: String, kind: UpdateDigest.Kind = .pullRequests) -> Bool {
+            ListSearch(query).matches(["Fix"], update: UpdateDigest(kind: kind, mark: .failed, text: text), pullRequest: 9)
+        }
+        for query in ["2837", "#2837", "#28", "9"] {
+            #expect(finds(query, "#2837 · 2 of 15 checks failed"), "\(query)")
+        }
+        #expect(finds("#2841", "#2837, #2841 · Checks passed"))
+        #expect(!finds("15", "#2837 · 2 of 15 checks failed"))
+        #expect(!finds("837", "#2837 · 2 of 15 checks failed"))
+        #expect(!finds("2837", "#2837", kind: .cpu))
+    }
 }

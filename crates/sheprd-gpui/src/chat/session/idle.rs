@@ -78,6 +78,18 @@ impl Session {
         self.idle.returned |= self.transcript.asleep;
     }
 
+    /// Sends `command`, which nobody waits on, over this connection or not
+    /// at all.
+    pub(in crate::chat) fn tell(
+        &mut self,
+        command: Command,
+        send: impl FnOnce(ClientMessage) -> Result<()>,
+    ) {
+        if self.live() {
+            self.send_quietly(command, send);
+        }
+    }
+
     /// Sends what an older program may refuse without showing the refusal.
     pub(super) fn send_quietly(
         &mut self,

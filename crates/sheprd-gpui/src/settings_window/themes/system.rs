@@ -4,7 +4,6 @@
 use super::{Choice, FOLLOW, Scope, SettingsWindow};
 use crate::{
     config::{Theme, ThemeName},
-    contrast::luminance,
     i18n::{Localize, fl},
 };
 #[cfg(any(target_os = "linux", test))]
@@ -69,7 +68,7 @@ impl SettingsWindow {
         let current = self.drafted_theme();
         let name = if ThemeName::follows_system(current) {
             ThemeName::side(current, light).to_owned()
-        } else if luminance(self.theme.background) > 0.4 {
+        } else if self.drafted_is_light(cx) {
             ThemeName::system(current, DARK_PAIR)
         } else {
             ThemeName::system(LIGHT_PAIR, current)
@@ -133,7 +132,7 @@ impl SettingsWindow {
         self.select_edited_theme(cx);
     }
 
-    fn select_edited_theme(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::settings_window) fn select_edited_theme(&mut self, cx: &mut Context<Self>) {
         let edited = Choice {
             scope: Scope::App,
             name: ThemeName::side(self.drafted_theme(), self.themes.editing_light).to_owned(),
@@ -156,6 +155,9 @@ impl SettingsWindow {
     /// Re-resolves a following theme, or a draft of one, when the system
     /// changes appearance. Theme files load on the background executor.
     pub(in crate::settings_window) fn follow_system_appearance(&mut self, cx: &mut Context<Self>) {
+        if self.host.is_some() {
+            return;
+        }
         let light = crate::app::light_appearance(cx);
         if let Some(intent) = &self.theme_intent {
             if intent.choice.scope == Scope::App {
@@ -256,7 +258,9 @@ pub(crate) fn refresh_system_accent(accent: Option<u32>, cx: &mut App) {
         return;
     };
     model.update(cx, |view, cx| {
-        if view.config.accent == crate::config::Accent::System && view.theme.system_accent != accent
+        if view.host.is_none()
+            && view.config.accent == crate::config::Accent::System
+            && view.theme.system_accent != accent
         {
             view.theme = view.theme.clone().with_accent(accent);
             view.themes.search.update(cx, |input, cx| {

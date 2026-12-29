@@ -30,5 +30,11 @@ pub use error::{Error, Result};
 pub use mcp::http::{HttpMcpConfig, HttpMcpHandle};
 pub use server::ServerHandle;
 
+/// Release version stamped by CI (`HERDR_RELEASE_VERSION`), falling back to
+/// the crate version in local builds.
+pub fn version() -> &'static str {
+    option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 #[cfg(test)]
 mod test_dir;

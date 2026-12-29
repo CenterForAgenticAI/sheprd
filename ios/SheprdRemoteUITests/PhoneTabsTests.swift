@@ -129,6 +129,94 @@ final class PhoneTabsTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "relay")
     }
 
+    /// The field belongs to the Search tab: over Home's list it would find
+    /// nothing.
+    @MainActor
+    func testSearchFieldStaysOutOfHomeAtLaunch() throws {
+        let app = try launchHome()
+        attach(app, "1 Home at launch")
+        assertFieldAway(app, "at launch")
+        app.staticTexts["Weather widget"].firstMatch.tap()
+        goBack(app)
+        attach(app, "2 Home after a chat")
+        assertFieldAway(app, "after a chat")
+    }
+
+    @MainActor
+    func testSearchFieldLeavesWithSearch() throws {
+        let app = try launchHome()
+        search(app, "widget")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["ask"].firstMatch.waitForExistence(timeout: 5))
+        attach(app, "1 Home after Search")
+        assertFieldAway(app, "after a search")
+        app.staticTexts["Weather widget"].firstMatch.tap()
+        goBack(app)
+        attach(app, "2 Home after Search and a chat")
+        assertFieldAway(app, "after a search and a chat")
+    }
+
+    /// A pull request's number finds the chats and workspace on its branch,
+    /// and a chat whose update names it.
+    @MainActor
+    func testSearchFindsAPullRequestByNumber() throws {
+        let app = try launchHome()
+        search(app, "412")
+        attach(app, "1 Search for 412")
+        XCTAssertTrue(app.staticTexts["Ship the widget fix"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Show the chart legend"].firstMatch.exists)
+        let field = app.searchFields.firstMatch
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "#412")
+        XCTAssertTrue(app.staticTexts["Ship the widget fix"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "#412")
+        attach(app, "2 Search for #412")
+
+        // One only a chat's update names; its workspace has none.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "#57")
+        let mentioned = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Make the landing page copy'")).firstMatch
+        XCTAssertTrue(mentioned.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Ship the widget fix"].firstMatch.exists)
+        attach(app, "3 Search for #57")
+    }
+
+    @MainActor
+    private func launchHome() throws -> XCUIApplication {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)",
+                               "-collapsedHomeSections", "()", "-homeUnreadOnly", "NO"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Weather widget"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tabBars.buttons["Search"].firstMatch.waitForExistence(timeout: 5))
+        return app
+    }
+
+    @MainActor
+    private func search(_ app: XCUIApplication, _ words: String) {
+        app.tabBars.buttons["Search"].firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        // The keyboard's own introduction, on a new simulator.
+        let introduction = app.buttons["Continue"].firstMatch
+        if introduction.exists { introduction.tap() }
+        app.searchFields.firstMatch.typeText(words)
+        XCTAssertTrue(app.staticTexts["Weather widget"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func goBack(_ app: XCUIApplication) {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.buttons["ask"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func assertFieldAway(_ app: XCUIApplication, _ moment: String) {
+        let field = app.searchFields.firstMatch
+        XCTAssertFalse(field.exists && field.isHittable, "The search field shows on Home \(moment): \(field.exists ? field.frame : .zero)")
+    }
+
     @MainActor
     func testAccessoryFoldsOnScrollAndSearchFindsGitHub() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
