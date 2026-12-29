@@ -3,6 +3,8 @@
 
 mod network;
 mod sandbox;
+#[cfg(test)]
+mod tests;
 
 use crate::{Error, Result};
 use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
@@ -50,6 +52,8 @@ enum ResolvedTransport {
 }
 
 struct RunningQemu {
+    /// A delayed QMP callback must only finish the boot it belongs to.
+    boot: Arc<()>,
     process: QemuProcess,
     qmp: QmpClient,
     transport: ResolvedTransport,
@@ -58,6 +62,9 @@ struct RunningQemu {
 enum Running {
     Qemu(RunningQemu),
     Sandbox(network::Network, Sandbox),
+    /// The shutdown worker owns the process. Keep its resources reserved
+    /// until that worker has reaped it, without holding the registry lock.
+    Stopping,
 }
 
 impl Running {
@@ -65,17 +72,25 @@ impl Running {
         match self {
             Self::Qemu(vm) => vm.process.try_exit_status().is_none(),
             Self::Sandbox(_, sandbox) => sandbox.is_running(),
+            Self::Stopping => true,
         }
     }
 
-    fn transport(&self) -> ResolvedTransport {
+    fn transport(&self) -> Option<ResolvedTransport> {
         match self {
-            Self::Qemu(vm) => vm.transport.clone(),
-            Self::Sandbox(_, sandbox) => ResolvedTransport::Sandbox(sandbox.agent().clone()),
+            Self::Qemu(vm) => Some(vm.transport.clone()),
+            Self::Sandbox(_, sandbox) => Some(ResolvedTransport::Sandbox(sandbox.agent().clone())),
+            Self::Stopping => None,
         }
     }
 }
 
+enum Shutdown {
+    Requested { force: bool },
+    Qmp(Arc<()>),
+}
+
+#[derive(Clone)]
 pub(super) struct LinuxRuntime {
     running: Arc<Mutex<HashMap<String, Running>>>,
 }
@@ -123,16 +138,12 @@ impl LinuxRuntime {
         let custom = custom::read_in(&folder).ok();
         let spec = args::build(&folder, &bundle, &host, &runtime, custom.as_ref())?;
         let process = QemuProcess::spawn(&spec, host.swtpm.as_deref(), &runtime)?;
-        let running = Arc::clone(&self.running);
-        let machine_name = name.as_str().to_owned();
+        let running = self.clone();
+        let machine = name.clone();
+        let boot = Arc::new(());
+        let callback_boot = Arc::clone(&boot);
         let qmp = QmpClient::connect(runtime.qmp_sock.clone(), move |_| {
-            if let Some(Running::Qemu(vm)) = running
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&machine_name)
-            {
-                vm.process.wait_stopped();
-            }
+            let _ = running.shutdown(&machine, Shutdown::Qmp(callback_boot));
         })?;
         let transport = match spec.agent_transport {
             AgentTransport::None => ResolvedTransport::None,
@@ -158,6 +169,7 @@ impl LinuxRuntime {
             .insert(
                 name.as_str().to_owned(),
                 Running::Qemu(RunningQemu {
+                    boot,
                     process,
                     qmp,
                     transport,
@@ -174,41 +186,41 @@ impl LinuxRuntime {
     }
 
     pub(super) fn stop(&self, name: &Name, force: bool) -> Result<MachineState> {
-        let vm = self
-            .running
+        self.shutdown(name, Shutdown::Requested { force })
+    }
+
+    fn shutdown(&self, name: &Name, reason: Shutdown) -> Result<MachineState> {
+        let vm = {
+            let mut running = self
+                .running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(slot) = running.get_mut(name.as_str()) else {
+                return Ok(MachineState::Stopped);
+            };
+            if let Shutdown::Qmp(boot) = &reason
+                && !matches!(slot, Running::Qemu(vm) if Arc::ptr_eq(boot, &vm.boot))
+            {
+                return Ok(MachineState::Stopped);
+            }
+            if matches!(slot, Running::Stopping) {
+                return Err(Error::Busy(format!("{name} is shutting down")));
+            }
+            std::mem::replace(slot, Running::Stopping)
+        };
+        match (vm, reason) {
+            (Running::Sandbox(network, sandbox), Shutdown::Requested { force }) => {
+                drop(network);
+                sandbox::stop(name, sandbox, force, GRACEFUL_STOP_TIMEOUT);
+            }
+            (Running::Qemu(vm), Shutdown::Requested { force }) => vm.stop(force),
+            (Running::Qemu(vm), Shutdown::Qmp(_)) => vm.process.wait_stopped(),
+            _ => unreachable!("only a live VM can start shutdown"),
+        }
+        self.running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(name.as_str());
-        let vm = match vm {
-            None => return Ok(MachineState::Stopped),
-            Some(Running::Sandbox(network, sandbox)) => {
-                drop(network);
-                sandbox::stop(name, sandbox, force, GRACEFUL_STOP_TIMEOUT);
-                return Ok(MachineState::Stopped);
-            }
-            Some(Running::Qemu(vm)) => vm,
-        };
-        if force {
-            let _ = vm.qmp.quit();
-            vm.process.force_stop();
-            return Ok(MachineState::Stopped);
-        }
-
-        if vm.qmp.system_powerdown().is_err() {
-            vm.process.force_stop();
-            return Ok(MachineState::Stopped);
-        }
-
-        // Keep `RunningQemu` alive until the guest shuts down cleanly instead of
-        // dropping `QemuProcess` immediately (whose Drop calls `force_stop()`).
-        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
-        while Instant::now() < deadline {
-            if vm.process.try_exit_status().is_some() || vm.qmp.is_closed() {
-                break;
-            }
-            thread::sleep(STOP_POLL);
-        }
-        vm.process.wait_stopped();
         Ok(MachineState::Stopped)
     }
 
@@ -222,7 +234,7 @@ impl LinuxRuntime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name.as_str())
-            .map(Running::transport)
+            .and_then(Running::transport)
             .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))?;
         let extra = match request {
             AgentRequest::Exec { timeout_ms, .. } => {
@@ -270,6 +282,32 @@ impl LinuxRuntime {
         serde_json::from_slice(&bytes).map_err(|error| Error::AgentRefused {
             message: format!("invalid agent JSON reply: {error}"),
         })
+    }
+}
+
+impl RunningQemu {
+    fn stop(self, force: bool) {
+        if force {
+            let _ = self.qmp.quit();
+            self.process.force_stop();
+            return;
+        }
+
+        if self.qmp.system_powerdown().is_err() {
+            self.process.force_stop();
+            return;
+        }
+
+        // Keep `RunningQemu` alive until the guest shuts down cleanly instead of
+        // dropping `QemuProcess` immediately (whose Drop calls `force_stop()`).
+        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+        while Instant::now() < deadline {
+            if self.process.try_exit_status().is_some() || self.qmp.is_closed() {
+                break;
+            }
+            thread::sleep(STOP_POLL);
+        }
+        self.process.wait_stopped();
     }
 }
 
