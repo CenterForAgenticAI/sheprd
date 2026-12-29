@@ -3,7 +3,7 @@ use gpui::TestAppContext;
 use secrecy::SecretString;
 use sheprd_client::link::ops::Protection;
 use sheprd_remote_control::control::commit_key::KeeperError;
-use std::{path::Path, sync::Mutex};
+use std::sync::Mutex;
 
 /// Keeps seeds in memory by folder; a folder named `plain` protects none.
 #[derive(Default)]
@@ -395,4 +395,26 @@ fn a_copy_that_cannot_be_written_down_is_not_sent(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| CommitKeys::error(cx)), None);
     let written = std::fs::read_to_string(&file).unwrap();
     assert!(written.contains("\"one\""), "{written}");
+}
+
+/// On a computer where Sheprd never kept a key, the app's folder comes first.
+#[test]
+fn the_original_leaves_this_computers_copy_its_private_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let agents = root.path().join("remote").join("signing");
+    let keeper = Arc::new(Memory::default());
+    let original = Store::new(original_dir(&agents), keeper.clone());
+    let made = original.create("a", 10).unwrap();
+    let copy = Store::new(agents, keeper);
+    assert_eq!(copy.standing().unwrap().held, None);
+    let offer = CommitKeyOffer {
+        updated_ms: made.updated_ms,
+        public: made.public.clone(),
+        seed: original
+            .seed()
+            .unwrap()
+            .map(|seed| seed.expose_secret().to_owned()),
+    };
+    assert_eq!(copy.take(&offer, 20).unwrap(), made);
+    assert!(copy.sign(b"x").unwrap().is_some());
 }

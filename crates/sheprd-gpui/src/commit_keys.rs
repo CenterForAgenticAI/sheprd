@@ -34,7 +34,7 @@ use sheprd_client::{
 use sheprd_remote_control::control::commit_key::{Error, Keeper, Store, System};
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -97,9 +97,16 @@ pub(crate) struct CommitKeys {
 
 impl Global for CommitKeys {}
 
+/// Where the app keeps the original, beside `agents`, the folder of this
+/// computer's copy. Not inside it: made first, it would leave that one open
+/// to others, and the copy refuses such a folder.
+fn original_dir(agents: &Path) -> PathBuf {
+    agents.with_file_name("signing-app")
+}
+
 impl CommitKeys {
     pub(crate) fn install(cx: &mut App) {
-        let dir = commit_key::dir().map(|dir| dir.join("app"));
+        let dir = commit_key::dir().map(|dir| original_dir(&dir));
         cx.set_global(Self::new(dir, Arc::new(System::App), Arc::new(Shell)));
         Self::start(cx);
         cx.spawn(async move |cx| {
