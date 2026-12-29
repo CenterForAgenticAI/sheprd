@@ -30,6 +30,8 @@ fn demo_state(dir: &std::path::Path, project_dir: &std::path::Path) -> Shared {
         connected: true,
         boot: "demo-boot".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![workspace],
         ..Layout::default()
     };

@@ -51,6 +51,9 @@ impl Spaces {
         let mut layout = Layout {
             boot: format!("core:{boot}"),
             connected: true,
+            working: 0,
+            waiting: 0,
+            in_wsl: (0, 0),
             ..Layout::default()
         };
         let held = kept.map(Kept::held).unwrap_or_default();
@@ -129,7 +132,8 @@ impl Spaces {
             })
             .cloned()
             .collect::<Vec<_>>();
-        layout.working = projection::working(&shown);
+        layout.working = projection::count(&shown, AgentStatus::Working);
+        layout.waiting = projection::count(&shown, AgentStatus::Blocked);
         let unlisted = shown
             .into_iter()
             .filter(|record| !assigned.contains(record.address.as_str()))

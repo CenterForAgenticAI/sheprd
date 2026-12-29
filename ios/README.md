@@ -280,7 +280,7 @@ and nothing goes through your phone.
    - `-sampleChat activity` opens a made-up running chat with sub-agents,
      shells, a monitor, a plan, and changed files. In any chat,
      `-agentPanel YES` opens its activity panel (`-agentPanel large` at full
-     height), and `-agentPanelScroll plan|changed` scrolls it to a section.
+     height), and `-agentPanelPage plan|changed|tests` opens a page of it.
    - With `-openLink`, `-session YES` opens the chat's session sheet and
      `-draft TEXT` types into its composer (`-draft /` lists the slash
      commands).

@@ -49,6 +49,8 @@ pub(super) fn layout(endpoint: EndpointId) -> Layout {
         connected: true,
         boot: "b".into(),
         working: 2,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "herdr-gpui".into(),

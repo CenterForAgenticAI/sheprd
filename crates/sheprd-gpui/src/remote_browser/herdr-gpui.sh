@@ -50,7 +50,8 @@ notes with browser feedback --wait 600 (or feedback --wait 600).
 
 Herdr 2 callers can also use tab [list], tab close-finished [ID...] [--dry-run],
 worktree, chat new, space rename, notes, progress, scripts setup/run, checkpoint
-restore, teleport, and fan-out with Python 3. Run COMMAND --help for usage.
+restore, teleport, fan-out, and signing create|open with Python 3. Run COMMAND
+--help for usage.
 These return scoped results; consequential work still waits for the app's
 confirmation. After timeout/cancellation inspect the app before retrying.
 
@@ -346,7 +347,7 @@ for arg in "$@"; do
     esac
 done
 case $family in
-    chat | notes | progress | space | worktree | scripts | checkpoint | teleport | fan-out | tab)
+    chat | notes | progress | space | worktree | scripts | checkpoint | teleport | fan-out | tab | signing)
         core_terminal || unavailable
         command -v python3 >/dev/null 2>&1 || fail 8 unsupported "Remote work requires python3."
         core_work "$@"

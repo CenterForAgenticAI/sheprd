@@ -104,11 +104,36 @@ fn the_slash_list_marks_pinned_shortcuts_with_a_pin(cx: &mut TestAppContext) {
 
 #[test]
 fn only_the_pin_is_named_for_screen_readers() {
-    let mark = |pinned| shortcut_mark("row", 0, pinned, &Default::default()).into_element();
+    let mark = |pinned| shortcut_mark("row", 0, pinned, false, &Default::default()).into_element();
     let pin = mark(true);
     let mut node = Node::new(pin.a11y_role().unwrap());
     pin.write_a11y_info(&mut node);
     assert_eq!(node.role(), Role::Image);
     assert_eq!(node.label(), Some("Pinned"));
     assert!(mark(false).a11y_role().is_none());
+}
+
+#[gpui::test]
+fn a_pinned_shortcut_that_runs_shows_both_marks(cx: &mut TestAppContext) {
+    let runs = TextShortcut {
+        text: "$ sheprd chat new claude".into(),
+        ..shortcut("a", "Go", true)
+    };
+    cx.update(|cx| Store::hold(cx, TextShortcuts::new([runs], 10)));
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, "Ready.")]),
+        cx,
+    );
+    cx.simulate_input("/");
+    poll(&view, &program, cx);
+    let pin = cx.debug_bounds("chat-shortcut-completion-pin-0").unwrap();
+    let runs = cx
+        .debug_bounds("chat-shortcut-completion-terminal-0")
+        .unwrap();
+    assert_eq!(runs.size.width, px(12.));
+    assert!(pin.contains(&runs.center()) && runs.left() > pin.left() + px(12.));
 }

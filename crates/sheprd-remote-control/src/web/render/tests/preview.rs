@@ -177,6 +177,8 @@ fn write_preview_pages() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![first, other],
         ..Layout::default()
     };

@@ -109,6 +109,8 @@ async fn chats_hear_of_a_space_the_phone_closed_and_not_of_a_refused_one() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![
             workspace("w1", "/code/app", vec![chat]),
             workspace("w2", "/code/refused", Vec::new()),

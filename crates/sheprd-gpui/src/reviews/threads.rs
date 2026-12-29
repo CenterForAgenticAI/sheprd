@@ -2,11 +2,18 @@
 //! Read it alongside the hosted service, never during rendering.
 use serde::Deserialize;
 use serde_json::json;
-use sheprd_github::{Server, Tokens};
+use sheprd_chat_protocol::github_calls;
+use sheprd_github::{Server, ServerToken, Tokens};
 use sheprd_review::{
     ChatInsights, Finding, FindingStatus, PullRequestTarget, model::title_from_body,
 };
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+mod shared;
+pub(super) use shared::{Need, THREADS};
 
 // Match the automation reader's bound, with one deadline for the whole PR.
 const MAX_THREAD_PAGES: usize = 20;
@@ -86,9 +93,21 @@ impl Author {
     }
 }
 
-fn read(tokens: &Tokens, target: &PullRequestTarget) -> Option<Vec<Thread>> {
+/// The threads of `target`, from GitHub only when the app's last answer is
+/// older than `need` allows.
+fn threads(tokens: &Tokens, target: &PullRequestTarget, need: &Need) -> Option<Arc<Vec<Thread>>> {
     let (owner, repo) = target.repository.split_once('/')?;
-    let token = tokens.for_owner(&Server::GitHub, owner)?;
+    let (token, account) = tokens.reader(&Server::GitHub, owner)?;
+    THREADS.ask(
+        account,
+        (&target.repository, target.pr_number),
+        need,
+        github_calls::pace(Some(account)),
+        || read(token, owner, repo, target.pr_number),
+    )
+}
+
+fn read(token: &ServerToken, owner: &str, repo: &str, number: u64) -> Option<Vec<Thread>> {
     let deadline = Instant::now() + Duration::from_secs(30);
     collect_threads(|after| {
         let timeout = deadline.checked_duration_since(Instant::now())?;
@@ -96,7 +115,7 @@ fn read(tokens: &Tokens, target: &PullRequestTarget) -> Option<Vec<Thread>> {
             "chat_reviews",
             token,
             QUERY,
-            json!({"owner":owner, "repo":repo, "number":target.pr_number, "after":after}),
+            json!({"owner":owner, "repo":repo, "number":number, "after":after}),
             timeout.min(Duration::from_secs(10)),
             || false,
             &mut None,
@@ -199,16 +218,16 @@ fn belongs(f: &Finding, target: &PullRequestTarget) -> bool {
 
 pub(super) fn reconcile(
     insights: &mut ChatInsights,
-    targets: &[PullRequestTarget],
+    targets: &[(PullRequestTarget, Need)],
     tokens: Option<&Tokens>,
 ) {
     let mut rows = std::mem::take(&mut insights.review_findings);
     rows.append(&mut insights.resolved_findings);
-    for target in targets {
+    for (target, need) in targets {
         if !rows.iter().any(|f| belongs(f, target)) {
             continue;
         }
-        let Some(threads) = tokens.and_then(|tokens| read(tokens, target)) else {
+        let Some(threads) = tokens.and_then(|tokens| threads(tokens, target, need)) else {
             insights.incomplete = true;
             continue;
         };

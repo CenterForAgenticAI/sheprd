@@ -29,6 +29,16 @@ fn only_an_open_clean_pull_request_with_passing_checks_is_ready() {
 }
 
 #[test]
+fn a_clean_head_with_unread_stack_layers_cannot_land() {
+    let mut pr = crate::pull_request::ready_stacked_fixture().unwrap();
+    assert!(ready(&pr));
+    pr.omit_stack_layers();
+    assert!(!ready(&pr));
+    pr.merge_queue = false;
+    assert!(!ready(&pr));
+}
+
+#[test]
 fn a_merge_uses_the_queue_or_the_first_allowed_method() {
     let mut pr = fixture().unwrap();
     pr.merge_methods = vec![MergeMethod::Squash, MergeMethod::Merge];

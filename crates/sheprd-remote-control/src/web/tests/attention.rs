@@ -313,10 +313,11 @@ fn a_chat_nests_only_under_a_caller_that_is_listed() {
     };
     let asks = vec![managed.clone(), ("caller".to_owned(), asking)];
     assert_eq!(list(&both, asks), panes(["worker"]));
-    let blocked = layout(
-        vec![chat("caller", AgentStatus::Blocked), worker.clone()],
-        Vec::new(),
-    );
+    let stopped = ChatRow {
+        status: AgentStatus::Blocked,
+        ..caller.clone()
+    };
+    let blocked = layout(vec![stopped, worker.clone()], Vec::new());
     let stuck = vec![managed.clone(), ("caller".to_owned(), away.clone())];
     assert_eq!(list(&blocked, stuck), panes(["worker"]));
     let circle = vec![managed, ("caller".to_owned(), run_by(&worker))];

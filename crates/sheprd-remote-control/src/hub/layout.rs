@@ -21,6 +21,10 @@ pub(crate) struct Layout {
     /// Agents working now, in chats and terminals alike. A terminal tab
     /// lists only its most pressing agent, so this counts every one.
     pub(crate) working: usize,
+    /// Agents waiting for the person now, counted the same way.
+    pub(crate) waiting: usize,
+    /// Those of `working` and `waiting` inside WSL distributions.
+    pub(crate) in_wsl: (usize, usize),
     pub(crate) workspaces: Vec<Workspace>,
     /// The named sessions merged in, by the boot each answers with, so a
     /// desktop can name its session's panes as this computer does.
@@ -157,6 +161,16 @@ impl Terminal {
 }
 
 impl Layout {
+    /// Agents working and waiting on this computer itself. A distribution is
+    /// a device of its own, whose service records its agents.
+    pub(crate) fn own_agents(&self) -> (usize, usize) {
+        let (working, waiting) = self.in_wsl;
+        (
+            self.working.saturating_sub(working),
+            self.waiting.saturating_sub(waiting),
+        )
+    }
+
     pub(crate) fn chat(&self, pane: &str) -> Option<(&Workspace, &Chat)> {
         self.workspaces.iter().find_map(|workspace| {
             workspace
@@ -369,14 +383,20 @@ pub(crate) fn project_with(snapshot: &ClientShellSnapshot, listed: Chats) -> Lay
     Layout {
         connected: true,
         boot: snapshot.boot_id.clone(),
-        working: snapshot
-            .agents
-            .iter()
-            .filter(|agent| agent.agent_status == AgentStatus::Working)
-            .count(),
+        working: count(snapshot, AgentStatus::Working),
+        waiting: count(snapshot, AgentStatus::Blocked),
+        in_wsl: (0, 0),
         workspaces,
         ..Layout::default()
     }
+}
+
+fn count(snapshot: &ClientShellSnapshot, status: AgentStatus) -> usize {
+    snapshot
+        .agents
+        .iter()
+        .filter(|agent| agent.agent_status == status)
+        .count()
 }
 
 fn tab_label(snapshot: &ClientShellSnapshot, tab: &str) -> String {

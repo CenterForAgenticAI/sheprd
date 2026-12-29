@@ -390,6 +390,17 @@ pub async fn run(options: Options) -> Result<()> {
         crate::fleet::spread::mcp::start(state.fleet.clone());
     }
     tokio::spawn(notifier::run(state.clone()));
+    if !options.demo {
+        crate::load::metrics::start(options.state_dir.clone(), &state, |state| {
+            let (working, waiting) = state.hub.layout().own_agents();
+            let count = |agents: usize| u16::try_from(agents).unwrap_or(u16::MAX);
+            crate::load::metrics::Sample {
+                load: state.load.borrow().map(|load| (load.cpu, load.memory)),
+                working: count(working),
+                waiting: count(waiting),
+            }
+        });
+    }
     if let Some(receiver) = push_relay_revocations {
         tokio::spawn(revoke_push_relay_handles(state.clone(), receiver));
     }

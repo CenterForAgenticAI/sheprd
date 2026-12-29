@@ -1,6 +1,8 @@
 //! One set of choices for the composer's + menu and slash completion.
 
+mod approve;
 mod quick;
+pub(super) mod run;
 
 use crate::{
     SheprdWindow,
@@ -810,6 +812,13 @@ impl SheprdWindow {
         };
         if row.unavailable(pane, cx).is_some() {
             return;
+        }
+        if let Completion::Shortcut(shortcut) = row
+            && !stage
+            && run::runs(&shortcut.text, pane.session.transcript())
+        {
+            let (id, label, text) = (shortcut.id.clone(), shortcut.label(), shortcut.text.clone());
+            return self.pick_running_shortcut(pane_id, &id, &label, &text, window, cx);
         }
         let browser = pane.menu == Some(Menu::Shortcuts);
         let draft = input.read(cx).text();

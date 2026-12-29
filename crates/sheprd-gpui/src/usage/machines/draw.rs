@@ -1,12 +1,16 @@
 //! The panel's three layouts. Bars, lines and cells paint on canvases, so
 //! 48 steps of many devices stay a handful of elements.
 
-use super::{Row, axis_start, reason_text};
-use crate::capacity::{FULL, Range, TIGHT, Verdict, busy};
+use super::{Prepared, Row, agents, axis_start, reason_text};
+use crate::SheprdWindow;
+use crate::capacity::{FULL, TIGHT, Verdict, busy};
 use crate::config::{Theme, corners, mix};
 use crate::devices_overview::Look;
+use crate::devices_overview::{Place, fleet::Fault};
 use crate::i18n::fl;
 use gpui::{prelude::*, *};
+use sheprd_client::link::ops::MetricsRange;
+use std::collections::HashSet;
 
 const NAME_WIDTH: f32 = 190.;
 const VERDICT_WIDTH: f32 = 190.;
@@ -116,6 +120,92 @@ fn percent(look: &Look, value: Option<u8>) -> Div {
     ))
 }
 
+/// The device's agents beside its CPU and memory, or why there are none.
+fn agents_cell(look: &Look, row: &Row, peak: u32) -> Div {
+    let cell = div().flex_1().min_w(px(120.));
+    let Some(own) = &row.agents else {
+        return cell
+            .text_size(look.small())
+            .text_color(rgb(look.theme.muted))
+            .children(row.fault.map(fault_text));
+    };
+    cell.flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .text_size(tiny(look))
+                .text_color(rgb(match row.fault {
+                    Some(_) => look.theme.ink(look.theme.palette[3]),
+                    None => look.theme.muted,
+                }))
+                .child(agents_caption(row.fault)),
+        )
+        .child(agents::steps(look, own, peak, 26.))
+}
+
+/// Above a device's agents, which stay as last read when a read fails.
+fn agents_caption(fault: Option<Fault>) -> String {
+    match fault {
+        Some(_) => fl!("usage-machines-agents-stale"),
+        None => fl!("usage-machines-agents"),
+    }
+}
+
+fn fault_text(fault: Fault) -> String {
+    match fault {
+        Fault::Outdated => fl!("usage-machines-agents-outdated"),
+        Fault::Unrecorded => fl!("usage-machines-agents-unrecorded"),
+        Fault::Unidentified => fl!("usage-machines-agents-unidentified"),
+        Fault::Failed => fl!("usage-machines-agents-failed"),
+    }
+}
+
+/// A device's charts at full size, under its row.
+fn charts(look: &Look, row: &Row, range: MetricsRange) -> Div {
+    let panel = |label: String, chart: AnyElement| {
+        div()
+            .flex_1()
+            .min_w(px(200.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(look.small())
+                    .text_color(rgb(look.theme.subtext()))
+                    .child(label),
+            )
+            .child(chart)
+            .child(axis(look, range))
+    };
+    let load = |values: &Vec<Option<u8>>| {
+        line_chart(
+            look.theme,
+            vec![(values.clone(), line_color(look.theme, 0))],
+            100.,
+        )
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_4()
+        .px_3()
+        .pb_3()
+        .children(row.agents.as_ref().map(|own| {
+            let peak = own.peak();
+            panel(
+                fl!("usage-machines-agents-peak", peak = peak),
+                agents::steps(look, own, peak, 100.),
+            )
+        }))
+        .child(panel(fl!("usage-machines-cpu"), load(&row.series.cpu)))
+        .child(panel(
+            fl!("usage-machines-memory"),
+            load(&row.series.memory),
+        ))
+}
+
 fn metric(look: &Look, label: String, values: &[Option<u8>]) -> Div {
     div()
         .flex_1()
@@ -156,20 +246,47 @@ fn name(look: &Look, row: &Row, width: f32) -> Div {
         )
 }
 
-pub(super) fn table(look: &Look, rows: &[&Row]) -> AnyElement {
+pub(super) fn table(
+    look: &Look,
+    prepared: &Prepared,
+    charted: &HashSet<String>,
+    cx: &mut Context<SheprdWindow>,
+) -> AnyElement {
     let theme = look.theme;
-    let rows = rows.iter().enumerate().map(|(index, row)| {
-        div()
+    let range = prepared.view.shown();
+    // One scale, so the devices' agents compare.
+    let peak = prepared
+        .rows
+        .iter()
+        .filter_map(|row| row.agents.as_ref())
+        .map(|own| own.peak())
+        .max()
+        .unwrap_or(0);
+    let rows = prepared.rows.iter().enumerate().map(|(index, row)| {
+        let id = row.id.clone();
+        let selector = format!("usage-machines-row-{}", row.id);
+        let open = charted.contains(&row.id);
+        let line = div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme.active)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(page) = this.devices_overview.page_mut(Place::Usage) {
+                    if !page.charted.remove(&id) {
+                        page.charted.insert(id.clone());
+                    }
+                    cx.notify();
+                }
+            }))
             .flex()
             .flex_wrap()
             .items_center()
             .gap_4()
             .px_3()
             .py_2()
-            .when(index > 0, |el| {
-                el.border_t_1().border_color(rgb(theme.active))
-            })
             .child(name(look, row, NAME_WIDTH))
+            .child(agents_cell(look, row, peak))
             .child(metric(look, fl!("usage-machines-cpu"), &row.series.cpu))
             .child(metric(
                 look,
@@ -184,14 +301,23 @@ pub(super) fn table(look: &Look, rows: &[&Row]) -> AnyElement {
                     .flex_col()
                     .items_start()
                     .gap(px(2.))
-                    .child(chip(look, row.judgement.verdict))
-                    .child(
+                    .children(row.judgement.map(|judgement| chip(look, judgement.verdict)))
+                    .children(row.judgement.map(|judgement| {
                         div()
                             .text_size(tiny(look))
                             .text_color(rgb(theme.subtext()))
-                            .child(reason_text(row.judgement.reason)),
-                    ),
-            )
+                            .child(reason_text(judgement.reason))
+                    })),
+            );
+        let selector = format!("usage-machines-charts-{}", row.id);
+        div()
+            .when(index > 0, |el| {
+                el.border_t_1().border_color(rgb(theme.active))
+            })
+            .child(line)
+            .when(open, |unit| {
+                unit.child(charts(look, row, range).debug_selector(move || selector.clone()))
+            })
     });
     look.panel().children(rows).into_any_element()
 }
@@ -272,7 +398,7 @@ fn line_chart(theme: &Theme, series: Vec<(Vec<Option<u8>>, u32)>, height: f32) -
     .into_any_element()
 }
 
-fn axis(look: &Look, range: Range) -> Div {
+pub(super) fn axis(look: &Look, range: MetricsRange) -> Div {
     div()
         .flex()
         .justify_between()
@@ -280,7 +406,7 @@ fn axis(look: &Look, range: Range) -> Div {
         .child(look.mono(fl!("devices-overview-axis-now")))
 }
 
-pub(super) fn lines(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
+pub(super) fn lines(look: &Look, rows: &[&Row], range: MetricsRange) -> AnyElement {
     let theme = look.theme;
     let chart = |label: String, pick: fn(&Row) -> &Vec<Option<u8>>| {
         let series = rows
@@ -308,7 +434,10 @@ pub(super) fn lines(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
             .child(axis(look, range))
     };
     let legend = rows.iter().enumerate().map(|(index, row)| {
-        let verdict = row.judgement.verdict;
+        let warned = row
+            .judgement
+            .map(|judgement| judgement.verdict)
+            .filter(|verdict| matches!(verdict, Verdict::Tight | Verdict::Upgrade));
         div()
             .flex()
             .items_center()
@@ -321,13 +450,11 @@ pub(super) fn lines(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
                     .bg(rgb(line_color(theme, index))),
             )
             .child(row.label.clone())
-            .when(matches!(verdict, Verdict::Tight | Verdict::Upgrade), |el| {
-                el.child(
-                    div()
-                        .text_color(rgb(verdict_color(look, verdict)))
-                        .child(format!("● {}", verdict_label(verdict))),
-                )
-            })
+            .children(warned.map(|verdict| {
+                div()
+                    .text_color(rgb(verdict_color(look, verdict)))
+                    .child(format!("● {}", verdict_label(verdict)))
+            }))
     });
     div()
         .flex()
@@ -391,7 +518,7 @@ fn strip(theme: &Theme, values: &[Option<u8>]) -> AnyElement {
     .into_any_element()
 }
 
-pub(super) fn heatmap(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
+pub(super) fn heatmap(look: &Look, rows: &[&Row], range: MetricsRange) -> AnyElement {
     let theme = look.theme;
     let tag = |label: String| {
         div()
@@ -402,7 +529,6 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
             .child(label)
     };
     let lines = rows.iter().map(|row| {
-        let verdict = row.judgement.verdict;
         div()
             .flex()
             .items_center()
@@ -446,19 +572,19 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
                     .items_center()
                     .gap_1()
                     .text_size(look.small())
-                    .child(
+                    .children(row.judgement.map(|judgement| {
                         div()
                             .flex_none()
                             .size(px(7.))
                             .rounded_full()
-                            .bg(rgb(verdict_color(look, verdict))),
-                    )
-                    .child(
+                            .bg(rgb(verdict_color(look, judgement.verdict)))
+                    }))
+                    .children(row.judgement.map(|judgement| {
                         div()
                             .truncate()
                             .text_color(rgb(theme.subtext()))
-                            .child(reason_text(row.judgement.reason)),
-                    ),
+                            .child(reason_text(judgement.reason))
+                    })),
             )
     });
     let key = |color: u32, label: String| {
@@ -503,4 +629,15 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
                 .child(key(theme.background, fl!("usage-machines-legend-none"))),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fault, agents_caption};
+
+    #[test]
+    fn a_chart_whose_last_read_failed_says_so() {
+        assert_eq!(agents_caption(None), "Agents");
+        assert_eq!(agents_caption(Some(Fault::Failed)), "Agents · not updated");
+    }
 }

@@ -111,7 +111,10 @@ sealed class HomeRow {
 /** Unread targets for the rows on screen, with nested replies left to their caller. */
 fun unreadPanes(chats: List<ChatItem>, agents: List<TerminalItem>): Map<String, List<String>> {
     val keys = chats.filter { it.unread }.map { it.key } +
-        agents.filter { it.unread }.mapNotNull { HomeRow.AgentTerminal(it).paneKey }
+        // The terminal's focused shell is a navigation fallback, not a read target.
+        agents.filter { it.unread }.mapNotNull { item ->
+            item.agent?.pane?.let { PaneKey(item.computer.device, it) }
+        }
     return keys.distinct().groupBy({ it.device }, { it.pane })
 }
 

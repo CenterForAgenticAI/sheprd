@@ -52,7 +52,17 @@ pub fn of(event: Option<&str>, data: &Value, expected: Option<&str>) -> Vec<Nudg
         "pull_request" => {
             if matches!(
                 action,
-                "opened" | "synchronize" | "closed" | "reopened" | "ready_for_review"
+                "opened"
+                    | "synchronize"
+                    | "closed"
+                    | "reopened"
+                    | "ready_for_review"
+                    | "converted_to_draft"
+                    | "edited"
+                    | "enqueued"
+                    | "dequeued"
+                    | "review_requested"
+                    | "review_request_removed"
             ) {
                 found.push((Kind::PullRequest, pull("/pull_request/number")));
             }
@@ -67,6 +77,14 @@ pub fn of(event: Option<&str>, data: &Value, expected: Option<&str>) -> Vec<Nudg
         "check_run" => found.push((Kind::Checks, head("/check_run/head_sha"))),
         "check_suite" => found.push((Kind::Checks, head("/check_suite/head_sha"))),
         "workflow_run" => found.push((Kind::Checks, head("/workflow_run/head_sha"))),
+        "status" => {
+            let ended = text("/state").is_some_and(|state| state != "pending");
+            let sha = text("/sha").filter(|_| ended).map(str::to_owned);
+            found.push((Kind::Checks, sha.map(Target::Head)));
+        }
+        "pull_request_review_thread" => {
+            found.push((Kind::Review, pull("/pull_request/number")));
+        }
         "pull_request_review" => found.push((
             written("/review/user", Kind::Review),
             pull("/pull_request/number"),
