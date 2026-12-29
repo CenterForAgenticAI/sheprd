@@ -43,8 +43,10 @@ async fn a_listener_that_asks_hears_of_keys_refused_on_its_route() {
     assert_eq!(first.key, public(&forgotten));
     let mut counts = [first.count, second.count];
     counts.sort_unstable();
-    // The third refusal is no doubling, so it goes untold.
     assert_eq!(counts, [1, 2]);
+    // The third refusal is no doubling, so it goes untold.
+    let quiet = tokio::time::timeout(Duration::from_millis(300), listener.next_stream()).await;
+    assert!(quiet.is_err(), "no notice for a count that is no doubling");
 }
 
 #[tokio::test]
