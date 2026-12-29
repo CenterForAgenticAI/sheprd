@@ -153,7 +153,7 @@ final class HomeListBuilder {
                         let content = HomeRowContent.make(row, grouped: grouped, pullRequest: pull, now: now, offline: offline, luau: luau)
                         var workers: [HomeRowContent] = []
                         if case let .chat(item) = row {
-                            workers = HomeRowContent.workers(of: item, expanded: open, pullRequest: pull, now: now, offline: offline)
+                            workers = HomeRowContent.workers(of: item, expanded: open, pullRequest: pullRequest, now: now, offline: offline)
                         }
                         entry = Entry(
                             row: row, grouped: grouped, pullRequest: pull, minute: minute, content: content, expanded: open, workers: workers

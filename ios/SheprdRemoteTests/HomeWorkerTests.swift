@@ -9,7 +9,7 @@ import XCTest
 final class HomeWorkerTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private func items(workers: Int, asking: Bool = false, unread: Bool = false, working: Int = 0) throws -> [ChatItem] {
+    private func items(workers: Int, asking: Bool = false, unread: Bool = false, working: Int = 0, leadUnread: Bool = false) throws -> [ChatItem] {
         let demo = try XCTUnwrap(DemoData.computers.first)
         let workspaces = try XCTUnwrap(DemoData.home(of: demo.device, now: now)).workspaces
         let question = try XCTUnwrap(workspaces.flatMap(\.chats).compactMap { $0.summary?.question }.first)
@@ -32,6 +32,7 @@ final class HomeWorkerTests: XCTestCase {
             return chat
         }
         var chats = [chat("lead")]
+        chats[0].unread = leadUnread
         for index in 0..<workers {
             var worker = chat("w\(index)")
             worker.creator = "lead"
@@ -92,6 +93,20 @@ final class HomeWorkerTests: XCTestCase {
         XCTAssertEqual(caller.statusLine.words, "Waiting on 1 agent")
         XCTAssertEqual(HomeRow.chat(caller).status, .working)
         XCTAssertEqual(caller.workers.map(\.chat.pane), ["w0", "w1"])
+    }
+
+    func testAnUnreadCallerWaitsOnItsWorkersToo() throws {
+        let caller = try XCTUnwrap(try items(workers: 1, working: 1, leadUnread: true).nested().first)
+        XCTAssertEqual(caller.statusLine.words, "Waiting on 1 agent")
+        XCTAssertEqual(HomeRow.chat(caller).status, .working)
+        XCTAssertTrue(caller.unread)
+    }
+
+    func testAWorkersQuestionShowsItsOwnPullRequest() throws {
+        let caller = try XCTUnwrap(try items(workers: 1, asking: true).nested().first)
+        var asked: [String] = []
+        _ = HomeRowContent.workers(of: caller, expanded: false, pullRequest: { asked.append($0.id); return nil }, now: now, offline: false)
+        XCTAssertEqual(asked, caller.workers.map(\.workspace.id))
     }
 
     func testUnreadOnlyKeepsACallerWhoseWorkerAsks() throws {

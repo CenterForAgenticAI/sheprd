@@ -581,9 +581,17 @@ fn recommendations(
     (result.passed || !result.hints.is_empty()).then_some(result)
 }
 
+/// The label targets of the chats listed.
+pub(super) fn listed(layout: &Layout) -> BTreeSet<String> {
+    layout
+        .chats()
+        .map(|row| row.endpoint.chat_target())
+        .collect()
+}
+
 /// The listed chats' label targets by the thread each holds: a chat resumed
 /// in another program keeps its thread but not its target.
-fn threads(
+pub(super) fn threads(
     layout: &Layout,
     summaries: &HashMap<String, Summary>,
 ) -> HashMap<sheprd_chat_protocol::thread::ThreadId, String> {
@@ -600,7 +608,7 @@ fn threads(
 
 /// The target phones find `summary`'s creator by: its own while that chat is
 /// listed, else the one that holds its thread now.
-fn creator(
+pub(super) fn creator(
     summary: &Summary,
     listed: &BTreeSet<String>,
     threads: &HashMap<sheprd_chat_protocol::thread::ThreadId, String>,
@@ -785,12 +793,7 @@ impl Home {
             version,
             waiting,
         } = sources;
-        let listed: BTreeSet<String> = layout
-            .workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.chats)
-            .map(|row| row.endpoint.chat_target())
-            .collect();
+        let listed = listed(layout);
         let threads = threads(layout, &summaries);
         let workspaces = layout
             .workspaces

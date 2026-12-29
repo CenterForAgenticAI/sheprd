@@ -43,7 +43,7 @@ struct ChatItem: Identifiable, Hashable {
     }
     /// How many of its workers still work while it is at rest itself.
     var waitsOn: Int {
-        guard !workers.isEmpty, ownLine.glyph == .idle else { return 0 }
+        guard !workers.isEmpty, chat.summary?.stillRunning != true, [.idle, .finished].contains(ownLine.glyph) else { return 0 }
         return workers.count(where: \.working)
     }
 }

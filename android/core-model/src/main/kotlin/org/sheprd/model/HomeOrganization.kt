@@ -31,7 +31,14 @@ data class ChatItem(
 
     /** How many of its workers still work while it is at rest itself. */
     val waitsOn: Int
-        get() = if (workers.isEmpty() || ChatRowStatus.of(chat, 0L).state != ChatRowState.IDLE) 0 else workers.count { it.working }
+        get() = when {
+            workers.isEmpty() || chat.stillRuns -> 0
+            ChatRowStatus.of(chat, 0L).state !in setOf(ChatRowState.IDLE, ChatRowState.FINISHED) -> 0
+            else -> workers.count { it.busy }
+        }
+
+    /** In a turn, or the turn ended with something it started, such as a background shell, still running. */
+    val busy: Boolean get() = working || (!needsYou && chat.stillRuns)
     val lastActivityMs: Long get() = chat.summary?.lastTurnEndedMs ?: chat.summary?.turnStartedMs ?: 0L
 }
 

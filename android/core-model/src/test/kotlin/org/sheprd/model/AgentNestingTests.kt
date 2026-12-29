@@ -52,6 +52,15 @@ class AgentNestingTests {
     }
 
     @Test
+    fun anUnreadCallerWaitsAndAWorkersShellCounts() {
+        val shell = chat("w", "lead").copy(summary = Home.Summary(connected = true, status = TranscriptStatus.Idle, running = 1))
+        val lead = items(chat("lead").copy(unread = true), shell).nested().single()
+        assertEquals(1, lead.waitsOn)
+        assertTrue(HomeRow.Chat(lead).working && HomeRow.Chat(lead).unread)
+        assertEquals(0, items(shell.copy(pane = "lead", labelTarget = "target-lead", managed = false), shell).nested().single().waitsOn)
+    }
+
+    @Test
     fun unreadOnlyKeepsAReadCallerWhoseWorkerWaitsOnThePerson() {
         fun lists(status: Home.AgentStatus) =
             items(chat("lead"), chat("w", "lead", status = status).copy(unread = true)).nested().single().listsAsUnread

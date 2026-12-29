@@ -8,7 +8,7 @@ extension HomeRowContent {
     /// The lines under `caller`, the ones past `AgentNesting.shown` folded
     /// into a last line unless `expanded`, then the workers with a question.
     static func workers(
-        of caller: ChatItem, expanded: Bool, pullRequest: Home.PullRequest?, now: Date, offline: Bool
+        of caller: ChatItem, expanded: Bool, pullRequest: (Home.Workspace) -> Home.PullRequest?, now: Date, offline: Bool
     ) -> [HomeRowContent] {
         guard !caller.workers.isEmpty else { return [] }
         let lines = caller.workers.filter { $0.question == nil }
@@ -19,7 +19,7 @@ extension HomeRowContent {
             worker(item, of: caller, continues: folds || index + 1 < shown.count, offline: offline)
         }
         if folds { rows.append(fold(caller, hidden: lines.count - shown.count)) }
-        return rows + asking.map { make(.chat($0), grouped: false, pullRequest: pullRequest, now: now, offline: offline) }
+        return rows + asking.map { make(.chat($0), grouped: false, pullRequest: pullRequest($0.workspace), now: now, offline: offline) }
     }
 
     private static func worker(_ item: ChatItem, of caller: ChatItem, continues: Bool, offline: Bool) -> HomeRowContent {

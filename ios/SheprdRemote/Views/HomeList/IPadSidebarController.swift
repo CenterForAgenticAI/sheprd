@@ -208,7 +208,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 nextItems[content.id] = .agent(content)
                 guard case let .chat(item) = row else { continue }
                 let workers = HomeRowContent.workers(
-                    of: item, expanded: expanded.contains(row.id), pullRequest: pr, now: now, offline: offline.contains(row.device)
+                    of: item, expanded: expanded.contains(row.id), pullRequest: GitHubDirect.shared.badge(for:), now: now, offline: offline.contains(row.device)
                 )
                 // Joined to their caller, so nothing parts them.
                 if let first = workers.first, first.face.nested != nil { nextUnseparated.insert(content.id) }

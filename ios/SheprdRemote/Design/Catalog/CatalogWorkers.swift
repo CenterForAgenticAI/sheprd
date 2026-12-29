@@ -10,7 +10,7 @@ struct CatalogWorkers: View {
         guard var caller = CatalogSamples.standings.last else { return [] }
         caller.workers = CatalogSamples.standings.filter { ["working", "stuck", "background", "finished"].contains($0.chat.pane) }
         return [true, false].flatMap { expanded in
-            HomeRowContent.workers(of: caller, expanded: expanded, pullRequest: nil, now: .now, offline: false)
+            HomeRowContent.workers(of: caller, expanded: expanded, pullRequest: { _ in nil }, now: .now, offline: false)
         }
     }
 

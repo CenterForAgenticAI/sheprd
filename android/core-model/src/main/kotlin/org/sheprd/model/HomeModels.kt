@@ -290,6 +290,9 @@ data class Home(
         /** The agent that started this chat runs it: the person never prompted it. Older computers leave it out. */
         val managed: Boolean = false,
     ) {
+        /** Something it started runs on, in or past its turn. */
+        val stillRuns: Boolean get() = (summary?.running ?: 0) > 0
+
         /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */
         val backendName: String?
             get() = when (backend) {

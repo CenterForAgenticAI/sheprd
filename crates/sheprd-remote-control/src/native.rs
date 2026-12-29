@@ -23,6 +23,7 @@ pub(crate) mod host_sharing;
 mod live;
 pub(crate) mod machines;
 mod model;
+pub(crate) mod nesting;
 pub(crate) mod previews;
 pub(crate) mod project;
 mod rows;
@@ -125,7 +126,7 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
         tags: state.tags.current(),
         unread: &seen.unread,
         version: crate::server::version(),
-        waiting: seen.needing.len(),
+        waiting: seen.badge,
     });
     home.preview_terminals(&state.previews.current());
     home.list_browsers(&state.browser_tabs.borrow(), &layout.boot);

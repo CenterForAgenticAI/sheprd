@@ -58,7 +58,7 @@ fun List<ChatItem>.nested(): List<ChatItem> {
                 when {
                     it.question != null -> 3
                     it.needsYou -> 0
-                    it.working -> 1
+                    it.busy -> 1
                     else -> 2
                 }
             },

@@ -416,7 +416,7 @@ fn release(
 
 /// Agents wanting the user, for the app badge.
 pub(super) fn waiting(state: &State) -> u32 {
-    u32::try_from(state.attention().len()).unwrap_or(u32::MAX)
+    state.badge()
 }
 
 /// What tells phones the badge moved. A pane that stopped counting closes
