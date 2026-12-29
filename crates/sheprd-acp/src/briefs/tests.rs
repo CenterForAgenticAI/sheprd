@@ -85,6 +85,7 @@ fn a_file_that_no_longer_decodes_or_is_too_large_marks_nothing() {
 #[test]
 fn a_checksum_is_written_as_sixteen_hex_digits() {
     let file = File {
+        worktrees: Vec::new(),
         creator: None,
         creator_thread: None,
         task: None,

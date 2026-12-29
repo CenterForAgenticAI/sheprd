@@ -13,7 +13,7 @@ use crate::control::{
         Caller, ErrorCode, Response,
         work::{KeptSpaceInfo, MAX_CLOSE_SPACES, Reply, SpaceCloseInfo, SpaceCloseOutcome},
     },
-    server::tabs::finished::busy_terminals,
+    server::tabs::finished::{busy_terminals, terminals},
 };
 use gpui::{App, Context, Window};
 
@@ -100,6 +100,7 @@ pub(super) fn close_in(
         } else {
             Vec::new()
         };
+        let (mut path, mut panes) = (None, Vec::new());
         let outcome = if !kept {
             SpaceCloseOutcome::NotFound
         } else if *id == own {
@@ -109,6 +110,10 @@ pub(super) fn close_in(
         } else if dry_run {
             SpaceCloseOutcome::WouldClose
         } else {
+            path = (cx.try_global::<crate::browser::Store>())
+                .and_then(|store| store.kept_workspace(&scope, id))
+                .map(|workspace| workspace.cwd.clone());
+            panes = terminals(view, &scope, id, cx, |_| true);
             view.close_kept_workspace_in(&scope, id, window, cx);
             SpaceCloseOutcome::Closed
         };
@@ -117,6 +122,8 @@ pub(super) fn close_in(
             label,
             outcome,
             busy,
+            path,
+            panes,
         });
     }
     Response::Work {

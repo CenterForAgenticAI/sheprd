@@ -6,7 +6,7 @@ use std::{
 
 use crate::sharing::{
     Content, Error, History, Source, Store,
-    tests::{Fixture, clock},
+    tests::{Fixture, clock, reopen},
 };
 
 /// Opens `directory` again after its store was dropped. A program another test

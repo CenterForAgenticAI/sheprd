@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::control::protocol::tabs::TabKind;
 
 mod items;
 mod machine_capacity;
@@ -173,4 +172,33 @@ fn close_finished_summary_and_enriched_tab_list_format_cleanly() {
     assert!(scoped.text.contains("(3 more tabs omitted)"));
     assert_eq!(scoped.json["omitted"], 3);
     assert_eq!(scoped.json["tabs"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_closed_tab_is_told_by_every_terminal_it_shows() {
+    let tab = |id, kind, host: &str, location: &str| TabInfo {
+        id,
+        kind,
+        title: String::new(),
+        location: Some(location.into()),
+        workspace: "w_1".into(),
+        host: host.into(),
+        opened_by: None,
+        caller: false,
+        mirror: false,
+        phone_controlled: false,
+        panes: Vec::new(),
+        close_finished: None,
+    };
+    let here = "local:/tmp/herdr.sock";
+    let tabs = [
+        tab(3, TabKind::CoreTerminal, here, "t1,t2"),
+        tab(4, TabKind::CoreTerminal, here, "t3"),
+        tab(5, TabKind::Web, here, "https://a.test/a,b"),
+        tab(6, TabKind::CoreTerminal, "ssh:box", "t1"),
+    ];
+    assert_eq!(terminals(&tabs, 3), ["t1", "t2"]);
+    assert_eq!(terminals(&tabs, 5), [""; 0]);
+    assert_eq!(terminals(&tabs, 6), [""; 0], "another computer's t1");
+    assert_eq!(terminals(&tabs, 9), [""; 0]);
 }
