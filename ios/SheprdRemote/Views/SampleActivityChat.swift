@@ -79,6 +79,7 @@ extension ChatRail {
           "below_header":{"value":212,"max":214,"tone":"danger","caption":"212 of 214 passed"},
           "body":[
             {"type":"grid","cols":2,"items":[{"label":"Passed","value":"212","tone":"success"},{"label":"Time","value":"38 s","delta":"4 s faster"}]},
+            {"type":"progress","label":"Suites","segments":[{"label":"passed","value":2,"tone":"success"},{"label":"failed","value":1,"tone":"danger"}]},
             {"type":"list","id":"checks","items":[
               {"title":"restores_tabs","subtitle":"tabs/restore.rs","dot":"danger","value":"failed","mono":true},
               {"title":"keeps_order","subtitle":"tabs/order.rs","dot":"danger","value":"failed","mono":true},

@@ -50,4 +50,13 @@ struct ChatRailTests {
         let pull = Home.PullRequest(number: 7, url: "https://github.com/acme/forecast/pull/7", tone: .attention)
         #expect(RailVerdict(rail: failing, branch: pull)?.headline == "2 things to fix")
     }
+
+    @Test func segmentsFillTheBarWhateverTheMaximumSays() throws {
+        let rail = try rail(#"""
+        {"panels":[{"id":"t","title":"Tests","below_header":{"max":100,"segments":[
+          {"label":"passed","value":3,"tone":"success"},{"label":"failed","value":1,"tone":"danger"}]}},
+          {"id":"none","title":"None","below_header":{"segments":[{"label":"passed","value":0,"tone":"success"}]}}]}
+        """#)
+        #expect(rail.panels.map { $0.belowHeader?.shares } == [[0.75, 0.25], [0]])
+    }
 }

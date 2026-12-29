@@ -214,8 +214,16 @@ struct RailPanelView: View {
     private func progressBar(_ progress: RailProgress) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             if let label = progress.label { Text(label).font(.subheadline) }
-            if let fraction = progress.fraction { ProgressView(value: fraction).tint(progress.tone.color) }
-            else { ProgressView().controlSize(.small) }
+            if progress.segments.isEmpty, progress.fraction == nil { ProgressView().controlSize(.small) }
+            else { RailBar(progress: progress) }
+            if !progress.segments.isEmpty {
+                FlowRow(items: progress.segments.map(\.label)) { at in
+                    HStack(spacing: Tokens.Space.xs) {
+                        Circle().fill((progress.segments[at].tone ?? .normal).color).frame(width: 6, height: 6)
+                        Text(progress.segments[at].label).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
             if let caption = progress.caption { Text(caption).font(.footnote).foregroundStyle(.secondary) }
         }
         .accessibilityElement(children: .combine)
@@ -379,5 +387,30 @@ private struct WrapLayout: Layout {
             widest = max(widest, x - spacing)
         }
         return (points, CGSize(width: widest, height: y + line))
+    }
+}
+
+/// A panel's progress as a bar alone: its segments side by side when it has
+/// them, else how much is done. Nothing when it cannot say.
+struct RailBar: View {
+    let progress: RailProgress
+
+    var body: some View {
+        if !progress.segments.isEmpty {
+            GeometryReader { space in
+                HStack(spacing: 0) {
+                    ForEach(Array(progress.shares.enumerated()), id: \.offset) { at, share in
+                        Rectangle().fill((progress.segments[at].tone ?? .normal).color).frame(width: space.size.width * share)
+                    }
+                }
+            }
+            .frame(height: 4)
+            .background(.fill.tertiary)
+            .clipShape(.capsule)
+            .accessibilityElement()
+            .accessibilityLabel(progress.segments.map { "\($0.label) \($0.value)" }.joined(separator: ", "))
+        } else if let fraction = progress.fraction {
+            ProgressView(value: fraction).tint(progress.tone.color)
+        }
     }
 }

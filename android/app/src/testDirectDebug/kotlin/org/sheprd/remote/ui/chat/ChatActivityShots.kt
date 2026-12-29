@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.chat
 
 import android.app.Application
+import androidx.activity.ComponentDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
@@ -17,13 +18,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.sheprd.model.AgentActivity
 import org.sheprd.model.AgentActivityKind
 import org.sheprd.model.AppAppearance
@@ -139,5 +143,35 @@ class ChatActivityShots {
         compose.shoot("activity-panel-dark")
         compose.onNodeWithText("Fix the tests").assertDoesNotExist()
         compose.onNodeWithText("Copy command").assertExists()
+    }
+
+    @Test
+    fun backLeavesAPageThenTheSheet() {
+        var open by mutableStateOf(true)
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                if (open) {
+                    AgentActivitySheet(
+                        transcript, rail,
+                        branch = null, knownPulls = emptyList(),
+                        actions = RailActions(openPullRequest = {}),
+                        onDismiss = { open = false }, onWatch = {}, onStopActivity = { null },
+                    )
+                }
+            }
+        }
+        // The sheet is a window of its own, which gets the Back.
+        fun back() {
+            compose.waitForIdle()
+            compose.runOnUiThread { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithText("Plan").performClick()
+        compose.onNodeWithText("Draw panels").assertExists()
+        back()
+        assertTrue(open)
+        compose.onNodeWithText("2 things to fix").assertExists()
+        back()
+        assertFalse(open)
     }
 }

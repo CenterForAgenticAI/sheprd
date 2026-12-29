@@ -140,7 +140,7 @@ internal fun ActivityLine(
                 if (badge != null) RailBadgePill(badge)
                 Chevron()
             }
-            if (progress != null) RailProgressView(progress)
+            if (progress != null) RailProgressView(progress, legend = false)
         }
     }
 }

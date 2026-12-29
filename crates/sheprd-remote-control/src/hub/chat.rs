@@ -660,6 +660,9 @@ impl Chat {
                         state.cursor = None;
                         return false;
                     }
+                    let mut transcript = std::mem::take(&mut state.transcript);
+                    state.phone_snapshot(&mut transcript);
+                    state.transcript = transcript;
                     state.confirm(delta.cursor);
                     Arc::new(state.transcript.clone())
                 };

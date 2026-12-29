@@ -95,8 +95,14 @@ public struct RailProgress: Decodable, Hashable, Sendable {
     /// How much is done, 0 to 1; nil when it cannot say.
     public var fraction: Double? {
         guard !indeterminate, max > 0 else { return nil }
-        let done = value ?? (segments.isEmpty ? nil : segments.reduce(0) { $0 &+ $1.value })
-        return done.map { Swift.min(Double($0) / Double(max), 1) }
+        return value.map { Swift.min(Double($0) / Double(max), 1) }
+    }
+
+    /// How much of the bar each segment takes, 0 to 1. Together they fill
+    /// it, whatever `max` says, as on the desktop.
+    public var shares: [Double] {
+        let total = segments.reduce(0) { $0 + Double($1.value) }
+        return segments.map { total > 0 ? Double($0.value) / total : 0 }
     }
 }
 

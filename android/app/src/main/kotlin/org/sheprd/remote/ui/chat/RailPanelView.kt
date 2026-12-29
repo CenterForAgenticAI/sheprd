@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -273,28 +274,27 @@ private fun Strip(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun RailProgressView(progress: RailComponent.Progress) {
+internal fun RailProgressView(progress: RailComponent.Progress, legend: Boolean = true) {
     val value = progress.value
     val max = progress.max.coerceAtLeast(1)
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
         if (progress.label != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
                 Text(progress.label.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                if (value != null) Muted("$value of ${progress.max}")
+                if (value != null && progress.segments.isEmpty()) Muted("$value of ${progress.max}")
             }
         }
         val bar = Modifier.fillMaxWidth().height(BAR).clip(RoundedCornerShape(50))
         val track = MaterialTheme.colorScheme.surfaceContainerHighest
         when {
             progress.segments.isNotEmpty() -> {
-                val total = progress.segments.sumOf { it.value.toDouble() }.coerceAtLeast(max.toDouble())
+                // Together they fill the bar, whatever `max` says, as on the desktop.
+                val total = progress.segments.sumOf { it.value.toDouble() }
                 val said = progress.segments.joinToString { "${it.label} ${it.value}" }
                 Row(bar.background(track).clearAndSetSemantics { contentDescription = said }) {
                     progress.segments.filter { it.value > 0 }.forEach {
                         Box(Modifier.weight((it.value / total).toFloat()).fillMaxHeight().background(it.tone.fill))
                     }
-                    val rest = 1 - progress.segments.sumOf { it.value / total }
-                    if (rest > 0.001) Box(Modifier.weight(rest.toFloat()))
                 }
             }
             progress.indeterminate || value == null -> LinearProgressIndicator(bar, color = progress.tone.fill, trackColor = track)
@@ -302,6 +302,16 @@ internal fun RailProgressView(progress: RailComponent.Progress) {
                 progress = { (value.toDouble() / max).toFloat().coerceIn(0f, 1f) },
                 modifier = bar, color = progress.tone.fill, trackColor = track, gapSize = 0.dp, drawStopIndicator = {},
             )
+        }
+        if (legend && progress.segments.isNotEmpty()) {
+            Strip {
+                progress.segments.forEach {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                        Box(Modifier.size(6.dp).background(it.tone.fill, CircleShape))
+                        Muted(it.label)
+                    }
+                }
+            }
         }
         progress.caption?.let { Muted(it) }
     }

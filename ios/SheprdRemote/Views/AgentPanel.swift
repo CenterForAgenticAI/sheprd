@@ -185,6 +185,14 @@ struct AgentPanel: View {
     private func send(_ text: String) {
         problem = nil
         Task {
+            // What the phone still holds for this chat was written first.
+            if !model.fleet.demo, let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
+                await model.fleet.outbox.load()
+                guard model.fleet.outbox.canSendContext(key, machine.computer.fingerprint) else {
+                    problem = "Messages saved on this phone go first. Send or remove them in the chat, then try again."
+                    return
+                }
+            }
             problem = await model.fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
             if problem == nil { dismiss() }
         }
@@ -312,7 +320,7 @@ struct PanelLine<Trailing: View>: View {
             Image(systemName: symbol).foregroundStyle(tint).symbolEffect(.pulse, isActive: live).frame(width: 26)
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 Text(title).font(.body).lineLimit(1)
-                if let fraction = progress?.fraction { ProgressView(value: fraction).tint(progress?.tone.color) }
+                if let progress { RailBar(progress: progress) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing.font(.subheadline).foregroundStyle(.secondary)
