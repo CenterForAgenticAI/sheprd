@@ -241,7 +241,7 @@ struct ChatScreen: View {
                 return
             }
             if key == .activitySample {
-                let s = ChatStore(key: key, sample: .activitySample)
+                let s = ChatStore(key: key, sample: .activitySample, rail: .activitySample)
                 store = s
                 observer.attach(store: s, model: model)
                 openPanelForLaunchArgument()

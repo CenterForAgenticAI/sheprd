@@ -35,3 +35,6 @@ window-secondary-title = Secondary
 # Shown once as that second app opens: it reads the first app's tabs, drafts,
 # and notes, but saves none of its own changes to them.
 window-secondary-notice = Another Sheprd is running, so this one saves no tabs, drafts, or notes. Quit it when done.
+# Shown in the classic window when the person's own copy of the Moonframe
+# window's layout cannot be drawn; $folder holds the copies.
+window-broken-layout-notice = The layout in { $folder } cannot be drawn, so Sheprd opened the classic window. Fix or delete your copies there: sheprd --check says what is wrong. sheprd --classic opens this window at any time.

@@ -215,8 +215,8 @@ impl SheprdWindow {
             .filter(|pr| self.prs_ready_runs(chat, pr))
             .map(|_| self.render_prs_ready_stop(chat, "chat-rail-ready-stop-folded", cx));
         let step = folded.filter(|_| stop.is_none()).map(|pr| {
-            let reviewers = self.rail_reviewers.get(&pr.url);
-            super::verdict::Verdict::of(pr, reviewers).headline()
+            let reviewers = self.reviewers_for(&pr.url);
+            super::verdict::Verdict::of(pr, &reviewers).headline()
         });
         if count == 0 {
             return None;

@@ -139,7 +139,7 @@ impl SheprdWindow {
                 below_header: None,
                 full: (chat_section_rows(count) + 1.) * LINE,
                 step: None,
-                summary: crate::chat::main_ci::summary(checks),
+                summary: crate::chat::main_ci::summary(&checks),
                 title: fl!("chat-rail-main-ci", branch = checks.branch.clone()),
             },
             body,

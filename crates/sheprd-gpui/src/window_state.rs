@@ -58,6 +58,43 @@ impl Geometry {
     }
 }
 
+/// A main window's place as Moonframe writes it (`moonframe::placement`), in
+/// the same coordinates.
+#[cfg(feature = "moonframe")]
+#[derive(Serialize)]
+struct Hosted {
+    state: &'static str,
+    frame: Frame,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display: Option<Uuid>,
+}
+
+#[cfg(feature = "moonframe")]
+#[derive(Serialize)]
+struct Frame {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+#[cfg(feature = "moonframe")]
+impl From<Geometry> for Hosted {
+    fn from(place: Geometry) -> Self {
+        Self {
+            // The classic window saves no other state.
+            state: "windowed",
+            frame: Frame {
+                x: place.x,
+                y: place.y,
+                width: place.width,
+                height: place.height,
+            },
+            display: place.display,
+        }
+    }
+}
+
 /// Index of the saved display among the connected ones, if it is still present.
 fn saved_display(saved: Option<Uuid>, connected: &[Option<Uuid>]) -> Option<usize> {
     let saved = saved?;
@@ -104,6 +141,9 @@ fn write(path: &Path, windows: &[Geometry]) -> crate::Result<()> {
 type Writer = state_file::Writer<Vec<Geometry>>;
 
 pub(crate) struct WindowState {
+    /// The classic main window's own place, kept first in the file while a
+    /// host's window is the main one; see [`Self::host_main`].
+    held: Option<Geometry>,
     restored: VecDeque<Geometry>,
     live: Vec<(WindowId, Geometry)>,
     writer: Option<Writer>,
@@ -133,6 +173,7 @@ impl WindowState {
             }
         });
         Self {
+            held: None,
             restored: restored.into(),
             live: Vec::new(),
             writer,
@@ -209,10 +250,10 @@ impl WindowState {
     fn save(&self) {
         if let Some(writer) = &self.writer {
             writer.save(
-                self.live
-                    .iter()
+                self.held
+                    .into_iter()
+                    .chain(self.live.iter().map(|(_, geometry)| *geometry))
                     .take(MAX_WINDOWS)
-                    .map(|(_, geometry)| *geometry)
                     .collect(),
             );
         }
@@ -239,9 +280,43 @@ impl WindowState {
         }
         self.live.retain(|(key, _)| *key != id);
         // Closing the final window quits the app: retain its last saved layout.
-        if !self.live.is_empty() {
+        // A host's main window is not among `live`, and is still open.
+        if self.held.is_some() || !self.live.is_empty() {
             self.save();
         }
+    }
+
+    /// Writes the classic main window's place to `file`, where Moonframe
+    /// keeps its own window's, so the first launch in the other window opens
+    /// where the person had it. Only once: a `file` already there is left
+    /// alone. This state's own file is not touched. Whether it wrote.
+    #[cfg(feature = "moonframe")]
+    pub(crate) fn carry_over(&self, file: &Path) -> crate::Result<bool> {
+        let Some(place) = self.restored.front() else {
+            return Ok(false);
+        };
+        if file.try_exists()? {
+            return Ok(false);
+        }
+        state_file::write(file, &Hosted::from(*place))?;
+        Ok(true)
+    }
+
+    /// Makes a host's `window` the main one: the classic main window's place
+    /// stays first in the file, as it was, for the next classic launch, and
+    /// the windows open beside it follow. Returns how many of those the last
+    /// session had, for the host to open again.
+    pub(crate) fn host_main(window: &Window, cx: &mut App) -> usize {
+        if !cx.has_global::<Self>() {
+            return 0;
+        }
+        let own = Geometry::from_window(window, cx);
+        cx.global_mut::<Self>().hold_main(own)
+    }
+
+    fn hold_main(&mut self, own: Geometry) -> usize {
+        self.held = Some(self.restored.pop_front().unwrap_or(own));
+        self.restored.len()
     }
 
     pub(crate) fn observe<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
@@ -297,6 +372,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("windows.json");
         let mut state = WindowState {
+            held: None,
             restored: VecDeque::new(),
             live: Vec::new(),
             writer: Some(Writer::start("window-state", path.clone()).unwrap()),
@@ -321,6 +397,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("windows.json");
         let mut state = WindowState {
+            held: None,
             restored: VecDeque::new(),
             live: Vec::new(),
             writer: Some(Writer::start("window-state", path.clone()).unwrap()),
@@ -406,5 +483,87 @@ mod tests {
         let fitted = fit(small, Some(left));
         assert_eq!((fitted.width, fitted.height), (640., 400.));
         assert_eq!(fit(geometry(5000.), None).x, 5000.);
+    }
+
+    fn stored(path: &Path, restored: Vec<Geometry>) -> WindowState {
+        WindowState {
+            held: None,
+            restored: restored.into(),
+            live: Vec::new(),
+            writer: Some(Writer::start("window-state", path.to_path_buf()).unwrap()),
+            quitting: false,
+        }
+    }
+
+    #[cfg(feature = "moonframe")]
+    #[test]
+    fn the_main_windows_place_is_carried_over_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("window-state.json");
+        let hosted = dir.path().join("sheprd").join("window.json");
+        let display = Uuid::from_u128(7);
+        let main = Geometry {
+            display: Some(display),
+            ..geometry(40.)
+        };
+        write(&own, &[main, geometry(300.)]).unwrap();
+
+        assert!(!stored(&own, Vec::new()).carry_over(&hosted).unwrap());
+        assert!(!hosted.exists());
+        assert!(stored(&own, vec![main]).carry_over(&hosted).unwrap());
+        let read_back = || -> serde_json::Value {
+            serde_json::from_slice(&fs::read(&hosted).unwrap()).unwrap()
+        };
+        // The shape Moonframe reads (`placement::Saved`).
+        let expected = serde_json::json!({
+            "state": "windowed",
+            "frame": { "x": 40.0, "y": 50.0, "width": 900.0, "height": 700.0 },
+            "display": display.to_string(),
+        });
+        assert_eq!(read_back(), expected);
+        // Moonframe's window has moved since, or the person's has: neither
+        // launch overwrites the other's place again.
+        assert!(
+            !stored(&own, vec![geometry(500.)])
+                .carry_over(&hosted)
+                .unwrap()
+        );
+        assert_eq!(read_back(), expected);
+        assert_eq!(read(&own).unwrap(), vec![main, geometry(300.)]);
+    }
+
+    #[test]
+    fn a_hosted_main_window_leaves_the_classic_ones_place_and_keeps_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("windows.json");
+        let mut state = stored(&path, vec![geometry(0.), geometry(300.), geometry(600.)]);
+        // The host reopens the two beside the main one.
+        assert_eq!(state.hold_main(geometry(-900.)), 2);
+        let ids = [WindowId::from(1), WindowId::from(2)];
+        state.update(ids[0], geometry(310.));
+        state.update(ids[1], geometry(600.));
+        state.closed(ids[1]);
+        state.shutdown().unwrap().finish();
+        assert_eq!(read(&path).unwrap(), vec![geometry(0.), geometry(310.)]);
+
+        // Closing the last of them leaves the main one's place alone.
+        let mut state = stored(&path, vec![geometry(0.), geometry(310.)]);
+        state.hold_main(geometry(-900.));
+        state.update(ids[0], geometry(310.));
+        state.closed(ids[0]);
+        state.shutdown().unwrap().finish();
+        assert_eq!(read(&path).unwrap(), vec![geometry(0.)]);
+    }
+
+    #[test]
+    fn without_a_classic_place_the_hosted_window_counts_as_the_main_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("windows.json");
+        let mut state = stored(&path, Vec::new());
+        assert_eq!(state.hold_main(geometry(20.)), 0);
+        state.update(WindowId::from(1), geometry(48.));
+        state.shutdown().unwrap().finish();
+        // So the next launch opens a second window again, not only one.
+        assert_eq!(read(&path).unwrap(), vec![geometry(20.), geometry(48.)]);
     }
 }

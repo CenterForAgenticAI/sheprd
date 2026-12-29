@@ -73,7 +73,11 @@ sealed class LiveRequest {
                     })
                 }
                 if (background) put("background", true)
-                if (view is LiveView.Chat) put("auth", true)
+                if (view is LiveView.Chat) {
+                    put("auth", true)
+                    // The panels beside the chat, which come as `chat_rail`.
+                    put("rail", true)
+                }
                 // After the first `home`, only what changed; [LiveHome]
                 // reads each back as a whole home.
                 if (view is LiveView.Home) put("changes", true)
@@ -179,6 +183,10 @@ sealed class LiveEvent {
         val connected: Boolean,
     ) : LiveEvent()
 
+    /** Everything beside the chat ([ChatRail]), in place of what came before. */
+    @Serializable
+    data class ChatRailEvent(val pane: String, val rail: ChatRail) : LiveEvent()
+
     @Serializable
     data class TermScreenEvent(
         val pane: String,
@@ -233,6 +241,7 @@ sealed class LiveEvent {
                 "chat_resumed" -> ChatResumed.serializer()
                 "chat_changes" -> ChatChanges.serializer()
                 "chat_connection" -> ChatConnection.serializer()
+                "chat_rail" -> ChatRailEvent.serializer()
                 "term_screen" -> TermScreenEvent.serializer()
                 "reload" -> Reload.serializer()
                 "error" -> ErrorEvent.serializer()

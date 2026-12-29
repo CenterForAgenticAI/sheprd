@@ -69,6 +69,8 @@ fn main() -> ExitCode {
     pty::unix::unblock_inherited_signals();
     sheprd_client::state_migration::log(&sheprd_client::state_migration::migrate_state());
 
+    sheprd_chat_protocol::github_calls::install("chat");
+
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if raw_args.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         return match terminal_ux::run(terminal_ux::ClientCommand::Attach {

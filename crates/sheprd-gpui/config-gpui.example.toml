@@ -1094,13 +1094,14 @@ usage_suggestions = true
 # cloud_providers = true
 # cloud_daytona = true
 #
-# Open Sheprd in the window Moonframe lays out in Luau, in beta; false opens the
-# classic window (the default). Read when Sheprd starts. On macOS,
-# holding Option as Sheprd starts opens the other window once.
-# moonframe_window = false
+# Open Sheprd in the window Moonframe lays out in Luau (the default on macOS and
+# Linux); false opens the classic window (the default on Windows). Read when
+# Sheprd starts. On macOS, holding Option as Sheprd starts opens the other
+# window once.
+# moonframe_window = true
 #
-# Show the window layout switcher in the Moonframe window. Follows
-# moonframe_window unless set; false keeps the classic layout.
+# Show the window layout switcher in the Moonframe window. Off by default, which
+# keeps the classic layout; on in a file that sets moonframe_window = true.
 # `window_layouts` chooses the layouts it lists.
 # moonframe_layouts = true
 #

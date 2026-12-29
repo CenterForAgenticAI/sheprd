@@ -34,7 +34,9 @@ fn following(snapshot: &Arc<Mutex<Snapshot>>) -> Harness {
     let mut harness = ready();
     let snapshot = Arc::clone(snapshot);
     harness.session.watches = Watches::new(Arc::new(
-        move |_: &PullRequest, _: &Path, _: Option<&[String]>| Ok(snapshot.lock().unwrap().clone()),
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
+            Ok(snapshot.lock().unwrap().clone())
+        },
     ));
     harness
 }

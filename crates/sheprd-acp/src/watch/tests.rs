@@ -16,12 +16,12 @@ use std::{
 
 use serde_json::json;
 use sheprd_chat_protocol::{
-    PullAuthor, PullRequest, PullRequestAction, RailTone,
+    PullAuthor, PullRequest, PullRequestAction, RailTone, github_calls,
     nudge::{self, Kind, Nudge, Target},
 };
 
-use super::{
-    FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
+use crate::watch::{
+    COVERED_FAST, COVERED_SLOW, FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
     track::{
         Check, Counted, Event, Note, Outcome, Snapshot, State, Summary, Thread, Tracker, Voice,
         status,
@@ -468,7 +468,7 @@ fn scripted(answers: Vec<Snapshot>) -> (Watches, Arc<Mutex<usize>>) {
     let asked = Arc::new(Mutex::new(0));
     let counter = Arc::clone(&asked);
     let watches = Watches::new(Arc::new(
-        move |_: &PullRequest, _: &Path, _: Option<&[String]>| {
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
             *counter.lock().unwrap() += 1;
             let next = answers.lock().unwrap().next();
             next.ok_or_else(|| "no more".to_owned())
@@ -557,7 +557,7 @@ fn a_big_wave_of_news_goes_in_updates_that_fit() {
     let failing = Arc::new(AtomicBool::new(false));
     let fail = Arc::clone(&failing);
     let mut watches = Watches::new(Arc::new(
-        move |_: &PullRequest, _: &Path, _: Option<&[String]>| {
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
             let outcome = if fail.load(Ordering::SeqCst) {
                 FAILED
             } else {
@@ -626,7 +626,7 @@ fn a_merge_ends_the_watch_and_a_day_without_pushes_does_too() {
     let counter = Arc::clone(&looks);
     // The first pull request is merged from its second look on.
     let mut watches = Watches::new(Arc::new(
-        move |pull: &PullRequest, _: &Path, _: Option<&[String]>| {
+        move |pull: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
             let mut looks = counter.lock().unwrap();
             *looks += 1;
             let merged = pull.number == 1 && *looks > 2;
@@ -703,6 +703,123 @@ fn a_nudge_looks_sooner_but_never_past_a_failures_wait() {
 }
 
 #[test]
+fn a_watch_webhooks_report_on_waits_for_them_and_not_its_timer() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    let clock = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        u64::try_from(now.unwrap().as_millis()).unwrap()
+    };
+    nudge::coverage::publish(&dir, ["o/r".to_owned()], clock()).unwrap();
+    let head = "a".repeat(40);
+    let running = snapshot(&head, vec![check("1", Outcome::Pending)]);
+    let (mut watches, asked) = scripted(vec![running; 4]);
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    let now = start + Duration::from_secs(60);
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 1, "not on the timer");
+
+    let ended = Nudge::new("o/r", Kind::Checks, Target::Head(head)).unwrap();
+    nudge::publish(&dir, [ended], 1).unwrap();
+    let now = now + nudge::LOOK_EVERY;
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 2, "but when a check ended");
+
+    // Webhooks stopped: the timer is back at once.
+    nudge::coverage::publish(&dir, [], clock()).unwrap();
+    let now = now + Duration::from_secs(21);
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 3);
+}
+
+#[test]
+fn a_commit_status_still_to_come_keeps_the_usual_timer() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    nudge::coverage::publish(&dir, ["o/r".to_owned()], github_calls::now_ms()).unwrap();
+    let waiting = snapshot("a", vec![check("status:ci/build", Outcome::Pending)]);
+    let (mut watches, asked) = scripted(vec![waiting; 2]);
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    let now = start + FAST;
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 2, "no nudge may say it ended");
+}
+
+/// Watches whose looks fail while `failing`, and since when each asked for
+/// an answer.
+fn dated(failing: &Arc<AtomicBool>) -> (Watches, Arc<Mutex<Vec<u64>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (since, failing) = (Arc::clone(&asked), Arc::clone(failing));
+    let watches = Watches::new(Arc::new(
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>, at: u64| {
+            since.lock().unwrap().push(at);
+            if failing.load(Ordering::SeqCst) {
+                return Err("offline".to_owned());
+            }
+            Ok(snapshot("a", vec![check("1", Outcome::Passed)]))
+        },
+    ));
+    (watches, asked)
+}
+
+#[test]
+fn a_failed_look_still_wants_an_answer_from_after_the_change() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    let failing = Arc::new(AtomicBool::new(true));
+    let (mut watches, asked) = dated(&failing);
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    let pushed = github_calls::now_ms();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    // One that comes while it fails counts too, though it hurries nothing.
+    let later = pushed + 1;
+    std::thread::sleep(Duration::from_millis(5));
+    let review = Nudge::new("o/r", Kind::Review, Target::Pull(1)).unwrap();
+    nudge::publish(&dir, [review], later).unwrap();
+    settle(&mut watches, start + nudge::LOOK_EVERY);
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    failing.store(false, Ordering::SeqCst);
+    settle(&mut watches, start + FAST * 2);
+    let since = asked.lock().unwrap().clone();
+    assert_eq!(since.len(), 2);
+    assert!(since[0] >= pushed);
+    assert_eq!(since[1], later);
+    assert_eq!(watches.entries[0].changed_ms, None, "seen now");
+}
+
+#[test]
+fn a_covered_watch_takes_no_answer_much_older_than_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    nudge::coverage::publish(&dir, ["o/r".to_owned()], github_calls::now_ms()).unwrap();
+    let (mut watches, _) = dated(&Arc::default());
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    watches.entries[0].reviewing = start;
+    watches.entries[0].next = start;
+    // The first look ends the summary its checks were waiting for.
+    settle(&mut watches, start);
+    let watch = &watches.entries[0];
+    assert!(watch.covered);
+    assert!(watch.next >= start + COVERED_SLOW);
+    assert_eq!(watch.reuse, COVERED_FAST / 2);
+}
+
+#[test]
 fn a_status_that_fails_again_on_a_new_commit_is_told_again() {
     // A commit status keeps its context's id on every commit.
     let mut tracker = Tracker::default();
@@ -742,4 +859,30 @@ fn many_failing_checks_never_hide_a_merge_or_a_review() {
     assert!(text.contains("8 more checks failed and 1 passed"), "{text}");
     assert!(text.contains("New review from a collaborator."), "{text}");
     assert!(text.contains("It was merged"), "{text}");
+}
+
+#[test]
+fn a_new_watch_respects_a_known_refusal_before_its_first_look() {
+    let mut watches = Watches::default();
+    let now = Instant::now();
+    watches.arm(&pull(1), now);
+    watches.start_due(now, Path::new("."), Some(SLOW));
+    let watch = &watches.entries[0];
+    assert!(watch.asking.is_none());
+    assert_eq!(watch.next, now + SLOW);
+}
+
+#[test]
+fn an_older_nudge_cannot_move_a_push_boundary_backwards() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut watches = Watches::default();
+    watches.follow_nudges(dir.path());
+    let now = Instant::now();
+    watches.arm(&pull(1), now);
+    watches.take_nudges(now);
+    let pushed = watches.entries[0].changed_ms.unwrap();
+    let review = Nudge::new("o/r", Kind::Review, Target::Pull(1)).unwrap();
+    nudge::publish(dir.path(), [review], pushed - 100).unwrap();
+    watches.take_nudges(now + nudge::LOOK_EVERY);
+    assert_eq!(watches.entries[0].changed_ms, Some(pushed));
 }

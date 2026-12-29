@@ -24,6 +24,9 @@ pub struct Stack {
     pub size: u64,
     /// The layers read, by ascending position, which starts at 1.
     pub layers: Vec<Layer>,
+    /// The layers are from an earlier read, as the last one got none: they
+    /// may have moved since, so they show but let nothing merge or queue.
+    pub stale: bool,
 }
 
 /// One pull request in a stack, with what decides whether it can merge.
@@ -192,9 +195,20 @@ impl Stack {
             .filter(|layer| layer.state == State::Merged && !layer.head_oid.is_empty())
     }
 
-    /// Whether every layer from the bottom up to `position` was read.
+    /// Whether every layer from the bottom up to `position` was read, by the
+    /// last read.
     pub fn read_through(&self, position: u64) -> bool {
-        (1..=position).all(|wanted| self.layers.iter().any(|layer| layer.position == wanted))
+        !self.stale
+            && (1..=position).all(|wanted| self.layers.iter().any(|layer| layer.position == wanted))
+    }
+
+    /// Whether no layer read contradicts pull request `number` being at
+    /// `position`. One past the layers read is left to
+    /// [`Self::read_through`].
+    pub(super) fn places(&self, number: u64, position: u64) -> bool {
+        self.layers
+            .iter()
+            .all(|layer| (layer.position == position) == (layer.number == number))
     }
 
     /// Whether some layers were not read.
@@ -204,6 +218,39 @@ impl Stack {
 }
 
 impl super::PullRequest {
+    /// Simulates a successful batch whose follow-up layer read failed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn omit_stack_layers(&mut self) {
+        if let Some(stack) = &mut self.stack {
+            stack.layers.clear();
+        }
+    }
+
+    /// Whether it is in a stack whose layers the last read did not get.
+    pub(super) fn lacks_layers(&self) -> bool {
+        self.stack
+            .as_ref()
+            .is_some_and(|stack| stack.stale || stack.layers.is_empty())
+    }
+
+    /// Keeps the layers `last` had when this read got none, as when GitHub
+    /// refused them, to show while neither the pull request nor its place
+    /// moved. A layer below may have, so they are [`Stack::stale`].
+    pub(super) fn keep_layers(&mut self, last: &Self) {
+        let place = |pr: &Self| pr.stack_entry.map(|entry| entry.position);
+        let still = self.head_ref_oid == last.head_ref_oid
+            && self.state == last.state
+            && place(self) == place(last);
+        if let (Some(stack), Some(known)) = (&mut self.stack, &last.stack)
+            && still
+            && stack.layers.is_empty()
+            && (stack.number, stack.size, &stack.base) == (known.number, known.size, &known.base)
+        {
+            stack.layers.clone_from(&known.layers);
+            stack.stale = true;
+        }
+    }
+
     /// The pull requests merging or queueing this one lands, bottom first:
     /// on a stack, every open layer up to it as read; else itself.
     pub fn lands(&self) -> Vec<u64> {
@@ -296,13 +343,22 @@ struct RawStack {
     number: u64,
     base_ref_name: String,
     size: u64,
+    /// Left out by a batch, which reads them after (see `batch`).
+    #[serde(default)]
     entries: Nodes<RawEntry>,
 }
 
 #[derive(Deserialize)]
+#[serde(bound = "T: Deserialize<'de>")]
 struct Nodes<T> {
     #[serde(default = "Vec::new")]
     nodes: Vec<Option<T>>,
+}
+
+impl<T> Default for Nodes<T> {
+    fn default() -> Self {
+        Self { nodes: Vec::new() }
+    }
 }
 
 #[derive(Deserialize)]
@@ -388,6 +444,7 @@ impl From<RawStack> for Stack {
             base: clean(&raw.base_ref_name),
             size: raw.size,
             layers,
+            stale: false,
         }
     }
 }

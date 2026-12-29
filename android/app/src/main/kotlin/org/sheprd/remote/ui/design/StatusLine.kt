@@ -58,6 +58,7 @@ private val ChatRowState.label: String
         ChatRowState.FINISHED -> "Finished"
         ChatRowState.STARTING -> "Starting"
         ChatRowState.IDLE -> "Idle"
+        ChatRowState.REPORTED -> "Reported"
     }
 
 /** The words' color beside a [StatusGlyph]; muted where nothing calls for a look. */
@@ -65,14 +66,15 @@ private fun ChatRowState.ink(): ThemedColor = when (this) {
     ChatRowState.WORKING -> Tokens.StatusInk.working
     ChatRowState.ASKING, ChatRowState.SIGN_IN, ChatRowState.FAILED -> Tokens.StatusInk.blocked
     ChatRowState.FINISHED -> Tokens.StatusInk.done
-    ChatRowState.BACKGROUND, ChatRowState.STARTING, ChatRowState.IDLE -> Tokens.StatusInk.unknown
+    ChatRowState.BACKGROUND, ChatRowState.STARTING, ChatRowState.IDLE, ChatRowState.REPORTED -> Tokens.StatusInk.unknown
 }
 
 /**
  * What a chat is doing, in one `Tokens.Icon.xs` glyph: the working orbit, a
  * red dot when it needs you, a red x when it failed, a ringed dot while only
  * background work runs, a teal dot when finished, a dashed ring while
- * starting, and a green ring when idle. The two dots, told apart by color
+ * starting, a green ring when idle, and a ringed check once a managed agent
+ * reported. The two dots, told apart by color
  * alone, become an exclamation mark and a check when Color Correction is on.
  */
 @Composable
@@ -129,6 +131,16 @@ fun StatusGlyph(
             val green = Tokens.Status.idle.current
             Canvas(named) { drawCircle(green, radius = ringRadius, style = ring()) }
         }
+        ChatRowState.REPORTED -> {
+            val teal = Tokens.Status.done.current
+            Canvas(named) {
+                val unit = size.minDimension / 16f
+                val width = Tokens.Size.orbitStroke.toPx() * 0.8f
+                drawCircle(teal, radius = 6.8f * unit, style = Stroke(width))
+                drawLine(teal, Offset(5.2f * unit, 8.3f * unit), Offset(7.2f * unit, 10.3f * unit), width, StrokeCap.Round)
+                drawLine(teal, Offset(7.2f * unit, 10.3f * unit), Offset(10.8f * unit, 6f * unit), width, StrokeCap.Round)
+            }
+        }
     }
 }
 
@@ -139,12 +151,17 @@ private fun DrawScope.ring(dashes: PathEffect? = null) = Stroke(width = Tokens.S
 /**
  * A chat row's status line, at the end of its footer: a [StatusGlyph]
  * and what `ChatRowStatus` says of the chat, such as "Working · 4m 12s",
- * which counts up here so the rest of the row stays still.
+ * which counts up here so the rest of the row stays still. [read] says it
+ * another way, as for a managed agent.
  */
 @Composable
-fun StatusLine(chat: Home.ChatRow, modifier: Modifier = Modifier) {
+fun StatusLine(
+    chat: Home.ChatRow,
+    modifier: Modifier = Modifier,
+    read: (Home.ChatRow, Long) -> ChatRowStatus = ChatRowStatus::of,
+) {
     var nowMs by remember(chat) { mutableLongStateOf(System.currentTimeMillis()) }
-    val status = ChatRowStatus.of(chat, nowMs)
+    val status = read(chat, nowMs)
     if (status.tellsTime) {
         LaunchedEffect(chat) {
             val tick = if (status.state == ChatRowState.WORKING) 1_000L else AGE_TICK_MS

@@ -205,6 +205,11 @@ pub(crate) struct Chat {
     pub(crate) creator_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) coordinator: Option<String>,
+    /// The agent of `creator`, or of `coordinator`, runs this chat: the
+    /// person never prompted it, so a list shows it under that chat. Absent
+    /// when not, and from older servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) managed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) recommendations: Option<crate::control::recommendations::Recommendations>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -576,9 +581,17 @@ fn recommendations(
     (result.passed || !result.hints.is_empty()).then_some(result)
 }
 
+/// The label targets of the chats listed.
+pub(super) fn listed(layout: &Layout) -> BTreeSet<String> {
+    layout
+        .chats()
+        .map(|row| row.endpoint.chat_target())
+        .collect()
+}
+
 /// The listed chats' label targets by the thread each holds: a chat resumed
 /// in another program keeps its thread but not its target.
-fn threads(
+pub(super) fn threads(
     layout: &Layout,
     summaries: &HashMap<String, Summary>,
 ) -> HashMap<sheprd_chat_protocol::thread::ThreadId, String> {
@@ -595,7 +608,7 @@ fn threads(
 
 /// The target phones find `summary`'s creator by: its own while that chat is
 /// listed, else the one that holds its thread now.
-fn creator(
+pub(super) fn creator(
     summary: &Summary,
     listed: &BTreeSet<String>,
     threads: &HashMap<sheprd_chat_protocol::thread::ThreadId, String>,
@@ -650,6 +663,7 @@ fn chat(
         creator,
         creator_title,
         coordinator,
+        managed: summary.as_ref().is_some_and(|summary| summary.managed),
         recommendations: None,
         label_target: labels::target_id(&key),
         labels: labels.get(&key).cloned().unwrap_or_default(),
@@ -779,12 +793,7 @@ impl Home {
             version,
             waiting,
         } = sources;
-        let listed: BTreeSet<String> = layout
-            .workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.chats)
-            .map(|row| row.endpoint.chat_target())
-            .collect();
+        let listed = listed(layout);
         let threads = threads(layout, &summaries);
         let workspaces = layout
             .workspaces
