@@ -247,8 +247,10 @@ impl SheprdWindow {
                         this.wheel = Default::default();
                         this.last_queued_options = None;
                         this.local_error = None;
-                        // An open new worktree dialog follows `[chat] agents`.
+                        // An open new worktree dialog follows `[chat] agents`
+                        // and `[chat] pi_program`.
                         this.refresh_landing_chats();
+                        this.refresh_landing_pi(cx);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "Could not load GUI config; keeping current settings");

@@ -14,6 +14,10 @@ mod notices;
 mod question_replies;
 mod tool_activity;
 
+fn parse(agent: TranscriptAgent, bytes: &[u8], offset: u64) -> Transcript {
+    super::parse(agent, bytes, offset).0
+}
+
 fn lines(values: &[Value]) -> Vec<u8> {
     values
         .iter()
@@ -168,6 +172,7 @@ fn a_large_files_tail_keeps_complete_records_and_absolute_entry_ids() {
     let before = source.read().unwrap().unwrap();
     assert_eq!(before.entries.len(), 1);
     assert!(before.truncated);
+    assert!(!source.holds_start());
     file.write_all(&lines(&[
         json!({"type":"assistant","message":{"content":"new"}}),
     ]))

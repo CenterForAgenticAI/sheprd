@@ -330,7 +330,8 @@ releases the replay log and cached image copies, and moves the conversation
 from memory to a private, already deleted file in the thread folder. A frozen
 chat does this ten seconds after it freezes. The next request, prompt, agent
 message, or watch update reads the conversation back first, and it goes away
-again ten seconds after a client only looked. If the file cannot be written, or
+again ten seconds after a client only looked, with the image copies made for
+that client. If the file cannot be written, or
 the chat keeps no thread, the conversation stays in memory. The view in the
 chat's own terminal drops its copy after a minute without activity and asks
 for a new one on the next key press or change. Reconnecting clients can

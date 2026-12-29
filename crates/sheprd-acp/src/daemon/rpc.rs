@@ -180,6 +180,7 @@ impl SharedDaemon {
                 resume_session_id,
                 continue_from,
                 find_file,
+                pi_program,
             } => (
                 self.op_create_chat(
                     command_id,
@@ -194,6 +195,7 @@ impl SharedDaemon {
                     resume_session_id.clone(),
                     continue_from.clone(),
                     find_file.clone(),
+                    *pi_program,
                 ),
                 false,
             ),

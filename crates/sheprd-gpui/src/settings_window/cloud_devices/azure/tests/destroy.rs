@@ -43,6 +43,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<SettingsWindow>, &mut VisualTestCont
     });
     let config = AzureConfig {
         subscription_id: Some(SUBSCRIPTION.into()),
+        use_azure_cli: Some(false),
         ..AzureConfig::default()
     };
     let settings = Settings::resolve(&config, |_| None).unwrap().unwrap();

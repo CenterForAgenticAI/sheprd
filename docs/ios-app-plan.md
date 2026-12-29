@@ -278,6 +278,14 @@ live cursor and cache, drops them on a new epoch or when leaving the chat,
 and retains up to 32 pages or 24 MiB of image data for the full chat.
 Older daemons return 404.
 
+The title ribbon names a long chat by its first prompt, which a truncated
+transcript no longer holds. The phone asks once per epoch:
+`GET /api/v2/chat/{pane}/first-prompt?epoch=UUID` replies `{"id", "text"}`,
+the prompt's entry and its typed text up to 16 KiB, or `null` when the
+chat's program does not know it. The computer reads the oldest entries from
+that program and sends only the prompt. When it fails, as on an older daemon
+(404), the title stays as it was.
+
 On both phones **Prompts only** continues through prompt-bearing pages
 automatically. Past the full chat limit the phone keeps just user entries,
 advancing `before` from the oldest scanned entry even on reply-only pages.

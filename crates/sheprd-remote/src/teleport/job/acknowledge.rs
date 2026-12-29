@@ -4,25 +4,28 @@
 use super::*;
 use crate::teleport::{
     AgentKind,
+    launch::AgentRun,
     snapshot::{AgentSession, SessionKind, SnapshotResult},
 };
 use std::time::Instant;
 
 pub(super) struct Resume {
-    agent: AgentKind,
+    /// The agent and the build the destination runs, which an unconfirmed
+    /// resume names.
+    run: AgentRun,
     kind: SessionKind,
     reference: String,
 }
 
 impl Resume {
-    pub(super) fn new(agent: AgentKind, reference: String) -> Self {
-        let kind = if matches!(agent, AgentKind::Pi | AgentKind::Omp) {
+    pub(super) fn new(run: AgentRun, reference: String) -> Self {
+        let kind = if matches!(run.agent, AgentKind::Pi | AgentKind::Omp) {
             SessionKind::Path
         } else {
             SessionKind::Id
         };
         Self {
-            agent,
+            run,
             kind,
             reference,
         }
@@ -30,7 +33,7 @@ impl Resume {
 
     fn matches(&self, session: Option<&AgentSession>) -> bool {
         session.is_some_and(|session| {
-            self.agent.accepts(session)
+            self.run.agent.accepts(session)
                 && session.kind == self.kind
                 && session.value == self.reference
         })
@@ -54,7 +57,7 @@ pub(super) fn wait(
                 let snapshot: SnapshotResult =
                     host.herdr(Step::Launch, &["api", "snapshot"], cancelled)?;
                 snapshot.snapshot.pane(&target.pane_id).is_some_and(|pane| {
-                    pane.agent.as_deref().and_then(AgentKind::parse) == Some(resume.agent)
+                    pane.agent.as_deref().and_then(AgentKind::parse) == Some(resume.run.agent)
                         && matches!(
                             pane.status,
                             crate::teleport::snapshot::PaneStatus::Idle
@@ -77,7 +80,7 @@ pub(super) fn wait(
         }
         if Instant::now() >= deadline {
             return Err(Error::SessionResumeUnconfirmed {
-                agent: resume.agent.binary(),
+                program: resume.run.program.name(),
                 host: label.into(),
             });
         }

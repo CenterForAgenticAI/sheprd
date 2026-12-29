@@ -1,4 +1,25 @@
 use super::*;
+use sheprd_client::herdr::{PiProgram, Program};
+
+#[test]
+fn a_pi_family_build_resumes_under_its_own_name() -> Result<()> {
+    let environment = Environment {
+        source: BTreeMap::new(),
+        destination: BTreeMap::new(),
+    };
+    let argv = environment.resume(
+        AgentRun {
+            agent: AgentKind::Pi,
+            program: Program::Pi(PiProgram::PiBolt),
+        },
+        "/work/moved/session.jsonl",
+        &[],
+        "/work",
+        "/work/moved",
+    );
+    assert_eq!(argv, ["pi-bolt", "--session", "/work/moved/session.jsonl"]);
+    Ok(())
+}
 
 #[test]
 fn known_default_and_custom_home_roots_map_to_the_destination_home() -> Result<()> {
@@ -17,7 +38,10 @@ fn known_default_and_custom_home_roots_map_to_the_destination_home() -> Result<(
         destination: mapped,
     };
     let argv = environment.resume(
-        AgentKind::Codex,
+        AgentRun {
+            agent: AgentKind::Codex,
+            program: Program::Other("codex"),
+        },
         "session-1",
         &["--config=/home/source/custom/codex/config.toml".into()],
         "/work/source",

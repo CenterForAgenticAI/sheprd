@@ -28,7 +28,10 @@ use std::{
 use tokio::sync::{broadcast, oneshot};
 
 mod continuation;
+mod first_prompt;
 pub(crate) mod rail;
+
+pub(crate) use first_prompt::FirstPrompt;
 
 /// Revision 15 adds the right pane's panels, which stay out of the phones'
 /// transcript ([`rail`]). Keep projecting guest names and handoffs for
@@ -481,7 +484,16 @@ impl Chat {
     }
 
     pub(crate) async fn history(&self, epoch: uuid::Uuid, before: EntryId) -> Result<HistoryPage> {
-        let command = Command::LoadHistory { before, limit: 100 };
+        self.history_page(epoch, before, 100).await
+    }
+
+    async fn history_page(
+        &self,
+        epoch: uuid::Uuid,
+        before: EntryId,
+        limit: u32,
+    ) -> Result<HistoryPage> {
+        let command = Command::LoadHistory { before, limit };
         let reply = self
             .request(CommandId::random(), command, Some(&epoch.to_string()))
             .await?;

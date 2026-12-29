@@ -35,6 +35,14 @@ impl CatchUp {
         })
     }
 
+    /// Another command of this connection was answered, which marks the end
+    /// as well. One already asked still waits, to know its answer.
+    pub(super) fn heard(&mut self) {
+        if matches!(self, Self::Behind) {
+            *self = Self::Current;
+        }
+    }
+
     /// Takes the answer to [`Self::ask`]; whether `id` was one.
     pub(super) fn answered(&mut self, id: CommandId) -> bool {
         let asked = matches!(self, Self::Asked(asked) if *asked == id);

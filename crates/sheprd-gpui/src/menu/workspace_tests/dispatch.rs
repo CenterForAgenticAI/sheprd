@@ -392,7 +392,10 @@ fn dispatched_worktree_chat_waits_for_its_herdr_1_pane_and_rejects_a_changed_rou
                 checkout: Some(setup_for("ssh:box", "w3", std::time::Instant::now()).checkout),
             };
             let mut job = Job::finished("Box", "app", Ok(Dispatched::Herdr1(created)));
-            job.launch = Some(Launch::new(&picker));
+            job.launch = Some(Launch::new(
+                &picker,
+                crate::menu::worktree_backend::Backend::CORE,
+            ));
             view.dispatch_job = Some(job);
             view.poll_dispatch(window, cx);
             let now = std::time::Instant::now();

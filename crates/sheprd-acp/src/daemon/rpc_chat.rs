@@ -4,8 +4,8 @@ use std::{result::Result as StdResult, sync::Arc};
 
 use sheprd_chat_protocol::{Command as ChatCommand, OptionValue};
 use sheprd_daemon::protocol::{
-    Agent, ChatRecord, CommandId, EndpointId, EventKind, ReplyBody, RpcError, RpcErrorCode,
-    RunState, ThreadId,
+    Agent, ChatRecord, CommandId, EndpointId, EventKind, PiProgram, ReplyBody, RpcError,
+    RpcErrorCode, RunState, ThreadId,
 };
 
 use super::{
@@ -31,6 +31,7 @@ impl SharedDaemon {
         resume_session_id: Option<String>,
         continue_from: Option<String>,
         find_file: Option<String>,
+        pi_program: Option<PiProgram>,
     ) -> StdResult<ReplyBody, RpcError> {
         if cwd.trim().is_empty() {
             return Err(RpcError::new(
@@ -69,6 +70,30 @@ impl SharedDaemon {
                 return Ok(ReplyBody::Chat(Box::new(record)));
             }
         }
+        // The worker runs on this machine, so a chat that names no pi
+        // program starts with the host's own `[chat] pi_program`; a client
+        // on another computer must not decide the build. Persist the program
+        // the worker will actually run on the durable claim before spawning,
+        // so a crash-and-retry of the same CreateChat reattaches and records
+        // the build the live worker already runs, even if `[chat] pi_program`
+        // or the installed programs changed meanwhile. Without that record a
+        // retry could name another build, so a failed save starts nothing.
+        if !claim.pi_program_resolved {
+            let selection = resolve_new_chat_pi_program(
+                agent,
+                pi_program,
+                sheprd_client::settings_files::chat_pi_program,
+            )?;
+            claim.pi_program = if agent == Agent::Pi {
+                self.chat_launcher.pi_program(selection)
+            } else {
+                selection
+            };
+            claim.pi_program_resolved = true;
+            let state = self.lock_state();
+            update_pending_chat(&state.store, command_id, &claim)?;
+        }
+        let pi_program = claim.pi_program;
         let spec = SpawnChatSpec {
             thread_id,
             endpoint_id: endpoint_id.clone(),
@@ -78,6 +103,7 @@ impl SharedDaemon {
             resume_session_id: resume_session_id.clone(),
             continue_from,
             find_file,
+            pi_program,
             title: title.clone(),
         };
         let attached = if recovered_claim
@@ -191,6 +217,7 @@ impl SharedDaemon {
             workspace_id,
             cwd,
             agent,
+            pi_program,
             adapter: 0,
             session_id: resume_session_id,
             title,
@@ -270,6 +297,7 @@ impl SharedDaemon {
                         resume_session_id: record.session_id.clone(),
                         continue_from: None,
                         find_file: None,
+                        pi_program: record.pi_program,
                         title: record.title.clone(),
                     };
                     let spawned = self
@@ -452,6 +480,27 @@ impl SharedDaemon {
     }
 }
 
+/// The pi program a new chat starts with: the request's choice when it
+/// names one, else — for a Pi chat, the only agent with a pi choice — the
+/// host's own `[chat] pi_program`, read here because the daemon machine is
+/// the one that runs the worker and a client may sit on another computer
+/// (an `ssh` switcher) whose settings must not decide the build. A host
+/// settings file that cannot be read is reported, not silently unset.
+fn resolve_new_chat_pi_program(
+    agent: Agent,
+    requested: Option<PiProgram>,
+    host_choice: impl FnOnce() -> StdResult<
+        Option<PiProgram>,
+        sheprd_client::settings_files::SettingsError,
+    >,
+) -> StdResult<Option<PiProgram>, RpcError> {
+    match (agent, requested) {
+        (_, Some(program)) => Ok(Some(program)),
+        (Agent::Pi, None) => host_choice().map_err(internal_err),
+        _ => Ok(None),
+    }
+}
+
 struct StopChatOnAbort<'a> {
     daemon: &'a SharedDaemon,
     pid: Option<u32>,
@@ -466,5 +515,58 @@ impl Drop for StopChatOnAbort<'_> {
                 .chat_launcher
                 .stop_worker(self.pid, &self.endpoint_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::path::PathBuf;
+
+    use sheprd_daemon::protocol::{Agent, PiProgram, RpcErrorCode};
+
+    use super::resolve_new_chat_pi_program;
+    use sheprd_client::settings_files::SettingsError;
+
+    #[test]
+    fn a_pi_chat_without_a_choice_starts_the_hosts_program() {
+        let resolved = resolve_new_chat_pi_program(Agent::Pi, None, || Ok(Some(PiProgram::PiBolt)));
+        assert_eq!(resolved.unwrap(), Some(PiProgram::PiBolt));
+    }
+
+    #[test]
+    fn an_explicit_choice_wins_over_the_hosts() {
+        let resolved = resolve_new_chat_pi_program(Agent::Pi, Some(PiProgram::Pig), || {
+            Ok(Some(PiProgram::PiBolt))
+        });
+        assert_eq!(resolved.unwrap(), Some(PiProgram::Pig));
+    }
+
+    #[test]
+    fn another_agents_chat_needs_no_pi_choice() {
+        let resolved = resolve_new_chat_pi_program(Agent::Claude, None, || {
+            panic!("a non-Pi chat must not read the host's settings")
+        });
+        assert_eq!(resolved.unwrap(), None);
+    }
+
+    #[test]
+    fn an_unreadable_host_settings_file_is_reported() {
+        let resolved = resolve_new_chat_pi_program(Agent::Pi, None, || {
+            Err(SettingsError::Read {
+                path: PathBuf::from("/sheprd/config-gpui.toml"),
+                source: std::io::Error::other("denied"),
+            })
+        });
+        let error = resolved.unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::Internal);
+        assert!(error.message.contains("settings file"));
+    }
+
+    #[test]
+    fn an_unset_host_choice_stays_unset() {
+        let resolved = resolve_new_chat_pi_program(Agent::Pi, None, || Ok(None));
+        assert_eq!(resolved.unwrap(), None);
     }
 }
