@@ -77,6 +77,7 @@ pub(crate) mod suite {
                 ImageInfo {
                     name: name.to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     disk_bytes: 4096,
                 },
             );
@@ -223,6 +224,7 @@ pub(crate) mod suite {
             let info = ImageInfo {
                 name: image.as_str().to_owned(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 disk_bytes: 2048,
             };
             state.images.insert(image.as_str().to_owned(), info.clone());

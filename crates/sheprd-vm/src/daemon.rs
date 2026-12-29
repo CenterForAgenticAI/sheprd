@@ -206,6 +206,7 @@ fn answer(id: u64, request: Request, message: Message) {
                     protocol: PROTOCOL,
                     machines,
                     installs: true,
+                    sandboxes: cfg!(target_arch = "aarch64"),
                 },
             );
         }
@@ -235,6 +236,14 @@ fn answer(id: u64, request: Request, message: Message) {
     let Some(machine) = find(&name) else {
         return refuse(&message, "The machine is not running");
     };
+    if machine.is_sandbox()
+        && matches!(
+            request,
+            Request::Watch { .. } | Request::Resize { .. } | Request::Input { .. }
+        )
+    {
+        return refuse(&message, "A sandbox has no screen, keyboard or pointer");
+    }
     match request {
         Request::Suspend { .. } => machine.suspend(move |result| settle(&message, result)),
         Request::Stop { .. } => machine.stop(move |result| settle(&message, result)),
@@ -279,7 +288,12 @@ fn start(spec: crate::protocol::Spec, message: Message) {
         return refuse(&message, "The virtual machine service is stopping");
     }
     // Two windows, or two copies of the app, may ask at once.
-    if find(&spec.name).is_some() {
+    if let Some(machine) = find(&spec.name) {
+        // The broker may stop a sandbox whose agent never answers. Do not
+        // let a duplicate start claim ownership of an existing machine.
+        if machine.is_sandbox() || spec.is_sandbox() {
+            return refuse(&message, "A machine is already running under this name");
+        }
         return reply(&message, &Reply::Done);
     }
     if installs::has(&spec.name) {

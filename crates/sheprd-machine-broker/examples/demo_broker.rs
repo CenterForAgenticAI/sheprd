@@ -52,6 +52,7 @@ impl DemoBackend {
         let image = |name: &str, gb| ImageInfo {
             name: name.to_owned(),
             guest_os: GuestOs::Macos,
+            sandbox: false,
             disk_bytes: gb * GB,
         };
         Self {

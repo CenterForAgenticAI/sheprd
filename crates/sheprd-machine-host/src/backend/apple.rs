@@ -7,6 +7,8 @@
 //! read on the calling thread.
 #![allow(unsafe_code)]
 
+pub mod sandbox;
+
 use crate::{Error, Result, metadata::BootMetadata};
 use objc2::AnyThread as _;
 use objc2_virtualization::{

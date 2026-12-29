@@ -1,11 +1,13 @@
 //! Core broker engine: exclusive driver leases, priority wait queue, human
 //! preemption, read-only watchers, disposable image clones, and audit log.
 
+mod capacity;
 mod claim;
 mod control;
 mod install;
 mod manage;
 mod ops;
+mod pool;
 pub(crate) mod rules;
 mod state;
 
@@ -67,7 +69,8 @@ impl<B: Backend> Drop for MachineGateGuard<'_, B> {
 pub struct BrokerEngine<B: Backend> {
     backend: B,
     boot_id: String,
-    capacity_lock: Mutex<()>,
+    capacity_lock: Mutex<capacity::Allocations>,
+    limits: capacity::Limits,
     state: Mutex<LeaseState>,
     notify: Condvar,
     install: Mutex<install::Slot>,
@@ -88,7 +91,8 @@ impl<B: Backend> BrokerEngine<B> {
         Self {
             backend,
             boot_id,
-            capacity_lock: Mutex::new(()),
+            capacity_lock: Mutex::default(),
+            limits: capacity::Limits::host(),
             state: Mutex::new(LeaseState::default()),
             notify: Condvar::new(),
             install: Mutex::default(),
@@ -145,7 +149,7 @@ impl<B: Backend> BrokerEngine<B> {
             Request::Status => {
                 let machines = self.build_machine_list(clock.now())?;
                 let images = self.backend.list_images()?;
-                let capacity = self.backend.capacity()?;
+                let capacity = self.desktop_capacity()?;
                 Ok(Reply::Status {
                     machines,
                     images,
@@ -160,7 +164,7 @@ impl<B: Backend> BrokerEngine<B> {
                 images: self.backend.list_images()?,
             }),
             Request::Capacity => Ok(Reply::Capacity {
-                capacity: self.backend.capacity()?,
+                capacity: self.desktop_capacity()?,
             }),
             Request::Claim {
                 target,
@@ -386,6 +390,7 @@ impl<B: Backend> BrokerEngine<B> {
                 state.pending_deletes.remove(name);
                 state.disposable_machines.remove(name);
                 state.started_by_agents.remove(name);
+                state.pool.deleted(name);
                 state
                     .audit
                     .record("disposable_delete", Some(name.to_owned()), owner, "ok");
@@ -402,7 +407,13 @@ impl<B: Backend> BrokerEngine<B> {
 
     fn stop_and_delete_clone_disk(&self, name: &str) -> Result<()> {
         let parsed = parse_name(name)?;
-        if let Err(stop_error) = self.backend.stop(&parsed, true) {
+        let stopped = self.backend.stop(&parsed, true);
+        if let Ok(state) = &stopped
+            && state.is_live()
+        {
+            return Err(Error::MachineRunning(name.to_owned()));
+        }
+        if let Err(stop_error) = stopped {
             // Never delete a disk while the VM is still live; retry later.
             let still_live = self
                 .backend
@@ -425,7 +436,7 @@ impl<B: Backend> BrokerEngine<B> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn lock_capacity(&self) -> std::sync::MutexGuard<'_, ()> {
+    fn lock_capacity(&self) -> std::sync::MutexGuard<'_, capacity::Allocations> {
         self.capacity_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -436,7 +447,7 @@ impl<B: Backend> BrokerEngine<B> {
         let state = self.lock_state();
         Ok(raw
             .into_iter()
-            .filter(|item| !state.pending_deletes.contains(&item.name))
+            .filter(|item| !state.is_reserved_or_deleting(&item.name))
             .map(|item| Self::decorate_machine(item, &state, now))
             .collect())
     }

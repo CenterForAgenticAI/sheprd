@@ -10,7 +10,6 @@ pub mod download;
 mod error;
 pub mod linux;
 mod qcow2;
-#[cfg(target_os = "linux")]
 pub mod sandbox;
 pub mod seed;
 #[cfg(target_os = "linux")]

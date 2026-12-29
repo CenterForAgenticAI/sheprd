@@ -64,6 +64,7 @@ fn an_older_service_is_known_not_to_install_macos() {
             protocol: 1,
             machines: Vec::new(),
             installs: false,
+            sandboxes: false,
         }
     );
     round_trip(Request::InstallProgress {
@@ -100,4 +101,33 @@ fn a_screen_is_even_and_within_bounds() {
     assert_eq!(screen_size(1001.7, 801.), (1000, 800));
     assert_eq!(screen_size(1., f64::NAN), (MIN_SIDE, MIN_SIDE));
     assert_eq!(screen_size(1e9, 1e9), (MAX_SIDE, MAX_SIDE));
+}
+
+#[test]
+fn sandbox_boot_is_distinct_from_efi_and_only_exposes_its_agent() {
+    let spec = Spec {
+        name: "box".to_owned(),
+        cpus: 2,
+        memory_gib: 2,
+        width: 0,
+        height: 0,
+        fit: false,
+        disk: "/box/disk.img".into(),
+        mac_address: String::new(),
+        boot: Boot::LinuxSandbox {
+            identity: vec![1, 2],
+            kernel: "/shared/kernel".into(),
+            base: "/shared/base.img".into(),
+            tools: "/box/tools.tar".into(),
+            agent_port: 7470,
+        },
+        state_file: None,
+        resume: false,
+    };
+    assert!(spec.is_sandbox());
+    assert_eq!(spec.guest(), Guest::Linux);
+    assert!(spec.allows_port(7470));
+    assert!(!spec.allows_port(7471));
+    assert!(!spec.allows_port(22));
+    round_trip(Request::Start { spec });
 }

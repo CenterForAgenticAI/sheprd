@@ -6,7 +6,6 @@
 
 mod provision;
 
-#[cfg(target_os = "linux")]
 pub(super) use provision::LOCK;
 pub use provision::{Stage, provision};
 

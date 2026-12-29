@@ -94,6 +94,7 @@ mod suite {
                 ImageInfo {
                     name: name.to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     disk_bytes: 2048,
                 },
             );
@@ -205,6 +206,7 @@ mod suite {
             Ok(ImageInfo {
                 name: image.as_str().to_owned(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 disk_bytes: 2048,
             })
         }

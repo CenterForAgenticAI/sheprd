@@ -335,7 +335,7 @@ pub struct LeaseInfo {
 pub struct MachineInfo {
     pub name: String,
     pub guest_os: GuestOs,
-    /// Whether it is a headless Firecracker sandbox. Absent when it is not,
+    /// Whether it is a headless sandbox. Absent when it is not,
     /// and from brokers older than the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sandbox: bool,
@@ -360,6 +360,9 @@ pub struct MachineInfo {
 pub struct ImageInfo {
     pub name: String,
     pub guest_os: GuestOs,
+    /// Only images explicitly reported as headless may be used as sandbox templates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandbox: bool,
     pub disk_bytes: u64,
 }
 

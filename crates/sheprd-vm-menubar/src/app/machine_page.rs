@@ -60,7 +60,7 @@ impl AppView {
     pub(crate) fn viewing_running_machine(&self) -> bool {
         matches!(
             &self.page,
-            Page::Machine(name) if self.machine(name).is_some_and(|machine| machine.is_running())
+            Page::Machine(name) if self.machine(name).is_some_and(|machine| machine.has_live_screen())
         )
     }
 
@@ -68,7 +68,7 @@ impl AppView {
         self.screen_layout == ScreenLayout::Expanded
             && self
                 .machine(name)
-                .is_some_and(|machine| machine.is_running())
+                .is_some_and(|machine| machine.has_live_screen())
     }
 
     /// Keeps expanded layout in step with native full-screen transitions
@@ -138,7 +138,7 @@ impl AppView {
         };
         if !self
             .machine(name)
-            .is_some_and(|machine| machine.is_running())
+            .is_some_and(|machine| machine.has_live_screen())
         {
             return;
         }
@@ -196,7 +196,7 @@ impl AppView {
         colors: &Palette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if !machine.is_running() {
+        if !machine.has_live_screen() {
             return Vec::new();
         }
         let has_frame = self
@@ -381,7 +381,7 @@ impl AppView {
         let Some(live) = self
             .live
             .as_ref()
-            .filter(|live| machine.is_running() && live.machine() == machine.name)
+            .filter(|live| machine.has_live_screen() && live.machine() == machine.name)
         else {
             return self.expanded_picture(machine, fullscreen, colors);
         };
@@ -461,7 +461,11 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .gap(px(18.))
-                            .child(self.screen(&machine, colors))
+                            .child(if machine.sandbox {
+                                self.sandbox_card(&machine, colors, cx)
+                            } else {
+                                self.screen(&machine, colors)
+                            })
                             .child(self.recent_activity(&machine, colors)),
                     )
                     .child(self.machine_aside(&machine, colors, cx)),
@@ -469,12 +473,59 @@ impl AppView {
             .into_any_element()
     }
 
+    fn sandbox_card(&self, machine: &MachineView, colors: &Palette, cx: &mut Context<Self>) -> Div {
+        let command = sandbox_command(&self.data.snapshot, &machine.name);
+        let busy = machine.who.is_some() && !machine.yours;
+        let copy = button(
+            "copy-command",
+            Some("icons/copy.svg"),
+            "Copy command",
+            Weight::Plain,
+            true,
+            colors,
+        )
+        .on_click(cx.listener({
+            let command = command.clone();
+            move |view, _: &ClickEvent, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.clone()));
+                view.say("Copied the sandbox command", false, cx);
+            }
+        }));
+        let command_line = div()
+            .id("sandbox-command")
+            .w_full()
+            .overflow_x_scroll()
+            .bg(colors.selected)
+            .rounded(px(6.))
+            .p(px(10.))
+            .text_size(px(12.))
+            .child(command);
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(12.))
+            .p(px(18.))
+            .bg(colors.side)
+            .rounded(super::theme::CARD_RADIUS)
+            .child(div().flex().items_center().gap(px(8.))
+                .child(icon("icons/terminal.svg", colors.sub).size(px(18.)))
+                .child(section("Linux sandbox")))
+            .child(div().text_color(colors.sub).child(
+                "This sandbox runs commands without a desktop. Try this example in a local terminal. It starts the sandbox if needed."
+            ))
+            .child(command_line)
+            .child(copy)
+            .when(busy, |card| card.child(div().text_color(colors.need)
+                .child("Wait for the current user to release the sandbox before running another command.")))
+    }
+
     /// The live screen when it runs, the last picture or a word otherwise.
     fn screen(&self, machine: &MachineView, colors: &Palette) -> Div {
         let Some(live) = self
             .live
             .as_ref()
-            .filter(|live| machine.is_running() && live.machine() == machine.name)
+            .filter(|live| machine.has_live_screen() && live.machine() == machine.name)
         else {
             return self.picture(machine, colors);
         };
@@ -530,7 +581,14 @@ impl AppView {
                     .flex_col()
                     .gap(px(7.))
                     .child(section("In use by"))
-                    .child(machine_chip(machine, colors))
+                    .child(if machine.sandbox && machine.who.is_none() {
+                        div()
+                            .text_size(px(12.))
+                            .text_color(colors.sub)
+                            .child("Nobody")
+                    } else {
+                        machine_chip(machine, colors)
+                    })
                     .children(machine.who.as_ref().and_then(|who| place_line(who, colors)))
                     .children(
                         machine
@@ -572,18 +630,41 @@ impl AppView {
             (
                 "save-image",
                 "icons/library.svg",
-                "Save as image",
+                if machine.sandbox {
+                    "Save as template"
+                } else {
+                    "Save as image"
+                },
                 why_not,
                 AppView::ask_save_image,
             ),
             (
                 "duplicate",
                 "icons/fan-out.svg",
-                "Duplicate",
+                if machine.sandbox {
+                    "Clone"
+                } else {
+                    "Duplicate"
+                },
                 why_not,
                 AppView::ask_duplicate,
             ),
         ];
+        if machine.sandbox {
+            asks.insert(
+                0,
+                (
+                    "resources",
+                    "icons/settings.svg",
+                    "CPU and memory",
+                    machine
+                        .who
+                        .as_ref()
+                        .map(|_| "Wait for the current user to release this sandbox"),
+                    AppView::ask_resources,
+                ),
+            );
+        }
         if !machine.temporary {
             asks.push((
                 "rename",
@@ -670,15 +751,16 @@ fn need_notice(machine: &MachineView, colors: &Palette) -> Option<impl IntoEleme
                     .flex_1()
                     .min_w_0()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(need.clone()))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(colors.sub)
-                            .child(format!(
+                    .child(div().text_size(px(12.)).text_color(colors.sub).child(
+                        if machine.sandbox {
+                            format!("Reply to {} in its chat.", who.described())
+                        } else {
+                            format!(
                                 "{} waits. Take over, do it, then hand the machine back.",
                                 who.described()
-                            )),
-                    ),
+                            )
+                        },
+                    )),
             ),
     )
 }
@@ -731,6 +813,32 @@ impl AppView {
             .child(section("Recent activity"))
             .child(self.activity(Some(&machine.name), 5, colors))
     }
+}
+
+/// Both paths can contain spaces or shell metacharacters, including in a Mac app bundle.
+fn sandbox_command(snapshot: &sheprd_vm_menubar::model::BrokerSnapshot, name: &str) -> String {
+    fn quote(arg: &str) -> String {
+        if !arg.is_empty()
+            && arg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        {
+            arg.to_owned()
+        } else {
+            format!("'{}'", arg.replace('\'', "'\\''"))
+        }
+    }
+    let program = if snapshot.broker_bin_path.is_empty() {
+        "sheprd-machine-broker".to_owned()
+    } else {
+        quote(&snapshot.broker_bin_path)
+    };
+    let socket = if snapshot.socket_display.is_empty() {
+        String::new()
+    } else {
+        format!(" --socket {}", quote(&snapshot.socket_display))
+    };
+    format!("{program} sandbox run {}{socket} -- uname -a", quote(name))
 }
 
 #[cfg(test)]

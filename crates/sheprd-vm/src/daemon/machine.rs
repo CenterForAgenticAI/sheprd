@@ -146,6 +146,10 @@ impl Machine {
         self.state.borrow().clone()
     }
 
+    pub(super) fn is_sandbox(&self) -> bool {
+        self.spec.is_sandbox()
+    }
+
     pub(super) fn saves(&self) -> bool {
         self.spec.state_file.is_some()
     }
@@ -336,6 +340,9 @@ impl Machine {
 
     /// Opens a stream to `port` in the guest.
     pub(super) fn connect(&self, port: u32, done: impl FnOnce(Result<OwnedFd, String>) + 'static) {
+        if !self.spec.allows_port(port) {
+            return done(Err("A sandbox exposes only its agent port".to_owned()));
+        }
         // SAFETY: on the machine's queue.
         let device = unsafe { self.vm.socketDevices() }
             .firstObject()

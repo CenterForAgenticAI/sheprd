@@ -30,15 +30,44 @@ impl FirecrackerProcess {
     /// change the machine once it runs. Firecracker's own system call filter
     /// is on, as it is by default.
     pub fn spawn(program: &Path, config: &Path, runtime_dir: &Path) -> Result<Self> {
+        Self::launch(program, Some(config), runtime_dir, None)
+    }
+
+    /// The API is enabled only for a dedicated template builder or a new,
+    /// unconfigured process about to load that template.
+    pub(super) fn with_api(
+        program: &Path,
+        config: Option<&Path>,
+        runtime_dir: &Path,
+        socket: &Path,
+    ) -> Result<Self> {
+        Self::launch(program, config, runtime_dir, Some(socket))
+    }
+
+    fn launch(
+        program: &Path,
+        config: Option<&Path>,
+        runtime_dir: &Path,
+        api: Option<&Path>,
+    ) -> Result<Self> {
         let cannot =
             |source: io::Error| Error::Framework(format!("cannot start Firecracker: {source}"));
         // One pipe for what Firecracker logs and what the guest's console says.
         let (reader, writer) = io::pipe().map_err(cannot)?;
         let mut command = sheprd_client::new_command(program);
+        if let Some(socket) = api {
+            command.arg("--api-sock").arg(socket);
+            if config.is_some() {
+                // The builder uses a relative vsock path, private to this process.
+                command.current_dir(runtime_dir);
+            }
+        } else {
+            command.arg("--no-api");
+        }
+        if let Some(config) = config {
+            command.arg("--config-file").arg(config);
+        }
         command
-            .arg("--no-api")
-            .arg("--config-file")
-            .arg(config)
             .stdin(Stdio::null())
             .stdout(writer.try_clone().map_err(cannot)?)
             .stderr(writer);
@@ -70,6 +99,14 @@ impl FirecrackerProcess {
             output,
             runtime_dir: runtime_dir.to_owned(),
         })
+    }
+
+    pub(super) fn saw_line(&self, marker: &str) -> bool {
+        self.output
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lines()
+            .any(|line| line == marker)
     }
 
     /// Why it is no longer running, or `None` while it is.

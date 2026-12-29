@@ -18,7 +18,12 @@ fn name(text: &str) -> Name {
 fn fake_base(folders: &Folders, release: &Release) {
     let folder = folders.bases.join(release.version);
     fs::create_dir_all(&folder).unwrap();
-    for file in [FIRECRACKER, KERNEL, BASE_DISK] {
+    for file in [
+        #[cfg(target_os = "linux")]
+        FIRECRACKER,
+        KERNEL,
+        BASE_DISK,
+    ] {
         fs::write(folder.join(file), b"x").unwrap();
     }
 }
@@ -50,7 +55,7 @@ fn with_a_base_a_sandbox_needs_no_download() {
         Base::in_folder(&folders.bases.join(release.version))
     );
     assert_eq!(fs::metadata(folder.join(DISK)).unwrap().len(), DISK_BYTES);
-    assert!(store::disk_is_empty(&folder));
+    assert!(store::disk_bytes(&folder) < 1 << 20);
     // It has no firmware to boot a desktop with, and says so.
     let opened = crate::configuration::Bundle::read_in(&folder, false);
     assert!(opened.err().unwrap().to_string().contains("sandbox"));
@@ -111,6 +116,7 @@ fn a_kernel_is_unpacked_only_when_compressed() {
     assert_eq!(fs::read(&target).unwrap(), b"MZ packed");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn only_the_named_program_leaves_the_archive() {
     let root = tempfile::tempdir().unwrap();

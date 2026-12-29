@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     clock::now_ms,
-    model::{BrokerSnapshot, CAN_SUSPEND, MenuAction, http_mcp_config, stdio_mcp_config},
+    model::{BrokerSnapshot, MenuAction, http_mcp_config, stdio_mcp_config},
     prefs::{LoginItem, PREFS_NAME, Pref, Prefs},
     viewer::HumanLeases,
 };
@@ -17,7 +17,7 @@ use sheprd_machine_broker::{
 };
 use sheprd_machine_broker_client::{
     Client, paths,
-    protocol::{History, LeaseId, OnQuit, OwnerKind, Reply, Request},
+    protocol::{History, LeaseId, MACOS_INSTALL, OnQuit, OwnerKind, Reply, Request},
 };
 use std::{
     collections::HashMap,
@@ -473,15 +473,15 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                     }
                 }
             }
-            MenuAction::InstallMachine { macos, name } => {
+            MenuAction::InstallMachine { image, name } => {
                 let (owner, name) = (human_owner(), Some(name));
-                let request = if macos {
+                let request = if image == MACOS_INSTALL {
                     Request::CreateMacos { owner, name }
                 } else {
                     Request::CreateLinux {
                         owner,
                         name,
-                        image: None,
+                        image: Some(image),
                     }
                 };
                 match self.call_broker(request) {
@@ -582,7 +582,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
     /// Machines that would lose their power with this process are shut down
     /// whatever was `asked`.
     fn end_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
-        let (machines, shut_down) = {
+        let actions = {
             let mut shared = lock(shared);
             let shut_down = shared.snapshot.machines_end_with_app;
             let wanted = shut_down
@@ -595,17 +595,21 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 return;
             }
             shared.finishing = true;
-            (machines, shut_down || !CAN_SUSPEND)
+            machines
+                .into_iter()
+                .map(|name| {
+                    if shared.snapshot.suspends_on_quit(&name) {
+                        MenuAction::SuspendVm(name)
+                    } else {
+                        MenuAction::StopVm { name, force: false }
+                    }
+                })
+                .collect::<Vec<_>>()
         };
         thread::scope(|scope| {
-            for name in machines {
+            for action in actions {
                 let caller = self.caller();
                 scope.spawn(move || {
-                    let action = if shut_down {
-                        MenuAction::StopVm { name, force: false }
-                    } else {
-                        MenuAction::SuspendVm(name)
-                    };
                     if let Err(error) = machine_ops::run(&caller, None, action) {
                         tracing::warn!(%error, "A machine still ran when quitting");
                     }

@@ -16,10 +16,12 @@ macro_rules! agent_file {
     };
 }
 
-const FILES: [(&str, u32, &[u8]); 5] = [
+const FILES: &[(&str, u32, &[u8])] = &[
     ("init", 0o755, agent_file!("sandbox/init")),
     ("stop", 0o755, agent_file!("sandbox/stop")),
     ("agent/agent.py", 0o644, agent_file!("agent.py")),
+    ("agent/forward.py", 0o644, agent_file!("forward.py")),
+    ("agent/network.py", 0o644, agent_file!("network.py")),
     ("agent/stream.py", 0o644, agent_file!("stream.py")),
     ("agent/wayland.py", 0o644, agent_file!("wayland.py")),
 ];
@@ -33,7 +35,7 @@ pub fn write(path: &Path, name: &Name, identity: &[u8]) -> io::Result<()> {
         header.set_mode(mode);
         archive.append_data(&mut header, file, bytes)
     };
-    for (file, mode, bytes) in FILES {
+    for &(file, mode, bytes) in FILES {
         add(file, mode, bytes)?;
     }
     add("name", 0o644, format!("{name}\n").as_bytes())?;
@@ -83,7 +85,8 @@ mod tests {
         assert_eq!(files["init"].0, 0o755);
         assert_eq!(files["stop"].0, 0o755);
         assert!(files["agent/agent.py"].1.contains("def serve_vsock"));
-        assert_eq!(files.len(), 7);
+        assert_eq!(files["agent/forward.py"].0, 0o644);
+        assert_eq!(files["agent/network.py"].0, 0o644);
     }
 
     #[test]

@@ -82,7 +82,7 @@ pub(crate) struct Pending {
 type LiveShown = (Option<&'static str>, Option<(u32, u32)>);
 
 pub(crate) struct AppView {
-    controller: Option<Rc<MenuController>>,
+    pub(super) controller: Option<Rc<MenuController>>,
     pub(crate) data: Data,
     pub(crate) clock: Clock<Local>,
     pub(crate) page: Page,
@@ -284,7 +284,7 @@ impl AppView {
         let shown: Vec<String> = overview::machines(&self.data.snapshot)
             .into_iter()
             .filter(|machine| {
-                matches!(self.page, Page::Overview | Page::Panel) && machine.is_running()
+                matches!(self.page, Page::Overview | Page::Panel) && machine.has_live_screen()
             })
             .map(|machine| machine.name)
             .collect();
@@ -302,7 +302,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let wanted = match &self.page {
-            Page::Machine(name) => self.machine(name).filter(MachineView::is_running),
+            Page::Machine(name) => self.machine(name).filter(MachineView::has_live_screen),
             _ => None,
         };
         let shown = self.live.as_ref().map(LiveScreen::machine);
@@ -411,6 +411,19 @@ impl AppView {
                 button(id, None, pending.label, Weight::Plain, false, colors).into_any_element(),
             );
         }
+        if machine.sandbox && machine.is_running() {
+            if matches!(self.page, Page::Machine(_)) {
+                return None;
+            }
+            let page = Page::Machine(machine.name.clone());
+            return Some(
+                button(id, None, "Manage", Weight::Plain, true, colors)
+                    .on_click(
+                        cx.listener(move |view, _: &ClickEvent, _, cx| view.open(page.clone(), cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
         let primary = machine.primary()?;
         let icon = match primary {
             overview::Primary::Start | overview::Primary::Resume => Some("icons/play.svg"),
@@ -499,6 +512,19 @@ impl AppView {
                             .child(icon("icons/plus.svg", colors.sub))
                             .child("New machine"),
                     )
+                    .child(
+                        self.row("nav-sandbox", false, colors)
+                            .text_color(colors.sub)
+                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                                view.ask_new_machine(
+                                    Some(super::sheets::Source::Sandbox),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .child(icon("icons/terminal.svg", colors.sub))
+                            .child("New sandbox"),
+                    )
                     .child(heading("Manage"))
                     .children(
                         [
@@ -576,6 +602,7 @@ impl AppView {
                 Some(share) => format!("Downloading, {:.0}%", share * 100.),
                 None => "Installing…".to_owned(),
             };
+            coming.retain(|(name, _)| *name != install.machine);
             coming.push((install.machine.clone(), label));
         }
         coming.sort();
@@ -637,6 +664,14 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let place = machine.who.as_ref().and_then(|who| who.place_label());
+        let place = if machine.sandbox {
+            Some(place.map_or_else(
+                || "Sandbox".to_owned(),
+                |place| format!("Sandbox · {place}"),
+            ))
+        } else {
+            place
+        };
         let mark = machine.who.as_ref().map(|who| {
             let path = if who.kind == Driving::NeedsYou {
                 "icons/hand.svg"
@@ -651,7 +686,12 @@ impl AppView {
             colors,
             cx,
         )
-        .aria_label(format!("{}, {}", machine.name, machine.who_label()))
+        .aria_label(format!(
+            "{}, {}, {}",
+            machine.name,
+            machine.system,
+            machine.who_label()
+        ))
         .child(state_dot(machine, colors))
         .child(
             div()
@@ -804,6 +844,28 @@ impl AppView {
             return Vec::new();
         }
         let name = machine.name.clone();
+        if machine.sandbox {
+            return vec![
+                button(
+                    "shut-down",
+                    Some("icons/stop.svg"),
+                    "Shut down",
+                    Weight::Plain,
+                    true,
+                    colors,
+                )
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.act(
+                        MenuAction::StopVm {
+                            name: name.clone(),
+                            force: false,
+                        },
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            ];
+        }
         [
             (
                 "suspend",

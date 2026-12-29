@@ -158,3 +158,87 @@ fn capture_without_live_frame_does_not_stick_in_capturing_state(cx: &mut TestApp
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn a_running_sandbox_has_power_but_no_screen_actions(cx: &mut TestAppContext) {
+    let handle = open_view(cx, MachineState::Running);
+    handle
+        .update(cx, |view, window, cx| {
+            view.data.snapshot.machines[0].sandbox = true;
+            let machine = view.machine("vm-film").unwrap();
+            let colors = theme::Palette::new(false);
+            view.toggle_expanded(cx);
+            assert_eq!(view.screen_layout, ScreenLayout::Normal);
+            assert!(!view.is_expanded_running("vm-film"));
+            assert!(
+                view.screen_buttons(&machine, window, &colors, cx)
+                    .is_empty()
+            );
+            assert!(view.primary_button(&machine, &colors, cx).is_none());
+            assert_eq!(view.power_buttons(&machine, &colors, cx).len(), 1);
+            view.capture_screen(window, cx);
+            assert!(!view.capturing && view.toast.is_none());
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn creating_a_sandbox_shows_progress_immediately_and_blocks_another_install(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::sheets::Source;
+
+    let handle = open_view(cx, MachineState::Stopped);
+    handle
+        .update(cx, |view, window, cx| {
+            view.ask_new_machine(Some(Source::Sandbox), window, cx);
+            view.submit_sheet(window, cx);
+            assert_eq!(view.page, Page::Overview);
+            assert!(view.sheet.is_none());
+            assert!(view.installing());
+            assert_eq!(view.pending("install/").unwrap().label, "Preparing…");
+            view.ask_new_machine(None, window, cx);
+            view.choose_source(Source::Sandbox, window, cx);
+            view.submit_sheet(window, cx);
+            assert!(view.sheet.is_some());
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_sandbox_command_targets_the_app_socket_and_quotes_shell_arguments() {
+    let snapshot = BrokerSnapshot {
+        broker_bin_path: "/Applications/Sheprd VM.app/broker".into(),
+        socket_display: "/tmp/it's $(private)/broker.sock".into(),
+        ..BrokerSnapshot::default()
+    };
+    assert_eq!(
+        super::sandbox_command(&snapshot, "build-2"),
+        r"'/Applications/Sheprd VM.app/broker' sandbox run build-2 --socket '/tmp/it'\''s $(private)/broker.sock' -- uname -a"
+    );
+}
+
+#[gpui::test]
+fn replacing_a_selected_sandbox_template_blocks_desktop_creation(cx: &mut TestAppContext) {
+    use sheprd_machine_broker_client::protocol::ImageInfo;
+    let handle = open_view(cx, MachineState::Stopped);
+    handle
+        .update(cx, |view, window, cx| {
+            view.data.snapshot.images.push(ImageInfo {
+                name: "ci".into(),
+                guest_os: GuestOs::Linux,
+                sandbox: true,
+                disk_bytes: 1,
+            });
+            view.ask_new_machine(None, window, cx);
+            view.data.snapshot.images[0].sandbox = false;
+            view.submit_sheet(window, cx);
+            assert!(view.sheet.is_some());
+            assert!(view.pending("ci").is_none());
+            view.data.snapshot.images[0].sandbox = true;
+            view.submit_sheet(window, cx);
+            assert!(view.sheet.is_none());
+            assert!(view.pending("ci").is_some());
+        })
+        .unwrap();
+}

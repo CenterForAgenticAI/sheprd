@@ -18,12 +18,51 @@ mount -t sysfs sysfs /sys
 modprobe -a overlay vmw_vsock_virtio_transport || fail "cannot load kernel modules"
 modprobe -q virtio_rng || true
 
+if [ "${1:-}" = template ]; then
+    # Only the template builder boots here. Neither disk belongs to a user.
+    # Drop the kernel's partition-probe and tar read-ahead pages before
+    # capture and again after Firecracker switches backing files.
+    blockdev --flushbufs /dev/vdb /dev/vdc || fail "cannot flush template disks"
+    python3 -I -B - <<'PY' || fail "cannot initialize restored sandbox"
+import fcntl
+import socket
+import time
+
+# There is no connected peer at capture. Each restore gets a private host
+# socket and exactly one connection, before starting any agent or user code.
+with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as listener:
+    listener.bind((socket.VMADDR_CID_ANY, 7472))
+    listener.listen(1)
+    print("\nsheprd-template-ready-v1", flush=True)
+    peer, (cid, _) = listener.accept()
+    with peer:
+        if cid != 2:
+            raise RuntimeError("expected the host")
+        data = peer.makefile("rb").read(40)
+        if len(data) != 40:
+            raise RuntimeError("incomplete restore")
+        # Mixing bytes alone doesn't force an immediate kernel CRNG reseed.
+        with open("/dev/random", "wb", buffering=0) as rng:
+            if rng.write(data[8:]) != 32:
+                raise RuntimeError("short seed")
+            fcntl.ioctl(rng, 0x5207)  # RNDRESEEDCRNG
+        time.clock_settime_ns(time.CLOCK_REALTIME, int.from_bytes(data[:8], "big"))
+        peer.sendall(b"OK")
+PY
+    blockdev --flushbufs /dev/vdb /dev/vdc || fail "cannot invalidate template disks"
+    mkdir /run/fresh
+    tar -xf /dev/vdb -C /run/fresh || fail "cannot load sandbox tools"
+    mv /run/sheprd /run/template
+    mv /run/fresh /run/sheprd
+    rm -rf /run/template
+fi
+
 layer=/run/sheprd/layer
 root=/run/sheprd/root
 mkdir -p "$layer" "$root"
 # Only a disk that has never been written is formatted: one that fails to
 # mount may hold someone's work.
-if [ "$(head -c 1048576 /dev/vdc | tr -d '\0' | head -c 1 | wc -c)" -eq 0 ]; then
+if cmp -s -n 1048576 /dev/vdc /dev/zero; then
     mkfs.ext4 -q -F -m 0 -J size=32 -L sandbox /dev/vdc || fail "cannot format the sandbox disk"
 fi
 mount -t ext4 -o noatime /dev/vdc "$layer" || fail "cannot mount the sandbox disk"

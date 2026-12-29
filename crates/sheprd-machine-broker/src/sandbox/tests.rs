@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[derive(Clone, Default)]
 struct Shelf {
     machines: Arc<Mutex<Vec<(String, bool)>>>,
+    images: Arc<Mutex<Vec<ImageInfo>>>,
+    /// Simulates replacement of an image between selection and use.
+    replaced: bool,
     /// Whether an install that ends leaves a machine.
     makes: bool,
 }
@@ -44,15 +47,24 @@ impl Backend for Shelf {
     }
 
     fn list_images(&self) -> Result<Vec<ImageInfo>> {
-        Ok(Vec::new())
+        Ok(self.images.lock().unwrap().clone())
     }
 
     fn capacity(&self) -> Result<CapacityInfo> {
         Ok(CapacityInfo::new(0, 0, 2))
     }
 
-    fn create_from_image(&self, _: &Name, _: &Name) -> Result<()> {
-        unsupported()
+    fn create_from_image(&self, name: &Name, image: &Name) -> Result<()> {
+        let images = self.images.lock().unwrap();
+        let template = images
+            .iter()
+            .find(|item| item.name == image.as_str())
+            .unwrap();
+        self.machines
+            .lock()
+            .unwrap()
+            .push((name.to_string(), template.sandbox && !self.replaced));
+        Ok(())
     }
 
     fn fork_machine(&self, _: &Name, _: &Name) -> Result<()> {
@@ -65,12 +77,19 @@ impl Backend for Shelf {
         Ok(())
     }
 
-    fn save_image(&self, _: &Name, _: &Name) -> Result<ImageInfo> {
-        unsupported()
+    fn save_image(&self, _: &Name, image: &Name) -> Result<ImageInfo> {
+        let info = ImageInfo {
+            name: image.to_string(),
+            guest_os: GuestOs::Linux,
+            sandbox: true,
+            disk_bytes: 42,
+        };
+        self.images.lock().unwrap().push(info.clone());
+        Ok(info)
     }
 
     fn start(&self, _: &Name) -> Result<MachineState> {
-        unsupported()
+        Ok(MachineState::Running)
     }
 
     fn suspend(&self, _: &Name) -> Result<MachineState> {
@@ -81,8 +100,13 @@ impl Backend for Shelf {
         Ok(MachineState::Stopped)
     }
 
-    fn agent_request(&self, _: &Name, _: &AgentRequest) -> Result<serde_json::Value> {
-        unsupported()
+    fn agent_request(&self, _: &Name, request: &AgentRequest) -> Result<serde_json::Value> {
+        match request {
+            AgentRequest::Exec { argv, .. } if argv == &["test", "arg"] => Ok(serde_json::json!({
+                "ok": true, "stdout": "", "stderr": "", "truncated": false, "timed_out": false, "status": 7
+            })),
+            _ => unsupported(),
+        }
     }
 
     fn begin_linux_install(&self, install: Arc<Install>) -> Result<()> {
@@ -97,7 +121,7 @@ impl Backend for Shelf {
 }
 
 /// Runs `sandbox` with `args` against a broker over `shelf`.
-fn sandbox(shelf: &Shelf, args: &str) -> std::result::Result<(), String> {
+fn sandbox(shelf: &Shelf, args: &str) -> std::result::Result<ExitCode, String> {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let private = std::fs::Permissions::from_mode(0o700);
@@ -112,7 +136,7 @@ fn sandbox(shelf: &Shelf, args: &str) -> std::result::Result<(), String> {
         all.push("--".into());
         all.extend(words(command));
     }
-    run(&all).map(|_| ())
+    run(&all)
 }
 
 #[test]
@@ -120,25 +144,31 @@ fn a_desktop_machine_is_left_alone() {
     let shelf = Shelf::default();
     let both = [("ubuntu".to_owned(), false), ("box".to_owned(), true)];
     *shelf.machines.lock().unwrap() = both.to_vec();
-    for args in ["delete ubuntu", "stop ubuntu", "run ubuntu -- true"] {
+    for args in [
+        "delete ubuntu",
+        "stop ubuntu",
+        "run ubuntu -- true",
+        "template ubuntu dev",
+        "import ubuntu",
+        "diff ubuntu",
+    ] {
         let refused = sandbox(&shelf, args).unwrap_err();
         assert!(refused.contains("ubuntu is not a sandbox"), "{refused}");
     }
     assert!(sandbox(&shelf, "delete none").is_err());
     assert_eq!(shelf.names(), ["ubuntu", "box"]);
-    sandbox(&shelf, "stop box").unwrap();
-    sandbox(&shelf, "delete box").unwrap();
+    assert_eq!(sandbox(&shelf, "stop box").unwrap(), ExitCode::SUCCESS);
+    assert_eq!(sandbox(&shelf, "delete box").unwrap(), ExitCode::SUCCESS);
     assert_eq!(shelf.names(), ["ubuntu"]);
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn a_sandbox_is_only_called_made_once_it_is_there() {
     let mut shelf = Shelf::default();
     let error = sandbox(&shelf, "new box").unwrap_err();
     assert!(error.contains("box was not made"), "{error}");
     shelf.makes = true;
-    sandbox(&shelf, "new box").unwrap();
+    assert_eq!(sandbox(&shelf, "new box").unwrap(), ExitCode::SUCCESS);
     assert_eq!(shelf.names(), ["box"]);
 }
 
@@ -169,4 +199,46 @@ fn progress_moves_in_tens_and_takes_an_unknown_size() {
         "Downloading 100 MB: 10%"
     );
     assert_eq!(downloading(5, 5), "Downloading 0 MB: 100%");
+}
+
+#[test]
+fn templates_make_permanent_clones_and_single_use_tasks() {
+    let shelf = Shelf::default();
+    shelf.machines.lock().unwrap().push(("base".into(), true));
+    assert_eq!(
+        sandbox(&shelf, "template base dev").unwrap(),
+        ExitCode::SUCCESS
+    );
+    assert_eq!(
+        sandbox(&shelf, "clone dev named").unwrap(),
+        ExitCode::SUCCESS
+    );
+    assert_eq!(shelf.names(), ["base", "named"]);
+    assert_eq!(
+        sandbox(&shelf, "task dev -- test arg").unwrap(),
+        ExitCode::from(7)
+    );
+    assert!(sandbox(&shelf, "task dev -- unknown").is_err());
+    assert_eq!(shelf.names(), ["base", "named"]);
+}
+
+#[test]
+fn a_desktop_template_or_replaced_image_is_never_run_or_kept() {
+    let shelf = Shelf {
+        replaced: true,
+        ..Shelf::default()
+    };
+    for sandbox in [true, false] {
+        shelf.images.lock().unwrap().push(ImageInfo {
+            name: if sandbox { "changed" } else { "desktop" }.into(),
+            guest_os: GuestOs::Linux,
+            sandbox,
+            disk_bytes: 42,
+        });
+    }
+    for image in ["desktop", "changed"] {
+        assert!(sandbox(&shelf, &format!("task {image} -- test arg")).is_err());
+        assert!(sandbox(&shelf, &format!("clone {image} named")).is_err());
+        assert!(shelf.names().is_empty());
+    }
 }

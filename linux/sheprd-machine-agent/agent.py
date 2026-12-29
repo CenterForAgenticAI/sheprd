@@ -674,7 +674,18 @@ def main() -> int:
         help="shared secret required in every request's 'auth' field (mandatory with --tcp-port)",
     )
     args = parser.parse_args()
-    server = AgentServer(auth_token=args.auth_token)
+    env = dict(os.environ)
+    # Only the sandbox tools disk includes this relay. Keep desktop agents
+    # independent of it, even when launched from a source checkout.
+    if __file__ == "/run/sheprd/agent/agent.py" and os.path.isfile("/run/sheprd/agent/network.py"):
+        import network
+
+        try:
+            env.update(network.start())
+        except (OSError, RuntimeError):
+            # Losing networking must not take down exec or shutdown.
+            print("sandbox proxy unavailable", file=sys.stderr, flush=True)
+    server = AgentServer(WaylandBackend(env), auth_token=args.auth_token)
     if args.tcp_port is not None:
         return serve_tcp(args.tcp_host, args.tcp_port, server)
     if args.virtio_serial:

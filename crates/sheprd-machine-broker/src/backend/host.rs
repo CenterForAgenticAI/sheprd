@@ -7,6 +7,8 @@ use crate::{Error, Result, install::Install};
 use sheprd_machine_broker_client::protocol::GuestOs;
 use sheprd_machine_broker_client::protocol::{CapacityInfo, ImageInfo, MachineState};
 use sheprd_machine_host::Name;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use sheprd_machine_host::{image::Image, metadata::BootMetadata};
 use sheprd_machine_protocol::Request as AgentRequest;
 use std::sync::Arc;
 
@@ -49,9 +51,18 @@ fn map_guest_os(os: sheprd_machine_host::metadata::GuestOs) -> GuestOs {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+fn image_info(image: Image) -> ImageInfo {
+    ImageInfo {
+        name: image.name.into(),
+        guest_os: map_guest_os(image.guest.os),
+        sandbox: image.guest.boot == BootMetadata::LinuxFirecracker,
+        disk_bytes: image.disk_bytes,
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Backend for HostBackend {
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
-        use sheprd_machine_host::metadata::BootMetadata;
         let listings = sheprd_machine_host::store::list()?;
         let live = self.runtime.states();
         Ok(listings
@@ -74,14 +85,7 @@ impl Backend for HostBackend {
 
     fn list_images(&self) -> Result<Vec<ImageInfo>> {
         let images = sheprd_machine_host::image::list()?;
-        Ok(images
-            .into_iter()
-            .map(|image| ImageInfo {
-                name: image.name.as_str().to_owned(),
-                guest_os: map_guest_os(image.guest.os),
-                disk_bytes: image.disk_bytes,
-            })
-            .collect())
+        Ok(images.into_iter().map(image_info).collect())
     }
 
     fn capacity(&self) -> Result<CapacityInfo> {
@@ -121,11 +125,7 @@ impl Backend for HostBackend {
             .into_iter()
             .find(|item| item.name == *image)
             .ok_or_else(|| Error::NotFound(format!("image {}", image.as_str())))?;
-        Ok(ImageInfo {
-            name: saved.name.as_str().to_owned(),
-            guest_os: map_guest_os(saved.guest.os),
-            disk_bytes: saved.disk_bytes,
-        })
+        Ok(image_info(saved))
     }
 
     fn configure(
@@ -165,6 +165,12 @@ impl Backend for HostBackend {
     }
 
     fn begin_linux_install(&self, install: Arc<Install>) -> Result<()> {
+        #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+        if install.image() == sheprd_machine_host::install::sandbox::IMAGE_ID {
+            return Err(Error::Unsupported(
+                "Sandboxes on macOS require Apple silicon".into(),
+            ));
+        }
         std::thread::Builder::new()
             .name("broker-linux-install".into())
             .spawn(move || {
@@ -213,7 +219,6 @@ impl Backend for HostBackend {
 fn provision_linux(install: &Install) -> sheprd_machine_host::Result<std::path::PathBuf> {
     use sheprd_machine_host::install;
     let on_stage = |stage| install.set_stage(stage);
-    #[cfg(target_os = "linux")]
     if install.image() == install::sandbox::IMAGE_ID {
         return install::sandbox::provision(install.machine(), &install.counter, on_stage);
     }
@@ -390,4 +395,25 @@ fn is_vm_process_name(name: &std::ffi::OsStr) -> bool {
     ]
     .iter()
     .any(|candidate| name == std::ffi::OsStr::new(candidate))
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+    use super::*;
+    use sheprd_machine_host::metadata::GuestMetadata;
+
+    #[test]
+    fn only_a_sandbox_image_is_listed_as_a_sandbox() -> Result<()> {
+        let mut image = Image {
+            name: Name::try_from("template".to_owned())?,
+            guest: GuestMetadata::linux_apple_efi(None, false),
+            disk_bytes: 512,
+        };
+        assert!(!image_info(image.clone()).sandbox);
+        image.guest.boot = BootMetadata::LinuxFirecracker;
+        let listed = image_info(image);
+        assert!(listed.sandbox);
+        assert_eq!(listed.guest_os, GuestOs::Linux);
+        Ok(())
+    }
 }

@@ -194,7 +194,11 @@ impl AppView {
         let on_quit = match &snapshot.settings {
             Some(settings) => setting(
                 "When I quit",
-                "What happens to machines that are running.",
+                if cfg!(target_os = "macos") {
+                    "Suspend shuts down headless sandboxes and saves desktop sessions."
+                } else {
+                    "What happens to machines that are running."
+                },
                 self.choices(
                     "on-quit",
                     &[
@@ -423,7 +427,7 @@ impl AppView {
             ))
             .child(self.switch_row(
                 "Run commands and copy files",
-                "Without it they still use the screen, mouse, and keyboard.",
+                "Agents need this for sandboxes. Desktop input works without it.",
                 rules.run_commands,
                 |allowed| change(SettingsChange::RunCommands { allowed }),
                 colors,

@@ -69,6 +69,7 @@ impl MockBackend {
             ImageInfo {
                 name: "macos-base".into(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 disk_bytes: 15_000_000_000,
             },
         );
@@ -181,6 +182,7 @@ impl Backend for MockBackend {
         let info = ImageInfo {
             name: image.as_str().into(),
             guest_os: GuestOs::Macos,
+            sandbox: false,
             disk_bytes: 15_000_000_000,
         };
         self.images

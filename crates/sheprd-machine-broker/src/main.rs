@@ -105,7 +105,21 @@ fn print_usage() {
   sheprd-machine-broker sandbox new [NAME] [--socket PATH] [--json]\n\
   sheprd-machine-broker sandbox run NAME [--socket PATH] -- COMMAND [ARG...]\n\
   sheprd-machine-broker sandbox stop|delete NAME [--socket PATH]\n\
-    Linux only: a headless Firecracker microVM with no network.\n\
+  sheprd-machine-broker sandbox list|templates [--json]\n\
+  sheprd-machine-broker sandbox template STOPPED_NAME TEMPLATE [--json]\n\
+  sheprd-machine-broker sandbox clone TEMPLATE NEW_NAME [--json]\n\
+  sheprd-machine-broker sandbox task TEMPLATE [REPO] [--json] -- COMMAND [ARG...]\n\
+    A task runs in a disposable clone. With REPO it prints a patch for review.\n\
+  sheprd-machine-broker sandbox import NAME [REPO] [--json]\n\
+  sheprd-machine-broker sandbox diff NAME [--json]\n\
+  sheprd-machine-broker sandbox remote HOST SOCKET SUBCOMMAND [ARGS...]\n\
+    Use --socket PATH before -- to select a broker. Sandboxes start offline.\n\
+  Broker environment: SHEPRD_DESKTOP_SLOTS and SHEPRD_SANDBOX_SLOTS (0..32),\n\
+    SHEPRD_SANDBOX_POOL=TEMPLATE:COUNT (1..4), SHEPRD_SANDBOX_SNAPSHOTS=1 (Linux).\n\
+  Linux host controls (see each subcommand with --help):\n\
+  sheprd-machine-broker sandbox network NAME [offline|restricted DOMAIN...|public|private IPv4:PORT...]\n\
+  sheprd-machine-broker sandbox forward NAME GUEST_PORT [--local-port PORT] [--json]\n\
+  sheprd-machine-broker sandbox credential NAME --scoped-stdin --ttl SECONDS -- /absolute/command [ARG...]\n\
   sheprd-machine-broker token create --label LABEL [--kind agent|automation] [--tokens PATH]\n\
   sheprd-machine-broker token list [--tokens PATH] [--json]\n\
   sheprd-machine-broker token revoke ID [--tokens PATH]\n\
@@ -245,8 +259,11 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
         None
     };
 
+    // Keep exclusive ownership of the socket through pool cleanup.
+    let pool = engine.sandbox_pool();
     shutdown.serve_until(move || {
         drop(http_handle);
+        drop(pool);
         handle.shutdown();
     });
     Ok(())

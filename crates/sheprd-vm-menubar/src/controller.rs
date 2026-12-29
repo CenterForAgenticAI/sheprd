@@ -3,6 +3,8 @@
 //! and periodic state polling — completely off the UI thread.
 
 mod machine_ops;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod resources;
 mod worker;
 
 use crate::{

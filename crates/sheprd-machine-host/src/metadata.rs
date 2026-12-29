@@ -118,8 +118,8 @@ pub enum BootMetadata {
         #[serde(default)]
         agent_transport: AgentTransport,
     },
-    /// A headless sandbox in a Firecracker microVM on Linux. Its writable disk
-    /// is layered over the shared base its image identity names.
+    /// A headless Linux sandbox. Keep the original on-disk name for both
+    /// Firecracker and Virtualization.framework. They use the same disk layout.
     LinuxFirecracker,
 }
 
@@ -187,9 +187,7 @@ impl GuestMetadata {
         }
     }
 
-    /// Metadata for a headless Linux sandbox in a Firecracker microVM, layered
-    /// over the shared base `image` names.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Metadata for a headless Linux sandbox layered over the shared base `image` names.
     pub fn linux_sandbox(arch: GuestArch, image: ImageIdentity) -> Self {
         Self {
             version: METADATA_VERSION,

@@ -234,6 +234,7 @@ impl<B: Backend> BrokerEngine<B> {
         // any disposable clone to persistent so lease expiry or release can
         // never delete its disk or saved state behind the user's back.
         let (disposable, source_image, outcome) = if keep.machine && prev_disposable {
+            guard.pool.deleted(&canonical);
             guard.disposable_machines.remove(&canonical);
             (false, None, "ok (preserved)")
         } else if keep.machine {

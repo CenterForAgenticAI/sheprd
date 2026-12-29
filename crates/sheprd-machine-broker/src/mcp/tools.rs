@@ -199,7 +199,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_images",
             "List golden VM images",
-            "Lists reusable golden VM images available for copy-on-write cloning via vm_claim.",
+            "Lists images for vm_claim. Images marked sandbox are headless templates. Claim a disposable clone, use vm_start and vm_exec, then vm_release to delete it.",
             Effect::Read,
             json!({}),
             &[],

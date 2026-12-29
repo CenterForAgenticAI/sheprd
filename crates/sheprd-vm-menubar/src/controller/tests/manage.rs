@@ -2,7 +2,10 @@
 //! embedded broker over machines in memory.
 
 use super::*;
-use crate::{model::CAN_SUSPEND, prefs::Pref};
+use crate::{
+    model::{CAN_SUSPEND, CloneMode},
+    prefs::Pref,
+};
 use sheprd_machine_broker_client::{
     Client,
     protocol::{ClaimTarget, LeaseId, LeasePolicy, OnQuit, Owner, OwnerKind, SettingsChange},
@@ -16,6 +19,9 @@ use std::{
 struct Disks {
     machines: BTreeMap<String, MachineState>,
     images: Vec<String>,
+    sandbox: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    settings: sheprd_machine_host::Settings,
     /// Machines that may run besides the first.
     more_slots: u32,
 }
@@ -46,14 +52,14 @@ impl Shelf {
 
 impl Backend for Shelf {
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
-        Ok(self
-            .disks()
+        let disks = self.disks();
+        Ok(disks
             .machines
             .iter()
             .map(|(name, state)| BackendMachine {
                 name: name.clone(),
                 guest_os: GuestOs::Macos,
-                sandbox: false,
+                sandbox: disks.sandbox,
                 state: state.clone(),
                 saved: false,
                 ready: false,
@@ -63,11 +69,12 @@ impl Backend for Shelf {
     }
 
     fn list_images(&self) -> Result<Vec<ImageInfo>> {
-        Ok(self
-            .disks()
+        let disks = self.disks();
+        Ok(disks
             .images
             .iter()
             .map(|name| ImageInfo {
+                sandbox: disks.sandbox,
                 name: name.clone(),
                 guest_os: GuestOs::Macos,
                 disk_bytes: 0,
@@ -106,6 +113,7 @@ impl Backend for Shelf {
     fn save_image(&self, _machine: &Name, image: &Name) -> Result<ImageInfo> {
         self.disks().images.push(image.to_string());
         Ok(ImageInfo {
+            sandbox: self.disks().sandbox,
             name: image.to_string(),
             guest_os: GuestOs::Macos,
             disk_bytes: 0,
@@ -115,6 +123,21 @@ impl Backend for Shelf {
     fn delete_image(&self, image: &Name) -> Result<()> {
         self.disks().images.retain(|name| name != image.as_str());
         Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn configure(
+        &self,
+        _: &Name,
+        patch: sheprd_machine_host::Patch,
+    ) -> Result<sheprd_machine_host::Settings> {
+        let mut disks = self.disks();
+        if !disks.sandbox {
+            return Err(unsupported());
+        }
+        assert_eq!(patch.display, None);
+        disks.settings = patch.apply(disks.settings);
+        Ok(disks.settings)
     }
 
     fn start(&self, name: &Name) -> Result<MachineState> {
@@ -208,7 +231,11 @@ impl Bench {
         self.run(MenuAction::CreateVm {
             image: "base".into(),
             name: name.into(),
-            keep,
+            mode: if keep {
+                CloneMode::Keep
+            } else {
+                CloneMode::Temporary
+            },
         })
     }
 
@@ -451,7 +478,7 @@ fn quitting_waits_for_a_machine_that_is_starting() {
     bench.controller.dispatch(MenuAction::CreateVm {
         image: "base".into(),
         name: "dev".into(),
-        keep: true,
+        mode: CloneMode::Keep,
     });
     bench
         .controller
@@ -467,7 +494,7 @@ fn quitting_waits_for_a_machine_that_is_starting() {
     let late = bench.controller.dispatch(MenuAction::CreateVm {
         image: "base".into(),
         name: "late".into(),
-        keep: true,
+        mode: CloneMode::Keep,
     });
     let out = bench.controller.dispatch(MenuAction::EmergencyDisconnect);
     while !(bench.controller.is_done(late) && bench.controller.is_done(out)) {
@@ -524,4 +551,99 @@ fn input_stops_as_soon_as_someone_else_takes_over() {
 
     leases.forget("dev", &lease);
     assert_eq!(leases.get("dev"), None);
+}
+
+#[test]
+fn a_template_makes_a_stopped_sandbox_without_holding_its_lease() {
+    let bench = Bench::new();
+    bench.shelf.disks().sandbox = true;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mut disks = bench.shelf.disks();
+        disks.settings.cpus = 2;
+        disks.settings.memory_gib = 2;
+    }
+    let action = MenuAction::CreateVm {
+        image: "base".into(),
+        name: "build".into(),
+        mode: CloneMode::Sandbox,
+    };
+    bench.run(action);
+    let machine = &bench.controller.snapshot().machines[0];
+    assert!(machine.sandbox && !machine.disposable);
+    assert_eq!(machine.state, MachineState::Stopped);
+    assert!(machine.driver.is_none());
+    bench.run(MenuAction::DuplicateVm {
+        name: "build".into(),
+        new_name: "copy".into(),
+    });
+    bench.run(MenuAction::SaveImage {
+        machine: "copy".into(),
+        image: "ci".into(),
+    });
+    assert!(
+        bench
+            .controller
+            .snapshot()
+            .images
+            .iter()
+            .any(|i| i.name == "ci" && i.sandbox)
+    );
+    bench.run(MenuAction::StartVm("build".into()));
+    bench.run(MenuAction::StopVm {
+        name: "build".into(),
+        force: false,
+    });
+    bench.run(MenuAction::DeleteVm("build".into()));
+    assert_eq!(bench.machines(), [is("copy", false)]);
+}
+
+#[test]
+fn a_replaced_sandbox_template_never_starts_or_keeps_a_desktop() {
+    let bench = Bench::new();
+    let ticket = bench.controller.dispatch(MenuAction::CreateVm {
+        image: "base".into(),
+        name: "build".into(),
+        mode: CloneMode::Sandbox,
+    });
+    wait_until("template changed", || bench.controller.is_done(ticket));
+    assert!(bench.controller.feedback().unwrap().failed);
+    assert!(bench.machines().is_empty());
+    assert!(!bench.shelf.waiting.load(Ordering::SeqCst));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn sandbox_resources_preserve_other_settings_and_never_preempt_an_agent() {
+    use sheprd_machine_host::Patch;
+    let bench = Bench::new();
+    bench.shelf.disks().sandbox = true;
+    let (mut agent, lease) = agent_on(&bench, "build");
+    let work = |patch| bench.controller.sandbox_resources("build".into(), patch)();
+    let busy = work(Patch::default()).unwrap_err();
+    assert_eq!(
+        busy.broker_code(),
+        Some(sheprd_machine_broker_client::protocol::ErrorCode::Busy)
+    );
+    agent.release(&lease).unwrap();
+    let (_, memory) = work(Patch::default()).unwrap();
+    assert_eq!(
+        work(Patch {
+            cpus: Some(3),
+            ..Patch::default()
+        })
+        .unwrap(),
+        (3, memory)
+    );
+    assert_eq!(work(Patch::default()).unwrap(), (3, memory));
+    bench.shelf.disks().sandbox = false;
+    assert!(
+        work(Patch {
+            cpus: Some(6),
+            ..Patch::default()
+        })
+        .is_err()
+    );
+    assert_eq!(bench.shelf.disks().settings.cpus, 3);
+    assert!(agent.list_machines().unwrap()[0].driver.is_none());
 }

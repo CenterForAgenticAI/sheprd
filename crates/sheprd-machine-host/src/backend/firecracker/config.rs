@@ -11,10 +11,10 @@ const MAX_CPUS: u16 = 32;
 /// journal alone, as the disk is read-only. The shell command after `--`
 /// unpacks the tools disk and becomes its `init`, so the base is as Ubuntu
 /// published it.
-const BOOT_ARGS: &str = "console=ttyS0 loglevel=4 reboot=k panic=1 random.trust_cpu=on \
+const BOOT_PREFIX: &str = "console=ttyS0 loglevel=4 reboot=k panic=1 random.trust_cpu=on \
 root=/dev/vda1 ro rootflags=noload init=/bin/sh -- -c \
 \"mount -t tmpfs -o mode=755 tmpfs /run && mkdir /run/sheprd && \
-tar -xf /dev/vdb -C /run/sheprd && exec /run/sheprd/init\"";
+tar -xf /dev/vdb -C /run/sheprd && exec /run/sheprd/init";
 
 /// The files a sandbox boots from.
 pub struct Disks<'a> {
@@ -27,6 +27,19 @@ pub struct Disks<'a> {
 /// Firecracker's configuration file. The order of the drives is the order
 /// the guest names them in: `vda`, `vdb`, `vdc`.
 pub fn build(disks: &Disks<'_>, settings: &Settings, agent: &Path) -> Result<Vec<u8>> {
+    build_with_args(disks, settings, agent, "")
+}
+
+pub(super) fn template(disks: &Disks<'_>, settings: &Settings, agent: &Path) -> Result<Vec<u8>> {
+    build_with_args(disks, settings, agent, " template")
+}
+
+fn build_with_args(
+    disks: &Disks<'_>,
+    settings: &Settings,
+    agent: &Path,
+    init_args: &str,
+) -> Result<Vec<u8>> {
     let drive = |id: &str, path: &Path, read_only: bool| -> Result<serde_json::Value> {
         Ok(json!({
             "drive_id": id,
@@ -38,7 +51,7 @@ pub fn build(disks: &Disks<'_>, settings: &Settings, agent: &Path) -> Result<Vec
     let config = json!({
         "boot-source": {
             "kernel_image_path": text(disks.kernel)?,
-            "boot_args": BOOT_ARGS,
+            "boot_args": format!("{BOOT_PREFIX}{init_args}\""),
         },
         "drives": [
             drive("base", disks.base, true)?,
@@ -56,7 +69,7 @@ pub fn build(disks: &Disks<'_>, settings: &Settings, agent: &Path) -> Result<Vec
     serde_json::to_vec_pretty(&config).map_err(|error| Error::Framework(error.to_string()))
 }
 
-fn text(path: &Path) -> Result<&str> {
+pub(super) fn text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| {
         Error::Framework(format!(
             "Firecracker needs a UTF-8 path, not {}",

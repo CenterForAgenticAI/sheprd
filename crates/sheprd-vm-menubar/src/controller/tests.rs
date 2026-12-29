@@ -10,7 +10,10 @@ use crate::{
 use sheprd_machine_broker::{Backend, BackendMachine, Error, Result, install::Install};
 use sheprd_machine_broker_client::{
     agent::Request as AgentRequest,
-    protocol::{CapacityInfo, GuestOs, ImageInfo, MachineState},
+    protocol::{
+        CapacityInfo, DEFAULT_LINUX_IMAGE, GuestOs, ImageInfo, MACOS_INSTALL, MachineState,
+        SANDBOX_IMAGE,
+    },
 };
 use sheprd_machine_host::Name;
 use std::{
@@ -349,7 +352,7 @@ fn wait_for(controller: &MenuController, what: &str, done: impl Fn(&BrokerSnapsh
 /// The install row is the only word on a Linux install: starting one or
 /// stopping it leaves no message behind once the install has ended.
 #[test]
-fn install_messages_end_with_the_install() {
+fn sandbox_and_desktop_install_messages_end_with_the_install() {
     let dir = TempDir::new().unwrap();
     let config = ControllerConfig {
         socket_path: dir.path().join("broker.sock"),
@@ -374,7 +377,7 @@ fn install_messages_end_with_the_install() {
     };
 
     controller.dispatch(MenuAction::InstallMachine {
-        macos: false,
+        image: DEFAULT_LINUX_IMAGE.into(),
         name: "dev".into(),
     });
     wait_for(&controller, "install row", |snap| {
@@ -388,10 +391,23 @@ fn install_messages_end_with_the_install() {
     assert_eq!(controller.snapshot().notice, None);
 
     controller.dispatch(MenuAction::InstallMachine {
-        macos: true,
+        image: SANDBOX_IMAGE.into(),
+        name: "build".into(),
+    });
+    wait_for(&controller, "sandbox install", |snap| {
+        snap.install
+            .as_ref()
+            .is_some_and(|install| install.machine == "build" && install.image == SANDBOX_IMAGE)
+    });
+    assert_eq!(last().image(), SANDBOX_IMAGE);
+    last().finish(Ok(()));
+    wait_for(&controller, "sandbox made", |snap| snap.install.is_none());
+
+    controller.dispatch(MenuAction::InstallMachine {
+        image: MACOS_INSTALL.into(),
         name: "qa".into(),
     });
-    wait_for(&controller, "second install row", |snap| {
+    wait_for(&controller, "macOS install row", |snap| {
         snap.install.is_some()
     });
     controller.dispatch(MenuAction::CancelInstall);

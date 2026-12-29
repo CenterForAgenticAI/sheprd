@@ -1,6 +1,6 @@
-//! Making Firecracker sandboxes. Every sandbox shares one read-only base,
+//! Making headless Linux sandboxes. Every sandbox shares one read-only base,
 //! made once from pinned files: Ubuntu's cloud image, which desktop machines
-//! start from too, the kernel Ubuntu publishes beside it, and Firecracker.
+//! start from too, the kernel Ubuntu publishes beside it, and, on Linux, Firecracker.
 //! A sandbox of its own is then little more than an empty disk.
 
 use super::{
@@ -31,6 +31,7 @@ const SMALL_ROOM: u64 = 200_000_000;
 /// More than any kernel or Firecracker takes once unpacked.
 const MAX_UNPACKED: u64 = 256 << 20;
 
+#[cfg(target_os = "linux")]
 const FIRECRACKER: &str = "firecracker";
 const KERNEL: &str = "kernel";
 const BASE_DISK: &str = "base.img";
@@ -51,13 +52,16 @@ struct Release {
     version: &'static str,
     ubuntu: &'static linux::CatalogEntry,
     kernel: Pinned,
+    #[cfg(target_os = "linux")]
     firecracker: Pinned,
     /// Firecracker's path within its archive.
+    #[cfg(target_os = "linux")]
     program: &'static str,
 }
 
 /// Newest first for each architecture.
-const RELEASES: [Release; 2] = [
+const RELEASES: &[Release] = &[
+    #[cfg(target_os = "linux")]
     Release {
         version: "24.04.5-20261017-fc1.19.0",
         ubuntu: &linux::UBUNTU_WAYLAND_AMD64,
@@ -74,18 +78,23 @@ const RELEASES: [Release; 2] = [
         program: "release-v1.19.0-x86_64/firecracker-v1.19.0-x86_64",
     },
     Release {
+        #[cfg(target_os = "linux")]
         version: "24.04.5-20261017-fc1.19.0",
+        #[cfg(target_os = "macos")]
+        version: "24.04.5-20261017-vz",
         ubuntu: &linux::UBUNTU_WAYLAND_ARM64,
         kernel: Pinned {
             file: "sandbox-kernel-arm64-24.04.5-20261017",
             url: "https://cloud-images.ubuntu.com/noble/20261017/unpacked/noble-server-cloudimg-arm64-vmlinuz-generic",
             sha256: "353bab8eeaad9caf931dd85fd7a7bf8800d2669d759c0369ffaba7abc03a7aff",
         },
+        #[cfg(target_os = "linux")]
         firecracker: Pinned {
             file: "firecracker-v1.19.0-aarch64.tgz",
             url: "https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-aarch64.tgz",
             sha256: "73ff6d342a3a318c8c233325dbcbc422ee40713ea174d53c190bf76cd2f6d19d",
         },
+        #[cfg(target_os = "linux")]
         program: "release-v1.19.0-aarch64/firecracker-v1.19.0-aarch64",
     },
 ];
@@ -113,6 +122,7 @@ impl Release {
 /// The files every sandbox of one release shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Base {
+    #[cfg(target_os = "linux")]
     pub firecracker: PathBuf,
     pub kernel: PathBuf,
     pub disk: PathBuf,
@@ -149,6 +159,7 @@ impl Base {
 
     fn in_folder(folder: &Path) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
             firecracker: folder.join(FIRECRACKER),
             kernel: folder.join(KERNEL),
             disk: folder.join(BASE_DISK),
@@ -156,9 +167,14 @@ impl Base {
     }
 
     fn is_whole(&self) -> bool {
-        [&self.firecracker, &self.kernel, &self.disk]
-            .iter()
-            .all(|file| file.is_file())
+        [
+            #[cfg(target_os = "linux")]
+            &self.firecracker,
+            &self.kernel,
+            &self.disk,
+        ]
+        .iter()
+        .all(|file| file.is_file())
     }
 }
 
@@ -221,8 +237,10 @@ fn make_base(
         .downloads
         .join(linux::download_filename(release.ubuntu));
     let kernel = folders.downloads.join(release.kernel.file);
+    #[cfg(target_os = "linux")]
     let archive = folders.downloads.join(release.firecracker.file);
     let files = [
+        #[cfg(target_os = "linux")]
         (
             &archive,
             release.firecracker.url,
@@ -259,9 +277,11 @@ fn make_base(
     forget_abandoned(&folders.bases);
     let staging = staging_in(&folders.bases)?;
     let base = Base::in_folder(staging.path());
+    #[cfg(target_os = "linux")]
     unpack_program(&archive, release.program, &base.firecracker)?;
     unpack_kernel(&kernel, &base.kernel)?;
     qcow2::convert_to_raw(&ubuntu, &base.disk, 0, &counter.cancel)?;
+    #[cfg(target_os = "linux")]
     set_mode(&base.firecracker, 0o555)?;
     set_mode(&base.kernel, 0o444)?;
     set_mode(&base.disk, 0o444)?;
@@ -273,9 +293,9 @@ fn make_base(
     fs::rename(staging.path(), &target).map_err(|source| store::write_error(&target, source))?;
     let _ = staging.keep();
     // The Ubuntu image stays for the next desktop machine.
-    for file in [&archive, &kernel] {
-        let _ = fs::remove_file(file);
-    }
+    #[cfg(target_os = "linux")]
+    let _ = fs::remove_file(archive);
+    let _ = fs::remove_file(kernel);
     Ok(())
 }
 
@@ -322,6 +342,7 @@ fn staging_in(root: &Path) -> Result<tempfile::TempDir> {
 }
 
 /// Takes Firecracker alone out of its release archive.
+#[cfg(target_os = "linux")]
 fn unpack_program(archive: &Path, program: &str, target: &Path) -> Result<(), Error> {
     let unreadable = |source| file_error(archive, source);
     let file = File::open(archive).map_err(unreadable)?;
@@ -338,7 +359,7 @@ fn unpack_program(archive: &Path, program: &str, target: &Path) -> Result<(), Er
 }
 
 /// Copies the kernel, unpacked if it is compressed: Ubuntu compresses the
-/// ARM one as a whole, and Firecracker only boots a plain one.
+/// ARM one as a whole. Both hosts need the uncompressed kernel image.
 fn unpack_kernel(source: &Path, target: &Path) -> Result<(), Error> {
     let unreadable = |error| file_error(source, error);
     let mut start = Vec::new();
@@ -377,5 +398,5 @@ fn cancelled(counter: &Counter) -> Result<()> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_arch = "aarch64")))]
 mod tests;

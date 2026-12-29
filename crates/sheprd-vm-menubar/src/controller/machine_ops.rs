@@ -1,6 +1,9 @@
 //! Machine operations that can take a while, each run on a thread of its own.
 
-use crate::{activity::BUTTON_OWNER, model::MenuAction};
+use crate::{
+    activity::BUTTON_OWNER,
+    model::{CloneMode, MenuAction},
+};
 use sheprd_machine_broker::{Backend, BrokerEngine};
 use sheprd_machine_broker_client::{
     Client,
@@ -54,7 +57,7 @@ pub(super) fn human_owner() -> Owner {
 }
 
 /// The person for as long as one button's work takes.
-fn button_owner() -> Owner {
+pub(super) fn button_owner() -> Owner {
     Owner {
         id: BUTTON_OWNER.into(),
         ..human_owner()
@@ -81,7 +84,7 @@ pub(super) fn run<B: Backend + 'static>(
                 force,
             })
         }
-        MenuAction::CreateVm { image, name, keep } => create(caller, image, name, keep),
+        MenuAction::CreateVm { image, name, mode } => create(caller, image, name, mode),
         MenuAction::DeleteVm(name) => delete(caller, held, name),
         MenuAction::DuplicateVm { name, new_name } => {
             let request = |lease_id| Request::Fork {
@@ -168,19 +171,28 @@ fn create<B: Backend + 'static>(
     caller: &Caller<B>,
     image: String,
     name: String,
-    keep: bool,
+    mode: CloneMode,
 ) -> Outcome {
     let made = caller.call(Request::CreateMachine {
         owner: human_owner(),
         image,
         name: name.clone(),
-        disposable: !keep,
+        disposable: mode != CloneMode::Keep,
         ttl_seconds: Some(HUMAN_LEASE_TTL_SECONDS),
     })?;
     let Reply::Claimed { lease } = made else {
         return Err("unexpected reply to create_machine".into());
     };
     let lease_id = lease.lease_id;
+    if mode == CloneMode::Sandbox {
+        // A template may have been replaced since it was selected. Keep
+        // the disk only after the broker confirms the new machine's kind.
+        let kept = keep_sandbox(caller, &name);
+        let released = caller.call(Request::Release { lease_id });
+        let done = kept?;
+        released?;
+        return Ok(done);
+    }
     let room = matches!(
         caller.call(Request::Capacity),
         Ok(Reply::Capacity { capacity }) if capacity.available > 0
@@ -195,7 +207,7 @@ fn create<B: Backend + 'static>(
         Some(Err(error)) => format!("Made {name}, but it did not start: {error}"),
         None => format!("Made {name}. Start it when a slot is free."),
     };
-    if keep {
+    if mode == CloneMode::Keep {
         let _ = caller.call(Request::Release { lease_id });
         return Ok(Done::said(notice));
     }
@@ -204,6 +216,21 @@ fn create<B: Backend + 'static>(
         notice,
         lease: Some((name, lease_id)),
     })
+}
+
+fn keep_sandbox<B: Backend + 'static>(caller: &Caller<B>, name: &str) -> Outcome {
+    if let Reply::Machines { machines } = caller.call(Request::ListMachines)?
+        && machines.iter().any(|m| m.name == name && m.sandbox)
+        && let Reply::Machine { machine } = caller.call(Request::KeepMachine {
+            owner: human_owner(),
+            machine: name.to_owned(),
+        })?
+        && machine.sandbox
+        && !machine.disposable
+    {
+        return Ok(Done::said(format!("Made sandbox {name}")));
+    }
+    Err("The selected template no longer makes a sandbox".to_owned())
 }
 
 fn delete<B: Backend + 'static>(

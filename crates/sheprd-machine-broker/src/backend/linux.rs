@@ -1,6 +1,7 @@
 //! Linux runtime adapter backed by `sheprd-machine-host`: desktop machines in
 //! QEMU/KVM, and sandboxes in Firecracker.
 
+mod network;
 mod sandbox;
 
 use crate::{Error, Result};
@@ -56,21 +57,21 @@ struct RunningQemu {
 
 enum Running {
     Qemu(RunningQemu),
-    Sandbox(Sandbox),
+    Sandbox(network::Network, Sandbox),
 }
 
 impl Running {
     fn is_live(&self) -> bool {
         match self {
             Self::Qemu(vm) => vm.process.try_exit_status().is_none(),
-            Self::Sandbox(sandbox) => sandbox.is_running(),
+            Self::Sandbox(_, sandbox) => sandbox.is_running(),
         }
     }
 
     fn transport(&self) -> ResolvedTransport {
         match self {
             Self::Qemu(vm) => vm.transport.clone(),
-            Self::Sandbox(sandbox) => ResolvedTransport::Sandbox(sandbox.agent().clone()),
+            Self::Sandbox(_, sandbox) => ResolvedTransport::Sandbox(sandbox.agent().clone()),
         }
     }
 }
@@ -109,10 +110,11 @@ impl LinuxRuntime {
         let folder = store::folder(name)?;
         if metadata::read_in(&folder)?.boot == BootMetadata::LinuxFirecracker {
             let sandbox = Sandbox::start(name)?;
+            let network = network::Network::start(name, sandbox.agent())?;
             self.running
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(name.as_str().to_owned(), Running::Sandbox(sandbox));
+                .insert(name.as_str().to_owned(), Running::Sandbox(network, sandbox));
             return Ok(MachineState::Running);
         }
         let bundle = configuration::Bundle::read(name)?;
@@ -179,7 +181,8 @@ impl LinuxRuntime {
             .remove(name.as_str());
         let vm = match vm {
             None => return Ok(MachineState::Stopped),
-            Some(Running::Sandbox(sandbox)) => {
+            Some(Running::Sandbox(network, sandbox)) => {
+                drop(network);
                 sandbox::stop(name, sandbox, force, GRACEFUL_STOP_TIMEOUT);
                 return Ok(MachineState::Stopped);
             }

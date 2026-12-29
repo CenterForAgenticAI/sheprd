@@ -20,10 +20,16 @@ const MAX_ANSWER: usize = 32;
 /// Connects to the agent behind `socket`. It returns an error while the guest
 /// is not listening yet.
 pub fn connect(socket: &Path) -> io::Result<UnixStream> {
+    connect_port(socket, PORT)
+}
+
+pub(super) fn connect_port(socket: &Path, port: u32) -> io::Result<UnixStream> {
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(CONNECT_TIMEOUT))?;
     stream.set_write_timeout(Some(CONNECT_TIMEOUT))?;
-    writeln!(stream, "CONNECT {PORT}")?;
+    // Firecracker parses the connect line on the first readable event.
+    // Formatting directly into the stream can split it across writes.
+    stream.write_all(format!("CONNECT {port}\n").as_bytes())?;
     // One byte at a time: what follows the line is the agent's.
     let mut answer = Vec::new();
     let mut byte = [0];

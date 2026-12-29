@@ -84,6 +84,11 @@ impl<B: Backend> BrokerEngine<B> {
             replace_private_file(&path, &json)?;
         }
         let mut state = self.lock_state();
+        if !settings.agents.make_machines
+            || (settings.agents.keep_slot_for_person && !state.settings.agents.keep_slot_for_person)
+        {
+            while state.retire_idle().is_some() {}
+        }
         state.settings = settings;
         state.settings_problem = None;
         state.shorten_agent_leases(now);
@@ -149,7 +154,7 @@ impl LeaseState {
     pub(super) fn kept_for_person(
         &self,
         kind: OwnerKind,
-        machine: Option<&str>,
+        sandbox: bool,
         capacity: &CapacityInfo,
         machines: &[BackendMachine],
     ) -> bool {
@@ -169,7 +174,7 @@ impl LeaseState {
         };
         let held = machines
             .iter()
-            .filter(|item| Some(item.name.as_str()) != machine)
+            .filter(|item| item.sandbox == sandbox)
             .filter(|item| item.state.is_live() || self.starting_machines.contains(&item.name))
             .filter(|item| theirs(&item.name))
             .count();

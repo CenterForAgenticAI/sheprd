@@ -9,3 +9,6 @@ mod child;
 pub mod firecracker;
 #[cfg(target_os = "linux")]
 pub mod kvm;
+#[cfg(target_os = "macos")]
+#[path = "backend/firecracker/tools.rs"]
+mod sandbox_tools;

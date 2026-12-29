@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod process;
+mod snapshot;
 mod tools;
 pub mod vsock;
 
@@ -62,20 +63,20 @@ impl Sandbox {
         let tools = runtime.dir.join("tools.tar");
         tools::write(&tools, name, &identity)
             .map_err(|source| store::write_error(&tools, source))?;
-        let config = runtime.dir.join("vm.json");
-        let text = config::build(
-            &config::Disks {
-                kernel: &base.kernel,
-                base: &base.disk,
-                tools: &tools,
-                own: &disk,
-            },
-            &settings,
-            &runtime.agent_sock,
-        )?;
-        fs::write(&config, text).map_err(|source| store::write_error(&config, source))?;
-
-        let process = FirecrackerProcess::spawn(&base.firecracker, &config, &runtime.dir)?;
+        let disks = config::Disks {
+            kernel: &base.kernel,
+            base: &base.disk,
+            tools: &tools,
+            own: &disk,
+        };
+        let process = if snapshot::enabled(&settings) {
+            snapshot::start(&base.firecracker, &disks, &settings, &runtime)?
+        } else {
+            let config = runtime.dir.join("vm.json");
+            let text = config::build(&disks, &settings, &runtime.agent_sock)?;
+            fs::write(&config, text).map_err(|source| store::write_error(&config, source))?;
+            FirecrackerProcess::spawn(&base.firecracker, &config, &runtime.dir)?
+        };
         vsock::wait(&runtime.agent_sock, BOOT_TIMEOUT, || process.exited())?;
         Ok(Self {
             process,

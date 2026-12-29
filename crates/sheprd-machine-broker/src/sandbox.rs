@@ -1,12 +1,21 @@
-//! `sheprd-machine-broker sandbox`: a person making and using Firecracker
+//! `sheprd-machine-broker sandbox`: making and using headless
 //! sandboxes from a shell, through the running broker.
+
+mod credential;
+mod forward;
+#[cfg(target_os = "linux")]
+mod network;
+#[cfg(unix)]
+mod remote;
+mod template;
+mod workspace;
 
 use super::{Options, parse_options, resolve_socket};
 use sheprd_machine_broker_client::{
     Client,
     protocol::{
-        ClaimTarget, InstallInfo, InstallPhase, LeasePolicy, MAX_EXEC_TIMEOUT_MS, MachineInfo,
-        Owner, OwnerKind, Reply, Request, SANDBOX_IMAGE,
+        ClaimTarget, InstallInfo, InstallPhase, LeaseId, LeaseInfo, LeasePolicy,
+        MAX_EXEC_TIMEOUT_MS, MachineInfo, Owner, OwnerKind, Reply, Request, SANDBOX_IMAGE,
     },
 };
 use std::{
@@ -21,17 +30,35 @@ const NO_STATUS: u8 = 124;
 
 pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
     let Some((action, rest)) = args.split_first() else {
-        return Err("sandbox requires a subcommand: new, run, stop, or delete".into());
+        return Err("sandbox requires a subcommand. See sheprd-machine-broker --help".into());
     };
-    // Everything after the name, or after `--`, is the guest's command, so
+    match action.as_str() {
+        "--help" | "-h" | "help" => {
+            super::print_usage();
+            return Ok(ExitCode::SUCCESS);
+        }
+        "credential" => return credential::run(rest),
+        "forward" => return forward::run(rest),
+        #[cfg(target_os = "linux")]
+        "network" => return network::run(rest),
+        #[cfg(unix)]
+        "remote" => return remote::run(rest),
+        _ => {}
+    }
+    // Everything after `--` is the guest's command, so
     // its options are not read as this program's.
     let (own, command) = match action.as_str() {
-        "run" => split_command(rest),
+        "run" | "task" => split_command(rest),
         _ => (rest, &[][..]),
     };
     let opts = parse_options(own)?;
     let mut client = connect(&opts)?;
     match action.as_str() {
+        "import" | "diff" => workspace::run(action, &mut client, &opts),
+        "list" | "templates" => template::list(&mut client, &opts, action == "templates"),
+        "template" => template::save(&mut client, &opts),
+        "clone" => template::clone_named(&mut client, &opts),
+        "task" => template::task(&mut client, &opts, command),
         "new" => new(&mut client, &opts),
         "run" => exec(&mut client, only_name(&opts)?, command),
         "stop" => stop(&mut client, only_name(&opts)?),
@@ -67,9 +94,6 @@ fn person() -> Result<Owner, String> {
 
 /// Makes a sandbox, saying how far it is while the first one downloads.
 fn new(client: &mut Client, opts: &Options) -> Result<ExitCode, String> {
-    if !cfg!(target_os = "linux") {
-        return Err("sandboxes need a Linux computer with KVM".into());
-    }
     let name = match opts.positional.as_slice() {
         [] => None,
         [name] => Some(name.clone()),
@@ -92,12 +116,13 @@ fn new(client: &mut Client, opts: &Options) -> Result<ExitCode, String> {
     }
     // An install someone dismissed or replaced is not listed either. Asked
     // anew, as the machine may have come after the last answer's list.
-    if find(client, &started.machine)?.is_none() {
+    let Some(machine) = find(client, &started.machine)? else {
         return Err(format!(
             "{} was not made: its install ended before this heard why",
             started.machine
         ));
-    }
+    };
+    check_kind(&machine)?;
     if opts.json {
         println!("{}", serde_json::json!({ "machine": started.machine }));
     } else {
@@ -123,12 +148,18 @@ fn find(client: &mut Client, name: &str) -> Result<Option<MachineInfo>, String> 
 
 /// Refuses a desktop machine, which the broker keeps beside the sandboxes.
 fn require_sandbox(client: &mut Client, name: &str) -> Result<(), String> {
-    match find(client, name)? {
-        None => Err(format!("no sandbox is called {name}")),
-        Some(machine) if machine.sandbox => Ok(()),
-        Some(_) => Err(format!(
-            "{name} is not a sandbox: use it in Sheprd or Sheprd VM"
-        )),
+    let machine = find(client, name)?.ok_or_else(|| format!("no sandbox is called {name}"))?;
+    check_kind(&machine)
+}
+
+fn check_kind(machine: &MachineInfo) -> Result<(), String> {
+    if machine.sandbox {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not a sandbox: use it in Sheprd or Sheprd VM",
+            machine.name
+        ))
     }
 }
 
@@ -161,6 +192,10 @@ fn exec(client: &mut Client, name: &str, command: &[String]) -> Result<ExitCode,
         client.start(lease)?;
         client.agent_exec(lease, command.to_vec(), None, MAX_EXEC_TIMEOUT_MS)
     })?;
+    write_output(&done)
+}
+
+fn write_output(done: &sheprd_machine_protocol::Exec) -> Result<ExitCode, String> {
     let written = stdout()
         .write_all(done.stdout.as_bytes())
         .and_then(|()| stderr().write_all(done.stderr.as_bytes()));
@@ -168,8 +203,12 @@ fn exec(client: &mut Client, name: &str, command: &[String]) -> Result<ExitCode,
     if done.truncated {
         eprintln!("sheprd-machine-broker: only the end of the output was kept");
     }
+    Ok(command_status(done))
+}
+
+fn command_status(done: &sheprd_machine_protocol::Exec) -> ExitCode {
     let status = done.status.and_then(|status| u8::try_from(status).ok());
-    Ok(ExitCode::from(status.unwrap_or(NO_STATUS)))
+    ExitCode::from(status.unwrap_or(NO_STATUS))
 }
 
 fn stop(client: &mut Client, name: &str) -> Result<ExitCode, String> {
@@ -195,10 +234,7 @@ fn delete(client: &mut Client, name: &str) -> Result<ExitCode, String> {
 fn driving<T>(
     client: &mut Client,
     name: &str,
-    work: impl FnOnce(
-        &mut Client,
-        &sheprd_machine_broker_client::protocol::LeaseId,
-    ) -> sheprd_machine_broker_client::Result<T>,
+    work: impl FnOnce(&mut Client, &LeaseId) -> sheprd_machine_broker_client::Result<T>,
 ) -> Result<T, String> {
     require_sandbox(client, name)?;
     let target = ClaimTarget::Machine {
@@ -207,11 +243,24 @@ fn driving<T>(
     let lease = client
         .claim(target, person()?, LeasePolicy::default())
         .map_err(|error| error.to_string())?;
-    let done = work(client, &lease.lease_id).map_err(|error| error.to_string());
+    with_sandbox(client, &lease, |client, id| {
+        work(client, id).map_err(|e| e.to_string())
+    })
+}
+
+/// Release on validation, transfer and command errors too. The broker also
+/// expires leases if the connection breaks or the CLI is interrupted.
+fn with_sandbox<T>(
+    client: &mut Client,
+    lease: &LeaseInfo,
+    work: impl FnOnce(&mut Client, &LeaseId) -> Result<T, String>,
+) -> Result<T, String> {
+    let result =
+        require_sandbox(client, &lease.machine).and_then(|()| work(client, &lease.lease_id));
     let released = client.release(&lease.lease_id);
-    let done = done?;
-    released.map_err(|error| error.to_string())?;
-    Ok(done)
+    let value = result?;
+    released.map_err(|e| e.to_string())?;
+    Ok(value)
 }
 
 #[cfg(all(test, unix))]

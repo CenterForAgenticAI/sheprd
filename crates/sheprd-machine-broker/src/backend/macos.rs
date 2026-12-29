@@ -6,6 +6,7 @@
 //! onto the main queue and wait on a one-shot channel.
 
 mod install;
+mod sandbox;
 
 use crate::{Error, Result};
 use dispatch2::DispatchQueue;
@@ -84,6 +85,9 @@ impl MacosRuntime {
     }
 
     pub(super) fn start(&self, name: &Name) -> Result<MachineState> {
+        if sandbox::is_sandbox(name)? {
+            return self.start_sandbox(name);
+        }
         let bundle = Bundle::read(name)?;
         let spec = build_spec(name, &bundle)?;
         ensure_service_installed()?;
@@ -106,6 +110,9 @@ impl MacosRuntime {
     }
 
     pub(super) fn stop(&self, name: &Name, force: bool) -> Result<MachineState> {
+        if !force && sandbox::is_sandbox(name)? {
+            return self.stop_sandbox(name);
+        }
         let request = if force {
             VmRequest::Stop {
                 name: name.as_str().to_owned(),
@@ -126,18 +133,14 @@ impl MacosRuntime {
         name: &Name,
         request: &AgentRequest,
     ) -> Result<serde_json::Value> {
-        let (_, socket) = self.xpc_request(
-            VmRequest::Connect {
-                name: name.as_str().to_owned(),
-                port: wire::PORT,
-            },
-            Duration::from_secs(10),
-        )?;
-        let fd = socket.ok_or_else(|| Error::AgentUnreachable {
-            machine: name.as_str().to_owned(),
-            reason: "sheprd-vm returned no vsock descriptor".into(),
-        })?;
-        let stream = UnixStream::from(fd);
+        if !matches!(request, AgentRequest::Exec { .. } | AgentRequest::Hello)
+            && sandbox::is_sandbox(name)?
+        {
+            return Err(Error::Unsupported(
+                "A sandbox has no screen, keyboard or pointer".into(),
+            ));
+        }
+        let stream = self.connect_agent(name, Duration::from_secs(10))?;
         let extra = match request {
             AgentRequest::Exec { timeout_ms, .. } => {
                 Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
@@ -153,6 +156,21 @@ impl MacosRuntime {
         serde_json::from_slice(&bytes).map_err(|error| Error::AgentRefused {
             message: format!("invalid agent JSON reply: {error}"),
         })
+    }
+
+    fn connect_agent(&self, name: &Name, timeout: Duration) -> Result<UnixStream> {
+        let (_, socket) = self.xpc_request(
+            VmRequest::Connect {
+                name: name.as_str().to_owned(),
+                port: wire::PORT,
+            },
+            timeout,
+        )?;
+        let fd = socket.ok_or_else(|| Error::AgentUnreachable {
+            machine: name.as_str().to_owned(),
+            reason: "sheprd-vm returned no vsock descriptor".into(),
+        })?;
+        Ok(UnixStream::from(fd))
     }
 
     fn record_state(&self, name: &str, state: MachineState) {

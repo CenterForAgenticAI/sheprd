@@ -49,6 +49,7 @@ mod suite {
                 ImageInfo {
                     name: "macos-base".into(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     disk_bytes: 4096,
                 },
             );
@@ -136,6 +137,7 @@ mod suite {
             let info = ImageInfo {
                 name: image.as_str().to_owned(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 disk_bytes: 2048,
             };
             self.inner

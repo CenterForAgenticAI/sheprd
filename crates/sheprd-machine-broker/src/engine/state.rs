@@ -70,6 +70,7 @@ pub(super) struct LeaseLocator {
 pub(super) enum WaitTarget {
     Machine(String),
     Capacity,
+    SandboxCapacity,
 }
 
 #[derive(Clone, Debug)]
@@ -103,6 +104,10 @@ pub(super) struct LeaseState {
     /// Destination names currently being cloned or forked so no other client
     /// can claim or overwrite them before the creator's lease is installed.
     pub(super) pending_clones: BTreeSet<String>,
+    /// A claim reserves a slot of its class during the disk copy. Other
+    /// pending names (forks, renames, pool entries) reserve only a name.
+    pub(super) image_claims: HashMap<String, bool>,
+    pub(super) pool: super::pool::Pool,
     /// Machines currently starting so concurrent starts never oversubscribe
     /// host VM capacity.
     pub(super) starting_machines: BTreeSet<String>,

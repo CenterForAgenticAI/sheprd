@@ -1,6 +1,11 @@
 //! What opens over the page to ask one thing: a new machine, a name, or
 //! whether the person is sure.
 
+mod resources;
+mod source;
+
+pub(crate) use source::Source;
+
 use super::{
     CloseSheet, SubmitSheet,
     shell::AppView,
@@ -24,14 +29,6 @@ use sheprd_vm_menubar::{
 pub(crate) struct Field {
     input: Entity<InputState>,
     _events: Subscription,
-}
-
-/// What a new machine starts from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Source {
-    Image(String),
-    Ubuntu,
-    Macos,
 }
 
 /// Which names a new one may not repeat.
@@ -58,6 +55,7 @@ const AGENTS: [(Agent, &str); 4] = [
 ];
 
 pub(crate) enum Sheet {
+    Resources(resources::Editor),
     New {
         source: Source,
         name: Field,
@@ -93,7 +91,7 @@ impl Sheet {
         match self {
             Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
-            Self::Confirm { .. } | Self::Quit { .. } => None,
+            Self::Confirm { .. } | Self::Quit { .. } | Self::Resources(_) => None,
         }
     }
 }
@@ -124,17 +122,20 @@ impl AppView {
         cx.notify();
     }
 
-    /// Asks for a new machine, from `image` when one is given.
+    /// Asks for a new machine with the requested source preselected.
     pub(crate) fn ask_new_machine(
         &mut self,
-        image: Option<String>,
+        source: Option<Source>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let first = self.data.snapshot.images.first();
-        let source = image
-            .or_else(|| first.map(|image| image.name.clone()))
-            .map_or(Source::Ubuntu, Source::Image);
+        let source = source.unwrap_or_else(|| {
+            self.data
+                .snapshot
+                .images
+                .first()
+                .map_or(Source::Ubuntu, Source::from)
+        });
         let name = self.suggested(&source);
         let name = Self::field_with(name, window, cx);
         let sheet = Sheet::New {
@@ -147,7 +148,8 @@ impl AppView {
 
     fn suggested(&self, source: &Source) -> String {
         let base = match source {
-            Source::Image(image) => image,
+            Source::Image { name, .. } => name,
+            Source::Sandbox => "sandbox",
             Source::Ubuntu => "ubuntu",
             Source::Macos => "mac",
         };
@@ -230,8 +232,21 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let suggested = names::free(&machine, &self.names(Taken::Images));
+        let prompt = if self.machine(&machine).is_some_and(|m| m.sandbox) {
+            (
+                format!("Save {machine} as a template"),
+                "New sandboxes will inherit its files and credentials. Remove any secrets before saving.",
+                "Save template",
+            )
+        } else {
+            (
+                format!("Save {machine} as an image"),
+                "New machines can then start from it as it is now, with its apps, files, and sign-ins.",
+                "Save image",
+            )
+        };
         self.ask_name(
-            (format!("Save {machine} as an image"), "New machines can then start from it as it is now, with its apps, files, and sign-ins.", "Save image"),
+            prompt,
             (suggested, Taken::Images),
             move |image| MenuAction::SaveImage {
                 machine: machine.clone(),
@@ -408,18 +423,13 @@ impl AppView {
             fine.then(|| typed.clone())
         };
         match sheet {
-            Sheet::New { source, keep, .. } => match source {
-                Source::Image(image) => Some(MenuAction::CreateVm {
-                    image: image.clone(),
-                    name: named(Taken::Machines)?,
-                    keep: *keep,
-                }),
-                Source::Ubuntu | Source::Macos if self.installing() => None,
-                Source::Ubuntu | Source::Macos => Some(MenuAction::InstallMachine {
-                    macos: *source == Source::Macos,
-                    name: named(Taken::Machines)?,
-                }),
-            },
+            Sheet::Resources(_) => None,
+            Sheet::New { source, keep, .. } => source.action(
+                &self.data.snapshot,
+                named(Taken::Machines)?,
+                *keep,
+                self.installing(),
+            ),
             Sheet::Name { taken, action, .. } => Some(action(named(*taken)?)),
             Sheet::Connect {
                 agent: Agent::Other,
@@ -438,9 +448,17 @@ impl AppView {
     }
 
     pub(crate) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.sheet, Some(Sheet::Resources(_))) {
+            self.submit_resources(window, cx);
+            return;
+        }
         if let Some(action) = self.sheet_action(cx) {
+            let installing = matches!(action, MenuAction::InstallMachine { .. });
             let quits = matches!(self.sheet, Some(Sheet::Quit { .. }));
             self.close_sheet(window, cx);
+            if installing {
+                self.open(super::shell::Page::Overview, cx);
+            }
             self.act(action, cx);
             if quits {
                 // The worker only gets to the machines after other cleanup.
@@ -455,9 +473,23 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let sheet = self.sheet.as_ref()?;
-        let ready = self.sheet_action(cx).is_some();
+        let ready = match sheet {
+            Sheet::Resources(editor) => editor.ready(cx),
+            _ => self.sheet_action(cx).is_some(),
+        };
         let ends = self.data.snapshot.machines_end_with_app;
+        let mixed = matches!(sheet, Sheet::Quit { machines } if CAN_SUSPEND && !ends &&
+            machines.iter().any(|name| !self.data.snapshot.suspends_on_quit(name)));
         let (title, label, weight, wide) = match sheet {
+            Sheet::Resources(editor) => (
+                format!("Resources for {}", editor.machine),
+                editor.label(),
+                Weight::Primary,
+                false,
+            ),
+            Sheet::New { source, .. } if source.sandbox() => {
+                ("New sandbox".to_owned(), "Create", Weight::Primary, true)
+            }
             Sheet::New { .. } => ("New machine".to_owned(), "Create", Weight::Primary, true),
             Sheet::Name { title, button, .. } => (title.clone(), *button, Weight::Primary, false),
             Sheet::Connect { .. } => (
@@ -471,6 +503,8 @@ impl AppView {
                 "Quit Sheprd VM?".to_owned(),
                 if ends || !CAN_SUSPEND {
                     "Shut down and quit"
+                } else if mixed {
+                    "Stop and quit"
                 } else {
                     "Suspend and quit"
                 },
@@ -479,6 +513,7 @@ impl AppView {
             ),
         };
         let content = match sheet {
+            Sheet::Resources(editor) => self.resource_form(editor, colors, cx),
             Sheet::New { source, keep, name } => {
                 self.new_machine_form(source, *keep, name, colors, cx)
             }
@@ -491,7 +526,11 @@ impl AppView {
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
             Sheet::Quit { machines } => {
-                vec![words(names::running(machines, ends, CAN_SUSPEND), colors).into_any_element()]
+                let mut message = names::running(machines, ends, CAN_SUSPEND && !mixed);
+                if mixed {
+                    message.push_str(" Stopping shuts down sandboxes and suspends desktops.");
+                }
+                vec![words(message, colors).into_any_element()]
             }
         };
         let sheet = div()
@@ -599,17 +638,30 @@ impl AppView {
             .iter()
             .map(|image| {
                 (
-                    Source::Image(image.name.clone()),
-                    "icons/library.svg",
+                    Source::from(image),
+                    if image.sandbox {
+                        "icons/terminal.svg"
+                    } else {
+                        "icons/library.svg"
+                    },
                     image.name.clone(),
-                    format!(
-                        "{} image · ready in seconds",
-                        sheprd_vm_menubar::overview::system_name(image.guest_os)
-                    ),
+                    if image.sandbox {
+                        "Sandbox template · command line only".to_owned()
+                    } else {
+                        format!(
+                            "{} image · ready in seconds",
+                            sheprd_vm_menubar::overview::system_name(image.guest_os)
+                        )
+                    },
                 )
             })
             .collect();
         for (choice, title, detail) in [
+            (
+                Source::Sandbox,
+                "Linux sandbox",
+                "For commands and agents · no desktop",
+            ),
             (
                 Source::Ubuntu,
                 "Install Ubuntu",
@@ -630,12 +682,12 @@ impl AppView {
             } else {
                 detail
             };
-            choices.push((
-                choice,
-                "icons/download.svg",
-                title.to_owned(),
-                detail.to_owned(),
-            ));
+            let path = if choice == Source::Sandbox {
+                "icons/terminal.svg"
+            } else {
+                "icons/download.svg"
+            };
+            choices.push((choice, path, title.to_owned(), detail.to_owned()));
         }
         let mut form = vec![
             div()
@@ -654,7 +706,24 @@ impl AppView {
                 .into_any_element(),
         ];
         form.push(self.name_field("Name", name, Some(Taken::Machines), colors, cx));
-        if matches!(source, Source::Image(_)) {
+        let sandbox = source.sandbox();
+        if !snapshot.connected {
+            form.push(
+                words("Connect to the broker to create a machine.", colors).into_any_element(),
+            );
+        }
+        if !source.available(snapshot) {
+            form.push(
+                words("The selected image changed. Choose a source again.", colors)
+                    .into_any_element(),
+            );
+        } else if sandbox {
+            form.push(words(if *source == Source::Sandbox {
+                "The first sandbox downloads a shared Linux base. Run a command to start it. Its files stay on disk until you delete it."
+            } else {
+                "The new sandbox keeps its own copy of the template’s files. Run a command to start it."
+            }, colors).into_any_element());
+        } else if matches!(source, Source::Image { .. }) {
             form.push(
                 div()
                     .flex()
@@ -695,7 +764,7 @@ impl AppView {
             .capacity
             .as_ref()
             .is_some_and(|capacity| capacity.available == 0);
-        if full {
+        if full && !sandbox {
             form.push(
                 words(
                     if *source == Source::Macos {
@@ -863,11 +932,13 @@ impl AppView {
 
     /// Whether the broker is making a machine now.
     pub(crate) fn installing(&self) -> bool {
-        self.data
-            .snapshot
-            .install
-            .as_ref()
-            .is_some_and(|install| install.running())
+        self.pending("install/").is_some()
+            || self
+                .data
+                .snapshot
+                .install
+                .as_ref()
+                .is_some_and(|install| install.running())
     }
 }
 

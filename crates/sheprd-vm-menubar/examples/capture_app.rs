@@ -74,6 +74,21 @@ mod capture {
                 view.group_by = GroupBy::Project;
                 view.selected_bar = Some(7);
             }),
+            ("sandbox-narrow", WindowAppearance::Light, |view, _, _| {
+                view.data.snapshot.machines.push(MachineInfo {
+                    sandbox: true,
+                    state: MachineState::Running,
+                    source_image: Some("ci-tools".into()),
+                    ..machine("build", GuestOs::Linux, 2)
+                });
+                view.data.snapshot.socket_display =
+                    "/Users/person/Library/Application Support/Sheprd/machine-broker.sock".into();
+                view.page = Page::Machine("build".into());
+            }),
+            ("new-sandbox", WindowAppearance::Dark, |view, window, cx| {
+                view.ask_new_machine(None, window, cx);
+                view.choose_source(Source::Sandbox, window, cx);
+            }),
             ("machine", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Machine("checkout-7f2a".into());
             }),
@@ -424,14 +439,22 @@ mod capture {
             ],
             images: vec![
                 ImageInfo {
+                    sandbox: false,
                     name: "xcode-27".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 64 * GB,
                 },
                 ImageInfo {
+                    sandbox: false,
                     name: "clean-macos".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 31 * GB,
+                },
+                ImageInfo {
+                    sandbox: true,
+                    name: "ci-tools".into(),
+                    guest_os: GuestOs::Linux,
+                    disk_bytes: 2 * GB,
                 },
             ],
             capacity: Some(CapacityInfo::new(2, 0, 2)),

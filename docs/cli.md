@@ -802,31 +802,64 @@ Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
 
-### Sandboxes on Linux
+<a id="sandboxes-on-linux"></a>
 
-On a Linux computer with KVM, the broker also runs headless sandboxes in
-[Firecracker](https://firecracker-microvm.github.io) microVMs. One boots to
-its first command in one to two seconds. It has a root shell on Ubuntu 24.04
-and a disk of its own, and **no network and no screen**: put files in with
-`vm_file_write`. Screenshots, pointer, keyboard, clipboard and suspend are
-refused.
+### Linux sandboxes
+
+Sheprd VM and the broker can run headless Ubuntu guests on Linux with
+[KVM and Firecracker](https://firecracker-microvm.github.io) and on
+[Apple silicon with Virtualization.framework](sandbox-macos.md). The first
+install downloads a pinned base and kernel. Sandboxes share a read-only
+base, each with its own writable disk. They start offline. The root command
+agent uses a virtual socket. There is no desktop, clipboard or suspend.
+
+Start the broker with `sheprd-machine-broker service install` if needed.
+For a local command, use `--socket PATH` before the command separator `--`
+to choose a broker socket. With a fresh name and a trusted checkout, try
+
+```sh
+sheprd-machine-broker sandbox new builder
+sheprd-machine-broker sandbox run builder -- git --version
+sheprd-machine-broker sandbox stop builder
+sheprd-machine-broker sandbox template builder dev
+sheprd-machine-broker sandbox task dev . -- git status --short
+```
+
+Each row below follows `sheprd-machine-broker sandbox`.
 
 | Command | What it does |
 | --- | --- |
-| `sheprd-machine-broker sandbox new [NAME] [--json]` | Make a sandbox, called `sandbox` or a numbered name when none is given. The first one downloads about 650 MB and prepares a base of about 2 GB that all sandboxes share. Later ones take a moment |
-| `sheprd-machine-broker sandbox run NAME -- COMMAND [ARG...]` | Run a command as root, booting the sandbox if needed, and exit with its status (124 when a signal or the 10 minute limit ended it). The sandbox keeps running |
-| `sheprd-machine-broker sandbox stop NAME` | Shut it down. Its disk is kept |
-| `sheprd-machine-broker sandbox delete NAME` | Delete a stopped sandbox and its disk |
+| `new [NAME] [--json]` | Create a sandbox, choosing a name if omitted |
+| `list [--json]` or `templates [--json]` | List sandbox machines or their saved disk images |
+| `run NAME -- COMMAND [ARG...]` | Start if needed, run as root and return the command's exit status (124 on a signal or the ten-minute limit). Leave the guest running |
+| `stop NAME` or `delete NAME` | Shut down and keep the disk, or remove a stopped sandbox and its disk |
+| `template STOPPED_NAME TEMPLATE [--json]` | Save a stopped disk as a reusable image. Remove any private data first |
+| `clone TEMPLATE NEW_NAME [--json]` | Make a persistent sandbox from a template |
+| `task TEMPLATE [REPO] [--json] -- COMMAND [ARG...]` | Run once in a disposable clone. With a repo, run in `/workspace`, send command output to stderr and print a review patch to stdout, even on nonzero exit. JSON contains `result` and `patch` |
+| [`import NAME [REPO]` and `diff NAME`](sandbox-workspace.md) | Copy tracked files into a fresh workspace and print a patch. Stage new files in the guest to include them. Nothing writes back automatically |
+| [`remote HOST SOCKET SUBCOMMAND [ARGS...]`](sandbox-remote.md) | Use a trusted SSH host's broker from macOS or Linux |
 
-`run`, `stop` and `delete` refuse a machine that is not a sandbox. Each takes
-`--socket PATH` before the `--`. The broker must be running
-(`sheprd-machine-broker service install`).
+For MCP agents, use `vm_images` to find an image marked `sandbox`, then
+`vm_claim {"image":"dev","disposable":true}`. Run guest commands under
+that lease and call `vm_release` to discard the clone. A disk image made
+with `vm_snapshot` persists independently of the clone.
 
-Agents use the tools above. To give each a sandbox of its own, set one up,
-stop it, and keep it as an image with `vm_snapshot`. Then
-`vm_claim {"image":"IMAGE","disposable":true}` clones it, and `vm_release`
-deletes the clone. Sheprd itself does not open sandboxes. They end with the
-broker, and what was written to their disks stays.
+Set [slot limits and a prewarmed pool](sandbox-pool.md) in the broker's
+environment. On Linux, [boot snapshots](sandbox-snapshots.md) can also
+skip early kernel startup. Both optimizations are opt-in.
+
+#### Local Firecracker controls on Linux
+
+- [`network NAME`](sandbox-network.md) shows the current proxy policy. Use `network NAME restricted example.com`
+  to allow HTTP and HTTPS to that exact public name, `public` for public web
+  access, or `private 10.0.0.7:8080` for a specific private endpoint.
+  `network NAME offline` revokes access. Grants end on stop. Tools must
+  support an HTTP proxy. There is no general-purpose network adapter.
+- [`forward NAME GUEST_PORT [--local-port PORT]`](sandbox-forward.md) serves
+  a loopback-only preview until interrupted.
+- [`credential NAME --scoped-stdin --ttl SECONDS -- /absolute/command`](sandbox-credential.md)
+  pipes an already scoped, short-lived token to one trusted guest command.
+  Its issuer enforces scope and expiry.
 
 ### Share this Mac over MCP
 
