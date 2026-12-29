@@ -82,3 +82,30 @@ fn the_script_tries_the_command_line_then_app_bundles() {
     assert!(sheprd < bundle, "the command line comes first");
     assert!(script.trim_end().ends_with("exit 127"));
 }
+
+#[test]
+fn download_counts_are_optional_and_only_apply_to_a_download() {
+    use crate::control::protocol::settings::Download;
+    let bytes = br#"{"state":"downloading","download":{"received":500,"total":2000}}"#;
+    assert_eq!(
+        fetch::parse(bytes).unwrap().phase,
+        Phase::Working(Step::Downloading(Some(Download {
+            received: 500,
+            total: 2000
+        })))
+    );
+    assert_eq!(
+        fetch::parse(br#"{"state":"downloading"}"#).unwrap().phase,
+        Phase::Working(Step::Downloading(None))
+    );
+    assert_eq!(
+        fetch::parse(br#"{"state":"installing","download":{"received":2,"total":2}}"#)
+            .unwrap()
+            .phase,
+        Phase::Working(Step::Installing)
+    );
+    assert!(matches!(
+        fetch::parse(br#"{"state":"downloading","download":{"received":-1,"total":2}}"#),
+        Err(Error::Answer(_))
+    ));
+}

@@ -52,6 +52,7 @@ impl SheprdWindow {
                     muted: mutes.is_some_and(|mutes| mutes.host(&endpoint.id)),
                     tags: self.device_tags.of(&endpoint.id).to_vec(),
                     update: self.remote_update_offer(endpoint),
+                    update_status: self.remote_update_status(endpoint),
                     route,
                     routes,
                 }

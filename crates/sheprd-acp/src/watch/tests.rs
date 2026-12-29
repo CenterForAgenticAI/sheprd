@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
-mod cpu;
 mod discovery;
+mod disk;
+mod load;
 mod trust;
 
 use std::{

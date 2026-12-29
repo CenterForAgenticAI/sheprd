@@ -324,6 +324,7 @@ embedded_icons! {
     "devices.svg",
     "diff-split.svg",
     "diff-unified.svg",
+    "disk.svg",
     "download.svg",
     "error.svg",
     "expand-all.svg",

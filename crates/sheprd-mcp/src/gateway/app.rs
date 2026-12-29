@@ -4,7 +4,9 @@ use super::{
     Auth, Config, Error, Record, Result, Server,
     credentials::{Vault, check},
 };
-use crate::client::{self, Client, ClientAuth, SavedCredential, oauth, oauth::SecretAddress};
+use crate::client::{
+    self, Client, ClientAuth, Owner, SavedCredential, oauth, oauth::SecretAddress,
+};
 use secrecy::{ExposeSecret, SecretString};
 
 const MAX_SCOPE: usize = 4096;
@@ -85,16 +87,17 @@ pub(super) fn check_sign_in(vault: &Vault, r: &Record, saved: &SavedCredential) 
     }
 }
 /// Signs the app in as itself.
-pub(super) fn mint(r: &Record, app: oauth::App) -> Result<SavedCredential> {
+pub(super) fn mint(owner: &Owner, r: &Record, app: oauth::App) -> Result<SavedCredential> {
     let url = r.server.url.as_deref().ok_or(Error::Invalid)?;
-    let mut fresh = oauth::client_credentials(url, &app).map_err(|error| match error {
-        // No person signs in here. Network and server errors keep their own
-        // text, so nobody replaces a secret that works.
-        client::Error::Authentication | client::Error::TokenRejected(400 | 401 | 403) => {
-            Error::ClientRefused
-        }
-        other => other.into(),
-    })?;
+    let mut fresh =
+        oauth::client_credentials_for(owner, url, &app).map_err(|error| match error {
+            // No person signs in here. Network and server errors keep their own
+            // text, so nobody replaces a secret that works.
+            client::Error::Authentication | client::Error::TokenRejected(400 | 401 | 403) => {
+                Error::ClientRefused
+            }
+            other => other.into(),
+        })?;
     check(fresh.bearer().expose_secret())?;
     fresh.bind(url.to_owned());
     if let Some(client) = client_mut(&mut fresh) {
@@ -172,7 +175,7 @@ impl Config {
     pub fn find_secret_address(&self, r: &Record) -> Result<SecretAddress> {
         self.require_current(r)?;
         let url = r.server.url.as_deref().ok_or(Error::Invalid)?;
-        let found = SecretAddress::find(url, r.server.auth == Auth::Oauth)?;
+        let found = SecretAddress::find_for(self.owner, url, r.server.auth == Auth::Oauth)?;
         // The person has to be able to read it.
         let long = |url: &str| url.len() > MAX_ADDRESS;
         if long(&found.token_endpoint) || found.authorization_endpoint.as_deref().is_some_and(long)
