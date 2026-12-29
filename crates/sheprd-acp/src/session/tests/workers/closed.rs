@@ -247,7 +247,7 @@ fn a_worktree_the_agent_removed_itself_is_no_news() {
     harness.update(json!({
         "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "git",
         "kind": "execute", "status": "completed",
-        "rawInput": {"command": format!("git worktree remove {}", path.display())},
+        "rawInput": {"command": format!("git worktree remove '{}'", path.display())},
     }));
     poll(&mut harness, LATER);
     poll(&mut harness, LATER * 2);
