@@ -243,7 +243,22 @@ pub(super) fn hosts(hosts: &[HostInfo]) -> String {
                 },
                 match &host.update {
                     Some(version) => format!(", Sheprd {version} available"),
-                    None => String::new(),
+                    None => host
+                        .update_status
+                        .as_ref()
+                        .map_or_else(String::new, |status| {
+                            let mut text = format!(", Sheprd {}", status.state);
+                            if let Some(download) = status.download {
+                                let _ = write!(text, " {} bytes", download.received);
+                                if download.total > 0 {
+                                    let _ = write!(text, " of {}", download.total);
+                                }
+                            }
+                            if let Some(detail) = &status.detail {
+                                let _ = write!(text, " ({detail})");
+                            }
+                            text
+                        }),
                 }
             )
         })
