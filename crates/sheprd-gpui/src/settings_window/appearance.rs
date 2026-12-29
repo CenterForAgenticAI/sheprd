@@ -16,7 +16,8 @@ impl SettingsWindow {
     }
 
     pub(super) fn sync_appearance(&mut self, cx: &mut Context<Self>) {
-        if self.config.theme == themes::FOLLOW
+        if self.host.is_none()
+            && self.config.theme == themes::FOLLOW
             && self.theme_intent.is_none()
             && let Some(shared) = &self.shared
         {
@@ -44,7 +45,7 @@ impl SettingsWindow {
     pub(super) fn publish_appearance(&self, cx: &mut Context<Self>) {
         // An in-flight load/save will publish its validated result. In
         // particular, initial source chrome may still be a picker preview.
-        if self.busy() {
+        if self.busy() || self.host.is_some() {
             return;
         }
         let previous = cx.try_global::<crate::app::InitialAppearance>();

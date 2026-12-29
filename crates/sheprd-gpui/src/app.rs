@@ -232,6 +232,13 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             crate::machine::broker::reconcile_helpers_at_startup(vm_menubar, cx);
         }
     }
+    cx.background_executor()
+        .spawn(async {
+            if let Err(error) = crate::settings_window::sweep_host_copies(&std::env::temp_dir()) {
+                tracing::warn!(%error, "could not delete old copies of a host's settings");
+            }
+        })
+        .detach();
     let language = cx.global::<InitialAppearance>().config.language.clone();
     crate::i18n::install(&language, cx);
     app_icon::install();

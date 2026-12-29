@@ -29,6 +29,7 @@ fn guidance_answers_once_settings_opens(cx: &mut TestAppContext) {
             source,
             UiOp::Settings {
                 page: Some("fonts".into()),
+                host: None,
             },
             move |response| drop(slot.replace(Some(response))),
             cx,
@@ -95,7 +96,14 @@ fn guidance_navigates_updates_and_clears_without_changing_settings(cx: &mut Test
         let guide = main
             .read_with(cx, |view, _| view.agent_guidance.clone())
             .unwrap();
-        let response = apply(source.clone(), UiOp::Settings { page: None }, cx);
+        let response = apply(
+            source.clone(),
+            UiOp::Settings {
+                page: None,
+                host: None,
+            },
+            cx,
+        );
         let Response::App {
             reply: Reply::SettingsTargets { pages, rows },
         } = response
@@ -155,6 +163,7 @@ fn guidance_navigates_updates_and_clears_without_changing_settings(cx: &mut Test
             },
             UiOp::Settings {
                 page: Some("unknown".into()),
+                host: None,
             },
         ] {
             assert!(matches!(
@@ -190,6 +199,7 @@ fn guidance_navigates_updates_and_clears_without_changing_settings(cx: &mut Test
             source.clone(),
             UiOp::Settings {
                 page: Some("fonts".into()),
+                host: None,
             },
             cx,
         );

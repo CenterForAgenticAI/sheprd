@@ -118,8 +118,19 @@ fn merged_hosts_groups_multiple_hosts_under_one_project_and_toggles_cleanly(
 
     // Clicking the toggle in Merged mode advances to Hide host: worktrees sit
     // directly under the project header with no host sub-headers.
-    cx.simulate_click(toggle_bounds.center(), Modifiers::default());
-    cx.run_until_parked();
+    // Each click saves the choice, which must not reach the settings of
+    // whoever runs the tests.
+    let dir = tempfile::tempdir().unwrap();
+    let files = crate::config::elsewhere::Files {
+        sheprd: dir.path().join("config-gpui.toml"),
+        herdr: dir.path().join("config.toml"),
+    };
+    files.with(|| {
+        cx.simulate_click(toggle_bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    });
+    let saved = std::fs::read_to_string(dir.path().join("config-gpui.local.toml")).unwrap();
+    assert!(saved.contains("merge_hosts"), "{saved}");
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     view.read_with(cx, |view, _| {
         assert_eq!(
@@ -154,8 +165,10 @@ fn merged_hosts_groups_multiple_hosts_under_one_project_and_toggles_cleanly(
     let toggle_bounds = cx
         .debug_bounds("sidebar-merge-hosts")
         .unwrap_or_else(|| panic!("expected quick toggle button in Hide host mode"));
-    cx.simulate_click(toggle_bounds.center(), Modifiers::default());
-    cx.run_until_parked();
+    files.with(|| {
+        cx.simulate_click(toggle_bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     view.read_with(cx, |view, _| {
         assert_eq!(

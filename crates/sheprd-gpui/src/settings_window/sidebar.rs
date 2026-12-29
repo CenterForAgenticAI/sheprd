@@ -283,10 +283,12 @@ impl SettingsWindow {
             intent.touched.extend(&live.touched);
         }
         intent.apply(&mut self.config);
-        let draft = cx.default_global::<SidebarDraft>();
-        draft.active = true;
-        draft.intent = Some(intent.clone());
-        draft.revision = draft.revision.wrapping_add(1);
+        if self.host.is_none() {
+            let draft = cx.default_global::<SidebarDraft>();
+            draft.active = true;
+            draft.intent = Some(intent.clone());
+            draft.revision = draft.revision.wrapping_add(1);
+        }
         self.sidebar_intent = Some(intent);
         self.broadcast_sidebar(cx);
     }
@@ -314,6 +316,10 @@ impl SettingsWindow {
     }
 
     pub(super) fn broadcast_sidebar(&self, cx: &mut Context<Self>) {
+        if self.host.is_some() {
+            cx.notify();
+            return;
+        }
         let intent = SidebarIntent::of(&self.config);
         for handle in MainWindow::all(cx) {
             let _ = handle.update(cx, |view, _, cx| {
@@ -367,7 +373,9 @@ impl SettingsWindow {
         if diff_preferences(&self.loaded_config, &intent).is_empty() {
             // Back where the file already is: nothing to write.
             self.sidebar_intent = None;
-            clear_sidebar_draft(cx);
+            if self.host.is_none() {
+                clear_sidebar_draft(cx);
+            }
             self.finish_close(cx);
             cx.notify();
             return;
@@ -400,7 +408,9 @@ impl SettingsWindow {
         // `sidebar_queued`) writes it, never a preview mid-drag.
         if self.sidebar_intent.as_ref() == Some(&saved) {
             self.sidebar_intent = None;
-            clear_sidebar_draft(cx);
+            if self.host.is_none() {
+                clear_sidebar_draft(cx);
+            }
         }
         true
     }
@@ -430,11 +440,18 @@ impl SettingsWindow {
         }
     }
 
-    /// One row per host: connected endpoints first in window order, then
+    /// A host's own file is all that says which hosts it colours, so then
+    /// those. For this computer, one row per host: connected endpoints first in window order, then
     /// configured hosts that are not connected, alphabetically. Each names
     /// the message hinting at its state, or is empty.
     pub(super) fn host_rows(&self, cx: &App) -> Vec<(String, Option<u32>, &'static str)> {
         let hosts = &self.config.sidebar_style.hosts;
+        if self.host.is_some() {
+            return hosts
+                .iter()
+                .map(|(host, color)| (host.clone(), Some(*color), ""))
+                .collect();
+        }
         let mut rows: Vec<(String, Option<u32>, &'static str)> = Vec::new();
         if let Some(source) = self.source.upgrade() {
             for endpoint in &source.read(cx).endpoints {

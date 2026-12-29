@@ -88,6 +88,8 @@ pub enum Error {
         name: String,
         directories: Vec<PathBuf>,
     },
+    #[error("this theme is a file on the host, which Settings does not open")]
+    ThemeOnHost,
     #[error("[devices] must list at most {0} devices")]
     TooManyDevices(usize),
     #[error("{0}.fallback must list at most 8 families")]
