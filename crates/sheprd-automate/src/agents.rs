@@ -148,9 +148,7 @@ pub fn execute_agent(
         context.drive,
         &launched.pane,
         launched.chat_endpoint.as_ref(),
-        step.prompt,
-        step.follow_ups,
-        step.wait,
+        Turns::of(context, step),
         until,
     ) {
         let reason = error.to_string();
@@ -227,7 +225,17 @@ pub fn execute_prompt_agent(
             let harness = agent.agent.clone().unwrap_or_else(|| "agent".to_owned());
             let baseline =
                 snapshot_pane_tokens(context.drive, &harness, &agent.pane, &cwd, prompt_at);
-            prompt_open_agent(context.drive, &agent, prompt, idle_only, wait, until)?;
+            prompt_open_agent(
+                context.drive,
+                &agent,
+                chat::Prompt {
+                    text: prompt,
+                    by_hand: context.by_hand,
+                },
+                idle_only,
+                wait,
+                until,
+            )?;
             (agent.pane, harness, cwd, baseline)
         }
         None => {
@@ -364,7 +372,10 @@ pub fn execute_pr_agents(
         match prompt_open_agent(
             context.drive,
             agent,
-            &rendered,
+            chat::Prompt {
+                text: &rendered,
+                by_hand: context.by_hand,
+            },
             step.idle_only,
             step.wait,
             until,
@@ -529,15 +540,18 @@ pub fn execute_issue_agents(
                     .map(|text| expand_issue_prompt(text, issue))
                     .collect();
                 let drive = context.drive;
-                let wait = step.wait;
+                let (wait, by_hand) = (step.wait, context.by_hand);
                 scope.spawn(move || {
                     deliver_turns_tracking_first(
                         drive,
                         &launched.pane,
                         launched.chat_endpoint.as_ref(),
-                        &first,
-                        &follow_ups,
-                        wait,
+                        Turns {
+                            first: &first,
+                            follow_ups: &follow_ups,
+                            wait_last: wait,
+                            by_hand,
+                        },
                         until,
                     )
                 })
@@ -840,25 +854,34 @@ fn launch_one(
     })
 }
 
+/// The prompts one agent takes in turn.
+#[derive(Clone, Copy)]
+struct Turns<'a> {
+    first: &'a str,
+    follow_ups: &'a [String],
+    wait_last: Option<Duration>,
+    by_hand: bool,
+}
+
+impl<'a> Turns<'a> {
+    fn of(context: &StepContext<'_>, step: &LaunchAgent<'a>) -> Self {
+        Self {
+            first: step.prompt,
+            follow_ups: step.follow_ups,
+            wait_last: step.wait,
+            by_hand: context.by_hand,
+        }
+    }
+}
+
 fn deliver_turns(
     drive: &Drive,
     pane: &str,
     chat_endpoint: Option<&EndpointId>,
-    first: &str,
-    follow_ups: &[String],
-    wait_last: Option<Duration>,
+    turns: Turns<'_>,
     until: Until<'_>,
 ) -> Result<(), Error> {
-    deliver_turns_tracking_first(
-        drive,
-        pane,
-        chat_endpoint,
-        first,
-        follow_ups,
-        wait_last,
-        until,
-    )
-    .map(drop)
+    deliver_turns_tracking_first(drive, pane, chat_endpoint, turns, until).map(drop)
 }
 
 /// Sends `first` and any `follow_ups` in sequence, returning `Ok(true)` once
@@ -867,11 +890,15 @@ fn deliver_turns_tracking_first(
     drive: &Drive,
     pane: &str,
     chat_endpoint: Option<&EndpointId>,
-    first: &str,
-    follow_ups: &[String],
-    wait_last: Option<Duration>,
+    turns: Turns<'_>,
     until: Until<'_>,
 ) -> Result<bool, Error> {
+    let Turns {
+        first,
+        follow_ups,
+        wait_last,
+        by_hand,
+    } = turns;
     if let Some(endpoint) = chat_endpoint {
         chat::wait_ready(endpoint, until)?;
         let total = 1 + follow_ups.len();
@@ -881,7 +908,16 @@ fn deliver_turns_tracking_first(
         {
             let is_last = index + 1 == total;
             let wait = !is_last || wait_last.is_some();
-            chat::send_prompt(endpoint, prompt, false, wait, until)?;
+            chat::send_prompt(
+                endpoint,
+                chat::Prompt {
+                    text: prompt,
+                    by_hand,
+                },
+                false,
+                wait,
+                until,
+            )?;
         }
         return Ok(true);
     }

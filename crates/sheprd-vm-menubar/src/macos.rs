@@ -7,17 +7,17 @@
 
 use crate::{controller::MenuController, model::format_status_title};
 use objc2::{
-    DefinedClass, MainThreadOnly, define_class, msg_send,
+    DefinedClass, MainThreadOnly, class, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObjectProtocol},
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSCellImagePosition, NSEventMask, NSImage, NSPasteboard, NSPasteboardTypeString,
-    NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSApplication, NSCellImagePosition, NSEventMask, NSImage, NSPasteboard, NSPasteboardTypePNG,
+    NSPasteboardTypeString, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDateFormatter, NSLocale, NSNumber, NSObject, NSRunLoop,
+    MainThreadMarker, NSData, NSDateFormatter, NSLocale, NSNumber, NSObject, NSRunLoop,
     NSRunLoopCommonModes, NSString, NSTimer, ns_string,
 };
 use std::{
@@ -260,4 +260,34 @@ pub fn uses_twelve_hour_clock() -> bool {
     let locale = NSLocale::currentLocale();
     NSDateFormatter::dateFormatFromTemplate_options_locale(&template, 0, Some(&locale))
         .is_some_and(|format| format.to_string().contains('a'))
+}
+
+/// Copies a PNG image onto the system pasteboard so the user can paste it right
+/// after capturing. Returns whether macOS accepted the pasteboard write.
+pub fn copy_png_to_pasteboard(png: &[u8]) -> bool {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    pasteboard.clearContents();
+    let data = NSData::with_bytes(png);
+    unsafe { pasteboard.setData_forType(Some(&data), NSPasteboardTypePNG) }
+}
+
+/// Reads macOS's configured screenshot folder (`com.apple.screencapture
+/// location`), if any.
+pub fn screencapture_location() -> Option<String> {
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: `NSUserDefaults` is a standard Foundation class; calling
+        // `initWithSuiteName:` and `stringForKey:` is thread-safe on macOS.
+        unsafe {
+            let defaults: objc2::rc::Allocated<AnyObject> =
+                msg_send![class!(NSUserDefaults), alloc];
+            let defaults: Option<Retained<AnyObject>> = msg_send![
+                defaults,
+                initWithSuiteName: ns_string!("com.apple.screencapture")
+            ];
+            let defaults = defaults?;
+            let value: Option<Retained<NSString>> =
+                msg_send![&*defaults, stringForKey: ns_string!("location")];
+            value.map(|s| s.to_string())
+        }
+    })
 }

@@ -1,5 +1,4 @@
-#![allow(clippy::unwrap_used)]
-use super::Gif;
+use crate::chat::view::gif::Gif;
 use crate::config::Theme;
 use crate::{
     config::StillMotion,

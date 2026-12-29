@@ -47,7 +47,14 @@ pub(in crate::settings_window) fn open_path(reveal: bool, path: PathBuf, cx: &mu
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_configuration(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let shared_path = self.shared.as_ref().map(|shared| shared.path.clone());
+        let here = self.host.is_none();
+        // A host's are edited through a copy, whose path means nothing.
+        let on_host = self.host_file_note();
+        let shared_path = self
+            .shared
+            .as_ref()
+            .filter(|_| here)
+            .map(|shared| shared.path.clone());
         div()
             .flex()
             .flex_col()
@@ -58,19 +65,23 @@ impl SettingsWindow {
             ))
             .child(
                 ui::card(theme)
-                    .child(self.file_row(
-                        "config-local",
-                        fl!("settings-config-local"),
-                        ui::Source::Sheprd,
-                        self.controls.local_path.clone(),
-                        self.controls.local_file.clone(),
-                    ))
+                    .child(
+                        self.file_row(
+                            "config-local",
+                            fl!("settings-config-local"),
+                            ui::Source::Sheprd,
+                            on_host
+                                .clone()
+                                .unwrap_or_else(|| self.controls.local_path.clone()),
+                            self.controls.local_file.clone().filter(|_| here),
+                        ),
+                    )
                     .child(self.gate_shared(self.file_row(
                         "config-shared",
                         fl!("settings-config-shared"),
                         ui::Source::Herdr,
                         shared_path.as_ref().map_or_else(
-                            || fl!("settings-configuration-unavailable"),
+                            || on_host.unwrap_or_else(|| fl!("settings-configuration-unavailable")),
                             |path| path.display().to_string(),
                         ),
                         shared_path.clone(),
@@ -90,12 +101,14 @@ impl SettingsWindow {
                             ),
                     ),
             )
-            .child(ui::section(
-                theme,
-                &fl!("settings-configuration-section-daemons"),
-                None,
-            ))
-            .child(self.daemons_card(cx))
+            .when(here, |page| {
+                page.child(ui::section(
+                    theme,
+                    &fl!("settings-configuration-section-daemons"),
+                    None,
+                ))
+                .child(self.daemons_card(cx))
+            })
     }
 
     fn daemons_card(&self, cx: &mut Context<Self>) -> Div {
@@ -219,6 +232,9 @@ impl SettingsWindow {
         file: Option<PathBuf>,
     ) -> ui::Row {
         let row = self.file_row_base(id, title, source, text);
+        if self.host.is_some() {
+            return row;
+        }
         self.file_buttons(row, id, file)
     }
 

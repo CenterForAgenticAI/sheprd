@@ -9,8 +9,8 @@ use super::{
 use crate::control::shortcuts::TextShortcuts;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Author, Change, Digest, EntryKind, NoticeLevel, Permission, Status, Transcript, TurnEnd,
-    TurnSummary, next_step, shortcut_hint,
+    Author, Automatic, Change, Digest, EntryKind, NoticeLevel, Permission, Status, Transcript,
+    TurnEnd, TurnSummary, next_step, shortcut_hint,
 };
 
 /// The most characters of chat text an excerpt shows.
@@ -347,6 +347,24 @@ pub(crate) fn decide(
     }
 }
 
+/// Whether `change` ends a turn a worker's report woke while the chat has
+/// more of them to hear from, as `working` tells: the last one's turn alerts.
+/// One where the agent buzzes the person alerts anyway.
+pub(crate) fn more_reports_come(
+    before: &Transcript,
+    change: &Change,
+    working: impl FnOnce() -> bool,
+) -> bool {
+    let done = matches!(change, Change::Push { entry }
+        if matches!(&entry.kind, EntryKind::Turn(summary) if summary.end == TurnEnd::Done));
+    let waiting = || {
+        before.queued.iter().any(|queued| {
+            !queued.held && queued.guest.is_none() && Automatic::reports(&queued.text)
+        })
+    };
+    done && Digest::workers_woke(before) && (waiting() || working())
+}
+
 fn turn_ended(
     chat: &Chat<'_>,
     before: &Transcript,
@@ -369,17 +387,13 @@ fn turn_ended(
         _ => None,
     });
     let wizz = this_turn.is_some_and(wizzes);
-    let update = Digest::of_running_turn(before);
-    // Some checks passed and others still run: nothing to look at yet. The
-    // chat and its row say so; the end of the checks alerts.
-    if summary.end == TurnEnd::Done
-        && !wizz
-        && update
-            .as_ref()
-            .is_some_and(|update| update.passing.is_some())
-    {
+    // Nobody waits for a turn that Sheprd or an automation started, but for
+    // a worker's report ([`more_reports_come`]). One that
+    // buzzes on purpose or could not go on still alerts, as questions do.
+    if summary.end == TurnEnd::Done && !wizz && Digest::nobody_asked(before) {
         return None;
     }
+    let update = Digest::of_running_turn(before);
     let next = this_turn
         .filter(|_| shown)
         .map(next_steps)
@@ -454,7 +468,7 @@ impl Chat<'_> {
         let title = self.title.trim();
         if title.eq_ignore_ascii_case(self.agent)
             || sheprd_chat_protocol::naming::generated_workspace(title)
-            || sheprd_chat_protocol::Automatic::titled(title)
+            || Automatic::titled(title)
         {
             return "";
         }

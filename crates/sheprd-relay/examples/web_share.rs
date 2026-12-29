@@ -71,6 +71,8 @@ async fn run(endpoint: &str, zone: &str, share: &str, ca_out: &str) -> Result<()
                     }
                 }
                 Ok(Arrival::Dial(_)) => eprintln!("a device dialed; this example takes browsers"),
+                // This example never asks for refusal notices.
+                Ok(Arrival::Refused(_)) => {}
                 Err(error) => eprintln!("a stream from the relay failed: {error}"),
             }
         });

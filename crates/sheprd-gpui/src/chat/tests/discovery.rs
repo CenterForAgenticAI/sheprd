@@ -307,8 +307,6 @@ fn the_remote_script_prefers_herdr_bin_and_falls_back_to_path() {
 #[cfg(unix)]
 #[test]
 fn the_remote_script_finds_the_program_inside_a_macs_app() {
-    use std::os::unix::fs::PermissionsExt;
-
     for app in ["Herdr.app", "Sheprd.app"] {
         let home = tempfile::tempdir().unwrap();
         let dir = home
@@ -318,8 +316,7 @@ fn the_remote_script_finds_the_program_inside_a_macs_app() {
             .join("Contents/MacOS");
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join("sheprd-acp");
-        std::fs::write(&program, "#!/bin/sh\necho \"ran $1\"\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&program, "#!/bin/sh\necho \"ran $1\"\n", 0o755).unwrap();
 
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &remote_program_script("connect")])
@@ -338,15 +335,14 @@ fn the_remote_script_finds_the_program_inside_a_macs_app() {
 #[cfg(unix)]
 #[test]
 fn the_remote_script_prefers_the_new_name_then_folders_then_path() {
-    use std::{os::unix::fs::PermissionsExt, path::Path};
+    use std::path::Path;
 
     let home = tempfile::tempdir().unwrap();
     let on_path = home.path().join("on-path");
     let install = |dir: &Path, name: &str| {
         std::fs::create_dir_all(dir).unwrap();
         let program = dir.join(name);
-        std::fs::write(&program, "#!/bin/sh\necho \"$0 $*\"\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_executable::write(&program, "#!/bin/sh\necho \"$0 $*\"\n", 0o755).unwrap();
         program
     };
     let ran = || {

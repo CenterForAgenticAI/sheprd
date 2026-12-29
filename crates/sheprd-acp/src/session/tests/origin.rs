@@ -323,3 +323,94 @@ fn a_slash_command_goes_alone_and_the_note_waits_for_the_next_prompt() {
     assert_eq!(sent[1], "/etc/hosts is wrong");
     finish(&mut harness, id);
 }
+
+#[test]
+fn an_automations_prompt_marks_its_turn_and_leaves_the_persons_place_alone() {
+    let mut harness = ready();
+    harness.command(0, from(Some(Origin::automation()), "triage the issue"));
+    let (id, sent) = sent_prompt(&harness);
+    assert_eq!(sent, ["triage the issue"]);
+    assert!(harness.transcript().turn.unwrap().automated);
+
+    // One waiting behind another turn keeps its mark; the person's has none.
+    finish(&mut harness, id);
+    harness.command(0, from(None, "mine"));
+    assert!(!harness.transcript().turn.unwrap().automated);
+    let (id, _) = sent_prompt(&harness);
+    harness.command(0, from(Some(Origin::automation()), "triage another"));
+    finish(&mut harness, id);
+    assert_eq!(sent_prompt(&harness).1, ["triage another"]);
+    assert!(harness.transcript().turn.unwrap().automated);
+}
+
+#[test]
+fn an_automations_queued_prompt_the_person_rewrote_is_theirs() {
+    for edited in [false, true] {
+        let mut harness = ready();
+        harness.command(0, from(None, "mine"));
+        let (id, _) = sent_prompt(&harness);
+        harness.command(0, from(Some(Origin::automation()), "triage"));
+        if edited {
+            let row = harness.transcript().queued[0].clone();
+            let edit = Command::EditQueued {
+                id: row.id,
+                edit_token: row.edit_token.unwrap(),
+                text: "triage and label".into(),
+                keep: Vec::new(),
+                attachments: Vec::new(),
+            };
+            harness.command(0, edit);
+        }
+        finish(&mut harness, id);
+        assert_eq!(harness.transcript().turn.unwrap().automated, !edited);
+    }
+}
+
+#[test]
+fn answering_in_an_automations_turn_makes_the_person_wait_for_it() {
+    let mut harness = ready();
+    harness.command(0, from(Some(Origin::automation()), "triage"));
+    let permission = ask_permission(&mut harness, 77);
+    assert!(!harness.transcript().turn.unwrap().answered);
+    let answer = |option: &str| Command::Answer {
+        option: option.into(),
+        permission,
+    };
+    harness.command(0, answer("unknown"));
+    assert!(!harness.transcript().turn.unwrap().answered);
+    harness.command(0, answer("allow"));
+    let turn = harness.transcript().turn.unwrap();
+    assert!(turn.answered && turn.automated);
+}
+
+#[test]
+fn accepting_by_itself_is_no_answer_of_the_persons() {
+    let mut harness = ready();
+    harness.command(0, from(Some(Origin::automation()), "triage"));
+    ask_permission(&mut harness, 77);
+    harness.command(0, Command::SetAutoAccept { on: true });
+    assert!(harness.transcript().permissions.is_empty());
+    assert!(!harness.transcript().turn.unwrap().answered);
+}
+
+#[test]
+fn an_update_on_what_an_automation_left_running_is_an_automations_turn() {
+    let report = |label: &str| {
+        let text = format!(
+            "{}\n\nWorker \"{label}\" (pane p_7) finished. Its last reply:\n\n> Done.",
+            sheprd_chat_protocol::Automatic::Workers.header()
+        );
+        from(None, &text)
+    };
+    for (origin, automated) in [(Some(Origin::automation()), true), (None, false)] {
+        let mut harness = ready();
+        harness.command(0, from(origin, "delegate it"));
+        // One report after another, each its own turn.
+        for label in ["One", "Two"] {
+            let (id, _) = sent_prompt(&harness);
+            finish(&mut harness, id);
+            harness.command(0, report(label));
+            assert_eq!(harness.transcript().turn.unwrap().automated, automated);
+        }
+    }
+}

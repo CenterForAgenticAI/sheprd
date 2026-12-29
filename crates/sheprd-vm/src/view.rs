@@ -4,7 +4,10 @@
 //! Nothing in the guest takes part, so it works before one is set up.
 #![allow(unsafe_code)]
 
-use crate::protocol::{Button, Event, Gesture, Input, Pointer, Request, screen_size};
+use crate::{
+    capture::SurfaceFrame,
+    protocol::{Button, Event, Gesture, Input, Pointer, Request, screen_size},
+};
 use objc2::{
     AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, class, define_class,
     msg_send,
@@ -86,6 +89,8 @@ pub struct Ivars {
     attached: Cell<bool>,
     /// The guest's screen, in its pixels, once a frame came.
     screen: Cell<Option<NSSize>>,
+    /// The latest shared `IOSurface` shown on the layer, for full-size capture.
+    surface: RefCell<Option<Retained<AnyObject>>>,
     /// The size last asked of the guest.
     asked: Cell<(u16, u16)>,
     cursor: RefCell<Option<Shape>>,
@@ -303,6 +308,7 @@ impl MachineView {
             fit: Cell::new(false),
             attached: Cell::default(),
             screen: Cell::default(),
+            surface: RefCell::default(),
             asked: Cell::default(),
             cursor: RefCell::default(),
             hovered: Cell::default(),
@@ -342,6 +348,7 @@ impl MachineView {
         ivars.focused.set(false);
         ivars.held.set(0);
         ivars.screen.take();
+        ivars.surface.take();
         ivars.cursor.take();
         self.set_contents(None);
     }
@@ -353,10 +360,20 @@ impl MachineView {
             unsafe { (msg_send![surface, width], msg_send![surface, height]) };
         let screen = Some(NSSize::new(width as f64, height as f64));
         let resized = self.ivars().screen.replace(screen) != screen;
+        self.ivars()
+            .surface
+            .replace(Some(crate::xpc::keep(surface)));
         self.set_contents(Some(surface));
         if resized {
             self.refresh_cursor();
         }
+    }
+
+    /// Retains the latest full-size `IOSurface` shown by this view, for
+    /// off-thread rendering to an image.
+    pub fn snapshot_frame(&self) -> Option<SurfaceFrame> {
+        let surface = self.ivars().surface.borrow();
+        SurfaceFrame::from_surface(surface.as_deref()?)
     }
 
     fn set_contents(&self, contents: Option<&AnyObject>) {
