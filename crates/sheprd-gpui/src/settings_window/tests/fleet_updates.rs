@@ -73,6 +73,7 @@ fn settings_fleet_shows_update_row_with_inline_confirm_when_current(cx: &mut Tes
     let (_source, cx) = seed_fleet_host(cx, Phase::Current, None);
     assert!(cx.debug_bounds("fleet-update-row").is_some());
     assert!(cx.debug_bounds("fleet-update-all").is_some());
+    assert!(cx.debug_bounds("fleet-update-hosts").is_some());
     assert!(cx.debug_bounds("fleet-update-card").is_none());
 
     click(cx, "fleet-update-all");
@@ -84,6 +85,7 @@ fn settings_fleet_shows_update_row_with_inline_confirm_when_current(cx: &mut Tes
     draw(cx);
     assert!(cx.debug_bounds("fleet-update-confirm").is_none());
     assert!(cx.debug_bounds("fleet-update-all").is_some());
+    assert!(cx.debug_bounds("fleet-update-hosts").is_some());
 }
 
 #[gpui::test]
@@ -140,7 +142,11 @@ fn settings_fleet_shows_running_title_when_one_host_updates_and_another_is_curre
     cx: &mut TestAppContext,
 ) {
     let _serial = serial();
-    let (source, cx) = seed_fleet_host(cx, Phase::Working, None);
+    let (source, cx) = seed_fleet_host(
+        cx,
+        Phase::Working(crate::remote_update::Step::Checking),
+        None,
+    );
     // Add a second fleet computer that is Current (eligible), so `updating == 1`
     // and `count == 1` while `offered == 0` and `failed == 0`.
     cx.update(|_, cx| {

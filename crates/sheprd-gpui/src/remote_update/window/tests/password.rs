@@ -61,12 +61,16 @@ fn sending_closes_the_prompt_and_waits_before_asking_again(cx: &mut gpui::TestAp
         let machine = seed(view, start);
         let host = view.remote_updates.host_mut(&machine).unwrap();
         host.install = Some(Install::new(Some("20261101.1".into()), start));
-        host.take(Ok(waiting(Phase::Rejected)), start);
+        host.take(Ok(waiting(Phase::Rejected)), start + INSTALL_LIMIT);
         host.last = Some(Instant::now());
         view.poll_remote_updates(window, cx);
+        // The local deadline passed, but the machine still wants a password.
+        assert!(view.remote_updates.password.is_none());
+        assert!(view.ask_remote_update(&machine, window, cx));
         let input = view.remote_updates.password.as_ref().unwrap().input.clone();
         input.update(cx, |input, cx| input.set_text_quiet("wrong", cx));
         // Nothing typed sends nothing; something typed is sent and wiped.
+        let sent = Instant::now();
         view.send_remote_password(window, cx);
         assert!(view.remote_updates.password.is_none());
         assert_eq!(input.read(cx).text(), "");
@@ -79,6 +83,8 @@ fn sending_closes_the_prompt_and_waits_before_asking_again(cx: &mut gpui::TestAp
             .as_ref()
             .unwrap();
         assert!(!install.asked);
+        assert!(install.failed.is_none());
+        assert!(install.started >= sent);
         assert!(install.quiet_until.is_some());
         // The machine still reports the earlier rejection: not asked yet.
         view.poll_remote_updates(window, cx);

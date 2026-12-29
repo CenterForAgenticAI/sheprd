@@ -330,7 +330,8 @@ releases the replay log and cached image copies, and moves the conversation
 from memory to a private, already deleted file in the thread folder. A frozen
 chat does this ten seconds after it freezes. The next request, prompt, agent
 message, or watch update reads the conversation back first, and it goes away
-again ten seconds after a client only looked. If the file cannot be written, or
+again ten seconds after a client only looked, with the image copies made for
+that client. If the file cannot be written, or
 the chat keeps no thread, the conversation stays in memory. The view in the
 chat's own terminal drops its copy after a minute without activity and asks
 for a new one on the next key press or change. Reconnecting clients can
@@ -346,8 +347,8 @@ conversation, pictures, panels, pull requests and settings stay, clients
 reconnect by themselves, and the agent starts with the next prompt.
 
 A chat waits on the old program while it could lose something: everything that
-keeps an agent awake, and also a watched pull request or CPU wait, unsent text
-in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
+keeps an agent awake, and also a watched pull request, a wait for the CPU,
+memory, or disk space, unsent text in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
 has not reported to the chat that started it. Chats that never sleep stay on
 the program they were started with until they are closed: those with
 `SHEPRD_CHAT_HIBERNATE_MINUTES=0`, with extra agent arguments or MCP servers,

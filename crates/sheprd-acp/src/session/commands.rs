@@ -248,10 +248,14 @@ impl<R: FnMut(Update)> Session<R> {
                     Err(Rejection::NotReady)
                 }
             }
-            Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
-            Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
-            Command::WatchCpu { below, seconds } => self.watch_cpu(below, seconds),
-            Command::UnwatchCpu => self.unwatch_cpu(),
+            command @ (Command::WatchPullRequest { .. }
+            | Command::UnwatchPullRequest { .. }
+            | Command::WatchCpu { .. }
+            | Command::UnwatchCpu
+            | Command::WatchMemory { .. }
+            | Command::UnwatchMemory
+            | Command::WatchDisk { .. }
+            | Command::UnwatchDisk) => self.watch_command(command),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),

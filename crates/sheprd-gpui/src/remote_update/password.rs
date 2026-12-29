@@ -157,6 +157,9 @@ impl SheprdWindow {
         let now = Instant::now();
         let from = host.remote().and_then(|remote| remote.current.clone());
         let install = host.install.get_or_insert_with(|| Install::new(from, now));
+        // Give the resumed install a fresh deadline even if the original
+        // request timed out while the user was away.
+        install.started = now;
         install.failed = None;
         install.asked = false;
         install.quiet_until = Some(now + QUIET);

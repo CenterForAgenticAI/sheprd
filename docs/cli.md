@@ -326,10 +326,12 @@ that chat.
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
 | `chat pr comments URL [--outside]` | Print the open comments and reviews on a pull request, oldest first and quoted, by people the project trusts and known review bots, for an agent to read instead of `gh pr view --comments`. Everyone else's are counted, not shown; `--outside` prints those instead, for when the person asks (see [Whose comments reach the agent](#whose-comments-reach-the-agent)). Reads GitHub with `gh`, so it works outside a chat. `--json` returns `url`, `comments` (each with `kind`, `author`, `verdict`, `path`, `line`, `created_at`, `url`, `body`, `quotes`, and `cut`), `outside`, `withheld`, `resolved_threads`, and `truncated`. Exits 4 when there are none, 5 when GitHub shows no such pull request, 7 when it takes over 30 seconds, and 2 for an address that is not a GitHub pull request |
-| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand and how many comments from outside the project it was not told of (`outside` in `--json`), and the CPU use it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the CPU](#waiting-for-the-cpu)) |
+| `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand and how many comments from outside the project it was not told of (`outside` in `--json`), and the CPU use, memory use, and disk space it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the computer](#waiting-for-the-computer)) |
 | `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a conflict, on a review or comment by someone the project trusts, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
-| `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the CPU](#waiting-for-the-cpu)) |
-| `chat watch stop [URL\|cpu]` | Stop watching a pull request, stop waiting for the CPU, or, with neither named, stop everything; a stopped one is not watched again when the agent pushes to it |
+| `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the computer](#waiting-for-the-computer)) |
+| `chat watch memory --below PERCENT [--for DURATION]` | The same for the share of memory in use on that computer, not counting caches it can drop. A chat can wait for both, each with its own prompt |
+| `chat watch disk --free SIZE` | Wake the chat's agent with one prompt when at least `SIZE` (`50GB`, `1TB`) is free on the volume holding the chat's folder. A new one replaces the chat's earlier one. Exits 2 for a value out of range |
+| `chat watch stop [URL\|cpu\|memory\|disk]` | Stop watching a pull request, stop waiting for the CPU, memory, or disk space, or, with neither named, stop everything; a stopped one is not watched again when the agent pushes to it |
 | `chat rail [list] [TARGET]` | List the panels that were added to a chat's right sidebar. `TARGET` is `--pane ID`, `--cwd PATH`, or `--worktree`, else your own chat (see [Panels in a chat's right sidebar](#panels-in-a-chats-right-sidebar)). Exits 4 when there are none |
 | `chat rail add ID --title TEXT [PARTS] [TARGET]` | Add a panel built from flags, such as `--progress 3/5` and `--button "Fix=send:Fix the build"`, or replace the one with that ID. Exits 2 for a panel that is not valid, and 5 when no running chat is in the pane |
 | `chat rail add JSON\|-\|@FILE [TARGET]` | The same from panel JSON, given as text, on standard input (`-`), or in a file. `upsert` and `set` are other names for `add` |
@@ -373,7 +375,7 @@ not take it either.
 
 | Command | What it does |
 | --- | --- |
-| `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`); show another one |
+| `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`). `update_status` reports the last remote update step, running version, download counts and error detail when known. Use `host select` to show another host |
 | `host calls` | How many SSH commands each part of the app ran on each host, busiest first: in about the last minute, since Sheprd started, and how many of those got no connection (refused, timed out, or given up) or opened one of their own instead of sharing one, so whether they connected is unknown. A part is named by the source file that asked, such as `gpui/chat/link`; a host's addresses are added up. Counts are the whole app's, kept in memory only, and say nothing about what the commands did. Port forwards, host key checks, and the remote control daemon's own connections are not counted. Exits 4 when there were none |
 | `host rank` | The hosts your worktree could move to, best first, by the score Smart Dispatch uses: spare cores (from the 5 minute load average, else the CPU share), less what the agents working there, a missing repository, and tight memory cost. `>` marks the host your worktree is on, whichever host the window shows. Each host has its score, spare cores, CPU, cores, load, memory, working agents, whether it has the repository (`present`, `missing`, `unknown`), and whether Teleport could take the work there, with the reason when not (`teleport_block` in `--json`: `own_host`, `unsupported`, `not_linked_worktree`, `source_not_scriptable`, `moving`, `paused`, `not_scriptable`, `same_machine`, `offline`). Load is otherwise read only while Sheprd shows it, so the command has every host sampled and waits up to 10 seconds. A host still not sampled has `sampled: false` and no score or load, and comes after those with one: that does not mean it is idle. Offline and paused hosts have no score and come last. Only a load read after you ask counts. Only reads: nothing moves, and no host is connected for it, so one Sheprd is not connected to is `offline`. Works from a terminal on this computer, not through the shim on an SSH host |
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
@@ -444,7 +446,7 @@ not take it either.
 | `run floating_inbox`, `config set inbox.shortcut ctrl-alt-i` | Open or close the [floating inbox](../website/docs/notifications.md#the-floating-inbox) of agents waiting for you, or set the system-wide shortcut that does (`'""'` for none) |
 | `config set inbox.undo_ms 3000` | How long an answer given from the Overview or the floating inbox can be [taken back](../website/docs/notifications.md#taking-an-answer-back) before it is sent: 1500 by default, at most 10000, 0 to send at once |
 | `ui settings sound`, `config set sound.enabled false`, `config set sound.theme orc`, `config set sound.volume 30` | Open Sound settings, mute automatic notifications and chat cues, choose `classic`, `orc`, `duck` or `arcade`, or set volume (0–100) |
-| `update [status]`, `update check` | Never downloads or installs. `--json` adds the running app's `current` version |
+| `update [status]`, `update check` | Never downloads or installs. `--json` adds the running app's `current` version and, while downloading, `download.received` and `download.total` in bytes. A zero total means the size is unknown |
 | `update install [--confirmed [--password-stdin [--remember-password]]]` | Open the App Updates window for the user to approve installation. Returns busy (exit 6) if App Updates is already open or opening. `--confirmed` is how another Sheprd that reaches this machine over SSH hands over an update its user approved there: the app downloads, verifies, installs, and restarts as for a paired phone. It is refused from this app's own panes and terminals. On Linux, `--password-stdin` passes the account password piped in (never a terminal) to the package install, in place of the system authentication prompt; one already waiting is stopped. `--remember-password` also has the install add a PolicyKit rule so this account installs signed Sheprd updates without a password from then on |
 | `update clis [status]`, `update clis run [AGENT]` | Report local coding agent CLI auto-update status, or start an immediate update for all installed CLIs (or one named agent such as `codex`, `claude`, or `antigravity`). `run` is refused from this app's own panes, terminals, and MCP relays. Background updates are controlled by `[updates] auto_update_clis` (default `true`) |
 | `integrations [list]` | What Herdr offers the selected host |
@@ -1575,30 +1577,45 @@ Only run commands you trust with those secrets.
 
 ## Updating Sheprd on other machines
 
-When a machine you reach over SSH (or a cloud device) runs its own Sheprd app,
-this app reads that app's update state every 30 minutes by running
-`sheprd update status --json` there, through the same connection the
-Automations section uses. It looks for `sheprd` or `herdr-gpui` on the
+From any desktop workspace, open **App Updates → Hosts** or choose **Update
+All Sheprd…** from the app menu. The list includes this computer and enabled
+SSH and cloud machines, even those without a connected terminal. Choose one
+computer or **Update all Sheprd…**, review the targets, then confirm. **Check
+and update…** asks that machine to check for a newer release and install it
+if available. Paused hosts stay disconnected.
+
+Each row shows the running version and current step. During a download the bar
+shows the fraction received when the host reports a size. Older hosts and
+steps with no measurable total show an activity bar. Errors appear on the
+affected row. Use **Retry** for a failed update or **Refresh status** after
+restoring a connection. Closing App Updates leaves confirmed updates running.
+Use `sheprd host list --json` to read cached remote `update_status` values
+and `sheprd update status --json` for this computer.
+
+In the background, Sheprd reads each connected machine's update state every
+30 minutes. Opening **Hosts** refreshes that state. While the view is open,
+Sheprd checks active updates every two seconds, with up to eight status
+requests at once. It runs `sheprd update status --json` over the same
+connection the Automations section uses. It looks for `sheprd` or `herdr-gpui` on the
 machine's `PATH` (Homebrew's, `~/.local/bin`, packages), then in
 `/Applications/Sheprd.app` and `~/Applications/Sheprd.app`. A machine without
 Sheprd is looked at again every six hours, and one whose app is not running
-shows nothing.
+shows the reason in **Hosts**.
 
 When that app offers a newer release, the host's sidebar header shows an
 **Update** pill. Clicking it, or `sheprd host update HOST`, opens a
 confirmation naming the machine and both versions. To update an entire fleet
 or every connected Sheprd (including this computer) at once, use
-**Settings > Fleet**, **Update All Sheprd…** in the app menu or App Updates
-dialog, `sheprd fleet update`, or `sheprd host update --all`: one confirmation
-lists every computer that will update and any that are offline or skipped
-(confirm with F6 then Enter or a click), dispatches
-`sheprd update install --confirmed --json` to each remote host first, and
-starts this computer's own update only after every in-flight remote install
-request across all windows has returned. `HOST` accepts any enabled
-saved profile's ID or label from `host list`; profiles for different sessions on
-the same SSH machine share its update state. Confirming runs
-`sheprd update install --confirmed --json` there. The remote app's own
-updater then downloads the release, checks it against the key that build
+**Settings > Fleet**, **App Updates → Hosts**, `sheprd fleet update`, or
+`sheprd host update --all`. Review the targets and skipped machines, then
+click to confirm or press F6 followed by Enter. Sheprd sends
+`sheprd update install --confirmed --json` to each remote host first. This
+computer starts its own update after every remote request across all windows
+has returned.
+
+`HOST` accepts any enabled saved profile's ID or label from `host list`.
+Profiles for different sessions on the same SSH machine share its update
+state. The remote app downloads the release, checks it against the key that build
 embeds, installs it, and restarts, as it does for a paired phone. Its
 daemons, terminals, and agents keep running. The pill shows **Updating…**
 until the machine reports the new version, and **Update failed**, with the
@@ -1902,7 +1919,7 @@ This lowers the risk of prompt injection but does not end it: the agent can
 still run `gh` itself, and a review bot or a CI log can repeat what a stranger's
 code or their comment outside a thread says.
 
-## Waiting for the CPU
+## Waiting for the computer
 
 An agent with a heavy build or test run to start can wait for a quieter
 computer without polling:
@@ -1910,20 +1927,34 @@ computer without polling:
 ```sh
 sheprd chat watch cpu --below 40            # averaged over 30 seconds
 sheprd chat watch cpu --below 25 --for 2m
-sheprd chat watch stop cpu
+sheprd chat watch memory --below 60
+sheprd chat watch disk --free 50GB
+sheprd chat watch stop cpu                  # or memory, or disk
 ```
 
 The command returns at once and the agent ends its turn. Sheprd then messages it
 `CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited
 for.` when CPU use of all cores on the computer the chat runs on averages below
-that, and is below it at that moment. If that never happens within a day, the prompt says so. Either
-way the watch ends; run the command again to wait again. The side rail lists it
-under **Watching**, and `sheprd chat watch --json` reports it as `cpu`, with
-`below` and `status`.
+that, and is below it at that moment. For memory the prompt opens `Memory use
+is now 55%`, and counts memory in use as Sheprd's own gauges do: without caches
+the system can drop. If that never happens within a day, the prompt says so.
+Either way the watch ends; run the command again to wait again. The side rail lists it
+under **Watching**, and `sheprd chat watch --json` reports it as `cpu` or
+`memory`, with `below` and `status`. A chat can wait for several at once: they
+are separate watches, and each wakes the agent on its own.
+
+`disk` waits for free space instead, on the volume holding the chat's folder,
+read every 30 seconds without averaging: `Free disk space is now 62 GB: at
+least the 50 GB this chat waited for.` A gigabyte is 1,000,000,000 bytes. It
+too gives up after a day, and is reported as `disk`, with `free_gb` and
+`status`. On a Mac this is the space free right now, without what macOS could
+still purge, such as local snapshots; Sheprd's own disk gauge counts that too, so
+it can show more. While a volume does not answer, the rail says `cannot read disk
+space` and the watch goes on.
 
 Every chat waits on its own, so several agents waiting for the same percentage
-can be woken together. The prompt tells them to check the load again before
-heavy work; nothing reserves the CPU.
+can be woken together. The prompt tells them to check again before
+heavy work; nothing reserves the CPU, memory, or disk space.
 
 ## Panels in a chat's right sidebar
 
