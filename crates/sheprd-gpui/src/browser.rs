@@ -171,7 +171,7 @@ impl WebUrl {
     }
 
     /// `address`, signing its page in with `fragment`.
-    #[cfg(unix)]
+    #[cfg(any(unix, test))]
     pub(crate) fn signing_in(address: &str, fragment: &str) -> String {
         format!("{address}#{SIGN_IN}{fragment}")
     }
