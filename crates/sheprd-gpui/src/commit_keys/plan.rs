@@ -18,9 +18,10 @@ pub(super) struct Entry {
     pub(super) unsure: bool,
     /// The person removed the key there: none is sent.
     pub(super) excluded: bool,
-    /// The person had the key copied there: it was in the fleet when they
+    /// The person had this key copied there: it was in the fleet when they
     /// made the key, or they pressed the button. Any member of the fleet can
-    /// add a host, so one that joins later waits for the person.
+    /// add a host, so one that joins later waits for the person. A new key
+    /// starts over.
     pub(super) allowed: bool,
 }
 

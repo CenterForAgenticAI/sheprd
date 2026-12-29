@@ -275,7 +275,8 @@ copy.
 - **Copied** to this computer's agents and every fleet host this computer may
   reach when the key is made, over the host's `Link`. Any member of the fleet
   can add a host, so one that joins later is told the public half alone and
-  shows in Settings with Copy here, until the person presses it. The host is
+  shows in Settings with Copy here, until the person presses it. So does one
+  that comes back after a new key was made, whatever it held before. The host is
   first asked what it can do (`commit-key.status`, which tries it); only one
   that protects the key is sent the private half (`commit-key.offer`). No
   operation gives it back. A host the fleet withholds is never asked, nor is a

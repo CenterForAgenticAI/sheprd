@@ -340,6 +340,33 @@ fn a_computer_that_joins_while_the_key_is_made_waits(cx: &mut TestAppContext) {
     assert_eq!(listed(cx), rows);
 }
 
+/// The new key is what keeps it from a computer that left, so having had the
+/// old one is no approval when any fleet member adds that computer again.
+#[gpui::test]
+fn a_computer_that_left_before_a_new_key_waits_when_it_returns(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one", "two"]);
+    act(cx, CommitKeys::create);
+    fleet(cx, &["one"]);
+    fake.offered();
+    act(cx, CommitKeys::create);
+    assert_eq!(fake.offered(), [sent(HERE, true), sent("me@one", true)]);
+    // Still listed: it may have the old one.
+    let left = [
+        row("one", State::Holds, true),
+        row("two", State::Left, true),
+    ];
+    assert_eq!(listed(cx), left);
+
+    fleet(cx, &["one", "two"]);
+    assert_eq!(fake.offered(), [sent("me@two", false)]);
+    assert!(!fake.signs("me@two"));
+    assert_eq!(listed(cx)[1], row("two", State::New, false));
+    act(cx, |cx| CommitKeys::copy_to(cx, "two"));
+    assert!(fake.signs("me@two"));
+}
+
 /// Removed there, or replaced everywhere, once all that is left is to send it.
 #[gpui::test]
 fn a_change_as_the_key_is_about_to_go_stops_it(cx: &mut TestAppContext) {

@@ -329,8 +329,13 @@ impl CommitKeys {
     }
 
     /// The person made a key with `present` in the fleet, so those still
-    /// there get it; one that joins later asks first ([`Entry::allowed`]).
+    /// there get it; one that joins later, or comes back, asks first
+    /// ([`Entry::allowed`]).
     fn allow(&mut self, present: &BTreeMap<String, Option<ConnectTarget>>) {
+        // That was for the key before, which this one may be to replace.
+        for entry in self.ledger.iter_mut().flat_map(BTreeMap::values_mut) {
+            entry.allowed = false;
+        }
         for (id, target) in self.reachable() {
             if present.get(&id) != Some(&target) {
                 continue;
