@@ -15,9 +15,11 @@ const MAX_LINES: usize = 12;
 impl SheprdWindow {
     /// Whether the shortcut `id`, named `label`, has to be allowed before it
     /// runs `text`. The question then shows the text whole, and `run` picks
-    /// the shortcut again once the person allows it.
+    /// the shortcut again once the person allows it, if `pane_id` is still
+    /// the chat they were asked in: another host may use the same id.
     pub(in crate::chat) fn asks_before_running(
         &mut self,
+        pane_id: &str,
         (id, label, text): (&str, &str, &str),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -32,7 +34,8 @@ impl SheprdWindow {
         }
         let question = fl!("chat-shortcuts-approve", shortcut = safe_text(label, 60));
         let detail = fl!("chat-shortcuts-approve-detail", command = text);
-        let (id, text) = (id.to_owned(), text.to_owned());
+        let asked_in = self.chats.pane(pane_id).map(|chat| chat.target.clone());
+        let (pane_id, id, text) = (pane_id.to_owned(), id.to_owned(), text.to_owned());
         // Asked once this click is over: from the inbox, the chat is only then
         // in front, and would take the keyboard from the question.
         cx.spawn_in(window, async move |this, cx| {
@@ -58,6 +61,11 @@ impl SheprdWindow {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 Approved::approve(cx, &id, &text);
+                let shown = this.chats.pane(&pane_id).map(|chat| &chat.target);
+                if shown.is_none() || shown != asked_in.as_ref() {
+                    this.show_flash(Flash::warning(fl!("chat-shortcuts-approve-moved")), cx);
+                    return;
+                }
                 run(this, window, cx);
             });
         })

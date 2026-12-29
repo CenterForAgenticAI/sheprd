@@ -41,3 +41,4 @@ chat-shortcuts-approve-cancel = 取消
 chat-shortcuts-approve-run = 批准并运行
 chat-shortcuts-approve-long = 此快捷短语过长，无法在此显示。要批准它，请在“设置 > 快捷短语”中打开、阅读并保存。
 chat-shortcuts-run-hidden = 此快捷短语含有隐藏字符，因此未运行。请在“设置 > 快捷短语”中重新编写。
+chat-shortcuts-approve-moved = 选择此快捷短语时所在的聊天已不在此处，因此未运行。请重新选择。

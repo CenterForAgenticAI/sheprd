@@ -20,7 +20,10 @@ fn hold(cx: &mut TestAppContext, text: &str) {
 }
 
 fn hold_unapproved(cx: &mut TestAppContext, text: &str) {
-    cx.update(|cx| Store::hold(cx, list(text)));
+    cx.update(|cx| {
+        cx.set_global(Approved::default());
+        Store::hold(cx, list(text));
+    });
 }
 
 fn list(text: &str) -> TextShortcuts {

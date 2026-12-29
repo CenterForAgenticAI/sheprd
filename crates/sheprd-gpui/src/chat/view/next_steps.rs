@@ -399,10 +399,16 @@ impl SheprdWindow {
             let again = (pane_id.to_owned(), chip.clone());
             let shortcut = (id.as_str(), chip.label.as_str(), chip.text.as_str());
             if runs
-                && self.asks_before_running(shortcut, window, cx, move |this, window, cx| {
-                    let (pane_id, chip) = again;
-                    this.send_chat_next_step(&pane_id, entry, &chip, window, cx);
-                })
+                && self.asks_before_running(
+                    pane_id,
+                    shortcut,
+                    window,
+                    cx,
+                    move |this, window, cx| {
+                        let (pane_id, chip) = again;
+                        this.send_chat_next_step(&pane_id, entry, &chip, window, cx);
+                    },
+                )
             {
                 return true;
             }

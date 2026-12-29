@@ -3,6 +3,7 @@
 use super::*;
 use crate::{SheprdWindow, i18n::fl};
 use gpui::Entity;
+use sheprd_chat_protocol::EndpointId;
 
 /// The question shown, answered with `button`.
 fn answer(cx: &mut VisualTestContext, button: String) {
@@ -103,5 +104,34 @@ fn one_too_long_to_show_or_with_hidden_characters_does_not_run(cx: &mut TestAppC
             assert!(!view.chat_starting());
         });
         assert_eq!(uses(cx), 0, "{text}");
+    }
+}
+
+#[gpui::test]
+fn it_does_not_run_in_another_chat_that_took_the_pane_id(cx: &mut TestAppContext) {
+    for offer in [false, true] {
+        hold_unapproved(cx, "$ just test");
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let offered = said("Done.\n::next shortcut:run", true);
+        let _stream = attach_with(&view, &program, offered, cx);
+        if offer {
+            poll(&view, &program, cx);
+            click(cx, "chat-next-0");
+        } else {
+            pick(&view, &program, cx);
+        }
+        cx.run_until_parked();
+        // As when the window turned to a host whose pane has the same id.
+        view.update(cx, |view, _| {
+            let pane = view.chats.pane_mut("w1:p1").unwrap();
+            pane.target.endpoint = EndpointId::random();
+        });
+        answer(cx, fl!("chat-shortcuts-approve-run"));
+        view.read_with(cx, |view, _| {
+            let flash = &view.flash.as_ref().unwrap().0;
+            assert_eq!(flash.text, fl!("chat-shortcuts-approve-moved"));
+        });
+        assert_eq!(uses(cx), 0, "nothing ran");
     }
 }

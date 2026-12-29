@@ -44,3 +44,4 @@ chat-shortcuts-approve-cancel = Cancel
 chat-shortcuts-approve-run = Approve and run
 chat-shortcuts-approve-long = This shortcut is too long to show here. To approve it, open it in Settings > Text Shortcuts, read it, and save it.
 chat-shortcuts-run-hidden = This shortcut has hidden characters, so it was not run. Write it again in Settings > Text Shortcuts.
+chat-shortcuts-approve-moved = The chat this shortcut was picked in is no longer here, so it was not run. Pick it again.

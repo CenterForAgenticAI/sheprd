@@ -123,7 +123,7 @@ impl SheprdWindow {
         if Action::of(text) != Action::Refused {
             let again = [pane_id, id, label, text].map(str::to_owned);
             let shortcut = (id, label, text);
-            if self.asks_before_running(shortcut, window, cx, move |this, window, cx| {
+            if self.asks_before_running(pane_id, shortcut, window, cx, move |this, window, cx| {
                 let [pane_id, id, label, text] = again;
                 this.pick_running_shortcut(&pane_id, &id, &label, &text, window, cx);
             }) {
