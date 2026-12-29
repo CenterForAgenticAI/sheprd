@@ -119,7 +119,7 @@
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
             # Moonkit, pinned in Cargo.toml: change this with its revision.
-            outputHashes."moonkit-luau-0.1.0" = "sha256-8nuZodI/sARjsuhk5giN4DVuaxyeMdLu9ehittOXmJU=";
+            outputHashes."moonkit-luau-0.1.0" = "sha256-84rlYmv/3GzwgyR48FaMDwIDzOX+/kgy0ANWuEacvfw=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };

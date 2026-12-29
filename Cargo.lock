@@ -8211,7 +8211,7 @@ dependencies = [
 [[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7#09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7"
+source = "git+https://github.com/moonframehq/moonkit?rev=d0410a8531b213353691bda871a9aa1a8e0740ad#d0410a8531b213353691bda871a9aa1a8e0740ad"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",

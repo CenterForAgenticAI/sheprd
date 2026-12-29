@@ -170,7 +170,7 @@ image                = { default-features = false, features = ["gif", "jpeg", "p
 # The sandboxed Luau interpreter behind automation scripts, built from source.
 mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # The sandbox scripts and mods run in, shared with Moonframe.
-moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7" }
+moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
 # The `moonframe` feature of `sheprd-gpui` lays out the window in Luau, and
 # `moonframe-diagram` renders Mermaid and DOT fences in chat answers (its
 # GPUI `view` on the desktop, its SVG export on phones through
