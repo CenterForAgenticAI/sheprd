@@ -27,9 +27,11 @@ enum WindowState {
 pub(crate) struct Panel {
     state: WindowState,
     main: AnyWindowHandle,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     confirm: FocusHandle,
     pub(super) guarded: bool,
+    pub(super) hosts: bool,
+    pub(super) confirming: Option<crate::remote_update::Batch>,
     pub(crate) preview: Option<State>,
     pub(crate) reader: Reader,
     pub(crate) notes: crate::release_notes::Prepared,
@@ -44,11 +46,21 @@ impl Panel {
             focus: cx.focus_handle(),
             confirm: cx.focus_handle(),
             guarded: false,
+            hosts: false,
+            confirming: None,
             preview: None,
             reader: Reader::default(),
             notes: Default::default(),
             scroll: ScrollHandle::new(),
         }
+    }
+
+    pub(crate) fn belongs_to(&self, id: WindowId) -> bool {
+        self.main.window_id() == id
+    }
+
+    pub(crate) fn showing_hosts(&self) -> bool {
+        self.is_open() && self.hosts && self.preview.is_none()
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -63,11 +75,18 @@ impl Panel {
     }
 
     pub(crate) fn present(&mut self, preview: Option<State>) {
+        // Raising the window or switching pages must not turn a scripted
+        // request into an action that a stray Enter can confirm.
+        if !self.is_open() || preview.is_some() {
+            self.guarded = false;
+        }
         // Raising an already open reader preserves the selected release.
         if !self.is_open() || preview.is_some() || self.preview.is_some() {
             self.scroll.set_offset(Point::default());
             self.reader = Reader::default();
         }
+        self.hosts = false;
+        self.confirming = None;
         self.preview = preview;
     }
 
@@ -108,8 +127,19 @@ impl SheprdWindow {
             }
         }
         self.update_window.present(preview);
-        self.update_window.guarded = guarded;
+        self.update_window.guarded |= guarded;
         self.refresh_changelog(cx);
+        self.raise_updates(cx);
+    }
+
+    pub(crate) fn show_host_updates(&mut self, cx: &mut Context<Self>) {
+        self.update_window.present(None);
+        self.update_window.hosts = true;
+        self.raise_updates(cx);
+        self.refresh_remote_updates(cx);
+    }
+
+    fn raise_updates(&mut self, cx: &mut Context<Self>) {
         // Reserve the window before deferring. A burst of requests can arrive
         // before GPUI has returned a handle for the first one.
         if !matches!(self.update_window.state, WindowState::Opening) {
@@ -137,22 +167,21 @@ impl SheprdWindow {
         true
     }
 
-    // The fleet confirmation belongs to the main window. Never focus a
-    // main-window menu in the reader or replace an unrelated open dialog.
-    pub(super) fn confirm_update_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    // Password fields belong to the main window. An automatic prompt may
+    // already be waiting there behind this window.
+    pub(super) fn open_host_password(
+        &self,
+        machine: crate::automations::Machine,
+        cx: &mut Context<Self>,
+    ) {
         let main = self.update_window.main;
         let owner = cx.weak_entity();
-        window.remove_window();
         cx.defer(move |cx| {
             let _ = main.update(cx, |_, window, cx| {
                 window.activate_window();
                 let _ = owner.update(cx, |view, cx| {
                     if view.menu.page.is_none() {
-                        view.ask_remote_update_all(
-                            crate::remote_update::Scope::Everywhere,
-                            window,
-                            cx,
-                        );
+                        view.ask_remote_update(&machine, window, cx);
                     }
                 });
             });
@@ -165,7 +194,13 @@ impl SheprdWindow {
         }
         let panel = &self.update_window;
         match event.keystroke.key.as_str() {
+            "escape" if panel.confirming.is_some() => {
+                self.update_window.confirming = None;
+                window.focus(&self.update_window.focus, cx);
+                cx.notify();
+            }
             "escape" => window.remove_window(),
+            "up" | "down" | "enter" if panel.hosts && !panel.confirm.is_focused(window) => return,
             "up" | "down" => self.step_changelog(event.keystroke.key == "down", cx),
             "f6" if !event.is_held && panel.focus.contains(&panel.confirm, window) => {
                 window.focus(&panel.confirm, cx);
@@ -253,6 +288,8 @@ impl Updates {
                 let panel = &mut view.update_window;
                 if panel.handle().map(AnyWindowHandle::from) == Some(handle) {
                     panel.state = WindowState::Closed;
+                    panel.hosts = false;
+                    panel.confirming = None;
                     panel.preview = None;
                     panel.reader = Reader::default();
                     panel.notes = Default::default();

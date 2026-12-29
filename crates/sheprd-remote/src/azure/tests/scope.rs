@@ -8,6 +8,7 @@ fn settings(resource_group: &str, sandbox_group: &str, location: &str) -> Settin
         resource_group: Some(resource_group.into()),
         sandbox_group: Some(sandbox_group.into()),
         sandbox_location: Some(location.into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
     Settings::resolve(&config, |_| None).unwrap().unwrap()

@@ -27,6 +27,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The standalone app's bundle, as its download names it.
+#[cfg(target_os = "macos")]
+const STANDALONE_MENUBAR: &str = "Sheprd VM.app";
+/// What that bundle was called before; such copies stay installed.
+#[cfg(target_os = "macos")]
+const FORMER_STANDALONE_MENUBAR: &str = "SheprdVMMenuBar.app";
 /// Bundle identifier shared by both standalone and bundled `SheprdVMMenuBar.app`.
 #[cfg(target_os = "macos")]
 pub(crate) const MENUBAR_BUNDLE_ID: &str = "so.pen.sheprd.vm-menubar";
@@ -63,7 +69,7 @@ pub(crate) enum BrokerControlError {
     #[error("sheprd-machine-broker binary was not found beside Sheprd")]
     MissingBrokerBinary,
     #[cfg(target_os = "macos")]
-    #[error("SheprdVMMenuBar.app was not found in this app bundle or /Applications")]
+    #[error("Sheprd VM was not found in this app bundle or /Applications")]
     MissingMenuBarApp,
     #[error("failed to run {program}: {source}")]
     Spawn {
@@ -460,23 +466,31 @@ pub(crate) fn bundled_menubar_from(exe: &Path) -> Option<PathBuf> {
             return Some(helper);
         }
     }
-    let dev = exe.parent()?.join("SheprdVMMenuBar.app");
+    let dev = exe.parent()?.join(STANDALONE_MENUBAR);
     dev.is_dir().then_some(dev)
 }
 
-/// Detects an already-installed standalone `SheprdVMMenuBar.app` in
+/// Detects an already-installed standalone Sheprd VM, under its name or the one it had, in
 /// `/Applications` or `~/Applications`.
 #[cfg(target_os = "macos")]
 pub(crate) fn standalone_menubar_in(
     home: Option<&Path>,
     bundled: Option<&Path>,
 ) -> Option<PathBuf> {
-    let mut candidates = vec![PathBuf::from("/Applications/SheprdVMMenuBar.app")];
-    if let Some(home) = home {
-        candidates.push(home.join("Applications/SheprdVMMenuBar.app"));
-    }
+    let folders = [
+        Some(PathBuf::from("/Applications")),
+        home.map(|home| home.join("Applications")),
+    ];
+    let mut candidates = [STANDALONE_MENUBAR, FORMER_STANDALONE_MENUBAR]
+        .into_iter()
+        .flat_map(|name| {
+            folders
+                .iter()
+                .flatten()
+                .map(move |folder| folder.join(name))
+        });
     let bundled_canon = bundled.and_then(|path| std::fs::canonicalize(path).ok());
-    candidates.into_iter().find(|candidate| {
+    candidates.find(|candidate| {
         if !candidate.is_dir() {
             return false;
         }

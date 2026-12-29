@@ -41,16 +41,21 @@ impl Bridge {
         let Ok(reply) = replies.recv_timeout(Duration::from_secs(8)) else {
             std::process::exit(1);
         };
-        if reply["ok"] != true {
-            return Err(Error::Unauthorized(
-                reply["message"]
-                    .as_str()
-                    .unwrap_or("Host access denied")
-                    .into(),
-            ));
-        }
-        Ok(reply)
+        accepted(reply)
     }
+}
+
+/// The helper's reply if it did what was asked. One it allowed but could not
+/// do says `failed`: asking for access again would not help.
+fn accepted(reply: Value) -> Result<Value> {
+    if reply["ok"] == true {
+        return Ok(reply);
+    }
+    let message = reply["message"].as_str().unwrap_or("Host access denied");
+    if reply["failed"] == true {
+        return Err(Error::HostFailed(message.into()));
+    }
+    Err(Error::Unauthorized(message.into()))
 }
 
 /// Private child mode. The foreground helper owns both ends of the session
@@ -328,5 +333,26 @@ impl Handler for Session {
         }
         call.arguments.insert("name".into(), json!("host"));
         self.controls.call(call)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_refusal_of_access_reads_as_unauthorized() {
+        let said = |reply| accepted(reply).unwrap_err().to_string();
+        assert!(accepted(json!({"ok":true})).is_ok());
+        assert_eq!(
+            said(json!({"ok":false,"failed":true,"message":"Notes does not answer now."})),
+            "Notes does not answer now."
+        );
+        assert_eq!(
+            said(json!({"ok":false,"message":"No active grant"})),
+            "unauthorized: No active grant"
+        );
+        assert_eq!(said(json!({})), "unauthorized: Host access denied");
     }
 }

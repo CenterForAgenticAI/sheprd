@@ -46,4 +46,17 @@ struct ManagedAgentsTests {
         #expect(gemini.install.stage == .installing)
         #expect(gemini.install.detail == "Installing Gemini CLI…")
     }
+
+    @Test(arguments: [
+        ("oauth", AuthMethodKind.oauth),
+        ("o_auth", .oauth),
+        ("device_code", .deviceCode),
+        ("api_key", .apiKey),
+        ("passkey", .other),
+    ])
+    func readsEveryAuthMethodKind(wire: String, kind: AuthMethodKind) throws {
+        let json = #"{"id": "m", "name": "Sign in", "kind": "\#(wire)"}"#
+        let option = try JSONDecoder().decode(AuthOption.self, from: Data(json.utf8))
+        #expect(option.kind == kind)
+    }
 }

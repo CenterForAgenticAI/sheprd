@@ -13,7 +13,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 pub use sheprd_backend::{Process, ResumeCommand, TerminalId};
-pub use sheprd_chat_protocol::{Agent, ClientKind, CommandId, EndpointId, thread::ThreadId};
+pub use sheprd_chat_protocol::{
+    Agent, ClientKind, CommandId, EndpointId, PiProgram, thread::ThreadId,
+};
 pub use sheprd_session::spaces::{Edit, Spaces, Workspace};
 
 use crate::{Error, Result, boot::BootId};
@@ -323,6 +325,8 @@ pub enum Op {
         continue_from: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         find_file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pi_program: Option<PiProgram>,
     },
     WakeChat {
         thread_id: ThreadId,
@@ -539,6 +543,10 @@ pub struct ChatRecord {
     pub workspace_id: Option<String>,
     pub cwd: String,
     pub agent: Agent,
+    /// The pi-family program this chat's worker runs, persisted so a wake or
+    /// revival restarts it with the program the session belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_program: Option<PiProgram>,
     pub adapter: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,

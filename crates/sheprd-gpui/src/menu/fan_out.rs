@@ -201,7 +201,11 @@ impl SheprdWindow {
         self.menu.page = Some(Page::FanOut);
         self.menu.error = None;
         self.menu.input = Some(DialogInput::default());
-        self.fan_out = Some(FanOut::start(origin, Journal::get(cx)));
+        self.fan_out = Some(FanOut::start(
+            origin,
+            Journal::get(cx),
+            Some(self.config.chat.pi_program),
+        ));
         window.focus(&self.menu.focus, cx);
         cx.notify();
     }

@@ -198,3 +198,49 @@ fn recovery_accepts_the_resolved_agent_and_legacy_name_with_the_same_arguments()
         }
     }
 }
+
+#[test]
+fn a_pi_lane_is_only_the_build_it_started() {
+    use crate::teleport::AgentKind;
+    let builds = ["pi", "pi-bolt", "pig"];
+    for build in builds {
+        let inspect = |foreground: &[&str], purpose| {
+            let owned = serde_json::json!({
+                "address": "t7", "cwd": "/work/a", "argv": [format!("/bin/{build}")],
+                "state": "live",
+                "foreground": {"name": foreground[0], "argv": foreground, "pid": 42},
+                "labels": {OWNER: "lane-a", PROGRAM_LABEL: format!("/bin/{build}")},
+            });
+            super::select(
+                list(serde_json::json!([owned])),
+                "/work/a",
+                Owner {
+                    key: OWNER,
+                    value: "lane-a",
+                },
+                &[build.into()],
+                Some("t7"),
+                purpose,
+                AgentKind::Pi,
+            )
+        };
+        for purpose in [Purpose::Message, Purpose::End] {
+            // Another build is one the user started in the lane's kept shell:
+            // neither typed into nor ended.
+            for running in builds {
+                let script = format!("/x/{running}.js");
+                for foreground in [&[running][..], &["node", &script]] {
+                    assert_eq!(
+                        inspect(foreground, purpose).is_ok(),
+                        running == build,
+                        "{build}: {foreground:?}"
+                    );
+                }
+            }
+            assert!(matches!(
+                inspect(&["node", "/x/server.js"], purpose),
+                Err(Error::Uncertain)
+            ));
+        }
+    }
+}

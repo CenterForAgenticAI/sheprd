@@ -223,6 +223,12 @@ impl GuestView {
         self.view.screen()
     }
 
+    /// Retains the latest full-size `IOSurface` shown by the view, for
+    /// off-thread rendering to a screenshot.
+    pub fn snapshot_frame(&self) -> Option<sheprd_vm::capture::SurfaceFrame> {
+        self.view.snapshot_frame()
+    }
+
     /// What to say over the picture, if anything.
     pub fn status(&self) -> Option<&'static str> {
         let link = &self.link;

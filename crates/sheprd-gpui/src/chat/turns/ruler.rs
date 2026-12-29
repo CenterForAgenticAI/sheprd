@@ -25,11 +25,9 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let history = self
-            .chat_turns
-            .history
-            .clone()
-            .filter(|_| self.chat_ruler() && self.has_turn_history(chat))?;
+        let history = self.chat_turns.history.clone().filter(|history| {
+            !history.rows.is_empty() && self.chat_ruler() && self.has_turn_history(chat)
+        })?;
         // Follow the transcript probe immediately, independently of Git polling.
         let spot = self.chat_turns.get(&history.stamp.pane)?;
         let selected = chat.seeking().or_else(|| {

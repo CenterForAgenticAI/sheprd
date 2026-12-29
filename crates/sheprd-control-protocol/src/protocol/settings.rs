@@ -171,6 +171,13 @@ pub struct IntegrationInfo {
     pub status: String,
 }
 
+/// Bytes reported by the updater during a download. Zero total means unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    pub received: u64,
+    pub total: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
@@ -202,6 +209,9 @@ pub enum Reply {
         /// The running app's version; absent from apps that predate it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current: Option<String>,
+        /// Keep the counters out of every Response when no download is active.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        download: Option<Box<Download>>,
         /// Why updates are disabled, or what failed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,

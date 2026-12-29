@@ -1,5 +1,7 @@
 //! What clients ask for.
 
+mod queue;
+
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
     Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
@@ -219,15 +221,20 @@ impl<R: FnMut(Update)> Session<R> {
             Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::MessageWorker { message } => self.hear_creator(id, &message),
             Command::HearMove { news } => self.hear_move(id, &news),
-            Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
-            Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
-            Command::WatchCpu { below, seconds } => self.watch_cpu(below, seconds),
-            Command::UnwatchCpu => self.unwatch_cpu(),
+            command @ (Command::WatchPullRequest { .. }
+            | Command::UnwatchPullRequest { .. }
+            | Command::WatchCpu { .. }
+            | Command::UnwatchCpu
+            | Command::WatchMemory { .. }
+            | Command::UnwatchMemory
+            | Command::WatchDisk { .. }
+            | Command::UnwatchDisk) => self.watch_command(command),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
             Command::Restart => self.restart_stopped(),
+            command @ (Command::Wake | Command::SetIdleSleep { .. }) => self.idle_command(&command),
             Command::ShowComponent { id, source } => self.show_component(&id, &source),
             command @ (Command::WriteRailTab { .. }
             | Command::CloseRailTab { .. }
@@ -841,6 +848,10 @@ impl<R: FnMut(Update)> Session<R> {
         if !Draft::fits(&text) {
             return Err(Rejection::PromptTooLong);
         }
+        // Typing announces a prompt: the agent starts while it is written.
+        if !text.trim().is_empty() {
+            self.wake();
+        }
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
@@ -914,70 +925,5 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
         self.answer_question(permission, vec![answer.trim().to_owned()])
-    }
-
-    // Validate and publish in one session event. Never dequeue or start a
-    // new turn, even if the original ran while the editor was open.
-    fn edit_queued(
-        &mut self,
-        receipt: CommandId,
-        id: CommandId,
-        token: CommandId,
-        text: String,
-        keep: &[usize],
-        added: Vec<Attachment>,
-    ) -> Result<(), Rejection> {
-        let mut queued = self.transcript.queued.clone();
-        let total: usize = queued.iter().map(|q| q.text.len()).sum();
-        let row = queued
-            .iter_mut()
-            .find(|q| q.id == id && q.edit_token == Some(token) && !q.steered && q.guest.is_none())
-            .ok_or(Rejection::UnknownQueued)?;
-        if text.trim_start().starts_with('/') {
-            return Err(Rejection::Unsupported);
-        }
-        if text.trim().is_empty() && keep.is_empty() && added.is_empty() {
-            return Err(Rejection::EmptyPrompt);
-        }
-        if text.len() > MAX_PROMPT_SIZE {
-            return Err(Rejection::PromptTooLong);
-        }
-        if total - row.text.len() + text.len() > MAX_QUEUED_TEXT {
-            return Err(Rejection::QueueFull);
-        }
-        if keep.len() + added.len() > MAX_ATTACHMENTS {
-            return Err(Rejection::TooManyAttachments);
-        }
-        if !keep.windows(2).all(|w| w[0] < w[1]) {
-            return Err(Rejection::UnknownFile);
-        }
-        let mut files = keep
-            .iter()
-            .map(|&index| {
-                row.attachments
-                    .get(index)
-                    .cloned()
-                    .ok_or(Rejection::UnknownFile)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        files.extend(added);
-        if !files.iter().all(crate::files::readable) {
-            return Err(Rejection::UnknownFile);
-        }
-        row.attachments = files;
-        row.text = text;
-        row.edit_token = Some(CommandId::random());
-        self.publish_queue(queued, receipt)
-    }
-
-    fn unqueue(&mut self, receipt: CommandId, id: CommandId) -> Result<(), Rejection> {
-        let mut queued = self.transcript.queued.clone();
-        // A steered prompt is already with the agent.
-        let index = queued
-            .iter()
-            .position(|queued| queued.id == id && !queued.steered)
-            .ok_or(Rejection::UnknownQueued)?;
-        queued.remove(index);
-        self.publish_queue(queued, receipt)
     }
 }

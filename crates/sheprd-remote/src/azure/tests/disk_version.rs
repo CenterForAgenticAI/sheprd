@@ -5,6 +5,7 @@ fn disk_cleanup_uses_the_disk_api_instead_of_the_vm_api_version() {
     let config = AzureConfig {
         subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
         resource_group: Some("saved-rg".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
     let settings = Settings::resolve(&config, |_| None).unwrap().unwrap();

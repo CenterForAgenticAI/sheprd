@@ -33,6 +33,7 @@ fn reports_move_a_forward_to_listening_then_ended_and_say_so() {
     let mut forward = Forward {
         target: "box".into(),
         remote_port: port(80),
+        exact: false,
         state: State::Starting,
         handle: None,
     };
@@ -60,20 +61,20 @@ fn a_running_port_is_not_forwarded_twice_but_an_ended_one_restarts() {
     forwards.fixture("box", 4000, State::Ended("gone".into()));
     let never = || -> Result<PortForward> { unreachable!("must not start") };
     assert!(matches!(
-        forwards.insert("box", port(3000), never),
+        forwards.insert("box", port(3000), false, never),
         Err(crate::Error::PortForward(Error::Duplicate(3000)))
     ));
     // The ended entry is replaced by whatever the restart produced: here,
     // a failure to start, which leaves no entry behind.
     assert!(matches!(
-        forwards.insert("box", port(4000), || Err(Error::Port.into())),
+        forwards.insert("box", port(4000), false, || Err(Error::Port.into())),
         Err(crate::Error::PortForward(Error::Port))
     ));
     assert_eq!(forwards.for_host("box").count(), 1);
     // The same port on another host is another forward.
     assert!(
         forwards
-            .insert("other", port(3000), || Err(Error::Port.into()))
+            .insert("other", port(3000), false, || Err(Error::Port.into()))
             .is_err()
     );
 }
@@ -85,7 +86,7 @@ fn the_number_of_forwards_is_bounded() {
         forwards.fixture("box", remote, State::Starting);
     }
     assert!(matches!(
-        forwards.insert("box", port(9999), || unreachable!()),
+        forwards.insert("box", port(9999), false, || unreachable!()),
         Err(crate::Error::PortForward(Error::Limit(LIMIT)))
     ));
 }
@@ -111,4 +112,23 @@ fn stopping_removes_only_the_named_forward_and_hosts_that_leave_lose_theirs() {
     assert_eq!(ports(&forwards, "other"), [3000]);
     forwards.stop_all();
     assert!(ports(&forwards, "other").is_empty());
+}
+
+#[test]
+fn a_page_given_a_secret_replaces_only_its_own_ports_loose_forward() {
+    let mut forwards = PortForwards::default();
+    forwards.fixture("box", 3000, State::Listening { local_port: 3000 });
+    forwards.fixture("box", 4000, State::Starting);
+    forwards.fixture("other", 3000, State::Starting);
+    forwards.drop_inexact("box", port(3000));
+    let left: Vec<_> = forwards
+        .for_host("box")
+        .map(|forward| forward.remote_port().get())
+        .collect();
+    assert_eq!(left, [4000]);
+    assert_eq!(forwards.for_host("other").count(), 1);
+
+    forwards.forwards[0].exact = true;
+    forwards.drop_inexact("box", port(4000));
+    assert_eq!(forwards.for_host("box").count(), 1);
 }

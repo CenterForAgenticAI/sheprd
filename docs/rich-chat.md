@@ -297,9 +297,11 @@ and sizes in its place.
 
 On Linux, a native Claude or Codex agent can sleep after 30 idle minutes
 following a successful turn. The pane, worktree, transcript, and attach
-socket stay open. Reading history leaves the agent asleep. Sending a prompt
-or changing its model or mode starts the agent again with the same session
-ID. Sheprd waits for the old process to exit and restores the settings
+socket stay open, and the chat shows as **Frozen**. Coming back to the chat
+(focusing it, clicking in it, or typing), sending a prompt, or changing its
+model or mode starts the agent again with the same session ID. A chat that
+only stays open on screen, or a client that only attaches, leaves the agent
+asleep. An agent woken and not used sleeps again after the same time. Sheprd waits for the old process to exit and restores the settings
 before sending. A failed resume or a missing setting leaves the prompt held
 for you to review.
 
@@ -311,13 +313,29 @@ stays awake. A helper's in-memory state, such as a REPL variable, does not
 survive sleep. Custom commands, ACP adapters, headless sessions, and
 temporary search chats do not hibernate.
 
-Set `SHEPRD_CHAT_HIBERNATE_MINUTES` in the environment of `sheprd-acp`
-or in Settings → General under the chat environment for new chats.
-Use whole minutes, or `0` to disable automatic sleep.
+Set the time in Settings → Chat → **Freeze idle agents after**, or with
+`sheprd config set chat.sleep_after 60`: whole minutes up to a week, `0` for
+never. It applies at once to every attached chat whose `sheprd-acp` knows it,
+counted from the chat's last use; when several desktops attach, the last one
+to connect or change it decides. `SHEPRD_CHAT_HIBERNATE_MINUTES` in the
+environment of `sheprd-acp` fixes the time for that chat instead.
+`sheprd chat list` shows such chats as `frozen`, and `--json` as `asleep`.
 
-On all hosts, an idle chat releases the replay log and cached image copies
-after five minutes. Reconnecting clients can request a snapshot or delta.
-The live transcript and image locations remain available.
+The agent and its helpers stop. The chat's own `sheprd-acp` keeps running, so
+the pane, draft, watches, and side panels stay.
+
+On all hosts and with every agent, an idle chat also lets go of its own
+memory, whether or not its agent sleeps. After five minutes without use it
+releases the replay log and cached image copies, and moves the conversation
+from memory to a private, already deleted file in the thread folder. A frozen
+chat does this ten seconds after it freezes. The next request, prompt, agent
+message, or watch update reads the conversation back first, and it goes away
+again ten seconds after a client only looked, with the image copies made for
+that client. If the file cannot be written, or
+the chat keeps no thread, the conversation stays in memory. The view in the
+chat's own terminal drops its copy after a minute without activity and asks
+for a new one on the next key press or change. Reconnecting clients can
+request a snapshot or delta.
 
 ### Moving to an installed update
 
@@ -329,8 +347,8 @@ conversation, pictures, panels, pull requests and settings stay, clients
 reconnect by themselves, and the agent starts with the next prompt.
 
 A chat waits on the old program while it could lose something: everything that
-keeps an agent awake, and also a watched pull request or CPU wait, unsent text
-in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
+keeps an agent awake, and also a watched pull request, a wait for the CPU,
+memory, or disk space, unsent text in a composer, a snoozed or rate-limited chat, an open pod, and a worker that
 has not reported to the chat that started it. Chats that never sleep stay on
 the program they were started with until they are closed: those with
 `SHEPRD_CHAT_HIBERNATE_MINUTES=0`, with extra agent arguments or MCP servers,
@@ -1077,7 +1095,8 @@ reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
 
-On iOS and Android, tap **+** to browse Commands, Shortcuts and Skills.
+On iOS and Android, tap **+** to browse Commands, Shortcuts, Skills and,
+in a chat, [Suggestions](#suggested-next-message).
 The sheet remembers the last tab. Search matches names and descriptions.
 In a chat, tap a shortcut to send it immediately when the composer is empty.
 If you already have text, photos or context, the shortcut joins the draft.
@@ -1384,6 +1403,11 @@ agent's own suggestion to merge the same pull request is left out. A stacked
 pull request, one outside github.com, and a chat that runs no commands still
 prompt the agent.
 
+**Clean up worktree** does not prompt the agent either: one click runs
+`sheprd worktree delete` where the chat runs, which opens the desktop's own
+deletion dialog. Nothing is removed until you confirm there, also when the
+click came from a phone. A chat that runs no commands still prompts the agent.
+
 A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
 usual prompt. Up to three suggestions appear, with agent suggestions filling
 the remaining space. Dismissing a failure hides that occurrence. A changed
@@ -1473,6 +1497,16 @@ prompt matched the suggestion exactly. Search by label, then click a row or
 press Enter for the first match to put it in the composer. You can edit it
 before sending. Escape closes the picker. The [command line](cli.md) lists
 the same suggestions with `sheprd chat suggestions`.
+
+On iPhone, iPad and Android, the **+** sheet of a chat has a **Suggestions**
+tab with up to 100 suggestions from the loaded messages, also after ✕ or a
+tap put them away. **Suggested now** holds what the chat offers at the moment,
+the computer's live suggestions and any the card had no room for included.
+With an empty composer, a tap sends one, or runs its command, as a tap on the
+card does. **Earlier in this chat** lists older ones, newest reply first. A
+tap puts one in the composer to check, as it may no longer apply. With a
+draft, any of them goes on a new line after it. While a turn runs, every
+suggestion counts as earlier.
 
 A client that shows the suggestions sets `suggests` in each prompt's origin,
 and only then does the agent's note ask for the lines ([What the agent is

@@ -376,6 +376,7 @@ pub(crate) fn run_owned(
     claimed: Option<crate::restore::core::Claimed>,
     options: Options,
 ) -> anyhow::Result<()> {
+    crate::memory::bound();
     let cwd = match options.cwd.clone() {
         Some(cwd) => cwd,
         None => std::env::current_dir().context("could not read the current directory")?,

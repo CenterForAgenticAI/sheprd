@@ -170,6 +170,7 @@ impl SettingsWindow {
                     cx,
                 )),
             )
+            .child(self.sleep_after_row(cx))
             .child(
                 ui::row(theme, "chat-device-view", fl!("settings-chat-device-view"))
                     .description(fl!("settings-chat-device-view-description"))
@@ -518,6 +519,39 @@ impl SettingsWindow {
                         )),
                 )
             })
+    }
+
+    /// The idle minutes before a chat's agent sleeps, zero for never.
+    fn sleep_after_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = NumberField::SleepAfter;
+        let value = self.number_value(field, self.config.chat.sleep_after as f32);
+        let view = cx.entity().downgrade();
+        ui::row(
+            &self.theme,
+            "chat-sleep-after",
+            fl!("settings-chat-sleep-after"),
+        )
+        .description(fl!("settings-chat-sleep-after-description"))
+        .control(ui::number(
+            &self.theme,
+            ui::Number {
+                id: field.selector(),
+                value,
+                range: field.range(),
+                unit: ui::Unit::Minutes,
+                look: ui::Look::Steppers,
+                enabled: !self.quitting && self.closing.is_none(),
+            },
+            self.number_edit_for(field),
+            on_value(cx, move |this, change, _, cx| {
+                this.commit_number(field, change, cx)
+            }),
+            move |window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.begin_number_edit(field, value, window, cx)
+                });
+            },
+        ))
     }
 
     /// How far a `::wizz` shakes the chat: a percentage slider, zero for

@@ -105,6 +105,7 @@ impl<R: FnMut(Update)> Session<R> {
             return None;
         }
         let (agent, session) = self.config.harness.zip(self.config.load.clone())?;
+        self.unshelve();
         self.keep_entries();
         // Failing to write the thread ends keeping it.
         let keep = self.keep.as_ref()?;
@@ -150,6 +151,7 @@ impl<R: FnMut(Update)> Session<R> {
             creator_thread,
             delegation,
             draft,
+            idle_sleep,
             inbox,
             modes,
             options,
@@ -204,6 +206,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.keep_recovered();
         self.open_history(&handover.session, false);
+        if let Some(minutes) = idle_sleep {
+            self.set_idle_sleep(minutes);
+        }
         self.stay_asleep();
         self.report_standing();
     }

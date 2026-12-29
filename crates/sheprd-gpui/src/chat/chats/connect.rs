@@ -91,4 +91,13 @@ impl super::ChatPane {
             self.session.sync_pods(on, |message| link.send(message));
         }
     }
+
+    pub(in crate::chat) fn sync_idle(&mut self, minutes: u32, engaged: bool) {
+        if let Some((_, link)) = &self.link
+            && self.target.existing.is_none()
+        {
+            self.session
+                .sync_idle(minutes, engaged, |message| link.send(message));
+        }
+    }
 }

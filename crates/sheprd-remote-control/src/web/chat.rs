@@ -15,6 +15,10 @@ pub(super) fn routes() -> Router<Shared> {
             get(crate::native::chat_history),
         )
         .route(
+            "/api/v2/chat/{pane}/first-prompt",
+            get(crate::native::chat_first_prompt),
+        )
+        .route(
             "/api/v2/chat/{pane}/credit",
             post(chat_credit::post).layer(DefaultBodyLimit::max(chat_credit::MAX_BODY)),
         )

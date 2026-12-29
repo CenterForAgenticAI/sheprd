@@ -318,8 +318,14 @@ pub fn dispatch(
         | Command::UnwatchPullRequest { .. }
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
+        | Command::WatchMemory { .. }
+        | Command::UnwatchMemory
+        | Command::WatchDisk { .. }
+        | Command::UnwatchDisk
         | Command::SetShared { .. }
         | Command::SetVirtualPods { .. }
+        | Command::Wake
+        | Command::SetIdleSleep { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }
         | Command::CloseRailTab { .. }

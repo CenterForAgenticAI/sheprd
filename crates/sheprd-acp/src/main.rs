@@ -25,6 +25,7 @@ mod known;
 mod library;
 mod locks;
 mod mcp;
+mod memory;
 mod mirror;
 #[cfg(feature = "integration-test")]
 mod mockup;

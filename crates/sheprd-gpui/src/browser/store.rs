@@ -611,7 +611,10 @@ impl Store {
                     && &tab.scope == scope
                     && tab.workspace_id == workspace_id
                     && tab.origin.as_deref() == origin
-                    && tab.location.as_ref() == Some(location)
+                    && tab
+                        .location
+                        .as_ref()
+                        .is_some_and(|shown| shown.same_page(location))
             })
             .map(|tab| tab.id)
     }
