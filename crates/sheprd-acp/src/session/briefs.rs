@@ -3,6 +3,7 @@
 //! whose text matches one kept for it.
 
 mod children;
+mod gathered;
 mod link;
 mod message;
 mod own;
@@ -53,12 +54,23 @@ pub(super) struct Briefs {
     task: Option<String>,
     /// The queued prompt that holds this chat's own workers' reports.
     reports: Option<CommandId>,
+    /// What the queued prompts that wake this chat were gathered from.
+    gathered: Vec<gathered::Part>,
     /// The last turn was an automation's, with nobody in it: so is what it
     /// delegated or watches.
     pub(super) automated: bool,
 }
 
 impl Briefs {
+    /// A successful edit, even one that only adds a file, makes this the
+    /// person's prompt. No later update may append to it or take it back.
+    pub(super) fn edited_prompt(&mut self, id: CommandId) {
+        if self.reports == Some(id) {
+            self.reports = None;
+        }
+        self.gathered.retain(|part| part.row != id);
+    }
+
     pub(super) fn lookup(&self, text: &str) -> Option<&Known> {
         if self.known.is_empty() {
             return None;

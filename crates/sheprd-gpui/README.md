@@ -3038,15 +3038,25 @@ The Usage section's **Machines** page (the switch beside its title, next to
 **Plans**) draws the history three ways, picked at its top right with the
 range, and remembered:
 
-- **Table:** a row per device with bars for CPU and memory, the busy peak of
-  the range, and the verdict.
+- **Table:** a row per device with its agents working and waiting, bars for
+  CPU and memory, the busy peak of the range, and the verdict. Click a row for
+  its full charts.
 - **Lines:** a CPU chart and a memory chart with a line per device and the
   80% mark dashed. Easiest for comparing a few devices.
 - **Heatmap:** a cell per step, a CPU strip and a memory strip per device.
   The densest, for many devices.
 
+Above the devices, **Agents on every machine** adds up the agents working and
+waiting for you over the range. Each device's Sheprd remote control service
+records its own agents, CPU and memory, also while this app is closed, and the
+page asks the connected ones once a minute, or at once with **Refresh**. Its
+CPU and memory replace this app's samples in the charts; the verdict still
+reads this app's. The 1 and 6 hour ranges come from the services alone. A
+device reached under two names counts once in the sums. `sheprd metrics` prints
+the same numbers.
+
 Each bar, point, or cell is one step, sized to the range so that a row never
-holds more than 48: 30 minutes over 24 hours, 4 hours over 7 days, a day
+holds more than 72: a minute over 1 hour, 5 minutes over 6 hours, 30 minutes over 24 hours, 4 hours over 7 days, a day
 over 30 days, and 2 days over 90 days. A step shows its busiest half hour.
 
 The verdict reads each day's busiest half hour. **Time to upgrade** means the

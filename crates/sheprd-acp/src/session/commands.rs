@@ -219,6 +219,7 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id: target } => self.unqueue(id, target),
             Command::SendNow { id: target } => self.send_now(id, target),
+            Command::SteerIfReady { id: target } => self.steer_if_ready(id, target),
             Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
             Command::SetRole { role } => self.set_role(role.map(|role| *role)),
             Command::UpdateRole { role } => self.update_role(*role),
@@ -260,6 +261,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::UnwatchMemory
             | Command::WatchDisk { .. }
             | Command::UnwatchDisk) => self.watch_command(command),
+            Command::SetPrsReady { state, urls } => self.set_prs_ready(state, &urls),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
@@ -677,16 +679,12 @@ impl<R: FnMut(Update)> Session<R> {
         guest: Option<sheprd_chat_protocol::Guest>,
     ) {
         self.end_agent_text();
-        let sent_no_note = sent.is_none();
+        let skips_role = guest.is_some() || (sent.is_none() && self.runs_command(shown));
         let mut prompt = self.projector.prompt(shown, files, sent);
         if let Change::Push { entry } = &mut prompt
             && let sheprd_chat_protocol::EntryKind::User { guest: by, .. } = &mut entry.kind
         {
-            if guest.is_some() || (sent_no_note && self.runs_command(shown)) {
-                self.defer_role(entry.id);
-            } else {
-                self.picks.role_pending = false;
-            }
+            self.role_for_prompt(entry.id, skips_role);
             *by = guest;
         }
         self.emit(prompt);

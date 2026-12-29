@@ -10,6 +10,7 @@ mod briefs;
 pub(crate) mod budget;
 mod carry;
 mod checkpoint;
+mod clock;
 mod commands;
 mod compact;
 mod component;
@@ -29,6 +30,7 @@ mod outbox;
 mod picks;
 mod pictures;
 mod pod;
+mod prs_ready;
 mod pull_requests;
 mod rail_panels;
 mod rail_tabs;
@@ -48,6 +50,7 @@ mod watchdog;
 mod woken;
 mod worktree_rail;
 
+pub(crate) use clock::now_ms;
 pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
 pub(crate) use outbox::Outbox;
@@ -403,6 +406,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     components: component::Shown,
     worktree_rail: worktree_rail::Watcher,
     watches: crate::watch::Watches,
+    prs_ready: Option<prs_ready::PrsReady>,
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -597,6 +601,7 @@ impl<R: FnMut(Update)> Session<R> {
             components: component::Shown::new(),
             worktree_rail,
             watches: crate::watch::Watches::default(),
+            prs_ready: None,
         };
         session.restore_turns();
         session
@@ -979,16 +984,6 @@ impl<R: FnMut(Update)> Session<R> {
         self.clear_queue();
         self.drop_guests(Rejection::NotReady);
     }
-}
-
-/// The wall clock in milliseconds since the Unix epoch, which clients on the
-/// same machine count a running turn from.
-pub(crate) fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
 }
 
 #[cfg(test)]

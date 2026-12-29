@@ -98,7 +98,11 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Guests and slash commands skip the role note. Keep the selected badge
     /// but move a still-unused switch past this prompt for every client.
-    pub(super) fn defer_role(&mut self, prompt: EntryId) {
+    pub(super) fn role_for_prompt(&mut self, prompt: EntryId, skips_role: bool) {
+        if !skips_role {
+            self.picks.role_pending = false;
+            return;
+        }
         if self.picks.role_pending
             && let Some(mut roles) = self.transcript.roles.clone()
             && let Some(last) = roles.stretches.last_mut()

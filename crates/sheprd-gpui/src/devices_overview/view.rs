@@ -1,7 +1,7 @@
 //! Drawing an overview tab: its header and search, the activity chart, the
 //! totals, and the device table, all from state the tick prepared.
 
-use super::{Device, Link, Tally, chart, table};
+use super::{Device, Link, Place, Tally, chart, table};
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
@@ -12,6 +12,15 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
+
+/// What the Machines page adds to an overview.
+pub(crate) struct Parts {
+    /// The fleet's agents over the range picked, in place of the two hours
+    /// this window saw; None until a device answered.
+    pub activity: Option<Div>,
+    /// Each device over that range, after the devices.
+    pub history: Div,
+}
 
 /// What every part of the page, and the device picker's activity card,
 /// draws with.
@@ -146,59 +155,9 @@ impl SheprdWindow {
                 .into_any_element();
         };
         let look = self.overview_look(cx);
-        let devices = self.overview_devices();
-        let query = page.search.read(cx).text().to_owned();
-        let shown: Vec<&Device> = devices
-            .iter()
-            .filter(|device| device.matches(&query))
-            .collect();
-        let network_snapshot = self.network_snapshot(&devices, &query, cx);
-        let section = page.network.section;
         let focus = page.focus.clone();
         let search_focus = page.search.read(cx).focus.clone();
-        let section_tabs =
-            self.render_section_tabs(&look, &network_snapshot, section, slot, id, cx);
-        let content = match section {
-            super::network::Section::Overview => div()
-                .flex()
-                .flex_col()
-                .gap_5()
-                .child(chart::activity(
-                    &look,
-                    &self.devices_overview.history,
-                    &shown,
-                    Tally::sum(&devices),
-                    page.lanes,
-                    slot,
-                    id,
-                    cx,
-                ))
-                .child(totals(&look, &devices))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_3()
-                                .child(look.title(fl!("devices-overview-devices"), shown.len()))
-                                .child(div().flex_1())
-                                .child(look.legend())
-                                .children(view_switch(&look, page.map_shown, slot, id, cx)),
-                        )
-                        .child(self.devices_body(&look, &shown, page, slot, id, cx)),
-                ),
-            super::network::Section::Network => {
-                self.render_network_section(&look, &network_snapshot, &page.network, slot, id, cx)
-            }
-            super::network::Section::Pairing => {
-                self.render_pairing_section(&look, &network_snapshot, slot, cx)
-            }
-        };
+        let content = self.overview_content(&look, page, slot, Place::Tab(id), None, cx);
         div()
             .id(SharedString::from(slot.selector("devices-tab")))
             .debug_selector(move || slot.selector("devices-tab"))
@@ -225,18 +184,86 @@ impl SheprdWindow {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&page.scroll)
-                    .child(
-                        div()
-                            .p_5()
-                            .flex()
-                            .flex_col()
-                            .gap_5()
-                            .child(self.overview_header(&look, &devices, page, cx))
-                            .child(section_tabs)
-                            .child(content),
-                    ),
+                    .child(content.p_5()),
             )
             .into_any_element()
+    }
+
+    /// The overview's header, its section switch and the section picked.
+    /// `parts` are the Machines page's own.
+    pub(crate) fn overview_content(
+        &self,
+        look: &Look,
+        page: &super::Page,
+        slot: Slot,
+        place: Place,
+        parts: Option<Parts>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let devices = self.overview_devices();
+        let query = page.search.read(cx).text().to_owned();
+        let shown: Vec<&Device> = devices
+            .iter()
+            .filter(|device| device.matches(&query))
+            .collect();
+        let network_snapshot = self.network_snapshot(&devices, &query, cx);
+        let section = page.network.section;
+        let section_tabs =
+            self.render_section_tabs(look, &network_snapshot, section, slot, place, cx);
+        let (activity, history) =
+            parts.map_or((None, None), |parts| (parts.activity, Some(parts.history)));
+        let content = match section {
+            super::network::Section::Overview => div()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(match activity {
+                    Some(activity) => activity,
+                    None => chart::activity(
+                        look,
+                        &self.devices_overview.history,
+                        &shown,
+                        Tally::sum(&devices),
+                        page.lanes,
+                        slot,
+                        place,
+                        cx,
+                    ),
+                })
+                .child(totals(look, &devices))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_3()
+                                .child(look.title(fl!("devices-overview-devices"), shown.len()))
+                                .child(div().flex_1())
+                                .child(look.legend())
+                                .children(view_switch(look, page.map_shown, slot, place, cx)),
+                        )
+                        .child(self.devices_body(look, &shown, page, slot, place, cx)),
+                )
+                .children(history),
+            super::network::Section::Network => {
+                self.render_network_section(look, &network_snapshot, &page.network, slot, place, cx)
+            }
+            super::network::Section::Pairing => {
+                self.render_pairing_section(look, &network_snapshot, slot, cx)
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(self.overview_header(look, &devices, page, place, cx))
+            .child(section_tabs)
+            .child(content)
     }
 
     /// The devices as a table, or as the host map when the tab shows it.
@@ -246,7 +273,7 @@ impl SheprdWindow {
         shown: &[&Device],
         page: &super::Page,
         slot: Slot,
-        id: crate::browser::TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         #[cfg(feature = "diagram")]
@@ -258,7 +285,7 @@ impl SheprdWindow {
             shown,
             &self.system_load,
             slot,
-            id,
+            place,
             &page.expanded,
             self.config.gpu_sampled(),
             cx,
@@ -271,6 +298,7 @@ impl SheprdWindow {
         look: &Look,
         devices: &[Device],
         page: &super::Page,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -288,12 +316,15 @@ impl SheprdWindow {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(look.ui.size + 7.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(fl!("devices-overview-title")),
-                    )
+                    // The Usage section has a title of its own.
+                    .when(place != Place::Usage, |heading| {
+                        heading.child(
+                            div()
+                                .text_size(px(look.ui.size + 7.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(fl!("devices-overview-title")),
+                        )
+                    })
                     .child(div().text_color(rgb(theme.subtext())).child(fl!(
                         "devices-overview-summary",
                         devices = devices.len(),
@@ -440,7 +471,7 @@ fn view_switch(
     look: &Look,
     map: bool,
     slot: Slot,
-    id: crate::browser::TabId,
+    place: Place,
     cx: &mut Context<SheprdWindow>,
 ) -> Option<Div> {
     if !cfg!(feature = "diagram") {
@@ -465,7 +496,7 @@ fn view_switch(
             })
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = this.devices_overview.pages.get_mut(&id) {
+                if let Some(page) = this.devices_overview.page_mut(place) {
                     page.map_shown = show_map;
                     cx.notify();
                 }

@@ -101,55 +101,110 @@ pub fn run_script_from(
             }
         }
     }
+    let sh = || format!("/bin/sh -c {}", shell_quote(script));
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        // Held until the script's child is reaped, as its shared channel.
-        let (command, _channel) = match host {
-            ScriptHost::Local => {
-                let mut command = crate::new_command("/bin/sh");
-                command.args(["-c", script]);
-                (command, None)
-            }
-            ScriptHost::Ssh(target, lane) => crate::ssh::mux::command(
-                origin,
-                target,
-                &format!("/bin/sh -c {}", shell_quote(script)),
-                lane,
-                std::time::Instant::now() + limits.idle,
-                || cancelled.load(std::sync::atomic::Ordering::Acquire),
-            )
-            .map_err(|error| match error {
-                Error::Ssh(crate::ssh::Error::Cancelled) => Error::ScriptCancelled,
-                Error::Ssh(crate::ssh::Error::Timeout) => Error::ScriptTimeout,
-                other => other,
-            })?,
-            ScriptHost::Wsl(_) => return Err(wsl::Error::Unsupported.into()),
-        };
-        run_script_command(command, input, output, limits, cancelled)
-    }
-    #[cfg(windows)]
-    {
-        // This machine has no `/bin/sh`; a remote host runs the script.
-        let command = match host {
-            ScriptHost::Local => return Err(Error::ScriptUnsupported),
-            // Windows OpenSSH cannot share a connection.
-            ScriptHost::Ssh(target, _) => crate::ssh::command(
-                origin,
-                target,
-                &format!("/bin/sh -c {}", shell_quote(script)),
-            ),
-            ScriptHost::Wsl(distro) => wsl::command(distro, script),
-        };
-        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(Error::ScriptCancelled);
+    match host {
+        ScriptHost::Local => {
+            let mut command = crate::new_command("/bin/sh");
+            command.args(["-c", script]);
+            run_script_command(command, input, output, limits, cancelled)
         }
-        runner::run(command, input, output, limits, cancelled)
+        ScriptHost::Ssh(target, lane) => run_remote(
+            origin,
+            (target, lane),
+            &sh(),
+            input,
+            output,
+            limits,
+            cancelled,
+        ),
+        ScriptHost::Wsl(_) => Err(wsl::Error::Unsupported.into()),
+    }
+    // This machine has no `/bin/sh`; a remote host runs the script.
+    #[cfg(windows)]
+    match host {
+        ScriptHost::Local => Err(Error::ScriptUnsupported),
+        ScriptHost::Ssh(target, lane) => run_remote(
+            origin,
+            (target, lane),
+            &sh(),
+            input,
+            output,
+            limits,
+            cancelled,
+        ),
+        ScriptHost::Wsl(distro) => run_script_command(
+            wsl::command(distro, script),
+            input,
+            output,
+            limits,
+            cancelled,
+        ),
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        let _ = (origin, script, input, output, limits, cancelled);
+        let _ = (origin, sh, input, output, limits, cancelled);
         Err(Error::ScriptUnsupported)
     }
+}
+
+/// [`run_script`] with PowerShell, for an SSH host that turned out to be
+/// Windows: see [`crate::ssh::powershell::rejected_posix`].
+#[track_caller]
+pub(crate) fn run_powershell(
+    target: &str,
+    lane: SshLane,
+    script: &str,
+    input: impl Read + Send,
+    output: impl Write + Send,
+    limits: ScriptLimits,
+    cancelled: &AtomicBool,
+) -> Result<u64> {
+    validate_target(target)?;
+    run_remote(
+        SshOrigin::here(),
+        (target, lane),
+        &crate::ssh::powershell::encoded_command(script),
+        input,
+        output,
+        limits,
+        cancelled,
+    )
+}
+
+/// Runs `remote`, a command line for the host's login shell, on a validated
+/// target's shared connection.
+fn run_remote(
+    origin: SshOrigin,
+    (target, lane): (&str, SshLane),
+    remote: &str,
+    input: impl Read + Send,
+    output: impl Write + Send,
+    limits: ScriptLimits,
+    cancelled: &AtomicBool,
+) -> Result<u64> {
+    // Held until the script's child is reaped, as its shared channel.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let (command, _channel) = crate::ssh::mux::command(
+        origin,
+        target,
+        remote,
+        lane,
+        std::time::Instant::now() + limits.idle,
+        || cancelled.load(std::sync::atomic::Ordering::Acquire),
+    )
+    .map_err(|error| match error {
+        Error::Ssh(crate::ssh::Error::Cancelled) => Error::ScriptCancelled,
+        Error::Ssh(crate::ssh::Error::Timeout) => Error::ScriptTimeout,
+        other => other,
+    })?;
+    // Windows OpenSSH cannot share a connection.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let command = {
+        let _ = lane;
+        crate::ssh::command(origin, target, remote)
+    };
+    run_script_command(command, input, output, limits, cancelled)
 }
 
 /// Execute a caller-prepared script command with the same streaming bounds,

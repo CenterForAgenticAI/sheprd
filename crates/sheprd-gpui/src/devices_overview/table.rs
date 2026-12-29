@@ -6,7 +6,8 @@ use super::{Device, Link, view::Look};
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
-    browser::{Slot, TabId},
+    browser::Slot,
+    devices_overview::Place,
     system_load::{self, CPU_WARN, DISK_WARN, GPU_WARN, MEMORY_WARN, SystemLoad, VRAM_WARN},
 };
 use gpui::{prelude::*, *};
@@ -111,7 +112,7 @@ pub(super) fn devices(
     shown: &[&Device],
     load: &SystemLoad,
     slot: Slot,
-    tab: TabId,
+    place: Place,
     expanded: &HashSet<String>,
     gpu_shown: bool,
     cx: &mut Context<SheprdWindow>,
@@ -200,7 +201,7 @@ pub(super) fn devices(
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme.active)))
         .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(page) = this.devices_overview.pages.get_mut(&tab) {
+            if let Some(page) = this.devices_overview.page_mut(place) {
                 if !page.expanded.remove(&id) {
                     page.expanded.insert(id.clone());
                 }
@@ -214,7 +215,9 @@ pub(super) fn devices(
                 unit.border_t_1().border_color(rgb(theme.active))
             })
             .child(row)
-            .when(open, |unit| unit.child(agent_list(look, device, slot, cx)))
+            .when(open, |unit| {
+                unit.child(agent_list(look, device, slot, place, cx))
+            })
     });
     look.panel()
         .debug_selector(move || slot.selector("devices-table"))
@@ -234,7 +237,13 @@ pub(super) fn devices(
 }
 
 /// An open row's agents, working first; clicking one shows its pane.
-fn agent_list(look: &Look, device: &Device, slot: Slot, cx: &mut Context<SheprdWindow>) -> Div {
+fn agent_list(
+    look: &Look,
+    device: &Device,
+    slot: Slot,
+    place: Place,
+    cx: &mut Context<SheprdWindow>,
+) -> Div {
     let theme = look.theme;
     let list = div()
         .debug_selector({
@@ -305,6 +314,7 @@ fn agent_list(look: &Look, device: &Device, slot: Slot, cx: &mut Context<SheprdW
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 if keeper == sheprd_session::Keeper::App {
+                    this.leave_devices_section(place, window, cx);
                     this.show_core_agent(&endpoint, &workspace, &tab, &pane, window, cx);
                     return;
                 }
@@ -313,6 +323,7 @@ fn agent_list(look: &Look, device: &Device, slot: Slot, cx: &mut Context<SheprdW
                     && this
                         .browser_key()
                         .is_some_and(|(_, shown)| shown == workspace);
+                this.leave_devices_section(place, window, cx);
                 this.navigate_endpoint(&endpoint, crate::NavigationTarget::Pane(&pane), cx);
                 // The window leaves a page for its terminal when the daemon's
                 // focus moves to another tab or workspace. An agent in the

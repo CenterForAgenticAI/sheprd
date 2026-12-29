@@ -424,6 +424,11 @@ pub(super) fn merge(base: &Layout, sessions: &[(String, Arc<Layout>)]) -> Layout
         }
         merged.connected |= layout.connected;
         merged.working += layout.working;
+        merged.waiting += layout.waiting;
+        if wsl::distribution(name).is_some() {
+            merged.in_wsl.0 += layout.working;
+            merged.in_wsl.1 += layout.waiting;
+        }
         merged.workspaces.append(&mut layout.workspaces);
     }
     merged

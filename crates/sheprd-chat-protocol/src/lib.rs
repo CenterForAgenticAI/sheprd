@@ -42,6 +42,7 @@ pub mod outline;
 pub mod picks;
 mod private;
 pub mod proof;
+pub mod prs_ready;
 mod pull_author;
 pub mod pull_looks;
 pub mod rail;

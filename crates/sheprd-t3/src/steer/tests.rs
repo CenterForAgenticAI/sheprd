@@ -380,6 +380,10 @@ fn commands_t3_has_no_counterpart_for_are_refused() {
         ),
         (Command::Unqueue { id: id(1) }, Rejection::UnknownQueued),
         (
+            Command::SteerIfReady { id: id(1) },
+            Rejection::UnknownQueued,
+        ),
+        (
             Command::StopActivity {
                 call_id: "x".to_owned(),
             },
