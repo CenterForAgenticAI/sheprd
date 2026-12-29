@@ -51,7 +51,10 @@ mod permissions;
 mod picks;
 mod pod;
 mod prompt_titles;
+#[cfg(not(target_env = "musl"))]
 mod prs_ready;
+#[cfg(target_env = "musl")]
+mod prs_ready_musl;
 mod pull_requests;
 mod questions;
 mod rail_tabs;

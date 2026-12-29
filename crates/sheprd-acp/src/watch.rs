@@ -17,8 +17,10 @@ mod track;
 pub(crate) use standing::{Ended, Standing};
 pub(crate) use track::Snapshot;
 #[cfg(test)]
-pub(crate) use track::{Check, Outcome as CheckOutcome, State as PullState, Summary};
+pub(crate) use track::{Check, Outcome as CheckOutcome};
 use track::{Event, Outcome, State};
+#[cfg(all(test, not(target_env = "musl")))]
+pub(crate) use track::{State as PullState, Summary};
 
 use std::{
     path::{Path, PathBuf},
