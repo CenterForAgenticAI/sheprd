@@ -11,6 +11,7 @@ use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 
 mod quick;
+mod run;
 
 fn hold_shortcuts(cx: &mut TestAppContext) {
     cx.update(|cx| {

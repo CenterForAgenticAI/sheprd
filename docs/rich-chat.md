@@ -1104,13 +1104,57 @@ ready to merge), and **Add defaults**
 in Settings merges any missing built-in shortcuts without changing your custom
 ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your
-edits); the default **Review agent** and **Security review** shortcuts point
-agents to those files, and Settings > Text Shortcuts lets you open the folder,
+edits); the default **Review agent** and **Security review** shortcuts start a chat
+that reads those files, and Settings > Text Shortcuts lets you open the folder,
 edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
+
+#### Shortcuts that run something
+
+A shortcut can act on its own instead of prompting the agent, which takes no
+turn and no tokens. Choose what it does under **When picked** in
+Settings > Text Shortcuts:
+
+- **Start a new chat** opens a background tab beside the chat, in its
+  workspace and folder, on whichever host that is. Name an agent and a model,
+  or leave them to start one like the chat. They are for that chat alone: the
+  agent and model your other new chats start with stay as they were.
+- **Run a command** runs one line with `sh` in the chat's folder, like a
+  [suggestion that ends in a command](#suggested-next-message), and shows its
+  output in the chat.
+
+Picking one leaves your draft alone; Cmd-click (Ctrl-click elsewhere) puts its
+text in the draft instead. It is kept as text, `$ ` and then the command, so
+a phone can write one too. **Send to chat** refuses text that starts that way:
+
+```text
+$ just test
+$ sheprd chat new claude --model sonnet --prompt 'Review the code in this worktree'
+```
+
+A suggestion that names such a shortcut has a terminal icon, and hovering it
+shows the command. If its chat cannot start, the suggestion stays.
+
+The list of shortcuts is shared by every computer you connect to, so one that
+runs something asks before its first run on this computer and shows all of its
+text. Sheprd asks again whenever that text changes. It does not ask about one
+you saved in this computer's Settings, or about a starter shortcut as it came.
+One too long for the question has to be opened and saved in Settings, and one
+with hidden characters neither runs nor reaches the agent.
+
+Sheprd starts a plain `sheprd chat new` itself. One with `--pane`,
+`--new-space`, `--prompt-file`, or anything a shell must read, such as a
+variable or `&&`, runs as a command. Phones, computers with an older Sheprd,
+and, for commands, chats on Windows send the text to the agent. Auto never
+runs one.
+
+The starter **Review agent** and **Security review** shortcuts work this way.
+If yours still have their original wording, which asked the agent to start the
+chat, Sheprd upgrades them and keeps their titles, pins, and use counts. It
+leaves one whose text you changed as it is.
 
 On iOS and Android, tap **+** to browse Commands, Shortcuts, Skills and,
 in a chat, [Suggestions](#suggested-next-message).

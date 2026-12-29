@@ -54,10 +54,12 @@ fn allowed(scope: &Scope, op: ChatOp) -> Result<ChatOp, Response> {
         ChatOp::New {
             agent,
             pane,
+            model,
             prompt,
             no_push,
         } => Ok(ChatOp::New {
             agent,
+            model,
             pane: pane.map(|pane| beside(scope, &pane)).transpose()?,
             prompt,
             no_push,

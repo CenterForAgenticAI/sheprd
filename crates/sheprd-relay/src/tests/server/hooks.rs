@@ -287,7 +287,8 @@ async fn made_up_addresses_are_held_back_and_one_that_worked_is_not() {
         }
     }
     assert_eq!(made_up[0], 503);
-    assert_eq!(made_up.last(), Some(&429));
+    // Not always the last: a try is given back every 100 ms.
+    assert!(made_up.contains(&429));
     assert_eq!(send(&app, html()).await, 415);
     assert!(!hub.is_banned("127.0.0.1".parse().unwrap()));
 }

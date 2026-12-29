@@ -6,6 +6,7 @@ const ID: &str = "0123456789abcdef0123456789abcdef";
 
 fn new_chat() -> ChatOp {
     ChatOp::New {
+        model: None,
         agent: None,
         pane: None,
         prompt: Some("Review it".into()),

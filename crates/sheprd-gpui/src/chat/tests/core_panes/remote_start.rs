@@ -57,6 +57,7 @@ fn ask(view: &Entity<SheprdWindow>, named: Option<&str>, cx: &mut VisualTestCont
                 window: None,
                 operation: WorkOp::Chat {
                     chat: Box::new(ChatOp::New {
+                        model: None,
                         agent: named.map(str::to_owned),
                         pane: None,
                         prompt: None,
