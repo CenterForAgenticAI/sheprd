@@ -505,7 +505,7 @@ fn mirror_supports_initial_tail_load_history_and_lazy_media() {
         conn: ConnId(1),
         delta: false,
         local: false,
-        outbox,
+        outbox: outbox.into(),
         since: None,
     }));
     let msgs = drain(&rx);
@@ -921,7 +921,7 @@ fn mirror_same_epoch_reconnect_refreshes_entries_and_rejects_non_lazy_load_media
         conn: ConnId(1),
         delta: false,
         local: false,
-        outbox: legacy_tx,
+        outbox: legacy_tx.into(),
         since: None,
     }));
     let initial_cursor = drain(&legacy_rx)
@@ -964,7 +964,7 @@ fn mirror_same_epoch_reconnect_refreshes_entries_and_rejects_non_lazy_load_media
         conn: ConnId(2),
         delta: false,
         local: false,
-        outbox: reconn_tx,
+        outbox: reconn_tx.into(),
         since: Some(initial_cursor),
     }));
     let snap = drain(&reconn_rx)

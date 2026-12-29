@@ -226,6 +226,10 @@ pub struct ChatInfo {
     pub agent: String,
     /// "starting", "idle", "working", "blocked", "failed", or "exited".
     pub status: String,
+    /// The idle agent's process was stopped to free its memory; opening the
+    /// chat or prompting it starts it again.
+    #[serde(default)]
+    pub asleep: bool,
     /// Connected to the program now, rather than reconnecting.
     pub attached: bool,
     /// The chat view stands over the pane; otherwise its terminal shows.

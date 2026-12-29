@@ -86,6 +86,22 @@ fn a_branch_names_the_remote_it_tracks() {
         Some("someone-else")
     );
 
+    // `git push -u URL` saves the URL where a remote's name usually is.
+    git(
+        &repository,
+        &[
+            "config",
+            "branch.topic.remote",
+            "https://github.com/by-url/app.git",
+        ],
+    );
+    assert_eq!(named(&repository).head_owner.as_deref(), Some("by-url"));
+
+    // One holding a token is longer than any remote's name.
+    let url = format!("https://x:{}@github.com/by-token/app.git", "t".repeat(300));
+    git(&repository, &["config", "branch.topic.remote", &url]);
+    assert_eq!(named(&repository).head_owner.as_deref(), Some("by-token"));
+
     // A branch tracking upstream itself is on the upstream's owner.
     git(&repository, &["config", "branch.topic.remote", "upstream"]);
     assert_eq!(named(&repository).head_owner, None);

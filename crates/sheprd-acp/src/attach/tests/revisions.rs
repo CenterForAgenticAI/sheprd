@@ -47,11 +47,11 @@ fn an_older_client_starts_from_a_snapshot_and_never_sees_an_activity() {
         attach.since, None,
         "an older client resumes from a snapshot"
     );
-    attach.outbox.send(snapshot(since)).unwrap();
+    attach.outbox.try_send(snapshot(since)).unwrap();
     let cursor = Cursor { seq: 1, ..since };
     attach
         .outbox
-        .send(ServerMessage::Change {
+        .try_send(ServerMessage::Change {
             change: activity(),
             cursor,
         })
@@ -80,7 +80,7 @@ fn a_current_client_resumes_and_sees_activities() {
         change: activity(),
         cursor: Cursor { seq: 1, ..since },
     };
-    attach.outbox.send(message.clone()).unwrap();
+    attach.outbox.try_send(message.clone()).unwrap();
     assert_eq!(
         read_frame::<_, ServerMessage>(&mut reader).unwrap(),
         Some(message)

@@ -187,7 +187,7 @@ fn a_chat_that_cannot_start_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_suggested_command_shortcut_shows_and_runs_its_command(cx: &mut TestAppContext) {
+fn a_suggested_command_shortcut_is_marked_and_runs_its_command(cx: &mut TestAppContext) {
     hold(cx, "$ just test");
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -195,8 +195,8 @@ fn a_suggested_command_shortcut_shows_and_runs_its_command(cx: &mut TestAppConte
     let mut stream = attach_with(&view, &program, offered, cx);
     poll(&view, &program, cx);
     let chip = cx.debug_bounds("chat-next-0").unwrap();
-    let command = cx.debug_bounds("chat-next-runs-0").expect("the command");
-    assert!(chip.contains(&command.center()));
+    let icon = cx.debug_bounds("chat-next-runs-0").expect("the run icon");
+    assert!(chip.contains(&icon.center()));
     click(cx, "chat-next-0");
     assert_eq!(
         next_command(&mut stream),

@@ -25,6 +25,7 @@ mod known;
 mod library;
 pub(crate) mod media;
 pub(crate) mod network;
+mod outbox;
 mod picks;
 mod pictures;
 mod pod;
@@ -35,6 +36,7 @@ mod repositories;
 mod reset;
 mod runs;
 mod sharing;
+mod shelf;
 mod sign_in;
 mod steer;
 mod temporary;
@@ -47,6 +49,7 @@ mod worktree_rail;
 
 pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
+pub(crate) use outbox::Outbox;
 pub(crate) use pull_requests::ask;
 pub(crate) use totals::keep_from;
 
@@ -162,7 +165,7 @@ pub(crate) struct Attach {
     pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
-    pub outbox: Sender<ServerMessage>,
+    pub outbox: Outbox,
     pub since: Option<Cursor>,
 }
 
@@ -277,7 +280,7 @@ struct Subscriber {
     media_budget: media::MediaBudget,
     shares: sharing::Shares,
     virtual_pods: bool,
-    outbox: Sender<ServerMessage>,
+    outbox: Outbox,
 }
 
 struct Asked {
@@ -331,6 +334,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     harness: HarnessId,
     /// Hook-based mid-turn steering state for ACP agents without native steering.
     hook_steer: steer::HookSteer,
+    shelf: shelf::Shelf,
     idle: idle::Idle,
     journal: durable::Journal,
     /// Both stores need exclusivity, even if transcript writes stop.
@@ -547,6 +551,7 @@ impl<R: FnMut(Update)> Session<R> {
             harness: HarnessId::default(),
             hook_steer: steer::HookSteer::default(),
             idle: idle::Idle::default(),
+            shelf: shelf::Shelf::default(),
             journal: durable::Journal::default(),
             thread_lock,
             keep,
@@ -661,11 +666,12 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(crate) fn handle(&mut self, input: Input) -> Flow {
+        self.unshelve();
         let turning = self.turn.is_some();
         if turning || matches!(input, Input::Command { .. }) {
             self.temporary.used(std::time::Instant::now());
         }
-        if matches!(&input, Input::Command { .. })
+        if matches!(&input, Input::Command { command, .. } if idle::uses(command))
             || matches!(&input, Input::Agent(id, _) if *id == self.harness)
         {
             self.idle.used(std::time::Instant::now());
@@ -711,26 +717,36 @@ impl<R: FnMut(Update)> Session<R> {
         // Detach and a full subscriber outbox can both revoke the last opt-in.
         self.release_unused_pod();
         self.save_history(turning != self.turn.is_some());
+        self.shelve_later(std::time::Instant::now());
         self.take_launch().unwrap_or(Flow::Continue)
     }
 
     /// The next time the session thread should call [`Self::tick`], if any.
     pub(crate) fn next_tick(&self) -> Option<std::time::Instant> {
+        self.reading_deadline()
+            .into_iter()
+            .chain(self.idle.deadline())
+            .chain(self.shelf.deadline())
+            .chain(self.next_pod)
+            .chain(self.worktree_rail.next_tick())
+            .chain(self.watches.deadline())
+            .chain(self.inbox.next)
+            .min()
+    }
+
+    /// The next timer whose work may read the conversation. The others leave
+    /// it alone, or bring it back themselves once they have news.
+    fn reading_deadline(&self) -> Option<std::time::Instant> {
         let watchdog = self
             .watchdog
             .next_deadline(self.antigravity_quiet_after_reply());
         watchdog
             .into_iter()
             .chain(self.recovery.deadline())
-            .chain(self.idle.deadline())
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
-            .chain(self.next_pod)
-            .chain(self.worktree_rail.next_tick())
-            .chain(self.inbox.next)
             .chain(self.temporary.deadline())
             .chain(self.briefs.worker_deadline())
-            .chain(self.watches.deadline())
             .chain(self.pictures.deadline())
             .chain(self.budget.deadline())
             .chain(self.runs.deadline())
@@ -740,6 +756,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// Runs periodic session checks (such as the Antigravity silent-turn
     /// watchdog and worktree rail panel sync) as of `now`.
     pub(crate) fn tick(&mut self, now: std::time::Instant) {
+        if self.shelf.holds() && self.reading_deadline().is_some_and(|due| due <= now) {
+            self.unshelve();
+        }
         self.release_unused_pod();
         self.retry_network(now);
         self.poll_pod(now, false);
@@ -768,6 +787,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Applies a change and sends it to every client.
     fn emit(&mut self, change: Change) {
+        self.unshelve_for(&change);
         let change = self.pictures_before(change);
         if let Change::Truncate { before } = &change {
             self.keep_before_truncate(*before);
