@@ -1,6 +1,6 @@
 package org.sheprd.model
 
-/** Whether a search for [query] finds this chat: by its words, its place, or its branch's pull request. */
+/** Whether a search for [query] finds this chat: by its words, its place, or a pull request, its branch's or one its update names. */
 fun ChatItem.matchesSearch(query: String): Boolean {
     val q = query.trim().lowercase()
     return q.isEmpty() ||

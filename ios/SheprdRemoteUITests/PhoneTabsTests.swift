@@ -156,7 +156,8 @@ final class PhoneTabsTests: XCTestCase {
         assertFieldAway(app, "after a search and a chat")
     }
 
-    /// A pull request's number finds the chats and workspace on its branch.
+    /// A pull request's number finds the chats and workspace on its branch,
+    /// and a chat whose update names it.
     @MainActor
     func testSearchFindsAPullRequestByNumber() throws {
         let app = try launchHome()
@@ -169,6 +170,13 @@ final class PhoneTabsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Ship the widget fix"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "#412")
         attach(app, "2 Search for #412")
+
+        // One only a chat's update names; its workspace has none.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "#57")
+        let mentioned = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Make the landing page copy'")).firstMatch
+        XCTAssertTrue(mentioned.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Ship the widget fix"].firstMatch.exists)
+        attach(app, "3 Search for #57")
     }
 
     @MainActor
