@@ -54,8 +54,9 @@ impl Reporter {
                     if let Some(endpoint) = state.endpoint.take() {
                         report.endpoint = Some(endpoint);
                     }
-                    if let Some(prompt) = state.prompt.take() {
-                        report.title = naming::title(&prompt);
+                    // A prompt of files alone keeps the title before it.
+                    if let Some(title) = state.prompt.take().as_deref().and_then(naming::title) {
+                        report.title = Some(title);
                     }
                     if let Some(standing) = state.standing.take() {
                         report.status = super::state(standing);

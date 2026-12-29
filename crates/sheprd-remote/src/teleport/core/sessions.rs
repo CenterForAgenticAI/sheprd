@@ -197,6 +197,7 @@ pub(in crate::teleport) fn work(terminal: &Terminal, session: Option<&AgentSessi
             } else {
                 agent.kept_flags(argv)
             },
+            program: agent.run_program(argv),
         },
         _ => work,
     }

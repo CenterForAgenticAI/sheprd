@@ -336,6 +336,7 @@ fn a_step_that_cannot_be_saved_stops_its_lane_before_its_script() {
         &lanes[0],
         &checkout(0),
         "go",
+        None,
         &report,
         &AtomicBool::new(false),
     );

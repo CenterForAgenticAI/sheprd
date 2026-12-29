@@ -1,5 +1,7 @@
 //! What clients ask for.
 
+mod queue;
+
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
     Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
@@ -228,6 +230,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
             Command::Restart => self.restart_stopped(),
+            command @ (Command::Wake | Command::SetIdleSleep { .. }) => self.idle_command(&command),
             Command::ShowComponent { id, source } => self.show_component(&id, &source),
             command @ (Command::WriteRailTab { .. }
             | Command::CloseRailTab { .. }
@@ -561,14 +564,13 @@ impl<R: FnMut(Update)> Session<R> {
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
             // Only the session knows which text came from the composer. For
-            // an attachment alone, use its display name, never its contents.
-            let typed = sheprd_chat_protocol::assist::typed(&shown, files);
-            let words = if typed.trim().is_empty() {
-                &shown
-            } else {
-                typed
-            };
-            if let Some(title) = crate::herdr::naming::title(words) {
+            // files alone, Codex's own history gets their names, never their
+            // contents. The sidebar leaves such a title out.
+            let title = crate::herdr::naming::title(&sheprd_chat_protocol::naming::without_files(
+                &shown, files,
+            ))
+            .or_else(|| crate::herdr::naming::title(&shown));
+            if let Some(title) = title {
                 let mut meta = serde_json::Map::new();
                 meta.insert(crate::codex::PROMPT_TITLE.to_owned(), title.into());
                 request.meta = Some(meta);
@@ -586,7 +588,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && !self.runs_command(&shown);
-            self.report_prompt(shown, guest.is_some());
+            self.report_prompt(&shown, files, guest.is_some());
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();
             }
@@ -842,6 +844,10 @@ impl<R: FnMut(Update)> Session<R> {
         if !Draft::fits(&text) {
             return Err(Rejection::PromptTooLong);
         }
+        // Typing announces a prompt: the agent starts while it is written.
+        if !text.trim().is_empty() {
+            self.wake();
+        }
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
@@ -915,70 +921,5 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
         self.answer_question(permission, vec![answer.trim().to_owned()])
-    }
-
-    // Validate and publish in one session event. Never dequeue or start a
-    // new turn, even if the original ran while the editor was open.
-    fn edit_queued(
-        &mut self,
-        receipt: CommandId,
-        id: CommandId,
-        token: CommandId,
-        text: String,
-        keep: &[usize],
-        added: Vec<Attachment>,
-    ) -> Result<(), Rejection> {
-        let mut queued = self.transcript.queued.clone();
-        let total: usize = queued.iter().map(|q| q.text.len()).sum();
-        let row = queued
-            .iter_mut()
-            .find(|q| q.id == id && q.edit_token == Some(token) && !q.steered && q.guest.is_none())
-            .ok_or(Rejection::UnknownQueued)?;
-        if text.trim_start().starts_with('/') {
-            return Err(Rejection::Unsupported);
-        }
-        if text.trim().is_empty() && keep.is_empty() && added.is_empty() {
-            return Err(Rejection::EmptyPrompt);
-        }
-        if text.len() > MAX_PROMPT_SIZE {
-            return Err(Rejection::PromptTooLong);
-        }
-        if total - row.text.len() + text.len() > MAX_QUEUED_TEXT {
-            return Err(Rejection::QueueFull);
-        }
-        if keep.len() + added.len() > MAX_ATTACHMENTS {
-            return Err(Rejection::TooManyAttachments);
-        }
-        if !keep.windows(2).all(|w| w[0] < w[1]) {
-            return Err(Rejection::UnknownFile);
-        }
-        let mut files = keep
-            .iter()
-            .map(|&index| {
-                row.attachments
-                    .get(index)
-                    .cloned()
-                    .ok_or(Rejection::UnknownFile)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        files.extend(added);
-        if !files.iter().all(crate::files::readable) {
-            return Err(Rejection::UnknownFile);
-        }
-        row.attachments = files;
-        row.text = text;
-        row.edit_token = Some(CommandId::random());
-        self.publish_queue(queued, receipt)
-    }
-
-    fn unqueue(&mut self, receipt: CommandId, id: CommandId) -> Result<(), Rejection> {
-        let mut queued = self.transcript.queued.clone();
-        // A steered prompt is already with the agent.
-        let index = queued
-            .iter()
-            .position(|queued| queued.id == id && !queued.steered)
-            .ok_or(Rejection::UnknownQueued)?;
-        queued.remove(index);
-        self.publish_queue(queued, receipt)
     }
 }

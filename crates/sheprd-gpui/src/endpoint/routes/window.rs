@@ -15,7 +15,7 @@ use crate::{
     i18n::fl,
 };
 use gpui::Context;
-use sheprd_client::ConnectTarget;
+use sheprd_client::{ConnectTarget, RouteKind};
 use std::time::Instant;
 
 fn ssh_route(target: &ConnectTarget) -> Option<&str> {
@@ -85,8 +85,11 @@ impl Endpoint {
 
     /// Called when an SSH connection drops or fails: marks the active route's
     /// cooldown and immediately fails over to the next preferred route when
-    /// running in Auto mode. A host that answered and has no Herdr 1, or one
-    /// this client cannot speak to, says the same over every route.
+    /// running in Auto mode. A local route is first probed again
+    /// ([`HostRoutes::hold`]): a host still there is only busy, and is waited
+    /// for rather than chased over its other routes. A host that answered and
+    /// has no Herdr 1, or one this client cannot speak to, says the same over
+    /// every route.
     pub(in crate::endpoint) fn handle_route_failure(&mut self, now: Instant) {
         let auth_like = self
             .live
@@ -101,6 +104,9 @@ impl Endpoint {
             };
             routes.answered = answered;
             if answered {
+                return;
+            }
+            if !auth_like && routes.hold() {
                 return;
             }
             let active = routes.active.clone();
@@ -190,7 +196,11 @@ impl SheprdWindow {
                 routes.add_verified_fleet_route(target);
             }
             for target in &outcome.unverified_fleet_targets {
-                routes.unanswered.note(target, false, now);
+                // A direct route costs no relay dial, so a host too busy to
+                // prove its key is asked again at the next round.
+                if sheprd_client::classify_ssh_target(target) == RouteKind::Relay {
+                    routes.unanswered.note(target, false, now);
+                }
             }
             for verified in outcome.verified_routes {
                 routes.add_discovered(verified.target, verified.kind, verified.source);
@@ -205,6 +215,7 @@ impl SheprdWindow {
                 }
                 routes.local_network_refused = refused;
             }
+            routes.note_local(&outcome.local_targets);
             routes.apply_probe(outcome.results, now);
             changed = true;
             if endpoint.enabled

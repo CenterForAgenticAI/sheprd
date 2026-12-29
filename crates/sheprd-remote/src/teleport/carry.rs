@@ -12,7 +12,7 @@ use super::{
     git,
     job::{self, Destination, HostRepositories, Keeping, Place, Repository, Source, plan},
     launch::{
-        AgentKind, Work, command_line, handoff_path, handoff_prompt, handoff_resume_prompt, remap,
+        AgentRun, Work, command_line, handoff_path, handoff_prompt, handoff_resume_prompt, remap,
         remap_argv,
     },
     remote::MatchReason,
@@ -221,10 +221,7 @@ fn review_repository(
         }
         None => plan::pane_work(pane, &process)?,
     };
-    let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
-    programs.extend(work.program());
-    programs.sort_unstable();
-    programs.dedup();
+    let programs = plan::probe_programs([&work]);
     let installed = to.installed(Step::Review, &programs, cancelled)?;
     let action = plan::plan_action(&work, &installed, || handoff_path(0));
     Ok(RepositoryReview {
@@ -714,20 +711,20 @@ fn destination_argv(
             });
             None
         }
-        Action::Resume(agent) => {
+        Action::Resume(run) => {
             let Work::Session { session, flags, .. } = &review.work else {
                 return Ok(None);
             };
             Some(
-                match resume_session(*agent, session, flags, &route, cancelled) {
+                match resume_session(*run, session, flags, &route, cancelled) {
                     Ok(argv) => argv,
                     Err(Error::Cancelled) => return Err(Error::Cancelled),
                     Err(error) => {
                         warnings.push(Warning::AgentStartedAfresh {
-                            agent: *agent,
+                            program: run.program,
                             source: error,
                         });
-                        agent.start_argv(None)
+                        run.agent.start_argv_with(run.program.name(), None)
                     }
                 },
             )
@@ -752,24 +749,28 @@ fn destination_argv(
             )?),
             _ => None,
         },
-        Action::Handoff { note, to: agent } => {
+        Action::Handoff {
+            note,
+            to: agent,
+            program,
+        } => {
             let note = format!("{path}/{note}");
-            Some(agent.start_argv(Some(&handoff_resume_prompt(&note))))
+            Some(agent.start_argv_with(program.name(), Some(&handoff_resume_prompt(&note))))
         }
         Action::Start(argv) | Action::Run(argv) => Some(remap_argv(argv, &review.checkout, path)),
     })
 }
 
 fn resume_session(
-    agent: AgentKind,
+    run: AgentRun,
     session: &super::snapshot::AgentSession,
     flags: &[String],
     route: &Route<'_>,
     cancelled: &AtomicBool,
 ) -> Result<Vec<String>> {
-    let reference = move_session(agent, session, route, cancelled)?;
+    let reference = move_session(run.agent, session, route, cancelled)?;
     Ok(super::launch::resume_command(
-        agent, &reference, flags, route.from, route.to,
+        run, &reference, flags, route.from, route.to,
     ))
 }
 

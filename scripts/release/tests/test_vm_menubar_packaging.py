@@ -1,4 +1,4 @@
-"""Contract and packaging tests for the standalone SheprdVMMenuBar.app workflow."""
+"""Contract and packaging tests for the standalone Sheprd VM.app workflow."""
 
 from pathlib import Path
 import platform
@@ -16,7 +16,7 @@ JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
 class VmMenuBarWorkflowTests(unittest.TestCase):
     def test_workflow_enforces_privilege_and_release_boundaries(self):
         self.assertIn("\npermissions: {}\n", WORKFLOW)
-        self.assertEqual(list(JOBS), ["build", "publish"])
+        self.assertEqual(list(JOBS), ["build", "publish", "website"])
 
         build = JOBS["build"]
         self.assertIn("github.event.pull_request.draft != true", build)
@@ -44,12 +44,36 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
         self.assertNotIn("--version", publish)
         self.assertNotIn("--help", publish)
 
+    def test_a_release_refreshes_the_website_downloads(self):
+        website = JOBS["website"]
+        self.assertIn("    needs: publish\n", website)
+        self.assertIn("github.repository == 'sheprd-labs/sheprd'", website)
+        self.assertIn("github.actor == 'penso'", website)
+        self.assertIn("gh workflow run site.yml --ref main", website)
+        self.assertNotIn("actions/checkout", website)
+        self.assertNotIn("secrets.", website)
+
     def test_all_actions_are_sha_pinned(self):
         uses = re.findall(r"uses:\s+([^\s#]+)", WORKFLOW)
         self.assertGreaterEqual(len(uses), 5)
         for ref in uses:
             with self.subTest(action=ref):
                 self.assertRegex(ref, r"^[^@]+@[0-9a-f]{40}$")
+
+    def test_release_scripts_quote_app_paths_with_spaces(self):
+        for name in ("package-vm-menubar.sh", "sign-vm-menubar.sh"):
+            script = ROOT / "scripts/release" / name
+            text = script.read_text()
+            with self.subTest(script=name):
+                subprocess.run(["bash", "-n", str(script)], check=True)
+                self.assertIn("Sheprd VM.app", text)
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    if re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*=", line) and "Sheprd VM.app" in line:
+                        self.assertRegex(
+                            line,
+                            r'^\s*[A-Za-z_][A-Za-z0-9_]*=".*Sheprd VM\.app"$',
+                            f"{name}:{lineno} must quote assignment containing spaces",
+                        )
 
     @unittest.skipUnless(platform.system() == "Darwin" and platform.machine() == "arm64", "Apple Silicon macOS only")
     def test_package_script_builds_and_verifies_standalone_bundle(self):
@@ -86,7 +110,7 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
                 text=True,
             )
             app = Path(result.stdout.strip())
-            self.assertEqual(app.resolve(), (out / "SheprdVMMenuBar.app").resolve())
+            self.assertEqual(app.resolve(), (out / "Sheprd VM.app").resolve())
             self.assertTrue((app / "Contents/MacOS/sheprd-vm-menubar").is_file())
             self.assertTrue((app / "Contents/MacOS/sheprd-machine-broker").is_file())
             self.assertTrue((app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").is_file())

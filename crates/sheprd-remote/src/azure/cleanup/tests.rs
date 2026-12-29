@@ -9,6 +9,7 @@ const OTHER: &str = "22222222-2222-2222-2222-222222222222";
 fn settings() -> Settings {
     let config = crate::config::AzureConfig {
         subscription_id: Some(MINE.into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
     Settings::resolve(&config, |_| None)

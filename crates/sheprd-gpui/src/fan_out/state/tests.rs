@@ -38,6 +38,7 @@ fn idle() -> FanOut {
         prompt: String::new(),
         lanes: Vec::new(),
         base: None,
+        pi_program: None,
         error: None,
         sender,
         events,

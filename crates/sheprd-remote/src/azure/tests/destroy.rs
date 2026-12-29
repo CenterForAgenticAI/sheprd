@@ -4,6 +4,7 @@ use crate::cloud::{CloudProvider, SavedDevice};
 fn settings() -> Settings {
     let config = AzureConfig {
         subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
     Settings::resolve(&config, |_| None).unwrap().unwrap()

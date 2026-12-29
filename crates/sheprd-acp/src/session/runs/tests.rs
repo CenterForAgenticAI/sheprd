@@ -66,6 +66,17 @@ fn a_command_runs_without_the_agent_and_shows_what_it_wrote() {
 }
 
 #[test]
+fn a_command_finds_sheprd_after_the_persons_own_path() {
+    let path = |sheprd: &str| path_with(Some("/bin:/usr/bin".into()), Some(Path::new(sheprd)));
+    assert_eq!(
+        path("/opt/app/sheprd").as_deref(),
+        Some("/bin:/usr/bin:/opt/app")
+    );
+    assert_eq!(path("/usr/bin/sheprd"), None);
+    assert_eq!(path("sheprd"), None);
+}
+
+#[test]
 fn a_failure_says_its_exit_code_after_the_output() {
     let mut harness = harness();
     run(&mut harness, "echo not mergeable; exit 3");

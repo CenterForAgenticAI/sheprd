@@ -86,17 +86,18 @@ impl LocalNetwork {
     /// Notes `proof`, from a check over `target`, and whether it is proven.
     pub(super) fn note(&self, target: &str, proof: &HostKeyProof) -> bool {
         self.observe(
-            target,
+            || sheprd_client::reaches_over_local_network(target),
             *proof == HostKeyProof::Unproven(SshFailure::LocalNetworkDenied),
         );
         *proof == HostKeyProof::Proven
     }
 
     /// Notes a latency check of a route the host already has, which a
-    /// refusal reaches as well once its key was proven earlier.
-    pub(super) fn note_probe(&self, target: &str, outcome: RouteProbeOutcome) {
+    /// refusal reaches as well once its key was proven earlier. `local` is
+    /// whether the route goes over the local network.
+    pub(super) fn note_probe(&self, local: bool, outcome: RouteProbeOutcome) {
         if outcome != RouteProbeOutcome::Unsupported {
-            self.observe(target, outcome == RouteProbeOutcome::LocalNetworkDenied);
+            self.observe(|| local, outcome == RouteProbeOutcome::LocalNetworkDenied);
         }
     }
 
@@ -105,11 +106,11 @@ impl LocalNetwork {
     /// a Tailscale or relay route never does. One probe checks every route,
     /// so a refusal that still holds is noted in the same probe, and a
     /// refusal anywhere wins.
-    fn observe(&self, target: &str, refused: bool) {
+    fn observe(&self, local: impl FnOnce() -> bool, refused: bool) {
         if refused {
             self.checked.set(true);
             self.refused.set(true);
-        } else if !self.checked.get() && sheprd_client::reaches_over_local_network(target) {
+        } else if !self.checked.get() && local() {
             self.checked.set(true);
         }
     }

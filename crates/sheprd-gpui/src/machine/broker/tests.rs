@@ -283,13 +283,19 @@ fn resolves_bundled_and_standalone_menubar_paths() {
     );
 
     let fake_home = dir.path().join("home");
-    let standalone = fake_home.join("Applications/SheprdVMMenuBar.app");
-    std::fs::create_dir_all(&standalone).unwrap();
     // Ignore global /Applications if present on developer's Mac; check home candidate.
-    if !Path::new("/Applications/SheprdVMMenuBar.app").is_dir() {
-        assert_eq!(
-            standalone_menubar_in(Some(&fake_home), Some(&bundled)).as_deref(),
-            Some(standalone.as_path())
-        );
+    let installed = [STANDALONE_MENUBAR, FORMER_STANDALONE_MENUBAR]
+        .iter()
+        .any(|name| Path::new("/Applications").join(name).is_dir());
+    // A copy under the former name is found until one under the new name is there.
+    for name in [FORMER_STANDALONE_MENUBAR, STANDALONE_MENUBAR] {
+        let standalone = fake_home.join("Applications").join(name);
+        std::fs::create_dir_all(&standalone).unwrap();
+        if !installed {
+            assert_eq!(
+                standalone_menubar_in(Some(&fake_home), Some(&bundled)).as_deref(),
+                Some(standalone.as_path())
+            );
+        }
     }
 }
