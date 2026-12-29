@@ -115,11 +115,16 @@ impl SettingsWindow {
                 let connected = match &place {
                     Place::Here => true,
                     Place::Host(host) => source.as_ref().is_some_and(|source| {
-                        source.read(cx).endpoints.iter().any(|endpoint| {
-                            endpoint.live.status.is_connected()
-                                && endpoint.connection.target.remote_host().as_ref()
+                        let source = source.read(cx);
+                        source
+                            .endpoints
+                            .iter()
+                            .enumerate()
+                            .any(|(index, endpoint)| {
+                                endpoint.connection.target.remote_host().as_ref()
                                     == Some(&host.host)
-                        })
+                                    && source.endpoint_online(index)
+                            })
                     }),
                 };
                 (place, connected)
@@ -175,14 +180,28 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// Closes the list once nothing is left to list: its button is gone, and
+    /// it would show again with the next one.
+    fn close_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .dropdown
+            .as_ref()
+            .is_some_and(|open| open.field == DropdownField::Place)
+        {
+            self.places_listed.clear();
+            self.close_dropdown(window, cx);
+        }
+    }
+
     pub(in crate::settings_window) fn place_tabs(
-        &self,
-        window: &Window,
+        &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         const FIELD: DropdownField = DropdownField::Place;
         let places = self.places_now(cx);
         if places.len() < 2 {
+            self.close_places(window, cx);
             return None;
         }
         // One just picked is marked at once, while the last one still saves.
@@ -206,6 +225,9 @@ impl SettingsWindow {
         let more_width = text_width(more(places.len()), font, window) + MORE_EXTRA;
         let room = self.viewport_width - 2. * PADDING;
         let (shown, rest) = fit(&widths, selected, room, more_width);
+        if rest.is_empty() {
+            self.close_places(window, cx);
+        }
         let enabled = !self.quitting && (self.closing.is_none() || self.next.is_some());
         let theme = &self.theme;
         let tabs = shown.into_iter().filter_map(|index| {

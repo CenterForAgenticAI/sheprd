@@ -551,14 +551,14 @@ fn a_failed_send_waits_for_a_running_save_then_drops_both(cx: &mut TestAppContex
     assert_eq!(host.sheprd(), "auto_pull = true\n");
 }
 
-/// Adds a second host after the first.
-fn add_second_host(main: &Entity<SheprdWindow>, cx: &mut TestAppContext) {
+/// Adds a host after the others.
+fn add_host(main: &Entity<SheprdWindow>, name: &str, cx: &mut TestAppContext) {
     main.update(cx, |view, cx| {
         view.endpoints.push(crate::endpoint::Endpoint::new(
-            "ssh:fedcba9876543210fedcba9876543210".into(),
-            "second".into(),
+            format!("ssh:{name}"),
+            name.into(),
             sheprd_client::ConnectTarget::Ssh {
-                target: "penso@second".into(),
+                target: format!("penso@{name}"),
                 session: "default".into(),
             },
             true,
@@ -575,7 +575,8 @@ fn label(view: &SettingsWindow) -> String {
 fn the_list_opens_the_host_it_listed(cx: &mut TestAppContext) {
     let host = Fake::default();
     let main = main_window(&host, cx);
-    add_second_host(&main, cx);
+    add_host(&main, "second", cx);
+    add_host(&main, "third", cx);
     cx.update(|cx| open(main.downgrade(), cx));
     let handle = settings(cx);
     let cx = &mut VisualTestContext::from_window(handle.into(), cx);
@@ -594,7 +595,7 @@ fn the_list_opens_the_host_it_listed(cx: &mut TestAppContext) {
     cx.run_until_parked();
     handle
         .update(cx, |view, window, cx| {
-            assert_eq!(view.places_listed.len(), 2);
+            assert_eq!(view.places_listed.len(), 3);
             view.pick_place(1, window, cx)
         })
         .unwrap();
@@ -608,7 +609,7 @@ fn the_list_opens_the_host_it_listed(cx: &mut TestAppContext) {
 fn a_click_on_a_tab_shows_that_host(cx: &mut TestAppContext) {
     let host = Fake::default();
     let main = main_window(&host, cx);
-    add_second_host(&main, cx);
+    add_host(&main, "second", cx);
     cx.update(|cx| open(main.downgrade(), cx));
     let handle = settings(cx);
     let cx = &mut VisualTestContext::from_window(handle.into(), cx);
@@ -671,4 +672,60 @@ fn a_hosts_herdr_settings_are_editable_from_every_platform(cx: &mut TestAppConte
     for text in ["# mine", "copy_on_select = false", "nord"] {
         assert!(saved.contains(text), "{text} in {saved}");
     }
+}
+
+#[gpui::test]
+fn the_list_closes_when_every_tab_fits_again(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    let main = main_window(&host, cx);
+    add_host(&main, "second", cx);
+    cx.update(|cx| open(main.downgrade(), cx));
+    let handle = settings(cx);
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+    let draw = |width: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(size(px(width), px(700.)));
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    };
+    draw(260., cx);
+    let more = cx.debug_bounds("settings-place-control").unwrap();
+    cx.simulate_click(more.center(), Modifiers::default());
+    draw(260., cx);
+    assert!(cx.debug_bounds("settings-place-control-list").is_some());
+    draw(960., cx);
+    assert!(cx.debug_bounds("settings-place-control").is_none());
+    draw(260., cx);
+    assert!(cx.debug_bounds("settings-place-control").is_some());
+    assert!(cx.debug_bounds("settings-place-control-list").is_none());
+    handle
+        .update(cx, |view, window, _| {
+            assert!(view.dropdown.is_none());
+            assert!(view.focus.is_focused(window), "keys still reach Settings");
+        })
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_tab_shows_a_host_online_through_herdr_2_alone(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    let main = main_window(&host, cx);
+    let handle = open_linux(&main, cx);
+    let connected = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        handle
+            .read_with(cx, |view, _| {
+                view.places_seen.get(1).is_some_and(|seen| seen.1)
+            })
+            .unwrap()
+    };
+    assert!(!connected(cx));
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    main.update(cx, |view, cx| {
+        let core = crate::core_terminals::Host::of(&crate::browser::scope(&view.endpoints[1]));
+        view.connect_idle_core_for_test(&core, dir.path());
+        cx.notify();
+    });
+    assert!(connected(cx));
 }
