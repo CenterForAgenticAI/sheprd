@@ -109,6 +109,19 @@ fn a_file_dropped_off_the_draft_only_attaches(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_dropped_on_an_empty_draft_only_attaches(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    for blank in ["", " \n"] {
+        write(&view, blank, cx);
+        drop_at(over(&view, 0, cx), &["/work/Sunrise.png"], cx);
+        assert_eq!(draft(&view, cx), blank);
+        assert_eq!(attached(&view, cx).len(), 1);
+    }
+}
+
+#[gpui::test]
 fn a_caret_follows_the_drag_and_goes_with_it(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -166,11 +179,12 @@ fn a_file_there_is_no_room_for_is_not_named(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
+    write(&view, "See", cx);
     let paths: Vec<String> = (0..=MAX_ATTACHMENTS)
         .map(|index| format!("/work/{index}.png"))
         .collect();
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-    drop_at(over(&view, 0, cx), &paths, cx);
+    drop_at(over(&view, 3, cx), &paths, cx);
     let text = draft(&view, cx);
     assert_eq!(attached(&view, cx).len(), MAX_ATTACHMENTS);
     assert!(
@@ -201,6 +215,7 @@ fn a_file_dropped_on_a_name_lands_beside_it(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
+    write(&view, "See", cx);
     drop_at(over(&view, 0, cx), &["/work/first.png"], cx);
     drop_at(over(&view, 2, cx), &["/work/b.png"], cx);
     drop_at(
@@ -208,7 +223,7 @@ fn a_file_dropped_on_a_name_lands_beside_it(cx: &mut TestAppContext) {
         &["/work/c.png"],
         cx,
     );
-    assert_eq!(draft(&view, cx), "[b.png] [first.png] [c.png] ");
+    assert_eq!(draft(&view, cx), "[b.png] [first.png] [c.png] See");
 }
 
 #[gpui::test]
@@ -355,18 +370,19 @@ fn undo_names_the_right_file_when_one_left_while_composing(cx: &mut TestAppConte
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
-    drop_at(over(&view, 0, cx), &["/one/a.png", "/two/a.png"], cx);
+    write(&view, "See", cx);
+    drop_at(over(&view, 3, cx), &["/one/a.png", "/two/a.png"], cx);
     let two = [PathBuf::from("/two/a.png")];
     compose(&view, "n", false, cx);
     detach(&view, 0, cx);
     compose(&view, "に", true, cx);
-    assert_eq!(draft(&view, cx), "[a.png] に");
+    assert_eq!(draft(&view, cx), "See [a.png] に");
     for _ in 0..2 {
         undo(&view, cx);
-        assert_eq!(draft(&view, cx), "[a.png] [a.png 2] に");
+        assert_eq!(draft(&view, cx), "See [a.png] [a.png 2] に");
         assert_eq!(attached(&view, cx).len(), 2);
         restore(&view, true, cx);
-        assert_eq!(draft(&view, cx), "[a.png] に");
+        assert_eq!(draft(&view, cx), "See [a.png] に");
         assert_eq!(attached(&view, cx), two);
     }
 }
@@ -376,16 +392,17 @@ fn a_stopped_copy_takes_no_other_files_name_from_the_history(cx: &mut TestAppCon
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
-    drop_at(over(&view, 0, cx), &["/one/a.png"], cx);
+    write(&view, "See", cx);
+    drop_at(over(&view, 3, cx), &["/one/a.png"], cx);
     let copy = drop_copying(&view, cx);
-    assert_eq!(draft(&view, cx), "[a.png] [a.png 2] ");
+    assert_eq!(draft(&view, cx), "See [a.png] [a.png 2] ");
     // The copy goes by the first one's name now, and stops.
     detach(&view, 0, cx);
-    assert_eq!(draft(&view, cx), "[a.png] ");
+    assert_eq!(draft(&view, cx), "See [a.png] ");
     settle(&view, copy, 0, None, cx);
-    assert_eq!(draft(&view, cx), "");
+    assert_eq!(draft(&view, cx).trim(), "See");
     undo(&view, cx);
-    assert_eq!(draft(&view, cx).trim(), "[a.png]");
+    assert_eq!(draft(&view, cx).trim(), "See [a.png]");
     assert_eq!(attached(&view, cx), [PathBuf::from("/one/a.png")]);
 }
 
