@@ -228,6 +228,8 @@ enum Transport {
 }
 pub(super) struct Upstream {
     transport: Transport,
+    /// What the server knows the app by.
+    client: &'static str,
     version: String,
     id: u64,
     changes: Arc<AtomicU64>,
@@ -274,6 +276,7 @@ impl Upstream {
         };
         let mut this = Self {
             transport,
+            client: config.owner.client,
             version: String::new(),
             id: 0,
             changes,
@@ -289,7 +292,7 @@ impl Upstream {
             "initialize",
             json!({
             "protocolVersion":crate::PROTOCOL_VERSIONS[0],
-            "clientInfo":{"name":config.owner.client,"version":env!("CARGO_PKG_VERSION")},"capabilities":{}
+            "clientInfo":{"name":this.client,"version":env!("CARGO_PKG_VERSION")},"capabilities":{}
             }),
             STDIO_INIT_TIMEOUT,
         )?;
@@ -432,8 +435,14 @@ impl Upstream {
                 if !self.version.is_empty() {
                     headers.push(("MCP-Protocol-Version", &self.version));
                 }
-                let response =
-                    http::post(agent, &sent.endpoint, session.as_deref(), &headers, payload)?;
+                let response = http::post_as(
+                    self.client,
+                    agent,
+                    &sent.endpoint,
+                    session.as_deref(),
+                    &headers,
+                    payload,
+                )?;
                 if payload.get("id").is_none() && response.status().is_success() {
                     return Ok(Value::Null);
                 }

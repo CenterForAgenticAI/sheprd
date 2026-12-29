@@ -2,7 +2,7 @@
 //! resource metadata (RFC 9728), then authorization server metadata (RFC 8414
 //! or OpenID Connect). Servers from before resource metadata are their own
 //! authorization server.
-use super::{Error, OAuthMetadata, Result, agent, fetch_json};
+use super::{Error, OAuthMetadata, Result, SHEPRD, agent, fetch_json_as};
 use crate::client::{
     challenge::{Bearer, scopes},
     destination::Destination,
@@ -85,7 +85,7 @@ pub(super) fn find(client: &str, endpoint: &str) -> Result<Found> {
     }
     let mut described = None;
     for url in places {
-        let Some(document) = document(&agent, &url, "resource")? else {
+        let Some(document) = document(client, &agent, &url, "resource")? else {
             continue;
         };
         let names = |expected: &str| {
@@ -113,13 +113,13 @@ pub(super) fn find(client: &str, endpoint: &str) -> Result<Found> {
             let issuer = strings(&document, "authorization_servers")
                 .next()
                 .ok_or_else(|| Error::OAuth("the server names no authorization server".into()))?;
-            let document = server(&agent, &destination, issuer)?.ok_or_else(|| {
+            let document = server(client, &agent, &destination, issuer)?.ok_or_else(|| {
                 Error::OAuth("the authorization server does not describe itself".into())
             })?;
             require_issuer(&document, &[issuer])?;
             Server::Described(document)
         }
-        None => match server(&agent, &destination, &root)? {
+        None => match server(client, &agent, &destination, &root)? {
             Some(document) => {
                 // Nobody spelled this issuer for us, so allow either form.
                 require_issuer(&document, &[&root, &format!("{root}/")])?;
@@ -146,7 +146,7 @@ pub(super) fn known_server(
     let agent = agent(Some(resource), custom_server)?;
     destination.endpoint(issuer)?;
     let failed = |e: Error| Error::OAuth(format!("authorization server discovery failed: {e}"));
-    let document = server(&agent, &destination, issuer)
+    let document = server(SHEPRD.client, &agent, &destination, issuer)
         .map_err(failed)?
         .ok_or_else(|| failed(Error::Status(404)))?;
     require_issuer(&document, &[issuer])?;
@@ -174,12 +174,17 @@ fn probe(client: &str, agent: &ureq::Agent, resource: &str) -> Result<Bearer> {
             "clientInfo": { "name": client, "version": sheprd_updater::APP_VERSION },
         },
     });
-    let reply = http::post(agent, resource, None, &[], &initialize)?;
+    let reply = http::post_as(client, agent, resource, None, &[], &initialize)?;
     Ok(Bearer::read(reply.headers()).unwrap_or_default())
 }
 
 /// The first metadata document the issuer publishes, not yet checked.
-fn server(agent: &ureq::Agent, destination: &Destination, issuer: &str) -> Result<Option<Value>> {
+fn server(
+    client: &str,
+    agent: &ureq::Agent,
+    destination: &Destination,
+    issuer: &str,
+) -> Result<Option<Value>> {
     let base = destination.endpoint(issuer)?;
     let url = Url::parse(&base).map_err(|_| Error::InvalidApiUrl)?;
     if url.query().is_some() {
@@ -193,7 +198,7 @@ fn server(agent: &ureq::Agent, destination: &Destination, issuer: &str) -> Resul
         ));
     }
     for place in places {
-        if let Some(document) = document(agent, &place, "issuer")? {
+        if let Some(document) = document(client, agent, &place, "issuer")? {
             return Ok(Some(document));
         }
     }
@@ -204,8 +209,13 @@ fn server(agent: &ureq::Agent, destination: &Destination, issuer: &str) -> Resul
 /// guard unknown paths, redirect them to a login page, or answer with a web
 /// page, so all of those count as nothing. A server that is failing or cannot
 /// be reached does not: guessing further could sign in at the wrong place.
-fn document(agent: &ureq::Agent, url: &str, identifier: &str) -> Result<Option<Value>> {
-    match fetch_json(agent, url) {
+fn document(
+    client: &str,
+    agent: &ureq::Agent,
+    url: &str,
+    identifier: &str,
+) -> Result<Option<Value>> {
+    match fetch_json_as(client, agent, url) {
         Ok(document) => Ok(document[identifier].is_string().then_some(document)),
         Err(Error::Json(_)) => Ok(None),
         Err(Error::Status(status))

@@ -5,8 +5,10 @@ mod page;
 mod token;
 pub use super::credential::ClientAuth;
 use super::{
-    Error, Owner, Result, SHEPRD, SavedCredential, challenge::scopes, destination::Destination,
-    http::read_bounded,
+    Error, Owner, Result, SHEPRD, SavedCredential,
+    challenge::scopes,
+    destination::Destination,
+    http::{read_bounded, user_agent},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use callback::validate_callback_url;
@@ -614,13 +616,15 @@ pub fn revoke(endpoint: &str, credential: &SavedCredential) -> Result<bool> {
 }
 
 pub fn fetch_json(agent: &ureq::Agent, url: &str) -> Result<Value> {
+    fetch_json_as(SHEPRD.client, agent, url)
+}
+
+/// [`fetch_json`] as the app `client`.
+fn fetch_json_as(client: &str, agent: &ureq::Agent, url: &str) -> Result<Value> {
     let response = agent
         .get(url)
         .header("Accept", "application/json")
-        .header(
-            "User-Agent",
-            &format!("sheprd/{}", sheprd_updater::APP_VERSION),
-        )
+        .header("User-Agent", user_agent(client))
         .call()?;
     let status = response.status().as_u16();
     if !(200..=299).contains(&status) {

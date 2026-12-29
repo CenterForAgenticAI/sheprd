@@ -52,6 +52,16 @@ fn query(url: &str, name: &str) -> String {
         .unwrap()
 }
 
+/// No request for `path` names Sheprd, and at least one names the app.
+fn says_other(http: &Http, path: &str) {
+    let seen = http.seen(path);
+    let agents: Vec<_> = (seen.iter())
+        .filter_map(|asked| asked.headers.get("user-agent"))
+        .collect();
+    assert!(agents.iter().any(|a| a.starts_with("other/")), "{agents:?}");
+    assert!(!agents.iter().any(|a| a.contains("sheprd")), "{agents:?}");
+}
+
 #[test]
 fn an_app_signs_in_under_its_own_name_and_keeps_it_from_sheprd() {
     let http = Http::new(|request| {
@@ -142,6 +152,13 @@ fn an_app_signs_in_under_its_own_name_and_keeps_it_from_sheprd() {
         if message["method"] == "initialize" {
             assert_eq!(message["params"]["clientInfo"]["name"], "other");
         }
+    }
+    for path in [
+        "/mcp",
+        "/protected",
+        "/.well-known/oauth-authorization-server",
+    ] {
+        says_other(&http, path);
     }
     // Forgotten here first, then by the service.
     let signed_in = cfg.sign_out(&r).unwrap().unwrap();
@@ -246,6 +263,8 @@ fn a_server_is_told_the_app_s_name_wherever_it_is_asked() {
         .map(|asked| asked.json()["params"]["clientInfo"]["name"].clone())
         .collect();
     assert_eq!(names, ["other", "other"]);
+    says_other(&http, "/mcp");
+    says_other(&http, "/.well-known/oauth-authorization-server");
 }
 
 /// What the MCP server says of it later is not asked, and a client secret goes
