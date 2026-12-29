@@ -36,6 +36,8 @@ struct Composer: View {
     var openSession: (() -> Void)?
     @AppStorage("composerPaletteTab") private var tab = ComposerChoice.Tab.commands
     @State private var browsing = false
+    /// The + sheet's Suggestions, taken as it opens.
+    @State private var suggested: [ComposerChoice] = []
     @State private var selected: ComposerPalette.Action?
     private var draft: String {
         get { reviewDraft.text }
@@ -373,11 +375,21 @@ struct Composer: View {
 
     private func browse() {
         focused = false
+        suggested = destination == .chat && !readOnly
+            ? ComposerChoice.suggestions(in: transcript, live: liveSteps, shortcuts: model.shortcuts.offered) : []
         browsing = true
     }
 
+    /// What the chat offers now, also after the card was dismissed.
+    private var offeredNow: NextStep.Offer? {
+        NextStep.offer(in: transcript, live: liveSteps, shortcuts: model.shortcuts.offered)
+    }
+
     private func sendsImmediately(_ row: ComposerChoice) -> Bool {
-        row.sendsImmediately(draft: draft, hasAttachments: !pictures.isEmpty || !contexts.isEmpty,
+        // The chat may have moved on since the sheet opened.
+        if let suggestion = row.suggestion, row.current,
+           offeredNow?.suggestions(shortcuts: model.shortcuts.offered).contains(suggestion) != true { return false }
+        return row.sendsImmediately(draft: draft, hasAttachments: !pictures.isEmpty || !contexts.isEmpty,
                              canSend: !readOnly && !saving && checking == nil && !dictation.active && !composing)
     }
 
@@ -389,9 +401,9 @@ struct Composer: View {
         .buttonStyle(.plain).disabled(readOnly)
         .accessibilityLabel("Add photos, context, commands, shortcuts or skills")
         .sheet(isPresented: $browsing, onDismiss: applySelection) {
-            ComposerPalette(agent: transcript.agent, choices: choices, full: pictures.count >= 4,
+            ComposerPalette(agent: transcript.agent, choices: choices + suggested, full: pictures.count >= 4,
                             paste: clipboardHasImage, context: contextScope != nil,
-                            busy: transcript.status == .working, tab: $tab,
+                            busy: transcript.status == .working, suggests: destination == .chat, tab: $tab,
                             sendsImmediately: sendsImmediately) { action in
                 guard browsing else { return }
                 browsing = false
@@ -419,13 +431,17 @@ struct Composer: View {
     }
 
     private func pick(_ row: ComposerChoice, send: Bool = false) {
-        guard choices.contains(row) else { return }
+        guard choices.contains(row) || suggested.contains(row) else { return }
+        if send, let suggestion = row.suggestion {
+            if let offer = offeredNow { submitNext(suggestion, of: offer) }
+            return
+        }
         guard let text = row.applying(to: draft, agent: transcript.agent,
                                       hasAttachments: !pictures.isEmpty || !contexts.isEmpty) else {
             problem = "Send or clear your draft and attachments before using \(row.title)."
             return
         }
-        if let shortcut = row.shortcut { model.shortcuts.recordUse(shortcut.id) }
+        if let shortcut = row.shortcut?.id ?? row.suggestion?.shortcut { model.shortcuts.recordUse(shortcut) }
         draft = text
         if send {
             sendPrompt()
@@ -683,6 +699,10 @@ struct Composer: View {
     private func sendNext(_ suggestion: NextStep.Suggestion) {
         // A long press may be followed by the button's release.
         guard draft.isEmpty, let offer = nextStep, remaining(offer).contains(suggestion) else { return }
+        submitNext(suggestion, of: offer)
+    }
+
+    private func submitNext(_ suggestion: NextStep.Suggestion, of offer: NextStep.Offer) {
         dismissNext(offer)
         if let line = suggestion.run, transcript.runsCommands {
             sends += 1
@@ -962,38 +982,5 @@ struct ThinProgress: View {
             .progressViewStyle(.linear)
             .scaleEffect(y: 0.6, anchor: .center)
             .animation(.easeOut(duration: 0.25), value: value)
-    }
-}
-
-/// The camera, for a photo to send.
-struct CameraPicker: UIViewControllerRepresentable {
-    let done: (UIImage?) -> Void
-
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.delegate = context.coordinator
-        return picker
-    }
-
-    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
-
-    @MainActor
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        let done: (UIImage?) -> Void
-
-        init(done: @escaping (UIImage?) -> Void) { self.done = done }
-
-        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            done(info[.originalImage] as? UIImage)
-            picker.dismiss(animated: true)
-        }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            done(nil)
-            picker.dismiss(animated: true)
-        }
     }
 }

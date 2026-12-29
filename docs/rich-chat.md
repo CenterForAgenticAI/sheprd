@@ -1496,6 +1496,15 @@ press Enter for the first match to put it in the composer. You can edit it
 before sending. Escape closes the picker. The [command line](cli.md) lists
 the same suggestions with `sheprd chat suggestions`.
 
+On iPhone, iPad and Android, the **+** sheet of a chat has a **Suggestions**
+tab with up to 100 suggestions from the loaded messages, also after ✕ or a
+tap put them away. **Suggested now** holds what the chat offers at the moment,
+the computer's live suggestions included. With an empty composer, a tap sends
+one, or runs its command, as a tap on the card does. **Earlier in this chat**
+lists older ones, newest reply first. A tap puts one in the composer to check,
+as it may no longer apply. With a draft, any of them goes on a new line after
+it. While a turn runs, every suggestion counts as earlier.
+
 A client that shows the suggestions sets `suggests` in each prompt's origin,
 and only then does the agent's note ask for the lines ([What the agent is
 told](#what-the-agent-is-told)). A finished turn's push carries this turn's

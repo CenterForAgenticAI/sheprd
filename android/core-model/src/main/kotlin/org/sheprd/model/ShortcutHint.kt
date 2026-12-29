@@ -88,6 +88,11 @@ data class NextSuggestion(
             return NextSuggestion(step?.label ?: text, text, run = step?.line)
         }
 
+        /** What the chat offers now, also after its card was dismissed. */
+        fun current(transcript: Transcript?, live: Recommendations?, shortcuts: TextShortcuts): List<NextSuggestion> =
+            NextStep.shown(transcript, composerEmpty = true, live = live, shortcuts = shortcuts)
+                ?.let { resolve(it.suggestions, shortcuts) }.orEmpty()
+
         /**
          * [suggestions] as the chat offers them: each `shortcut:ID` one with a valid id
          * becomes that shortcut's label and text, or is dropped when [shortcuts] holds no

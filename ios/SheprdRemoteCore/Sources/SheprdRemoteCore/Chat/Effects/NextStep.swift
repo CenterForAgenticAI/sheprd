@@ -329,4 +329,42 @@ public enum NextStep {
         }
         return nil
     }
+
+    /// A suggestion an agent message made, however long ago.
+    public struct Past: Hashable, Sendable {
+        public let suggestion: Suggestion
+        /// Whether the person's next message was exactly this one.
+        public let sent: Bool
+    }
+
+    /// The most suggestions `history` keeps.
+    static let maxHistory = 100
+
+    /// What the loaded messages suggested, newest reply first, each
+    /// reply's in the order written, repeats dropped (`next_steps::history`
+    /// on the computer). Scans the whole transcript, so take it on demand.
+    static func history(in transcript: Transcript, shortcuts: [TextShortcut]) -> [Past] {
+        var rows: [Past] = []
+        var seen: Set<String> = []
+        // A reply can span several entries, all followed by the same prompt.
+        var prompt: String?
+        for entry in transcript.entries.reversed() {
+            switch entry.kind {
+            case let .user(text, _):
+                prompt = text
+            case .image(author: .user, _, _):
+                prompt = nil
+            case let .agent(text):
+                for step in AgentMessage.nextSteps(in: text) {
+                    guard let suggestion = Suggestion(text: step, shortcuts: shortcuts),
+                          seen.insert(suggestion.text).inserted else { continue }
+                    rows.append(Past(suggestion: suggestion, sent: suggestion.text == prompt))
+                    if rows.count == maxHistory { return rows }
+                }
+            case .thought, .image, .tool, .turn, .notice:
+                continue
+            }
+        }
+        return rows
+    }
 }

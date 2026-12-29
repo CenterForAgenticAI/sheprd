@@ -7,17 +7,26 @@ data class ComposerChoice(
     val detail: String,
     val insertion: String,
     val shortcut: TextShortcut? = null,
+    /** The agent's or the computer's suggestion a Suggestions row brings back. */
+    val suggestion: NextSuggestion? = null,
+    /** Whether the chat still offers [suggestion], so a tap may act on it. */
+    val current: Boolean = false,
+    /** Whether acting on it runs a command in place of prompting the agent. */
+    val runs: Boolean = false,
 ) {
-    enum class Tab { Commands, Shortcuts, Skills }
+    enum class Tab { Commands, Shortcuts, Skills, Suggestions }
 
     val opensSession get() = insertion.isEmpty()
 
     /** While a turn runs, the chat queues a command until it finishes. */
     val queuedDetail get() = listOf("Queued until this turn finishes", detail).filter { it.isNotEmpty() }.joinToString(" · ")
 
-    /** A slash query counts as a draft, so completing one always leaves the text editable. */
+    /**
+     * A slash query counts as a draft, so completing one always leaves the text editable.
+     * An older suggestion may no longer apply, so it waits in the composer for review.
+     */
     fun sendsImmediately(draft: String, hasAttachments: Boolean, canSend: Boolean) =
-        shortcut != null && canSend && draft.isEmpty() && !hasAttachments
+        (shortcut != null || current) && canSend && draft.isEmpty() && !hasAttachments
 
     /** Codex accepts these two commands only as the whole prompt. */
     fun applyingTo(draft: String, agent: String, hasAttachments: Boolean = false): String? {
@@ -29,6 +38,8 @@ data class ComposerChoice(
         return when {
             query != null -> insertion
             shortcut != null -> shortcut.appendedTo(draft)
+            // Suggestions combine one per line, as the card above the composer does.
+            tab == Tab.Suggestions -> draft + (if (draft.isEmpty() || draft.endsWith("\n")) "" else "\n") + insertion
             else -> insertion + draft
         }
     }
@@ -58,6 +69,23 @@ data class ComposerChoice(
                 add(ComposerChoice(Tab.Commands, "/status", "Check context and usage", ""))
             }
             shortcuts.forEach { add(ComposerChoice(Tab.Shortcuts, it.label, it.expansion, it.expansion, it)) }
+        }
+
+        /**
+         * The + sheet's Suggestions: what [transcript] offers now, dismissed or not, then what its
+         * earlier replies suggested. Scans every entry, so take it when the sheet opens.
+         */
+        fun suggestions(transcript: Transcript, live: Recommendations?, shortcuts: TextShortcuts): List<ComposerChoice> {
+            val offered = NextSuggestion.current(transcript, live, shortcuts)
+            val texts = offered.mapTo(HashSet()) { it.text }
+            fun row(step: NextSuggestion, current: Boolean, sent: Boolean) = ComposerChoice(
+                Tab.Suggestions, step.label,
+                listOfNotNull("Sent".takeIf { sent }, step.run ?: step.text.takeIf { step.shortcut != null }).joinToString(" · "),
+                step.text, suggestion = step, current = current, runs = step.run != null && transcript.runsCommands,
+            )
+            return (offered.map { row(it, current = true, sent = false) } +
+                NextStep.history(transcript.entries, shortcuts).filter { it.first.text !in texts }
+                    .map { (step, sent) -> row(step, current = false, sent = sent) }).take(NextStep.MAX_HISTORY)
         }
 
         /** Normalized agent key used to match cached chat commands across display names and ids. */

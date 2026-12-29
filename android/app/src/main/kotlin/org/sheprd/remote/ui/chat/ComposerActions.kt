@@ -15,6 +15,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import org.sheprd.model.ComposerChoice
 import org.sheprd.model.ComposerChoice.Tab
+import org.sheprd.model.NextSuggestion
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.SlashCommand
 import org.sheprd.model.Transcript
@@ -23,6 +24,15 @@ import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.ui.design.ComposerPalette
 import org.sheprd.remote.ui.design.SlashResults
 import org.sheprd.remote.ui.settings.ChatsSettingsPage
+
+/** The + sheet's Suggestions, which only a live chat has. */
+internal class SuggestionActions(
+    /** Scans the transcript, so taken once each time the sheet opens. */
+    val rows: () -> List<ComposerChoice>,
+    /** What the chat offers now: it may have moved on since the sheet opened. */
+    val offered: List<NextSuggestion>,
+    val send: (NextSuggestion) -> Unit,
+)
 
 /** Only a chat can send a shortcut straight from the + sheet. */
 @Composable
@@ -39,6 +49,7 @@ internal fun composerActions(
     onPaste: () -> Unit,
     onSession: () -> Unit,
     onSendShortcut: ((String) -> Unit)?,
+    suggestions: SuggestionActions?,
     onText: (String, Boolean) -> Unit,
 ): () -> Unit = composerActions(
     fleet = fleet,
@@ -57,6 +68,7 @@ internal fun composerActions(
     onPaste = onPaste,
     onSession = onSession,
     onSendShortcut = onSendShortcut,
+    suggestions = suggestions,
     onText = onText,
 )
 
@@ -80,6 +92,7 @@ internal fun composerActions(
     onSession: () -> Unit = {},
     enabled: Boolean = true,
     onSendShortcut: ((String) -> Unit)? = null,
+    suggestions: SuggestionActions? = null,
     onText: (String, Boolean) -> Unit,
 ): () -> Unit {
     val context = LocalContext.current
@@ -105,20 +118,26 @@ internal fun composerActions(
     val choices = remember(commands, settings.shortcuts, session, model) {
         ComposerChoice.choices(commands, settings.shortcuts.usable(), session, model)
     }
+    val suggested = remember(open) { if (open) suggestions?.rows?.invoke().orEmpty() else emptyList() }
     fun sendsImmediately(row: ComposerChoice) =
-        row.sendsImmediately(draft, hasAttachments, canSend = onSendShortcut != null)
+        (row.suggestion == null || row.suggestion in suggestions?.offered.orEmpty()) &&
+            row.sendsImmediately(draft, hasAttachments, canSend = onSendShortcut != null)
 
     fun pick(row: ComposerChoice) {
         if (!enabled) return
+        row.suggestion?.takeIf { sendsImmediately(row) }?.let { step ->
+            suggestions?.send?.invoke(step)
+            return
+        }
         val text = row.applyingTo(draft, agent, hasAttachments)
         if (text == null) {
             fleet.notify("Send or clear your draft and attachments before using ${row.title}.")
             return
         }
-        row.shortcut?.let { shortcut ->
+        (row.shortcut?.id ?: row.suggestion?.shortcut)?.let { shortcut ->
             scope.launch {
                 fleet.repository.updateSettings { s ->
-                    s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
+                    s.copy(shortcuts = s.shortcuts.recordingUse(shortcut, System.currentTimeMillis()))
                 }
             }
             if (onSendShortcut != null && sendsImmediately(row)) {
@@ -132,10 +151,11 @@ internal fun composerActions(
     }
     if (open && enabled) {
         ComposerPalette(
-            agent, choices, tab, busy, full, ::change, { open = false },
+            agent, choices + suggested, tab, busy, full, ::change, { open = false },
             ::pick, onPhotos, capture, onPaste.takeIf { paste },
             if (picker == null) null else { kind -> picker.page = ContextPage(kind = kind) },
             onManage = { manage = true },
+            suggests = suggestions != null,
             sendsImmediately = ::sendsImmediately,
         )
     } else if (!manage && enabled) {

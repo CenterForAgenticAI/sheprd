@@ -28,6 +28,18 @@ struct CatalogControls: View {
                      items: ["A check failed", "Conflicts with main"])])
     @State private var focused = false
 
+    private static let suggested: [ComposerChoice] = {
+        var chat = Transcript(agent: "Codex")
+        chat.status = .idle
+        chat.runsCommands = true
+        chat.entries = [
+            Entry(id: 1, kind: .agent(text: "::next Run the full test suite\n::next Commit and open a PR")),
+            Entry(id: 2, kind: .user(text: "Commit and open a PR", files: 0)),
+            Entry(id: 3, kind: .agent(text: "::next Merge PR #12 `$ gh pr merge 12 --merge`\n::next Apply the fix to iOS too"))
+        ]
+        return ComposerChoice.suggestions(in: chat, shortcuts: [])
+    }()
+
     var body: some View {
         CatalogPageScroll {
             CatalogSection(title: "MorningBulb", note: "On return and after opening the recap.") {
@@ -132,12 +144,17 @@ struct CatalogControls: View {
                     tab = .shortcuts
                     browsing = true
                 }
+                Button("Suggestions, current and earlier") {
+                    paletteDraft = ""
+                    tab = .suggestions
+                    browsing = true
+                }
             }
             .sheet(isPresented: $browsing) {
-                ComposerPalette(agent: "Codex", choices: ComposerChoice.choices(
+                ComposerPalette(agent: "Codex", choices: Self.suggested + ComposerChoice.choices(
                     commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
                     shortcuts: [.proceed], session: true, model: true),
-                    full: false, paste: true, context: true, busy: false, tab: $tab,
+                    full: false, paste: true, context: true, busy: false, suggests: true, tab: $tab,
                     sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true) }
                 ) { _ in browsing = false }
             }

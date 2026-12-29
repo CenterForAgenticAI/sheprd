@@ -227,6 +227,55 @@ data class NextStep(
         fun latest(entries: List<Entry>): NextStep? =
             lastReply(entries)?.first?.takeIf { it.suggestions.isNotEmpty() }
 
+        /**
+         * The suggestions [text]'s `::next` lines offer, without parsing its Markdown. Agrees with
+         * [AgentMessage.nextSteps].
+         */
+        internal fun steps(text: String): List<String> {
+            if (DIRECTIVE !in text) return emptyList()
+            var fence: Pair<Char, Int>? = null
+            val offered = mutableListOf<String>()
+            for (raw in text.split('\n')) {
+                val line = raw.removeSuffix("\r")
+                val open = fence
+                if (open != null) {
+                    if (MarkdownBlock.closesFence(line, open.first, open.second)) fence = null
+                    continue
+                }
+                fence = MarkdownBlock.parseFence(line)?.let { it.first to it.second }
+                if (fence == null) fromLine(line)?.let { offer(offered, it) }
+            }
+            return offered
+        }
+
+        /** The most suggestions [history] keeps. */
+        internal const val MAX_HISTORY = 100
+
+        /**
+         * What the loaded messages suggested, newest reply first, each reply's in the order written,
+         * repeats dropped (`next_steps::history` on the computer), and whether the person's next
+         * message was exactly that one. Scans every entry, so take it on demand.
+         */
+        internal fun history(entries: List<Entry>, shortcuts: TextShortcuts): List<Pair<NextSuggestion, Boolean>> {
+            val rows = mutableListOf<Pair<NextSuggestion, Boolean>>()
+            val seen = mutableSetOf<String>()
+            // A reply can span several entries, all followed by the same prompt.
+            var prompt: String? = null
+            for (entry in entries.asReversed()) {
+                when (val kind = entry.kind) {
+                    is EntryKind.User -> prompt = kind.text
+                    is EntryKind.Image -> if (kind.author == Author.USER) prompt = null
+                    is EntryKind.Agent -> for (step in NextSuggestion.resolve(steps(kind.text), shortcuts)) {
+                        if (!seen.add(step.text)) continue
+                        rows += step to (step.text == prompt)
+                        if (rows.size == MAX_HISTORY) return rows
+                    }
+                    else -> Unit
+                }
+            }
+            return rows
+        }
+
         /** The latest agent message's suggestions, perhaps none, and its text. */
         private fun lastReply(entries: List<Entry>): Pair<NextStep, String>? {
             for (index in entries.indices.reversed()) {

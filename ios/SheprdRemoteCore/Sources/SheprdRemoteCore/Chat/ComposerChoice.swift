@@ -3,7 +3,7 @@ import Foundation
 /// Both the + sheet and slash completion use the current chat's choices.
 public struct ComposerChoice: Hashable, Sendable, Identifiable {
     public enum Tab: String, CaseIterable, Sendable {
-        case commands = "Commands", shortcuts = "Shortcuts", skills = "Skills"
+        case commands = "Commands", shortcuts = "Shortcuts", skills = "Skills", suggestions = "Suggestions"
     }
 
     public let tab: Tab
@@ -11,7 +11,13 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
     public let detail: String
     public let insertion: String
     public var shortcut: TextShortcut?
-    public var id: String { tab.rawValue + ":" + (shortcut?.id ?? title) }
+    /// The agent's or the computer's suggestion a Suggestions row brings back.
+    public var suggestion: NextStep.Suggestion?
+    /// Whether the chat still offers `suggestion`, so a tap may act on it.
+    public var current = false
+    /// Whether acting on it runs a command in place of prompting the agent.
+    public var runs = false
+    public var id: String { tab.rawValue + ":" + (shortcut?.id ?? suggestion?.id ?? title) }
     public var opensSession: Bool { insertion.isEmpty }
     /// While a turn runs, the chat queues a command until it finishes.
     public var queuedDetail: String {
@@ -41,6 +47,27 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
         }
     }
 
+    /// The + sheet's Suggestions: what `transcript` offers now, dismissed or
+    /// not, then what its earlier replies suggested. Scans the whole
+    /// transcript, so take it when the sheet opens.
+    public static func suggestions(in transcript: Transcript, live: NextStep.Recommendations? = nil,
+                                   shortcuts: [TextShortcut]) -> [Self] {
+        let offered = NextStep.offer(in: transcript, live: live, shortcuts: shortcuts)?
+            .suggestions(shortcuts: shortcuts) ?? []
+        let texts = Set(offered.map(\.text))
+        let earlier = NextStep.history(in: transcript, shortcuts: shortcuts)
+            .filter { !texts.contains($0.suggestion.text) }
+        func row(_ suggestion: NextStep.Suggestion, current: Bool, sent: Bool) -> Self {
+            let words = suggestion.run ?? (suggestion.shortcut == nil ? nil : suggestion.text)
+            return Self(tab: .suggestions, title: suggestion.label,
+                        detail: [sent ? "Sent" : nil, words].compactMap { $0 }.joined(separator: " · "),
+                        insertion: suggestion.text, suggestion: suggestion, current: current,
+                        runs: suggestion.run != nil && transcript.runsCommands)
+        }
+        return (offered.map { row($0, current: true, sent: false) }
+            + earlier.map { row($0.suggestion, current: false, sent: $0.sent) }).prefix(NextStep.maxHistory).map { $0 }
+    }
+
     public static func slashQuery(_ draft: String) -> String? {
         guard draft.first == "/", !draft.dropFirst().contains(where: { $0.isWhitespace || $0 == "/" }) else { return nil }
         return String(draft.dropFirst())
@@ -53,8 +80,9 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
     }
 
     /// A slash query counts as a draft, so completing one always leaves the text editable.
+    /// An older suggestion may no longer apply, so it waits in the composer for review.
     public func sendsImmediately(draft: String, hasAttachments: Bool, canSend: Bool) -> Bool {
-        shortcut != nil && canSend && draft.isEmpty && !hasAttachments
+        (shortcut != nil || current) && canSend && draft.isEmpty && !hasAttachments
     }
 
     /// Codex accepts these two commands only as the whole prompt.
@@ -69,6 +97,10 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
         if opensSession { return draft }
         if tab == .shortcuts {
             return draft + (draft.last?.isWhitespace == false ? " " : "") + insertion
+        }
+        // Suggestions combine one per line, as the card above the composer does.
+        if tab == .suggestions {
+            return draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + insertion
         }
         return insertion + draft
     }

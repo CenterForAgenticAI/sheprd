@@ -26,6 +26,55 @@ import Testing
         }
     }
 
+    private func chat(_ kinds: [EntryKind], runs: Bool = true) -> Transcript {
+        var transcript = Transcript(agent: "Claude")
+        transcript.status = .idle
+        transcript.runsCommands = runs
+        transcript.entries = kinds.enumerated().map { Entry(id: EntryId(UInt64($0.offset + 1)), kind: $0.element) }
+        return transcript
+    }
+
+    @Test func suggestionsComeBackCurrentFirstThenNewestReply() {
+        let transcript = chat([
+            .agent(text: "One.\n::next Run the tests\n::next Commit"),
+            .user(text: "Commit", files: 0),
+            .agent(text: "```\n::next Not this\n```\n::next Open a PR"),
+            .user(text: "Something else", files: 0),
+            .agent(text: "Two.\n::next Merge it `$ gh pr merge 1`\n::next Run the tests\n::next shortcut:gone"),
+        ])
+        let live = NextStep.Recommendations(hints: [.init(key: "ci", label: "Fix CI", shortcut: nil)], passed: false)
+        let rows = ComposerChoice.suggestions(in: transcript, live: live, shortcuts: [])
+        #expect(rows.map(\.title) == ["Fix CI", "Merge it", "Run the tests", "Open a PR", "Commit"])
+        #expect(rows.map(\.current) == [true, true, true, false, false])
+        #expect(rows.map(\.detail) == ["", "gh pr merge 1", "", "", "Sent"])
+        #expect(rows.map(\.runs) == [false, true, false, false, false])
+        #expect(Set(rows.map(\.id)).count == rows.count)
+    }
+
+    @Test func onlyACurrentSuggestionSendsAndADraftIsKept() throws {
+        var transcript = chat([
+            .agent(text: "::next Old"), .user(text: "Hi", files: 0), .agent(text: "::next New"),
+        ], runs: false)
+        let rows = ComposerChoice.suggestions(in: transcript, shortcuts: [])
+        #expect(rows.map { $0.sendsImmediately(draft: "", hasAttachments: false, canSend: true) } == [true, false])
+        let new = try #require(rows.first)
+        #expect(!new.sendsImmediately(draft: "Keep", hasAttachments: false, canSend: true))
+        #expect(new.applying(to: "Keep", agent: "Claude") == "Keep\nNew")
+        #expect(new.applying(to: "", agent: "Claude") == "New")
+        // While a turn runs, the chat offers none, so all wait for review.
+        transcript.status = .working
+        #expect(ComposerChoice.suggestions(in: transcript, shortcuts: []).map(\.current) == [false, false])
+    }
+
+    @Test func aShortcutSuggestedShowsItsLabelAndHistoryIsBounded() {
+        let named = chat([.agent(text: "::next shortcut:\(TextShortcut.proceed.id)")])
+        let row = ComposerChoice.suggestions(in: named, shortcuts: [.proceed]).first
+        #expect(row?.title == TextShortcut.proceed.label)
+        #expect(row?.insertion == TextShortcut.proceed.text)
+        let long = chat((0..<150).map { .agent(text: "::next Step \($0)") })
+        #expect(ComposerChoice.suggestions(in: long, shortcuts: []).count == 100)
+    }
+
     @Test func standaloneCommandsKeepDraftsAndAttachments() throws {
         let commands = try JSONDecoder().decode([SlashCommand].self,
             from: Data(#"[{"name":"review"},{"name":"compact"}]"#.utf8))

@@ -28,6 +28,45 @@ class ComposerChoiceTest {
         }
     }
 
+    private fun chat(vararg kinds: EntryKind, runs: Boolean = true) = Transcript(
+        agent = "Claude", status = TranscriptStatus.Idle, runsCommands = runs,
+        entries = kinds.mapIndexed { index, kind -> Entry(index + 1L, kind) },
+    )
+
+    @Test fun suggestionsComeBackCurrentFirstThenNewestReply() {
+        val transcript = chat(
+            EntryKind.Agent("One.\n::next Run the tests\n::next Commit"),
+            EntryKind.User("Commit"),
+            EntryKind.Agent("```\n::next Not this\n```\n::next Open a PR"),
+            EntryKind.User("Something else"),
+            EntryKind.Agent("Two.\n::next Merge it `$ gh pr merge 1`\n::next Run the tests\n::next shortcut:gone"),
+        )
+        val live = Recommendations(listOf(Recommendations.Hint("ci", "Fix CI")), passed = false)
+        val rows = ComposerChoice.suggestions(transcript, live, TextShortcuts(emptyList()))
+        assertEquals(listOf("Fix CI", "Merge it", "Run the tests", "Open a PR", "Commit"), rows.map { it.title })
+        assertEquals(listOf(true, true, true, false, false), rows.map { it.current })
+        assertEquals(listOf("", "gh pr merge 1", "", "", "Sent"), rows.map { it.detail })
+        assertEquals(listOf(false, true, false, false, false), rows.map { it.runs })
+        for (entry in transcript.entries) {
+            val text = (entry.kind as? EntryKind.Agent)?.text ?: continue
+            assertEquals(AgentMessage.parse(text).nextSteps, NextStep.steps(text))
+        }
+    }
+
+    @Test fun onlyACurrentSuggestionSendsAndADraftIsKept() {
+        val transcript = chat(EntryKind.Agent("::next Old"), EntryKind.User("Hi"), EntryKind.Agent("::next New"), runs = false)
+        val rows = ComposerChoice.suggestions(transcript, null, TextShortcuts(emptyList()))
+        assertEquals(listOf(true, false), rows.map { it.sendsImmediately("", hasAttachments = false, canSend = true) })
+        assertFalse(rows[0].sendsImmediately("Keep", hasAttachments = false, canSend = true))
+        assertEquals("Keep\nNew", rows[0].applyingTo("Keep", "Claude"))
+        assertEquals("New", rows[0].applyingTo("", "Claude"))
+        // While a turn runs, the chat offers none, so all wait for review.
+        val working = ComposerChoice.suggestions(transcript.copy(status = TranscriptStatus.Working), null, TextShortcuts(emptyList()))
+        assertEquals(listOf(false, false), working.map { it.current })
+        val long = chat(*Array(150) { EntryKind.Agent("::next Step $it") })
+        assertEquals(100, ComposerChoice.suggestions(long, null, TextShortcuts(emptyList())).size)
+    }
+
     @Test fun standaloneCommandsKeepDraftsAndAttachments() {
         val rows = ComposerChoice.choices(listOf(SlashCommand("review"), SlashCommand("compact")), emptyList(), false, false)
         assertEquals(2, rows.size)
