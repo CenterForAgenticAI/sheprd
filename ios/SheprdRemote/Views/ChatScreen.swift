@@ -16,6 +16,7 @@ struct ChatScreen: View {
     @State private var showingSession = false
     @State private var continuation: ConversationDestination?
     @State private var historyAfterSession = false
+    @State private var roleAfterSession = false
     @State private var showingPanel = false
     @State private var showingDevices = false
     @State private var showingMachine = false
@@ -68,7 +69,7 @@ struct ChatScreen: View {
     /// The person sees the chat: its window is in front, unlocked, and no
     /// sheet covers it.
     private var inFront: Bool {
-        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine
+        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine && !observer.pickingRole
             && observer.activeQuestion == nil && window?.covered(model) != true
     }
 
@@ -159,10 +160,14 @@ struct ChatScreen: View {
         .modifier(ConversationSheets(key: key, workspace: observer.workspacePill?.id, selection: $continuation))
         .sheet(isPresented: $showingSession, onDismiss: {
             if historyAfterSession { historyAfterSession = false; continuation = ConversationDestination() }
+            if roleAfterSession { roleAfterSession = false; observer.pickingRole = true }
         }) {
             if let store {
                 SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit, history: {
                     historyAfterSession = true
+                    showingSession = false
+                }, pickRole: {
+                    roleAfterSession = true
                     showingSession = false
                 }) {
                     showingSession = false
@@ -604,6 +609,7 @@ struct ChatDocument: View {
         .overlay(alignment: .top) {
             ChatTopChromeOverlay(
                 chrome: chrome,
+                observer: observer,
                 title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
                 subtitle: observer.subtitle,
                 refreshing: refreshing,
@@ -614,6 +620,7 @@ struct ChatDocument: View {
                 toggleFavorite: {
                     if let target = observer.favoriteTarget { model.toggleFavorite(target) }
                 },
+                pickRole: { role in Task { problem = await model.fleet.send(.setRole(role), to: key) } },
                 device: key.device,
                 activeMachine: activeMachine,
                 showingMachine: $showingMachine,
@@ -826,118 +833,6 @@ struct BarButtonFrame: ViewModifier {
             .font(.body)
             .frame(width: Self.width, height: Tokens.Size.tapTargetIOS)
             .contentShape(.rect)
-    }
-}
-
-/// Isolated overlay for the floating session title ribbon and pinned prompt so
-/// scroll-driven visibility flips never rebuild `ChatDocument` or resize
-/// `table.adjustedContentInset`.
-private struct ChatTopChromeOverlay: View {
-    let chrome: ChatChromeState
-    let title: String
-    let subtitle: String
-    let refreshing: Bool
-    let favorite: FavoriteTarget?
-    let canOpenSession: Bool
-    let promptsOnly: Bool
-    let openSession: () -> Void
-    let toggleFavorite: () -> Void
-    let device: String
-    let activeMachine: Home.Machine?
-    @Binding var showingMachine: Bool
-    @Binding var expandedMachine: Bool
-    let machineStream: LiveMachineStream
-    @Binding var panelOpen: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let barsVisible = !chrome.topBarsHidden && !chrome.typing
-        // A title cut from the latest prompt opens a panel with the whole
-        // prompt; a brief's title repeats its goal, and the panel shows all of it.
-        let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? chrome.latestPromptFull ?? $0 : nil }
-        // Keep the active turn's sticky prompt available across turns and scroll
-        // directions so a single tap jumps back to the start of the current response.
-        let stickyPrompt = (!promptsOnly && !panelOpen && !chrome.typing) ? chrome.stickyPrompt : nil
-        VStack(spacing: 6) {
-            if barsVisible {
-                Group {
-                    if let titlePrompt, let latestId = chrome.latestTurnId {
-                        PromptTitleRibbon(
-                            title: title,
-                            subtitle: subtitle,
-                            prompt: titlePrompt,
-                            open: panelOpen,
-                            favorite: favorite?.favorite,
-                            toggle: { setPanel(open: !panelOpen) },
-                            reveal: {
-                                setPanel(open: false)
-                                chrome.scrollToPrompt(latestId, animated: !reduceMotion)
-                            },
-                            openSession: canOpenSession ? {
-                                setPanel(open: false)
-                                openSession()
-                            } : nil,
-                            toggleFavorite: toggleFavorite
-                        )
-                    } else {
-                        ChatTitleRibbon(
-                            title: title,
-                            subtitle: subtitle,
-                            favorite: favorite,
-                            canOpenSession: canOpenSession,
-                            openSession: openSession,
-                            toggleFavorite: toggleFavorite
-                        )
-                    }
-                }
-                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            }
-
-            if refreshing { ChatLinkBanner.refreshIndicator }
-
-            if showingMachine, !expandedMachine, let machine = activeMachine {
-                LiveMachineBanner(
-                    device: device,
-                    machine: machine,
-                    stream: machineStream,
-                    onExpand: { expandedMachine = true },
-                    onClose: { withAnimation(.snappy) { showingMachine = false } }
-                )
-                .frame(maxWidth: ChatDocument.readableWidth)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            if let stickyPrompt {
-                PinnedPrompt(text: stickyPrompt.text) {
-                    chrome.scrollToPrompt(stickyPrompt.turnId, animated: !reduceMotion)
-                }
-                .padding(.top, barsVisible ? 0 : 4)
-                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            }
-        }
-        // At the latest turn the table can extend under the floating title.
-        // Give the spinner a clear strip without intercepting scroll gestures.
-        .frame(maxWidth: .infinity)
-        .background {
-            if refreshing { Color(uiColor: .systemBackground).allowsHitTesting(false) }
-        }
-        .animation(reduceMotion ? .easeOut(duration: Tokens.Motion.quick) : .snappy(duration: Tokens.Motion.quick), value: barsVisible)
-        .animation(reduceMotion ? .easeOut(duration: Tokens.Motion.quick) : .snappy(duration: Tokens.Motion.quick), value: stickyPrompt != nil)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background {
-            if panelOpen {
-                PromptPanelScrim { setPanel(open: false) }
-            }
-        }
-        .onChange(of: barsVisible && titlePrompt != nil) { _, shown in
-            if !shown { panelOpen = false }
-        }
-    }
-
-    private func setPanel(open: Bool) {
-        withAnimation(PromptTitleRibbon.motion(opening: open, reduceMotion: reduceMotion)) {
-            panelOpen = open
-        }
     }
 }
 

@@ -266,6 +266,10 @@ pub(crate) struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_turn_ended_ms: Option<u64>,
     pub(crate) usage_percent: Option<u8>,
+    /// What the person has the agent act as; absent for none, and from
+    /// older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<sheprd_chat_protocol::Role>,
     /// Work its agent started that still runs after its turn, such as a
     /// background shell, so its row keeps working; absent when none runs,
     /// and from older computers.
@@ -534,6 +538,7 @@ impl From<Summary> for ChatSummary {
             turn_started_ms: summary.turn_started_ms,
             last_turn_ended_ms: summary.last_turn_ended_ms,
             usage_percent: summary.usage_percent,
+            role: summary.role,
             running: summary.running,
         }
     }

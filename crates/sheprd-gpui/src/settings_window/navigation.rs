@@ -631,6 +631,9 @@ impl SettingsWindow {
         if section == Section::Voice {
             self.open_voice(cx);
         }
+        if section == Section::Roles {
+            self.open_roles_page(cx);
+        }
         if section == Section::TextShortcuts {
             self.open_text_shortcuts_page(cx);
         }

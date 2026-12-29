@@ -73,7 +73,10 @@ sealed class LiveRequest {
                     })
                 }
                 if (background) put("background", true)
-                if (view is LiveView.Chat) put("auth", true)
+                if (view is LiveView.Chat) {
+                    put("auth", true)
+                    put("roles", true)
+                }
                 // After the first `home`, only what changed; [LiveHome]
                 // reads each back as a whole home.
                 if (view is LiveView.Home) put("changes", true)
@@ -283,6 +286,8 @@ sealed class ChatCommand {
     data class StartAuth(val methodId: String) : ChatCommand()
     data class SubmitAuthCode(val value: String) : ChatCommand()
     data object CancelAuth : ChatCommand()
+    /** Has the agent act as [role] from the next prompt on, or as itself; only for a chat with [Transcript.roles]. */
+    data class SetRole(val role: RoleBrief?) : ChatCommand()
 
     /** Starts a failed agent again; only for a chat whose status says it restarts. */
     data object Restart : ChatCommand()
@@ -417,6 +422,11 @@ sealed class ChatCommand {
             }
 
             is CancelAuth -> put("command", "cancel_auth")
+            is SetRole -> {
+                put("command", "set_role")
+                if (role != null) put("role", SheprdJson.encodeToJsonElement(RoleBrief.serializer(), role))
+            }
+
             is Restart -> put("command", "restart")
         }
     }

@@ -315,6 +315,8 @@ data class Home(
         @SerialName("turn_started_ms") val turnStartedMs: Long? = null,
         @SerialName("last_turn_ended_ms") val lastTurnEndedMs: Long? = null,
         @SerialName("usage_percent") val usagePercent: Int? = null,
+        /** What the person has the agent act as. */
+        val role: AgentRole? = null,
         /** Work its agent started that runs on past its turn, such as a background shell. */
         val running: Int = 0,
         val epoch: String? = null,

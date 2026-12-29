@@ -386,6 +386,8 @@ impl<R: FnMut(Update)> Session<R> {
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
         transcript.runs_commands = self.transcript.runs_commands;
+        // The role is the person's choice, whichever agent acts in it.
+        transcript.roles = self.transcript.roles.take();
         self.inbox = super::inbox::Local::default();
         transcript.inbox = Some(
             self.transcript

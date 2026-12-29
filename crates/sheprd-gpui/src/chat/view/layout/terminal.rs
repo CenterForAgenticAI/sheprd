@@ -131,7 +131,9 @@ impl ChatLayout for Terminal {
                     .py(px(6.))
                     .rounded(px(corners::SMALL))
                     .border_1()
-                    .border_color(rgb(mix(theme.background, theme.foreground, 30)))
+                    .border_color(rgb(parts
+                        .edge
+                        .unwrap_or_else(|| mix(theme.background, theme.foreground, 30))))
                     .child(
                         div()
                             .flex_none()

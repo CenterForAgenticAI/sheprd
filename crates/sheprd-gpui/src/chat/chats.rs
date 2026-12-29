@@ -18,6 +18,7 @@ mod origin_pull;
 mod remeasure;
 mod reroute;
 mod retry;
+mod role;
 mod room;
 mod schedule;
 mod selected_route;

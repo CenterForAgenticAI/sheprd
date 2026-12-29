@@ -32,6 +32,7 @@ mod rail_panels;
 mod rail_tabs;
 mod repositories;
 mod reset;
+mod role;
 mod runs;
 mod sharing;
 mod sign_in;
@@ -460,6 +461,9 @@ impl<R: FnMut(Update)> Session<R> {
         {
             thread.arrive(job, context.text);
         }
+        // Whatever the conversation held before this program is in its notes.
+        transcript.roles =
+            (!transcript.read_only).then(|| crate::context::roles(&transcript.entries));
         let opened = config
             .thread
             .take()

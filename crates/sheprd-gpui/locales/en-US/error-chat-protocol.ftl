@@ -26,6 +26,7 @@ error-chat-protocol-rail-panel-limit = { $count } right-sidebar panels are alrea
 error-chat-protocol-rail-tab = A right-pane tab is invalid, or { $count } are already open
 error-chat-protocol-question-answers-limit = question answers in entry { $id } exceed their count or text limit
 error-chat-protocol-restore = a chat's restore record could not be used
+error-chat-protocol-roles = the chat program sent roles that are not valid
 error-chat-protocol-settings-limit = chat settings of { $bytes } bytes exceed the limit
 error-chat-protocol-thread = a chat thread could not be used
 error-chat-protocol-unknown-entry = no entry { $id }

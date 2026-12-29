@@ -7,5 +7,6 @@
     "seq": 41
   },
   "drafts": true,
-  "auth": true
+  "auth": true,
+  "roles": true
 }

@@ -535,6 +535,13 @@ final class RemoteClient: Sendable {
         try await send("PUT", "/api/v2/shortcuts", body: shortcuts, bearer: bearer)
     }
 
+    // MARK: Roles
+
+    /// What its chats can act as. An older computer answers 404.
+    func roles(bearer: String) async throws -> RoleList {
+        try await send("GET", "/api/v2/roles", bearer: bearer)
+    }
+
     // MARK: Signing
 
     /// The commits waiting there for this phone's signature. A computer too

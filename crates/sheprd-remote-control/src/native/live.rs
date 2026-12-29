@@ -230,7 +230,7 @@ fn handle(
     message: ClientMessage,
     outbound: &Outbound,
 ) -> Option<Refusal> {
-    let (view, since, size, background, drafts, auth, changes) = match message {
+    let (view, since, size, background, reads, changes) = match message {
         ClientMessage::Unsubscribe { view } => {
             tracing::debug!(?view, "a phone stopped following a view");
             views.stop(&view);
@@ -243,11 +243,17 @@ fn handle(
             background,
             drafts,
             auth,
+            roles,
             changes,
         } => {
             // Only a chat is followed in the background.
             let background = background && matches!(view, View::Chat { .. });
-            (view, since, size, background, drafts, auth, changes)
+            let reads = Reads {
+                drafts,
+                auth,
+                roles,
+            };
+            (view, since, size, background, reads, changes)
         }
         // `run` takes them before they get here.
         ClientMessage::AgentControl { .. }
@@ -321,7 +327,7 @@ fn handle(
                         }
                     },
                 };
-                follow_chat(state, link, since, drafts, auth, out).await;
+                follow_chat(state, link, since, reads, out).await;
             });
         }
         View::Term { pane } => {
@@ -447,15 +453,25 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     }
 }
 
+/// The chat changes a phone said it reads; an app that predates one fails
+/// on it.
+#[derive(Clone, Copy)]
+struct Reads {
+    drafts: bool,
+    auth: bool,
+    roles: bool,
+}
+
 /// `event` as a phone reads it: one that does not read drafts gets the
 /// attached-client count in place of each, so its cursor moves on as the
 /// chat's does.
-fn for_phone(event: Event, drafts: bool, auth: bool, link: &Chat) -> Event {
+fn for_phone(event: Event, reads: Reads, link: &Chat) -> Event {
     match event {
         Event::Change { change, cursor }
             if matches!(*change, Change::Inbox { .. })
-                || (!drafts && matches!(*change, Change::Draft { .. }))
-                || (!auth && matches!(*change, Change::Auth { .. })) =>
+                || (!reads.drafts && matches!(*change, Change::Draft { .. }))
+                || (!reads.auth && matches!(*change, Change::Auth { .. }))
+                || (!reads.roles && matches!(*change, Change::Roles { .. })) =>
         {
             let count = link.read(|transcript| transcript.clients);
             Event::Change {
@@ -589,8 +605,7 @@ async fn follow_chat(
     state: Shared,
     link: Arc<Chat>,
     since: Option<Cursor>,
-    drafts: bool,
-    auth: bool,
+    reads: Reads,
     out: Outbound,
 ) {
     let pane = link.pane.clone();
@@ -614,7 +629,7 @@ async fn follow_chat(
         let mut batch = Batch::default();
         tokio::select! {
             event = events.recv() => match event {
-                Ok(event) => batch.take(for_phone(event, drafts, auth, &link), &mut held),
+                Ok(event) => batch.take(for_phone(event, reads, &link), &mut held),
                 Err(_) => {
                     let _ = out.send(reload).await;
                     return;
@@ -640,7 +655,7 @@ async fn follow_chat(
             tokio::select! {
                 () = &mut gather => break,
                 event = events.recv() => match event {
-                    Ok(event) => batch.take(for_phone(event, drafts, auth, &link), &mut held),
+                    Ok(event) => batch.take(for_phone(event, reads, &link), &mut held),
                     Err(_) => {
                         let _ = out.send(reload).await;
                         return;

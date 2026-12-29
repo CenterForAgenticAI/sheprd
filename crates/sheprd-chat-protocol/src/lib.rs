@@ -44,6 +44,7 @@ mod pull_author;
 pub mod rail;
 pub mod rail_tab;
 pub mod restore;
+pub mod role;
 pub mod run_step;
 pub mod screen;
 mod settings;
@@ -97,6 +98,10 @@ pub use rail::{
     WorktreeRailPanel,
 };
 pub use rail_tab::{RailTab, RailTabs};
+pub use role::{
+    MAX_ROLE_ID, MAX_ROLE_INSTRUCTIONS, MAX_ROLE_NAME, Role, RoleBrief, RoleColor, RoleIcon,
+    RoleStretch, Roles, is_role_id, is_role_name,
+};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;

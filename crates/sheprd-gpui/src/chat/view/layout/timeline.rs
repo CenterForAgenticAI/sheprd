@@ -12,9 +12,10 @@ use crate::{
     chat::updates::UpdateLine,
     config::{Theme, corners},
     notifications::safe_text,
+    roles::Badge,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{Entry, EntryKind, NoticeLevel, ToolStatus};
+use sheprd_chat_protocol::{Entry, EntryKind, NoticeLevel, Role, ToolStatus};
 
 /// Width of the timeline's gutter, and the size of an avatar in it.
 const GUTTER: f32 = 22.;
@@ -38,7 +39,7 @@ impl ChatLayout for Timeline {
         let mark = match row.update {
             Some(update) => Some(update_mark(id, update, theme)),
             None if answer && matches!(row.entry.kind, EntryKind::Agent { .. }) => None,
-            None => Some(mark(row.entry, speaker, row.agent, look)),
+            None => Some(mark(row.entry, speaker, (row.agent, row.role), look)),
         };
         let gutter = div()
             .flex_none()
@@ -64,13 +65,28 @@ impl ChatLayout for Timeline {
         let label = (speaker && row.update.is_none()).then(|| {
             let name = match this_side {
                 Side::User => row.user_name(),
-                Side::Agent => safe_text(row.agent, 80),
+                Side::Agent => safe_text(row.role.map_or(row.agent, |role| &role.name), 80),
             };
+            // Under a role's name, the agent that acts in it.
+            let role = row.role.filter(|_| this_side == Side::Agent);
+            let color = color.or_else(|| role.map(|role| Badge::from(role).text(theme)));
+            let agent = role.map(|_| {
+                div()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(rgb(theme.muted))
+                    .child(format!("\u{b7} {}", safe_text(row.agent, 80)))
+            });
             div()
                 .debug_selector(move || selector.clone())
+                .flex()
+                .gap(px(5.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .when_some(color, |name, color| name.text_color(rgb(color)))
-                .child(name)
+                .child(
+                    div()
+                        .when_some(color, |name, color| name.text_color(rgb(color)))
+                        .child(name),
+                )
+                .children(agent)
         });
         look.column(
             div()
@@ -111,6 +127,9 @@ impl ChatLayout for Timeline {
                 theme.foreground,
                 5,
             )))
+            .when_some(parts.edge, |card, edge| {
+                card.border_1().border_color(rgb(edge))
+            })
             .children(parts.chips)
             .child(parts.draft.px(px(14.)).pt(px(12.)).pb(px(8.)))
             .child(
@@ -149,10 +168,24 @@ fn update_mark(id: u64, update: &UpdateLine, theme: &Theme) -> Div {
 
 /// The gutter's mark for an entry: an avatar where the speaker changes,
 /// else a dot colored by the entry's state.
-fn mark(entry: &Entry, speaker: bool, agent: &str, look: &Look<'_>) -> Div {
+fn mark(
+    entry: &Entry,
+    speaker: bool,
+    (agent, role): (&str, Option<&Role>),
+    look: &Look<'_>,
+) -> Div {
     let theme = look.theme;
     let hues = Hues::of(theme);
     let sender = sender_of(&entry.kind);
+    if speaker
+        && side(&entry.kind) == Some(Side::Agent)
+        && let Some(role) = role
+    {
+        let id = entry.id.0;
+        return Badge::from(role)
+            .element(GUTTER)
+            .debug_selector(move || format!("chat-avatar-{id}"));
+    }
     if speaker {
         let (icon, fill, ink) = match (sender, side(&entry.kind)) {
             (Some(sender), _) => (

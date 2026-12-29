@@ -185,7 +185,7 @@ impl ChatLayout for OpenCode {
             .children(parts.chips)
             .child(block(
                 look,
-                theme.primary(),
+                parts.edge.unwrap_or_else(|| theme.primary()),
                 tint(theme, COMPOSER_TINT),
                 div()
                     .flex()

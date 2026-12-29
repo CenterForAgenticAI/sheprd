@@ -4,8 +4,8 @@
 
 use super::{
     DOT_GAP, FLOATING_NEW_TAB_WIDTH, FLOATING_PADDING, Lead, TabContext, TabFace, TabLayout,
-    TabShape, TabState, close_button, floating_new_tab, lead_mark, lock_mark, mute_mark,
-    status_width, zoom_mark,
+    TabShape, TabState, close_button, floating_new_tab, lead_mark, lock_mark, mute_mark, role_mark,
+    role_width, status_width, zoom_mark,
 };
 use crate::{
     config::{FontConfig, Theme},
@@ -47,7 +47,7 @@ impl TabLayout for Underline {
             Lead::Status => status_width(lead, font, indicators).unwrap_or(0.) + GAP,
             Lead::Icon => ICON + GAP,
         };
-        let zoom = shape.marks_width();
+        let zoom = shape.marks_width() + role_width(shape, GAP);
         (PAD_LEFT + mark + title + zoom + GAP + CLOSE + PAD_RIGHT).max(crate::TAB_WIDTH)
     }
 
@@ -103,6 +103,7 @@ impl TabLayout for Underline {
                     .pl(px(PAD_LEFT))
                     .pr(px(PAD_RIGHT))
                     .children(lead_mark(&mark, &probe, ICON, text, cx))
+                    .children(role_mark(&mark, &probe, cx))
                     .child(
                         div()
                             .flex_1()

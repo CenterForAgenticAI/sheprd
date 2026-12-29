@@ -47,6 +47,8 @@ const OUTLINE: u32 = 13;
 const LIVE_BUTTONS: u32 = 15;
 /// The revision that added entry-level delta snapshots (`ServerMessage::DeltaSnapshot`).
 const DELTA_SNAPSHOT: u32 = 16;
+/// The revision that added roles: `Transcript::roles` and `Change::Roles`.
+const ROLES: u32 = 20;
 /// The revision that added tabs in the chat right sidebar.
 const RAIL_TABS: u32 = 19;
 
@@ -142,6 +144,9 @@ impl Downgrade {
                 if self.revision < RAIL_TABS {
                     transcript.rail_tabs = sheprd_chat_protocol::RailTabs::default();
                 }
+                if self.revision < ROLES {
+                    transcript.roles = None;
+                }
                 if !self.viewed {
                     transcript.pull_requests.retain_mut(without_viewed);
                 }
@@ -220,6 +225,7 @@ fn since(change: &Change) -> u32 {
         | Change::RailTabClose { .. }
         | Change::RailTabReopen { .. }
         | Change::RailTabsOn { .. } => RAIL_TABS,
+        Change::Roles { .. } => ROLES,
         _ => 0,
     }
 }

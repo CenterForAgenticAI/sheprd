@@ -202,6 +202,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::Unqueue { id: target } => self.unqueue(id, target),
             Command::SendNow { id: target } => self.send_now(id, target),
             Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
+            Command::SetRole { role } => self.set_role(role.map(|role| *role)),
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
                 self.set_auto_accept(on);

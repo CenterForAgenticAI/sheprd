@@ -39,7 +39,9 @@ pub const VERSION: u32 = 1;
 /// `Command::WriteRailTab`, `Command::LoadRailTab`, `Command::CloseRailTab`,
 /// `Command::ReopenRailTab`, `Command::SetRailTabs`, and
 /// `ServerMessage::RailTabSource`.
-pub const REVISION: u32 = 19;
+/// Revision 20 adds roles: `Transcript::roles`, `Change::Roles`, and
+/// `Command::SetRole`.
+pub const REVISION: u32 = 20;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -200,6 +202,13 @@ pub enum Command {
     },
     SetMode {
         id: String,
+    },
+    /// Has the agent act as `role` from the next prompt on, or as itself.
+    /// Send it only to a chat whose transcript has
+    /// [`roles`](crate::Transcript::roles) (revision 20).
+    SetRole {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<Box<crate::RoleBrief>>,
     },
     /// Changes a setting, such as the model or the thinking level.
     SetOption {
@@ -556,6 +565,8 @@ pub enum Rejection {
     UnknownMode,
     #[error("the agent has no such setting, or it does not take that value")]
     UnknownSetting,
+    #[error("the role's name or instructions are empty, too long, or hold markup")]
+    InvalidRole,
     #[error("that prompt is no longer queued")]
     UnknownQueued,
     #[error("the program could not deliver the command to the agent")]

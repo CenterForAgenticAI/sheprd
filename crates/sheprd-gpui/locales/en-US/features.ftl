@@ -2,6 +2,8 @@
 
 features-acp-chats = ACP chats
 features-acp-chats-description = Show sheprd-acp chats as native chat views and offer new chats with the agents installed on the host. Off, chat panes keep their terminal and nothing looks for sheprd-acp or agents.
+features-agent-roles = Agent roles
+features-agent-roles-description = Have a chat’s agent act as a reviewer, a security auditor or a role of your own, with a badge that shows it. Off, no role is offered.
 features-chat-diagrams = Chat diagrams
 features-chat-diagrams-description = Draw Mermaid and Graphviz code blocks in chats as diagrams in your theme, with a switch to their source. Off, they show as code.
 features-cloud-azure = Azure devices

@@ -45,6 +45,11 @@ pub(crate) enum ClientMessage {
         /// the attached-client count so older phones stay compatible.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auth: bool,
+        /// For `chat`: the phone reads which role held the conversation when
+        /// (`Change::Roles`). Without it each is sent as the attached-client
+        /// count, which apps that predate roles decode.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        roles: bool,
         /// For `home`: after the first `home`, the phone reads
         /// `home_changes`, which carry only the workspaces that changed.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

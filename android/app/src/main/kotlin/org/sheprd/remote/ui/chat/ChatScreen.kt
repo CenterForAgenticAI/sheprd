@@ -105,6 +105,9 @@ import org.sheprd.remote.ui.components.JumpToLatestFab
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
 import org.sheprd.remote.ui.design.ComposerAction
+import org.sheprd.remote.ui.design.RoleByline
+import org.sheprd.remote.ui.design.RoleSwitchLine
+import org.sheprd.remote.ui.design.fill
 import org.sheprd.remote.ui.design.rememberReduceMotion
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -399,7 +402,7 @@ fun ChatScreen(
         if (prefix.isEmpty() && archive.isEmpty()) live else archive + prefix + live
     }
     val openedRuns = remember(key) { mutableStateOf(emptySet<Long>()) }
-    val flatItems = rememberChatRows(fleet, key, listState, displayed, promptsOnly, history?.entries?.firstOrNull()?.id, headerCount, openedRuns)
+    val flatItems = rememberChatRows(fleet, key, listState, displayed, promptsOnly, history?.entries?.firstOrNull()?.id, headerCount, openedRuns, transcript?.roles)
 
     // Components whose message went stop; "prompts only" hides them without ending them.
     LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
@@ -442,6 +445,10 @@ fun ChatScreen(
     val stickyPrompt by remember(flatItems, headerCount) {
         derivedStateOf { ChatTitle.stickyPrompt(flatItems, listState.firstVisibleItemIndex - headerCount) }
     }
+    val roles = rememberChatRole(key, transcript, settings.agentRoles) { brief ->
+        fleet.sendChatCommand(key, ChatCommand.SetRole(brief)).also { sendError = it ?: sendError }
+    }
+    var showRoleSheet by remember(key) { mutableStateOf(false) }
     val ribbonLine = transcript?.let { tr ->
         val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
             (opt.kind as? OptionKind.Select)?.let { sel -> sel.choices.firstOrNull { it.id == sel.current }?.name ?: sel.current }
@@ -488,6 +495,10 @@ fun ChatScreen(
                 subtitle = ribbonLine.orEmpty(),
                 showTitleRibbon = !hideSessionRibbon && !typing,
                 onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
+                role = roles.ribbon(canPick = !chatState.stale && transcript?.readOnly == false) {
+                    keyboard?.hide()
+                    showRoleSheet = true
+                },
                 isFavorite = isFavorite,
                 onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
                 overflowActions = meta.barActions(
@@ -608,7 +619,11 @@ fun ChatScreen(
                             }
                             items(flatItems, key = { it.key }, contentType = { it.contentType }) { row ->
                                 when (row) {
-                                    is ChatListItem.Prompt -> ChatPrompt(row.text, row.guest)
+                                    is ChatListItem.Prompt -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        row.role?.takeIf { it.switched }?.let { RoleSwitchLine(it) }
+                                        ChatPrompt(row.text, row.guest)
+                                        row.role?.role?.takeIf { row.answered }?.let { RoleByline(it, transcript.agent) }
+                                    }
 
                                     is ChatListItem.Update -> ChatPrompt(row.text, line = row.line, onRun = { show ->
                                         openedRuns.value = if (show) openedRuns.value + row.turnId else openedRuns.value - row.line.run
@@ -849,6 +864,7 @@ fun ChatScreen(
                     if (contextScope != null) ContextPanel(contextScope, picker, sending, onOpenRoute, onOpenPullRequest)
                     else if (contexts.isNotEmpty()) Text("Reconnect to this chat to inspect context.")
                     ChatComposer(
+                        edge = roles.role?.fill,
                         context = picker.takeIf { contextScope != null && !sending },
                         draft = draft,
                         onDraftChange = { next ->
@@ -952,6 +968,15 @@ fun ChatScreen(
     if (showMove && transcript != null) {
         ContinueChatSheet(fleet, key, transcript, sending, { showMove = false }, onOpenRoute)
     }
+    if (showRoleSheet && roles.offered) {
+        RoleSheet(
+            current = roles.role,
+            enabled = settings.agentRoles,
+            load = { fleet.roles(key.device) },
+            onPick = roles::pick,
+            onDismiss = { showRoleSheet = false },
+        )
+    }
     if (showSessionSheet && transcript != null) {
         SessionSettingsSheet(
             transcript = transcript,
@@ -966,6 +991,9 @@ fun ChatScreen(
                 client.editInbox(key.pane, edit, token)
             },
             onDismiss = { showSessionSheet = false },
+            role = if (roles.offered && !chatState.stale) {
+                SessionRole(roles.role) { showSessionSheet = false; showRoleSheet = true }
+            } else null,
             onHistory = workspace?.let { ws ->
                 {
                     showSessionSheet = false

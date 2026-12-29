@@ -72,6 +72,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
         ChatOp::Convert { .. } => {
             Response::error(ErrorCode::Failed, "A move is answered by the parked server")
         }
+        ChatOp::Role { pane, role } => roles::serve(&caller, pane, role, cx),
         ChatOp::Commands { pane } => in_window(&caller, cx, |view, window, cx| {
             let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
                 return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
@@ -697,6 +698,7 @@ mod brief_copy;
 mod convert;
 mod inbox;
 mod resume;
+mod roles;
 mod switch;
 
 mod info {

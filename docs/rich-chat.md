@@ -183,6 +183,65 @@ to the other installed programs when the picked one is missing:
 sheprd config set chat.pi_program pi-bolt
 ```
 
+## Roles
+
+A role is what you have an agent act as: a name, a badge, and instructions.
+Roles are off by default: turn on **Agent roles** in **Settings > Roles** (also
+under Labs, or `agent_roles = true` under `[features]`). While they are off no
+role is offered, and a chat already in one keeps its badge and a button to end
+it.
+
+Pick one with the role button at the start of the composer's settings. The
+button, the composer's edge, the agent's tab, its row in the sidebar, and its
+replies then carry the role's badge, and a line in the conversation marks each
+switch.
+
+Sheprd ships Builder, Reviewer, Security auditor, Planner, and Debugger. Chats
+start with no role. **Settings > Roles** edits, duplicates, adds, and resets
+them. A role you add or change is a Markdown file in `~/.config/sheprd/roles/`
+on the computer the app runs on, named after its id:
+
+```markdown
+---
+name: Release manager
+icon: star
+color: purple
+model: fable
+modes: plan, read-only
+---
+You are the release manager. Check the changelog before anything else.
+```
+
+- `icon` is one of `hammer`, `eye`, `shield`, `map`, `bug`, `pencil`, `search`,
+  `lightbulb`, `chart`, and `star`. `color` is one of `orange`, `blue`, `teal`,
+  `purple`, `pink`, and `slate`.
+- `model` is optional: a model's id or name, or part of its name. The chat
+  switches to it when the agent offers it, without changing the model your next
+  chat starts with.
+- `modes` is optional: permission modes in order of preference. The chat
+  switches to the first one the agent offers. Ending the role does not switch
+  back.
+
+The instructions go with your next prompt, inside the note Sheprd adds ahead of
+it, and not with every prompt. They go again when you switch roles, when you
+edit the role in Settings, when another agent takes over the chat, and after
+Claude or Pi summarizes the conversation. Sheprd does not notice when Codex does. The
+role travels with the chat to SSH hosts, whose `sheprd-acp` must be recent
+enough; the button is missing otherwise.
+
+Instructions guide an agent and do not restrict it. What it may do is up to its
+permission mode.
+
+`sheprd chat role` lists the roles or switches a chat to one.
+
+The iPhone and Android apps have their own switch, **Agent Roles**, off by
+default: **Settings > Chats** on iPhone, **Settings > Chats & Shortcuts** on
+Android. With it on, tap a chat's title to open its session settings, then
+**Role**, to pick from the roles of the computer the chat runs on. In a role, the
+chat's title starts with its badge, which opens the same list. The apps pick roles but do not edit them. A chat
+already in a role shows its badge with the switch off too. Update Sheprd on the
+computer first: an older one has no roles to offer.
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher

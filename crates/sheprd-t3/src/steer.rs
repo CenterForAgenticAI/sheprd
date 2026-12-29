@@ -319,6 +319,7 @@ pub fn dispatch(
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
         | Command::SetShared { .. }
+        | Command::SetRole { .. }
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }

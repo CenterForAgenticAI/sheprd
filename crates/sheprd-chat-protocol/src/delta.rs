@@ -70,6 +70,8 @@ pub struct TranscriptMeta {
     pub worktree_rail_panels: Vec<crate::WorktreeRailPanel>,
     #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
     pub rail_tabs: crate::RailTabs,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roles: Option<crate::Roles>,
     #[serde(default)]
     pub queued: Vec<Queued>,
     #[serde(default)]
@@ -139,6 +141,7 @@ impl Transcript {
             rail_panels,
             worktree_rail_panels,
             rail_tabs,
+            roles,
             queued,
             read_only,
             session,
@@ -173,6 +176,7 @@ impl Transcript {
             rail_panels: rail_panels.clone(),
             worktree_rail_panels: worktree_rail_panels.clone(),
             rail_tabs: rail_tabs.clone(),
+            roles: roles.clone(),
             queued: queued.clone(),
             read_only: *read_only,
             session: session.clone(),
@@ -211,6 +215,7 @@ impl Transcript {
             rail_panels,
             worktree_rail_panels,
             rail_tabs,
+            roles,
             queued,
             read_only,
             session,
@@ -244,6 +249,7 @@ impl Transcript {
         self.rail_panels = rail_panels;
         self.worktree_rail_panels = worktree_rail_panels;
         self.rail_tabs = rail_tabs;
+        self.roles = roles;
         self.queued = queued;
         self.read_only = read_only;
         self.session = session;

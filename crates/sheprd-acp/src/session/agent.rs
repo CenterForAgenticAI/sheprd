@@ -380,6 +380,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.open_history(&id.0, loaded);
         }
         if loaded && !waking {
+            self.restore_roles();
             self.thread.seed(&self.transcript.entries);
             if let Some(prompt) = self.thread.first_prompt().map(str::to_owned) {
                 self.keep_started(&prompt);
@@ -575,6 +576,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.commands.keep(&update);
         match &update {
+            wire::SessionUpdate::Notice(notice) if notice.title.contains(project::COMPACTED) => {
+                self.context.compacted();
+            }
             wire::SessionUpdate::AgentMessageChunk(chunk)
                 if project::is_own_chunk(chunk)
                     && let wire::ContentBlock::Text(content) = &chunk.content =>

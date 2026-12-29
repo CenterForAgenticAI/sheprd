@@ -19,6 +19,7 @@ final class ChatScreenObserver {
         let readOnly: Bool
         let agent: String
         let draft: Draft?
+        let role: AgentRole?
         let isWorking: Bool
         let commands: [SlashCommand]
         let hasModel: Bool
@@ -26,7 +27,17 @@ final class ChatScreenObserver {
         let railEntry: EntryId?
     }
 
+    /// What a chat that keeps roles acts as now, and whether it can change.
+    struct HeldRole: Equatable {
+        let role: AgentRole?
+        let canPick: Bool
+    }
+
     private(set) var hasTranscript = false
+    /// Nil for a chat whose program keeps no roles.
+    private(set) var role: HeldRole?
+    /// The roles to pick from are open over the chat.
+    var pickingRole = false
     private(set) var problem: String?
     private(set) var stale = true
     private(set) var name: String
@@ -236,12 +247,15 @@ final class ChatScreenObserver {
         guard let raw = snap.raw, let live = snap.live else {
             if hasTranscript { hasTranscript = false }
             if auth != nil { auth = nil }
+            if role != nil { role = nil }
             if composerTranscript != nil { composerTranscript = nil; composerKey = nil }
             return
         }
 
         if !hasTranscript { hasTranscript = true }
         if auth != live.auth { auth = live.auth }
+        let nextRole = live.roles.map { HeldRole(role: $0.current, canPick: !live.readOnly) }
+        if role != nextRole { role = nextRole }
         if reading { model.followAnswer(in: live, of: key) }
 
         let offered = StartChoice.offered(in: raw)
@@ -280,6 +294,7 @@ final class ChatScreenObserver {
             readOnly: live.readOnly,
             agent: live.agent,
             draft: live.draft,
+            role: live.roles?.current,
             isWorking: live.status == .working,
             commands: live.commands,
             hasModel: live.options.contains { $0.category == .model },

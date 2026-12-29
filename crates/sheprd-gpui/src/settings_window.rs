@@ -33,6 +33,7 @@ pub(crate) use pages::machines::{
     Deletion as MachineDeletion, offer_new as offer_new_machine, open as open_machines,
 };
 pub(crate) use pages::remote_control::{offer_linked_relay, open as open_remote};
+pub(crate) use pages::roles::open as open_roles;
 pub(crate) use pages::server_deploy::open as open_server_deploy;
 pub(crate) use pages::text_shortcuts::open as open_text_shortcuts;
 pub(crate) use providers::ProviderTab;
@@ -129,6 +130,7 @@ struct SettingsWindow {
     fleet: pages::fleet::FleetPage,
     vault: pages::vault::VaultPage,
     voice: pages::voice::VoicePage,
+    roles: pages::roles::RolesPage,
     text_shortcuts: pages::text_shortcuts::TextShortcutsPage,
     #[cfg(feature = "mcp")]
     gateway: gateway::Page,
@@ -316,6 +318,7 @@ impl SettingsWindow {
             fleet: Default::default(),
             vault: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
+            roles: Default::default(),
             text_shortcuts: Default::default(),
             #[cfg(feature = "mcp")]
             gateway: Default::default(),

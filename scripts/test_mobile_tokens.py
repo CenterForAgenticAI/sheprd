@@ -109,7 +109,7 @@ class MobileTokensTest(unittest.TestCase):
             "dark": ["#000000", "#1C1C1E", "#1C222E", "#232A38", "#2C2C2E"],
         }
         colors = self.tokens["colors"]
-        for group, floor, tinted in (("status", 3.0, False), ("tone", 3.0, False), ("repo", 3.0, False), ("statusInk", 4.5, True), ("toneInk", 4.5, True), ("repoInk", 4.5, True)):
+        for group, floor, tinted in (("status", 3.0, False), ("tone", 3.0, False), ("repo", 3.0, False), ("statusInk", 4.5, True), ("toneInk", 4.5, True), ("repoInk", 4.5, True), ("roleInk", 4.5, True)):
             table = colors[group]
             pairs = table.items() if isinstance(table, dict) else enumerate(table)
             for name, pair in pairs:
@@ -127,6 +127,7 @@ class MobileTokensTest(unittest.TestCase):
         colors = self.tokens["colors"]
         inks = [p["light"] for g in ("statusInk", "toneInk") for k, p in colors[g].items() if not k.startswith("$")]
         inks += [p["light"] for p in colors["repoInk"]]
+        inks += [color for name, color in colors["role"].items() if not name.startswith("$")]
         for ink in inks:
             self.assertGreaterEqual(contrast(rgb("#FFFFFF"), rgb(ink)), 4.5, ink)
 

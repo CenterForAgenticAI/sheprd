@@ -73,6 +73,7 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::Notifications => entry.id.starts_with("notif-"),
             Section::Sound => entry.id.starts_with("sound-") || entry.id == "notif-volume",
             Section::Voice => entry.id.starts_with("voice-"),
+            Section::Roles => entry.id.starts_with("roles-"),
             Section::TextShortcuts => entry.id.starts_with("text-shortcuts-"),
             Section::StatusBar => entry.id.starts_with("status-"),
             Section::Code => entry.id.starts_with("code-"),

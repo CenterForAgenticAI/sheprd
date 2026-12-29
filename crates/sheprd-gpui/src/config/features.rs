@@ -89,6 +89,10 @@ features! {
     // keep-sorted start
     acp_chats: AcpChats = true, "features-acp-chats",
         "features-acp-chats-description";
+    // Roles in chats (`crate::roles`). Off, none is offered; a chat already
+    // in one keeps its badge, and its button to end it.
+    agent_roles: AgentRoles = false, "features-agent-roles",
+        "features-agent-roles-description";
     // Mermaid and DOT fences in chats drawn as diagrams (`chat::diagram`).
     // Off, each shows its source as a code block.
     #[cfg(feature = "diagram")]

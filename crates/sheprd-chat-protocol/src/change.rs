@@ -131,6 +131,10 @@ pub enum Change {
     RailTabReopen {
         id: String,
     },
+    /// The person picked another role for the agent, or none (revision 20).
+    Roles {
+        roles: crate::Roles,
+    },
     /// The person turned the tabs on or off (revision 19).
     RailTabsOn {
         on: bool,
@@ -247,6 +251,12 @@ impl Transcript {
             Change::RailTabWrite { tab } => self.rail_tabs.write(tab)?,
             Change::RailTabClose { id } => self.rail_tabs.close(id),
             Change::RailTabReopen { id } => self.rail_tabs.reopen(id)?,
+            Change::Roles { roles } => {
+                if !roles.is_valid() {
+                    return Err(Error::Roles);
+                }
+                self.roles = Some(roles.clone());
+            }
             Change::RailTabsOn { on } => self.rail_tabs.on = *on,
         }
         Ok(())

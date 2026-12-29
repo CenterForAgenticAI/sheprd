@@ -106,6 +106,7 @@ mod relocale;
 mod reopen;
 mod restore;
 mod resume_picker;
+mod roles;
 mod running;
 mod scrollbar;
 mod selection;
