@@ -11,7 +11,10 @@ fn gemini_transcript(working: bool) -> Transcript {
     } else {
         Status::Idle
     };
-    transcript.turn = working.then_some(Turn { started_ms: 1 });
+    transcript.turn = working.then_some(Turn {
+        started_ms: 1,
+        automated: false,
+    });
     transcript.harnesses = Some(Harnesses {
         available: vec![Agent::Claude, Agent::Codex, Agent::Gemini],
         current: Some(Agent::Gemini),

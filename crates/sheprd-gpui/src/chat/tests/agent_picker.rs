@@ -221,7 +221,10 @@ fn picking_while_working_switches_for_the_next_prompt(cx: &mut TestAppContext) {
         unreachable!()
     };
     transcript.status = Status::Working;
-    transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 7 });
+    transcript.turn = Some(sheprd_chat_protocol::Turn {
+        started_ms: 7,
+        automated: false,
+    });
     let working = ServerMessage::Snapshot { cursor, transcript };
     let mut stream = attach_with(&view, &program, working, cx);
     assert!(cx.debug_bounds("chat-agent-next-prompt").is_none());
@@ -264,7 +267,10 @@ fn picking_again_resends_and_a_refusal_drops_the_caption(cx: &mut TestAppContext
         unreachable!()
     };
     transcript.status = Status::Working;
-    transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 7 });
+    transcript.turn = Some(sheprd_chat_protocol::Turn {
+        started_ms: 7,
+        automated: false,
+    });
     let working = ServerMessage::Snapshot { cursor, transcript };
     let mut stream = attach_with(&view, &program, working, cx);
     let pick_codex = |cx: &mut gpui::VisualTestContext| {

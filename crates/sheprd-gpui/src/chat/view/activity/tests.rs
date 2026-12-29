@@ -176,7 +176,10 @@ fn an_observed_log_claims_no_more_than_that_the_agent_works() {
 #[core::prelude::v1::test]
 fn waiting_says_where_to_answer_and_keeps_the_turns_time() {
     let mut transcript = with(Status::Working, vec![step(ToolKind::Execute)]);
-    transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 0 });
+    transcript.turn = Some(sheprd_chat_protocol::Turn {
+        started_ms: 0,
+        automated: false,
+    });
     let working = Working::of(&transcript, 5000).unwrap();
     let answers = [
         ChatInput::Composer,

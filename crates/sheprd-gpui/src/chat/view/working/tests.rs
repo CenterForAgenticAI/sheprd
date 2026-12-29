@@ -92,7 +92,10 @@ fn a_step_title_keeps_inner_ticks_and_its_first_line() {
 #[core::prelude::v1::test]
 fn the_elapsed_time_shows_from_the_first_second() {
     let mut transcript = working(Vec::new());
-    transcript.turn = Some(Turn { started_ms: 10_000 });
+    transcript.turn = Some(Turn {
+        started_ms: 10_000,
+        automated: false,
+    });
     assert_eq!(
         Working::of(&transcript, 10_500).and_then(|w| w.elapsed),
         None

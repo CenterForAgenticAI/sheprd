@@ -537,6 +537,7 @@ fn chat_meta_extracts_permissions_structured_questions_snippets_and_live_times()
     });
     transcript.turn = Some(Turn {
         started_ms: 100_000,
+        automated: false,
     });
     let mut meta = deck::RowMeta::default();
     deck::apply_chat_meta(

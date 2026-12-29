@@ -159,6 +159,7 @@ const WAIT: Duration = Duration::from_secs(5);
 /// Where a prompt typed in a chat on this machine says it comes from.
 /// The chat shows the agent's `::next` suggestions as chips, so it says so.
 const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
+    automated: false,
     device: sheprd_chat_protocol::Device::Desktop,
     via: sheprd_chat_protocol::Via::Local,
     phone: None,

@@ -325,7 +325,10 @@ fn a_live_turn_keeps_its_prompt_across_steering_and_forgets_it_on_replacement() 
     session
         .receive(change(
             Change::Turn {
-                turn: Some(Turn { started_ms: 1 }),
+                turn: Some(Turn {
+                    started_ms: 1,
+                    automated: false,
+                }),
             },
             cursor(1, 1),
         ))

@@ -209,6 +209,7 @@ fn a_running_turn_shows_how_long_it_has_taken(cx: &mut TestAppContext) {
             Change::Turn {
                 turn: Some(Turn {
                     started_ms: started,
+                    automated: false,
                 }),
             },
             cursor(1, 1),

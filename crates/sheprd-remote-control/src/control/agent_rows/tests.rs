@@ -81,7 +81,10 @@ fn a_row_follows_the_chat_an_app_is_attached_to() {
 
     let mut working = transcript("Looking");
     working.status = Status::Working;
-    working.turn = Some(Turn { started_ms: 9 });
+    working.turn = Some(Turn {
+        started_ms: 9,
+        automated: false,
+    });
     row.follow(&working);
     assert_eq!(
         (row.state, row.status),

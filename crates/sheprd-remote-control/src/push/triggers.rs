@@ -369,17 +369,12 @@ fn turn_ended(
         _ => None,
     });
     let wizz = this_turn.is_some_and(wizzes);
-    let update = Digest::of_running_turn(before);
-    // Some checks passed and others still run: nothing to look at yet. The
-    // chat and its row say so; the end of the checks alerts.
-    if summary.end == TurnEnd::Done
-        && !wizz
-        && update
-            .as_ref()
-            .is_some_and(|update| update.passing.is_some())
-    {
+    // Nobody waits for a turn that Sheprd or an automation started. One that
+    // buzzes on purpose or could not go on still alerts, as questions do.
+    if summary.end == TurnEnd::Done && !wizz && Digest::nobody_asked(before) {
         return None;
     }
+    let update = Digest::of_running_turn(before);
     let next = this_turn
         .filter(|_| shown)
         .map(next_steps)

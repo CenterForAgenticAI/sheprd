@@ -323,3 +323,22 @@ fn a_slash_command_goes_alone_and_the_note_waits_for_the_next_prompt() {
     assert_eq!(sent[1], "/etc/hosts is wrong");
     finish(&mut harness, id);
 }
+
+#[test]
+fn an_automations_prompt_marks_its_turn_and_leaves_the_persons_place_alone() {
+    let mut harness = ready();
+    harness.command(0, from(Some(Origin::automation()), "triage the issue"));
+    let (id, sent) = sent_prompt(&harness);
+    assert_eq!(sent, ["triage the issue"]);
+    assert!(harness.transcript().turn.unwrap().automated);
+
+    // One waiting behind another turn keeps its mark; the person's has none.
+    finish(&mut harness, id);
+    harness.command(0, from(None, "mine"));
+    assert!(!harness.transcript().turn.unwrap().automated);
+    let (id, _) = sent_prompt(&harness);
+    harness.command(0, from(Some(Origin::automation()), "triage another"));
+    finish(&mut harness, id);
+    assert_eq!(sent_prompt(&harness).1, ["triage another"]);
+    assert!(harness.transcript().turn.unwrap().automated);
+}

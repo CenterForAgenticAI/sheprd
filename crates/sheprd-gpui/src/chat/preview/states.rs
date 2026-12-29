@@ -39,6 +39,7 @@ pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
             transcript.status = Status::Working;
             transcript.turn = Some(Turn {
                 started_ms: now_ms.saturating_sub(12_000),
+                automated: false,
             });
             transcript.permissions = vec![Permission {
                 guest: None,

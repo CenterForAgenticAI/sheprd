@@ -255,4 +255,6 @@ fn watch_cannot_queue_behind_a_concurrent_prompt() {
     h.command(0, watch);
     assert_eq!(h.session.handled.back().unwrap().1, None);
     assert!(h.session.turn.is_some());
+    // Phones hear of no turn a watch woke.
+    assert!(h.transcript().turn.unwrap().automated);
 }

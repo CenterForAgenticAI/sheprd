@@ -92,7 +92,10 @@ fn a_fresh_copy_keeps_it_only_within_the_same_turn() {
         turn
     };
     let running = |started_ms, kinds| Transcript {
-        turn: Some(Turn { started_ms }),
+        turn: Some(Turn {
+            started_ms,
+            automated: false,
+        }),
         ..transcript(kinds)
     };
     let before = running(100, vec![user_kind()]);

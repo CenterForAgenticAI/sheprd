@@ -799,6 +799,10 @@ pub struct Cost {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
     pub started_ms: u64,
+    /// An automation's prompt started it, not the person's. Older chat
+    /// programs omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automated: bool,
 }
 
 /// How one prompt turn ended.

@@ -12,6 +12,7 @@ use crate::session::{ConnId, Pending, Session, Update};
 /// A prompt ready for the agent, and what the transcript shows of it.
 #[derive(Debug)]
 pub(super) struct Outgoing {
+    pub(super) automated: bool,
     pub(super) blocks: Vec<wire::ContentBlock>,
     pub(super) files: usize,
     /// Who wrote it, when the person allowed a guest's prompt.
@@ -130,7 +131,7 @@ impl<R: FnMut(Update)> Session<R> {
                 {
                     Err(Rejection::WatchBusy)
                 } else {
-                    self.prompt(id, text, vec![], None)
+                    self.prompt(id, text, vec![], Some(Origin::automation()))
                 }
             }
             Command::DeliverPrompt {
@@ -415,6 +416,9 @@ impl<R: FnMut(Update)> Session<R> {
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),
         ));
+        // An automation's prompt says nothing of where the person is.
+        let automated = origin.as_ref().is_some_and(|origin| origin.automated);
+        let origin = origin.filter(|_| !automated);
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         // An agent runs one of its slash commands only when the prompt
         // starts with it: the note and handoff wait for the next prompt.
@@ -498,6 +502,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.share_files(by_path, text);
         Some(Outgoing {
+            automated,
             blocks,
             files: attachments.len(),
             guest,
@@ -548,6 +553,7 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let Outgoing {
+            automated,
             blocks,
             files,
             guest,
@@ -598,6 +604,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(Change::Turn {
                 turn: Some(Turn {
                     started_ms: self.budget_start(),
+                    automated,
                 }),
             });
             self.status(Status::Working);

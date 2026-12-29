@@ -94,6 +94,7 @@ fn a_turn_start_has_no_previous_steps() {
         &Change::Turn {
             turn: Some(Turn {
                 started_ms: STARTED_MS,
+                automated: false,
             }),
         },
     )

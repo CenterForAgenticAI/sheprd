@@ -140,7 +140,8 @@ fn send_prompt_respects_idle_only_and_waits_for_turn_completion() {
     .unwrap();
     let prompts = idle_handle.join().unwrap();
     assert!(
-        matches!(prompts.as_slice(), [Command::Prompt { text, .. }] if text == "Make greptile 5/5")
+        matches!(prompts.as_slice(), [Command::Prompt { text, origin: Some(origin), .. }]
+            if text == "Make greptile 5/5" && origin.automated)
     );
     assert!(!stop.load(Ordering::Relaxed));
 }
@@ -234,7 +235,10 @@ fn wait_on_busy_chat_waits_for_queued_prompts_own_turn() {
             &ServerMessage::Change {
                 cursor,
                 change: Change::Turn {
-                    turn: Some(Turn { started_ms: 1 }),
+                    turn: Some(Turn {
+                        started_ms: 1,
+                        automated: false,
+                    }),
                 },
             },
         )

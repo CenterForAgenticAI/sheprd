@@ -84,6 +84,7 @@ fn a_new_turn_starts_with_no_detail() {
     let change = Change::Turn {
         turn: Some(Turn {
             started_ms: STARTED_MS,
+            automated: false,
         }),
     };
     let live = decide(&idle(), &change).unwrap();

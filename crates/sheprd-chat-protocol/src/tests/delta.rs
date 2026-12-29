@@ -9,7 +9,10 @@ fn delta_snapshot_wire_round_trips_and_omits_optional_fields() {
     let mut base = Transcript::new("Claude");
     base.status = Status::Working;
     base.clients = 2;
-    base.turn = Some(Turn { started_ms: 42_000 });
+    base.turn = Some(Turn {
+        started_ms: 42_000,
+        automated: false,
+    });
     base.usage = Some(Usage {
         cost: None,
         size: 200_000,

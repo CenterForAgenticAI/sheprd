@@ -20,7 +20,10 @@ fn page(dir: &std::path::Path, name: &str, body: Markup) {
 fn demo_transcript() -> Transcript {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Working;
-    transcript.turn = Some(Turn { started_ms: 0 });
+    transcript.turn = Some(Turn {
+        started_ms: 0,
+        automated: false,
+    });
     transcript.usage = Some(Usage {
         cost: None,
         size: 200_000,
@@ -305,7 +308,10 @@ fn write_preview_pages() {
 fn write_vm_previews(dir: &std::path::Path, workspace: &Workspace) {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Working;
-    transcript.turn = Some(Turn { started_ms: 0 });
+    transcript.turn = Some(Turn {
+        started_ms: 0,
+        automated: false,
+    });
     transcript.usage = Some(Usage {
         cost: None,
         size: 200_000,

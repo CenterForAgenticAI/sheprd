@@ -493,7 +493,7 @@ pub(crate) fn send_prompt_over(
     let command = Command::Prompt {
         text: text.to_owned(),
         attachments: Vec::new(),
-        origin: None,
+        origin: Some(sheprd_chat_protocol::Origin::automation()),
     };
     send_command_over(stream, state, endpoint, command, idle_only, wait, until)
 }

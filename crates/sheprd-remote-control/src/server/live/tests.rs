@@ -148,7 +148,10 @@ fn a_follow_up_prompt_in_a_delegated_chat_is_independent() {
 fn only_subagents_from_the_delegating_turn_count() {
     use sheprd_chat_protocol::{Activity, ActivityKind, Turn};
     let mut transcript = Transcript::new("Codex");
-    transcript.turn = Some(Turn { started_ms: 100 });
+    transcript.turn = Some(Turn {
+        started_ms: 100,
+        automated: false,
+    });
     let source = EndpointId::random();
     let mut group = group::seed(&source, "root", &transcript).unwrap();
     let mut activity = Activity {

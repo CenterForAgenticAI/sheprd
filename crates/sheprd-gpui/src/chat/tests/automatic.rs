@@ -254,7 +254,10 @@ fn a_steered_update_opens_above_the_composer_and_folds_again(cx: &mut TestAppCon
     let program = Program::new();
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Working;
-    transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 1 });
+    transcript.turn = Some(sheprd_chat_protocol::Turn {
+        started_ms: 1,
+        automated: false,
+    });
     transcript.queued = vec![sheprd_chat_protocol::Queued {
         edit_token: None,
         guest: None,

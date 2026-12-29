@@ -105,6 +105,29 @@ impl Digest {
         Self::woke(&entries[start..])
     }
 
+    /// Whether nothing the person wrote is in the turn `transcript` is in:
+    /// an automation's prompt or Sheprd's own updates woke it, and only
+    /// updates joined it since.
+    pub fn nobody_asked(transcript: &Transcript) -> bool {
+        if Self::of_running_turn(transcript).is_some() {
+            return true;
+        }
+        let update = |kind: &EntryKind| {
+            matches!(kind, EntryKind::User { text, guest: None, .. }
+                if Automatic::of(text).is_some())
+        };
+        transcript.turn.is_some_and(|turn| turn.automated)
+            && transcript
+                .entries
+                .iter()
+                .rev()
+                .map(|entry| &entry.kind)
+                .take_while(|kind| !matches!(kind, EntryKind::Turn(_)))
+                .filter(|kind| matches!(kind, EntryKind::User { .. }) && !update(kind))
+                .count()
+                <= 1
+    }
+
     fn woke(turn: &[crate::Entry]) -> Option<Self> {
         let mut kind = None;
         let mut news = Vec::new();
