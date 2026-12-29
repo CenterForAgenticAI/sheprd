@@ -87,6 +87,11 @@ impl<R: FnMut(Update)> Session<R> {
             let result = self.sync_handoff(thread, locked);
             return self.ack(conn, id, result.err());
         }
+        // Said once: a chat held read-only by a move notes it for after.
+        if let Command::SpaceLeft { folder } = &command {
+            self.briefs.children.space_left(folder);
+            return self.ack(conn, id, None);
+        }
         if self.transcript.read_only {
             return self.ack(conn, id, Some(Rejection::NotReady));
         }
@@ -95,10 +100,6 @@ impl<R: FnMut(Update)> Session<R> {
             // The person decides; the outcome is acknowledged then.
             Some(None) => return,
             None => {}
-        }
-        if let Command::SpaceLeft { folder } = &command {
-            self.briefs.children.space_left(folder);
-            return self.ack(conn, id, None);
         }
         if let Command::HoldStartedChat { chat } = command {
             return self.hold_started_chat(conn, id, *chat);

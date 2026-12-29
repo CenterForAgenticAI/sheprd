@@ -10,19 +10,25 @@ use sheprd_client::ConnectTarget;
 use std::path::Path;
 
 impl Chats {
-    /// Tells every attached chat on the host behind `target`; the others
-    /// ignore a folder that is none of theirs.
-    pub(crate) fn space_left(&mut self, target: &ConnectTarget, folder: &str) {
-        let folder = Path::new(folder);
-        let route = match target {
+    /// How the chats on the host of the Herdr 1 daemon behind `target` are
+    /// reached. A socket given by path may lead to another computer, so its
+    /// folders are not told to the chats here.
+    pub(crate) fn daemon_route(target: &ConnectTarget) -> Option<Route> {
+        match target {
             ConnectTarget::Local | ConnectTarget::Session { .. } => Some(Route::Local),
             _ => discovery::remote_route(target),
-        };
-        let Some(route) = route.filter(|_| folder.has_root()) else {
+        }
+    }
+
+    /// Tells every attached chat reached by `route`; the others ignore a
+    /// folder that is none of theirs.
+    pub(crate) fn space_left(&mut self, route: &Route, folder: &str) {
+        let folder = Path::new(folder);
+        if !folder.has_root() {
             return;
-        };
+        }
         for pane in &mut self.panes {
-            if pane.target.route == route
+            if pane.target.route == *route
                 && pane.target.existing.is_none()
                 && let Some((_, link)) = &pane.link
             {
