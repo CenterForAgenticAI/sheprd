@@ -91,6 +91,22 @@ fn projects_daemon_spaces_terminals_and_chats() {
     assert!(owns_params(&json!({ "workspace_id": SHEPRD_UNLISTED })));
     assert_eq!(parse_chat_pane(&ws.chats[0].pane), Some(thread));
     assert_eq!(parse_chat_tab(&ws.chats[0].tab), Some(thread));
+
+    // Older idle chats fill the list, and the newest still counts.
+    let mut crowded = snapshot;
+    let newest = crowded.chats.remove(0);
+    for _ in 0..MAX_CHATS {
+        let mut idle = newest.clone();
+        idle.thread_id = ThreadId::random();
+        idle.endpoint_id = EndpointId::random();
+        idle.run_state = RunState::Idle;
+        crowded.chats.push(idle);
+    }
+    crowded.chats.push(newest);
+    let layout = project_state_snapshot(&crowded);
+    assert_eq!(layout.chats().count(), MAX_CHATS);
+    assert!(layout.chats().all(|chat| chat.endpoint != endpoint));
+    assert_eq!(layout.working, 1);
 }
 
 #[test]

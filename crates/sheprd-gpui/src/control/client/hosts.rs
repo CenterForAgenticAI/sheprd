@@ -4,6 +4,7 @@ mod batch;
 mod capacity;
 mod cloud;
 pub(super) mod exec;
+mod metrics;
 mod text;
 
 pub(super) use text::{bytes, update_batch};
@@ -22,6 +23,7 @@ use crate::{
     },
 };
 pub(super) use capacity::capacity;
+pub(super) use metrics::metrics;
 
 /// No pull request: said on stderr, exiting [`super::exit::NOTHING`].
 fn no_pr(note: Option<String>) -> crate::Result<Output> {
