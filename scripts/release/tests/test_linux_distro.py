@@ -122,7 +122,9 @@ class LinuxDistroTests(unittest.TestCase):
                 self.assertIn("libc6 (>= 2.39)", depends["deb"])
                 self.assertIn("libc.so.6(GLIBC_2.39)(64bit)", depends["rpm"])
                 self.assertIn("glibc>=2.39", depends["archlinux"])
-                for requirements in depends.values():
+                for packager, requirements in depends.items():
+                    self.assertIn("git", requirements)
+                    self.assertIn("python" if packager == "archlinux" else "python3", requirements)
                     self.assertIn("wl-clipboard", requirements)
                     self.assertIn("xclip", requirements)
                 # GPUI's platform text support links Fontconfig at startup.

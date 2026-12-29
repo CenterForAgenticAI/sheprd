@@ -40,6 +40,8 @@ done
 /usr/bin/sheprd-notify --version >/dev/null
 /usr/bin/sheprd-nearby --version >/dev/null
 /usr/bin/sheprd-machine-broker --version >/dev/null
+/usr/bin/python3 -ISB -c "import gzip, subprocess, tempfile"
+/usr/bin/git --version >/dev/null
 /usr/bin/sheprd-vm-menubar --version >/dev/null
 /usr/bin/herdr-core --version >/dev/null
 # Capture before matching: with pipefail, grep -q exiting early would fail the
