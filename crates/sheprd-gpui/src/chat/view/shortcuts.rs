@@ -35,8 +35,9 @@ pub(in crate::chat) fn one_line(text: &str) -> String {
 
 /// The mark before a shortcut's label, the same as in the phones' menus: a
 /// pin for a pinned one, a terminal for one that runs a command, a speech
-/// bubble for the rest. Screen readers hear the pin as "Pinned"; the others
-/// say nothing the list does not.
+/// bubble for the rest. A pinned one that runs a command has the terminal
+/// after its pin. Screen readers hear the pin as "Pinned"; the others say
+/// nothing the list does not.
 pub(in crate::chat) fn shortcut_mark(
     row: &'static str,
     index: usize,
@@ -61,12 +62,25 @@ pub(in crate::chat) fn shortcut_mark(
         .flex_none()
         .flex()
         .items_center()
+        .gap(px(3.))
         .child(
             svg()
                 .path(icon)
                 .size(px(MARK))
                 .text_color(rgb(theme.subtext())),
         )
+        .when(pinned && runs, |mark| {
+            mark.child(
+                div()
+                    .debug_selector(move || format!("{row}-terminal-{index}"))
+                    .child(
+                        svg()
+                            .path("icons/terminal.svg")
+                            .size(px(MARK))
+                            .text_color(rgb(theme.subtext())),
+                    ),
+            )
+        })
 }
 
 /// How the popover says several shortcuts can be added to the draft before sending.

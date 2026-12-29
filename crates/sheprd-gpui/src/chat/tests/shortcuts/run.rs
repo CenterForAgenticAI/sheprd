@@ -1,7 +1,7 @@
 //! Shortcuts that run a command or start a chat instead of prompting.
 
 use super::{super::overlay::open_advertising, *};
-use crate::chat::{brief, start::Program as ChatProgram};
+use crate::chat::{brief, shortcuts::run, start::Program as ChatProgram};
 use sheprd_chat_protocol::{
     Agent, Choice, ConfigOption, OptionCategory, OptionKind, SETTINGS_ENV, Settings,
 };
@@ -21,10 +21,15 @@ fn hold(cx: &mut TestAppContext, text: &str) {
 
 /// An idle Claude chat on Opus, on a program that runs commands or not.
 fn idle(runs_commands: bool) -> ServerMessage {
+    said("Ready.", runs_commands)
+}
+
+/// [`idle`], after its agent said `text`.
+fn said(text: &str, runs_commands: bool) -> ServerMessage {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
     transcript.runs_commands = runs_commands;
-    transcript.entries = vec![agent(1, "Ready.")];
+    transcript.entries = vec![agent(1, text)];
     transcript.options = vec![ConfigOption {
         category: OptionCategory::Model,
         description: None,
@@ -178,4 +183,68 @@ fn a_chat_that_cannot_start_says_so(cx: &mut TestAppContext) {
         assert_eq!(view.chats.last_started, None);
         assert!(!view.chat_starting());
     });
+    assert_eq!(uses(cx), 0, "nothing started");
+}
+
+#[gpui::test]
+fn a_suggested_command_shortcut_shows_and_runs_its_command(cx: &mut TestAppContext) {
+    hold(cx, "$ just test");
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let offered = said("Done.\n::next shortcut:run", true);
+    let mut stream = attach_with(&view, &program, offered, cx);
+    poll(&view, &program, cx);
+    let chip = cx.debug_bounds("chat-next-0").unwrap();
+    let command = cx.debug_bounds("chat-next-runs-0").expect("the command");
+    assert!(chip.contains(&command.center()));
+    click(cx, "chat-next-0");
+    assert_eq!(
+        next_command(&mut stream),
+        Command::RunCommand {
+            line: "just test".into()
+        }
+    );
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-next-steps").is_none());
+    assert_eq!(uses(cx), 1);
+}
+
+#[gpui::test]
+fn a_suggested_chat_that_cannot_start_is_offered_again(cx: &mut TestAppContext) {
+    // One fails as it is picked, one once its prompt is written.
+    for text in ["$ sheprd chat new claude", REVIEW] {
+        hold(cx, text);
+        let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+        let program = Program::new();
+        let offered = said("Done.\n::next shortcut:run", true);
+        let _stream = attach_with(&view, &program, offered, cx);
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-runs-0").is_some());
+        // Set once the window's own look for the program has settled.
+        cx.run_until_parked();
+        view.update(cx, |view, _| view.chats.program = ChatProgram::Missing);
+        click(cx, "chat-next-0");
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.chats.program, ChatProgram::Missing, "{text}");
+            assert!(!view.chat_starting(), "{text}");
+        });
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-0").is_some(), "{text}");
+        assert_eq!(uses(cx), 0, "{text}");
+    }
+}
+
+#[test]
+fn a_command_is_shown_as_it_runs_and_a_long_prompt_cut() {
+    let mut transcript = Transcript::new("Claude");
+    let shown = |text: &str, transcript: &Transcript| run::command(text, transcript);
+    assert_eq!(shown("$ just test", &transcript), None);
+    transcript.runs_commands = true;
+    assert_eq!(shown("$ just test", &transcript).unwrap(), "just test");
+    assert_eq!(shown("Go on", &transcript), None);
+    let long = format!("$ sheprd chat new --prompt '{}'", "é ".repeat(200));
+    let cut = shown(&long, &transcript).unwrap();
+    assert!(cut.starts_with("sheprd chat new --prompt 'é"));
+    assert!(cut.ends_with('…') && cut.chars().count() == 121);
 }

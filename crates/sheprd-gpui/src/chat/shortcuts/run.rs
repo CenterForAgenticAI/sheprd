@@ -3,14 +3,14 @@
 
 use super::{Menu, SheprdWindow, Store};
 use crate::{
-    chat::{StartError, brief::Brief},
+    chat::{StartError, brief::Brief, view::one_line},
     finder::{copied, discard},
     i18n::{Localize, fl},
     text_shortcuts::action::{Action, NewChat},
     window::Flash,
 };
 use gpui::{AppContext as _, Context, Window};
-use sheprd_chat_protocol::{Agent, Command, Settings, Transcript};
+use sheprd_chat_protocol::{Agent, Command, EntryId, Settings, Transcript};
 
 /// A chat a shortcut starts, read when it was picked.
 struct Start {
@@ -20,6 +20,42 @@ struct Start {
     epoch: u64,
     /// The pane it was picked in, whose workspace and folder it starts in.
     pane: String,
+    /// The shortcut, whose use counts once the chat started.
+    shortcut: String,
+    /// The reply whose suggestion it was picked from, offered again when the
+    /// chat could not start.
+    offered: Option<EntryId>,
+}
+
+/// What came of picking a shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::chat) enum Ran {
+    /// Its text is for the agent, and nothing ran.
+    Sends,
+    /// It ran, or its chat is starting.
+    Started,
+    /// It could not run, which the person was told.
+    Failed,
+}
+
+/// The longest start of a `sheprd chat new` line shown whole: its prompt may
+/// be pages long.
+const MAX_SHOWN: usize = 120;
+
+/// The command picking a shortcut with `text` runs in that chat, as the
+/// person reads it before picking; none when its text goes to the agent.
+pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<String> {
+    match Action::of(text) {
+        Action::Run(line) if transcript.runs_commands => Some(line),
+        Action::Send | Action::Run(_) => None,
+        action @ Action::Chat(_) => {
+            let line = one_line(action.text()?.trim_start_matches("$ "));
+            Some(match line.char_indices().nth(MAX_SHOWN) {
+                Some((end, _)) => format!("{}…", &line[..end]),
+                None => line,
+            })
+        }
+    }
 }
 
 /// Whether picking a shortcut with `text` in the chat `transcript` shows runs
@@ -34,26 +70,39 @@ pub(in crate::chat) fn runs(text: &str, transcript: &Transcript) -> bool {
 }
 
 impl SheprdWindow {
-    /// Runs what the shortcut with `text` does, leaving the draft alone.
-    /// False when its text is for the agent.
+    /// Runs what the shortcut `id` with `text` does, leaving the draft
+    /// alone, and counts its use once it ran. `offered` is the reply whose
+    /// suggestion it was picked from, if any.
     pub(in crate::chat) fn run_shortcut(
         &mut self,
         pane_id: &str,
+        id: &str,
         text: &str,
+        offered: Option<EntryId>,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Ran {
         let Some(pane) = self.chats.pane(pane_id) else {
-            return false;
+            return Ran::Sends;
         };
         if !runs(text, pane.session.transcript()) {
-            return false;
+            return Ran::Sends;
         }
         match Action::of(text) {
-            Action::Send => return false,
-            Action::Chat(chat) => self.start_shortcut_chat(pane_id, chat, cx),
-            Action::Run(line) => self.chat_send(pane_id, Command::RunCommand { line }, cx),
+            Action::Send => Ran::Sends,
+            Action::Chat(chat) => self.start_shortcut_chat(pane_id, id, chat, offered, cx),
+            Action::Run(line) => {
+                self.chat_send(pane_id, Command::RunCommand { line }, cx);
+                let sent = self
+                    .chats
+                    .pane(pane_id)
+                    .is_some_and(|pane| pane.error.is_none());
+                if !sent {
+                    return Ran::Failed;
+                }
+                Store::record_use(cx, id);
+                Ran::Started
+            }
         }
-        true
     }
 
     /// Picks a shortcut that runs something: closes the menu it was picked
@@ -66,7 +115,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.run_shortcut(pane_id, text, cx) {
+        if self.run_shortcut(pane_id, id, text, None, cx) == Ran::Sends {
             return;
         }
         let Some(pane) = self.chats.pane(pane_id) else {
@@ -90,24 +139,32 @@ impl SheprdWindow {
             }
             window.focus(&input.read(cx).focus.clone(), cx);
         }
-        Store::record_use(cx, id);
         self.redraw_terminal(cx);
         cx.notify();
     }
 
     /// Starts `chat` in a background tab beside `pane_id`, like the chat
     /// there except for what it names.
-    fn start_shortcut_chat(&mut self, pane_id: &str, chat: NewChat, cx: &mut Context<Self>) {
+    fn start_shortcut_chat(
+        &mut self,
+        pane_id: &str,
+        id: &str,
+        chat: NewChat,
+        offered: Option<EntryId>,
+        cx: &mut Context<Self>,
+    ) -> Ran {
         let like = self.like_chat(pane_id);
         let Some(agent) = chat.agent.or(like.as_ref().map(|(agent, _)| *agent)) else {
             self.show_flash(Flash::warning(fl!("chat-shortcuts-run-no-agent")), cx);
-            return;
+            return Ran::Failed;
         };
         let start = Start {
             agent,
             carry: Settings::starting(agent, like.as_ref(), chat.model.as_deref()),
             epoch: self.selection_epoch,
             pane: pane_id.to_owned(),
+            shortcut: id.to_owned(),
+            offered,
         };
         self.show_flash(
             Flash::hint(fl!("chat-home-starting", agent = agent.display_name())),
@@ -116,8 +173,9 @@ impl SheprdWindow {
         let Some(prompt) = chat.prompt else {
             if let Err(error) = self.begin_shortcut_chat(&start, None, cx) {
                 self.flash_chat_error(&error, cx);
+                return Ran::Failed;
             }
-            return;
+            return Ran::Started;
         };
         let muted = chat.muted;
         let written = cx.background_spawn(async move {
@@ -127,14 +185,15 @@ impl SheprdWindow {
             })
         });
         cx.spawn(async move |this, cx| {
-            let failed = |error: String, cx: &mut gpui::AsyncApp| {
+            let failed = |start: &Start, error: String, cx: &mut gpui::AsyncApp| {
                 let _ = this.update(cx, |this, cx| {
+                    this.offer_again(start);
                     this.show_flash(Flash::warning(fl!("chat-start-failed", error = error)), cx);
                 });
             };
             let mut brief = match written.await {
                 Ok(brief) => brief,
-                Err(error) => return failed(error.to_string(), cx),
+                Err(error) => return failed(&start, error.to_string(), cx),
             };
             let mut begun = this.update(cx, |this, cx| {
                 this.begin_shortcut_chat(&start, Some(&brief), cx)
@@ -145,7 +204,7 @@ impl SheprdWindow {
             {
                 brief = match cx.background_spawn(copied(brief, target.clone())).await {
                     Ok(brief) => brief,
-                    Err(error) => return failed(error.to_string(), cx),
+                    Err(error) => return failed(&start, error.to_string(), cx),
                 };
                 begun = this.update(cx, |this, cx| {
                     this.begin_shortcut_chat(&start, Some(&brief), cx)
@@ -155,12 +214,25 @@ impl SheprdWindow {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
                     discard(brief, cx);
-                    failed(error.localize(), cx);
+                    failed(&start, error.localize(), cx);
                 }
                 Err(_) => discard(brief, cx),
             }
         })
         .detach();
+        Ran::Started
+    }
+
+    /// Shows the suggestions `start` was picked from again: its chat did not
+    /// start after all. Those put away for a later reply stay so.
+    fn offer_again(&mut self, start: &Start) {
+        if let Some(entry) = start.offered
+            && let Some(pane) = self.chats.pane_mut(&start.pane)
+            && pane.next.dismissed == Some(entry)
+        {
+            pane.next.dismissed = None;
+            pane.next.hidden_hints.clear();
+        }
     }
 
     fn begin_shortcut_chat(
@@ -185,6 +257,9 @@ impl SheprdWindow {
         };
         self.chats.brief = None;
         self.chats.last_started = preferred;
+        if started.is_ok() {
+            Store::record_use(cx, &start.shortcut);
+        }
         cx.notify();
         started
     }

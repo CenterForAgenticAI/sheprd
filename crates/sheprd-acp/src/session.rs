@@ -516,7 +516,8 @@ impl<R: FnMut(Update)> Session<R> {
                     .filter(|_| config.harness.is_some()),
             );
         context.set_direct(direct);
-        let named_model = picks::take_named(&mut config);
+        transcript.named_model = picks::take_named(&mut config);
+        picks::show_named(&mut transcript);
         let worktree_rail = worktree_rail::Watcher::disabled(&config.cwd);
         let mut session = Self {
             accepts: crate::files::Accepts::default(),
@@ -561,9 +562,9 @@ impl<R: FnMut(Update)> Session<R> {
             next_request: 0,
             outbox,
             pending: HashMap::new(),
-            pending_model: named_model.clone(),
+            pending_model: transcript.named_model.clone(),
             pending_switch: None,
-            picks: picks::Picks::naming(named_model),
+            picks: picks::Picks::default(),
             pictures: pictures::Pictures::default(),
             pod: None,
             pod_chat: None,

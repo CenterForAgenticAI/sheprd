@@ -41,7 +41,7 @@ impl Item {
     /// The command choice `index` runs, in place of prompting the agent.
     fn runs(&self, index: usize) -> Option<&str> {
         match &self.kind {
-            Kind::Finished(Some(steps)) => steps.chips.get(index)?.run.as_deref(),
+            Kind::Finished(Some(steps)) => steps.runs.get(index)?.as_deref(),
             _ => None,
         }
     }

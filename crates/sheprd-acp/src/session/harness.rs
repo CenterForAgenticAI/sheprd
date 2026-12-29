@@ -12,7 +12,7 @@
 
 use sheprd_chat_protocol::{
     Agent, Change, Cursor, Entry, EntryId, EntryKind, Harnesses, NoticeLevel, OptionCategory,
-    OptionKind, OptionValue, Rejection, ServerMessage, Setting, Settings, Status, Transcript,
+    OptionValue, Rejection, ServerMessage, Setting, Settings, Status, Transcript,
 };
 
 use super::{HarnessId, Session, Update};
@@ -164,18 +164,9 @@ impl<R: FnMut(Update)> Session<R> {
         // away while the new agent starts; `session_opened` still applies it
         // authoritatively against the live session.
         let mut options = self.transcript.options.clone();
-        if let Some(option) = options
-            .iter_mut()
-            .find(|option| option.category == OptionCategory::Model)
-            && let Some(choice_id) = option
-                .find_choice(&requested)
-                .map(|choice| choice.id.clone())
-            && let OptionKind::Select { current, .. } = &mut option.kind
-        {
-            *current = choice_id;
-            if options != self.transcript.options {
-                self.emit(Change::Options { options });
-            }
+        super::picks::show_model(&mut options, &requested);
+        if options != self.transcript.options {
+            self.emit(Change::Options { options });
         }
         self.pending_model = Some(requested);
     }
@@ -206,6 +197,9 @@ impl<R: FnMut(Update)> Session<R> {
                 ),
             );
             self.emit(notice);
+            if self.transcript.named_model.as_ref() == Some(&requested) {
+                self.transcript.named_model = None;
+            }
             return;
         };
         let carried = self.config.settings.get_or_insert_with(|| Settings {
@@ -319,7 +313,12 @@ impl<R: FnMut(Update)> Session<R> {
             self.idle.switched();
         }
         self.pending_switch = None;
-        self.pending_model = None;
+        let named = self.transcript.named_model.take().filter(|_| restart);
+        // An agent that never opened a session, such as one that asked to
+        // sign in first, has yet to be given the model named for the chat.
+        let unopened =
+            self.acp_session.is_none() && self.config.load.is_none() && self.idle.waking.is_none();
+        self.pending_model = named.clone().filter(|_| unopened);
         let leaving = self
             .config
             .harness
@@ -386,6 +385,7 @@ impl<R: FnMut(Update)> Session<R> {
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
         transcript.runs_commands = self.transcript.runs_commands;
+        transcript.named_model = named;
         self.inbox = super::inbox::Local::default();
         transcript.inbox = Some(
             self.transcript
@@ -430,6 +430,7 @@ impl<R: FnMut(Update)> Session<R> {
             current: Some(agent),
         });
         super::known::seed(&self.config.known, Some(agent), &mut transcript);
+        super::picks::show_named(&mut transcript);
         self.transcript = transcript;
         self.projector = self.projector.restart();
         // Settings carried into the chat were for the agent it started with.

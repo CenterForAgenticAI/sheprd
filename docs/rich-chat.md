@@ -1100,6 +1100,9 @@ $ just test
 $ sheprd chat new claude --model sonnet --prompt 'Review the code in this worktree'
 ```
 
+A suggestion that names such a shortcut shows the command under its title
+before you click it. If its chat cannot start, the suggestion stays.
+
 Sheprd starts a plain `sheprd chat new` itself. One with `--pane`,
 `--new-space`, `--prompt-file`, or anything a shell must read, such as a
 variable or `&&`, runs as a command. Phones, computers with an older Sheprd,

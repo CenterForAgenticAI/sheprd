@@ -12,7 +12,9 @@
 
 use std::path::PathBuf;
 
-use sheprd_chat_protocol::{Change, OptionCategory, OptionKind, OptionValue, Setting, Settings};
+use sheprd_chat_protocol::{
+    Change, ConfigOption, OptionCategory, OptionKind, OptionValue, Setting, Settings, Transcript,
+};
 
 use super::{Session, Update};
 
@@ -30,32 +32,47 @@ pub(super) struct Picks {
     carries_choice: bool,
     /// Where the picks are kept; `None` keeps none.
     dir: Option<PathBuf>,
-    /// The model this chat was started with by name, for itself alone, until
-    /// the person picks another.
-    named: Option<String>,
     /// The picks applied once the agent starting now opens its session.
     pending: Option<Settings>,
-}
-
-impl Picks {
-    pub(super) fn naming(named: Option<String>) -> Self {
-        Self {
-            named,
-            ..Self::default()
-        }
-    }
 }
 
 /// The model named for the chat `config` starts, taken out of its settings
 /// to be resolved once the agent's session says which models it offers.
 pub(super) fn take_named(config: &mut super::Config) -> Option<String> {
     let agent = config.harness?;
-    config
+    let settings = config
         .settings
         .as_mut()
-        .filter(|settings| settings.is_for(agent))?
-        .model
-        .take()
+        .filter(|settings| settings.is_for(agent))?;
+    let named = settings.model.take()?;
+    // Settings that only name a model leave the rest to the person's picks.
+    if settings.options.is_empty() && settings.mode.is_none() && !settings.auto_accept {
+        config.settings = None;
+    }
+    Some(named)
+}
+
+/// Shows the model named for the chat while its agent starts, when it is
+/// among those the agent offered last.
+pub(super) fn show_named(transcript: &mut Transcript) {
+    let Some(named) = transcript.named_model.clone() else {
+        return;
+    };
+    show_model(&mut transcript.options, &named);
+}
+
+/// Shows `requested`, an id or display name, as the model `options` runs.
+pub(super) fn show_model(options: &mut [ConfigOption], requested: &str) {
+    if let Some(option) = options
+        .iter_mut()
+        .find(|option| option.category == OptionCategory::Model)
+        && let Some(id) = option
+            .find_choice(requested)
+            .map(|choice| choice.id.clone())
+        && let OptionKind::Select { current, .. } = &mut option.kind
+    {
+        *current = id;
+    }
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -103,6 +120,9 @@ impl<R: FnMut(Update)> Session<R> {
                 }
                 _ => {}
             }
+        }
+        if let Some(named) = &self.transcript.named_model {
+            show_model(&mut options, named);
         }
         if options != self.transcript.options {
             self.emit(Change::Options { options });
@@ -185,19 +205,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// Whether the chat runs the model it was started with by name. Once it
     /// runs another, that name no longer counts.
     fn runs_named_model(&mut self) -> bool {
-        let Some(named) = &self.picks.named else {
-            return false;
-        };
-        let runs = self
-            .transcript
-            .option(OptionCategory::Model)
-            .is_some_and(|option| {
-                option.find_choice(named).is_some_and(|choice| {
-                    matches!(&option.kind, OptionKind::Select { current, .. } if *current == choice.id)
-                })
-            });
+        let runs = self.transcript.runs_named_model().is_some();
         if !runs {
-            self.picks.named = None;
+            self.transcript.named_model = None;
         }
         runs
     }

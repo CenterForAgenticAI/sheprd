@@ -9,6 +9,7 @@ mod hover;
 use crate::chat::{
     chats::{ChatPane, Menu},
     next_steps::{Chip, Draft, Offer, current},
+    shortcuts::run::Ran,
     view::shortcuts::TEXT_SHORTCUT_ICON,
 };
 use crate::i18n::fl;
@@ -224,6 +225,8 @@ impl SheprdWindow {
                 (theme.surface, theme.active, theme.foreground)
             };
             let pane_id = pane_id.clone();
+            let command = chip.runs(chat.session.transcript());
+            let runs = command.is_some();
             let button = div()
                 .id(("chat-next", index))
                 .debug_selector(move || format!("chat-next-{index}"))
@@ -257,17 +260,17 @@ impl SheprdWindow {
                         .min_w_0()
                         .child(safe_text(&chip.label, 200))
                         // What a click runs, word for word.
-                        .children(chip.run.as_ref().map(|line| {
+                        .children(command.map(|line| {
                             div()
                                 .debug_selector(move || format!("chat-next-runs-{index}"))
                                 .text_font(&self.config.terminal)
                                 .text_size(px(f32::from(small) - 1.))
                                 .opacity(0.8)
-                                .child(safe_text(line, run_step::MAX_LINE))
+                                .child(safe_text(&line, run_step::MAX_LINE))
                         })),
                 );
             NextButton {
-                runs: chip.run.is_some(),
+                runs,
                 button,
                 adding,
                 activate: Box::new(cx.listener(move |this, edit: &bool, window, cx| {
@@ -390,12 +393,12 @@ impl SheprdWindow {
         if let Some(line) = &chip.run {
             return self.run_chat_next_step(pane_id, entry, line, live, cx);
         }
-        if let Some(id) = &chip.shortcut
-            && self.run_shortcut(pane_id, &chip.text, cx)
-        {
-            self.answer_chat_next_step(pane_id, entry, live);
-            crate::text_shortcuts::Store::record_use(cx, id);
-            return;
+        if let Some(id) = &chip.shortcut {
+            match self.run_shortcut(pane_id, id, &chip.text, Some(entry), cx) {
+                Ran::Sends => {}
+                Ran::Failed => return,
+                Ran::Started => return self.answer_chat_next_step(pane_id, entry, live),
+            }
         }
         let text = chip.text.as_str();
         let Some(pane) = self.chats.pane_mut(pane_id) else {

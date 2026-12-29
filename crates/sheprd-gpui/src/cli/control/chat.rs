@@ -17,9 +17,9 @@ pub enum ChatCommand {
         agent: Option<sheprd_chat_protocol::Agent>,
         /// The pane whose workspace and folder it starts in, else the caller's.
         pane: Option<String>,
-        /// A brief it starts with, as another agent's first prompt.
         /// A model for this chat alone, by id or display name.
         model: Option<String>,
+        /// A brief it starts with, as another agent's first prompt.
         brief: Option<BriefSource>,
         no_push: bool,
     },

@@ -100,6 +100,7 @@ fn an_updated_program_shows_the_same_chat_and_wakes_its_agent_with_the_next_prom
     });
     chat.session.watches.clear();
     chat.session.emit(Change::AutoAccept { on: true });
+    chat.session.transcript.named_model = Some("sonnet".into());
     sleep(&mut chat);
     let before = chat.transcript().clone();
     let shown = kinds(&chat);
@@ -108,6 +109,7 @@ fn an_updated_program_shows_the_same_chat_and_wakes_its_agent_with_the_next_prom
     let mut chat = moved(chat, handover, dir.path(), id);
     assert_eq!(kinds(&chat), shown);
     let now = chat.transcript();
+    assert_eq!(now.named_model, before.named_model);
     assert_eq!(now.status, Status::Idle);
     assert_eq!(now.modes, before.modes);
     assert_eq!(now.pull_requests, before.pull_requests);

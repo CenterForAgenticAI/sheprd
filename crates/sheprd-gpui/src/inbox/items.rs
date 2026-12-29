@@ -33,6 +33,8 @@ pub(super) struct Steps {
     pub target: Target,
     pub entry: EntryId,
     pub chips: Vec<next_steps::Chip>,
+    /// The command each of `chips` runs, if it runs one.
+    pub runs: Vec<Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,8 +147,9 @@ impl SheprdWindow {
         if shown.target != chat.target {
             return None;
         }
+        let transcript = chat.session.transcript();
         let (offer, chips) = next_steps::current(
-            chat.session.transcript(),
+            transcript,
             chat.next.dismissed,
             &chat.next.hidden_hints,
             &self.chat_recommendations(chat, cx),
@@ -155,6 +158,7 @@ impl SheprdWindow {
         Some(Steps {
             target: chat.target.clone(),
             entry: offer.entry,
+            runs: chips.iter().map(|chip| chip.runs(transcript)).collect(),
             chips,
         })
     }

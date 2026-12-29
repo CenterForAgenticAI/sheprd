@@ -58,6 +58,20 @@ const CARRIED: [OptionCategory; 4] = [
     OptionCategory::Mode,
 ];
 
+impl Transcript {
+    /// The model named for this chat alone, while the chat runs it, or until
+    /// its agent says which models it offers.
+    pub fn runs_named_model(&self) -> Option<&str> {
+        let named = self.named_model.as_deref()?;
+        let Some(option) = self.option(OptionCategory::Model) else {
+            return Some(named);
+        };
+        let choice = option.find_choice(named)?;
+        matches!(&option.kind, OptionKind::Select { current, .. } if *current == choice.id)
+            .then_some(named)
+    }
+}
+
 impl Settings {
     /// What `transcript`'s chat, running `agent`, uses now.
     pub fn of(agent: Agent, transcript: &Transcript) -> Self {
@@ -83,7 +97,7 @@ impl Settings {
             agent: agent.name().to_owned(),
             auto_accept: transcript.auto_accept,
             mode: transcript.modes.as_ref().map(|modes| modes.current.clone()),
-            model: None,
+            model: transcript.runs_named_model().map(str::to_owned),
             options,
         }
     }

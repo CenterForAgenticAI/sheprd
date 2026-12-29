@@ -70,7 +70,7 @@ mod working;
 pub(super) use drafts::badge_label as draft_badge_label;
 pub(super) use settings::matching;
 #[cfg(test)]
-pub(super) use shortcuts::shortcut_mark;
+pub(super) use shortcuts::{one_line, shortcut_mark};
 mod visuals;
 
 use crate::chat::chats::{ChatInput, ChatPane};
