@@ -157,6 +157,10 @@ impl SheprdWindow {
     /// way in and back on the way out, always within its own room: the
     /// terminal beside it keeps its size while it moves.
     pub(super) fn sliding_sidebar(&self, column: AnyElement, width: f32) -> AnyElement {
+        // Covered, it holds still while the card slides over it.
+        if self.sidebar_slide.cover.is_some() {
+            return column;
+        }
         // With the activity bar, a toggle slides only the panel beside it.
         let toggled = self
             .sidebar_slide_shown()

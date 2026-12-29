@@ -40,6 +40,19 @@ fn open(
     context: &Context,
 ) -> crate::Result<Output> {
     let (page, shown) = page(target)?;
+    open_page(page, &shown, workspace, focus, placement, context)
+}
+
+/// Opens `page`, calling it `shown` in the answer, which may leave out a
+/// secret its address carries.
+pub(super) fn open_page(
+    page: Page,
+    shown: &str,
+    workspace: Option<String>,
+    focus: bool,
+    placement: Placement,
+    context: &Context,
+) -> crate::Result<Output> {
     let caller = Caller {
         window: context.window,
         ..caller(workspace)?
@@ -196,7 +209,7 @@ pub(super) fn run(command: BrowserCommand, context: &Context) -> crate::Result<O
         BrowserCommand::Reload => reload(),
         BrowserCommand::Feedback { wait } => feedback(wait, context),
         BrowserCommand::List => tabs::list(true, context),
-        BrowserCommand::Close { id } => context.act(Request::Tab, TabOp::Close { id }),
+        BrowserCommand::Close { id } => tabs::close(id, context),
         BrowserCommand::Navigate { id, url } => {
             let url = WebUrl::from_typed(&url)?;
             context.act(

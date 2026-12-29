@@ -82,6 +82,11 @@ To update the social card, replace `site/assets/sheprd-social-preview.png`
 `?v=` number wherever that image appears in `site/` and `tools/docs-theme/page.html`.
 The new URL prompts crawlers to fetch the updated image.
 
+The VM and Relay cards have independent versions. From `website/`, render the
+edited SVG with `rsvg-convert relay-social.svg -o site/assets/relay-social.png`
+and bump `?v=` on both image URLs in `site/relay/index.html`. For the VM card,
+replace `relay` with `vm` in those paths.
+
 Run `python3 -m unittest discover -s site/tests` for the publishing contracts.
 The **Website and docs** job also tests the platform picker, tour, image zoom,
 feature filters and Replay in Chromium. To run those tests from the repository

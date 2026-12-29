@@ -11,7 +11,7 @@ impl SettingsWindow {
         let theme = &self.theme;
         let mut items: Vec<AnyElement> = Vec::new();
         let mut prev_cluster = None;
-        for (index, &pane) in Pane::ALL.iter().enumerate() {
+        for (index, pane) in self.panes().enumerate() {
             if let Some(prev) = prev_cluster
                 && prev != pane.cluster()
             {
@@ -81,6 +81,7 @@ impl SettingsWindow {
                     cx,
                 ),
             )
+            .children(self.place_note())
             // Outside the border, so the section list's scrollbar can sit
             // flush with it as the page's does with the window's edge.
             .child(outer_handle(
@@ -449,10 +450,14 @@ impl SettingsWindow {
         let pending = self.pending_drafts();
         if let Some(error) = &self.error {
             error.clone()
+        } else if let Some(text) = self.host_footer().filter(|_| self.loading) {
+            text
         } else if self.loading {
             fl!("settings-loading")
         } else if let Some(status) = &self.status {
             status.clone()
+        } else if let Some(text) = self.host_footer().filter(|_| pending.is_empty()) {
+            text
         } else if pending.is_empty() {
             match self.section {
                 // Its account fields are a form with their own Save button.
@@ -538,6 +543,10 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.offers(section) {
+            // The page is about this computer.
+            return self.request_place(Place::Here, section, window, cx);
+        }
         let previous = self.section;
         if self.switch_section(section, window, cx) && previous != section {
             self.nav_back.push(previous);
@@ -618,7 +627,8 @@ impl SettingsWindow {
         #[cfg(feature = "mcp")]
         self.close_gateway_server(cx);
         // A page opened from search or elsewhere shows in a short list too.
-        self.navigation_scroll.scroll_to_item(section.nav_item());
+        self.navigation_scroll
+            .scroll_to_item(section.pane().nav_item(self.panes()));
         if section == Section::Code {
             self.open_code_page(window, cx);
             self.open_px0_settings(cx);

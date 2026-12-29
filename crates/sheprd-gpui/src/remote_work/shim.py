@@ -7,8 +7,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
+import uuid
 
 # One argument of the label command holds it all; Linux allows 128 KiB.
 MAX_REQUEST = 120000
@@ -550,6 +552,57 @@ def output(response, as_json):
     return 4 if nothing else 0
 
 
+def tell_chat(response):
+    """Has the chat this runs in tell its agent when a worktree it made here is
+    deleted, and nothing of the tabs it closed itself, as the full CLI does.
+    What was done stands whether or not the chat can be reached."""
+    chat = os.environ.get("SHEPRD_CHAT_ENDPOINT", "")
+    if len(chat) != 32 or any(char not in "0123456789abcdef" for char in chat):
+        return
+    try:
+        reply = response["reply"]
+        commands = []
+        if response["status"] == "work" and reply["kind"] == "worktrees":
+            commands = [{"command": "watch_worktree", "worktree": {
+                "path": tree["path"], "branch": tree.get("branch"), "space": tree.get("workspace")}}
+                for tree in reply["worktrees"]]
+        elif reply["kind"] == "closed_finished" and not reply.get("dry_run"):
+            panes = [pane for tab in reply["closed"] for pane in tab.get("panes") or []]
+            if panes:
+                commands = [{"command": "agent_closed", "closed": {"panes": panes}}]
+        if not commands:
+            return
+        frames = [{"type": "hello", "client": "cli", "version": 1, "revision": 1, "initial_tail": 1}]
+        for command in commands:
+            frames.append({"type": "command", "id": str(uuid.uuid4()), "command": command})
+        data = b"".join(len(frame).to_bytes(4, "little") + frame
+                        for frame in (json.dumps(frame).encode() for frame in frames))
+        waiting = {frame["id"] for frame in frames[1:]}
+        acp = shutil.which("sheprd-acp") or os.path.expanduser("~/.herdr/bin/sheprd-acp")
+        relay = subprocess.Popen([acp, "connect", chat], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        timer = threading.Timer(5, relay.kill)
+        timer.start()
+        try:
+            relay.stdin.write(data)
+            relay.stdin.flush()
+            # Closing the input ends the connection, so it stays open until
+            # the chat answered every command.
+            while waiting:
+                size = relay.stdout.read(4)
+                if len(size) < 4:
+                    break
+                message = json.loads(relay.stdout.read(int.from_bytes(size, "little")))
+                if message.get("type") == "ack":
+                    waiting.discard(message.get("id"))
+        finally:
+            timer.cancel()
+            relay.kill()
+            relay.communicate()
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        pass
+
+
 def wait_seconds(operation):
     if operation["op"] == "teleport_auto":
         return DECIDE_WAIT
@@ -648,7 +701,11 @@ Checkpoint reads/diffs and scripts list need the full CLI on this host.""")
                 text = labels[reply]
                 if not isinstance(text, str) or len(text.encode()) > MAX_REPLY:
                     raise ValueError("Remote work reply exceeds its limit")
-                return output(json.loads(text), as_json)
+                response = json.loads(text)
+                operation = json.loads(request)["operation"]
+                if operation.get("yes") or operation["op"] == "close_finished_tabs":
+                    tell_chat(response)
+                return output(response, as_json)
             if key not in labels or record.get("state") == "finished":
                 raise ValueError("Request cancelled or terminal ended; do not retry ambiguous work")
             time.sleep(0.2)

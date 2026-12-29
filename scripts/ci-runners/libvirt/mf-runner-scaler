@@ -250,6 +250,21 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state))
 
 
+def match_listeners(waiting, status):
+    """Reserve existing listeners up to this host's share of each queue."""
+    left = {repo: math.ceil(count * CONFIG.get("share", 1.0)) for repo, count in waiting.items()}
+    listeners = {}
+    for vm, probe in status.items():
+        if not probe or probe == "busy":
+            continue
+        for repo in left:
+            if left[repo] > 0 and f"actions.runner.{repo.replace('/', '-')}." in probe:
+                listeners[vm] = repo
+                left[repo] -= 1
+                break
+    return listeners, left
+
+
 def assign(waiting, status):
     """The repositories each awake VM should serve, and how many more VMs
     this host should wake. `waiting` counts the jobs queued by repository,
@@ -259,21 +274,15 @@ def assign(waiting, status):
     one gets a single repository, no more of them than this host's share of
     its jobs: a runner started for a job another took would only sit there.
     One already listening for a repository keeps it."""
-    left = {repo: math.ceil(count * CONFIG.get("share", 1.0)) for repo, count in waiting.items()}
+    listeners, left = match_listeners(waiting, status)
     serve = {vm: [] for vm in status}
-    idle = []
     for vm, probe in status.items():
         if probe == "busy":
             serve[vm] = sorted(waiting)
             continue
-        listening = next((repo for repo in left if left[repo] > 0 and
-                          f"actions.runner.{repo.replace('/', '-')}." in (probe or "")), None)
-        if listening:
-            serve[vm] = [listening]
-            left[listening] -= 1
-        else:
-            idle.append(vm)
-    for vm in idle:
+        if vm in listeners:
+            serve[vm] = [listeners[vm]]
+            continue
         repo = max(left, key=left.get, default=None)
         if repo and left[repo] > 0:
             serve[vm] = [repo]
@@ -360,6 +369,24 @@ def suspend(vm):
     virsh("managedsave", vm, "--bypass-cache", check=False)
 
 
+def partition_runners(status, available, waiting):
+    """Silent VMs still consume capacity but cannot release it safely.
+    Keep busy workers next, then listeners that can take queued jobs."""
+    deficit = max(0, CONFIG["reserve_gb"] - available)
+    excess = max(len(status) - CONFIG["max_awake"], math.ceil(deficit / CONFIG["vm_gb"]))
+    if not excess:
+        return status, {}
+    # Charge every running VM above, but only act on confirmed probes.
+    reachable = {vm: probe for vm, probe in status.items() if probe}
+    if waiting is None:
+        # Without a queue snapshot, prefer to leave any listener online.
+        listeners = {vm for vm, probe in reachable.items() if "actions.runner." in probe}
+    else:
+        listeners, _ = match_listeners(waiting, reachable)
+    ordered = sorted(reachable.items(), key=lambda item: (item[1] != "busy", item[0] not in listeners))
+    return dict(ordered[:-excess]), dict(ordered[-excess:])
+
+
 def tick(state):
     vms = CONFIG["vms"]
     running = [vm for vm in vms if virsh("domstate", vm, check=False) == "running"]
@@ -368,20 +395,38 @@ def tick(state):
     for vm, s in status.items():
         if s == "busy":
             state[vm] = now
-    waiting = queued_jobs()
+    try:
+        waiting = queued_jobs()
+    except Exception as error:
+        log("queue unavailable:", error)
+        waiting = None
+    available = mem_available_gb()
+    active, drain = partition_runners(status, available, waiting)
+    # Withhold the next job from every excess worker before any slow saves.
+    for vm in drain:
+        guest(vm, tell([]), timeout=10)
+    for vm, probe in drain.items():
+        if probe.startswith("idle"):
+            suspend(vm)
+    if waiting is None:
+        # An unknown queue cannot justify a wake, reassignment or idle timeout.
+        return
     queued = sum(waiting.values())
-    serve, left = assign(waiting, status)
-    for vm in list(running):
-        if status[vm] is None:
+    serve, left = assign(waiting, active)
+    for vm, probe in active.items():
+        if probe is None:
             wake(vm, state, serve[vm])
         else:
             sync(vm)
             guest(vm, f"rm -f /run/mf-suspending; {tell(serve[vm])}", timeout=10)
+    # A restored guest can take time to fault in its RAM. Charge its full
+    # allocation now even if MemAvailable has not caught up yet.
     for vm in [vm for vm in vms if vm not in running]:
         if not left:
             break
-        if (len(running) >= CONFIG["max_awake"]
-                or mem_available_gb() - CONFIG["vm_gb"] < CONFIG["reserve_gb"]):
+        available = min(available, mem_available_gb())
+        if (len(active) < len(status) or len(running) >= CONFIG["max_awake"]
+                or available - CONFIG["vm_gb"] < CONFIG["reserve_gb"]):
             log("demand", queued, "but no room to resume", vm)
             break
         repo = max(left, key=left.get)
@@ -389,13 +434,17 @@ def tick(state):
         if not left[repo]:
             del left[repo]
         running.append(vm)
+        available -= CONFIG["vm_gb"]
         wake(vm, state, [repo])
     idle = CONFIG["idle_minutes"] * 60
-    if queued == 0:
-        for vm in [vm for vm in status if status[vm] != "busy"]:
-            if now - state.setdefault(vm, now) > idle:
-                suspend(vm)
-    log(f"queued={queued} idle={sum(s != 'busy' for s in status.values())} busy={sum(s == 'busy' for s in status.values())} "
+    for vm, probe in active.items():
+        if not probe or not probe.startswith("idle"):
+            continue
+        if not serve[vm] and now - state.setdefault(vm, now) > idle:
+            suspend(vm)
+    busy = sum(s == "busy" for s in status.values())
+    silent = sum(not s for s in status.values())
+    log(f"queued={queued} draining={len(drain)} idle={len(status) - busy - silent} busy={busy} silent={silent} "
         f"asleep={len([vm for vm in vms if vm not in running])}")
 
 

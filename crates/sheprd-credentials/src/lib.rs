@@ -11,6 +11,8 @@ mod error;
 pub mod file;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod quiet;
 #[cfg(target_os = "linux")]
 mod secret_service;
 pub mod vault;

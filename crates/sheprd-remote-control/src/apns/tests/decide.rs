@@ -28,6 +28,8 @@ fn running() -> Transcript {
     transcript.status = Status::Working;
     transcript.turn = Some(Turn {
         started_ms: STARTED_MS,
+        automated: false,
+        answered: false,
     });
     transcript.entries.push(Entry {
         id: EntryId(1),
@@ -112,6 +114,8 @@ fn a_turn_starting_starts_the_activity() {
     let change = Change::Turn {
         turn: Some(Turn {
             started_ms: STARTED_MS,
+            automated: false,
+            answered: false,
         }),
     };
     let mut before = idle();
