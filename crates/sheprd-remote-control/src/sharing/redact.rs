@@ -189,7 +189,7 @@ static PAIRS: LazyLock<Regex> = LazyLock::new(|| {
 /// pair pass could otherwise mask only its first word and strand the rest.
 pub(super) fn secrets(text: &str) -> Cow<'_, str> {
     let tokens = TOKENS.replace_all(text, MASK);
-    match mask_pairs(&tokens) {
+    match mask_pairs(&tokens).0 {
         // The pair pass changed nothing: return the token pass as is, which is
         // still borrowed from `text` when neither pass matched.
         None => tokens,
@@ -205,11 +205,14 @@ pub(super) fn secrets(text: &str) -> Cow<'_, str> {
 /// it: the line after an empty `A_KEY=`, or shell quotes read as escaped ones
 /// (`password='a\' API_TOKEN='b'`). So each search resumes at the start of the
 /// value just found, not its end, and overlapping values are masked as one.
-fn mask_pairs(text: &str) -> Option<String> {
+///
+/// Also returns how many bytes the searches read, which the budget bounds.
+fn mask_pairs(text: &str) -> (Option<String>, usize) {
     let mut out = String::new();
     // Everything before `copied` is already in `out`, as written or masked.
     let mut copied = 0;
     let mut from = 0;
+    let mut read = 0usize;
     // Text built of nested unfinished quotes would rescan its tail for every
     // key. Past this many bytes the rest is masked unread.
     let mut budget = text.len().saturating_mul(16).saturating_add(64 * 1024);
@@ -220,6 +223,7 @@ fn mask_pairs(text: &str) -> Option<String> {
         let value = (1..caps.len()).find_map(|group| caps.get(group));
         let (start, mut end) = value.map_or((whole.start(), whole.end()), |v| (v.start(), v.end()));
         let scanned = whole.end() - from;
+        read = read.saturating_add(scanned);
         let exhausted = scanned > budget;
         budget = budget.saturating_sub(scanned);
         if exhausted {
@@ -238,10 +242,10 @@ fn mask_pairs(text: &str) -> Option<String> {
         from = if value.is_some() { start } else { end };
     }
     if copied == 0 {
-        return None;
+        return (None, read);
     }
     out.push_str(&text[copied..]);
-    Some(out)
+    (Some(out), read)
 }
 
 /// Whether a captured value is a literal common enough that masking it would
@@ -339,7 +343,7 @@ mod tests {
 
 #[cfg(test)]
 mod secret_tests {
-    use super::{MASK, secrets};
+    use super::{MASK, mask_pairs, secrets};
 
     /// Builds a secret-shaped fixture from fragments so no contiguous
     /// credential literal is committed — push protection and secret scanners
@@ -552,11 +556,14 @@ mod secret_tests {
     #[test]
     fn nested_unfinished_quotes_are_masked_in_bounded_work() {
         // Every key opens a value reaching the end of the text.
-        let line = r#"a_pass=\""#.repeat(40_000) + "hunter2secret";
-        let started = std::time::Instant::now();
+        let line = r#"a_pass=\""#.repeat(4_000) + "hunter2secret";
         let out = secrets(&line);
         assert!(!out.contains("hunter2secret"));
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        // Counted, not timed, so a busy computer cannot fail it: the budget
+        // and the one search that used it up. Unbounded, it reads 2,000 times
+        // the text.
+        let (_, read) = mask_pairs(&line);
+        assert!(read <= line.len() * 17 + 64 * 1024, "{read}");
     }
 
     #[test]
