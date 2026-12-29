@@ -71,7 +71,7 @@ fn a_worktree_dialog_refuses_a_herdr_workspace_instead_of_routing_elsewhere(
             let response = worktrees::dialog(
                 view,
                 &caller(Some("w3")),
-                worktrees::Dialog::Delete,
+                worktrees::Dialog::Open,
                 window,
                 cx,
             );
@@ -82,8 +82,8 @@ fn a_worktree_dialog_refuses_a_herdr_workspace_instead_of_routing_elsewhere(
 }
 
 /// Any workspace can ask for a new worktree on any backend: a Herdr 1
-/// workspace's dialog opens for a creation, while opening and deleting stay
-/// with Herdr's own command.
+/// workspace's dialog opens for a creation, while opening stays with Herdr's
+/// own command.
 #[gpui::test]
 fn a_herdr_workspace_may_create_a_worktree(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
@@ -112,6 +112,46 @@ fn a_herdr_workspace_may_create_a_worktree(cx: &mut gpui::TestAppContext) {
                 cx,
             );
             assert_eq!(error_code(&open), Some(ErrorCode::Unsupported));
+        })
+    });
+}
+
+/// The chat's "Clean up worktree" runs this for every linked worktree, so a
+/// Herdr 1 workspace's opens the confirmation its menu does; a main checkout
+/// is refused.
+#[gpui::test]
+fn deleting_a_herdr_worktree_asks_first(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            connected(view);
+            let workspaces = &view.live.snapshot.as_ref().unwrap().workspaces;
+            let find = |linked: bool| {
+                workspaces
+                    .iter()
+                    .find(|workspace| {
+                        workspace
+                            .worktree
+                            .as_ref()
+                            .is_some_and(|tree| tree.is_linked_worktree == linked)
+                    })
+                    .map(|workspace| workspace.workspace_id.clone())
+                    .unwrap()
+            };
+            let (linked, main) = (find(true), find(false));
+            let mut delete = |id: &str| {
+                let here = caller(Some(id));
+                worktrees::dialog(view, &here, worktrees::Dialog::Delete, window, cx)
+            };
+            assert_eq!(error_code(&delete(&main)), Some(ErrorCode::InvalidRequest));
+            let response = delete(&linked);
+            assert!(matches!(response, Response::Done { .. }), "{response:?}");
+            assert_eq!(
+                view.menu.page,
+                Some(crate::menu::Page::Dialog(
+                    crate::menu::WorkspaceAction::DeleteWorktree
+                ))
+            );
         })
     });
 }
