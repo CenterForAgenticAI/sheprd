@@ -147,6 +147,36 @@ fn outlined(
     gap: Option<OutlineGap>,
     cx: &mut VisualTestContext,
 ) -> Peer {
+    outlined_with(
+        view,
+        program,
+        gap,
+        Some("prompt 1, and all the rest of it"),
+        cx,
+    )
+}
+
+fn send_first(stream: &mut Peer, id: CommandId, text: &str) {
+    send(
+        stream,
+        &ServerMessage::History {
+            id,
+            entries: vec![user(1, text)],
+            has_more: false,
+            trimmed: false,
+        },
+    );
+    send(stream, &ServerMessage::Ack { id, rejected: None });
+}
+
+/// [`outlined`], whose first prompt is `first`, or not yet answered.
+fn outlined_with(
+    view: &Entity<SheprdWindow>,
+    program: &Program,
+    gap: Option<OutlineGap>,
+    first: Option<&str>,
+    cx: &mut VisualTestContext,
+) -> Peer {
     view.update(cx, |view, _| {
         view.hosted = true;
         view.config.features.moonframe_tools = true;
@@ -167,6 +197,18 @@ fn outlined(
         },
     );
     send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    wait_until(|| {
+        poll(view, program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane(PANE).unwrap().session.prompts_known()
+        })
+    });
+    poll(view, program, cx);
+    let Some(first) = first else { return stream };
+    // Named by the outline, the first prompt is asked for on its own.
+    let (id, before) = page_asked(&mut stream);
+    assert_eq!(before, EntryId(2));
+    send_first(&mut stream, id, first);
     wait_until(|| {
         poll(view, program, cx);
         redraw(view, cx);
@@ -478,6 +520,140 @@ fn page_asked_polling(
     page_asked(stream)
 }
 
+fn first(session: &Session) -> Option<(u64, String)> {
+    use crate::chat::session::first_prompt::FirstPrompt;
+    session.first_prompt().map(|first| match first {
+        FirstPrompt::Named(turn) => (turn.id.0, turn.label.clone()),
+        FirstPrompt::Entry(entry) => match &entry.kind {
+            EntryKind::User { text, .. } => (entry.id.0, text.clone()),
+            other => panic!("expected a prompt, got {other:?}"),
+        },
+    })
+}
+
+#[test]
+fn a_whole_conversation_starts_with_its_first_loaded_prompt() {
+    let mut session = Session::default();
+    session.begin();
+    session.receive(welcome()).unwrap();
+    session
+        .receive(snapshot(
+            cursor(1, 0),
+            vec![agent(1, "hello"), user(2, "two"), user(3, "three")],
+        ))
+        .unwrap();
+    assert_eq!(first(&session), Some((2, "two".into())));
+    assert!(session.request_first_prompt().is_none());
+}
+
+#[test]
+fn a_long_conversation_names_its_first_prompt_then_fetches_it_alone() {
+    let mut session = Session::default();
+    session.begin();
+    session.receive(welcome()).unwrap();
+    session
+        .receive(truncated(cursor(1, 5), vec![user(10, "ten")]))
+        .unwrap();
+    // The oldest prompt held is not passed off as the first.
+    assert_eq!(first(&session), None);
+    assert!(session.request_first_prompt().is_none());
+    let (id, _) = asked(session.request_outline());
+    session
+        .receive(ServerMessage::Outline {
+            id,
+            turns: vec![older(1), older(5)],
+            gap: None,
+        })
+        .unwrap();
+    assert_eq!(first(&session), Some((1, "prompt 1".into())));
+
+    let Some(ClientMessage::Command {
+        id,
+        command: Command::LoadHistory { before, limit },
+    }) = session.request_first_prompt()
+    else {
+        panic!("expected LoadHistory");
+    };
+    assert_eq!((before, limit), (EntryId(2), 1));
+    assert!(session.request_first_prompt().is_none(), "asked once");
+    session
+        .receive(ServerMessage::History {
+            id,
+            entries: vec![user(1, "prompt 1, whole")],
+            has_more: false,
+            trimmed: true,
+        })
+        .unwrap();
+    session
+        .receive(ServerMessage::Ack { id, rejected: None })
+        .unwrap();
+    assert_eq!(first(&session), Some((1, "prompt 1, whole".into())));
+    // It is not joined to the entries held, which can still page back.
+    assert_eq!(session.transcript().entries.len(), 1);
+    assert_eq!(session.history_state(), HistoryState::Available);
+}
+
+#[test]
+fn a_first_prompt_refused_or_answered_with_another_entry_keeps_its_name() {
+    for refuse in [true, false] {
+        let mut session = Session::default();
+        session.begin();
+        session.receive(welcome()).unwrap();
+        session
+            .receive(truncated(cursor(1, 5), vec![user(10, "ten")]))
+            .unwrap();
+        let (id, _) = asked(session.request_outline());
+        session
+            .receive(ServerMessage::Outline {
+                id,
+                turns: vec![older(1)],
+                gap: None,
+            })
+            .unwrap();
+        let Some(ClientMessage::Command { id, .. }) = session.request_first_prompt() else {
+            panic!("expected a request");
+        };
+        let answer = if refuse {
+            ServerMessage::Ack {
+                id,
+                rejected: Some(Rejection::Unsupported),
+            }
+        } else {
+            ServerMessage::History {
+                id,
+                entries: vec![agent(1, "not a prompt")],
+                has_more: false,
+                trimmed: false,
+            }
+        };
+        session.receive(answer).unwrap();
+        assert_eq!(first(&session), Some((1, "prompt 1".into())));
+        assert!(session.request_first_prompt().is_none());
+        assert_eq!(session.rejection(), None);
+    }
+}
+
+#[gpui::test]
+fn the_pin_names_the_first_prompt_and_a_click_pages_back_to_it(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = outlined(&view, &program, None, cx);
+    let strip = cx.debug_bounds("chat-first-prompt").unwrap();
+    let pin = cx.debug_bounds("chat-pinned").unwrap();
+    let text = cx.debug_bounds("chat-pinned-text").unwrap();
+    assert_eq!(strip.size.width, pin.size.width);
+    assert_eq!(strip.top(), pin.top());
+    assert!(strip.bottom() <= text.top(), "over the pinned prompt");
+
+    cx.simulate_click(strip.center(), gpui::Modifiers::default());
+    redraw(&view, cx);
+    let (_, before) = page_asked(&mut stream);
+    assert_eq!(before, EntryId(100));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.chats.pane(PANE).unwrap().seeking(), Some(EntryId(1)));
+    });
+}
+
 #[gpui::test]
 fn go_to_chat_pages_back_to_a_reply_and_keeps_the_card_of_a_lost_one(cx: &mut TestAppContext) {
     use crate::agent_interactions::{
@@ -539,4 +715,38 @@ fn go_to_chat_pages_back_to_a_reply_and_keeps_the_card_of_a_lost_one(cx: &mut Te
 
     // Nothing older can be loaded, so no message could hold this card.
     assert!(matches!(go(0, cx), EntryModalState::Open(_)));
+}
+
+#[gpui::test]
+fn the_first_prompts_card_copies_all_of_it_once_it_is_here(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let text = format!("Fix it\n{}", "all of it ".repeat(4_000));
+    let mut stream = outlined_with(&view, &program, None, None, cx);
+    let (id, _) = page_asked(&mut stream);
+    let strip = cx.debug_bounds("chat-first-prompt").unwrap();
+    cx.simulate_mouse_move(strip.center(), None, gpui::Modifiers::default());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    redraw(&view, cx);
+    assert!(cx.debug_bounds("chat-first-prompt-card").is_some());
+    assert!(
+        cx.debug_bounds("chat-first-prompt-copy").is_none(),
+        "only its first words are known"
+    );
+
+    send_first(&mut stream, id, &text);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            first(&view.chats.pane(PANE).unwrap().session).is_some_and(|(_, held)| held == text)
+        })
+    });
+    redraw(&view, cx);
+    let copy = cx.debug_bounds("chat-first-prompt-copy").unwrap();
+    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        text.trim(),
+    );
 }

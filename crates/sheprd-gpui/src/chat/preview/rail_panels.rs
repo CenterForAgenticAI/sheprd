@@ -37,7 +37,7 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
             row(2771, "7 of 24 checks running", RailTone::Accent, 2), // i18n: data
             row(2768, "24 checks passed", RailTone::Success, 0),      // i18n: data
         ];
-        transcript.rail_panels = watch::panel(&rows, None).into_iter().collect();
+        transcript.rail_panels = watch::panel(&rows, &[], None).into_iter().collect();
         return;
     }
     if case.starts_with("rail-panels-worktree") {

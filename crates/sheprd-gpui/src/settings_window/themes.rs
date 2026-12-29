@@ -1,6 +1,6 @@
 //! Search-only samples and explicit app-wide theme intents. Disk work stays off the UI thread.
 // i18n: migrated
-use super::SettingsWindow;
+use super::{SettingsWindow, host::with_files};
 use crate::window::main_window::MainWindow;
 use crate::{
     config::{Config, Theme, ThemeName},
@@ -30,8 +30,10 @@ pub(super) enum Scope {
     Herdr,
 }
 
+#[cfg(test)]
 impl Scope {
-    pub(super) fn editable(self) -> bool {
+    /// Whether this computer's settings of this kind can be edited.
+    fn editable(self) -> bool {
         self == Self::App || cfg!(unix)
     }
 }
@@ -45,6 +47,18 @@ pub(super) struct ThemeIntent {
     /// expected state when the window holds none, so an external edit made
     /// since then is a conflict rather than silently replaced.
     shared: Option<herdr_settings::Settings>,
+}
+
+impl ThemeIntent {
+    /// A choice to save as it is, with nothing to preview.
+    pub(super) fn settled(choice: Choice, shared: Option<herdr_settings::Settings>) -> Self {
+        Self {
+            revision: 0,
+            choice,
+            theme: None,
+            shared,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -296,7 +310,7 @@ impl SettingsWindow {
         }
     }
 
-    fn theme_operation(
+    pub(super) fn theme_operation(
         &self,
         intent: &ThemeIntent,
     ) -> impl FnOnce(Option<herdr_settings::Settings>) -> crate::Result<()> + Send + 'static + use<>
@@ -393,10 +407,13 @@ impl SettingsWindow {
         if self.quitting || self.closing.is_some() {
             return;
         }
-        if !choice.scope.editable() {
+        if !self.can_edit(choice.scope) {
             self.status = Some(fl!("settings-theme-read-only"));
             cx.notify();
             return;
+        }
+        if self.host.is_some() {
+            return self.save_host_theme(choice, cx);
         }
         self.theme_load_failed = false;
         self.error = None;
@@ -488,6 +505,7 @@ impl SettingsWindow {
                             Err(error) => {
                                 this.theme_load_failed = true;
                                 this.closing = None;
+                                this.next = None;
                                 this.flushing = false;
                                 this.error = Some(fl!(
                                     "settings-theme-error-load",
@@ -559,6 +577,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn broadcast_theme(&mut self, cx: &mut Context<Self>) {
+        if self.host.is_some() {
+            return;
+        }
         for handle in MainWindow::all(cx) {
             let _ = handle.update(cx, |view, window, cx| {
                 if view.theme_save_in_flight() {
@@ -586,7 +607,7 @@ impl SettingsWindow {
         crate::log_window::set_appearance(&appearance.config, &appearance.theme, cx);
         cx.set_global(appearance);
         self.themes.search.update(cx, |input, cx| {
-            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx)
+            input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx)
         });
         self.refresh_control_appearance(cx);
         cx.notify();
@@ -630,7 +651,7 @@ impl SettingsWindow {
             name: self.edited_theme().to_owned(),
         }));
         self.themes.search.update(cx, |search, cx| {
-            search.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            search.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
             window.focus(&search.focus, cx);
         });
         self.discover_settings_themes(cx);
@@ -656,7 +677,7 @@ impl SettingsWindow {
         let selected = self.themes.choice();
         self.themes.filter(selected.as_ref());
         self.themes.search.update(cx, |search, cx| {
-            search.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            search.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
         });
         self.request_theme_preview(cx);
         if let Some(choice) = self.themes.hovered.clone() {
@@ -665,7 +686,8 @@ impl SettingsWindow {
     }
 
     fn discover_settings_themes(&mut self, cx: &mut Context<Self>) {
-        if self.themes.discovering {
+        // This computer's theme files are not the host's.
+        if self.themes.discovering || self.host.is_some() {
             return;
         }
         self.themes.discovering = true;
@@ -740,19 +762,20 @@ impl SettingsWindow {
 
     /// Resolves a card's raw theme on the background executor; callers apply
     /// the current contrast and accent on the UI thread when the task lands.
-    fn resolve_choice(&self, choice: &Choice, cx: &App) -> Task<crate::Result<Theme>> {
+    pub(super) fn resolve_choice(&self, choice: &Choice, cx: &App) -> Task<crate::Result<Theme>> {
         let light = crate::app::light_appearance(cx);
         let mut config = self.config.clone();
         config.theme = choice.name.clone();
         let scope = choice.scope;
         let shared = self.shared.clone();
+        let mirror = self.mirror();
         cx.background_executor().spawn(async move {
-            match scope {
+            with_files(mirror, || match scope {
                 Scope::Herdr => shared
                     .map_or_else(herdr_settings::Settings::load, Ok)?
                     .preview_theme(&config.theme, light),
                 Scope::App => config.theme_raw(light),
-            }
+            })
         })
     }
 
@@ -770,7 +793,7 @@ impl SettingsWindow {
     /// drafting it; `None` puts the real appearance back at once.
     pub(super) fn hover_theme(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
         let choice = index
-            .filter(|_| !self.quitting && self.closing.is_none())
+            .filter(|_| !self.quitting && self.closing.is_none() && self.host.is_none())
             .and_then(|index| self.themes.filtered.get(index).cloned());
         if self.themes.hovered == choice {
             return;

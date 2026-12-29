@@ -39,14 +39,15 @@ sheprd-protocol.workspace    = true
 sheprd-relay.workspace       = true
 tempfile.workspace          = true
 thiserror.workspace         = true
+toml.workspace              = true
 toml_edit.workspace         = true
 tracing.workspace           = true
 uuid.workspace              = true
+zeroize.workspace           = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 rustix.workspace = true
-zeroize.workspace = true
 
 # The Windows daemon binds a named pipe, not an AF_UNIX socket; `interprocess`
 # maps a socket path into the NPFS namespace exactly as upstream Herdr does.

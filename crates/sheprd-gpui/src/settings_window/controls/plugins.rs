@@ -124,7 +124,7 @@ impl SettingsWindow {
             .control_card(&fl!("settings-plugins-values"))
             .child(self.control_note(fl!("settings-plugins-config-note")));
         if !ready {
-            card = card.child(self.control_note(if !cfg!(unix) {
+            card = card.child(self.control_note(if !self.herdr_writable() {
                 fl!("settings-plugins-read-only")
             } else {
                 fl!("settings-plugins-unavailable")

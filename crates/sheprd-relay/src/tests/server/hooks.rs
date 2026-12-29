@@ -339,3 +339,110 @@ async fn a_computer_sent_too_much_is_sent_no_more_but_not_charged_for_it() {
     let request = post(&address(&other), "text/html", Vec::new());
     assert_eq!(send(&app, request).await, 415);
 }
+
+#[tokio::test]
+async fn forwarded_webhooks_count_deliveries_hosts_and_repositories_without_leaking_names() {
+    let (app, hub) = relay(true);
+    let first = RouteId::from_bytes([11; 32]);
+    let second = RouteId::from_bytes([12; 32]);
+    let mut first_listener = listening(&hub, first);
+    let mut second_listener = listening(&hub, second);
+
+    let deliver = |app: axum::Router,
+                   path: String,
+                   content_type: &'static str,
+                   body: Vec<u8>,
+                   reply_status: u16| async move {
+        let request = post(&path, content_type, body);
+        let status = send(&app, request).await;
+        assert_eq!(status, reply_status);
+    };
+
+    // Host 1 receives two accepted deliveries for the same repo (different case).
+    for (body, reply_status) in [
+        (
+            br#"{"repository":{"full_name":"Sheprd-Labs/Private-One"}}"#.to_vec(),
+            202,
+        ),
+        (
+            br#"{"repository":{"full_name":"sheprd-labs/private-one"}}"#.to_vec(),
+            200,
+        ),
+    ] {
+        let sent = tokio::spawn(deliver(
+            app.clone(),
+            address(&first),
+            "application/json",
+            body,
+            reply_status,
+        ));
+        let (computer, ..) = accept(&hub, &mut first_listener).await;
+        reply(computer, reply_status).await;
+        sent.await.unwrap();
+    }
+
+    // Host 2 receives a form-encoded delivery for the same repo and a JSON delivery for a second repo.
+    let form_body =
+        b"payload=%7B%22repository%22%3A%7B%22full_name%22%3A%22sheprd-labs%2Fprivate-one%22%7D%7D"
+            .to_vec();
+    for (content_type, body) in [
+        ("application/x-www-form-urlencoded", form_body),
+        (
+            "application/json; charset=utf-8",
+            br#"{"repository":{"full_name":"sheprd-labs/private-two"}}"#.to_vec(),
+        ),
+    ] {
+        let sent = tokio::spawn(deliver(
+            app.clone(),
+            address(&second),
+            content_type,
+            body,
+            202,
+        ));
+        let (computer, ..) = accept(&hub, &mut second_listener).await;
+        reply(computer, 202).await;
+        sent.await.unwrap();
+    }
+
+    // Rejected deliveries (401/404) do not count as forwarded or poison distinct repos.
+    for reply_status in [401, 404] {
+        let sent = tokio::spawn(deliver(
+            app.clone(),
+            address(&first),
+            "application/json",
+            br#"{"repository":{"full_name":"spoofed/untrusted-repo"}}"#.to_vec(),
+            reply_status,
+        ));
+        let (computer, ..) = accept(&hub, &mut first_listener).await;
+        reply(computer, reply_status).await;
+        sent.await.unwrap();
+    }
+
+    let text = hub.exposition();
+    for line in [
+        "relay_webhooks_forwarded_total 4",
+        "sheprd_relay_webhooks_forwarded_total 4",
+        "relay_webhook_hosts 2",
+        "sheprd_relay_webhook_hosts 2",
+        "relay_webhook_active_hosts{window=\"24h\"} 2",
+        "relay_webhook_active_hosts{window=\"7d\"} 2",
+        "relay_webhook_repositories 2",
+        "sheprd_relay_webhook_repositories 2",
+        "relay_webhook_active_repositories{window=\"24h\"} 2",
+        "relay_webhook_active_repositories{window=\"7d\"} 2",
+    ] {
+        assert!(
+            text.lines().any(|candidate| candidate == line),
+            "missing {line}\n{text}"
+        );
+    }
+    for private in [
+        first.to_string(),
+        second.to_string(),
+        "private-one".to_owned(),
+        "private-two".to_owned(),
+        "untrusted-repo".to_owned(),
+    ] {
+        assert!(!text.contains(&private), "{private} leaked in metrics");
+    }
+}

@@ -8,6 +8,7 @@ mod api;
 mod attach;
 mod chat;
 pub(crate) mod chat_title;
+mod command_line;
 mod convert;
 mod core;
 mod daemon;
@@ -20,13 +21,15 @@ mod recency;
 pub(crate) mod row_summary;
 mod sessions;
 mod sheprd;
+mod space_left;
 #[cfg(feature = "tmux")]
 mod tmux;
 mod wake;
 
 pub(crate) use api::ApiMethod;
 pub(crate) use attach::TermHold;
-pub(crate) use chat::{Chat, Event, PushGate, Summary, View};
+pub(crate) use chat::{Chat, Event, FirstPrompt, PushGate, Summary, View};
+use command_line::{command_line, command_line_with_pi, direct_command_line};
 pub(crate) use convert::Error as ConvertError;
 #[cfg(test)]
 pub(crate) use core::project_spaces;
@@ -42,7 +45,7 @@ pub(crate) use sessions::{split_id as split_workspace_id, wsl_distribution};
 pub(crate) use sheprd::is_workspace as is_sheprd_workspace;
 
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{Agent, Command, EndpointId, Rejection};
+use sheprd_chat_protocol::{Agent, Command, EndpointId, PI_PROGRAM_ENV, PiProgram, Rejection};
 use sheprd_client::ConnectTarget;
 use std::{
     collections::HashMap,
@@ -90,6 +93,8 @@ pub enum Error {
         "new work here starts in Herdr 2, which has no Herdr 1 sessions; start it from a Herdr 2 workspace"
     )]
     SessionOnHerdr2,
+    #[error(transparent)]
+    Settings(#[from] sheprd_client::settings_files::SettingsError),
     #[error(transparent)]
     SheprdDaemon(#[from] sheprd_daemon::Error),
     #[error("Herdr did not answer in time")]
@@ -422,7 +427,7 @@ impl Hub {
         if sessions::in_wsl(workspace) {
             return Err(Error::WslChat);
         }
-        let mut launcher = self.launcher().await?;
+        let mut launcher = self.launcher(agent).await?;
         launcher.continuation = continuation;
         let layout = self.layout();
         let folder = layout
@@ -434,8 +439,9 @@ impl Hub {
             let cwd = cwd.unwrap_or(&folder).to_owned();
             let workspace = workspace.to_owned();
             let continuation = launcher.continuation.take();
+            let pi_program = launcher.pi_program;
             return tokio::task::spawn_blocking(move || {
-                sheprd::open_chat(agent, &workspace, &cwd, continuation)
+                sheprd::open_chat(agent, &workspace, &cwd, continuation, pi_program)
             })
             .await
             .map_err(|_| Error::NotConnected)?;
@@ -466,7 +472,13 @@ impl Hub {
         let response = self
             .call(
                 ApiMethod::TabCreate,
-                tab_params(workspace, cwd.unwrap_or(&folder), agent, &launcher.program),
+                tab_params(
+                    workspace,
+                    cwd.unwrap_or(&folder),
+                    agent,
+                    &launcher.program,
+                    launcher.pi_program,
+                ),
             )
             .await?;
         let (_, pane) = created_tab(&response).ok_or(Error::Response)?;
@@ -486,7 +498,7 @@ impl Hub {
         thread: sheprd_chat_protocol::thread::ThreadId,
     ) -> Result<String> {
         let core = self.active_core().ok_or(Error::NotConnected)?;
-        let launcher = self.launcher().await?;
+        let launcher = self.launcher(agent).await?;
         on_core(move || core.receive_chat(agent, &launcher, &cwd, thread)).await
     }
 
@@ -849,13 +861,24 @@ async fn on_core<T: Send + 'static>(
         .map_err(|_| Error::from(core::Error::Disconnected))?
 }
 
-fn tab_params(workspace: &str, cwd: &str, agent: Agent, program: &Path) -> Value {
+fn tab_params(
+    workspace: &str,
+    cwd: &str,
+    agent: Agent,
+    program: &Path,
+    pi_program: Option<PiProgram>,
+) -> Value {
+    let mut env = json!({ PROGRAM_ENV: program.to_string_lossy() });
+    // Every chat carries the host's pi choice; see `PI_PROGRAM_ENV`.
+    if let Some(pi) = pi_program {
+        env[PI_PROGRAM_ENV] = json!(pi.name());
+    }
     json!({
         "workspace_id": workspace,
         "label": agent.display_name(),
         "focus": false,
         "cwd": cwd,
-        "env": { PROGRAM_ENV: program.to_string_lossy() },
+        "env": env,
     })
 }
 
@@ -892,37 +915,6 @@ async fn chat_listed_and_linked(
             // The daemon watcher is gone, so the chat never appears.
             std::future::pending::<()>().await;
         }
-    }
-}
-
-/// The line typed into a new chat tab, the same as Sheprd types: the
-/// program comes from the tab's environment, so nothing typed depends on
-/// where it is installed.
-fn command_line(launcher: &Launcher, agent: Agent) -> String {
-    if cfg!(windows) {
-        let args = launcher.words(agent, powershell_quote);
-        format!("& $env:{PROGRAM_ENV} {args}")
-    } else {
-        // `sh` reads the words, and the pane's shell the whole script.
-        let args = launcher.words(agent, sheprd_client::shell_quote);
-        let script = format!("exec \"${PROGRAM_ENV}\" {args}");
-        format!(" sh -c {}", sheprd_client::shell_quote(&script))
-    }
-}
-
-fn powershell_quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', "''"))
-}
-
-/// The line for a pane made without the program in its environment.
-fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
-    let program = launcher.program.to_string_lossy();
-    if cfg!(windows) {
-        let args = launcher.words(agent, powershell_quote);
-        format!("& {} {args}", powershell_quote(&program))
-    } else {
-        let args = launcher.words(agent, sheprd_client::shell_quote);
-        format!(" {} {args}", sheprd_client::shell_quote(&program))
     }
 }
 

@@ -86,7 +86,11 @@ impl SheprdWindow {
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.ask_remote_update(&machine, window, cx);
+                if matches!(pill, Pill::Updating) {
+                    this.show_host_updates(cx);
+                } else {
+                    this.ask_remote_update(&machine, window, cx);
+                }
             }));
         Some((width, element))
     }

@@ -11,6 +11,7 @@ use super::closed;
 use crate::{NavigationTarget, SheprdWindow, i18n::fl, teleport::AgentKind, window::Flash};
 use gpui::Context;
 use serde_json::{Value, json};
+use sheprd_chat_protocol::PiProgram;
 use sheprd_client::Method;
 use std::time::{Duration, Instant};
 
@@ -19,18 +20,19 @@ const DEADLINE: Duration = Duration::from_secs(15);
 
 /// The line that starts `kind` again, picking up the conversation it last
 /// had in that folder where the agent offers that; the rest start afresh.
-pub(crate) fn command_line(kind: AgentKind) -> String {
-    argv(kind).join(" ")
+/// Pi starts as the build `pi_program` picks.
+pub(crate) fn command_line(kind: AgentKind, pi_program: Option<PiProgram>) -> String {
+    argv(kind, pi_program).join(" ")
 }
 
 /// The program and arguments of [`command_line`].
-pub(crate) fn argv(kind: AgentKind) -> Vec<String> {
+pub(crate) fn argv(kind: AgentKind, pi_program: Option<PiProgram>) -> Vec<String> {
     let resume: &[&str] = match kind {
         AgentKind::Claude | AgentKind::Opencode => &["--continue"],
         AgentKind::Codex => &["resume", "--last"],
         _ => &[],
     };
-    std::iter::once(kind.binary())
+    std::iter::once(kind.start_program(pi_program))
         .chain(resume.iter().copied())
         .map(str::to_owned)
         .collect()
@@ -58,7 +60,12 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    fn new(agent: &closed::Agent, kind: AgentKind, now: Instant) -> Option<Self> {
+    fn new(
+        agent: &closed::Agent,
+        kind: AgentKind,
+        pi_program: Option<PiProgram>,
+        now: Instant,
+    ) -> Option<Self> {
         let super::Open::Pane { workspace, .. } = &agent.row.open else {
             return None;
         };
@@ -68,7 +75,7 @@ impl Job {
             endpoint: agent.row.endpoint.clone(),
             workspace: workspace.clone(),
             cwd: agent.cwd.clone(),
-            line: command_line(kind),
+            line: command_line(kind, pi_program),
             deadline: now + DEADLINE,
             sent: None,
         })
@@ -98,7 +105,10 @@ impl SheprdWindow {
         if let super::Open::Core { .. } = agent.row.open {
             return self.reopen_core_agent(id, cx);
         }
-        let Some(job) = kind(agent).and_then(|kind| Job::new(agent, kind, Instant::now())) else {
+        let pi_program = Some(self.config.chat.pi_program);
+        let Some(job) =
+            kind(agent).and_then(|kind| Job::new(agent, kind, pi_program, Instant::now()))
+        else {
             return;
         };
         if self.script_slot_busy() {
@@ -230,9 +240,11 @@ impl SheprdWindow {
         }
         self.navigate_endpoint(&endpoint, NavigationTarget::Workspace(&workspace), cx);
         let scope = crate::browser::scope(&self.endpoints[index]);
+        let pi_program = Some(self.config.chat.pi_program);
         let spawn = sheprd_backend::Spawn {
-            argv: argv(kind),
+            argv: argv(kind, pi_program),
             cwd,
+            env: kind.spawn_env(pi_program),
             ..sheprd_backend::Spawn::default()
         };
         self.start_core_program(

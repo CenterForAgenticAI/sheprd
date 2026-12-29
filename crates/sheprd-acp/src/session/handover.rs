@@ -27,6 +27,9 @@ pub(crate) struct Handover {
     divided: bool,
     /// The chat that lists the pull requests this one works on.
     parent: Option<EndpointId>,
+    /// The chat that hears when this one is closed.
+    #[serde(default)]
+    creator: Option<super::briefs::HeldCreator>,
     pod_opted_out: bool,
     /// Pull requests the person stopped watching.
     muted: Vec<String>,
@@ -39,6 +42,11 @@ impl Handover {
 
     pub(crate) fn session(&self) -> &str {
         &self.session
+    }
+
+    #[cfg(test)]
+    pub(super) fn held_creator(&self) -> Option<&super::briefs::HeldCreator> {
+        self.creator.as_ref()
     }
 
     pub(crate) fn check(&self) -> anyhow::Result<()> {
@@ -117,6 +125,7 @@ impl<R: FnMut(Update)> Session<R> {
             thread: self.thread.carried(|id| keep.saved_id(id)),
             divided: self.divider.is_some(),
             parent: self.briefs.parent.as_ref().map(|p| p.endpoint().clone()),
+            creator: self.held_creator(),
             pod_opted_out: self.pod_opted_out,
             muted: self.watches.muted().to_vec(),
         })
@@ -193,6 +202,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.divider = handover.divided.then_some(continued);
         self.thread.carry(handover.thread);
         self.briefs.parent = handover.parent.map(super::pull_requests::Parent::new);
+        if let Some(held) = handover.creator {
+            self.hold_again(held);
+        }
         self.pod_opted_out = handover.pod_opted_out;
         self.watches.mute(handover.muted);
         // The agent's session holds these notes: it is not told again.

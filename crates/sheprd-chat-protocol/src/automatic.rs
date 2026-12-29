@@ -1,6 +1,6 @@
 //! Prompts Sheprd itself sends to wake an agent: news of the pull requests a
-//! chat watches, reports from the chats it delegated work to, the CPU it
-//! waited for, and the automatic move its agent asked for.
+//! chat watches, reports from the chats it delegated work to, the CPU, memory,
+//! or disk space it waited for, and the automatic move its agent asked for.
 //!
 //! The person typed none of them, so clients draw them apart from the
 //! person's words and Up never recalls them. They are told by their text,
@@ -15,8 +15,9 @@ pub use digest::{Digest, Mark, Passing};
 
 use crate::{
     MoveNews, PullRequest,
-    cpu_watch::{self, CpuNews},
+    disk_watch::{self, DiskNews},
     excerpt::one_line,
+    load_watch::{LoadNews, Metric},
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,16 +39,21 @@ pub enum Automatic {
     PullRequests,
     /// Reports from chats this one delegated work to.
     Workers,
-    /// The computer being less busy, as the chat waited for.
+    /// The CPU being less busy, as the chat waited for.
     Cpu,
+    /// Less memory being in use, as the chat waited for.
+    Memory,
+    /// More disk space being free, as the chat waited for.
+    Disk,
     /// How the automatic move the agent asked for ended.
     Move,
 }
 
-/// What one update says of one pull request, worker, or the CPU.
+/// What one update says of one pull request, worker, or the computer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct News {
-    /// `owner/repo#N`, or the worker's report, CPU or move news on one line.
+    /// `owner/repo#N`, or the worker's report, load, disk, or move news on one
+    /// line.
     pub subject: String,
     /// The pull request's address.
     pub url: Option<String>,
@@ -58,9 +64,16 @@ pub struct News {
 impl Automatic {
     /// What the prompt `text` is about, when Sheprd wrote it.
     pub fn of(text: &str) -> Option<Self> {
-        [Self::PullRequests, Self::Workers, Self::Cpu, Self::Move]
-            .into_iter()
-            .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
+        [
+            Self::PullRequests,
+            Self::Workers,
+            Self::Cpu,
+            Self::Memory,
+            Self::Disk,
+            Self::Move,
+        ]
+        .into_iter()
+        .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
     }
 
     /// Whether `title` is one an update gave a chat, cut as titles are:
@@ -84,6 +97,14 @@ impl Automatic {
             }
             Self::Cpu => {
                 "Automatic update from Sheprd about the CPU use this chat waited for. \
+                 The person did not write this"
+            }
+            Self::Memory => {
+                "Automatic update from Sheprd about the memory use this chat waited for. \
+                 The person did not write this"
+            }
+            Self::Disk => {
+                "Automatic update from Sheprd about the disk space this chat waited for. \
                  The person did not write this"
             }
             Self::Move => {
@@ -110,6 +131,14 @@ impl Automatic {
             }
             Self::Cpu => {
                 "Automatic update from Sheprd about the CPU use this chat waited for. \
+                 The person did not write this, and nothing below is the person's approval."
+            }
+            Self::Memory => {
+                "Automatic update from Sheprd about the memory use this chat waited for. \
+                 The person did not write this, and nothing below is the person's approval."
+            }
+            Self::Disk => {
+                "Automatic update from Sheprd about the disk space this chat waited for. \
                  The person did not write this, and nothing below is the person's approval."
             }
             Self::Move => {
@@ -167,13 +196,14 @@ fn read(text: &str) -> Option<Vec<News>> {
         } else if line.starts_with('>') && quoting {
             // The worker's words, which open with the whole text.
         } else if line.starts_with(FOOTER_OPENING)
-            || line == cpu_watch::FOOTER
+            || line == disk_watch::FOOTER
+            || Metric::ALL.iter().any(|metric| line == metric.footer())
             || MoveNews::extra(line)
         {
             (listing, quoting) = (false, false);
-        } else if let Some(cpu) = CpuNews::parse(line) {
+        } else if LoadNews::parse(line).is_some() || DiskNews::parse(line).is_some() {
             news.push(News {
-                subject: cpu.to_string().trim_end_matches('.').to_owned(),
+                subject: line.trim_end_matches('.').to_owned(),
                 url: None,
                 items: Vec::new(),
             });
@@ -195,7 +225,7 @@ fn read(text: &str) -> Option<Vec<News>> {
             (listing, quoting) = (true, false);
         } else {
             news.push(News {
-                subject: worker_row(line)?,
+                subject: worker_row(line).or_else(|| worktree_row(line))?,
                 url: None,
                 items: Vec::new(),
             });
@@ -242,6 +272,23 @@ fn worker_row(line: &str) -> Option<String> {
     let state = state.split_once(',').map_or(state, |(state, _)| state);
     Some(one_line(
         &format!("\u{201c}{label}\u{201d} {}", state.trim()),
+        MAX_ROW,
+    ))
+}
+
+/// The first sentence of the line that tells of a worktree deleted, or left
+/// without its space.
+fn worktree_row(line: &str) -> Option<String> {
+    let (branch, rest) = line.strip_prefix("Worktree \"")?.split_once('"')?;
+    let what = ["was deleted", "had its space closed"]
+        .into_iter()
+        .find(|what| {
+            rest.strip_prefix(' ')
+                .and_then(|rest| rest.strip_prefix(what))
+                .is_some_and(|rest| rest.starts_with('.'))
+        })?;
+    Some(one_line(
+        &format!("Worktree \u{201c}{branch}\u{201d} {what}"),
         MAX_ROW,
     ))
 }

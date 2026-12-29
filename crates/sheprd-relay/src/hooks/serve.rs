@@ -249,6 +249,7 @@ async fn take(
     if !accepted_type(request.headers()) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
+    let form = is_form(request.headers());
     let headers =
         headers_of(request.headers()).ok_or(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE)?;
     // Told ahead, so its room is held before any of it is read.
@@ -282,6 +283,7 @@ async fn take(
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     // Only an outsized query is left to refuse.
     let bytes = super::encode_delivery(&delivery, &body).map_err(|_| StatusCode::URI_TOO_LONG)?;
+    let repo_hash = hub.metrics.webhooks.hash_repository(&body, form);
     drop(body);
     let turn = Arc::clone(&lane.at_once)
         .acquire_owned()
@@ -315,7 +317,11 @@ async fn take(
     if !given.is_allowed() {
         return Err(StatusCode::BAD_GATEWAY);
     }
-    StatusCode::from_u16(given.status).map_err(|_| StatusCode::BAD_GATEWAY)
+    let status = StatusCode::from_u16(given.status).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if status.is_success() {
+        hub.metrics.webhook_forwarded(&route, repo_hash);
+    }
+    Ok(status)
 }
 
 /// The dial key the address holding `secret` stands for.
@@ -358,6 +364,20 @@ fn accepted_type(headers: &HeaderMap) -> bool {
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .is_some_and(super::accepted_type)
+}
+
+/// Whether the body uses GitHub's form encoding (`payload=...`).
+fn is_form(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|kind| {
+            kind.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        })
 }
 
 /// The sender's headers, or `None` past the limits: without those that

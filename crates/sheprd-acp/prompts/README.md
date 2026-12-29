@@ -27,8 +27,11 @@ over HTTPS with the GitHub CLI's credentials and never turns signing off.
 
 Where a paired device signs for this computer (Commit Signing in the app's
 Settings), a short note follows the place's text and replaces that part of
-it: commit as usual, waiting up to 10 minutes. It is `GUIDE` in
-`crates/sheprd-acp/src/signing.rs`, not a template, as it has to match what
+it: commit as usual, waiting up to 10 minutes. Where the agents' own key
+signs (Settings > Vault), the note says that nothing waits for a person, and
+where that key cannot be kept, that commits are unsigned. They are `GUIDE`,
+`KEY_GUIDE` and `ELSEWHERE_GUIDE` in
+`crates/sheprd-acp/src/signing.rs`, not templates, as they have to match what
 the signing helper does.
 
 `{{ name }}` is replaced by its value; an unknown name stays as written

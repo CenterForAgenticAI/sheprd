@@ -1,5 +1,5 @@
 use super::*;
-use sheprd_chat_protocol::{EndpointId, thread::ThreadId};
+use sheprd_chat_protocol::{ENDPOINT_ENV, EndpointId, PI_PROGRAM_ENV, thread::ThreadId};
 use sheprd_daemon::{boot::BootId, protocol::RunState};
 use sheprd_session::spaces::Spaces;
 
@@ -50,6 +50,7 @@ fn projects_daemon_spaces_terminals_and_chats() {
             workspace_id: Some("w1".to_owned()),
             cwd: "/repo/app".to_owned(),
             agent: Agent::Claude,
+            pi_program: None,
             adapter: 0,
             session_id: None,
             title: Some("Fix bug".to_owned()),
@@ -300,7 +301,7 @@ fn t3_landing_spawns_chat_argv_with_endpoint_env_and_token_label() {
         program: "/bin/sheprd-acp".into(),
         token: "/home/me/.sheprd-t3-token".into(),
     };
-    let spawn = landing_spawn_args(&landing).unwrap();
+    let spawn = landing::spawn_args(&landing).unwrap();
     let endpoint = spawn
         .labels
         .get(TOKEN)
@@ -318,4 +319,26 @@ fn t3_landing_spawns_chat_argv_with_endpoint_env_and_token_label() {
         ]
     );
     assert_eq!(spawn.env, vec![(ENDPOINT_ENV.to_owned(), endpoint.clone())]);
+}
+
+#[test]
+fn a_pi_agent_landing_runs_the_hosts_chosen_build() {
+    let landing = Landing::Agent(sheprd_client::herdr::AgentKind::Pi, Some(PiProgram::PiBolt));
+    let spawn = landing::spawn_args(&landing).unwrap();
+    assert_eq!(spawn.argv, vec!["pi-bolt"]);
+    assert_eq!(
+        spawn.env,
+        vec![(PI_PROGRAM_ENV.to_owned(), "pi-bolt".to_owned())]
+    );
+}
+
+#[test]
+fn another_agents_landing_ignores_the_hosts_pi_choice() {
+    let landing = Landing::Agent(
+        sheprd_client::herdr::AgentKind::Claude,
+        Some(PiProgram::PiBolt),
+    );
+    let spawn = landing::spawn_args(&landing).unwrap();
+    assert_eq!(spawn.argv, vec!["claude"]);
+    assert!(spawn.env.is_empty());
 }

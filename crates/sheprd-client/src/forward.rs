@@ -212,6 +212,8 @@ fn forward_spec(local: u16, address: Option<IpAddr>, remote: u16) -> String {
     }
 }
 
+/// Asks the master on `socket` to start (`forward`) or stop (`cancel`)
+/// listening on loopback. It exits 0 only once that master did.
 #[cfg(unix)]
 fn control_forward_command(target: &str, socket: &Path, action: &str, spec: &str) -> Command {
     let mut command = crate::environment::command("ssh");
@@ -229,6 +231,17 @@ impl PortForward {
     /// Reuses the host's shared SSH master when available, falling back to a
     /// private master otherwise.
     pub fn start(target: &str, remote_port: NonZeroU16) -> Result<Self> {
+        Self::start_to(target, None, remote_port)
+    }
+
+    /// [`Self::start`] to exactly `address` on `target`. Without one, the host
+    /// reads `localhost`, which can be its `::1`, where another of its users
+    /// may listen on the same port.
+    pub fn start_to(
+        target: &str,
+        address: Option<IpAddr>,
+        remote_port: NonZeroU16,
+    ) -> Result<Self> {
         validate_target(target)?;
         let shared_target = target.to_owned();
         let (master_target, forward_target) = (target.to_owned(), target.to_owned());
@@ -242,7 +255,14 @@ impl PortForward {
                     lock(&shared).stopped
                 }) {
                     ssh::mux::OpenForward::Shared(lease) => {
-                        run_shared(&shared, &shared_target, remote_port, lease, &sender);
+                        run_shared(
+                            &shared,
+                            &shared_target,
+                            address,
+                            remote_port,
+                            lease,
+                            &sender,
+                        );
                         return;
                     }
                     ssh::mux::OpenForward::Direct => {}
@@ -263,7 +283,8 @@ impl PortForward {
                     READY_TIMEOUT,
                     move |socket| master_command(&master_target, socket),
                     move |socket, local_port| {
-                        forward_command(&forward_target, socket, local_port, remote_port.get())
+                        let spec = forward_spec(local_port, address, remote_port.get());
+                        control_forward_command(&forward_target, socket, "forward", &spec)
                     },
                     &sender,
                 );
@@ -329,7 +350,15 @@ impl Drop for PortForward {
 
 #[cfg(windows)]
 impl PortForward {
-    pub fn start(target: &str, _remote_port: NonZeroU16) -> Result<Self> {
+    pub fn start(target: &str, remote_port: NonZeroU16) -> Result<Self> {
+        Self::start_to(target, None, remote_port)
+    }
+
+    pub fn start_to(
+        target: &str,
+        _address: Option<IpAddr>,
+        _remote_port: NonZeroU16,
+    ) -> Result<Self> {
         validate_target(target)?;
         Err(ssh::Error::Unsupported.into())
     }
@@ -368,6 +397,7 @@ fn master(slot: &Mutex<Slot>) -> Master {
 fn run_shared(
     slot: &Mutex<Slot>,
     target: &str,
+    address: Option<IpAddr>,
     remote_port: NonZeroU16,
     lease: ssh::mux::ForwardLease,
     events: &mpsc::SyncSender<ForwardEvent>,
@@ -389,7 +419,7 @@ fn run_shared(
                 }
             }
         };
-        let spec = forward_spec(local_port, None, remote_port.get());
+        let spec = forward_spec(local_port, address, remote_port.get());
         let request = ssh::run(
             &mut control_forward_command(target, &lease.socket, "forward", &spec),
             FORWARD_TIMEOUT,
@@ -608,20 +638,6 @@ fn master_command(target: &str, socket: &Path) -> Command {
             "-o",
         ])
         .arg(control_path(socket))
-        .args(["--", target]);
-    command
-}
-
-/// Asks the master on `socket` to listen on loopback only. It exits 0 only
-/// once that master holds the port.
-#[cfg(unix)]
-fn forward_command(target: &str, socket: &Path, local_port: u16, remote_port: u16) -> Command {
-    let mut command = crate::environment::command("ssh");
-    command
-        .args(["-o", "BatchMode=yes", "-o"])
-        .arg(control_path(socket))
-        .args(["-O", "forward", "-L"])
-        .arg(format!("127.0.0.1:{local_port}:localhost:{remote_port}"))
         .args(["--", target]);
     command
 }

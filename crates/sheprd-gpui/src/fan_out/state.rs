@@ -21,8 +21,10 @@ use crate::{
     i18n::{Localize, fl},
     teleport::{AgentKind, FreshOrigin, Host, HostRepositories, Place},
 };
+use sheprd_chat_protocol::PiProgram;
 use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
 use sheprd_remote::work;
+use sheprd_session::Keeper;
 use std::{
     sync::{
         Arc,
@@ -55,6 +57,14 @@ pub(crate) struct Origin {
 }
 
 impl Origin {
+    /// Who opens the lanes' worktrees on the origin.
+    fn keeper(&self) -> Keeper {
+        match self.checkout {
+            Some(_) => Keeper::App,
+            None => Keeper::Herdr1,
+        }
+    }
+
     /// What makes the lanes' worktrees on the origin.
     pub(crate) fn repository(&self) -> work::Repository {
         match &self.checkout {
@@ -191,6 +201,11 @@ pub(crate) struct FanOut {
     pub(super) lanes: Vec<LaneView>,
     /// The commit every lane branched from, once the first one resolved it.
     base: Option<String>,
+    /// The pi build each lane's Pi agent launches under. Fixed when composing
+    /// starts, as the agents on offer were checked against it, then saved to
+    /// the journal at launch. Resume and removal use it to recognize the build
+    /// the lane was actually saved as, not the current setting.
+    pi_program: Option<PiProgram>,
     pub(super) error: Option<String>,
     sender: mpsc::Sender<Event>,
     events: mpsc::Receiver<Event>,
@@ -265,8 +280,9 @@ impl FanOut {
         &self.origin
     }
 
-    /// Opens on the prompt at once, looking up the host's agents meanwhile.
-    pub(crate) fn start(origin: Origin, journal: Journal) -> Self {
+    /// Opens on the prompt at once, looking up the host's agents meanwhile,
+    /// Pi as the build `pi_program` picks.
+    pub(crate) fn start(origin: Origin, journal: Journal, pi_program: Option<PiProgram>) -> Self {
         let (sender, events) = mpsc::channel();
         let hosts = Picker::new(&origin.endpoint_id, Instant::now());
         let mut fan_out = Self {
@@ -279,6 +295,7 @@ impl FanOut {
             prompt: String::new(),
             lanes: Vec::new(),
             base: None,
+            pi_program,
             error: None,
             sender,
             events,
@@ -294,7 +311,10 @@ impl FanOut {
             closed: Vec::new(),
         };
         let host = fan_out.origin.host.clone();
-        fan_out.probe(move |cancelled| Event::Installed(job::installed(&host, cancelled)));
+        let keeper = fan_out.origin.keeper();
+        fan_out.probe(move |cancelled| {
+            Event::Installed(job::installed(&host, keeper, pi_program, cancelled))
+        });
         fan_out
     }
 
@@ -519,20 +539,20 @@ impl FanOut {
             })
             .collect();
         self.id = seed;
-        let begun = self
-            .journal
-            .begin(Record::new(seed, &self.origin, &self.prompt, &lanes))
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "fan-out not journaled");
-                self.error = Some(error.localize());
-                None
-            });
+        let mut record = Record::new(seed, &self.origin, &self.prompt, &lanes);
+        record.pi_program = self.pi_program;
+        let begun = self.journal.begin(record).unwrap_or_else(|error| {
+            tracing::warn!(%error, "fan-out not journaled");
+            self.error = Some(error.localize());
+            None
+        });
         let request = Request {
             origin: self.origin.fresh(),
             repository: self.origin.repository(),
             base: self.origin.base.clone(),
             prompt: self.prompt.clone(),
             lanes,
+            pi_program: self.pi_program,
             hosts,
         };
         let (sender, cancelled) = (self.sender.clone(), self.work.clone());
@@ -620,6 +640,7 @@ impl FanOut {
         let (sender, cancelled) = (self.sender.clone(), self.work.clone());
         let (journal, id) = (self.journal.clone(), self.id);
         let repo_key = self.origin.repo_key.clone();
+        let pi_program = self.pi_program;
         spawn(move || {
             let removed: Vec<_> = doomed
                 .into_iter()
@@ -635,6 +656,7 @@ impl FanOut {
                             agent
                                 .as_ref()
                                 .map(|(kind, terminal)| (*kind, terminal.as_deref())),
+                            pi_program,
                             &cancelled,
                         ),
                     )

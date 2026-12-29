@@ -75,6 +75,13 @@ than choosing the first file. Pi/Omp ID lookup is limited to the session tree
 and matches the whole ID suffix, not a substring. Transfer rejects references
 whose agent, reference kind, or provenance is not accepted for that agent.
 
+A Pi session resumes under the pi-family build the source ran: Pi-Bolt and
+pig resume by their own names, detected from the pane's command line even
+past a wrapper such as `npx`. The destination must have that build installed;
+a session-only move refuses without it. Handoffs and afresh starts run the
+same build when installed, else the stock `pi` or a fallback agent takes
+over.
+
 Other `AgentKind` variants already lack confirmed cross-host storage support
 for H1. Preserving H1's *same-host* resume commands does not establish that
 their history is available on a different host. Each requires a documented
@@ -87,7 +94,9 @@ A chat's terminal reports no agent session: `sheprd-acp` runs the agent itself.
 (Herdr 2), pane token (Herdr 1), or saved report (tmux). It moves the agent's
 session as above, for Claude, Codex, Copilot, OpenCode and Pi, and the thread
 with `sheprd-acp chat-export` and `chat-import`. The destination chat must
-report the same session and thread, idle, before the source stops.
+report the same session and thread, idle, before the source stops. The source
+chat is then told that it moved (`sheprd-acp chat-moved`), so a chat that
+started it hears that instead of a closing.
 
 - The chat's newest entry is compared after the copy, before commit, and before
   retirement, so a turn that started and ended meanwhile refuses the move.

@@ -21,3 +21,17 @@ fn an_uncertain_start_reports_its_terminal_without_claiming_prompt_success() {
         matches!(reports.borrow().as_slice(), [Report::Lane(2, Progress::Terminal(terminal))] if terminal == "t9")
     );
 }
+
+#[test]
+fn a_pi_lane_needs_the_build_its_keeper_starts() {
+    let offers = |found: &str, keeper| {
+        AgentKind::startable(
+            &[found.to_owned()],
+            lane_pi(keeper, Some(PiProgram::PiBolt)),
+        )
+    };
+    assert_eq!(offers("pi", Keeper::Herdr1), [AgentKind::Pi]);
+    assert_eq!(offers("pi-bolt", Keeper::Herdr1), []);
+    assert_eq!(offers("pi-bolt", Keeper::App), [AgentKind::Pi]);
+    assert_eq!(offers("pi", Keeper::App), []);
+}

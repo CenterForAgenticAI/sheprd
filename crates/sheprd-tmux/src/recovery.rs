@@ -6,7 +6,7 @@ use super::{Error, Result, Tmux};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sheprd_backend::{Spawn, TerminalId, TerminalInfo};
-use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, EndpointId, TOKEN};
+use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, EndpointId, PI_PROGRAM_ENV, PiProgram, TOKEN};
 use sheprd_client::shell_quote;
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -33,6 +33,22 @@ pub struct ChatRecovery {
     pub helper: PathBuf,
     #[serde(default)]
     pub directories: BTreeMap<String, String>,
+    /// The pi-family program the chat's environment chose, so the reopened
+    /// chat continues with it. A name this version does not know reads as
+    /// none rather than losing the chat.
+    #[serde(
+        default,
+        deserialize_with = "known_pi_program",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pi_program: Option<PiProgram>,
+}
+
+fn known_pi_program<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<PiProgram>, D::Error> {
+    let name = Option::<String>::deserialize(deserializer)?;
+    Ok(name.as_deref().and_then(PiProgram::from_name))
 }
 
 impl Saved {
@@ -89,6 +105,11 @@ impl Saved {
                 return Err(Error::Invalid);
             }
             spawn.env.extend(chat.directories);
+            if let Some(program) = chat.pi_program {
+                spawn
+                    .env
+                    .push((PI_PROGRAM_ENV.into(), program.name().into()));
+            }
             spawn.env.push((ENDPOINT_ENV.into(), endpoint.to_string()));
             spawn.labels.insert(TOKEN.into(), endpoint.to_string());
         }
@@ -417,6 +438,7 @@ mod tests {
                 session: "known-session".into(),
                 helper: "/tools/sheprd-acp".into(),
                 directories: [("CODEX_HOME".into(), "/data/codex".into())].into(),
+                pi_program: None,
             }),
         };
         let spawn = saved().spawn(&id).unwrap();
@@ -448,6 +470,46 @@ mod tests {
         let mut bad = saved();
         bad.chat.as_mut().unwrap().helper = "/bin/sh".into();
         assert!(bad.spawn(&id).is_err());
+    }
+
+    #[test]
+    fn a_reopened_chat_keeps_its_pi_program() {
+        let id = Tmux::named_id("pi").unwrap();
+        let saved = |pi_program| Saved {
+            id: id.to_string(),
+            cwd: Some("/work".into()),
+            name: None,
+            labels: BTreeMap::new(),
+            chat: Some(ChatRecovery {
+                agent: Agent::Pi,
+                adapter: false,
+                args: Vec::new(),
+                endpoint: EndpointId::random().to_string(),
+                session: "known-session".into(),
+                helper: "/tools/sheprd-acp".into(),
+                directories: BTreeMap::new(),
+                pi_program,
+            }),
+        };
+        let reopened = |json: &str| {
+            let spawn = serde_json::from_str::<Saved>(json)
+                .unwrap()
+                .spawn(&id)
+                .unwrap();
+            spawn
+                .env
+                .into_iter()
+                .find(|(key, _)| key == PI_PROGRAM_ENV)
+                .map(|(_, value)| value)
+        };
+        let json = saved(Some(PiProgram::PiBolt)).json().unwrap();
+        assert_eq!(reopened(&json).as_deref(), Some("pi-bolt"));
+        // A build this version does not know still reopens the chat, and so
+        // does a record from before the choice was kept.
+        assert_eq!(reopened(&json.replace("pi-bolt", "pi-next")), None);
+        let earlier = saved(None).json().unwrap();
+        assert!(!earlier.contains("pi_program"));
+        assert_eq!(reopened(&earlier), None);
     }
 
     #[test]

@@ -103,8 +103,11 @@ pub fn proposal(
         || process.pid <= 0
         || process.foreground.pid <= 0
         || std::path::Path::new(&process.cwd) != expected_path
-        || AgentKind::identify(None, &process.foreground.name, &process.foreground.argv)
-            != Some(kind)
+        || !kind.is_process(
+            kind.binary(),
+            &process.foreground.name,
+            &process.foreground.argv,
+        )
         || process.argv.len() > 64
         || process.foreground.argv.len() > 64
         || process

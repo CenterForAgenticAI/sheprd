@@ -302,6 +302,47 @@ pub enum Command {
     MessageWorker {
         message: Box<crate::WorkerMessage>,
     },
+    /// This chat's agent started the sender, which holds the connection for as
+    /// long as it runs: when it ends, the agent is told the chat was closed.
+    /// The connection gets nothing more, and an answer only when refused.
+    /// Sent only over the local attach socket; programs before it refuse it
+    /// as [`Rejection::Unsupported`].
+    HoldStartedChat {
+        chat: Box<crate::StartedChat>,
+    },
+    /// This chat's agent made a worktree on this computer: tells the agent
+    /// when it is deleted. Sent only over the local attach socket; programs
+    /// before it refuse it as [`Rejection::Unsupported`].
+    WatchWorktree {
+        worktree: crate::StartedWorktree,
+    },
+    /// Sheprd closed the space in `folder`, or deleted its worktree: tells
+    /// the agent when this chat made it, and is ignored otherwise. Sent by
+    /// the app and the remote control daemon, never by a phone itself;
+    /// programs before it refuse it as [`Rejection::Unsupported`].
+    SpaceLeft {
+        folder: std::path::PathBuf,
+        /// The folders of the host's other open spaces: a worktree with one
+        /// left still has its space.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        open: Vec<std::path::PathBuf>,
+        /// The space, as its host names it, when no other there may have
+        /// the same ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
+    },
+    /// This chat's agent closed these itself, so it is told nothing of them.
+    /// Sent by the `sheprd` command it ran, only over the local attach
+    /// socket; programs before it refuse it as [`Rejection::Unsupported`].
+    AgentClosed {
+        closed: crate::AgentClosed,
+    },
+    /// This chat goes on on another computer, and is about to be closed here.
+    /// Refused as [`Rejection::NotReady`] until the chat that started it
+    /// knows, so it is asked again before the closing.
+    /// Sent only over the local attach socket; programs before it refuse it
+    /// as [`Rejection::Unsupported`].
+    MovedAway,
     /// How the automatic move this chat's agent asked for ended: wakes the
     /// agent to go on. Sent only over the local attach socket; programs
     /// before it refuse it as [`Rejection::Unsupported`].
@@ -319,7 +360,7 @@ pub enum Command {
     },
     /// Wakes the agent once, when CPU use on the chat's computer averages
     /// under `below` percent of all cores over `seconds`, or has not for a
-    /// day ([`crate::cpu_watch`]). Replaces the chat's earlier CPU watch.
+    /// day ([`crate::load_watch`]). Replaces the chat's earlier CPU watch.
     /// Programs before it refuse it as [`Rejection::Unsupported`].
     WatchCpu {
         below: u8,
@@ -327,8 +368,26 @@ pub enum Command {
     },
     /// Stops waiting for the CPU.
     UnwatchCpu,
-    /// Stops watching the pull request at `url`, or, when `None`, every one
-    /// and the CPU.
+    /// As [`Self::WatchCpu`], for the share of memory in use on the chat's
+    /// computer; the two wait side by side. Programs before it refuse it as
+    /// [`Rejection::Unsupported`].
+    WatchMemory {
+        below: u8,
+        seconds: u32,
+    },
+    /// Stops waiting for memory.
+    UnwatchMemory,
+    /// Wakes the agent once, when at least `free_gb` gigabytes are free on
+    /// the volume holding the chat's folder, or were not for a day
+    /// ([`crate::disk_watch`]). Replaces the chat's earlier disk watch.
+    /// Programs before it refuse it as [`Rejection::Unsupported`].
+    WatchDisk {
+        free_gb: u32,
+    },
+    /// Stops waiting for disk space.
+    UnwatchDisk,
+    /// Stops watching the pull request at `url`, or, when `None`, every one,
+    /// the CPU, memory, and disk space too.
     /// A stopped pull request is not watched again when the agent pushes to it.
     UnwatchPullRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]

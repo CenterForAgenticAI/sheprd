@@ -223,7 +223,7 @@ impl Place {
 }
 
 /// The host named by ID, else by label.
-pub(super) fn named<'a>(
+pub(crate) fn named<'a>(
     view: &'a SheprdWindow,
     name: &str,
 ) -> Result<&'a crate::endpoint::Endpoint, Response> {

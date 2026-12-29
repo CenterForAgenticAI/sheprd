@@ -42,11 +42,22 @@ import androidx.compose.ui.unit.dp
 import org.sheprd.model.AutomaticUpdate
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
+import org.sheprd.model.FirstPrompt
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.rememberReduceMotion
 
 /** The prompt for the response currently scrolled into view. */
 internal data class StickyPrompt(val index: Int, val text: String, val guest: Boolean = false)
+
+/** The title ribbon of a chat whose panel shows its prompts; see [ChatTitle.ribbon]. */
+internal data class PromptRibbon(
+    val title: String,
+    /** Whether [title] is the first prompt, which the subtitle then says. */
+    val namesFirst: Boolean,
+    /** The first prompt, unless it is also the latest. */
+    val first: FirstPrompt?,
+    val latest: FirstPrompt,
+)
 
 /** How a chat's title relates to its prompts. */
 internal object ChatTitle {
@@ -61,9 +72,25 @@ internal object ChatTitle {
         return head.isNotEmpty() && oneLine(prompt).startsWith(head)
     }
 
-    /** The text of the latest prompt in [entries] that no update from Sheprd is; null before the first one. */
-    fun latestPrompt(entries: List<Entry>): String? = entries.asReversed().firstNotNullOfOrNull { entry ->
-        (entry.kind as? EntryKind.User)?.takeIf { it.guest != null || !AutomaticUpdate.mayBe(it.text) || AutomaticUpdates.of(it.text) == null }?.text
+    /**
+     * What the title ribbon says of a chat's prompts, or null when it names neither. A title that
+     * only repeats the [latest] prompt gives way to the [first] one, which says what the chat is
+     * for; a chat with its own name keeps it, and its panel has both prompts.
+     */
+    fun ribbon(title: String, first: FirstPrompt?, latest: FirstPrompt?): PromptRibbon? {
+        if (latest == null) return null
+        val earlier = first?.takeIf { it.id != latest.id && it.text.isNotBlank() }
+        val repeated = repeats(title, latest.text)
+        if (!repeated && earlier == null) return null
+        val naming = earlier.takeIf { repeated }
+        return PromptRibbon(naming?.let { oneLine(it.text) } ?: title, naming != null, earlier, latest)
+    }
+
+    /** The latest prompt in [entries] that no update from Sheprd is; null before the first one. */
+    fun latestPrompt(entries: List<Entry>): FirstPrompt? = entries.asReversed().firstNotNullOfOrNull { entry ->
+        (entry.kind as? EntryKind.User)
+            ?.takeIf { it.guest != null || !AutomaticUpdate.mayBe(it.text) || AutomaticUpdates.of(it.text) == null }
+            ?.let { FirstPrompt(entry.id, it.text) }
     }
 
     /**
