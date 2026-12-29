@@ -17,6 +17,17 @@ use super::{
 
 /// Shells within shells whose scripts are read for what they close.
 const NESTED: usize = 2;
+/// Git's options before its command whose value may be the next word.
+const GIT_VALUES: &[&str] = &[
+    "--attr-source",
+    "--config-env",
+    "--git-dir",
+    "--namespace",
+    "--super-prefix",
+    "--work-tree",
+    "-C",
+    "-c",
+];
 /// Calls still running that are looked at, the newest first.
 const MAX_RUNNING: usize = 64;
 
@@ -165,8 +176,12 @@ impl Targets {
                     return;
                 }
                 if program == "git" {
-                    while let ["-C" | "-c", _, rest @ ..] = args {
-                        args = rest;
+                    while let [option, rest @ ..] = args
+                        && option.starts_with('-')
+                    {
+                        // The others have their value in the same word, or none.
+                        let apart = usize::from(GIT_VALUES.contains(option));
+                        args = rest.get(apart..).unwrap_or_default();
                     }
                 }
                 let (out, operands) = match (program, args) {

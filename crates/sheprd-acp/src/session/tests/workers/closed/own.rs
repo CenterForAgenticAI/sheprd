@@ -225,6 +225,8 @@ fn an_agent_close_in_either_order_does_not_hide_a_later_reopened_space() {
 fn a_worktree_it_removed_by_a_relative_path_or_in_a_shell_is_no_news() {
     for command in [
         "git worktree remove ../fix-relay",
+        "git --git-dir=/repo/.git worktree remove ../fix-relay",
+        "git --no-pager --git-dir /repo/.git -c a.b=c worktree remove ../fix-relay",
         "cd /w && rm -rf ./trees/fix-relay/",
         "git worktree remove \"$TREES/fix-relay\"",
         "rm -rf ~/trees/fix-relay",
@@ -252,6 +254,8 @@ fn a_removal_of_something_else_hides_no_deletion() {
     for command in [
         "git worktree remove ../fix-relay-2",
         "rm -rf ../other/fix-relay",
+        "git --git-dir worktree remove ../fix-relay",
+        "git --git-dir",
         "rm -rf ..",
         "rm -rf \"$TREE\"",
         "ssh box bash -lc 'git worktree remove ../fix-relay'",
