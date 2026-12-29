@@ -16,7 +16,7 @@ use crate::chat::chats::ChatPane;
 use crate::{SheprdWindow, i18n::fl, notifications::safe_text};
 use gpui::{Bounds, Context, IntoElement, Pixels, Point, Styled as _, canvas};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{Entry, EntryId, OutlineGap, OutlineTurn, outline};
+use sheprd_chat_protocol::{Entry, EntryId, OutlineGap, OutlineTurn};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -105,6 +105,7 @@ pub(crate) struct TurnsStamp {
     following: bool,
     origin: Point<Pixels>,
     outline: (u64, bool),
+    briefs: Vec<EntryId>,
     pane: String,
     revision: (usize, Option<(EntryId, u64)>),
     seeking: Option<EntryId>,
@@ -119,33 +120,45 @@ fn line(text: &str) -> String {
     line
 }
 
-/// Every personal prompt of the conversation with the start of the reply that
-/// followed it, the `older` ones not loaded and then those of `entries`, and
-/// how many there are in all. Past [`MAX_TURNS`] the first and the newest,
-/// with a marker between for those left out and those `gap` says are gone.
-pub(crate) fn turns<'a>(
-    older: impl Iterator<Item = &'a OutlineTurn>,
+pub(crate) fn chat_turns(chat: &ChatPane) -> (Vec<Turn>, usize) {
+    let transcript = chat.session.transcript();
+    let entries = &transcript.entries;
+    let outline = chat.session.outline();
+    let loaded = outline.loaded(transcript, entries);
+    turns(
+        chat.session.older_prompts().chain(&loaded),
+        entries,
+        outline.gap(entries),
+    )
+}
+
+/// Match replies before filtering so an update's reply stays with the update.
+fn turns<'a>(
+    prompts: impl Iterator<Item = &'a OutlineTurn>,
     entries: &[Entry],
     gap: Option<OutlineGap>,
 ) -> (Vec<Turn>, usize) {
-    let loaded = outline::turns(entries);
-    // Build replies before filtering so an update's reply stays with the update.
-    let mut prompts: Vec<&OutlineTurn> = older.collect();
-    prompts.extend(&loaded);
+    let mut prompts: Vec<_> = prompts.collect();
+    // The gap belongs to the unfiltered history. If its anchor is hidden,
+    // the marker precedes every personal prompt, including the first.
+    let Some(first) = prompts.first().copied() else {
+        return (Vec::new(), 0);
+    };
+    let gap = gap.filter(|gap| first.id == gap.after);
+    let prefix = usize::from(gap.is_none() || first.is_personal());
     prompts.retain(|turn| turn.is_personal());
-    let gap = gap.filter(|gap| prompts.first().is_some_and(|first| first.id == gap.after));
     let missing = gap.map_or(0, |gap| gap.unnamed + gap.deleted.unwrap_or(0));
     let skipped = prompts.len().saturating_sub(MAX_TURNS);
     let row = |id: EntryId| entries.binary_search_by_key(&id, |entry| entry.id).ok();
     let mut turns: Vec<Turn> = prompts
         .iter()
         .enumerate()
-        .filter(|(at, _)| *at == 0 || *at > skipped)
+        .filter(|(at, _)| *at < prefix || *at >= prefix + skipped)
         .map(|(at, turn)| Turn {
             entry: turn.id,
             index: row(turn.id),
             label: line(&turn.label),
-            number: if at == 0 { 1 } else { at + 1 + missing },
+            number: if at < prefix { 1 } else { at + 1 + missing },
             summary: line(&turn.summary),
             hidden: None,
         })
@@ -153,17 +166,17 @@ pub(crate) fn turns<'a>(
     if skipped > 0 || gap.is_some() {
         let (entry, index) = if skipped > 0 {
             // It goes to the newest left out, and is read from the oldest on.
-            (prompts[skipped].id, row(prompts[1].id))
+            (prompts[prefix + skipped - 1].id, row(prompts[prefix].id))
         } else {
             // Nothing is left to read there once the first prompt is loaded.
-            let first = prompts[0].id;
+            let first = first.id;
             (
                 EntryId(first.0.saturating_add(1)),
                 row(first).map(|_| usize::MAX),
             )
         };
         turns.insert(
-            1,
+            prefix,
             Turn {
                 entry,
                 index,
@@ -366,6 +379,13 @@ impl SheprdWindow {
                 chat.session.prompts_known(),
             ),
             pane,
+            briefs: chat
+                .session
+                .transcript()
+                .briefs
+                .iter()
+                .map(|brief| brief.entry)
+                .collect(),
             revision: chat.revision(),
             seeking: chat.seeking(),
             top: spot.top,
@@ -384,13 +404,7 @@ impl SheprdWindow {
             return Value::Null;
         };
         let width = gutter(f32::from(spot.area.size.width), self.config.chat.max_width);
-        let (turns, total) = turns(
-            chat.session.older_prompts(),
-            &chat.session.transcript().entries,
-            chat.session
-                .outline()
-                .gap(&chat.session.transcript().entries),
-        );
+        let (turns, total) = chat_turns(chat);
         if turns.is_empty() {
             return Value::Null;
         }
@@ -448,13 +462,7 @@ impl SheprdWindow {
         let Some(chat) = self.chats.pane(pane) else {
             return;
         };
-        let (turns, _) = turns(
-            chat.session.older_prompts(),
-            &chat.session.transcript().entries,
-            chat.session
-                .outline()
-                .gap(&chat.session.transcript().entries),
-        );
+        let (turns, _) = chat_turns(chat);
         // The marker of deleted prompts goes to the first one after them.
         let entry = turns
             .iter()

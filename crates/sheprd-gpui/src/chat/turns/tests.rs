@@ -1,9 +1,20 @@
 use super::*;
-use sheprd_chat_protocol::EntryKind;
+use sheprd_chat_protocol::{EntryKind, outline};
+
+fn rows<'a>(
+    older: impl Iterator<Item = &'a OutlineTurn>,
+    entries: &[Entry],
+    gap: Option<OutlineGap>,
+) -> (Vec<Turn>, usize) {
+    let loaded = outline::turns(entries);
+    let mut all: Vec<_> = older.collect();
+    all.extend(&loaded);
+    super::turns(all.into_iter(), entries, gap)
+}
 
 /// The turns of a conversation loaded whole.
 fn turns(entries: &[Entry]) -> Vec<Turn> {
-    super::turns(std::iter::empty(), entries, None).0
+    rows(std::iter::empty(), entries, None).0
 }
 
 fn user(id: u64, text: &str) -> Entry {
@@ -155,7 +166,7 @@ fn prompts_not_loaded_come_first_and_count() {
         label: format!("old {id}"),
         summary: "Done.".into(),
     });
-    let (turns, total) = super::turns(older.iter(), &[agent(8, "tail"), user(9, "new")], None);
+    let (turns, total) = rows(older.iter(), &[agent(8, "tail"), user(9, "new")], None);
     assert_eq!(total, 3);
     assert_eq!(
         turns
@@ -172,7 +183,7 @@ fn prompts_not_loaded_come_first_and_count() {
 #[test]
 fn past_the_cap_a_marker_stands_for_those_between_the_first_and_the_newest() {
     let entries: Vec<Entry> = (1..=MAX_TURNS as u64 + 5).map(|id| user(id, "q")).collect();
-    let (turns, total) = super::turns(std::iter::empty(), &entries, None);
+    let (turns, total) = rows(std::iter::empty(), &entries, None);
     assert_eq!(total, MAX_TURNS + 5);
     assert_eq!(turns.len(), MAX_TURNS + 1);
     assert_eq!(
@@ -203,7 +214,7 @@ fn deleted_prompts_count_in_the_numbers_and_show_as_a_marker() {
             unnamed: 0,
         })
     };
-    let (turns, total) = super::turns(std::iter::empty(), &entries, gap(Some(7)));
+    let (turns, total) = rows(std::iter::empty(), &entries, gap(Some(7)));
     assert_eq!(total, 9);
     assert_eq!(
         turns.iter().map(|turn| turn.number).collect::<Vec<_>>(),
@@ -213,7 +224,7 @@ fn deleted_prompts_count_in_the_numbers_and_show_as_a_marker() {
     // The first reply is the first prompt's, not the marker's.
     assert_eq!(reading(&turns, 1, false), Some(&turns[0]));
     // Not counted, by an older program.
-    let (turns, _) = super::turns(std::iter::empty(), &entries, gap(None));
+    let (turns, _) = rows(std::iter::empty(), &entries, gap(None));
     assert_eq!(turns[1].hidden.unwrap().prompts, None);
 }
 
@@ -232,7 +243,7 @@ fn only_personal_prompts_get_ticks_numbers_and_replies() {
     ];
     for split in [0, 3] {
         let older = outline::turns(&entries[..split]);
-        let (rows, total) = super::turns(older.iter(), &entries[split..], None);
+        let (rows, total) = rows(older.iter(), &entries[split..], None);
         assert_eq!((rows.len(), total), (2, 2));
         assert_eq!(rows[0].entry, EntryId(1));
         assert!(rows[0].summary.is_empty());
@@ -240,4 +251,59 @@ fn only_personal_prompts_get_ticks_numbers_and_replies() {
         assert_eq!(reading(&rows, 0, true), Some(&rows[1]));
     }
     assert!(turns(&entries[1..3]).is_empty());
+}
+
+#[test]
+fn a_hidden_first_prompt_leaves_the_gap_before_personal_prompts() {
+    let first = OutlineTurn {
+        id: EntryId(1),
+        label: "guest".into(),
+        summary: String::new(),
+        personal: Some(false),
+    };
+    let gap = Some(OutlineGap {
+        after: first.id,
+        deleted: Some(2),
+        unnamed: 3,
+    });
+    let (ticks, total) = rows([&first].into_iter(), &[user(20, "mine")], gap);
+    assert_eq!(total, 6);
+    assert_eq!(ticks.len(), 2);
+    assert_eq!(ticks[0].entry, EntryId(2));
+    assert_eq!(ticks[0].hidden.unwrap().prompts, Some(5));
+    assert_eq!(ticks[1].number, 6);
+    assert_eq!(ticks[1].entry, EntryId(20));
+    let (ticks, total) = rows([&first].into_iter(), &[], gap);
+    assert_eq!((ticks.len(), total), (1, 5));
+    assert!(ticks[0].hidden.is_some());
+}
+
+#[test]
+fn a_plain_parent_brief_stays_hidden_when_paged_back() {
+    use crate::chat::outline::Outline;
+    use sheprd_chat_protocol::{Brief, Transcript};
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![user(1, "Review this"), agent(2, "Done"), user(3, "Thanks")];
+    transcript.briefs.push(Brief {
+        entry: EntryId(1),
+        from: None,
+    });
+    let mut history = Outline::default();
+    for paged in [false, true] {
+        if paged {
+            history.keep(&transcript, EntryId(3));
+            assert!(
+                !history
+                    .before(Some(EntryId(3)))
+                    .next()
+                    .unwrap()
+                    .is_personal()
+            );
+            transcript.briefs.clear();
+        }
+        let loaded = history.loaded(&transcript, &transcript.entries);
+        let (ticks, total) = super::turns(loaded.iter(), &transcript.entries, None);
+        assert_eq!((ticks.len(), total), (1, 1));
+        assert_eq!(ticks[0].entry, EntryId(3));
+    }
 }

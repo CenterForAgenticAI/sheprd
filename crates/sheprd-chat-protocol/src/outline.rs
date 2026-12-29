@@ -98,6 +98,14 @@ fn line(text: &str, max: usize) -> String {
 /// Every prompt of `entries`, which are in order, with the start of the
 /// reply that followed it.
 pub fn turns<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<OutlineTurn> {
+    turns_with_briefs(entries, |_, _| false)
+}
+
+/// Brief authorship lives outside the entry. Check it before shortening the text.
+pub fn turns_with_briefs<'a>(
+    entries: impl IntoIterator<Item = &'a Entry>,
+    is_brief: impl Fn(EntryId, &str) -> bool,
+) -> Vec<OutlineTurn> {
     let mut turns: Vec<OutlineTurn> = Vec::new();
     for entry in entries {
         match &entry.kind {
@@ -113,7 +121,8 @@ pub fn turns<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<OutlineTur
                     personal: Some(
                         guest.is_none()
                             && !text.starts_with(WorkerMessage::HEADER)
-                            && Automatic::of(text).is_none(),
+                            && Automatic::of(text).is_none()
+                            && !is_brief(entry.id, text),
                     ),
                     label,
                     summary: String::new(),
