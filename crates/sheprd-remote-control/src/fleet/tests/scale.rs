@@ -59,8 +59,11 @@ fn online(node: &Node) -> usize {
 }
 
 fn in_step(nodes: &[Node]) -> bool {
-    let heads = nodes[0].view().heads;
-    nodes.iter().all(|node| node.view().heads == heads)
+    // Compare just the heads without building all 32 status views (each
+    // includes every host's grants) while the daemons are syncing.
+    let heads = |node: &Node| node.fleet.inner().log.as_ref().unwrap().heads().to_vec();
+    let expected = heads(&nodes[0]);
+    nodes[1..].iter().all(|node| heads(node) == expected)
 }
 
 fn dials(nodes: &[Node]) -> u64 {
@@ -68,7 +71,18 @@ fn dials(nodes: &[Node]) -> u64 {
 }
 
 async fn start(node: &mut Node) {
-    node.start().await;
+    // Exercise the real relay and sync tree, but don't make 32 daemons
+    // rewrite every SSH record on the same disk for each change. Those
+    // writes contend with log updates and can stall sessions past SILENCE.
+    // Refresh relay dial keys on membership changes as grants::follow does.
+    let mut changed = node.fleet.watch();
+    node.listen().await;
+    let relays = node.relays.clone();
+    tokio::spawn(async move {
+        while changed.changed().await.is_ok() {
+            relays.devices_changed();
+        }
+    });
     tokio::spawn(crate::fleet::spread::run(node.fleet.clone()));
 }
 
