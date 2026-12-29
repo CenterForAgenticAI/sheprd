@@ -260,7 +260,7 @@ fun ChatScreen(
     val contexts = ChatDrafts[key].context
 
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
-    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onSent: () -> Unit) {
+    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onFailed: () -> Unit = {}, onSent: () -> Unit) {
         if (sending) return
         if (transcript?.readOnly == true && terminal == null) return
         if (!includeContext && text.trim() == "/resume" && uris.isEmpty() && transcript?.readOnly == false && workspace != null) {
@@ -322,6 +322,7 @@ fun ChatScreen(
                 onSent()
             } else {
                 sendError = err
+                onFailed()
             }
             ClipboardPictures.discard(context, uris - pickedImages.toSet())
             sending = false
@@ -969,6 +970,10 @@ fun ChatScreen(
         )
     }
 
+    fun addToDraft(text: String) {
+        dictation.cancel()
+        draft = if (draft.isBlank()) text else "${draft.trimEnd()}\n\n$text"
+    }
     if (showActivityPanel && transcript != null) {
         ChatActivityPanel(
             fleet = fleet,
@@ -982,12 +987,15 @@ fun ChatScreen(
             onOpenPullRequest = onOpenPullRequest,
             onOpenLink = { openWebLink(context, it, settings.linkOpening) },
             onDraft = if (transcript.readOnly) null else { text ->
-                dictation.cancel()
-                draft = if (draft.isBlank()) text else "${draft.trimEnd()}\n\n$text"
+                addToDraft(text)
                 composerFocus.requestFocus()
             },
             onSend = if (transcript.readOnly) null else { text ->
-                if (sending) sendError = "Wait for the last message to send, then try again." else submit(text, emptyList()) {}
+                // One that is not sent goes to the composer, with the reason.
+                if (sending) {
+                    sendError = "Wait for the last message to send, then try again."
+                    addToDraft(text)
+                } else submit(text, emptyList(), onFailed = { addToDraft(text) }) {}
             },
             onProblem = { error -> if (!showActivityPanel) sendError = error },
         )

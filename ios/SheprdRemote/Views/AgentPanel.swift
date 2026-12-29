@@ -188,7 +188,7 @@ struct AgentPanel: View {
         Task {
             let failure = await deliver(text)
             store.sent(outgoing, failed: failure != nil)
-            if let failure { store.components.offer(text, because: failure) }
+            if let failure { model.giveBack(text, to: store, because: failure) }
         }
     }
 

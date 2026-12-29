@@ -34,7 +34,7 @@ final class Fleet {
     private var terms: [PaneKey: TermStore] = [:]
     /// How many views show each chat or terminal: iPad windows can show
     /// the same one, and only the last to close stops watching it.
-    @ObservationIgnored private var chatViewers: [PaneKey: Int] = [:]
+    @ObservationIgnored private(set) var chatViewers: [PaneKey: Int] = [:]
     @ObservationIgnored private var termViewers: [PaneKey: Int] = [:]
     /// The screens showing each chat or terminal in a window in front:
     /// one left open in a background iPad window does not count.

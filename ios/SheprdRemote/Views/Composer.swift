@@ -925,7 +925,7 @@ struct Composer: View {
 /// A chat's unsent words and pictures, kept while the person is away
 /// from it (`AppModel.drafts`).
 struct ComposerDraft {
-    let text: String
+    var text: String
     fileprivate let pictures: [Picture]
 }
 

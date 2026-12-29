@@ -68,6 +68,22 @@ final class ChatComponentTests: XCTestCase {
         XCTAssertEqual(components.takeResults(), [])
     }
 
+    /// It joins the saved draft instead once no screen shows the chat.
+    func testAPromptThatFailedAfterLeavingJoinsTheSavedDraft() {
+        let model = AppModel()
+        let key = PaneKey(device: UUID().uuidString, pane: "p1")
+        defer { model.fleet.cache.clear(key.device) }
+        let store = model.fleet.openChat(key)
+        model.giveBack("While open", to: store, because: "Offline")
+        XCTAssertEqual(store.components.takeResults(), ["While open"])
+
+        model.fleet.closeChat(store)
+        model.giveBack("Fix the tests", to: store, because: "Offline")
+        model.giveBack("Then push", to: store, because: "Offline")
+        XCTAssertEqual(store.components.takeResults(), [])
+        XCTAssertEqual(model.fleet.cache.draft(key.device, pane: key.pane)?.text, "Fix the tests\n\nThen push")
+    }
+
     /// And every one of them draws with elements MoonUI has.
     func testEveryFixtureDraws() throws {
         for name in Self.names {
