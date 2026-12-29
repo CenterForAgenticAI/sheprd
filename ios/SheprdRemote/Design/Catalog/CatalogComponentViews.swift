@@ -19,6 +19,14 @@ struct CatalogComponentViews: View {
             CatalogSection(title: "Stopped", note: "The message names the line.") {
                 ChatComponentCard(component: components.component("broken", source: ComponentSamples.broken))
             }
+            CatalogSection(title: "What needs you", note: "First in a chat's Activity sheet, only when something does.") {
+                if let verdict = RailVerdict(rail: .activitySample) { RailVerdictCard(verdict: verdict) { _ in } }
+            }
+            ForEach(ChatRail.activitySample.listed) { listed in
+                CatalogSection(title: "Panel · \(listed.panel.title)", note: "What an agent put in the desktop's right pane.") {
+                    RailPanelView(panel: listed.panel, owner: listed.owner, canSend: true, draft: { _ in }, send: { _ in }, merge: { _ in })
+                }
+            }
             CatalogSection(title: "Diagram · flowchart", note: "A closed mermaid or DOT fence, drawn as the desktop draws it. Tap to zoom.") {
                 diagram(DiagramSamples.flowchart)
             }

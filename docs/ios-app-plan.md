@@ -355,6 +355,13 @@ it shows and edits with `set_draft` commands. Without it each is sent as a
 `clients` change with the current count, so apps before drafts keep
 their cursor.
 
+`rail` is optional and only read for a `chat` on screen: `true` says the
+phone reads `chat_rail`, everything agents and automations put in the
+desktop chat's right pane. It comes after the opening, even when empty,
+then at most twice a second as it changes, each replacing the last. It is
+not part of the transcript, so its changes there are `clients` ones, a
+resumed chat is sent it again, and shared links never carry it.
+
 `size` is optional and only read for `term`: the columns and rows the
 phone draws. While the view runs, the daemon holds a direct terminal
 attach to Herdr at that size (without taking the terminal from another
@@ -443,6 +450,7 @@ The daemon sends:
 {"type": "chat_resumed", "pane": "p1", "cursor": {"epoch": "uuid", "seq": 41}, "connected": true}
 {"type": "chat_changes", "pane": "p1", "changes": [{"cursor": {"epoch": "uuid", "seq": 42}, "change": {"change": "append", "id": 7, "text": "…"}}]}
 {"type": "chat_connection", "pane": "p1", "connected": false}
+{"type": "chat_rail", "pane": "p1", "rail": {"panels": [{"id": "tests", "title": "Tests", "body": []}], "worktree_panels": []}}
 {"type": "term_screen", "pane": "p2", "columns": 120, "rows": [[{"text": "PASS", "fg": "green", "bold": true}]]}
 {"type": "term_bytes", "pane": "core:t1", "seq": 9, "reset": true, "data": "G1sySmhlbGxv", "columns": 46, "rows": 30}
 {"type": "term_bytes", "pane": "core:t1", "seq": 13, "reset": false, "data": "bW9yZQ=="}

@@ -21,6 +21,7 @@ pub(super) fn for_phone(entry: &mut Entry) {
 impl State {
     pub(super) fn phone_snapshot(&mut self, transcript: &mut Transcript) {
         self.thread = transcript.thread.take();
+        self.take_rail(transcript);
         for queued in &mut transcript.queued {
             name_guest(&mut queued.text, &mut queued.guest);
         }
@@ -33,6 +34,14 @@ impl State {
         match &mut change {
             Change::Thread { thread } => {
                 self.thread = thread.validate().is_ok().then(|| thread.clone());
+                Change::Clients {
+                    count: self.transcript.clients,
+                }
+            }
+            change if super::rail::changes_rail(change) => {
+                if let Err(error) = self.rail.apply(change) {
+                    tracing::warn!(%error, "a right pane change did not apply");
+                }
                 Change::Clients {
                     count: self.transcript.clients,
                 }

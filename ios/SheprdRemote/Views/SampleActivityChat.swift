@@ -70,3 +70,27 @@ extension Transcript {
         return try? JSONDecoder().decode(Entry.self, from: data)
     }
 }
+
+extension ChatRail {
+    /// Panels an agent and an automation could have posted.
+    static let activitySample: ChatRail = {
+        let json = #"""
+        {"panels":[{"id":"tests","title":"Tests","pinned":true,"badge":{"text":"2 failed","tone":"danger"},
+          "below_header":{"value":212,"max":214,"tone":"danger","caption":"212 of 214 passed"},
+          "body":[
+            {"type":"grid","cols":2,"items":[{"label":"Passed","value":"212","tone":"success"},{"label":"Time","value":"38 s","delta":"4 s faster"}]},
+            {"type":"list","id":"checks","items":[
+              {"title":"restores_tabs","subtitle":"tabs/restore.rs","dot":"danger","value":"failed","mono":true},
+              {"title":"keeps_order","subtitle":"tabs/order.rs","dot":"danger","value":"failed","mono":true},
+              {"title":"splits_panes","dot":"success","value":"0.4 s","mono":true}]},
+            {"type":"callout","tone":"warning","title":"Same cause","text":"Both fail on the saved order, so one fix should do."},
+            {"type":"actions","buttons":[{"label":"Fix both tests","action":{"kind":"send","prompt":"Fix restores_tabs and keeps_order, then run the suite again."}}]}]},
+         {"id":"release","title":"Release checklist","badge":{"text":"2 of 3","tone":"accent"},"body":[
+            {"type":"checklist","items":[{"id":"a","label":"Notes written","checked":true},{"id":"b","label":"Build signed","checked":true},{"id":"c","label":"Upload","interactive":true}]},
+            {"type":"kv","rows":[{"key":"Version","value":"1.42.0","mono":true,"copy":true}]}]}],
+         "worktree_panels":[{"owner":"nightly.luau","panel":{"id":"nightly","title":"Nightly benchmark","badge":{"text":"Steady","tone":"success"},"body":[
+            {"type":"table","columns":["Case","Now","Before"],"rows":[["Open","142 ms","150 ms"],["Scroll","8 ms","8 ms"]]}]}}]}
+        """#
+        return (try? JSONDecoder().decode(ChatRail.self, from: Data(json.utf8))) ?? ChatRail()
+    }()
+}

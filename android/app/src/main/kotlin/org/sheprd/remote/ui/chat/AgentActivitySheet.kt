@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -14,9 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
@@ -36,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -66,17 +72,20 @@ import org.sheprd.model.AgentActivityKind
 import org.sheprd.model.AgentActivityState
 import org.sheprd.model.ChangedText
 import org.sheprd.model.ChatPullRequest
+import org.sheprd.model.ChatRail
 import org.sheprd.model.DiffLine
 import org.sheprd.model.Home
 import org.sheprd.model.PlanEntry
 import org.sheprd.model.PlanStatus
+import org.sheprd.model.RailVerdict
 import org.sheprd.model.RowText
 import org.sheprd.model.Transcript
 import org.sheprd.remote.ui.design.EmptyState
 import org.sheprd.remote.ui.design.IconCircleButton
 import org.sheprd.remote.ui.design.PullRequestPill
-import org.sheprd.remote.ui.design.SectionHeader
-import org.sheprd.remote.ui.design.SectionLead
+import org.sheprd.remote.ui.design.ButtonRole
+import org.sheprd.remote.ui.design.SheprdButton
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.design.current
@@ -153,50 +162,81 @@ internal fun ChatPullRequest.caption(): String {
     return if (did.isEmpty()) repo else "$repo · $did"
 }
 
+/** Where the sheet is: its overview when null, else one section's page or one panel's. */
+internal sealed interface ActivityPage {
+    data class Of(val section: ActivitySection) : ActivityPage
+    data class Panel(val key: String) : ActivityPage
+}
+
+/** What the sheet's panels and pull requests lead to; [draft] and [send] are null in a chat that takes no prompts. */
+internal class RailActions(
+    val openPullRequest: (GitHubPullSummary) -> Unit,
+    val openLink: (String) -> Unit = {},
+    val copy: (String) -> Unit = {},
+    val draft: ((String) -> Unit)? = null,
+    val send: ((String) -> Unit)? = null,
+)
+
 /**
- * What runs beside a chat: its pull requests, sub-agents, background shells,
- * monitors, the agent's plan, and the files it changed
- * (`ios/SheprdRemote/Views/AgentPanel.swift`).
+ * What runs beside a chat: what needs the person first, then a line each for
+ * its pull requests, sub-agents, background shells, monitors, the agent's
+ * plan, the files it changed, and the panels agents show, which open as
+ * pages of the sheet (`ios/SheprdRemote/Views/AgentPanel.swift`).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentActivitySheet(
     transcript: Transcript,
-    branchPullRequest: String?,
+    rail: ChatRail,
+    branch: Home.PullRequest?,
     knownPulls: List<GitHubPullSummary>,
+    actions: RailActions,
     onDismiss: () -> Unit,
     onWatch: (ChatPullRequest) -> Unit,
-    onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onStopActivity: suspend (String) -> String?,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        AgentActivityContent(transcript, knownPulls, onOpenPullRequest, onStopActivity, branchPullRequest = branchPullRequest, onWatch = onWatch)
+    var page by remember { mutableStateOf<ActivityPage?>(null) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        // On a page, Back returns to the overview.
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = page == null),
+    ) {
+        AgentActivityContent(
+            transcript, knownPulls, actions, onStopActivity,
+            rail = rail, branch = branch, onWatch = onWatch, page = page, onPage = { page = it },
+        )
     }
 }
 
 /**
  * The sheet's scrolling content, apart from the sheet so it can be previewed.
- * [branchPullRequest] is the page of the pull request of the branch the
- * chat's workspace has out; every other one is only mentioned.
+ * [branch] is the pull request of the branch the chat's workspace has out;
+ * every other one is only mentioned.
  */
 @Composable
 internal fun AgentActivityContent(
     transcript: Transcript,
     knownPulls: List<GitHubPullSummary>,
-    onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    actions: RailActions,
     onStopActivity: suspend (String) -> String?,
     modifier: Modifier = Modifier,
-    branchPullRequest: String? = null,
+    rail: ChatRail = ChatRail(),
+    branch: Home.PullRequest? = null,
     onWatch: ((ChatPullRequest) -> Unit)? = null,
+    page: ActivityPage? = null,
+    onPage: (ActivityPage?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    val shown = remember(transcript, branchPullRequest) { transcript.withPullRequest(branchPullRequest) }
-    var folded by remember { mutableStateOf(emptySet<ActivitySection>()) }
+    val shown = remember(transcript, branch?.url) { transcript.withPullRequest(branch?.url) }
     var stopping by remember { mutableStateOf(emptySet<String>()) }
     var problem by remember { mutableStateOf<String?>(null) }
     val changed = remember(transcript.entries) { transcript.changedFiles }
     val sections = remember(transcript.activities, transcript.plan, shown.pullRequests, changed) {
         ActivitySection.shown(shown)
+    }
+    val (own, mentioned) = remember(shown.pullRequests, branch?.url) { shown.pullRequests(branch?.url) }
+    val verdict = remember(rail, own, branch?.tone, knownPulls) {
+        RailVerdict.of(rail, own, branch?.tone ?: own?.summary(knownPulls)?.tone)
     }
     LaunchedEffect(transcript.activities) {
         val running = transcript.activities.filter { it.isRunning }.map { it.callId }.toSet()
@@ -213,72 +253,126 @@ internal fun AgentActivityContent(
         }
     }
 
+    // A page whose section or panel went away gives way to the overview.
+    val section = (page as? ActivityPage.Of)?.section?.takeIf { it in sections }
+    val panel = (page as? ActivityPage.Panel)?.let { at -> rail.all.firstOrNull { it.key == at.key } }
+    val paged = section != null || panel != null
+    LaunchedEffect(page, paged) { if (page != null && !paged) onPage(null) }
+    BackHandler(enabled = paged) { onPage(null) }
+    // Each page starts at its own top; the overview keeps its place.
+    val overviewList = rememberLazyListState()
+    val pageList = remember(page) { LazyListState() }
+
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
+        state = if (paged) pageList else overviewList,
         contentPadding = PaddingValues(start = Tokens.Space.xl, end = Tokens.Space.xl, bottom = Tokens.Space.xxxl),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        verticalArrangement = Arrangement.spacedBy(if (paged) Tokens.Space.m else Tokens.Space.xxs),
     ) {
-        item(key = "title") { Text("Activity", style = MaterialTheme.typography.titleLarge) }
+        item(key = "title") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (paged) IconCircleButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Activity", onClick = { onPage(null) })
+                Text(
+                    section?.title ?: panel?.panel?.title ?: "Activity",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = Tokens.Space.m).semantics { heading() },
+                )
+            }
+        }
         problem?.let { message ->
             item(key = "problem") {
                 Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
-        if (sections.isEmpty()) {
-            item(key = "empty") {
-                EmptyState(
-                    icon = Icons.Rounded.Layers,
-                    title = "Nothing running",
-                    message = "Pull requests, sub-agents, shells, the plan, and changed files show here when the agent reports them.",
-                )
-            }
-        }
-        sections.forEach { section ->
-            val open = section !in folded
-            item(key = section.name) {
-                SectionHeader(
-                    title = section.title,
-                    count = section.count(shown),
-                    lead = SectionLead.Glyph(section.icon, section.tint()),
-                    folded = !open,
-                    onToggle = { folded = if (open) folded + section else folded - section },
-                )
-            }
-            if (open) {
-                when (section) {
-                    ActivitySection.PULL_REQUESTS -> {
-                        val (own, mentioned) = shown.pullRequests(branchPullRequest)
-                        if (own != null) {
-                            item(key = "pulls") { PullRequestCard(listOf(own), knownPulls, mentioned = false, onOpenPullRequest) }
-                            if (!transcript.readOnly && onWatch != null) item(key = "watch") {
-                                androidx.compose.material3.TextButton(onClick = { onWatch(own) }) {
-                                    Text("Watch for changes · #${own.number}")
-                                }
-                            }
-                        }
-                        if (mentioned.isNotEmpty()) {
-                            item(key = "mentioned") {
-                                Text(
-                                    "Mentioned",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            item(key = "mentioned-pulls") {
-                                PullRequestCard(mentioned, knownPulls, mentioned = true, onOpenPullRequest)
-                            }
+        when {
+            section != null -> when (section) {
+                ActivitySection.PULL_REQUESTS -> {
+                    if (own != null) {
+                        item(key = "pulls") { PullRequestCard(listOf(own), knownPulls, mentioned = false, actions.openPullRequest) }
+                        if (!transcript.readOnly && onWatch != null) item(key = "watch") {
+                            SheprdButton("Watch for changes · #${own.number}", onClick = { onWatch(own) }, role = ButtonRole.QUIET)
                         }
                     }
-                    ActivitySection.SUBAGENTS, ActivitySection.SHELLS, ActivitySection.MONITORS -> section.kind?.let { kind ->
-                        activityRows(section, transcript.activityGroup(kind), !transcript.readOnly, stopping, ::stop)
+                    if (mentioned.isNotEmpty()) {
+                        item(key = "mentioned") {
+                            Text(
+                                "Mentioned",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        item(key = "mentioned-pulls") {
+                            PullRequestCard(mentioned, knownPulls, mentioned = true, actions.openPullRequest)
+                        }
                     }
-                    ActivitySection.PLAN -> item(key = "plan") { PlanCard(transcript.plan) }
-                    ActivitySection.CHANGED -> changed.forEach { file ->
-                        item(key = "file-${file.path}") { ChangedFileCard(file) }
+                }
+                ActivitySection.SUBAGENTS, ActivitySection.SHELLS, ActivitySection.MONITORS -> section.kind?.let { kind ->
+                    activityRows(section, transcript.activityGroup(kind), !transcript.readOnly, stopping, ::stop)
+                }
+                ActivitySection.PLAN -> item(key = "plan") { PlanCard(transcript.plan) }
+                ActivitySection.CHANGED -> changed.forEach { file ->
+                    item(key = "file-${file.path}") { ChangedFileCard(file) }
+                }
+            }
+            panel != null -> item(key = "panel-${panel.key}") { RailPanelView(panel.panel, actions, owner = panel.owner) }
+            else -> {
+                if (verdict != null) item(key = "verdict") {
+                    RailVerdictCard(
+                        verdict,
+                        onPanel = { onPage(ActivityPage.Panel(it)) },
+                        onPullRequest = verdict.pull?.summary(knownPulls)?.let { pull -> { actions.openPullRequest(pull) } },
+                        modifier = Modifier.padding(bottom = Tokens.Space.l),
+                    )
+                }
+                if (sections.isEmpty() && rail.isEmpty) item(key = "empty") {
+                    EmptyState(
+                        icon = Icons.Rounded.Layers,
+                        title = "Nothing running",
+                        message = "Pull requests, sub-agents, shells, the plan, changed files, and panels show here when the agent reports them.",
+                    )
+                }
+                val panels = rail.all.sortedByDescending { it.panel.pinned }
+                val count = sections.size + panels.size
+                sections.forEachIndexed { index, line ->
+                    item(key = line.name) {
+                        ActivityLine(
+                            icon = line.icon,
+                            tint = line.tint(),
+                            title = line.title,
+                            summary = line.summary(shown),
+                            position = settingsPositionFor(index, count),
+                            onClick = { onPage(ActivityPage.Of(line)) },
+                        )
+                    }
+                }
+                panels.forEachIndexed { index, line ->
+                    item(key = "line-${line.key}") {
+                        ActivityLine(
+                            icon = railIcon(line.panel.icon),
+                            tint = MaterialTheme.colorScheme.primary,
+                            title = line.panel.title,
+                            badge = line.panel.badge,
+                            progress = line.panel.belowHeader,
+                            position = settingsPositionFor(sections.size + index, count),
+                            onClick = { onPage(ActivityPage.Panel(line.key)) },
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+/** The one line the overview gives a section. */
+internal fun ActivitySection.summary(transcript: Transcript): String = when (this) {
+    ActivitySection.PLAN -> "${transcript.plan.count { it.status == PlanStatus.COMPLETED }} of ${transcript.plan.size}"
+    ActivitySection.PULL_REQUESTS -> "${count(transcript)}"
+    ActivitySection.CHANGED -> count(transcript).let { if (it == 1) "1 file" else "$it files" }
+    ActivitySection.SUBAGENTS, ActivitySection.SHELLS, ActivitySection.MONITORS -> {
+        val group = kind?.let { transcript.activityGroup(it) }
+        if (group == null || group.running.isEmpty()) "${group?.ended?.size ?: 0} ended" else "${group.running.size} running"
     }
 }
 
@@ -303,7 +397,7 @@ private fun ActivitySection.tint(): Color = when (this) {
 }
 
 @Composable
-private fun SheetCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun SheetCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(Tokens.Radius.sm),
@@ -363,7 +457,7 @@ private fun PullRequestCard(
 }
 
 @Composable
-private fun Chevron(expanded: Boolean = false) {
+internal fun Chevron(expanded: Boolean = false) {
     Icon(
         if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
         contentDescription = null,

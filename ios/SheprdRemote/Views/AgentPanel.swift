@@ -1,10 +1,11 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// The desktop chat rail on a phone: what runs beside the conversation
-/// (sub-agents, background shells, monitors), the agent's plan, and the
-/// files it changed, and its pull requests, opened from the chat's header. Sections stay away
-/// when the agent reports nothing; nothing here guesses from the chat.
+/// The desktop chat rail on a phone, opened from the chat's header. What
+/// needs the person comes first; then a line each for what runs beside the
+/// conversation, the agent's plan, the files it changed, its pull requests,
+/// and the panels agents put there, each opening a page. Lines stay away
+/// when there is nothing to tell; nothing here guesses from the chat.
 struct AgentPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -17,129 +18,175 @@ struct AgentPanel: View {
     /// passes without them ending.
     @State private var stopping: Set<String> = []
     @State private var problem: String?
-    @State private var folded: Set<PanelSection> = []
+    @State private var path: [PanelPage] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let transcript = store.transcript {
-                    content(transcript.withPullRequest(ownPage: branchPullRequest?.url))
+                    overview(transcript.withPullRequest(ownPage: branchPullRequest?.url))
                 } else {
                     ProgressView()
                 }
             }
             .navigationTitle("Activity")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close")
+            .toolbar { closeButton }
+            .navigationDestination(for: PanelPage.self) { page($0).toolbar { closeButton } }
+        }
+        .onChange(of: store.transcript?.activities) { _, activities in
+            stopping = stopping.filter { id in activities?.contains { $0.callId == id && $0.isRunning } ?? false }
+        }
+        #if DEBUG
+        // The simulator loop's `-agentPanelPage plan|changed|...|PANEL`
+        // opens that page.
+        .task {
+            guard let name = UserDefaults.standard.string(forKey: "agentPanelPage") else { return }
+            if let section = PanelSection.allCases.first(where: { "\($0)" == name }) { path = [.section(section)] }
+            else { path = [.panel("chat/\(name)")] }
+        }
+        #endif
+    }
+
+    private var closeButton: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button { dismiss() } label: { Image(systemName: "xmark") }
+                .accessibilityLabel("Close")
+        }
+    }
+
+    private func overview(_ transcript: Transcript) -> some View {
+        let sections = PanelSection.allCases.filter { $0.shows(in: transcript) }
+        let panels = store.rail.listed
+        return scroll {
+            if let verdict = RailVerdict(rail: store.rail, branch: branchPullRequest) {
+                RailVerdictCard(verdict: verdict) { path.append($0.panel.map(PanelPage.panel) ?? .section(.pullRequests)) }
+            }
+            if sections.isEmpty, panels.isEmpty {
+                ContentUnavailableView(
+                    "Nothing running",
+                    systemImage: "list.bullet.clipboard",
+                    description: Text("Sub-agents, shells, the plan, changed files, pull requests, and what agents add show here.")
+                )
+                .padding(.top, 40)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(sections.enumerated()), id: \.element) { index, section in
+                        if index > 0 { Divider().padding(.leading, 50) }
+                        NavigationLink(value: PanelPage.section(section)) {
+                            PanelLine(symbol: section.symbol, tint: section.tint, title: section.title, live: section.live(in: transcript)) {
+                                Text(section.summary(of: transcript)).monospacedDigit()
+                            }
+                        }
+                    }
+                    ForEach(Array(panels.enumerated()), id: \.element.id) { index, listed in
+                        if index > 0 || !sections.isEmpty { Divider().padding(.leading, 50) }
+                        NavigationLink(value: PanelPage.panel(listed.id)) {
+                            PanelLine(symbol: "rectangle.3.group.fill", tint: .indigo, title: listed.panel.title, progress: listed.panel.belowHeader) {
+                                if let badge = listed.panel.badge { RailBadgeView(badge: badge) }
+                            }
+                        }
+                    }
                 }
+                .buttonStyle(.plain)
+                .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: Tokens.Radius.md))
+            }
+        }
+        .animation(.snappy, value: transcript.activities)
+        .animation(.snappy, value: store.rail)
+    }
+
+    @ViewBuilder
+    private func page(_ page: PanelPage) -> some View {
+        let transcript = store.transcript?.withPullRequest(ownPage: branchPullRequest?.url)
+        switch page {
+        case let .section(section):
+            scroll {
+                if let transcript, section.shows(in: transcript) { sectionContent(section, transcript: transcript) }
+                else { gone }
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle(section.title)
+        case let .panel(id):
+            let listed = store.rail.listed.first { $0.id == id }
+            scroll {
+                if let listed {
+                    RailPanelView(
+                        panel: listed.panel, owner: listed.owner, canSend: transcript?.readOnly == false,
+                        draft: { store.components.offer($0); dismiss() }, send: send,
+                        merge: { path.append(.pull($0)) }
+                    )
+                } else {
+                    gone
+                }
+                if let problem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
+                }
+            }
+            .navigationTitle(listed?.panel.title ?? "")
+        case let .pull(pull):
+            if let route = ChatPullRequestList.route(pull) {
+                PullRequestDetailScreen(route: route, title: GitHubDirect.shared.title(for: route))
             }
         }
     }
 
-    private func content(_ transcript: Transcript) -> some View {
-        let sections = PanelSection.allCases.filter { $0.shows(in: transcript) }
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if sections.isEmpty {
-                        ContentUnavailableView(
-                            "Nothing running",
-                            systemImage: "list.bullet.clipboard",
-                            description: Text("Sub-agents, shells, the plan, changed files, and pull requests show here when the agent reports them.")
-                        )
-                        .padding(.top, 40)
-                    } else {
-                        Overview(transcript: transcript, sections: sections) { section in
-                            folded.remove(section)
-                            withAnimation(.snappy) { proxy.scrollTo(section, anchor: .top) }
-                        }
-                    }
-                    ForEach(sections) { section in
-                        sectionView(section, transcript: transcript).id(section)
-                    }
-                    if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote).foregroundStyle(.red)
-                    }
-                }
+    /// Its agent took it away while the page was open.
+    private var gone: some View {
+        ContentUnavailableView("No longer here", systemImage: "tray", description: Text("The agent removed it, or it ended."))
+            .padding(.top, 40)
+    }
+
+    private func scroll(@ViewBuilder _ content: () -> some View) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Tokens.Space.xl, content: content)
                 .frame(maxWidth: 680, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-            }
-            .background(Color(.systemGroupedBackground))
-            #if DEBUG
-            // The simulator loop's `-agentPanelScroll plan|changed` scrolls
-            // to that section.
-            .task {
-                let name = UserDefaults.standard.string(forKey: "agentPanelScroll")
-                guard let section = PanelSection.allCases.first(where: { "\($0)" == name }) else { return }
-                try? await Task.sleep(for: .milliseconds(600))
-                proxy.scrollTo(section, anchor: .top)
-            }
-            #endif
-            .animation(.snappy, value: transcript.activities)
-            .animation(.snappy, value: transcript.plan)
         }
-        .onChange(of: transcript.activities) {
-            stopping = stopping.filter { id in transcript.activities.contains { $0.callId == id && $0.isRunning } }
+        .background(Color(.systemGroupedBackground))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func sectionContent(_ section: PanelSection, transcript: Transcript) -> some View {
+        switch section {
+        case .subagents, .shells, .monitors:
+            if let kind = section.kind {
+                ActivityList(
+                    group: transcript.activityGroup(kind),
+                    canStop: !transcript.readOnly,
+                    stopping: stopping,
+                    stop: stop
+                )
+            }
+        case .plan: PlanList(plan: transcript.plan)
+        case .changed:
+            VStack(spacing: 8) {
+                ForEach(transcript.changedFiles) { DiffBlock(path: $0.path, old: $0.old, new: $0.new) }
+            }
+        case .pullRequests:
+            let listed = transcript.pullRequests(ownPage: branchPullRequest?.url)
+            ChatPullRequestList(own: listed.own, ownTone: branchPullRequest?.tone, mentioned: listed.mentioned)
+            if let own = listed.own, !transcript.readOnly {
+                NavigationLink {
+                    AutomationScreen(device: key.device, watchPane: key.pane,
+                        watch: AutomationWatch(slug: own.repo, number: own.number))
+                } label: { Label("Watch for changes · #\(own.number)", systemImage: "eye") }
+            }
         }
     }
 
-    private func sectionView(_ section: PanelSection, transcript: Transcript) -> some View {
-        let open = !folded.contains(section)
-        return VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.snappy) {
-                    if open { folded.insert(section) } else { folded.remove(section) }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: section.symbol).foregroundStyle(section.tint).frame(width: 22)
-                    Text(section.title).font(.headline)
-                    Spacer()
-                    Text(section.summary(of: transcript)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(open ? "Shown" : "Folded")
-            if open {
-                Group {
-                    switch section {
-                    case .subagents, .shells, .monitors:
-                        if let kind = section.kind {
-                            ActivityList(
-                                group: transcript.activityGroup(kind),
-                                canStop: !transcript.readOnly,
-                                stopping: stopping,
-                                stop: stop
-                            )
-                        }
-                    case .plan: PlanList(plan: transcript.plan)
-                    case .changed:
-                        VStack(spacing: 8) {
-                            ForEach(transcript.changedFiles) { DiffBlock(path: $0.path, old: $0.old, new: $0.new) }
-                        }
-                    case .pullRequests:
-                        let listed = transcript.pullRequests(ownPage: branchPullRequest?.url)
-                        ChatPullRequestList(own: listed.own, ownTone: branchPullRequest?.tone, mentioned: listed.mentioned)
-                        if let own = listed.own, !transcript.readOnly {
-                            NavigationLink {
-                                AutomationScreen(device: key.device, watchPane: key.pane,
-                                    watch: AutomationWatch(slug: own.repo, number: own.number))
-                            } label: { Label("Watch for changes · #\(own.number)", systemImage: "eye") }
-                        }
-                    }
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+    /// Sends what a panel's button carries, which the person confirmed.
+    /// Closing first shows the chat, where the prompt appears.
+    private func send(_ text: String) {
+        problem = nil
+        Task {
+            problem = await model.fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
+            if problem == nil { dismiss() }
         }
     }
 
@@ -219,6 +266,11 @@ enum PanelSection: CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// Something in it runs now.
+    func live(in transcript: Transcript) -> Bool {
+        kind.map { !transcript.activityGroup($0).running.isEmpty } ?? false
+    }
+
     func summary(of transcript: Transcript) -> String {
         switch self {
         case .subagents, .shells, .monitors:
@@ -232,78 +284,44 @@ enum PanelSection: CaseIterable, Identifiable, Hashable {
             return "\(count) file\(count == 1 ? "" : "s")"
         case .pullRequests:
             let count = transcript.pullRequests.count
-            return "\(count) pull request\(count == 1 ? "" : "s")"
+            return "\(count)"
         }
     }
 }
 
-/// One tile per section at the top: how much runs, the plan's progress,
-/// and the files changed, each a tap from its section.
-private struct Overview: View {
-    let transcript: Transcript
-    let sections: [PanelSection]
-    let open: (PanelSection) -> Void
+/// A page the sheet pushes.
+enum PanelPage: Hashable {
+    case section(PanelSection)
+    /// A panel, by `ChatRail.Listed.id`.
+    case panel(String)
+    /// Where a panel's merge button leads.
+    case pull(ChatPullRequest)
+}
+
+/// One line of the sheet: what it is, how it stands, and a way in.
+struct PanelLine<Trailing: View>: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    var live = false
+    var progress: RailProgress?
+    @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(sections) { section in
-                    Button { open(section) } label: { tile(section) }
-                        .buttonStyle(.plain)
-                }
+        HStack(spacing: Tokens.Space.l) {
+            Image(systemName: symbol).foregroundStyle(tint).symbolEffect(.pulse, isActive: live).frame(width: 26)
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                Text(title).font(.body).lineLimit(1)
+                if let fraction = progress?.fraction { ProgressView(value: fraction).tint(progress?.tone.color) }
             }
-            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing.font(.subheadline).foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
-        .padding(.horizontal, -16)
-        .scrollClipDisabled()
-    }
-
-    private func tile(_ section: PanelSection) -> some View {
-        let (value, caption, live) = figures(section)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: section.symbol)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(section.tint)
-                    .symbolEffect(.pulse, isActive: live)
-                Text(section.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit().contentTransition(.numericText())
-            if section == .plan {
-                ProgressView(value: planDone, total: Double(max(transcript.plan.count, 1)))
-                    .tint(section.tint)
-            } else {
-                Text(caption).font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 118, alignment: .leading)
-        .padding(12)
-        .background(section.tint.opacity(0.10), in: .rect(cornerRadius: 16))
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(section.tint.opacity(live ? 0.35 : 0.12)))
+        .padding(.horizontal, Tokens.Space.l)
+        .frame(minHeight: 50)
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Shows the section")
-    }
-
-    private var planDone: Double { Double(transcript.plan.count { $0.status == .completed }) }
-
-    private func figures(_ section: PanelSection) -> (String, String, Bool) {
-        switch section {
-        case .subagents, .shells, .monitors:
-            guard let kind = section.kind else { return ("", "", false) }
-            let group = transcript.activityGroup(kind)
-            return group.running.isEmpty
-                ? ("\(group.ended.count)", "ended", false)
-                : ("\(group.running.count)", "running", true)
-        case .plan:
-            return ("\(Int(planDone))/\(transcript.plan.count)", "", transcript.plan.contains { $0.status == .inProgress })
-        case .changed:
-            let count = transcript.changedFiles.count
-            return ("\(count)", count == 1 ? "file" : "files", false)
-        case .pullRequests:
-            let count = transcript.pullRequests.count
-            return ("\(count)", count == 1 ? "pull request" : "pull requests", false)
-        }
     }
 }
 
@@ -505,7 +523,7 @@ struct AgentPanelButton: View {
         .accessibilityIdentifier("chat-bar-activity")
         .accessibilityLabel("Activity")
         .accessibilityValue(running > 0 ? "\(running) running" : "")
-        .accessibilityHint("Shows sub-agents, shells, the plan, changed files, and pull requests")
+        .accessibilityHint("Shows what needs you, sub-agents, shells, the plan, changed files, pull requests, and agents’ panels")
     }
 }
 

@@ -988,7 +988,7 @@ extension LiveEvent {
     var pane: String? {
         switch self {
         case let .chatSnapshot(snapshot): snapshot.pane
-        case let .chatResumed(pane, _, _), let .chatChanges(pane, _), let .chatConnection(pane, _): pane
+        case let .chatResumed(pane, _, _), let .chatChanges(pane, _), let .chatConnection(pane, _), let .chatRail(pane, _): pane
         default: nil
         }
     }

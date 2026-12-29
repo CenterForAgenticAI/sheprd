@@ -56,6 +56,9 @@ final class ChatComponents {
         return component
     }
 
+    /// Puts `text` in the message box, for the person to send.
+    func offer(_ text: String) { results.append(text) }
+
     /// Gives up the results waiting, to put in the message box.
     func takeResults() -> [String] {
         defer { results = [] }

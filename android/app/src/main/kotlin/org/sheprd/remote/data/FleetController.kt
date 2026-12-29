@@ -1827,6 +1827,8 @@ class FleetController(
                 chats[PaneKey(device, event.pane)]?.update { if (it.stale) it else it.copy(connected = event.connected) }
             }
 
+            is LiveEvent.ChatRailEvent -> chats[PaneKey(device, event.pane)]?.update { it.copy(rail = event.rail) }
+
             is LiveEvent.TermScreenEvent -> {
                 val key = PaneKey(device, event.pane)
                 terms.getOrPut(key) { MutableStateFlow(TermViewState(key)) }.update {

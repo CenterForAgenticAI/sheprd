@@ -878,6 +878,9 @@ workspace follows itself, and shows the button only while one holds, so
 **Merge PR** waits for green checks and **Fix this** appears on a conflict,
 even after the agent stopped.
 An app from before these buttons (chat protocol revision 15) leaves them out.
+On iPhone, iPad, and Android these sections open from the chat's **Activity**
+sheet, which starts with what needs you, such as failed checks. There a merge
+button opens the pull request, and buttons with conditions do not show.
 Scripts and other programs add the same sections with `sheprd chat rail add`;
 see [Panels in a chat's right sidebar](cli.md#panels-in-a-chats-right-sidebar).
 
