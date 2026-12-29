@@ -22,6 +22,10 @@ pub struct TranscriptMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activities: Vec<Activity>,
     pub agent: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asleep: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_sleep: Option<u32>,
     /// Accepts guarded delivery from a phone's outbox.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prompt_delivery_v1: bool,
@@ -116,6 +120,8 @@ impl Transcript {
         let Self {
             activities,
             agent,
+            asleep,
+            idle_sleep,
             prompt_delivery_v1,
             runs_commands,
             auth,
@@ -151,6 +157,8 @@ impl Transcript {
         TranscriptMeta {
             activities: activities.clone(),
             agent: agent.clone(),
+            asleep: *asleep,
+            idle_sleep: *idle_sleep,
             prompt_delivery_v1: *prompt_delivery_v1,
             runs_commands: *runs_commands,
             auth: auth.clone(),
@@ -189,6 +197,8 @@ impl Transcript {
         let TranscriptMeta {
             activities,
             agent,
+            asleep,
+            idle_sleep,
             prompt_delivery_v1,
             runs_commands,
             auth,
@@ -222,6 +232,8 @@ impl Transcript {
         } = meta;
         self.activities = activities;
         self.agent = agent;
+        self.asleep = asleep;
+        self.idle_sleep = idle_sleep;
         self.prompt_delivery_v1 = prompt_delivery_v1;
         self.runs_commands = runs_commands;
         self.auth = auth;

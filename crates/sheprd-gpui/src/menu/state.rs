@@ -245,6 +245,8 @@ pub(crate) struct MenuState {
     /// success until the catalog drops the device, so its header pulses
     /// until it disappears; the confirmation closes as soon as it starts.
     pub(crate) removing_devices: std::collections::HashSet<String>,
+    /// What each saved device last said of its own Sheprd app, by endpoint ID.
+    pub(crate) host_apps: std::collections::HashMap<String, super::devices::HostApp>,
     /// Saved devices' pause requests not yet shown by the catalog.
     pub(crate) pauses: super::devices::Pauses,
     pub(super) github_selected: Option<github::Action>,
@@ -545,6 +547,7 @@ impl MenuState {
             github_toasted: Default::default(),
             gitlab: Default::default(),
             azure: Default::default(),
+            host_apps: Default::default(),
             removing_devices: Default::default(),
             pauses: Default::default(),
             github_selected: None,

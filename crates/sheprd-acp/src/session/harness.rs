@@ -385,6 +385,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut transcript = Transcript::new(self.config.agent.clone());
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
+        transcript.idle_sleep = self.transcript.idle_sleep;
         transcript.runs_commands = self.transcript.runs_commands;
         self.inbox = super::inbox::Local::default();
         transcript.inbox = Some(

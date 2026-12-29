@@ -372,7 +372,7 @@ fn control_commands_list_and_explain_themselves_without_the_app() {
         "{commands}"
     );
     usage_error(&["window", "size", "huge"], "Invalid WIDTHxHEIGHT");
-    usage_error(&["app"], "app requires focus|hide|quit");
+    usage_error(&["app"], "app requires start|focus|hide|quit");
     usage_error(&["tab", "focus", "x"], "Invalid ID");
 }
 
