@@ -102,9 +102,8 @@ fn a_screen_is_even_and_within_bounds() {
     assert_eq!(screen_size(1e9, 1e9), (MAX_SIDE, MAX_SIDE));
 }
 
-#[test]
-fn offline_requests_cannot_decode_as_normal_start_or_connect() {
-    let mut spec = Spec {
+fn sandbox_spec() -> Spec {
+    Spec {
         name: "sandbox".into(),
         cpus: 2,
         memory_gib: 2,
@@ -121,7 +120,12 @@ fn offline_requests_cannot_decode_as_normal_start_or_connect() {
         },
         state_file: None,
         resume: false,
-    };
+    }
+}
+
+#[test]
+fn offline_requests_cannot_decode_as_normal_start_or_connect() {
+    let spec = sandbox_spec();
     let boot = Request::StartOffline {
         spec: spec.clone(),
         project: Some(Project {
@@ -145,6 +149,12 @@ fn offline_requests_cannot_decode_as_normal_start_or_connect() {
         "connect_offline_owned"
     );
     round_trip(connect);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn offline_devices_reject_resume_and_macos_guests() {
+    let mut spec = sandbox_spec();
     spec.resume = true;
     assert!(matches!(
         crate::configuration::build_with_devices(&spec, &Devices::Offline(None)),

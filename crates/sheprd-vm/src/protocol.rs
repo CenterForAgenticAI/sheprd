@@ -53,6 +53,7 @@ pub struct Project {
     pub writable: bool,
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Devices {
     Nat,
