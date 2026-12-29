@@ -61,7 +61,8 @@ pub(crate) struct RailReviewers {
 #[derive(Default)]
 pub(crate) struct Reads {
     read: HashMap<Key, Read>,
-    in_flight: HashSet<Key>,
+    /// Whether a review changed while this account was reading it.
+    in_flight: HashMap<Key, bool>,
     /// Repositories nudges report on now.
     covered: BTreeSet<String>,
     /// Reads that began before GitHub accepted a request for review, whose
@@ -179,10 +180,13 @@ impl Reads {
         for (key, read) in &mut self.read {
             read.nudged |= nudge.about_pull(&key.url, "");
         }
+        for (key, changed) in &mut self.in_flight {
+            *changed |= nudge.about_pull(&key.url, "");
+        }
     }
 
     fn due(&self, key: &Key, pace: Pace, now: Instant) -> bool {
-        if self.in_flight.contains(key)
+        if self.in_flight.contains_key(key)
             || self.in_flight.len() >= MAX_IN_FLIGHT
             || pace.refused.is_some()
         {
@@ -206,13 +210,13 @@ impl Reads {
         if let Some(read) = self.read.get_mut(key) {
             read.nudged = false;
         }
-        self.in_flight.insert(key.clone());
+        self.in_flight.insert(key.clone(), false);
     }
 
     /// Keeps what a read of `url` found; a failed one keeps what an earlier
     /// read found, so names do not blink out.
     fn finish(&mut self, key: Key, found: Option<Vec<Reviewer>>, now: Instant) {
-        self.in_flight.remove(&key);
+        let nudged = self.in_flight.remove(&key).unwrap_or_default();
         if self.outdated.remove(&key) {
             return;
         }
@@ -232,6 +236,7 @@ impl Reads {
             at: now,
             nudged: false,
         });
+        read.nudged |= nudged;
         read.at = now;
         read.failed = found.is_none();
         if let Some(found) = found {
@@ -242,7 +247,7 @@ impl Reads {
 
     /// Notes that GitHub asked `login` to review `url`; the name to say it by.
     fn asked(&mut self, key: &Key, login: String) -> String {
-        if self.in_flight.contains(key) {
+        if self.in_flight.contains_key(key) {
             self.outdated.insert(key.clone());
         }
         let Some(read) = self.read.get_mut(key) else {

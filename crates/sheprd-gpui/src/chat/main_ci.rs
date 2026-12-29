@@ -4,7 +4,9 @@
 //! sees whether `main` is green without opening GitHub. Read in the
 //! background, per checkout, more often while checks still run.
 
-use crate::{SheprdWindow, i18n::fl, notifications::safe_text, shared_reads::Shared};
+use crate::{
+    SheprdWindow, i18n::fl, notifications::safe_text, nudges::Pending, shared_reads::Shared,
+};
 use gpui::Context;
 use sheprd_chat_protocol::{
     github_calls::{self, Pace},
@@ -41,7 +43,7 @@ struct Entry {
     checks: Option<Rc<BranchChecks>>,
     /// When the last read finished, or `None` before the first.
     read: Option<Instant>,
-    in_flight: bool,
+    in_flight: Option<Pending>,
     failed: bool,
     /// A nudge says the branch or its checks changed since the last read
     /// began.
@@ -52,7 +54,7 @@ struct Entry {
 
 impl Entry {
     fn due(&self, covered: &BTreeSet<String>, pace: Pace, now: Instant) -> bool {
-        if self.in_flight
+        if self.in_flight.is_some()
             || pace.refused.is_some()
             || self.cooldown.is_some_and(|until| now < until)
         {
@@ -305,7 +307,7 @@ impl Reads {
             let oldest = self
                 .entries
                 .iter()
-                .filter(|(_, entry)| !entry.in_flight)
+                .filter(|(_, entry)| entry.in_flight.is_none())
                 .min_by_key(|(_, entry)| entry.read)
                 .map(|(key, _)| key.clone());
             match oldest {
@@ -316,7 +318,7 @@ impl Reads {
             }
         }
         let entry = self.entries.entry(cwd.to_owned()).or_default();
-        entry.in_flight = true;
+        entry.in_flight = Some(Pending::default());
         entry.nudged = false;
         true
     }
@@ -328,17 +330,17 @@ impl Reads {
             return;
         }
         self.nudged = seq;
+        if matches!(nudge.target(), Target::Pull(_)) {
+            return;
+        }
         for entry in self.entries.values_mut() {
-            entry.nudged |= entry.checks.as_ref().is_some_and(|checks| {
-                of_repository(&checks.runs_url, nudge.repo())
-                    && match nudge.target() {
-                        Target::Branch(branch) => {
-                            nudge.kind() == Kind::Base && *branch == checks.branch
-                        }
-                        Target::Head(head) => head.eq_ignore_ascii_case(&checks.oid),
-                        Target::Pull(_) => false,
-                    }
-            });
+            entry.nudged |= entry
+                .checks
+                .as_ref()
+                .is_some_and(|checks| concerns(checks, nudge));
+            if let Some(pending) = &mut entry.in_flight {
+                pending.remember(nudge);
+            }
         }
     }
 
@@ -351,12 +353,15 @@ impl Reads {
         now: Instant,
     ) -> bool {
         let entry = self.entries.entry(cwd.to_owned()).or_default();
-        entry.in_flight = false;
+        let pending = entry.in_flight.take();
         entry.read = Some(now);
         entry.cooldown = cooldown.and_then(|wait| now.checked_add(wait));
         match result {
             Ok(checks) => {
                 entry.failed = false;
+                if let (Some(pending), Some(checks)) = (pending, &checks) {
+                    entry.nudged |= pending.any(|event| concerns(checks, event));
+                }
                 entry.checks = checks.map(Rc::new);
                 self.revision = self.revision.wrapping_add(1);
             }
@@ -369,6 +374,15 @@ impl Reads {
         }
         true
     }
+}
+
+fn concerns(checks: &BranchChecks, nudge: &Nudge) -> bool {
+    of_repository(&checks.runs_url, nudge.repo())
+        && match nudge.target() {
+            Target::Branch(branch) => nudge.kind() == Kind::Base && *branch == checks.branch,
+            Target::Head(head) => head.eq_ignore_ascii_case(&checks.oid),
+            Target::Pull(_) => false,
+        }
 }
 
 impl SheprdWindow {

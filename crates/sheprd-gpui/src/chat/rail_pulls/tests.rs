@@ -89,6 +89,29 @@ fn a_panel_names_the_pull_requests_its_buttons_merge_or_wait_for() {
 }
 
 #[test]
+fn the_first_read_matches_events_against_the_returned_head() {
+    use sheprd_chat_protocol::nudge::{Kind, Target};
+    let now = Instant::now();
+    let mut pr = fixture().unwrap();
+    pr.head_ref_oid = "a".repeat(40);
+    for (target, matches) in [
+        (Target::Pull(8), true),
+        (Target::Pull(9), false),
+        (Target::Head(pr.head_ref_oid.clone()), true),
+        (Target::Head("b".repeat(40)), false),
+    ] {
+        let mut pulls = RailPulls::default();
+        let key = key(URL);
+        pulls.start(&key);
+        let event = Nudge::new("example/project", Kind::Checks, target).unwrap();
+        pulls.nudge(1, &event);
+        pulls.finish(key.clone(), Some(&pr), now);
+        assert!(!pulls.due(&key, true, now));
+        assert_eq!(pulls.due(&key, true, now + nudge::FLOOR), matches);
+    }
+}
+
+#[test]
 fn a_nudge_reads_sooner_but_not_after_a_failure() {
     use sheprd_chat_protocol::nudge::{Kind, Target};
     let mut pulls = RailPulls::default();

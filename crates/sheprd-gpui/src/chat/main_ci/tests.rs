@@ -120,6 +120,22 @@ fn details_no_longer_wanting_ci_stops_its_reads() {
 }
 
 #[test]
+fn a_check_during_the_first_read_matches_the_returned_commit() {
+    use sheprd_chat_protocol::nudge::{FLOOR, Kind, Nudge, Target};
+    let now = Instant::now();
+    let mut ci = Reads::default();
+    assert!(ci.start("/repo", Pace::default(), now));
+    let mut checks = branch_fixture("main", &[("build", Outcome::Pending)]);
+    checks.runs_url = "https://github.com/org/app/actions".into();
+    checks.oid = "a".repeat(40);
+    let event = Nudge::new("org/app", Kind::Checks, Target::Head(checks.oid.clone())).unwrap();
+    ci.nudge(1, &event);
+    ci.finish("/repo", Ok(Some(checks)), None, now);
+    assert!(!ci.due("/repo", now));
+    assert!(ci.due("/repo", now + FLOOR));
+}
+
+#[test]
 fn a_nudge_about_the_branch_reads_sooner_but_not_after_a_failure() {
     use sheprd_chat_protocol::nudge::{FLOOR, Kind, Nudge, Target};
     let now = Instant::now();

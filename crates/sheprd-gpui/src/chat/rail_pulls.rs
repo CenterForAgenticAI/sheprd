@@ -12,6 +12,7 @@ use crate::{
     SheprdWindow,
     chat::chats::ChatPane,
     github::{Server, ServerToken},
+    nudges::Pending,
     pull_request::{MergeState, PullRequest, State},
 };
 use gpui::Context;
@@ -22,7 +23,7 @@ use sheprd_chat_protocol::{
 };
 use std::{
     cell::Ref,
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     time::{Duration, Instant},
 };
 
@@ -72,7 +73,7 @@ impl Key {
 #[derive(Default)]
 pub(crate) struct RailPulls {
     read: HashMap<Key, Read>,
-    in_flight: HashSet<Key>,
+    in_flight: HashMap<Key, Pending>,
     /// Repositories nudges report on now.
     covered: BTreeSet<String>,
     /// The last nudge taken, as every window passes on each.
@@ -112,7 +113,7 @@ impl RailPulls {
     /// [`Self::due`] at the pace the allowance of the account that reads
     /// `key` lets its timer go.
     fn due_at(&self, key: &Key, answered: bool, pace: Pace, now: Instant) -> bool {
-        if self.in_flight.contains(key)
+        if self.in_flight.contains_key(key)
             || self.in_flight.len() >= MAX_IN_FLIGHT
             || pace.refused.is_some()
         {
@@ -137,7 +138,7 @@ impl RailPulls {
         if let Some(read) = self.read.get_mut(key) {
             read.nudged = false;
         }
-        self.in_flight.insert(key.clone());
+        self.in_flight.insert(key.clone(), Pending::default());
     }
 
     /// Reads the pull request nudge number `seq` is about again soon.
@@ -149,6 +150,12 @@ impl RailPulls {
         for (key, read) in &mut self.read {
             read.nudged |= nudge.about_pull(&key.url, &read.head);
         }
+        // The first read has no cached head, and a refresh may return a new one.
+        if !matches!(nudge.target(), nudge::Target::Branch(_)) {
+            for pending in self.in_flight.values_mut() {
+                pending.remember(nudge);
+            }
+        }
     }
 
     /// Notes that a read of `key` ended and what it `found`, which the
@@ -159,7 +166,9 @@ impl RailPulls {
         let undecided = found
             .is_some_and(|pr| pr.merge_state_status == MergeState::Unknown || pr.awaits_status());
         let found = found.map(|pr| matches!(pr.state, State::Merged | State::Closed));
-        self.in_flight.remove(&key);
+        let nudged = self.in_flight.remove(&key).is_some_and(|pending| {
+            pending.any(|event| event.about_pull(&key.url, head.as_deref().unwrap_or_default()))
+        });
         if !self.read.contains_key(&key)
             && self.read.len() >= MAX_KEPT
             && let Some(oldest) = self
@@ -177,6 +186,7 @@ impl RailPulls {
             nudged: false,
             undecided,
         });
+        read.nudged |= nudged;
         read.at = now;
         // A failed read waits to retry, so a dropped answer it cannot
         // restore is not asked for on every tick.

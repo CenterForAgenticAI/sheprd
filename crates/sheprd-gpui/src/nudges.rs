@@ -9,6 +9,28 @@ use crate::SheprdWindow;
 use sheprd_chat_protocol::nudge::{Nudge, Reader};
 use std::{collections::BTreeSet, time::Instant};
 
+/// Events received while a read is discovering its repository or commit.
+/// If more arrive than the journal keeps, schedule one refresh to catch up.
+#[derive(Default)]
+pub(crate) struct Pending {
+    events: Vec<Nudge>,
+    overflow: bool,
+}
+
+impl Pending {
+    pub(crate) fn remember(&mut self, event: &Nudge) {
+        if self.events.len() < sheprd_chat_protocol::nudge::KEPT {
+            self.events.push(event.clone());
+        } else {
+            self.overflow = true;
+        }
+    }
+
+    pub(crate) fn any(self, matches: impl FnMut(&Nudge) -> bool) -> bool {
+        self.overflow || self.events.iter().any(matches)
+    }
+}
+
 /// The nudges the automation daemon leaves on this computer. Tests read none.
 pub(crate) fn reader() -> Reader {
     if cfg!(test) {

@@ -76,7 +76,7 @@ pub struct Budget {
 #[derive(Debug)]
 pub(super) struct Log {
     path: PathBuf,
-    read_to: Option<u64>,
+    cursor: Cursor,
     next: Option<Instant>,
     pub(super) budget: Budget,
 }
@@ -85,7 +85,7 @@ impl Log {
     pub(super) fn new(dir: &Path) -> Self {
         Self {
             path: dir.join(FILE),
-            read_to: None,
+            cursor: Cursor::default(),
             next: None,
             budget: Budget::default(),
         }
@@ -98,7 +98,6 @@ impl Log {
             return false;
         }
         self.next = Some(now + LOOK_EVERY);
-        let before = self.read_to;
         // Only callers using gh need to read its sign-in file.
         let switched = identity().is_some_and(|id| {
             let changed = self.budget.identity.as_ref() != Some(&id);
@@ -106,20 +105,20 @@ impl Log {
             changed
         });
         // One that cannot be read says nothing new.
-        let _ = self.read();
-        switched || self.read_to != before
+        self.read().unwrap_or(false) || switched
     }
 
-    fn read(&mut self) -> std::io::Result<()> {
-        let length = fs::metadata(&self.path)?.len();
-        // Shorter than what was read: another log was begun.
-        let from = self.read_to.filter(|read| *read <= length);
-        if from == Some(length) {
-            return Ok(());
-        }
-        let oldest = length.saturating_sub(MAX_READ);
-        let start = from.unwrap_or(0).max(oldest);
+    fn read(&mut self) -> std::io::Result<bool> {
+        // A rename can happen at any time. Identify and read the same handle.
         let mut file = fs::File::open(&self.path)?;
+        let meta = file.metadata()?;
+        let start = self.cursor.start(&meta);
+        if start == meta.len() {
+            if start == 0 {
+                self.cursor = Cursor::default();
+            }
+            return Ok(false);
+        }
         file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::new();
         file.take(MAX_READ).read_to_end(&mut bytes)?;
@@ -128,14 +127,77 @@ impl Log {
             .iter()
             .rposition(|byte| *byte == b'\n')
             .map_or(0, |end| end + 1);
-        for line in bytes[..whole].split(|byte| *byte == b'\n') {
+        bytes.truncate(whole);
+        let new = self.cursor.advance(&meta, start, &bytes);
+        for line in new.split(|byte| *byte == b'\n') {
             // The first may be cut, and a later version's may not parse.
             if let Ok(call) = serde_json::from_slice::<Call>(line) {
                 self.budget.take(&call);
             }
         }
-        self.read_to = Some(start + whole as u64);
-        Ok(())
+        Ok(!new.is_empty())
+    }
+}
+
+/// An offset is meaningful only in the file that supplied it. A replacement
+/// may already be as long as the old log when the next poll runs.
+#[cfg(unix)]
+#[derive(Debug, Default)]
+struct Cursor {
+    device: u64,
+    inode: u64,
+    offset: u64,
+}
+
+#[cfg(unix)]
+impl Cursor {
+    fn start(&self, meta: &fs::Metadata) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        let oldest = meta.len().saturating_sub(MAX_READ);
+        if self.device == meta.dev() && self.inode == meta.ino() && self.offset <= meta.len() {
+            self.offset.max(oldest)
+        } else {
+            oldest
+        }
+    }
+
+    fn advance<'a>(&mut self, meta: &fs::Metadata, start: u64, bytes: &'a [u8]) -> &'a [u8] {
+        use std::os::unix::fs::MetadataExt;
+        self.device = meta.dev();
+        self.inode = meta.ino();
+        self.offset = start + bytes.len() as u64;
+        bytes
+    }
+}
+
+/// Without a stable file ID, compare the overlapping part of the bounded
+/// tail. Windows can preserve creation times across a rename and recreate.
+#[cfg(not(unix))]
+#[derive(Debug, Default)]
+struct Cursor {
+    start: u64,
+    previous: Vec<u8>,
+}
+
+#[cfg(not(unix))]
+impl Cursor {
+    fn start(&self, meta: &fs::Metadata) -> u64 {
+        meta.len().saturating_sub(MAX_READ)
+    }
+
+    fn advance<'a>(&mut self, _: &fs::Metadata, start: u64, bytes: &'a [u8]) -> &'a [u8] {
+        let overlap = start
+            .checked_sub(self.start)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .and_then(|offset| self.previous.get(offset..))
+            .unwrap_or_default();
+        let new = bytes.strip_prefix(overlap).unwrap_or(bytes);
+        if start != self.start || !new.is_empty() || bytes.len() != self.previous.len() {
+            self.start = start;
+            self.previous.clear();
+            self.previous.extend_from_slice(bytes);
+        }
+        new
     }
 }
 

@@ -191,6 +191,27 @@ fn a_reader_follows_the_log_past_a_half_written_line_and_a_new_log() {
 }
 
 #[test]
+fn rotation_keeps_refusals_at_the_start_of_an_equal_or_longer_log() {
+    for longer in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let mut log = followed(dir.path(), &[call("mona", 0, NOW + MINUTE)]);
+        let old_len = fs::metadata(&path).unwrap().len();
+        fs::rename(&path, dir.path().join(OLDER)).unwrap();
+        append(dir.path(), &call("octo", 0, NOW + MINUTE)).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), old_len);
+        if longer {
+            append(dir.path(), &call("another", 3000, NOW + MINUTE)).unwrap();
+        }
+        let now = Instant::now() + budget::LOOK_EVERY;
+        assert!(log.poll(now, || None));
+        assert!(log.budget.pace(Some("octo"), NOW).refused.is_some());
+        assert!(log.budget.pace(Some("mona"), NOW).refused.is_some());
+        assert!(!log.poll(now + budget::LOOK_EVERY, || None));
+    }
+}
+
+#[test]
 fn totals_add_up_each_feature_since_a_time() {
     let dir = tempfile::tempdir().unwrap();
     let mut old = call("mona", 4000, NOW);

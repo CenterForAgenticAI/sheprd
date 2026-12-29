@@ -85,7 +85,7 @@ fn a_read_from_before_the_request_does_not_undo_it() {
     let mut reviewers = Reads::default();
     let before = || Some(vec![reviewer("maya", Verdict::ChangesRequested)]);
     reviewers.finish(key(URL), before(), now);
-    reviewers.in_flight.insert(key(URL));
+    reviewers.start(&key(URL));
     assert_eq!(reviewers.asked(&key(URL), "maya".into()), "maya");
     reviewers.finish(key(URL), before(), now);
     assert_eq!(reviewers.get(&key(URL))[0].verdict, Verdict::Waiting);
@@ -95,7 +95,7 @@ fn a_read_from_before_the_request_does_not_undo_it() {
     );
 
     // One that began after it is the newer answer.
-    reviewers.in_flight.insert(key(URL));
+    reviewers.start(&key(URL));
     reviewers.finish(key(URL), before(), now + EVERY);
     assert_eq!(
         reviewers.get(&key(URL))[0].verdict,
@@ -128,6 +128,30 @@ fn webhooks_replace_the_timer_and_a_review_is_read_at_once() {
         !reviewers.due(&key(URL), Pace::default(), now + EVERY),
         "read once for it"
     );
+}
+
+#[test]
+fn a_review_during_the_first_read_schedules_one_refresh_only_for_that_pull() {
+    use sheprd_chat_protocol::nudge::{Kind, Target};
+    let now = Instant::now();
+    let mut reads = Reads::default();
+    let first = key(URL);
+    let other = key("https://github.com/example/project/pull/9");
+    reads.cover(&BTreeSet::from(["example/project".into()]));
+    reads.start(&first);
+    reads.start(&other);
+    let event = Nudge::new("example/project", Kind::Review, Target::Pull(8)).unwrap();
+    reads.nudge(1, &event);
+    reads.finish(first.clone(), Some(Vec::new()), now);
+    reads.finish(other.clone(), Some(Vec::new()), now);
+    let soon = now + nudge::FLOOR;
+    assert!(!reads.due(&first, Pace::default(), now));
+    assert!(reads.due(&first, Pace::default(), soon));
+    assert!(!reads.due(&other, Pace::default(), soon));
+    reads.start(&first);
+    reads.nudge(1, &event);
+    reads.finish(first.clone(), Some(Vec::new()), soon);
+    assert!(!reads.due(&first, Pace::default(), soon + EVERY));
 }
 
 #[test]
