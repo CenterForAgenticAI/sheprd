@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use sheprd_chat_protocol::{
-    ClientMessage, Command, CommandId, Entry, EntryId, EntryKind, OutlineGap, OutlineTurn, outline,
+    ClientMessage, Command, CommandId, Entry, EntryId, EntryKind, OutlineGap, OutlineTurn,
+    Transcript, outline,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -83,8 +84,21 @@ impl Outline {
         asked
     }
 
-    /// `entries` are about to lose those before `before`: their prompts stay.
-    pub(super) fn keep(&mut self, entries: &[Entry], before: EntryId) {
+    /// History pages carry entries without brief metadata. Keep the authorship
+    /// already reported for those entries by the saved outline.
+    pub(super) fn loaded(&self, transcript: &Transcript, entries: &[Entry]) -> Vec<OutlineTurn> {
+        outline::turns_with_briefs(entries, |id, _| {
+            transcript.brief(id).is_some()
+                || self
+                    .turns
+                    .get(&id)
+                    .is_some_and(|turn| turn.personal == Some(false))
+        })
+    }
+
+    /// The transcript is about to lose those before `before`: their prompts stay.
+    pub(super) fn keep(&mut self, transcript: &Transcript, before: EntryId) {
+        let entries = &transcript.entries;
         let end = entries.partition_point(|entry| entry.id < before);
         // A long turn drops many entries and no prompt.
         let Some(first) = entries[..end]
@@ -94,7 +108,7 @@ impl Outline {
             return;
         };
         self.turns.extend(
-            outline::turns(&entries[first..])
+            self.loaded(transcript, &entries[first..])
                 .into_iter()
                 .take_while(|turn| turn.id < before)
                 .map(|turn| (turn.id, turn)),
