@@ -1,45 +1,95 @@
 use super::*;
 
+fn key(source: Source, server: Option<&str>, repo: Repo) -> Option<RepoKey> {
+    Some(RepoKey {
+        source,
+        server: server.map(str::to_owned),
+        repo,
+    })
+}
+
+fn json(body: &str) -> Option<RepoKey> {
+    extract_repository(body.as_bytes(), false)
+}
+
 #[test]
-fn extracts_github_gitlab_id_and_form_repositories() {
+fn reads_the_repository_each_service_sends() {
+    let name = |name: &str| Repo::Name(name.to_owned());
+    // GitHub, Gitea and Forgejo.
     assert_eq!(
-        extract_repository(br#"{"repository":{"id":42,"full_name":"Org/App"}}"#, false),
-        Some(RepoKey::Name("org/app".to_owned()))
-    );
-    assert_eq!(
-        extract_repository(
-            br#"{"repository":{"id":"uuid-string","full_name":"Team/Repo"}}"#,
-            false
+        json(
+            r#"{"repository":{"id":42,"full_name":"Org/App","owner":{"id":7,"html_url":"https://other"},"html_url":"https://GitHub.com/Org/App"}}"#
         ),
-        Some(RepoKey::Name("team/repo".to_owned()))
+        key(Source::Repository, Some("github.com"), Repo::Id(42))
     );
+    // GitLab, whose `repository` identifies nothing.
     assert_eq!(
-        extract_repository(br#"{"repository":{"id":99}}"#, false),
-        Some(RepoKey::Id(99))
-    );
-    assert_eq!(
-        extract_repository(
-            br#"{"project":{"path_with_namespace":"Group/Sub/Proj"}}"#,
-            false
+        json(
+            r#"{"project":{"id":42,"path_with_namespace":"Group/Sub/Proj","web_url":"https://git.example:8443/group/sub/proj"},"repository":{"name":"Proj","homepage":"https://git.example"}}"#
         ),
-        Some(RepoKey::Name("group/sub/proj".to_owned()))
+        key(Source::Project, Some("git.example:8443"), Repo::Id(42))
+    );
+    // Bitbucket.
+    assert_eq!(
+        json(r#"{"repository":{"uuid":"{AB-12}","full_name":"Team/Repo"}}"#),
+        key(Source::Repository, None, Repo::Uuid("{ab-12}".to_owned()))
+    );
+    // Anything else, by name.
+    assert_eq!(
+        json(r#"{"repository":{"id":"text","full_name":"Team/Repo"}}"#),
+        key(Source::Repository, None, name("team/repo"))
     );
     assert_eq!(
         extract_repository(
             b"other=1&payload=%7B%22repository%22%3A%7B%22full_name%22%3A%22Org%2FApp%22%7D%7D",
             true
         ),
-        Some(RepoKey::Name("org/app".to_owned()))
+        key(Source::Repository, None, name("org/app"))
+    );
+}
+
+#[test]
+fn a_body_that_names_no_repository_is_not_an_error() {
+    for body in [
+        r#"{"zen":"keep it logically awesome"}"#,
+        r#"{"repository":null}"#,
+        r#"{"repository":["a"],"project":-1.5}"#,
+        r#"{"repository":{"id":-1,"full_name":{"a":[1]},"html_url":"no address"}}"#,
+        r#"["not","an","object"]"#,
+        "not json",
+    ] {
+        assert_eq!(json(body), None, "{body}");
+    }
+    let huge = format!(r#"{{"repository":{{"full_name":"{}"}}}}"#, "a".repeat(300));
+    assert_eq!(json(&huge), None);
+}
+
+#[test]
+fn services_do_not_share_repositories_and_a_rename_is_not_a_new_one() {
+    let webhooks = Webhooks::default();
+    let hash = |body: &str| webhooks.hash_repository(body.as_bytes(), false);
+    let github = hash(
+        r#"{"repository":{"id":1,"full_name":"org/app","html_url":"https://github.com/org/app"}}"#,
+    );
+    assert!(github.is_some());
+    for other in [
+        r#"{"project":{"id":1,"path_with_namespace":"org/app","web_url":"https://gitlab.com/org/app"}}"#,
+        r#"{"repository":{"id":1,"full_name":"org/app","html_url":"https://github.example/org/app"}}"#,
+        r#"{"repository":{"id":2,"full_name":"org/app","html_url":"https://github.com/org/app"}}"#,
+    ] {
+        assert_ne!(github, hash(other), "{other}");
+    }
+    // Without an address, the service still tells them apart.
+    assert_ne!(
+        hash(r#"{"repository":{"full_name":"org/app"}}"#),
+        hash(r#"{"project":{"path_with_namespace":"org/app"}}"#)
     );
     assert_eq!(
-        extract_repository(br#"{"zen":"keep it logically awesome"}"#, false),
-        None
+        github,
+        hash(
+            r#"{"repository":{"id":1,"full_name":"new/name","html_url":"https://github.com/new/name"}}"#
+        )
     );
-    assert_eq!(extract_repository(br#"{"repository":null}"#, false), None);
-    assert_eq!(extract_repository(br#"["not","an","object"]"#, false), None);
-    assert_eq!(extract_repository(b"not json", false), None);
-    let huge = format!(r#"{{"repository":{{"full_name":"{}"}}}}"#, "a".repeat(300));
-    assert_eq!(extract_repository(huge.as_bytes(), false), None);
 }
 
 #[test]

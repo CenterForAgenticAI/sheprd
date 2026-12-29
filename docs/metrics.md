@@ -291,7 +291,9 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
   listener (200 or 202); webhooks sent through a web zone stay inside TLS and
   are counted only in `relay_web_*`. The distinct host and repository counts
   start again at each restart, hold at most 131,072 entries as keyed hashes in
-  memory, and never expose a route or repository name.
+  memory, and never expose a route or repository name. A repository is told
+  apart by its server and ID, so a rename does not count it again; one sent
+  without an ID goes by its name.
 
 ### Push relay metrics
 

@@ -9,11 +9,12 @@ use crate::{
     RouteId,
     ops::metrics::{family, single},
 };
-use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::{
     collections::{HashMap, HashSet},
     fmt::{self, Write as _},
     hash::{BuildHasher as _, Hash, RandomState},
+    marker::PhantomData,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -25,8 +26,9 @@ use std::{
 pub(crate) const MAX_TRACKED: usize = 131_072;
 pub(crate) const DAY_S: u64 = 24 * 60 * 60;
 pub(crate) const WEEK_S: u64 = 7 * DAY_S;
-/// Maximum byte length of a repository name read from a webhook payload.
-const MAX_REPO_NAME: usize = 256;
+/// Maximum byte length of a repository name, or a server's host name, read from
+/// a webhook payload.
+const MAX_NAME: usize = 256;
 
 /// Counts for one distinct-entity tracker at a point in time.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -134,11 +136,31 @@ impl fmt::Debug for Webhooks {
     }
 }
 
-/// Canonical repository identifier extracted from a webhook body before hashing.
+/// A repository named in a webhook body, before hashing. IDs and names are
+/// only unique within one server, so the server is part of it.
 #[derive(Debug, Eq, Hash, PartialEq)]
-enum RepoKey {
-    Name(String),
+struct RepoKey {
+    source: Source,
+    /// The host in the repository's web address, if the body gives one.
+    server: Option<String>,
+    repo: Repo,
+}
+
+/// The object that named the repository: GitLab sends `project`, the others
+/// `repository`.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Source {
+    Repository,
+    Project,
+}
+
+/// What stays the same when a repository is renamed or moved comes first.
+#[derive(Debug, Eq, Hash, PartialEq)]
+enum Repo {
     Id(u64),
+    /// Bitbucket's, which sends no numeric ID.
+    Uuid(String),
+    Name(String),
 }
 
 impl Webhooks {
@@ -254,377 +276,206 @@ fn decode_form_payload(body: &[u8]) -> Option<Vec<u8>> {
 
 fn parse_repository(json: &[u8]) -> Option<RepoKey> {
     let mut deserializer = serde_json::Deserializer::from_slice(json);
-    let found = PayloadSeed.deserialize(&mut deserializer).ok()?;
+    let Object(found) = Object::<Found>::deserialize(&mut deserializer).ok()?;
     found.into_key()
 }
 
+/// The repository of each kind of object a body may hold.
 #[derive(Default)]
-struct FoundRepo {
-    full_name: Option<String>,
-    id: Option<u64>,
-    project_path: Option<String>,
+struct Found {
+    repository: Named,
+    project: Named,
 }
 
-impl FoundRepo {
+impl Found {
+    /// GitLab sends a `repository` too, without anything that identifies it.
     fn into_key(self) -> Option<RepoKey> {
-        if let Some(name) = self.full_name.or(self.project_path) {
-            return Some(RepoKey::Name(name));
-        }
-        self.id.map(RepoKey::Id)
+        self.repository
+            .into_key(Source::Repository)
+            .or_else(|| self.project.into_key(Source::Project))
     }
 }
 
-fn normalize_name(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_REPO_NAME {
-        return None;
-    }
-    Some(trimmed.to_lowercase())
-}
-
-struct PayloadSeed;
-
-impl<'de> DeserializeSeed<'de> for PayloadSeed {
-    type Value = FoundRepo;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        struct TopVisitor;
-        impl<'de> Visitor<'de> for TopVisitor {
-            type Value = FoundRepo;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON object")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut found = FoundRepo::default();
-                while let Some(key) = map.next_key::<FieldKey>()? {
-                    match key {
-                        FieldKey::Repository => {
-                            let repo = map.next_value::<RepoObj>()?;
-                            if repo.full_name.is_some() {
-                                found.full_name = repo.full_name;
-                            }
-                            if repo.id.is_some() {
-                                found.id = repo.id;
-                            }
-                        }
-                        FieldKey::Project => {
-                            let project = map.next_value::<ProjectObj>()?;
-                            if project.path_with_namespace.is_some() {
-                                found.project_path = project.path_with_namespace;
-                            }
-                        }
-                        FieldKey::Other => {
-                            let _ = map.next_value::<IgnoredAny>()?;
-                        }
-                    }
-                }
-                Ok(found)
-            }
-
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(FoundRepo::default())
-            }
-            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(FoundRepo::default())
-            }
-            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(FoundRepo::default())
-            }
-            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(FoundRepo::default())
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(FoundRepo::default())
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(FoundRepo::default())
-            }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(FoundRepo::default())
-            }
-        }
-        deserializer.deserialize_any(TopVisitor)
-    }
-}
-
-enum FieldKey {
-    Repository,
-    Project,
-    Other,
-}
-
-impl<'de> Deserialize<'de> for FieldKey {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct KeyVisitor;
-        impl Visitor<'_> for KeyVisitor {
-            type Value = FieldKey;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a key")
-            }
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(match value {
-                    "repository" => FieldKey::Repository,
-                    "project" => FieldKey::Project,
-                    _ => FieldKey::Other,
-                })
-            }
-        }
-        deserializer.deserialize_str(KeyVisitor)
-    }
-}
-
+/// What one `repository` or `project` object says of itself.
 #[derive(Default)]
-struct RepoObj {
-    full_name: Option<String>,
+struct Named {
     id: Option<u64>,
+    uuid: Option<Name>,
+    name: Option<Name>,
+    server: Option<Server>,
 }
 
-impl<'de> Deserialize<'de> for RepoObj {
+impl Named {
+    fn into_key(self, source: Source) -> Option<RepoKey> {
+        let repo = self
+            .id
+            .map(Repo::Id)
+            .or(self.uuid.map(|uuid| Repo::Uuid(uuid.0)))
+            .or(self.name.map(|name| Repo::Name(name.0)))?;
+        Some(RepoKey {
+            source,
+            server: self.server.map(|server| server.0),
+            repo,
+        })
+    }
+}
+
+/// Reads the fields it wants of a JSON object into a `Self`, skipping the
+/// rest without keeping them. Any other JSON value reads as the default.
+trait Fields: Default {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error>;
+}
+
+impl Fields for Found {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error> {
+        match key {
+            "repository" => self.repository = map.next_value::<Object<Named>>()?.0,
+            "project" => self.project = map.next_value::<Object<Named>>()?.0,
+            _ => {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Fields for Named {
+    fn field<'de, A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error> {
+        match key {
+            "id" => self.id = map.next_value::<Scalar<u64>>()?.0,
+            "uuid" => self.uuid = map.next_value::<Scalar<Name>>()?.0,
+            "full_name" | "path_with_namespace" => {
+                self.name = map.next_value::<Scalar<Name>>()?.0;
+            }
+            "html_url" | "web_url" => self.server = map.next_value::<Scalar<Server>>()?.0,
+            _ => {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Object<T>(T);
+
+impl<'de, T: Fields> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct RepoVisitor;
-        impl<'de> Visitor<'de> for RepoVisitor {
-            type Value = RepoObj;
+        struct ObjectVisitor<T>(PhantomData<T>);
+        impl<'de, T: Fields> Visitor<'de> for ObjectVisitor<T> {
+            type Value = Object<T>;
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a repository object")
+                formatter.write_str("any JSON value")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut repo = RepoObj::default();
-                while let Some(key) = map.next_key::<RepoField>()? {
-                    match key {
-                        RepoField::FullName => {
-                            if let Some(name) = map.next_value::<OptName>()?.0 {
-                                repo.full_name = Some(name);
-                            }
-                        }
-                        RepoField::Id => {
-                            if let Some(id) = map.next_value::<OptU64>()?.0 {
-                                repo.id = Some(id);
-                            }
-                        }
-                        RepoField::Other => {
-                            let _ = map.next_value::<IgnoredAny>()?;
-                        }
-                    }
+                let mut found = T::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    found.field(&key, &mut map)?;
                 }
-                Ok(repo)
+                Ok(Object(found))
             }
             fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(RepoObj::default())
+                Ok(Object(T::default()))
             }
             fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(RepoObj::default())
+                Ok(Object(T::default()))
             }
             fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(RepoObj::default())
+                Ok(Object(T::default()))
             }
             fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(RepoObj::default())
+                Ok(Object(T::default()))
             }
             fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(RepoObj::default())
+                Ok(Object(T::default()))
             }
             fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(RepoObj::default())
+                Ok(Object(T::default()))
             }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(RepoObj::default())
+                Ok(Object(T::default()))
             }
         }
-        deserializer.deserialize_any(RepoVisitor)
+        deserializer.deserialize_any(ObjectVisitor(PhantomData))
     }
 }
 
-enum RepoField {
-    FullName,
-    Id,
-    Other,
+/// A value read from one JSON string or unsigned integer.
+trait Read: Sized {
+    fn from_text(_: &str) -> Option<Self> {
+        None
+    }
+    fn from_number(_: u64) -> Option<Self> {
+        None
+    }
 }
 
-impl<'de> Deserialize<'de> for RepoField {
+impl Read for u64 {
+    fn from_number(number: u64) -> Option<Self> {
+        Some(number)
+    }
+}
+
+/// A trimmed, lowercase name of at most [`MAX_NAME`] bytes.
+struct Name(String);
+
+impl Read for Name {
+    fn from_text(text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty() && text.len() <= MAX_NAME).then(|| Self(text.to_lowercase()))
+    }
+}
+
+/// The host, and port if any, of a web address.
+struct Server(String);
+
+impl Read for Server {
+    fn from_text(text: &str) -> Option<Self> {
+        let (_, rest) = text.trim().split_once("://")?;
+        let host = rest.split(['/', '?', '#']).next()?;
+        Name::from_text(host).map(|host| Self(host.0))
+    }
+}
+
+/// `None` for any JSON value that `T` does not read.
+struct Scalar<T>(Option<T>);
+
+impl<'de, T: Read> Deserialize<'de> for Scalar<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct KeyVisitor;
-        impl Visitor<'_> for KeyVisitor {
-            type Value = RepoField;
+        struct ScalarVisitor<T>(PhantomData<T>);
+        impl<'de, T: Read> Visitor<'de> for ScalarVisitor<T> {
+            type Value = Scalar<T>;
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a repository field")
+                formatter.write_str("any JSON value")
             }
             fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(match value {
-                    "full_name" => RepoField::FullName,
-                    "id" => RepoField::Id,
-                    _ => RepoField::Other,
-                })
-            }
-        }
-        deserializer.deserialize_str(KeyVisitor)
-    }
-}
-
-#[derive(Default)]
-struct ProjectObj {
-    path_with_namespace: Option<String>,
-}
-
-impl<'de> Deserialize<'de> for ProjectObj {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ProjectVisitor;
-        impl<'de> Visitor<'de> for ProjectVisitor {
-            type Value = ProjectObj;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a project object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut project = ProjectObj::default();
-                while let Some(key) = map.next_key::<ProjectField>()? {
-                    match key {
-                        ProjectField::PathWithNamespace => {
-                            if let Some(name) = map.next_value::<OptName>()?.0 {
-                                project.path_with_namespace = Some(name);
-                            }
-                        }
-                        ProjectField::Other => {
-                            let _ = map.next_value::<IgnoredAny>()?;
-                        }
-                    }
-                }
-                Ok(project)
-            }
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(ProjectObj::default())
-            }
-            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(ProjectObj::default())
-            }
-            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(ProjectObj::default())
-            }
-            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(ProjectObj::default())
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(ProjectObj::default())
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(ProjectObj::default())
-            }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(ProjectObj::default())
-            }
-        }
-        deserializer.deserialize_any(ProjectVisitor)
-    }
-}
-
-enum ProjectField {
-    PathWithNamespace,
-    Other,
-}
-
-impl<'de> Deserialize<'de> for ProjectField {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct KeyVisitor;
-        impl Visitor<'_> for KeyVisitor {
-            type Value = ProjectField;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a project field")
-            }
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(match value {
-                    "path_with_namespace" => ProjectField::PathWithNamespace,
-                    _ => ProjectField::Other,
-                })
-            }
-        }
-        deserializer.deserialize_str(KeyVisitor)
-    }
-}
-
-/// Reads a bounded non-empty normalized string, ignoring any other JSON type.
-struct OptName(Option<String>);
-
-impl<'de> Deserialize<'de> for OptName {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct NameVisitor;
-        impl<'de> Visitor<'de> for NameVisitor {
-            type Value = OptName;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a string or ignored value")
-            }
-            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                Ok(OptName(normalize_name(value)))
-            }
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(OptName(None))
-            }
-            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(OptName(None))
-            }
-            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(OptName(None))
-            }
-            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(OptName(None))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(OptName(None))
-            }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(OptName(None))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(OptName(None))
-            }
-        }
-        deserializer.deserialize_any(NameVisitor)
-    }
-}
-
-/// Reads an unsigned integer, ignoring any other JSON type.
-struct OptU64(Option<u64>);
-
-impl<'de> Deserialize<'de> for OptU64 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct U64Visitor;
-        impl<'de> Visitor<'de> for U64Visitor {
-            type Value = OptU64;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("an unsigned integer or ignored value")
+                Ok(Scalar(T::from_text(value)))
             }
             fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-                Ok(OptU64(Some(value)))
+                Ok(Scalar(T::from_number(value)))
             }
-            fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-                Ok(OptU64(u64::try_from(value).ok()))
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(Scalar(None))
             }
             fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(OptU64(None))
+                Ok(Scalar(None))
             }
             fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(OptU64(None))
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(OptU64(None))
+                Ok(Scalar(None))
             }
             fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(OptU64(None))
+                Ok(Scalar(None))
             }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(OptU64(None))
+                Ok(Scalar(None))
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(OptU64(None))
+                Ok(Scalar(None))
             }
         }
-        deserializer.deserialize_any(U64Visitor)
+        deserializer.deserialize_any(ScalarVisitor(PhantomData))
     }
 }
 
