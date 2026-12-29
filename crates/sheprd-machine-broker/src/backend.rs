@@ -74,6 +74,11 @@ pub trait Backend: Send + Sync {
     ) -> Result<sheprd_machine_host::Settings> {
         Err(crate::Error::Unsupported("VM settings unavailable".into()))
     }
+    /// Allocation at the last boot, for a running or suspended guest.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn booted_settings(&self, name: &Name) -> Result<sheprd_machine_host::Settings> {
+        self.configure(name, sheprd_machine_host::Patch::default())
+    }
     fn start(&self, name: &Name) -> Result<MachineState>;
     fn suspend(&self, name: &Name) -> Result<MachineState>;
     fn stop(&self, name: &Name, force: bool) -> Result<MachineState>;

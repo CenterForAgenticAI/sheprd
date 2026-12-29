@@ -22,6 +22,8 @@ struct Host {
     fail_stop: AtomicBool,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     large: AtomicBool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    resume_large: AtomicBool,
 }
 
 impl Backend for Host {
@@ -29,6 +31,10 @@ impl Backend for Host {
         let mut list = self.inner.list_machines()?;
         for item in &mut list {
             item.sandbox = item.name.starts_with("box");
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if !item.sandbox && self.resume_large.load(Ordering::SeqCst) {
+                item.saved = !item.state.is_live();
+            }
         }
         Ok(list)
     }
@@ -100,6 +106,15 @@ impl Backend for Host {
             },
             ..Default::default()
         })
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn booted_settings(&self, name: &Name) -> Result<sheprd_machine_host::Settings> {
+        let mut settings = self.configure(name, sheprd_machine_host::Patch::default())?;
+        if name.as_str().starts_with("desk") && self.resume_large.load(Ordering::SeqCst) {
+            settings.memory_gib = 7;
+        }
+        Ok(settings)
     }
 
     fn agent_request(&self, name: &Name, request: &AgentRequest) -> Result<serde_json::Value> {
@@ -243,6 +258,35 @@ fn aggregate_memory_counts_boot_allocations_after_settings_change() -> Result<()
         lease_id: desk.lease_id,
         force: true,
     })?;
+    start(&engine, &sandbox.lease_id)?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn resume_and_rediscovered_running_guests_use_booted_memory() -> Result<()> {
+    let engine = engine(3);
+    let desk = claim(&engine, "desk")?;
+    let sandbox = claim(&engine, "box")?;
+    // A saved desktop needs 7 GiB, even though its next boot is set to 2.
+    engine.backend.resume_large.store(true, Ordering::SeqCst);
+    start(&engine, &desk.lease_id)?;
+    assert!(matches!(
+        start(&engine, &sandbox.lease_id),
+        Err(Error::CapacityFull(_))
+    ));
+    // A restarted broker has lost its cache and the save file is gone.
+    engine.lock_capacity().clear();
+    assert!(matches!(
+        start(&engine, &sandbox.lease_id),
+        Err(Error::CapacityFull(_))
+    ));
+    engine.handle(Request::Stop {
+        lease_id: desk.lease_id.clone(),
+        force: true,
+    })?;
+    engine.backend.resume_large.store(false, Ordering::SeqCst);
+    start(&engine, &desk.lease_id)?;
     start(&engine, &sandbox.lease_id)?;
     Ok(())
 }

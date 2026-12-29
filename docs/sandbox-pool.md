@@ -65,9 +65,9 @@ that a particular guest fits.
 
 Before boot, the broker also checks the sum of configured vCPUs and RAM
 across both classes, including pending starts and idle pool guests. It
-remembers the settings at startup for machines it boots. For machines
-already running when the broker starts it uses the available saved
-settings. External processes have no per-guest allocations in this budget.
+reserves the original boot allocation when resuming a saved guest or
+rediscovering a running one. Changes to CPU and memory apply on the next
+cold boot. External processes have no per-guest allocations in this budget.
 The option to keep a slot for the person applies separately to each class
 when it has at least two slots. An idle clone can be discarded to make
 room for a requested machine.

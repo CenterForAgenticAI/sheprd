@@ -442,6 +442,16 @@ fn update_in(folder: &Path, change: impl FnOnce(Settings) -> Result<Settings>) -
     Ok(settings)
 }
 
+/// What a running or suspended machine was allocated at boot. Older
+/// machines may have no boot record. Use the same fallback as a resume,
+/// without overwriting the record during a capacity check.
+pub fn booted_settings(folder: &Path) -> Settings {
+    let _held = lock_settings_shared_if_present(folder);
+    read_json(&folder.join(BOOTED))
+        .or_else(|| read_json(&folder.join(SETTINGS)))
+        .unwrap_or_default()
+}
+
 /// What machine `name` must boot with now: a saved state resumes only as it
 /// was saved, so it keeps the settings it booted with until it next shuts
 /// down. Otherwise the user's choice, recorded for a later save.

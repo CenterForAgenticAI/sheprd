@@ -246,11 +246,11 @@ impl<B: Backend> BrokerEngine<B> {
             });
             for live in machines.iter().filter(|m| m.state.is_live()) {
                 if !allocations.contains_key(&live.name) {
-                    let settings = self.resources(&parse_name(&live.name)?)?;
+                    let settings = self.resources(&parse_name(&live.name)?, live)?;
                     allocations.insert(live.name.clone(), settings);
                 }
             }
-            let requested = self.resources(machine)?;
+            let requested = self.resources(machine, item)?;
             let mut total = requested;
             for value in allocations.values() {
                 total.add(*value);
@@ -295,12 +295,16 @@ impl<B: Backend> BrokerEngine<B> {
         }
     }
 
-    fn resources(&self, name: &Name) -> Result<Resources> {
+    fn resources(&self, name: &Name, machine: &BackendMachine) -> Result<Resources> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        match self
-            .backend
-            .configure(name, sheprd_machine_host::Patch::default())
-        {
+        let settings = if machine.saved || machine.state.is_live() {
+            self.backend.booted_settings(name)
+        } else {
+            self.backend
+                .configure(name, sheprd_machine_host::Patch::default())
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        match settings {
             Ok(settings) => {
                 return Ok(Resources {
                     cpus: u32::from(settings.cpus),
@@ -311,7 +315,7 @@ impl<B: Backend> BrokerEngine<B> {
             Err(error) => return Err(error),
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let _ = name;
+        let _ = (name, machine);
         // Backends without settings expose only their own slot count.
         Ok(Resources::default())
     }

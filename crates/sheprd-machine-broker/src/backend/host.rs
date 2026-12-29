@@ -148,6 +148,11 @@ impl Backend for HostBackend {
         })?)
     }
 
+    fn booted_settings(&self, name: &Name) -> Result<sheprd_machine_host::Settings> {
+        use sheprd_machine_host::store;
+        Ok(store::booted_settings(&store::folder(name)?))
+    }
+
     fn start(&self, name: &Name) -> Result<MachineState> {
         self.runtime.start(name)
     }
