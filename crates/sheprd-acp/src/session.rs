@@ -730,6 +730,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.next_pod)
             .chain(self.worktree_rail.next_tick())
             .chain(self.watches.deadline())
+            .chain(self.briefs.children.deadline())
             .chain(self.inbox.next)
             .min()
     }
@@ -764,7 +765,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.poll_pod(now, false);
         self.poll_inbox(now);
         self.poll_auth_runner();
-        self.report_to_creator(now);
+        self.poll_briefs(now);
         self.explain_sign_in(now);
         if let Some(panels) = self.worktree_rail.poll(now)
             && panels != self.transcript.worktree_rail_panels
@@ -918,6 +919,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     fn detach(&mut self, conn: ConnId) {
         self.guests.detached(conn);
+        self.briefs.children.detached(conn);
         let before = self.remote_clients();
         self.subscribers
             .retain(|subscriber| subscriber.conn != conn);

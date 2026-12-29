@@ -225,7 +225,7 @@ fn read(text: &str) -> Option<Vec<News>> {
             (listing, quoting) = (true, false);
         } else {
             news.push(News {
-                subject: worker_row(line)?,
+                subject: worker_row(line).or_else(|| worktree_row(line))?,
                 url: None,
                 items: Vec::new(),
             });
@@ -272,6 +272,23 @@ fn worker_row(line: &str) -> Option<String> {
     let state = state.split_once(',').map_or(state, |(state, _)| state);
     Some(one_line(
         &format!("\u{201c}{label}\u{201d} {}", state.trim()),
+        MAX_ROW,
+    ))
+}
+
+/// The first sentence of the line that tells of a worktree deleted, or left
+/// without its space.
+fn worktree_row(line: &str) -> Option<String> {
+    let (branch, rest) = line.strip_prefix("Worktree \"")?.split_once('"')?;
+    let what = ["was deleted", "had its space closed"]
+        .into_iter()
+        .find(|what| {
+            rest.strip_prefix(' ')
+                .and_then(|rest| rest.strip_prefix(what))
+                .is_some_and(|rest| rest.starts_with('.'))
+        })?;
+    Some(one_line(
+        &format!("Worktree \u{201c}{branch}\u{201d} {what}"),
         MAX_ROW,
     ))
 }

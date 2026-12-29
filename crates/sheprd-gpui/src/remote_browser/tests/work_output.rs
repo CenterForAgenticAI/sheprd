@@ -386,3 +386,93 @@ fn remote_teleport_replies_read_as_in_the_full_cli() {
     let (status, _) = printed(Reply::TeleportMove { moving: None });
     assert_eq!(status, 4);
 }
+
+/// A relay to a chat that takes its time: it keeps what it was sent only if
+/// its input is still open when it answers, as the chat drops a client that
+/// left.
+#[cfg(unix)]
+const RELAY: &str = r#"#!/usr/bin/env python3
+import json, os, select, sys
+out = os.environ["OUT"]
+open(out + ".args", "w").write(" ".join(sys.argv[1:]))
+def frame():
+    size = sys.stdin.buffer.read(4)
+    return size + sys.stdin.buffer.read(int.from_bytes(size, "little"))
+def answer(message):
+    data = json.dumps(message).encode()
+    sys.stdout.buffer.write(len(data).to_bytes(4, "little") + data)
+    sys.stdout.buffer.flush()
+sent = frame() + (command := frame())
+answer({"type": "welcome"})
+if select.select([sys.stdin], [], [], 0.3)[0]:
+    sys.exit("left before the answer")
+open(out, "wb").write(sent)
+answer({"type": "ack", "id": json.loads(command[4:])["id"]})
+sys.stdin.buffer.read()
+"#;
+
+/// The command the shim has the callers chat take for `response`.
+#[cfg(unix)]
+fn told(response: &str) -> sheprd_chat_protocol::Command {
+    use sheprd_chat_protocol::{ClientMessage, read_frame};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let relay = dir.path().join("sheprd-acp");
+    std::fs::write(&relay, RELAY).unwrap();
+    std::fs::set_permissions(&relay, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let program = format!(
+        "{}\ntell_chat(json.loads({response:?}))\n",
+        include_str!("../../remote_work/shim.py")
+            .replace("if __name__ == \"__main__\":", "if False:")
+    );
+    let out = dir.path().join("sent");
+    let chat = "0123456789abcdef0123456789abcdef";
+    let status = Command::new("python3")
+        .args(["-I", "-c", &program])
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+        .env("SHEPRD_CHAT_ENDPOINT", chat)
+        .env("OUT", &out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let args = std::fs::read_to_string(dir.path().join("sent.args")).unwrap();
+    assert_eq!(args.trim(), format!("connect {chat}"));
+
+    let sent = std::fs::read(&out).unwrap();
+    let mut sent = sent.as_slice();
+    let hello = read_frame::<_, ClientMessage>(&mut sent).unwrap();
+    assert!(matches!(hello, Some(ClientMessage::Hello { .. })));
+    let Some(ClientMessage::Command { command, .. }) = read_frame(&mut sent).unwrap() else {
+        panic!("a command");
+    };
+    command
+}
+
+/// The chat an agent runs in hears of the worktrees it made and the tabs it
+/// closed, over the program that relays to its socket.
+#[cfg(unix)]
+#[test]
+fn a_created_worktree_and_closed_tabs_are_named_to_the_callers_chat() {
+    use sheprd_chat_protocol::{AgentClosed, Command as Sent, StartedWorktree};
+    let worktree = StartedWorktree {
+        branch: Some("fix".to_owned()),
+        path: "/w/fix".into(),
+        space: Some("w".to_owned()),
+    };
+    assert_eq!(
+        told(
+            r#"{"status":"work","reply":{"kind":"worktrees","worktrees":[{"host":"box","workspace":"w","path":"/w/fix","branch":"fix","linked":true}]}}"#
+        ),
+        Sent::WatchWorktree { worktree }
+    );
+    let closed = AgentClosed {
+        folders: Vec::new(),
+        panes: vec!["t2".to_owned()],
+    };
+    assert_eq!(
+        told(
+            r#"{"status":"tab","reply":{"kind":"closed_finished","workspace":"w","host":"box","dry_run":false,"closed":[{"id":4,"title":"Done","panes":["t2"]}],"skipped":[]}}"#
+        ),
+        Sent::AgentClosed { closed }
+    );
+}

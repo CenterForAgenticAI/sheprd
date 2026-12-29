@@ -94,6 +94,8 @@ class RemoteWork(unittest.TestCase):
         core.chmod(0o700)
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"], HC_TERMINAL_ID="t1", FAKE_STATE=str(self.state))
         self.env.pop("HERDR_WORKSPACE_ID", None)
+        # The chat of an agent running these tests.
+        self.env.pop("SHEPRD_CHAT_ENDPOINT", None)
 
     def run_work(self, *args, mode="ok", **options):
         return subprocess.run(["sh", str(self.shim), *args], env=dict(self.env, FAKE_MODE=mode), text=True, **options, capture_output=True, timeout=5)
