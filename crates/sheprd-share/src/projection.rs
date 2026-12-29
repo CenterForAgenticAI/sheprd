@@ -2,16 +2,19 @@
 //! therefore use exactly the same filter as live updates, including mutable tools.
 //! Older entries are paged on request through the same filter and budget.
 
+use crate::redact::Fence;
 use sheprd_chat_protocol::{
-    ATTACHED, Change, Cursor, Entry, EntryId, EntryKind, MAX_ATTACHMENTS, Status, Tool,
-    ToolContent, Transcript, component,
+    ATTACHED, Change, Cursor, Entry, EntryId, EntryKind, MAX_ATTACHMENTS, ShortcutHint, Status,
+    Tool, ToolContent, Transcript, component, next_step,
     sharing::{
         MAX_RESPONSE_BYTES, Update,
         snapshot::{MAX_STATIC_ENTRIES, MAX_STATIC_SNAPSHOT_BYTES},
     },
+    shortcut_hint,
 };
+use std::borrow::Cow;
 
-use crate::sharing::{Content, Error, Result, redact};
+use crate::{Content, Error, Result, redact};
 
 const MAX_ENTRIES: usize = 256;
 const MAX_TEXT: usize = 16 * 1024;
@@ -120,19 +123,7 @@ impl Projection {
             agent: text(&source.agent, 128),
             entries: projected,
             read_only: true,
-            status: match &source.status {
-                Status::Starting => Status::Starting,
-                Status::Idle => Status::Idle,
-                Status::Working => Status::Working,
-                Status::Failed { .. } => Status::Failed {
-                    message: String::new(),
-                    restarts: false,
-                },
-                Status::Exited { .. } => Status::Exited {
-                    message: String::new(),
-                    restarts: false,
-                },
-            },
+            status: public_status(&source.status),
             truncated,
             ..Transcript::default()
         };
@@ -249,14 +240,22 @@ impl Projection {
     }
 }
 
-/// Every entry a guest could see or page back to, filtered as they are, but
-/// without the live view's budget or public IDs: for link-preview cards,
-/// which summarize the whole share and never carry IDs.
-pub(crate) fn shared(
+/// The first page a new reader would see, without admitting a guest.
+pub fn preview(
     source: &Transcript,
     boundary: Option<EntryId>,
     content: Content,
-) -> Transcript {
+) -> Result<Transcript> {
+    match Projection::new().read(source, boundary, content, None, None)? {
+        Update::Snapshot { transcript, .. } => Ok(*transcript),
+        _ => Err(Error::Source),
+    }
+}
+
+/// Every entry a guest could see or page back to, filtered as they are, but
+/// without the live view's budget or public IDs: for link-preview cards,
+/// which summarize the whole share and never carry IDs.
+pub fn shared(source: &Transcript, boundary: Option<EntryId>, content: Content) -> Transcript {
     let entries = source
         .entries
         .iter()
@@ -267,7 +266,7 @@ pub(crate) fn shared(
         agent: text(&source.agent, 128),
         entries,
         read_only: true,
-        status: source.status.clone(),
+        status: public_status(&source.status),
         ..Transcript::default()
     }
 }
@@ -275,7 +274,7 @@ pub(crate) fn shared(
 /// Allowlist-filtered, bounded transcript for a frozen static snapshot.
 /// Assigns fresh sequential public IDs (never source IDs) and keeps the
 /// serialized snapshot comfortably below [`MAX_STATIC_SNAPSHOT_BYTES`].
-pub(crate) fn static_snapshot(source: &Transcript, content: Content) -> Result<Transcript> {
+pub fn static_snapshot(source: &Transcript, content: Content) -> Result<Transcript> {
     validate(source)?;
     // Leave room for StaticSnapshot envelope fields, Transcript metadata, and
     // the 16-byte AEAD tag.
@@ -305,22 +304,26 @@ pub(crate) fn static_snapshot(source: &Transcript, content: Content) -> Result<T
         agent: text(&source.agent, 128),
         entries,
         read_only: true,
-        status: match &source.status {
-            Status::Starting => Status::Starting,
-            Status::Idle => Status::Idle,
-            Status::Working => Status::Working,
-            Status::Failed { .. } => Status::Failed {
-                message: String::new(),
-                restarts: false,
-            },
-            Status::Exited { .. } => Status::Exited {
-                message: String::new(),
-                restarts: false,
-            },
-        },
+        status: public_status(&source.status),
         truncated,
         ..Transcript::default()
     })
+}
+
+fn public_status(status: &Status) -> Status {
+    match status {
+        Status::Starting => Status::Starting,
+        Status::Idle => Status::Idle,
+        Status::Working => Status::Working,
+        Status::Failed { .. } => Status::Failed {
+            message: String::new(),
+            restarts: false,
+        },
+        Status::Exited { .. } => Status::Exited {
+            message: String::new(),
+            restarts: false,
+        },
+    }
 }
 
 /// Tool call IDs are the host's; a guest sees one derived from the public ID.
@@ -515,4 +518,44 @@ fn delta(old: &Transcript, new: &Transcript) -> Option<Vec<Change>> {
         });
     }
     Some(changes)
+}
+
+/// `text` with the title of the shortcut each `::next shortcut:ID` line
+/// outside code names in place of its id. A line naming a shortcut this
+/// computer does not hold is left out, as the owner's chat shows no chip for
+/// it.
+pub fn title_shortcuts(text: &str, resolve: impl Fn(&str) -> Option<ShortcutHint>) -> Cow<'_, str> {
+    if !text.contains(shortcut_hint::SHORTCUT_PREFIX) {
+        return Cow::Borrowed(text);
+    }
+    let mut kept = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut fence: Option<Fence> = None;
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        if let Some(open) = fence {
+            if open.closes(bare) {
+                fence = None;
+            }
+        } else {
+            fence = Fence::open(bare);
+            if let Some(step) = next_step::next_line(bare)
+                && shortcut_hint::shortcut_id(step).is_some()
+            {
+                changed = true;
+                if let Some(hint) = resolve(step) {
+                    kept.push_str("::next ");
+                    kept.push_str(&hint.title);
+                    kept.push_str(&line[bare.len()..]);
+                }
+                continue;
+            }
+        }
+        kept.push_str(line);
+    }
+    if changed {
+        Cow::Owned(kept)
+    } else {
+        Cow::Borrowed(text)
+    }
 }

@@ -52,7 +52,10 @@ fn run(args: &[String]) -> Result<(), String> {
                 return Ok(());
             }
             "-V" | "--version" => {
-                println!("sheprd-vm-menubar {}", env!("CARGO_PKG_VERSION"));
+                println!(
+                    "sheprd-vm-menubar {}",
+                    option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+                );
                 return Ok(());
             }
             "--socket" => {

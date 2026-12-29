@@ -1,6 +1,6 @@
 use std::{fs, time::Duration};
 
-use crate::sharing::{
+use crate::{
     Content, Error, History, Source, Store,
     tests::{Fixture, clock, reopen},
 };

@@ -6,7 +6,7 @@
 //! it ([`sheprd_tunnel::sealed`]), filed under an id derived from it, and the
 //! browser guest fetches and opens it. The relay never sees the secret.
 
-use crate::sharing::{Capability, Error, Invitation, Result, gateway::Offer};
+use crate::{Capability, Error, Invitation, Result, gateway::Offer};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::ecdsa::SigningKey;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
