@@ -1,5 +1,14 @@
 import SheprdRemoteCore
 
+extension ChatTableController {
+    static func roleBylineSignature(_ role: AgentRole, agent: String) -> Int {
+        var h = Hasher()
+        h.combine(role)
+        h.combine(agent)
+        return h.finalize()
+    }
+}
+
 /// Which role each prompt of the chat was sent in, worked out again only when
 /// a prompt or the role changes: the table reads it with every streamed word.
 @MainActor

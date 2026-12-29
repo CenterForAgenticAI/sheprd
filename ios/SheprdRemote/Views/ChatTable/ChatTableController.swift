@@ -332,7 +332,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case .divider, .prompt, .update, .showFullHere: answering = nil
             default:
                 if let (turnId, role) = answering {
-                    append("role/\(turnId)", .roleByline(role, agent: transcript.agent), signature: role.hashValue)
+                    let signature = Self.roleBylineSignature(role, agent: transcript.agent)
+                    append("role/\(turnId)", .roleByline(role, agent: transcript.agent), signature: signature)
                     answering = nil
                 }
             }

@@ -42,6 +42,12 @@ final class ChatRoleTests: XCTestCase {
         XCTAssertFalse(rows(Roles()).contains { $0.hasPrefix("role") })
     }
 
+    func testChangingOnlyTheAgentRefreshesTheRoleByline() {
+        let original = ChatTableController.roleBylineSignature(auditor, agent: "Claude")
+        XCTAssertEqual(original, ChatTableController.roleBylineSignature(auditor, agent: "Claude"))
+        XCTAssertNotEqual(original, ChatTableController.roleBylineSignature(auditor, agent: "Codex"))
+    }
+
     /// An app before roles was sent other changes in place of theirs, so a
     /// chat it cached must be read again and not resumed.
     func testAChatCachedBeforeRolesIsNotResumed() throws {
