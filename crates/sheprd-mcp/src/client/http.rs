@@ -1,4 +1,4 @@
-use super::{Error, Result, challenge::Bearer};
+use super::{Error, Result, SHEPRD, challenge::Bearer};
 use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Read},
@@ -85,8 +85,24 @@ fn parse_events(reader: impl Read, id: &Value, mut event: impl FnMut(&Value)) ->
     }
 }
 
+/// The `User-Agent` of the app `client`, as [`super::Owner::client`] names it.
+pub(super) fn user_agent(client: &str) -> String {
+    format!("{client}/{}", sheprd_updater::APP_VERSION)
+}
+
 /// Posts one message. Callers supply their own authentication and service headers.
 pub fn post(
+    agent: &ureq::Agent,
+    endpoint: &str,
+    session_id: Option<&str>,
+    headers: &[(&str, &str)],
+    payload: &Value,
+) -> Result<ureq::http::Response<ureq::Body>> {
+    post_as(SHEPRD.client, agent, endpoint, session_id, headers, payload)
+}
+/// [`post`] as the app `client`.
+pub(crate) fn post_as(
+    client: &str,
     agent: &ureq::Agent,
     endpoint: &str,
     session_id: Option<&str>,
@@ -97,10 +113,7 @@ pub fn post(
         .post(endpoint)
         .header("Accept", "application/json, text/event-stream")
         .header("Content-Type", "application/json")
-        .header(
-            "User-Agent",
-            &format!("sheprd/{}", sheprd_updater::APP_VERSION),
-        );
+        .header("User-Agent", user_agent(client));
     for &(name, value) in headers {
         req = req.header(name, value);
     }

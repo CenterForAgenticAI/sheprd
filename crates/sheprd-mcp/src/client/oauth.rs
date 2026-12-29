@@ -5,8 +5,10 @@ mod page;
 mod token;
 pub use super::credential::ClientAuth;
 use super::{
-    Error, Owner, Result, SHEPRD, SavedCredential, challenge::scopes, destination::Destination,
-    http::read_bounded,
+    Error, Owner, Result, SHEPRD, SavedCredential,
+    challenge::scopes,
+    destination::Destination,
+    http::{read_bounded, user_agent},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use callback::validate_callback_url;
@@ -53,6 +55,8 @@ pub struct OAuthMetadata {
     token_auth_methods: Vec<String>,
     /// Whether the server lists the scope that asks for a refresh token.
     offline_access: bool,
+    /// Where tokens are taken back, if that is where they are issued.
+    revocation_endpoint: Option<String>,
 }
 
 impl OAuthMetadata {
@@ -67,6 +71,7 @@ impl OAuthMetadata {
             issuer_in_callback: false,
             token_auth_methods: Vec::new(),
             offline_access: false,
+            revocation_endpoint: None,
         }
     }
 }
@@ -116,7 +121,12 @@ pub struct SecretAddress {
 impl SecretAddress {
     /// Asks the MCP server at `endpoint`. Sends no client ID or secret.
     pub fn find(endpoint: &str, browser: bool) -> Result<Self> {
-        let found = discovery::find(endpoint)?;
+        Self::find_for(&SHEPRD, endpoint, browser)
+    }
+
+    /// [`Self::find`] on behalf of the app `owner`.
+    pub fn find_for(owner: &Owner, endpoint: &str, browser: bool) -> Result<Self> {
+        let found = discovery::find(owner.client, endpoint)?;
         Ok(Self {
             token_endpoint: found.token_endpoint()?,
             authorization_endpoint: browser
@@ -163,7 +173,7 @@ pub fn sign_in_for(
                 String::new(),
             )
         }
-        (None, None) => discovery::find(endpoint)?.metadata()?,
+        (None, None) => discovery::find(owner.client, endpoint)?.metadata()?,
         // Half of one server and half of another would share the code.
         _ => {
             return Err(Error::OAuth(
@@ -187,6 +197,11 @@ pub fn sign_in_for(
 /// Gets a token for the app itself. The credential has no refresh token: ask
 /// again when it expires.
 pub fn client_credentials(endpoint: &str, app: &App) -> Result<SavedCredential> {
+    client_credentials_for(&SHEPRD, endpoint, app)
+}
+
+/// [`client_credentials`] on behalf of the app `owner`.
+pub fn client_credentials_for(owner: &Owner, endpoint: &str, app: &App) -> Result<SavedCredential> {
     let id = filled(&app.client_id).ok_or(Error::ClientIdRequired)?;
     if app.client_auth == ClientAuth::None {
         return Err(Error::OAuth(
@@ -201,7 +216,7 @@ pub fn client_credentials(endpoint: &str, app: &App) -> Result<SavedCredential> 
             String::new(),
         ),
         None => {
-            let found = discovery::find(endpoint)?;
+            let found = discovery::find(owner.client, endpoint)?;
             (found.token_endpoint()?, found.scope)
         }
     };
@@ -245,6 +260,7 @@ pub struct PendingOAuth {
     verifier: SecretString,
     client: Identity,
     token_endpoint: String,
+    revocation_endpoint: Option<String>,
     custom_server: bool,
     resource: String,
     scope: String,
@@ -348,6 +364,7 @@ fn open(
         verifier: SecretString::from(verifier),
         client,
         token_endpoint: metadata.token_endpoint,
+        revocation_endpoint: metadata.revocation_endpoint,
         custom_server,
         scope: metadata.scope,
         page: ReturnPage::of(owner),
@@ -420,11 +437,17 @@ impl PendingOAuth {
         if !(200..=299).contains(&status) {
             return Err(Error::TokenRejected(status));
         }
-        Reply::read(response)?.credential(
+        let mut credential = Reply::read(response)?.credential(
             &self.client,
             &self.token_endpoint,
             Some(self.scope.clone()),
-        )
+        )?;
+        if let SavedCredential::OAuth { client, .. } = &mut credential {
+            client
+                .revocation_endpoint
+                .clone_from(&self.revocation_endpoint);
+        }
+        Ok(credential)
     }
 }
 
@@ -537,6 +560,9 @@ pub fn refresh(
     {
         rotated.get_or_insert_with(|| refresh_token.clone());
         client.step_up.clone_from(&saved.step_up);
+        client
+            .revocation_endpoint
+            .clone_from(&saved.revocation_endpoint);
         new_tenant.clone_from(tenant);
         new_email.clone_from(email);
         new_api_url.clone_from(api_url);
@@ -544,14 +570,61 @@ pub fn refresh(
     Ok(fresh)
 }
 
+/// Tells the server that issued `credential` for the MCP server at `endpoint`
+/// to stop taking it (RFC 7009). Asks only where that server said when the
+/// person signed in: what the MCP server says now could name another place.
+/// `false` if it said nowhere, and for an app with a client secret, which goes
+/// only to the token endpoint the person confirmed.
+pub fn revoke(endpoint: &str, credential: &SavedCredential) -> Result<bool> {
+    let SavedCredential::OAuth {
+        access_token,
+        refresh_token,
+        client_id: Some(client_id),
+        token_endpoint: Some(token_endpoint),
+        client: saved,
+        ..
+    } = credential
+    else {
+        return Ok(false);
+    };
+    let Some(url) = &saved.revocation_endpoint else {
+        return Ok(false);
+    };
+    if saved.secret.is_some() || !discovery::same_origin(url, token_endpoint) {
+        return Ok(false);
+    }
+    let resource = discovery::resource(endpoint)?;
+    let url = Destination::new(Some(&resource))?.endpoint(url)?;
+    let client = Identity::public(client_id);
+    // The refresh token first: it outlives the other.
+    let refresh = refresh_token.iter().map(|token| (token, "refresh_token"));
+    for (token, kind) in refresh.chain([(access_token, "access_token")]) {
+        let response = Endpoint {
+            resource: Some(&resource),
+            custom_server: true,
+            url: &url,
+        }
+        .request(
+            &client,
+            &[("token", token.expose_secret()), ("token_type_hint", kind)],
+        )?;
+        if !response.status().is_success() {
+            return Err(Error::Status(response.status().as_u16()));
+        }
+    }
+    Ok(true)
+}
+
 pub fn fetch_json(agent: &ureq::Agent, url: &str) -> Result<Value> {
+    fetch_json_as(SHEPRD.client, agent, url)
+}
+
+/// [`fetch_json`] as the app `client`.
+fn fetch_json_as(client: &str, agent: &ureq::Agent, url: &str) -> Result<Value> {
     let response = agent
         .get(url)
         .header("Accept", "application/json")
-        .header(
-            "User-Agent",
-            &format!("sheprd/{}", sheprd_updater::APP_VERSION),
-        )
+        .header("User-Agent", user_agent(client))
         .call()?;
     let status = response.status().as_u16();
     if !(200..=299).contains(&status) {
