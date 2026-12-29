@@ -127,29 +127,32 @@ impl SettingsWindow {
             cx.window_appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
         );
+        let mirror = self.mirror();
         let work = cx.background_executor().spawn(async move {
-            let shared = match shared {
-                None if choices.iter().any(|choice| choice.scope == Scope::Herdr) => {
-                    herdr_settings::Settings::load().ok()
-                }
-                shared => shared,
-            };
-            choices
-                .into_iter()
-                .map(|choice| {
-                    config.theme = choice.name.clone();
-                    let result = match choice.scope {
-                        Scope::Herdr => shared.as_ref().and_then(|shared| {
-                            shared
-                                .preview_theme(&choice.name, light)
-                                .map(|theme| theme.styled_for(&config))
-                                .ok()
-                        }),
-                        Scope::App => config.theme(light).ok(),
-                    };
-                    (choice, result)
-                })
-                .collect()
+            with_files(mirror, || {
+                let shared = match shared {
+                    None if choices.iter().any(|choice| choice.scope == Scope::Herdr) => {
+                        herdr_settings::Settings::load().ok()
+                    }
+                    shared => shared,
+                };
+                choices
+                    .into_iter()
+                    .map(|choice| {
+                        config.theme = choice.name.clone();
+                        let result = match choice.scope {
+                            Scope::Herdr => shared.as_ref().and_then(|shared| {
+                                shared
+                                    .preview_theme(&choice.name, light)
+                                    .map(|theme| theme.styled_for(&config))
+                                    .ok()
+                            }),
+                            Scope::App => config.theme(light).ok(),
+                        };
+                        (choice, result)
+                    })
+                    .collect()
+            })
         });
         cx.spawn(async move |this, cx| {
             let palettes = work.await;

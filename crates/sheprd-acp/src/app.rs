@@ -201,15 +201,7 @@ fn start(
     sheprd: Option<&std::path::Path>,
 ) -> crate::Result<Started> {
     let lock_env = crate::locks::child_env(sheprd);
-    let signing_env = crate::signing::Signing::find()
-        .map(|signing| {
-            let inherited = |name| std::env::var(name).ok();
-            signing.env(
-                inherited("GIT_CONFIG_PARAMETERS"),
-                inherited("SHEPRD_SIGNING_CONFIG"),
-            )
-        })
-        .unwrap_or_default();
+    let signing_env = crate::signing::agent_env(cwd);
     let saved_auth_env = start
         .builtin
         .map(crate::agent_auth::saved_env)

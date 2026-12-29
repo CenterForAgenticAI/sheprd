@@ -278,8 +278,15 @@ impl SettingsWindow {
                 None,
             ))
             .child(worktrees_card)
-            .child(self.render_auto_moves(cx))
-            .children(self.startup_rows(cx))
+            // Both are about the computer the app runs on.
+            .children(self.host.is_none().then(|| self.render_auto_moves(cx)))
+            .children(
+                self.host
+                    .is_none()
+                    .then(|| self.startup_rows(cx))
+                    .into_iter()
+                    .flatten(),
+            )
             .child(ui::section(
                 theme,
                 &fl!("settings-general-section-updates"),

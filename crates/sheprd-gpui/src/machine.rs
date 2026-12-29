@@ -61,11 +61,17 @@ pub(crate) fn install_config(config: &crate::config::MachineConfig, cx: &mut gpu
     .detach();
 }
 
+/// Whether a quit has to wait: for the person to decide about an unsaved
+/// draft, or for a host's settings to be saved.
+fn hold_quit(cx: &mut gpui::App) -> bool {
+    crate::window::hold_editor_quit(cx) || crate::settings_window::hold_quit(cx)
+}
+
 /// An action can originate in the editor itself. Wait for its window to
 /// become available before checking drafts, then begin platform shutdown.
 pub(crate) fn request_quit(cx: &mut gpui::App) {
     cx.defer(|cx| {
-        if crate::window::hold_editor_quit(cx) {
+        if hold_quit(cx) {
             return;
         }
         #[cfg(target_os = "linux")]

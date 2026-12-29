@@ -133,7 +133,7 @@ Every command accepts:
 | `window fullscreen [on\|off\|toggle]` | |
 | `window size [WIDTHxHEIGHT]` | Print or set the window's size; windows cannot be moved |
 | `window detach\|reconnect` | Detach from, or reconnect to, the selected host |
-| `ui settings [PAGE]` | Open a Settings page, such as `ui settings voice` for speech accounts. Omit PAGE to list pages and row IDs |
+| `ui settings [PAGE] [--host HOST]` | Open a Settings page, such as `ui settings voice` for speech accounts. Omit PAGE to list pages and row IDs. `--host`, a host's ID or label, shows the settings saved on that SSH or WSL host, where pages about this computer exit 8, as does a paused host |
 | `ui highlight ROW_ID` | Open Settings at that row, scroll it into view, and highlight it |
 | `ui guide TEXT [--highlight ROW_ID]` | Update one persistent top banner (three lines maximum), optionally opening and highlighting a Settings row |
 | `ui guide --clear` | Dismiss the banner and highlight; the person can also dismiss it |
@@ -342,7 +342,7 @@ that chat.
 | `chat show\|hide\|toggle [--pane ID]` | Show the native chat view over your pane (or ID, else the focused one), or its terminal |
 | `chat switch [AGENT] [--model MODEL] [--pane ID]` | Inspect the current ACP agent/provider, current model, available ACP agents, and selectable models for your chat (or `--pane ID`, else the focused chat) when both `AGENT` and `--model` are omitted, or switch its ACP agent/provider (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) and/or `--model MODEL` (matched by id or display name). When run inside a `sheprd-acp` chat without `--pane` or `--window`, reaches that chat directly over `SHEPRD_CHAT_ENDPOINT` so it works with or without Sheprd running (including on SSH hosts). Switching to another agent while a turn is running schedules the switch for when that turn finishes, preserving the conversation handoff; switching models on the current agent applies immediately. Exits 5 when the pane has no chat, 8 when the chat cannot switch or the agent is not installed, and 1 for an unknown model |
 | `chat new [AGENT] --new-space NAME [--host HOST] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | Create a background space on the caller’s host in its workspace folder, with the ACP chat as its only tab. `--host HOST` creates it on that host instead, in its default folder. Uses the caller’s Herdr 2, tmux, or Sheprd daemon backend. Otherwise uses the configured kept backend (`sheprd` or `tmux` when configured, else Herdr 2). Inherits the agent and settings as below. Waits for the tab to open and returns the same fields as `space create`, including the chat’s `pane`. Cannot be combined with `--pane`. Requires control protocol 35. |
-| `chat new [AGENT] [--pane ID] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | `--model` (an id or display name `chat switch` lists, such as `sonnet`) picks the model for this chat alone, also with `--new-space`: later chats still start with the one you picked last. A model the agent does not offer is said in the chat, which keeps its own; a `sheprd-acp` that predates `--model` ignores it. Requires control protocol 41. With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. A chat that an agent starts with a brief on the same computer [wakes the calling chat](../crates/sheprd-acp/README.md#workers-wake-the-chat-that-started-them) when it finishes, fails, is stopped, or waits for you. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
+| `chat new [AGENT] [--pane ID] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | `--model` (an id or display name `chat switch` lists, such as `sonnet`) picks the model for this chat alone, also with `--new-space`: later chats still start with the one you picked last. A model the agent does not offer is said in the chat, which keeps its own; a `sheprd-acp` that predates `--model` ignores it. Requires control protocol 42. With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. A chat that an agent starts with a brief on the same computer [wakes the calling chat](../crates/sheprd-acp/README.md#workers-wake-the-chat-that-started-them) when it finishes, fails, is stopped, or waits for you. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
 
 The mobile [chat continuation](rich-chat.md#fork-from-this-response-on-a-phone)
 API uses `POST /api/v2/continuations` with paired authentication. Send
@@ -827,7 +827,8 @@ open "$HOME/Applications/Sheprd Host Sharing.app"
    do not give it a key. When upgrading from a plain HTTP preview, remove the
    old URL and revoke its keys before creating replacements.
 2. Name each agent locally and create a separate key for it (up to eight).
-   **Ask every session** and **View main display** are the defaults.
+   **Ask every session** and **View main display** are the defaults. The
+   helper keeps the access you chose last until you close it.
    **Trust for one hour** allows reconnections without approval for an hour
    after starting sharing. Both modes use temporary keys.
    **Until revoked** saves that agent’s access across launches. For example,
@@ -889,7 +890,9 @@ After `host_request` it has three tools:
 **Stop sharing** disconnects everyone and discards all temporary keys.
 Use the red menu bar control or the selected iPhone. Detected local input
 during an active session that views or controls the display also stops
-sharing, as do locking the Mac, sleep and closing the window. The VM broker is independent. Relaunching the helper
+sharing, as do locking the Mac, sleep and closing the window. When you
+allow a session that only views on this Mac, moving the pointer does not
+count for the first five seconds. The VM broker is independent. Relaunching the helper
 leaves sharing off until you confirm **Start sharing** on the Mac. That
 enables all listed keys again, including saved agents.
 
@@ -1608,6 +1611,24 @@ Their JSON objects contain `held`, `entries` and `events` respectively.
 For example, `sheprd secret log --from "My phone" --since 1767225600 --json`
 lists that phone's events since the start of 2026 UTC.
 
+### Commit signing key
+
+```sh
+sheprd signing [status]
+sheprd signing open
+```
+
+- `status` prints the public half of the [key agents sign commits
+  with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
+  computer stands to it. With `--json`, `public` is null when there is no key,
+  and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
+  `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  whether the private key is or may be there (`kept`), and its `protection`
+  (`tpm`, `keyring`, `keychain` or null).
+- `open` opens Settings > Vault, where the person creates, replaces or removes
+  the key, on one computer or all, and adds it to GitHub. No command does that for them, and none
+  prints the private key.
+
 ### Computer secrets on a headless host
 
 These commands use the local remote-control daemon's state directory. Pass
@@ -1818,7 +1839,7 @@ requests keep their original flat form (`browser.open`, `browser.reload`,
 `"via": {"mcp": {"client": NAME, "session": ID}}`, in its `caller` or, for
 `browser.feedback`, beside `pane_id`; `session` (at most 64 ASCII letters,
 digits, and `-`) owns the virtual machines the client reserves. `status`
-reports the protocol version, currently 41. Requests and responses are bounded to 256 KiB, a request that
+reports the protocol version, currently 42. Requests and responses are bounded to 256 KiB, a request that
 waits says for how long (at most 600 seconds), and the app answers at most a
 few requests at a time.
 

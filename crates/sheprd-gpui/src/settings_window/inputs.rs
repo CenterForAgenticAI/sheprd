@@ -124,6 +124,8 @@ pub(in crate::settings_window) enum DropdownField {
     /// What kind of virtual machine Settings > Virtual Machines makes.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     NewMachine,
+    /// Whose settings the window shows.
+    Place,
 }
 
 impl DropdownField {
@@ -145,6 +147,7 @@ impl DropdownField {
             Self::ShortcutAgent => "text-shortcut-agent",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::NewMachine => "machine-create-menu",
+            Self::Place => "settings-place-control",
         }
     }
 }
@@ -165,7 +168,7 @@ impl SettingsWindow {
             field,
             options,
             selected,
-            self.config.ui.font(),
+            self.ui_font().font(),
             window,
             cx,
         ));
@@ -173,7 +176,6 @@ impl SettingsWindow {
     }
 
     /// Opens a list whose options carry a second, quieter line.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn open_dropdown_choices(
         &mut self,
         field: DropdownField,
@@ -188,7 +190,7 @@ impl SettingsWindow {
             field,
             choices,
             0,
-            self.config.ui.font(),
+            self.ui_font().font(),
             window,
             cx,
         ));
@@ -229,6 +231,8 @@ impl SettingsWindow {
                 cx.notify();
                 return;
             }
+            // Needs the window: see `pick_place`.
+            DropdownField::Place => return,
             DropdownField::SpeechVoice => {
                 self.pick_voice(index, cx);
                 return;
@@ -384,7 +388,7 @@ impl SettingsWindow {
             input.set_text_selected(&format!("{}", value as i64), cx);
             // The number's field already draws the frame.
             input.set_frameless(cx);
-            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
         });
         let focus = input.read(cx).focus.clone();
         let blur = cx.on_blur(&focus, window, |this, _, cx| {
@@ -579,6 +583,9 @@ impl SettingsWindow {
             let field = open.field;
             match open.key(event) {
                 crate::dropdown::Key::Dismissed => self.close_dropdown(window, cx),
+                crate::dropdown::Key::Picked(index) if field == DropdownField::Place => {
+                    self.pick_place(index, window, cx);
+                }
                 crate::dropdown::Key::Picked(index) => {
                     self.pick_dropdown(field, index, cx);
                     window.focus(&self.focus, cx);
