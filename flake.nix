@@ -213,7 +213,8 @@
                 # Host tools only. The Ubuntu guest uses its own paths.
                 SHEPRD_SANDBOX_HOST_PYTHON = "${pkgs.python3}/bin/python3";
                 SHEPRD_SANDBOX_HOST_GIT = "${pkgs.gitMinimal}/bin/git";
-                SHEPRD_SANDBOX_HOST_GETENT = "${lib.getBin pkgs.glibc}/bin/getent";
+                # Nixpkgs splits getent out of glibc's bin output.
+                SHEPRD_SANDBOX_HOST_GETENT = "${pkgs.glibc.getent}/bin/getent";
               };
 
           # No updater key is embedded, so this build never replaces itself;
@@ -260,10 +261,10 @@
               ''
             else
               ''
-                # Catch a missing runtime tool in the package build itself.
-                test -x "$SHEPRD_SANDBOX_HOST_PYTHON"
-                test -x "$SHEPRD_SANDBOX_HOST_GIT"
-                test -x "$SHEPRD_SANDBOX_HOST_GETENT"
+                # Exercise the broker's exact paths and report the failing tool.
+                "$SHEPRD_SANDBOX_HOST_PYTHON" -ISB -c "import gzip, subprocess, tempfile"
+                "$SHEPRD_SANDBOX_HOST_GIT" --version
+                "$SHEPRD_SANDBOX_HOST_GETENT" --version >/dev/null
                 ln -s ${herdrCore}/bin/herdr-core "$out/bin/herdr-core"
                 install -Dm644 ${herdrCore}/share/herdr-core-licenses.txt \
                   "$out/share/licenses/sheprd/HERDR-CORE-LICENSES.txt"

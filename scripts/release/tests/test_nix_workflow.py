@@ -86,6 +86,11 @@ class NixWorkflowTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertRegex(flake, rf"(?m)^\s*\./{re.escape(path)}$")
 
+    def test_sandbox_resolver_uses_the_separate_glibc_getent_output(self):
+        flake = (ROOT / "flake.nix").read_text()
+        self.assertIn('SHEPRD_SANDBOX_HOST_GETENT = "${pkgs.glibc.getent}/bin/getent";', flake)
+        self.assertIn('"$SHEPRD_SANDBOX_HOST_GETENT" --version', flake)
+
     def test_flake_fileset_includes_the_release_files_it_installs(self):
         flake = (ROOT / "flake.nix").read_text()
         installed = set(re.findall(r"(?<!\./)\bscripts/release/[\w.-]+", flake))
