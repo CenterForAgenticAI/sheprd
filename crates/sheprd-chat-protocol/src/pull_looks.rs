@@ -4,7 +4,7 @@
 //! waiting or a little later, take it instead of asking again.
 
 use std::{
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -82,7 +82,7 @@ pub fn share<E>(
         return Ok(kept.answer);
     }
     // Held to the end of this look; the system lets go of it in a crash.
-    let _turn = turn(dir, &dir.join(format!("{name}.lock"))).ok();
+    let _turn = crate::private::lock_in(dir, &format!("{name}.lock")).ok();
     let last = read(&path);
     if let Some(kept) = last.as_ref().filter(|kept| fresh(kept)) {
         return Ok(kept.answer.clone());
@@ -98,13 +98,6 @@ pub fn share<E>(
     }
     clean(dir);
     Ok(kept.answer)
-}
-
-fn turn(dir: &Path, path: &Path) -> io::Result<fs::File> {
-    crate::private::create_dir(dir)?;
-    let file = crate::private::open_append(path)?;
-    file.lock()?;
-    Ok(file)
 }
 
 fn read(path: &Path) -> Option<Kept> {
@@ -147,7 +140,7 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use crate::pull_looks::*;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -155,10 +148,12 @@ mod tests {
     fn those_looking_at_once_ask_github_once() {
         let dir = tempfile::tempdir().unwrap();
         let asked = AtomicUsize::new(0);
+        let ready = std::sync::Barrier::new(4);
         let since = crate::github_calls::now_ms();
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
+                    ready.wait();
                     let answer = share(dir.path(), "o/r#1", since, |_| {
                         asked.fetch_add(1, Ordering::SeqCst);
                         std::thread::sleep(Duration::from_millis(50));
