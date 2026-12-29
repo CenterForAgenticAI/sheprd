@@ -229,6 +229,9 @@ pub enum Arrival {
     Dial(Incoming),
     /// A browser, for a listener that turned web shares on.
     Web(Visitor),
+    /// Dials refused for a key this listener did not name, for one that
+    /// turned refusal notices on. The stream carries nothing more.
+    Refused(wire::Refused),
 }
 
 /// A stream the relay opened for a dial, its header not read yet.
@@ -245,7 +248,7 @@ impl Pending {
     pub async fn incoming(self) -> Result<Incoming> {
         match self.arrival().await? {
             Arrival::Dial(incoming) => Ok(incoming),
-            Arrival::Web(_) => Err(Error::Malformed),
+            Arrival::Web(_) | Arrival::Refused(_) => Err(Error::Malformed),
         }
     }
 
@@ -272,6 +275,11 @@ impl Pending {
                     recv: self.recv,
                     send: self.send,
                 }))
+            }
+            wire::REFUSED => {
+                let mut bytes = [0; wire::REFUSED_LEN];
+                self.recv.read_exact(&mut bytes).await?;
+                Ok(Arrival::Refused(wire::Refused::decode(&bytes)))
             }
             _ => Err(Error::Malformed),
         }
@@ -354,6 +362,14 @@ impl Listener {
     /// listener, so read [`crate::endpoint::Info::web`] first.
     pub async fn set_web(&mut self, on: bool) -> Result<()> {
         self.message(Message::Web(on)).await
+    }
+
+    /// Asks the relay to tell this listener of dials it refuses for a key
+    /// not named, as [`Arrival::Refused`] streams, or to stop. One whose
+    /// `/v1/info` lacks [`crate::endpoint::Info::refusal_notices`] closes
+    /// the listener, so read that first.
+    pub async fn set_refusals(&mut self, on: bool) -> Result<()> {
+        self.message(Message::Refusals(on)).await
     }
 
     /// Sets the DNS-01 value the relay serves for this listener's host,

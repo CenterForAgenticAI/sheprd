@@ -1,4 +1,4 @@
-use crate::sharing::{
+use crate::{
     Error, Result,
     gateway::{
         ADMISSION, Event, Route,
@@ -22,7 +22,7 @@ pub(super) async fn serve(
     access: Access,
     events: mpsc::Sender<Event>,
     slots: Arc<Semaphore>,
-    bootstraps: Arc<BTreeMap<sheprd_relay::wire::Key, crate::sharing::GrantId>>,
+    bootstraps: Arc<BTreeMap<sheprd_relay::wire::Key, crate::GrantId>>,
 ) {
     // No peer data or per-session identifiers go into logs.
     let _ = run(pending, route, access, events, slots, bootstraps).await;
@@ -34,7 +34,7 @@ async fn run(
     access: Access,
     events: mpsc::Sender<Event>,
     slots: Arc<Semaphore>,
-    bootstraps: Arc<BTreeMap<sheprd_relay::wire::Key, crate::sharing::GrantId>>,
+    bootstraps: Arc<BTreeMap<sheprd_relay::wire::Key, crate::GrantId>>,
 ) -> Result<()> {
     // All admission work, including an untrusted relay header, shares the
     // same slot and deadline. Registered keys do not bypass this budget.
