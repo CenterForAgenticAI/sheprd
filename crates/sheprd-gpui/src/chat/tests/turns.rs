@@ -327,7 +327,11 @@ fn a_live_turn_keeps_its_prompt_across_steering_and_forgets_it_on_replacement() 
     session
         .receive(change(
             Change::Turn {
-                turn: Some(Turn { started_ms: 1 }),
+                turn: Some(Turn {
+                    started_ms: 1,
+                    automated: true,
+                    answered: false,
+                }),
             },
             cursor(1, 1),
         ))
@@ -341,6 +345,23 @@ fn a_live_turn_keeps_its_prompt_across_steering_and_forgets_it_on_replacement() 
         ))
         .unwrap();
     assert_eq!(session.turn_prompt, Some(EntryId(2)));
+    session
+        .receive(change(
+            Change::Turn {
+                turn: Some(Turn {
+                    started_ms: 1,
+                    automated: false,
+                    answered: true,
+                }),
+            },
+            cursor(1, 3),
+        ))
+        .unwrap();
+    assert_eq!(
+        session.turn_prompt,
+        Some(EntryId(2)),
+        "an answer starts no turn"
+    );
     session
         .receive(snapshot(cursor(2, 0), vec![user(1, "another chat")]))
         .unwrap();

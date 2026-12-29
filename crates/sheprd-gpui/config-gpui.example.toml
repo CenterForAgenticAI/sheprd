@@ -250,8 +250,10 @@ layout = "normal"
 # button), "underline" (flat titles, a bar under the chosen one), "cards"
 # (browser-like, the chosen tab joined to its terminal), "curved" (the chosen
 # tab's curved body flows into content sitting in an inset card, and slides
-# between tabs), or "compact" (icons only, the chosen tab named). View > Tab
-# Layout lists them all.
+# between tabs), "stepped" (plain titles on one card whose corner steps around
+# the window's controls, its lower edge sliding under them as the sidebar
+# closes), or "compact" (icons only, the chosen tab named). View > Tab Layout
+# lists them all.
 tab_layout = "classic"
 # Header layout for top tabs: "one-row" shares the title bar with tabs;
 # "two-rows" gives tabs their own row below the window controls.

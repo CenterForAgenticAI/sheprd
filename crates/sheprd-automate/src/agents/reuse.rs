@@ -3,7 +3,7 @@
 //! reviewer that runs on every commit keeps its context and one tab this way.
 
 use super::{
-    LaunchAgent, OpenAgent, Outcome, StepContext, deliver_turns, discover_open_agents, note,
+    LaunchAgent, OpenAgent, Outcome, StepContext, Turns, deliver_turns, discover_open_agents, note,
     record_existing_agent, snapshot_pane_tokens,
 };
 use crate::{steps::StepResult, store::AgentRow};
@@ -67,9 +67,7 @@ fn prompt(
         context.drive,
         &agent.pane,
         agent.chat_endpoint.as_ref(),
-        step.prompt,
-        step.follow_ups,
-        step.wait,
+        Turns::of(context, step),
         until,
     )?;
     record_existing_agent(
