@@ -121,10 +121,10 @@ fn replies_round_trip() {
             seconds: Some(60),
         },
         Reply::Update {
-            download: Some(Download {
+            download: Some(Box::new(Download {
                 received: 12,
                 total: 24,
-            }),
+            })),
             state: "downloading".into(),
             latest: Some("20261101.2".into()),
             current: Some("20261101.1".into()),

@@ -52,7 +52,9 @@ fn reply(updater: &Updater) -> Response {
         reply: Reply::Update {
             state: state.to_owned(),
             download: match *updater.state() {
-                State::Downloading { received, total } => Some(Download { received, total }),
+                State::Downloading { received, total } => {
+                    Some(Box::new(Download { received, total }))
+                }
                 _ => None,
             },
             latest: version.or(updater.latest_version()).map(str::to_owned),

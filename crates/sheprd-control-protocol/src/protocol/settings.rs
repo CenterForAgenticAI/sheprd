@@ -209,8 +209,9 @@ pub enum Reply {
         /// The running app's version; absent from apps that predate it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current: Option<String>,
+        /// Keep the counters out of every Response when no download is active.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        download: Option<Download>,
+        download: Option<Box<Download>>,
         /// Why updates are disabled, or what failed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
