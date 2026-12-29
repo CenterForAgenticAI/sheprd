@@ -8217,6 +8217,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-memory"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+dependencies = [
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13023,6 +13032,7 @@ dependencies = [
 name = "sheprd-memory"
 version = "0.1.0"
 dependencies = [
+ "moonkit-memory",
  "rusqlite",
  "serde",
  "serde_json",
