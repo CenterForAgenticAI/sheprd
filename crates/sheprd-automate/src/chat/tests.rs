@@ -89,6 +89,13 @@ fn spawn_mock_chat(
     (client, handle)
 }
 
+fn unattended(text: &str) -> Prompt<'_> {
+    Prompt {
+        text,
+        by_hand: false,
+    }
+}
+
 #[test]
 fn inspect_reads_status_and_tracked_pull_requests_with_repo() {
     let (client, handle) = spawn_mock_chat(
@@ -121,8 +128,16 @@ fn send_prompt_respects_idle_only_and_waits_for_turn_completion() {
 
     let (busy_client, busy_handle) = spawn_mock_chat(Status::Working, false, vec![]);
     let (busy_stream, busy_state) = handshake_stream(busy_client, "busy", until).unwrap();
-    let err =
-        send_prompt_over(busy_stream, busy_state, "busy", "hi", true, false, until).unwrap_err();
+    let err = send_prompt_over(
+        busy_stream,
+        busy_state,
+        "busy",
+        unattended("hi"),
+        true,
+        false,
+        until,
+    )
+    .unwrap_err();
     assert!(matches!(err, Error::Busy), "{err:?}");
     let _ = busy_handle.join();
 
@@ -132,7 +147,7 @@ fn send_prompt_respects_idle_only_and_waits_for_turn_completion() {
         idle_stream,
         idle_state,
         "idle",
-        "Make greptile 5/5",
+        unattended("Make greptile 5/5"),
         true,
         true,
         until,
@@ -140,7 +155,8 @@ fn send_prompt_respects_idle_only_and_waits_for_turn_completion() {
     .unwrap();
     let prompts = idle_handle.join().unwrap();
     assert!(
-        matches!(prompts.as_slice(), [Command::Prompt { text, .. }] if text == "Make greptile 5/5")
+        matches!(prompts.as_slice(), [Command::Prompt { text, origin: Some(origin), .. }]
+            if text == "Make greptile 5/5" && origin.automated)
     );
     assert!(!stop.load(Ordering::Relaxed));
 }
@@ -234,7 +250,11 @@ fn wait_on_busy_chat_waits_for_queued_prompts_own_turn() {
             &ServerMessage::Change {
                 cursor,
                 change: Change::Turn {
-                    turn: Some(Turn { started_ms: 1 }),
+                    turn: Some(Turn {
+                        started_ms: 1,
+                        automated: false,
+                        answered: false,
+                    }),
                 },
             },
         )
@@ -283,7 +303,16 @@ fn wait_on_busy_chat_waits_for_queued_prompts_own_turn() {
         stop: &stop,
     };
     let (stream, state) = handshake_stream(client, "queued", until).unwrap();
-    send_prompt_over(stream, state, "queued", "follow up", false, true, until).unwrap();
+    send_prompt_over(
+        stream,
+        state,
+        "queued",
+        unattended("follow up"),
+        false,
+        true,
+        until,
+    )
+    .unwrap();
     assert!(
         second_turn_sent.load(Ordering::Acquire),
         "returned when the previous turn ended instead of waiting for our queued prompt"
@@ -305,7 +334,16 @@ fn an_exited_chat_takes_a_prompt_only_when_it_restarts() {
 
     let (closed_client, closed_handle) = spawn_mock_chat(exited(false), false, vec![]);
     let (stream, state) = handshake_stream(closed_client, "closed", until).unwrap();
-    let err = send_prompt_over(stream, state, "closed", "hi", false, false, until).unwrap_err();
+    let err = send_prompt_over(
+        stream,
+        state,
+        "closed",
+        unattended("hi"),
+        false,
+        false,
+        until,
+    )
+    .unwrap_err();
     assert!(matches!(err, Error::Closed { .. }), "{err:?}");
     let _ = closed_handle.join();
 
@@ -314,11 +352,28 @@ fn an_exited_chat_takes_a_prompt_only_when_it_restarts() {
     // Only an idle chat takes an idle-only prompt.
     let (busy_client, busy_handle) = spawn_mock_chat(exited(true), false, vec![]);
     let (busy_stream, busy_state) = handshake_stream(busy_client, "busy", until).unwrap();
-    let err =
-        send_prompt_over(busy_stream, busy_state, "busy", "hi", true, false, until).unwrap_err();
+    let err = send_prompt_over(
+        busy_stream,
+        busy_state,
+        "busy",
+        unattended("hi"),
+        true,
+        false,
+        until,
+    )
+    .unwrap_err();
     assert!(matches!(err, Error::Busy), "{err:?}");
     let _ = busy_handle.join();
-    send_prompt_over(stream, state, "restarts", "keep going", false, false, until).unwrap();
+    send_prompt_over(
+        stream,
+        state,
+        "restarts",
+        unattended("keep going"),
+        false,
+        false,
+        until,
+    )
+    .unwrap();
     assert!(
         matches!(handle.join().unwrap().as_slice(), [Command::Prompt { text, .. }] if text == "keep going")
     );
@@ -359,7 +414,7 @@ fn bound_delivery_checks_identity_and_queue_on_the_sending_connection() {
             (stream, state),
             &endpoint,
             &key,
-            "Synthetic update",
+            unattended("Synthetic update"),
             watch,
             until,
         );
@@ -373,10 +428,32 @@ fn bound_delivery_checks_identity_and_queue_on_the_sending_connection() {
                     key,
                     text: "Synthetic update".into(),
                     idle_only: watch,
+                    by_hand: false,
                 }]
             );
         } else {
             assert!(commands.is_empty());
         }
     }
+}
+
+#[test]
+fn a_run_started_by_hand_prompts_as_the_person() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let until = Until {
+        deadline: Instant::now() + Duration::from_secs(5),
+        stop: &stop,
+    };
+    let (client, handle) = spawn_mock_chat(Status::Idle, true, vec![]);
+    let (stream, state) = handshake_stream(client, "idle", until).unwrap();
+    let prompt = Prompt {
+        text: "Triage",
+        by_hand: true,
+    };
+    send_prompt_over(stream, state, "idle", prompt, true, true, until).unwrap();
+    let prompts = handle.join().unwrap();
+    assert!(
+        matches!(prompts.as_slice(), [Command::Prompt { origin: None, .. }]),
+        "{prompts:?}"
+    );
 }

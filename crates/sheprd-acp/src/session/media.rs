@@ -421,6 +421,7 @@ pub(crate) fn tail_snapshot(
         queued: transcript.queued.clone(),
         rail_panels: transcript.rail_panels.clone(),
         read_only: transcript.read_only,
+        reports_to: transcript.reports_to.clone(),
         service: transcript.service,
         session: transcript.session.clone(),
         status: transcript.status.clone(),
