@@ -32,6 +32,8 @@ const MAX_COMMENT: usize = 200;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    #[error("could not write the record of the signing key")]
+    Encode(#[from] serde_json::Error),
     #[error("could not save the agents' signing key")]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -44,8 +46,6 @@ pub enum Error {
     Random(#[source] getrandom::Error),
     #[error(transparent)]
     Record(#[from] commit_key::Error),
-    #[error("could not write the record of the signing key")]
-    Encode(#[from] serde_json::Error),
     #[error(
         "this computer has no protected place for the key: it needs the Keychain on a Mac, or a TPM or an unlocked desktop keyring on Linux"
     )]
