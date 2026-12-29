@@ -177,6 +177,9 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # pane rearrangement from PR #362).
 moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "86b5087e5febcaf08d3cae5201828e53275ad053" }
 moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "86b5087e5febcaf08d3cae5201828e53275ad053" }
+# How notes are searched and which text is safe to keep, shared with Moonframe
+# and Moltis. A new revision needs its hash in `flake.nix` too.
+moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "77194f358338cda5deb918adc49c302765c46759" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own

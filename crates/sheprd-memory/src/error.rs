@@ -44,7 +44,7 @@ pub enum Error {
     TooLong { what: &'static str, max: usize },
     #[error("At most {max} entries may be pinned; unpin one first")]
     TooManyPinned { max: usize },
-    #[error(transparent)]
+    #[error("Memory cannot keep this text: {0}")]
     Unsafe(#[from] Unsafe),
 }
 
