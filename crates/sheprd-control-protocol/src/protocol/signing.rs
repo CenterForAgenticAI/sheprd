@@ -20,6 +20,9 @@ pub enum State {
     Holds,
     /// No longer in the fleet, though it was given the key.
     Left,
+    /// It joined the fleet after the key was made: the person copies the
+    /// key there, or it goes without.
+    New,
     /// Its Sheprd is missing or too old.
     Old,
     /// It holds a later key, made on another computer.

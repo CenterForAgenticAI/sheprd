@@ -26,10 +26,11 @@ signing off. If a commit still comes out unsigned (`git cat-file commit HEAD` ha
 line), push it as usual, say so, and ask whether to sign it later. This replaces any other note \
 about signing and hardware keys; pushes still go over HTTPS.\n";
 
-/// What the agent is told where that key cannot be kept safely.
+/// What the agent is told where that key is not kept.
 const ELSEWHERE_GUIDE: &str = "\
-The person's agents sign commits with a key of their own, which this computer cannot protect \
-and so does not have. Commits you make here are unsigned. Run plain `git commit` and push as \
+The person's agents sign commits with a key of their own, which this computer does not have: it \
+cannot protect the key, or the person has not copied it here in Settings > Vault. Commits you \
+make here are unsigned. Run plain `git commit` and push as \
 usual; do not wait for a hardware key. Say in your reply that they are unsigned, and ask whether \
 the person wants them signed later on a computer that has the key, which rewrites them. Signed \
 tags fail here: ask the person. This replaces any other note about signing and hardware \

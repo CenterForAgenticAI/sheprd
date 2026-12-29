@@ -273,7 +273,9 @@ copy.
   (`sheprd_remote_control::control::commit_key`). `STATE_DIR/signing/agent.json`
   says which key and what protects it.
 - **Copied** to this computer's agents and every fleet host this computer may
-  reach, and to each new one when it joins, over the host's `Link`. The host is
+  reach when the key is made, over the host's `Link`. Any member of the fleet
+  can add a host, so one that joins later is told the public half alone and
+  shows in Settings with Copy here, until the person presses it. The host is
   first asked what it can do (`commit-key.status`, which tries it); only one
   that protects the key is sent the private half (`commit-key.offer`). No
   operation gives it back. A host the fleet withholds is never asked, nor is a
@@ -295,8 +297,12 @@ copy.
   commit only Sheprd wanted signed is made without a signature.
 
 What it gives up: any process running as the person on a computer that holds
-the key can sign as them while it runs there, and Verified then says no more
-than that. A device's approval stays the stronger choice. A computer that left
+the key, an agent that read something hostile included, can sign as them and
+can also copy the key: it asks the same store Sheprd does (`systemd-creds
+--user decrypt`, the unlocked keyring, or the Keychain through Sheprd's own
+program). Removing the key from that computer does not take such a copy back;
+only a new key, and deleting the old one on GitHub, does. Verified then says
+no more than that. A device's approval stays the stronger choice. A computer that left
 the fleet cannot be told to remove its copy, so the person makes a new key and
 deletes the old one on GitHub.
 

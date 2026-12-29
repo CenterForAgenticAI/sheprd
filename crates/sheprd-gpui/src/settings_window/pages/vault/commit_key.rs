@@ -29,6 +29,7 @@ pub(in crate::settings_window) fn state_line(computer: &Computer) -> String {
         (State::Holds, Some(Protection::Keyring)) => fl!("settings-vault-commit-holds-keyring"),
         (State::Holds, _) => fl!("settings-vault-commit-holds-keychain"),
         (State::Left, _) => return fl!("settings-vault-commit-left"),
+        (State::New, _) => fl!("settings-vault-commit-new"),
         (State::Old, _) => fl!("settings-vault-commit-old"),
         (State::Other, _) => fl!("settings-vault-commit-other"),
         (State::Removed, _) => fl!("settings-vault-commit-removed"),
@@ -226,7 +227,7 @@ impl SettingsWindow {
         let idle = !CommitKeys::asking(cx, id);
         let copy = match state {
             State::Other => Some(fl!("settings-vault-commit-use-this")),
-            State::Removed => Some(fl!("settings-vault-commit-copy-here")),
+            State::New | State::Removed => Some(fl!("settings-vault-commit-copy-here")),
             _ => None,
         };
         if let Some(label) = copy.filter(|_| made) {

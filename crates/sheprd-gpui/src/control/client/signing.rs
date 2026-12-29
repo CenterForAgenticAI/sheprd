@@ -24,6 +24,9 @@ fn text(reply: &Reply) -> String {
             (State::Holds, Some(Protection::Keyring)) => "has the key, in its desktop keyring",
             (State::Holds, _) => "has the key",
             (State::Left, _) => "left the fleet",
+            (State::New, _) => {
+                "joined after the key was made; the person can copy it there in Settings > Vault"
+            }
             (State::Old, _) => "needs a newer Sheprd",
             (State::Other, _) => "has a newer key from another computer",
             (State::Removed, _) => "removed",

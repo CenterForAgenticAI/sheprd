@@ -18,6 +18,10 @@ pub(super) struct Entry {
     pub(super) unsure: bool,
     /// The person removed the key there: none is sent.
     pub(super) excluded: bool,
+    /// The person had the key copied there: it was in the fleet when they
+    /// made the key, or they pressed the button. Any member of the fleet can
+    /// add a host, so one that joins later waits for the person.
+    pub(super) allowed: bool,
 }
 
 impl Entry {
@@ -63,7 +67,7 @@ pub(super) fn next(
 
     let want = ours.public.as_ref().filter(|_| !entry.excluded);
     let later = at > ours.updated_ms;
-    let private = want.is_some() && standing.can.is_some();
+    let private = want.is_some() && standing.can.is_some() && entry.allowed;
     match (want, public) {
         (None, None) => return Next::Stay(State::Removed),
         (None, Some(_)) => {
@@ -76,8 +80,11 @@ pub(super) fn next(
             if entry.protection.is_some() {
                 return Next::Stay(State::Holds);
             }
-            if !private {
+            if standing.can.is_none() {
                 return Next::Stay(State::Unprotected);
+            }
+            if !entry.allowed {
+                return Next::Stay(State::New);
             }
         }
         (Some(_), _) if mine || !later || force == Some(Force::Copy) => {}

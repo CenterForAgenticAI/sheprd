@@ -1559,7 +1559,7 @@ sheprd signing open
   with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
   computer stands to it. With `--json`, `public` is null when there is no key,
   and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
-  `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
   whether the private key is or may be there (`kept`), and its `protection`
   (`tpm`, `keyring`, `keychain` or null).
 - `open` opens Settings > Vault, where the person creates, replaces or removes

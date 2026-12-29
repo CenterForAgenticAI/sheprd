@@ -135,6 +135,16 @@ fn hosts(names: &[&str]) -> FleetHosts {
     )
 }
 
+/// As when the person made the key with `id` in the fleet.
+fn allow(cx: &mut TestAppContext, id: &str) {
+    cx.update(|cx| {
+        cx.update_global::<CommitKeys, _>(|this, _| {
+            let ledger = this.ledger.as_mut().unwrap();
+            ledger.entry(id.to_owned()).or_default().allowed = true;
+        });
+    });
+}
+
 fn act(cx: &mut TestAppContext, act: impl FnOnce(&mut App)) {
     cx.update(act);
     cx.run_until_parked();
@@ -186,11 +196,18 @@ fn each_computer_that_protects_the_key_gets_it(cx: &mut TestAppContext) {
         ]
     );
 
-    // One that joins has it at once; the rest are left alone.
+    // One that joins is told which key, and waits for the person: any
+    // member of the fleet may have added it. The rest are left alone.
     fleet(cx, &["one", "plain", "new"]);
-    assert_eq!(fake.offered(), [sent("me@new", true)]);
+    assert_eq!(fake.offered(), [sent("me@new", false)]);
+    assert!(!fake.signs("me@new"));
+    assert_eq!(listed(cx)[0], row("new", State::New, false));
     act(cx, CommitKeys::check);
     assert!(fake.offered().is_empty());
+    act(cx, |cx| CommitKeys::copy_to(cx, "new"));
+    assert_eq!(fake.offered(), [sent("me@new", true)]);
+    assert!(fake.signs("me@new"));
+    assert_eq!(listed(cx)[0], row("new", State::Holds, true));
 
     act(cx, CommitKeys::remove);
     assert!(!fake.signs(HERE) && !fake.signs("me@one") && !fake.signs("me@new"));
@@ -275,6 +292,7 @@ fn a_computer_withdrawn_while_asked_is_sent_nothing(cx: &mut TestAppContext) {
     let fake = sharing(cx, root.path());
     act(cx, CommitKeys::create);
     fake.offered();
+    allow(cx, "one");
     let target = |target: Option<&str>| {
         let ssh = |target: &str| ConnectTarget::Ssh {
             target: target.into(),
@@ -306,6 +324,7 @@ fn a_change_as_the_key_is_about_to_go_stops_it(cx: &mut TestAppContext) {
     act(cx, CommitKeys::create);
     fake.offered();
     let about_to_send = |cx: &mut TestAppContext, name: &str| {
+        allow(cx, name);
         cx.update(|cx| CommitKeys::fleet(cx, &hosts(&[name])));
         let unsure = |cx: &mut App| {
             let ledger = cx.global::<CommitKeys>().ledger.as_ref();
@@ -340,6 +359,7 @@ fn a_copy_that_cannot_be_written_down_is_not_sent(cx: &mut TestAppContext) {
     let file = root.path().join("app").join(LEDGER);
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir_all(file.join("in the way")).unwrap();
+    allow(cx, "one");
     fleet(cx, &["one"]);
     assert!(fake.offered().is_empty() && !fake.signs("me@one"));
     assert_eq!(listed(cx), [row("one", State::Unreachable, false)]);

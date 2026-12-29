@@ -7,7 +7,9 @@
 //! A computer is asked what it can do before it is sent anything private,
 //! and only the fleet's hosts are: a machine merely open in a window, and a
 //! host the fleet withholds (`relay_sharing::fleet_hosts`), are never
-//! offered it. Where each copy went is written down before it is sent
+//! offered it. A host that joins after the key was made learns its public
+//! half alone until the person copies the key there, as any member of the
+//! fleet can add a host. Where each copy went is written down before it is sent
 //! ([`Entry`]), so a computer out of reach, or out of the fleet, still shows
 //! as one that may have it. Files, keychains, and SSH run on the background
 //! executor.
@@ -298,18 +300,36 @@ impl CommitKeys {
             .spawn(async move { act(&original, now) });
         cx.spawn(async move |cx| {
             let answer = task.await;
+            let created = answer.is_ok();
             cx.update(|cx| {
-                cx.update_global::<Self, _>(|this, _| {
+                cx.update_global::<Self, _>(|this, cx| {
                     this.busy = None;
                     match answer {
                         Ok(held) => this.held = Some(held),
                         Err(error) => this.error = Some(error.to_string()),
+                    }
+                    if created && busy == Busy::Creating {
+                        this.allow_present();
+                        this.save(cx);
                     }
                 });
                 Self::ask_all(cx);
             });
         })
         .detach();
+    }
+
+    /// The person made a key with these computers in the fleet, so they get
+    /// it; one that joins later asks first ([`Entry::allowed`]).
+    fn allow_present(&mut self) {
+        for id in self.reachable().into_keys() {
+            let name = self.name(&id);
+            if let Some(ledger) = &mut self.ledger {
+                let entry = ledger.entry(id).or_default();
+                entry.name = name;
+                entry.allowed = true;
+            }
+        }
     }
 
     /// Asks every computer again now.
@@ -354,6 +374,7 @@ impl CommitKeys {
             let entry = ledger.entry(id.to_owned()).or_default();
             entry.name = name;
             entry.excluded = force == Force::Remove;
+            entry.allowed |= force == Force::Copy;
             this.save(cx);
             let link = this.links.entry(id.to_owned()).or_default();
             link.due = true;
@@ -548,6 +569,8 @@ impl CommitKeys {
             if known || id == HERE {
                 entry.name = name;
             }
+            // This computer's own agents are no later arrival.
+            entry.allowed |= id == HERE;
             let next = plan::next(ours, &mut entry, force, standing);
             if entry != before {
                 ledger.insert(id.to_owned(), entry);

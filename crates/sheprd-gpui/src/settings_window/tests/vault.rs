@@ -366,4 +366,5 @@ fn a_computers_row_says_whether_it_may_have_the_key() {
     assert_eq!(gone, "Cannot be reached. It may still have a key.");
     assert_eq!(line(State::Unreachable, false, None), "Cannot be reached.");
     assert!(line(State::Unprotected, false, None).contains("unsigned"));
+    assert!(line(State::New, false, None).contains("after you made the key"));
 }
