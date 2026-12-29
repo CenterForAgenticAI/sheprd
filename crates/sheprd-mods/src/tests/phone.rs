@@ -23,7 +23,7 @@ impl Phone {
     pub(super) fn load(source: &str) -> mlua::Result<Self> {
         let limits = moonkit_luau::Limits {
             interrupts: 400_000,
-            memory: 4 * 1024 * 1024,
+            memory: std::num::NonZeroUsize::new(4 * 1024 * 1024).unwrap(),
         };
         let meter = Meter::default();
         let lua = moonkit_luau::open(limits, Policy::Interactive, &meter).unwrap();

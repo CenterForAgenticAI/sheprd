@@ -6,13 +6,14 @@
 use crate::Result;
 use mlua::Lua;
 use moonkit_luau::{Meter, Policy};
+use std::num::NonZeroUsize;
 
 /// Bounds on one script's own computation; step work is bounded by caps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Luau's interrupt checks: one per loop iteration and call, roughly.
     pub interrupts: u64,
-    pub memory: usize,
+    pub memory: NonZeroUsize,
     /// Steps one run may call.
     pub steps: usize,
 }

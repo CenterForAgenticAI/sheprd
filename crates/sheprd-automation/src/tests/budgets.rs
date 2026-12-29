@@ -3,7 +3,7 @@ use super::*;
 fn tight() -> Limits {
     Limits {
         interrupts: 100_000,
-        memory: 4 * 1024 * 1024,
+        memory: std::num::NonZeroUsize::new(4 * 1024 * 1024).unwrap(),
         steps: 4,
     }
 }

@@ -11,6 +11,7 @@ use moonkit_luau::{Meter, Policy};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
+    num::NonZeroUsize,
     rc::Rc,
     time::{Duration, SystemTime},
 };
@@ -19,6 +20,11 @@ mod host;
 
 const MAX_LOG_LINES: usize = 200;
 const MAX_LOG_LINE: usize = 1024;
+/// Bytes one mod's state may hold.
+const MEMORY: NonZeroUsize = match NonZeroUsize::new(16 * 1024 * 1024) {
+    Some(bytes) => bytes,
+    None => NonZeroUsize::MIN,
+};
 
 /// Bounds on one mod.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +40,7 @@ impl Default for Limits {
         Self {
             luau: moonkit_luau::Limits {
                 interrupts: 2_000_000,
-                memory: 16 * 1024 * 1024,
+                memory: MEMORY,
             },
             nodes: 600,
         }

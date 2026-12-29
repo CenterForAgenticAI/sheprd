@@ -4,7 +4,7 @@ fn tight() -> Limits {
     Limits {
         luau: moonkit_luau::Limits {
             interrupts: 100_000,
-            memory: 4 * 1024 * 1024,
+            memory: std::num::NonZeroUsize::new(4 * 1024 * 1024).unwrap(),
         },
         nodes: 200,
     }
