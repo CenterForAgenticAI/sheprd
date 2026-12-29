@@ -7,6 +7,7 @@
 use super::{
     Check, is_prose,
     shell::{self, Part, Then, Write},
+    task::{self, task},
     variables::Variables,
 };
 
@@ -280,16 +281,7 @@ fn classify(words: &[&str]) -> Option<Check> {
                 _ => None,
             }
         }
-        "just" | "make" | "npm" | "pnpm" | "yarn" | "bun" => {
-            if rest.iter().any(|word| matches!(*word, "-n" | "--dry-run")) {
-                return None;
-            }
-            let mut words = rest.iter().map(|word| unquoted(word));
-            if words.any(|word| !word.starts_with('-') && rewrites(word)) {
-                return None;
-            }
-            tasks(program, rest).into_iter().find_map(task)
-        }
+        "just" | "make" | "npm" | "pnpm" | "yarn" | "bun" => task::checked(program, rest),
         "gradle" | "gradlew" => gradle(rest),
         "go" | "swift" | "deno" | "dotnet" | "mix" | "mvn" => {
             if rest.get(1) == Some(&"list") {
@@ -345,51 +337,6 @@ fn classify(words: &[&str]) -> Option<Check> {
         "mypy" | "pyright" => Some(Check::Build),
         _ => None,
     }
-}
-
-/// The words given to the task `runner` that may name a task: not the value of
-/// a flag, nor what is surely a task's own argument.
-fn tasks<'w>(runner: &str, words: &[&'w str]) -> Vec<&'w str> {
-    let scripts = !matches!(runner, "just" | "make");
-    let mut names: Vec<&str> = Vec::new();
-    let mut run = false;
-    let mut words = words.iter().copied();
-    while let Some(word) = words.next() {
-        // How many words after it are its own.
-        let own = match (runner, unquoted(word)) {
-            // What follows is the script's. Without one yet, and for the
-            // others, it only ends the flags.
-            (_, "--") if scripts && !names.is_empty() => break,
-            ("just", "--set") => 2,
-            ("just", "-d" | "-f" | "--justfile" | "--working-directory")
-            | ("make", "-C" | "-I" | "-f" | "--directory" | "--file" | "--makefile")
-            | ("npm", "-C" | "-w" | "--prefix" | "--workspace")
-            | ("pnpm", "-C" | "-F" | "--dir" | "--filter" | "--filter-prod")
-            | ("yarn", "--cwd")
-            | ("bun", "-F" | "--cwd" | "--filter") => 1,
-            ("yarn", "workspace") if names.is_empty() => 1,
-            (_, flag) if flag.starts_with('-') => 0,
-            // `make NAME=value`
-            (_, word) if !scripts && assigns(word) => 0,
-            // Any after it is a script of that name.
-            (_, "run") if scripts && !run => {
-                run = true;
-                0
-            }
-            (_, name) => {
-                // A quoted word after another is more often its argument, but
-                // `make` takes none.
-                if names.is_empty() || runner == "make" || !word.starts_with(['\'', '"']) {
-                    names.push(name);
-                }
-                0
-            }
-        };
-        for _ in 0..own {
-            words.next();
-        }
-    }
-    names
 }
 
 /// What Gradle checks, by the first task it is given. Only tasks known to run
@@ -494,32 +441,6 @@ fn checks_nothing(flag: &str) -> bool {
             | "-u"
             | "-version"
     )
-}
-
-/// What a repository's own task checks, by its name.
-fn task(name: &str) -> Option<Check> {
-    let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
-    if has("test") || has("tests") {
-        return Some(Check::Tests);
-    }
-    if has("lint") || has("clippy") {
-        return Some(Check::Lint);
-    }
-    if has("typecheck") || has("build") {
-        return Some(Check::Build);
-    }
-    (has("ci") || has("check") || has("verify")).then_some(Check::Checks)
-}
-
-/// Whether a repository's own task changes code, by its name.
-fn rewrites(name: &str) -> bool {
-    let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
-    has("bless")
-        || has("fix")
-        || has("generate")
-        || has("update")
-        || has("write")
-        || ((has("fmt") || has("format")) && !has("check"))
 }
 
 /// What a command that checks nothing may have changed.

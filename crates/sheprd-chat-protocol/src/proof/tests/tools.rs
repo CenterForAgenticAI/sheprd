@@ -203,6 +203,14 @@ fn a_task_is_told_from_the_values_and_arguments_around_it() {
         "make -j test",
         // Each is a target of its own.
         "make all \"test\"",
+        "make -ks -j4 -Capp test",
+        "make test -o a.o --old-file b.o",
+        "just -qf app/justfile test",
+        "just ios test",
+        "pnpm -r --stream test",
+        "pnpm turbo run test",
+        "yarn workspaces foreach -A run test",
+        "npm --silent test",
         "just -- test",
         "npm test --no-update-notifier",
         "just -f app/justfile \"test\"",
@@ -227,6 +235,26 @@ fn a_task_is_told_from_the_values_and_arguments_around_it() {
         "just commit \"test\"",
         "make -C app \"clean\" \"-n\" test",
         "make NAME=a-test deploy",
+        // The value of a flag.
+        "make clean -o \"test\"",
+        "make clean -W test",
+        "make clean --old-file test",
+        "make -kC test clean",
+        "npm --loglevel test run deploy",
+        // These run nothing.
+        "make -t test",
+        "make -kn test",
+        "make -q test",
+        "make --just-print test",
+        "just --show test",
+        "just --evaluate test",
+        "npm ci",
+        "pnpm add -D test-utils",
+        // Nobody here knows what this does.
+        "make --unheard-of test",
+        "npm --unheard-of test run deploy",
+        // A script takes the rest as its own.
+        "npm run commit test",
         "just name=a-test deploy",
         // Whatever the script is called.
         "npm run 123 -- test",

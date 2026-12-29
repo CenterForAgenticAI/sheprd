@@ -12,6 +12,7 @@
 mod command;
 mod place;
 mod shell;
+mod task;
 mod variables;
 
 use self::{
