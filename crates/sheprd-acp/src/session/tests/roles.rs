@@ -171,6 +171,50 @@ fn a_role_restored_only_from_a_checkpoint_survives_compaction() {
 }
 
 #[test]
+fn a_checkpoint_keeps_the_role_of_a_dropped_prompt_until_a_later_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = checkpoint::started(dir.path(), false);
+    let id = first.last_request("session/new")["id"].as_i64().unwrap();
+    first.respond(id, json!({"sessionId":"s1"}));
+    set(&mut first, Some(auditor()));
+    let turn = prompt(&mut first, 0, "check this");
+    first.agent_says("checked");
+    let reply = first.transcript().last_entry_id().unwrap();
+    first.respond(turn, json!({"stopReason":"end_turn"}));
+    first.session.emit(Change::Truncate { before: reply });
+    first.session.save_history(true);
+    drop(first);
+
+    let mut resumed = checkpoint::started(dir.path(), true);
+    let id = resumed.last_request("session/load")["id"].as_i64().unwrap();
+    resumed.respond(id, json!({}));
+    assert_eq!(current(&resumed), Some("Auditor"));
+    resumed.session.context.compacted();
+    let turn = prompt(&mut resumed, 0, "continue");
+    assert!(last_note(&resumed).contains("Look for holes."));
+    resumed.respond(turn, json!({"stopReason":"end_turn"}));
+    set(&mut resumed, None);
+    let turn = prompt(&mut resumed, 0, "done");
+    resumed.respond(turn, json!({"stopReason":"end_turn"}));
+    drop(resumed);
+
+    let mut cleared = checkpoint::started(dir.path(), true);
+    let id = cleared.last_request("session/load")["id"].as_i64().unwrap();
+    cleared.respond(id, json!({}));
+    let t = cleared.transcript();
+    let reply = t
+        .entries
+        .iter()
+        .find(|e| e.kind.text() == Some("checked"))
+        .unwrap();
+    assert_eq!(
+        t.roles.as_ref().unwrap().at(reply.id),
+        Some(&auditor().role)
+    );
+    assert_eq!(current(&cleared), None);
+}
+
+#[test]
 fn a_resumed_threads_role_boundaries_use_the_reassigned_ids() {
     let dir = tempfile::tempdir().unwrap();
     let id = sheprd_chat_protocol::thread::ThreadId::random();

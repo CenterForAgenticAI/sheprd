@@ -13,7 +13,7 @@ use super::{Session, Update, known::Deferred};
 /// Recover the role from history only for chats that can take a role.
 pub(super) fn seed(transcript: &mut Transcript, told: &mut crate::context::Told) {
     if !transcript.read_only {
-        let (roles, block) = crate::context::roles(&transcript.entries);
+        let (roles, block) = crate::context::roles(&transcript.entries, None);
         transcript.roles = Some(roles);
         if let Some(block) = block {
             told.role = Some(block.to_owned());
@@ -83,7 +83,11 @@ impl<R: FnMut(Update)> Session<R> {
         if self.context.role_picked() || self.transcript.roles.is_none() {
             return;
         }
-        let (roles, block) = crate::context::roles(&self.transcript.entries);
+        let before = self
+            .checkpoint
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.role_before());
+        let (roles, block) = crate::context::roles(&self.transcript.entries, before);
         if let Some(block) = block {
             self.context.restore_role(block);
         }

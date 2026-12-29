@@ -780,6 +780,11 @@ impl<R: FnMut(Update)> Session<R> {
         let change = self.pictures_before(change);
         if let Change::Truncate { before } = &change {
             self.keep_before_truncate(*before);
+            if let Some(checkpoint) = &mut self.checkpoint {
+                let entries = &self.transcript.entries;
+                let end = entries.partition_point(|entry| entry.id < *before);
+                checkpoint.before_truncate(&entries[..end]);
+            }
         }
         // Clipped output is only the transcript's copy: the kept thread
         // holds the whole entry, written before it was clipped.

@@ -218,19 +218,34 @@ fn role_in(block: &str) -> Option<Role> {
     role.is_valid().then_some(role)
 }
 
-/// The roles the notes in `entries` tell of: a conversation read back shows
-/// each reply under the role it was written in. Keep the last block for resends.
-pub(crate) fn roles(entries: &[Entry]) -> (Roles, Option<&str>) {
-    let mut latest = None;
+fn entry_role(entry: &Entry) -> Option<&str> {
+    let EntryKind::User {
+        note: Some(note), ..
+    } = &entry.kind
+    else {
+        return None;
+    };
+    role_of(split(note)?.0)
+}
+
+/// Keep only the last role block of the dropped prefix, including a clear.
+/// The rest of the prompt and its private context can be forgotten.
+pub(crate) fn checkpoint_role(dropped: &[Entry]) -> Option<String> {
+    let block = dropped.iter().rev().find_map(entry_role)?;
+    Some(wrap(None, None, false, block))
+}
+
+/// Start with the role carried over from discarded entries. Later notes
+/// override it at their new entry IDs, including an explicit end of role.
+pub(crate) fn roles<'a>(entries: &'a [Entry], before: Option<&'a str>) -> (Roles, Option<&'a str>) {
+    let mut latest = before.and_then(split).and_then(|(note, _)| role_of(note));
     let mut roles = Roles::default();
+    if let Some(block) = latest {
+        roles.switch(role_in(block), None);
+    }
     let mut previous = None;
     for entry in entries {
-        if let EntryKind::User {
-            note: Some(note), ..
-        } = &entry.kind
-            && let Some((heard, _)) = split(note)
-            && let Some(block) = role_of(heard)
-        {
+        if let Some(block) = entry_role(entry) {
             latest = Some(block);
             roles.switch(role_in(block), previous);
         }

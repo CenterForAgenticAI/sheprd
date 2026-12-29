@@ -106,7 +106,7 @@ fn a_continued_conversation_knows_its_roles_and_does_not_repeat_them() {
         user(4, format!("{second}\nthanks")),
     ];
     let told = hide(&mut transcript);
-    let (roles, _) = roles(&transcript.entries);
+    let (roles, _) = roles(&transcript.entries, None);
     assert_eq!(
         roles.at(EntryId(1)).map(|role| role.name.as_str()),
         Some("Reviewer")
@@ -116,6 +116,34 @@ fn a_continued_conversation_knows_its_roles_and_does_not_repeat_them() {
 
     let mut context = Context::new(Prompts::default(), Facts::default(), told);
     assert_eq!(context.before(None), None);
+}
+
+#[test]
+fn checkpoint_role_keeps_only_the_last_checked_role_block() {
+    let user = |id, role| Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            guest: None,
+            text: "review this".into(),
+            files: 0,
+            note: Some(note::wrap(
+                None,
+                None,
+                false,
+                &format!("private context\n{role}"),
+            )),
+        },
+    };
+    let start = user(1, note::role(Some(&brief("Reviewer", "Find bugs."))));
+    let saved = checkpoint_role(std::slice::from_ref(&start)).unwrap();
+    assert!(!saved.contains("private context"));
+    assert!(saved.contains("Find bugs."));
+    let damaged = saved.replace("Find bugs.", "Other instructions");
+    assert_eq!(roles(&[], Some(&damaged)), (Default::default(), None));
+
+    let cleared = checkpoint_role(&[start, user(2, note::role(None))]).unwrap();
+    assert!(!cleared.contains("Find bugs."));
+    assert!(cleared.contains("ended your role"));
 }
 
 #[test]
