@@ -285,7 +285,7 @@ impl SheprdWindow {
             }
             Next::Fix(fix) => {
                 let prompt = fix_prompt(pr, fix);
-                let taken = self.send_rail_prompt(&auto.pane, &prompt, cx);
+                let taken = self.send_rail_prompt(&auto.pane, &prompt, cx).is_some();
                 let Some(kept) = self.rail_merge.auto_mut(&url) else {
                     return true;
                 };

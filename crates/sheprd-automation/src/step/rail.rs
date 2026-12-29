@@ -39,15 +39,25 @@ pub(super) fn read_rail_panel(site: Site, table: &Table) -> mlua::Result<Step> {
         let json_val = lua_to_json(site, value, 0, &mut nodes)?;
         map.insert(key, json_val);
     }
-    let panel: RailPanel = serde_json::from_value(JsonValue::Object(map))
-        .map_err(|error| site.refuse(Problem::RailPanel(error.to_string())))?;
-    panel
-        .validate()
-        .map_err(|error| site.refuse(Problem::RailPanel(error.to_string())))?;
+    let panel = checked(site, JsonValue::Object(map))?;
     Ok(Step::RailPanel {
         cwd,
         panel: Box::new(panel),
     })
+}
+
+/// The valid panel a script returned as `table`.
+pub(crate) fn panel(site: Site, table: &Table) -> mlua::Result<RailPanel> {
+    checked(site, table_to_json(site, table, 0, &mut 0)?)
+}
+
+fn checked(site: Site, json: JsonValue) -> mlua::Result<RailPanel> {
+    let panel: RailPanel = serde_json::from_value(json)
+        .map_err(|error| site.refuse(Problem::RailPanel(error.to_string())))?;
+    panel
+        .validate()
+        .map_err(|error| site.refuse(Problem::RailPanel(error.to_string())))?;
+    Ok(panel)
 }
 
 /// Parses either `rail_remove("id", { cwd?, check?, timeout? })` or

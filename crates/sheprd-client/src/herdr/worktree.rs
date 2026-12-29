@@ -106,7 +106,12 @@ fn add_checkout(
         ],
     )?;
     let checkout = root.join(folder(Path::new(common.trim()), branch)?);
-    let mut args = vec![OsStr::new("worktree"), OsStr::new("add")];
+    // Keep checkout progress out of the bounded error shown on the phone.
+    let mut args = vec![
+        OsStr::new("worktree"),
+        OsStr::new("add"),
+        OsStr::new("--quiet"),
+    ];
     match base {
         Some(base) => args.extend([
             OsStr::new("-b"),
@@ -230,6 +235,10 @@ fn git<'a>(
     args: impl IntoIterator<Item = &'a OsStr>,
 ) -> Result<String, Error> {
     let mut command = new_command("git");
+    // A phone daemon started by launchd can find system Git but miss
+    // checkout filters such as git-lfs installed by Homebrew.
+    #[cfg(unix)]
+    command.env("PATH", crate::local_path::local_path());
     command.current_dir(repository).args(args);
     run(give_up, command)
 }

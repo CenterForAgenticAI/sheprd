@@ -19,6 +19,7 @@ mod marks;
 mod merge_now;
 pub(super) mod order;
 mod panels;
+mod prs_ready;
 pub(super) mod pull_requests;
 #[cfg(feature = "reviews")]
 mod reviews;
@@ -544,7 +545,7 @@ impl SheprdWindow {
         for panel in transcript
             .rail_panels
             .iter()
-            .filter(|p| self.rail_panel_enabled(&p.id))
+            .filter(|p| self.rail_panel_enabled(&p.id) && !self.prs_ready_card_shows(chat, &p.id))
         {
             let key = agent_panel_key(&panel.id);
             sections.push((key, self.render_agent_rail_panel(chat, panel, cx)));

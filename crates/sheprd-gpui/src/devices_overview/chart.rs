@@ -9,11 +9,7 @@ use super::{
     view::Look,
 };
 use crate::i18n::fl;
-use crate::{
-    SheprdWindow,
-    browser::{Slot, TabId},
-    config::mix,
-};
+use crate::{SheprdWindow, browser::Slot, config::mix, devices_overview::Place};
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
 
@@ -56,7 +52,7 @@ pub(super) fn activity(
     now: Tally,
     lanes: bool,
     slot: Slot,
-    id: TabId,
+    place: Place,
     cx: &mut Context<SheprdWindow>,
 ) -> Div {
     let theme = look.theme;
@@ -127,7 +123,7 @@ pub(super) fn activity(
                 .text_color(rgb(theme.muted)),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(page) = this.devices_overview.pages.get_mut(&id) {
+            if let Some(page) = this.devices_overview.page_mut(place) {
                 page.lanes = !page.lanes;
                 cx.notify();
             }

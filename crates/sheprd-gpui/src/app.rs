@@ -230,10 +230,10 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             let machine = cx.global::<InitialAppearance>().config.machine.clone();
             crate::machine::install_config(&machine, cx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if !demo && primary {
             let vm_menubar = cx.global::<InitialAppearance>().config.machine.vm_menubar;
-            crate::machine::broker::ensure_menubar_at_startup(vm_menubar, cx);
+            crate::machine::broker::reconcile_helpers_at_startup(vm_menubar, cx);
         }
     }
     cx.background_executor()
@@ -484,23 +484,55 @@ pub(crate) fn run() -> std::process::ExitCode {
     }
     // Before anything opens a file in the state directory.
     let migration = sheprd_client::state_migration::migrate_state();
+    sheprd_client::github_calls::install("app");
+    // Read behind, so the first timers know what other programs spent.
+    let _ = sheprd_client::github_calls::glance(None);
     // A build with the `moonframe` feature opens the Luau window on a plain
     // launch, when the user chose Moonframe; everything else stays
     // the app's own.
     #[cfg(feature = "moonframe")]
-    if crate::luau_window::wanted(&args, crate::luau_window::chosen) {
-        if let Some(exit) = crate::instance::relaunch_for_moonframe(&args) {
+    let broken_layout = if crate::luau_window::wanted(&args, crate::luau_window::chosen) {
+        // A second app beside the running one was asked for, and a `--check`
+        // opens none.
+        let plain = args.is_empty() && !crate::instance::relaunched();
+        // As the classic window does below, a plain second launch brings the
+        // running app forward.
+        #[cfg(any(windows, target_os = "linux"))]
+        if plain
+            && let Some(exit) = focus_running(
+                &LaunchMode::Normal,
+                &ConnectTarget::Local,
+                crate::control::send_focus,
+            )
+        {
             return exit;
         }
-        // Windows reopens it after an update or a restart, as the app's
-        // own window; a `--check` of the layout and a second app beside
-        // the running one are no such launch.
-        if args.is_empty() && !crate::instance::relaunched() {
-            crate::restart_manager::register();
+        let broken = if crate::luau_window::is_check(&args) {
+            None
+        } else {
+            crate::luau_window::broken_layout()
+        };
+        if broken.is_none() {
+            if let Some(exit) = crate::instance::relaunch_for_moonframe(&args) {
+                return exit;
+            }
+            // Windows reopens it after an update or a restart, as the app's
+            // own window.
+            if plain {
+                crate::restart_manager::register();
+            }
+            #[cfg(target_os = "macos")]
+            crate::metal_latency::install();
+            return crate::luau_window::run(&args);
         }
-        #[cfg(target_os = "macos")]
-        crate::metal_latency::install();
-        return crate::luau_window::run();
+        broken
+    } else {
+        None
+    };
+    // An empty window helps no one: the classic one opens and says why.
+    #[cfg(feature = "moonframe")]
+    if let Some(broken) = &broken_layout {
+        eprintln!("{broken}");
     }
     // A control command asked for JSON gets its usage errors as JSON too.
     let json_errors = cli::control::wants_json(&args);
@@ -533,7 +565,7 @@ pub(crate) fn run() -> std::process::ExitCode {
                 // A shared session's secret must not stay in this
                 // process's arguments for as long as the app runs.
                 #[cfg(any(windows, target_os = "linux"))]
-                if crate::link::handoff::wanted(&link)
+                if (crate::link::handoff::wanted(&link) || opens_moonframe())
                     && let Some(exit) = crate::link::handoff::through_new_app(&link)
                 {
                     return exit;
@@ -726,6 +758,10 @@ pub(crate) fn run() -> std::process::ExitCode {
                                 let _ = _window.update(cx, |view, _, cx| {
                                     view.use_sound(sound);
                                     view.note_secondary(cx);
+                                    #[cfg(feature = "moonframe")]
+                                    if let Some(broken) = &broken_layout {
+                                        view.note_broken_layout(broken, cx);
+                                    }
                                 });
                                 for _ in 1..window_count {
                                     open_additional_window(target.clone(), cx);
@@ -767,6 +803,18 @@ pub(crate) fn run() -> std::process::ExitCode {
     } else {
         std::process::ExitCode::SUCCESS
     }
+}
+
+/// Whether a launch without arguments opens the Moonframe window. A link that
+/// starts the app then goes to such a launch, as Moonframe reads the
+/// process's own arguments and knows no Sheprd links; opened here it would
+/// start the classic window instead of the one the person keeps.
+#[cfg(any(windows, target_os = "linux"))]
+fn opens_moonframe() -> bool {
+    #[cfg(feature = "moonframe")]
+    return crate::luau_window::chosen();
+    #[cfg(not(feature = "moonframe"))]
+    false
 }
 
 /// For a plain launch, the Local target with nothing else asked, asks the

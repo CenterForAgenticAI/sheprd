@@ -265,7 +265,12 @@ impl ReviewStore {
 
     /// Greptile wrote on the pull request `nudge` names: its findings there
     /// are read again soon.
-    pub(crate) fn nudge(&mut self, nudge: &Nudge) {
+    pub(crate) fn nudge(&mut self, seq: u64, nudge: &Nudge) {
+        if matches!(nudge.kind(), Kind::Greptile | Kind::Review)
+            && let Target::Pull(number) = nudge.target()
+        {
+            super::threads::THREADS.nudge(seq, nudge.repo(), *number);
+        }
         if nudge.kind() == Kind::Greptile
             && let Some(greptile) = self.service_mut(sheprd_review::GREPTILE_ID)
         {

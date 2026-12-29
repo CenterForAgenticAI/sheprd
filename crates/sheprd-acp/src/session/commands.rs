@@ -219,6 +219,7 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id: target } => self.unqueue(id, target),
             Command::SendNow { id: target } => self.send_now(id, target),
+            Command::SteerIfReady { id: target } => self.steer_if_ready(id, target),
             Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
@@ -258,6 +259,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::UnwatchMemory
             | Command::WatchDisk { .. }
             | Command::UnwatchDisk) => self.watch_command(command),
+            Command::SetPrsReady { state, urls } => self.set_prs_ready(state, &urls),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),

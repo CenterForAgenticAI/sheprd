@@ -51,7 +51,7 @@ fn a_readable_cache_can_report_that_an_observation_was_evicted() {
     QUOTAS
         .lock()
         .unwrap()
-        .retain(|(stored, _)| *stored != key(&token));
+        .retain(|known| known.key != key(&token));
     assert_eq!(latest(&token), Observation::Ready(None));
     auth.poll();
     assert_eq!(auth.quota(), None);

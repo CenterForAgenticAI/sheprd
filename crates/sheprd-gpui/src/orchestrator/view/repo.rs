@@ -64,10 +64,11 @@ pub(crate) struct Repo {
 
 impl Repo {
     pub(super) fn start(spec: RepoSpec) -> Self {
-        let (service, error) = match Service::start(spec.request.clone()) {
-            Ok(service) => (Some(service), None),
-            Err(error) => (None, Some(Arc::new(Error::Worker(error)))),
-        };
+        let (service, error) =
+            match Service::start_nudged(spec.request.clone(), crate::nudges::reader()) {
+                Ok(service) => (Some(service), None),
+                Err(error) => (None, Some(Arc::new(Error::Worker(error)))),
+            };
         Self {
             key: spec.key,
             host: spec.host,

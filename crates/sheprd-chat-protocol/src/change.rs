@@ -201,6 +201,7 @@ impl Transcript {
             Change::Truncate { before } => {
                 let keep = self.entries.partition_point(|entry| entry.id < *before);
                 if keep > 0 {
+                    self.agent_prompts_through = self.agent_prompt_history(keep);
                     self.entries.drain(..keep);
                     self.truncated = true;
                 }

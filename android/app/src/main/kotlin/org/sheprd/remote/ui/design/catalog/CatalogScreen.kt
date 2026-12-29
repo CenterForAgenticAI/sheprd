@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Edit
@@ -56,6 +57,7 @@ enum class CatalogPage(val id: String, val title: String, val subtitle: String, 
     SURFACES("surfaces", "Surfaces and feedback", "Needs-you card, banners, toasts, empty state, sheet, card picker", Icons.Rounded.Layers),
     TERMINAL("terminal", "Terminal", "Key caps, joystick, size pill, pane dots, theme cards", Icons.Rounded.Terminal),
     AGENT_VIEWS("agent-views", "Agent views", "What agents draw in a chat: four looks, every element", Icons.Rounded.Extension),
+    CHAT_ACTIVITY("chat-activity", "Chat activity", "What needs you, and agents' panels", Icons.Rounded.Checklist),
     SPECIMEN_HOME("specimen-home", "Specimen · Home", "A Home screen from catalog parts", Icons.Rounded.Home),
     SPECIMEN_SETTINGS("specimen-settings", "Specimen · Settings", "A Settings screen from catalog parts", Icons.Rounded.Settings),
     SPECIMEN_CHAT("specimen-chat", "Specimen · Chat", "A chat waiting on a question", Icons.Rounded.Forum),
@@ -113,6 +115,7 @@ fun CatalogScreen(initialPage: CatalogPage?, onClose: () -> Unit) {
                     CatalogPage.SURFACES -> SurfacesPage()
                     CatalogPage.TERMINAL -> TerminalPartsPage()
                     CatalogPage.AGENT_VIEWS -> AgentViewsPage()
+                    CatalogPage.CHAT_ACTIVITY -> ChatActivityPage()
                     CatalogPage.SPECIMEN_HOME -> SpecimenHome()
                     CatalogPage.SPECIMEN_SETTINGS -> SpecimenSettings()
                     CatalogPage.SPECIMEN_CHAT -> SpecimenChat()

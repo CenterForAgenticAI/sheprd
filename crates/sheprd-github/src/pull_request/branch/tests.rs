@@ -135,3 +135,24 @@ fn a_failure_beside_a_running_check_still_runs() {
     assert_eq!(checks.outcome(), Some(Outcome::Failed));
     assert!(checks.running());
 }
+
+#[test]
+fn only_a_status_or_something_unlisted_may_end_without_a_nudge() {
+    let checks = |nodes: serde_json::Value, state: &str| {
+        let answer = serde_json::json!({"data": {"repository": {"defaultBranchRef": {
+            "name": "main", "target": {"oid": "a".repeat(40), "messageHeadline": "x",
+            "committedDate": "2026-12-09T10:00:00Z",
+            "statusCheckRollup": {"state": state, "contexts": {"nodes": nodes}}}}}}});
+        parse(&answer, &Server::GitHub, "acme", "app")
+            .unwrap()
+            .unwrap()
+    };
+    let run =
+        serde_json::json!({"__typename": "CheckRun", "name": "test", "status": "IN_PROGRESS"});
+    let status =
+        serde_json::json!({"__typename": "StatusContext", "context": "ci", "state": "PENDING"});
+    assert!(!checks(serde_json::json!([run]), "PENDING").awaits_status());
+    assert!(checks(serde_json::json!([run, status]), "PENDING").awaits_status());
+    assert!(checks(serde_json::json!([]), "PENDING").awaits_status());
+    assert!(!checks(serde_json::json!([]), "SUCCESS").awaits_status());
+}

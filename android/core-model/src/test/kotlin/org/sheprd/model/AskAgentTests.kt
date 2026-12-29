@@ -107,6 +107,17 @@ class AskAgentTests {
         assertFalse(TerminalItem(linux, shells, shells.terminals.single()).matchesSearch("2206"))
     }
 
+    /** A chat's row can show a pull request other than its workspace's. */
+    @Test
+    fun aSearchMatchesAPullRequestItsUpdateNames() {
+        fun chat(update: UpdateDigest) =
+            ChatItem(mac, relay, relay.chats.last().copy(summary = Home.Summary(update = update)))
+        val failed = chat(UpdateDigest("pull_requests", "failed", "#2837, #2841 · 2 of 15 checks failed"))
+        for (query in listOf("2837", "#2837", "#284")) assertTrue(query, failed.matchesSearch(query))
+        for (query in listOf("15", "837", "#")) assertFalse(query, failed.matchesSearch(query))
+        assertFalse(chat(UpdateDigest("cpu", "note", "#2837")).matchesSearch("2837"))
+    }
+
     @Test
     fun aNewWorkspaceStartsWithTheLastWorkspacesAgent() {
         val options = NewOptions(agents = listOf(AgentChoice("claude", "Claude"), AgentChoice("codex", "Codex")))

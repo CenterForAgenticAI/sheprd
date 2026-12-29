@@ -401,6 +401,7 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.creator_thread = self.transcript.creator_thread.take();
         transcript.reports_to = self.transcript.reports_to.take();
         transcript.briefs = std::mem::take(&mut self.transcript.briefs);
+        transcript.agent_prompts_through = self.transcript.agent_prompts_through;
         transcript.entries = std::mem::take(&mut self.transcript.entries);
         transcript.truncated = self.transcript.truncated;
         transcript.thread = self.transcript.thread.take();

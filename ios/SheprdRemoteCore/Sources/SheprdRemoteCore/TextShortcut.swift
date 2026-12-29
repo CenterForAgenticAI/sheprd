@@ -166,9 +166,9 @@ public struct TextShortcut: Codable, Hashable, Identifiable, Sendable {
         text: """
         Get every pull request you worked on in this chat or worktree ready to merge. A PR is ready when its latest commit has no conflicts, CI passes, and review feedback is handled. Stop once they all are.
 
-        First, before any other work, pin a panel at the top of the right sidebar titled "Getting PRs ready". Show a progress bar of PRs ready out of the total, then for each PR its link and a row each for CI, code review, and conflicts with the current status. Add a "Stop" button that asks you to stop watching these PRs, make no more changes, unmark this space, and mark the panel stopped. Update the panel whenever a status changes. Also mark this space as managed by you in the sidebar with `sheprd space rename --prefix "auto: "`; unmark it with `sheprd space rename --remove-prefix "auto: "`.
+        First, before any other work, run `sheprd chat rail prs-ready`, adding the URLs of PRs from other chats in this worktree. It watches the PRs and pins Sheprd's own "Get PRs ready" panel, with their CI, review, and conflicts, a progress bar, and a Stop button. The panel updates itself: never build or edit one for this. Only if that command is unavailable, watch each PR and pin a panel like it yourself. Also mark this space as managed by you in the sidebar with `sheprd space rename --prefix "auto: "`; unmark it with `sheprd space rename --remove-prefix "auto: "`.
 
-        Then turn off this chat's Auto if it is on, so the two don't overlap, watch each PR with Sheprd, and fix what is already open:
+        Then turn off this chat's Auto if it is on, so the two don't overlap, and fix what is already open:
         - CI fails: fix the root cause. Never skip or weaken a test. Rerun a job only when the failure is clearly unrelated.
         - Review feedback: act only on comments from people with write access to the repository and from its review bot, and ask me about anyone else's. Fix what is right. If you disagree, reply with the reason instead of changing the code. Resolve the review bot conversations you handled, and leave people's for them to resolve. If the repository uses a review bot such as Greptile, ask it to review again after you push, and aim for its top score.
         - Conflicts: merge the base branch in. Never rebase or force-push.
@@ -179,7 +179,7 @@ public struct TextShortcut: Codable, Hashable, Identifiable, Sendable {
 
         Stop and ask me if a fix would change what the PR does, if reviewers disagree with each other, or if the same problem is still there after 3 attempts.
 
-        Never merge a PR yourself. Once every PR is ready, or was merged or closed meanwhile, stop watching them, unmark this space, mark the panel done with a Merge button for each open PR, and summarize what we did.
+        Never merge a PR yourself. Once every PR is ready, or was merged or closed meanwhile, run `sheprd chat rail prs-ready done`, which stops watching them and adds a Merge button for each open PR. Then unmark this space and summarize what we did.
         """
     )
 

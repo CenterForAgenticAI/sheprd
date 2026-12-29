@@ -56,6 +56,65 @@ fn a_new_branch_is_checked_out_where_herdr_would_put_it() {
     assert_eq!(head.trim(), "worktree/Quiet_forest-a09d");
 }
 
+#[cfg(unix)]
+#[test]
+fn checkout_finds_user_filters_even_with_a_daemon_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const FIXTURE: &str = "SHEPRD_TEST_WORKTREE_FILTER";
+    if let Some(path) = std::env::var_os(FIXTURE) {
+        let dir = Path::new(&path);
+        let added = add_or_checkout(
+            &dir.join("project"),
+            "topic",
+            "HEAD",
+            &dir.join("worktrees"),
+            never,
+        )
+        .unwrap();
+        assert!(!added.new_branch);
+        return;
+    }
+
+    let dir = tempdir().unwrap();
+    let repository = committed_repository(dir.path());
+    std::fs::write(repository.join(".gitattributes"), "clip filter=clip\n").unwrap();
+    std::fs::write(repository.join("clip"), "pointer").unwrap();
+    run_git(&repository, &["add", "."]);
+    run_git(&repository, &["commit", "-m", "add clip"]);
+    run_git(
+        &repository,
+        &["config", "filter.clip.smudge", "sheprd-test-smudge"],
+    );
+    run_git(&repository, &["config", "filter.clip.required", "true"]);
+
+    let root = dir.path().join("worktrees");
+    let error = add_or_checkout(&repository, "topic", "HEAD", &root, never).unwrap_err();
+    let Error::Refused(message) = error else {
+        panic!("{error}")
+    };
+    assert!(message.contains("sheprd-test-smudge"), "{message}");
+    assert!(!message.contains("Preparing worktree"), "{message}");
+
+    let bin = dir.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let helper = bin.join("sheprd-test-smudge");
+    std::fs::write(&helper, "#!/bin/sh\nsed s/pointer/content/\n").unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Retry with the helper in a private HOME, outside the inherited PATH.
+    let status = new_command(std::env::current_exe().unwrap())
+        .arg("checkout_finds_user_filters_even_with_a_daemon_path")
+        .env(FIXTURE, dir.path())
+        .env("HOME", dir.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_to_string(root.join("project/topic/clip")).unwrap(),
+        "content"
+    );
+}
+
 #[test]
 fn a_worktree_of_a_worktree_files_under_the_same_repository() {
     let dir = tempdir().unwrap();
