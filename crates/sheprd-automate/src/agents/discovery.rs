@@ -209,7 +209,7 @@ pub(super) fn discover_in(
 pub(super) fn prompt_open_agent(
     drive: &Drive,
     agent: &OpenAgent,
-    prompt: &str,
+    prompt: chat::Prompt<'_>,
     idle_only: bool,
     wait: Option<Duration>,
     until: Until<'_>,
@@ -225,10 +225,10 @@ pub(super) fn prompt_open_agent(
     }
     match drive {
         Drive::Herdr(herdr) => {
-            herdr.prompt(&agent.pane, prompt, wait)?;
+            herdr.prompt(&agent.pane, prompt.text, wait)?;
         }
         Drive::HerdrCore(core) => {
-            core.prompt_existing(&agent.pane, prompt, idle_only, wait.is_some(), until)?;
+            core.prompt_existing(&agent.pane, prompt.text, idle_only, wait.is_some(), until)?;
         }
         Drive::Tmux(_) => return Err(crate::tmux::Error::NotChat(agent.pane.clone()).into()),
         Drive::Sheprd(_) => return Err(crate::sheprd::Error::NotChat(agent.pane.clone()).into()),

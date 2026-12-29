@@ -131,7 +131,7 @@ pub enum Change {
     RailTabReopen {
         id: String,
     },
-    /// The person picked another role for the agent, or none (revision 21).
+    /// The person picked another role for the agent, or none (revision 22).
     Roles {
         roles: crate::Roles,
     },
@@ -146,6 +146,11 @@ pub enum Change {
     /// A client changed the idle minutes before the agent sleeps (revision 20).
     IdleSleep {
         minutes: u32,
+    },
+    /// Another chat now waits for this one's report, or no longer does
+    /// (revision 21).
+    ReportsTo {
+        target: Option<String>,
     },
 }
 
@@ -172,6 +177,14 @@ impl Transcript {
                     && std::mem::replace(&mut task.prompted, true)
                 {
                     self.delegation = None;
+                }
+                // Whoever wrote in an automation's turn waits for it. Kept
+                // on the turn, as a long transcript drops its entries.
+                if let EntryKind::User { text, guest, .. } = &entry.kind
+                    && let Some(turn) = self.turn.as_mut()
+                    && (guest.is_some() || crate::Automatic::of(text).is_none())
+                {
+                    turn.automated = false;
                 }
                 self.entries.push(entry.clone());
             }
@@ -268,6 +281,7 @@ impl Transcript {
             Change::RailTabsOn { on } => self.rail_tabs.on = *on,
             Change::Asleep { on } => self.asleep = *on,
             Change::IdleSleep { minutes } => self.idle_sleep = Some(*minutes),
+            Change::ReportsTo { target } => self.reports_to.clone_from(target),
         }
         Ok(())
     }

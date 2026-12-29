@@ -18,6 +18,7 @@ mod curved;
 mod outline;
 pub(crate) mod panes;
 mod pills;
+mod stepped;
 mod underline;
 
 use crate::{
@@ -354,6 +355,13 @@ pub(crate) trait TabLayout {
         None
     }
 
+    /// The one card the strips and everything under them sit on, for a
+    /// layout that draws one. It is [`crate::stepped_card::SteppedCard`]:
+    /// its corner steps around the window's controls.
+    fn card(&self) -> Option<Card> {
+        None
+    }
+
     /// How a herdr-core tab split into panes reads under these tabs.
     fn panes(&self) -> &'static dyn panes::PaneChrome;
 }
@@ -371,6 +379,14 @@ pub(crate) struct Connected {
     pub(crate) inset: f32,
     /// The content card's corners.
     pub(crate) card_radius: f32,
+}
+
+/// The card a layout sits the strips and their content on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Card {
+    /// The chrome kept around it.
+    pub(crate) inset: f32,
+    pub(crate) radius: f32,
 }
 
 /// The space floating layouts leave at each end of their tabs.
@@ -416,6 +432,7 @@ pub(crate) fn layout_for(mode: TabLayoutMode) -> &'static dyn TabLayout {
         TabLayoutMode::Curved => &curved::Curved,
         TabLayoutMode::Outline => &outline::Outline,
         TabLayoutMode::Pills => &pills::Pills,
+        TabLayoutMode::Stepped => &stepped::Stepped,
         TabLayoutMode::Underline => &underline::Underline,
     }
 }

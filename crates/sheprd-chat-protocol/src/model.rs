@@ -87,6 +87,10 @@ pub struct Transcript {
     /// The creator's conversation, which outlives the program `creator` names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_thread: Option<crate::thread::CreatorThread>,
+    /// The opaque target of the chat that still waits to hear how this one's
+    /// work went, until that report is sent (revision 21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
     /// How many attached clients watch, not counting the program's own view.
     #[serde(default)]
     pub clients: u32,
@@ -132,7 +136,7 @@ pub struct Transcript {
     #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
     pub rail_tabs: crate::RailTabs,
     /// What the person has the agent act as, and since when; `None` from
-    /// programs that take no roles (revision 21).
+    /// programs that take no roles (revision 22).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roles: Option<crate::Roles>,
     /// Prompts waiting for the current turn to end, oldest first.
@@ -803,6 +807,15 @@ pub struct Cost {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
     pub started_ms: u64,
+    /// An automation's prompt started it, or an update on what such a turn
+    /// left running, and nothing but Sheprd's updates
+    /// joined it since. Older chat programs omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automated: bool,
+    /// The person answered something the agent asked in it, so they wait
+    /// for it whoever started it. Older chat programs omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered: bool,
 }
 
 /// How one prompt turn ended.

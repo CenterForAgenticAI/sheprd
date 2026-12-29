@@ -1962,7 +1962,8 @@ checks run and for ten minutes after the agent pushes or comments, as with
 `@greptileai review`, every two minutes after, which spends none of the
 agent's tokens; the side rail lists each watch under **Watching**. The prompt
 says that the person did not write it, and gathers with others while the
-agent works. It names no check, no account but known review bots', and a score
+agent works. The turn it wakes sends paired phones no finished notification
+unless the person wrote or answered something in it too. It names no check, no account but known review bots', and a score
 is only a digit, so nobody who writes a repository's workflows or comments on
 it words the agent's prompt; the agent reads them with
 `sheprd chat pr comments URL`. A watch ends at a merge or

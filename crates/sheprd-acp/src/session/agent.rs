@@ -877,6 +877,10 @@ impl<R: FnMut(Update)> Session<R> {
             );
             self.thread_changed();
         }
+        self.briefs.automated = self
+            .transcript
+            .turn
+            .is_some_and(|turn| turn.automated && !turn.answered);
         self.emit(Change::Turn { turn: None });
         if matches!(self.transcript.status, Status::Working) {
             self.status(Status::Idle);

@@ -22,6 +22,21 @@ pub(super) fn seed(transcript: &mut Transcript, told: &mut crate::context::Told)
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// A saved edit can arrive after another device switched roles.
+    pub(super) fn update_role(&mut self, role: RoleBrief) -> Result<(), Rejection> {
+        if self
+            .transcript
+            .roles
+            .as_ref()
+            .and_then(|roles| roles.current())
+            .is_some_and(|current| current.id == role.role.id)
+        {
+            self.set_role(Some(role))
+        } else {
+            Ok(())
+        }
+    }
+
     pub(super) fn set_role(&mut self, role: Option<RoleBrief>) -> Result<(), Rejection> {
         if self.transcript.read_only {
             return Err(Rejection::NotReady);

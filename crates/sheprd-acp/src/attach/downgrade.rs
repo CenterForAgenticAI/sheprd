@@ -52,8 +52,10 @@ const RAIL_TABS: u32 = 19;
 /// The revision that added sleeping agents: `Change::Asleep` and
 /// `Change::IdleSleep`.
 const ASLEEP: u32 = 20;
+/// The revision that added `Change::ReportsTo`.
+const REPORTS_TO: u32 = 21;
 /// The revision that added roles: `Transcript::roles` and `Change::Roles`.
-const ROLES: u32 = 21;
+const ROLES: u32 = 22;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -66,6 +68,8 @@ pub(crate) struct Downgrade {
     drafts: bool,
     /// The client opted into lazy content-addressed media (`ServerMessage::Media`).
     lazy_media: bool,
+    /// The client asked for `Change::ReportsTo` whatever its revision.
+    pub(super) reports: bool,
     revision: u32,
     /// The client asked for pull requests only read whatever its revision.
     viewed: bool,
@@ -79,6 +83,7 @@ impl Downgrade {
             inbox: false,
             drafts: drafts || revision >= DRAFTS,
             lazy_media: false,
+            reports: false,
             revision,
             viewed: viewed || revision >= VIEWED,
         }
@@ -175,6 +180,7 @@ impl Downgrade {
                     change @ Change::Inbox { .. } if self.inbox => change,
                     change @ Change::Draft { .. } if self.drafts => change,
                     change @ Change::Auth { .. } if self.auth => change,
+                    change @ Change::ReportsTo { .. } if self.reports => change,
                     change if self.revision < since(&change) => Change::Clients {
                         count: self.clients?,
                     },
@@ -229,6 +235,7 @@ fn since(change: &Change) -> u32 {
         | Change::RailTabReopen { .. }
         | Change::RailTabsOn { .. } => RAIL_TABS,
         Change::Asleep { .. } | Change::IdleSleep { .. } => ASLEEP,
+        Change::ReportsTo { .. } => REPORTS_TO,
         Change::Roles { .. } => ROLES,
         _ => 0,
     }

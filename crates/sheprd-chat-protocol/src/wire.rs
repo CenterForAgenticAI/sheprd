@@ -42,9 +42,12 @@ pub const VERSION: u32 = 1;
 /// Revision 20 adds sleeping agents: `Transcript::asleep`,
 /// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
 /// `Command::Wake`, and `Command::SetIdleSleep`.
-/// Revision 21 adds roles: `Transcript::roles`, `Change::Roles`, and
+/// Revision 21 adds the chat a worker still owes a report:
+/// `Transcript::reports_to` and `Change::ReportsTo`, which an earlier client
+/// may ask for with `reports`.
+/// Revision 22 adds roles: `Transcript::roles`, `Change::Roles`, and
 /// `Command::SetRole` and `Command::UpdateRole`.
-pub const REVISION: u32 = 21;
+pub const REVISION: u32 = 22;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -123,6 +126,11 @@ pub enum ClientMessage {
         /// its revision: the remote control daemon shows them on phones.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         viewed: bool,
+        /// Changes to [`Transcript::reports_to`] are sent to this client
+        /// whatever its revision: the remote control daemon reads them to
+        /// send one finished push once every worker has reported.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reports: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.
@@ -149,6 +157,10 @@ pub enum Command {
         endpoint: crate::EndpointId,
         key: String,
         idle_only: bool,
+        /// The person started the automation themselves. Older automation
+        /// daemons omit it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
         text: String,
     },
     /// Only sent to a program advertising Transcript::prompt_delivery_v1.
@@ -208,7 +220,7 @@ pub enum Command {
     },
     /// Has the agent act as `role` from the next prompt on, or as itself.
     /// Send it only to a chat whose transcript has
-    /// [`roles`](crate::Transcript::roles) (revision 21).
+    /// [`roles`](crate::Transcript::roles) (revision 22).
     SetRole {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<Box<crate::RoleBrief>>,

@@ -76,6 +76,12 @@ impl Automatic {
         .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
     }
 
+    /// Whether the update `text` holds a worker's report, also one that
+    /// gathered under another update's header.
+    pub fn reports(text: &str) -> bool {
+        Self::of(text).is_some() && text.lines().skip(1).any(|line| worker_row(line).is_some())
+    }
+
     /// Whether `title` is one an update gave a chat, cut as titles are:
     /// chat programs before this one named the tab after any prompt.
     pub fn titled(title: &str) -> bool {

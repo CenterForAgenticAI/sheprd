@@ -8,6 +8,7 @@ mod curved;
 mod dividers;
 mod launcher;
 mod locks;
+mod stepped;
 
 use super::{SheprdWindow, tab_drag::StripDrag};
 use crate::i18n::fl;
@@ -118,7 +119,7 @@ impl SheprdWindow {
             .whitespace_nowrap()
             .border_r_1()
             .border_color(rgb(self.theme.active))
-            .bg(self.fill().over(self.theme.surface, self.theme.surface))
+            .bg(self.fill().over(self.strip_ground(), self.strip_ground()))
             .text_color(rgb(self.theme.muted))
             .child(leaving.label.clone())
             .into_any_element()
@@ -376,7 +377,7 @@ impl SheprdWindow {
             .min_w_0()
             // The list's fill, here rather than on the list so the body,
             // laid over the list, draws above it.
-            .bg(self.fill().over(self.theme.surface, self.theme.surface))
+            .bg(self.fill().over(self.strip_ground(), self.strip_ground()))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<ThumbDrag>, _, cx| {
                     let ThumbDrag(group) = *event.drag(cx);
@@ -417,15 +418,17 @@ impl SheprdWindow {
             .flex_none()
             .relative()
             .child(crate::tour::probe_union(&self.tour.anchors.tabs))
-            .bg(self.fill().panel(self.theme.surface))
+            .bg(self.group_fill(self.strip_ground()))
             .text_color(rgb(self.theme.foreground))
             .when(self.tab_drag_in(slot.id), |strip| {
                 strip.child(self.tab_drag_listeners(cx))
             })
             .children(
                 ends.filter(|ends| ends.leading)
-                    .and_then(|_| self.strip_leading(window, cx)),
+                    .and_then(|_| self.strip_leading(window, cx))
+                    .map(|leading| self.stepped_leading(leading)),
             )
+            .children(self.cover_drift(ends))
             .when(ends.is_some_and(|end| end.leading), |strip| {
                 strip.children(self.application_menu_button(cx))
             })
@@ -821,7 +824,8 @@ impl SheprdWindow {
         );
         let rule = self.config.worktrees.rule(linked, &self.theme);
         let rule = rule.map(|rule| rule.debug_selector(move || slot.selector("worktree-rule")));
-        let strip = crate::worktree_identity::place_rule(strip, rule, bottom);
+        let strip = crate::worktree_identity::place_rule(strip, rule, bottom)
+            .map(|strip| self.cover_strip(slot, strip));
         // Zen mode draws the one group in use across the whole row, at once
         // even while it is still opening.
         let zen = self.zen_layout();
@@ -837,8 +841,9 @@ impl SheprdWindow {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .map(|content| self.cover_content(slot, content))
                 .child(body),
-            self.fill().ground(),
+            self.group_fill(self.theme.background),
         );
         let body = self.content_card(slot, body, strip_side);
         let column = div()
@@ -894,7 +899,8 @@ impl SheprdWindow {
             .relative()
             .flex()
             .justify_end()
-            .overflow_hidden()
+            // The first group reaches over the sidebar it covers.
+            .when(!self.covers_from(slot), |frame| frame.overflow_hidden())
             .min_w_0()
             .min_h_0()
             .map(|frame| match share {
@@ -928,9 +934,9 @@ impl SheprdWindow {
                 div()
                     .flex_none()
                     .h(px(self.tab_strip_height()))
-                    .bg(self.fill().panel(self.theme.surface)),
+                    .bg(self.group_fill(self.strip_ground())),
             )
-            .child(div().flex_1().bg(self.fill().ground()))
+            .child(div().flex_1().bg(self.group_fill(self.theme.background)))
             .into_any_element()
     }
 }
