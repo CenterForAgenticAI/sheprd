@@ -27,7 +27,8 @@ const LOOK: Duration = Duration::from_secs(60);
 /// How long after a space was told closed another word of it is the same
 /// news from another app, rather than of a space opened and closed again.
 const SAME: Duration = Duration::from_secs(60);
-/// How long news waits for room in a full queue.
+/// How long news waits before it is tried again: the queue is full, or the
+/// budget is paused.
 const RETRY: Duration = Duration::from_secs(30);
 /// Chats held at once; one more is refused.
 const MAX_CHATS: usize = 64;
@@ -187,7 +188,7 @@ impl Children {
         Some(News { closed, gone, left })
     }
 
-    /// Tells it later: the queue had no room.
+    /// Tells it later: the chat took no prompt.
     fn put_back(&mut self, news: News, now: Instant) {
         self.chats.extend(news.closed);
         self.gone.extend(news.gone);
@@ -296,6 +297,15 @@ impl<R: FnMut(Update)> Session<R> {
     /// Wakes the agent with what was closed or deleted since, once it is due.
     pub(in crate::session) fn poll_children(&mut self, now: Instant) {
         self.briefs.children.look(now);
+        // A paused budget is seen here first: trying a prompt would tell the
+        // person of the pause again each time.
+        if self.briefs.children.due.is_some_and(|due| now >= due)
+            && !self.past_waking()
+            && (self.transcript.read_only || self.budget_paused())
+        {
+            self.briefs.children.due = Some(now + RETRY);
+            return;
+        }
         let Some(news) = self.briefs.children.take(now) else {
             return;
         };
@@ -334,9 +344,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let header = Automatic::Workers.header();
         let words = lines.join("\n\n");
-        // A chat that ended or was settled has nobody to wake.
-        if let Err(Rejection::QueueFull) = self.wake_with(CommandId::random(), header, &words, None)
-        {
+        let sent = self.wake_with(CommandId::random(), header, &words, None);
+        // A chat that ended or was settled has nobody to wake, and news too
+        // long for a prompt stays so.
+        if sent.is_err_and(|error| error != Rejection::PromptTooLong) && !self.past_waking() {
             self.briefs.children.put_back(news, now);
         }
     }

@@ -238,3 +238,44 @@ fn rejected_dispatch_returns_the_slot_without_fabricating_usage() {
     assert!(report.contains("0 interrupted"));
     assert!(report.contains("Task budget active"));
 }
+
+#[test]
+fn a_deleted_worktree_is_told_once_the_budget_resumes() {
+    use sheprd_chat_protocol::{Automatic, EntryKind, StartedWorktree};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = kept(dir.path(), ThreadId::random(), None);
+    let path = dir.path().join("fix-relay");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join(".git"), "gitdir: elsewhere").unwrap();
+    let worktree = StartedWorktree {
+        branch: None,
+        path: path.clone(),
+    };
+    h.session.watch_worktree(worktree).unwrap();
+    send(&mut h, "/budget pause");
+    let told = |h: &Harness| {
+        let shown = h.transcript().entries.iter();
+        shown
+            .filter(|entry| {
+                matches!(&entry.kind, EntryKind::User { text, .. }
+                    if Automatic::of(text) == Some(Automatic::Workers))
+            })
+            .count()
+    };
+    let notices = h.notices().len();
+
+    std::fs::remove_dir_all(&path).unwrap();
+    h.command(9, Command::SpaceLeft { folder: path });
+    for seconds in [7, 40, 80] {
+        h.session
+            .tick(Instant::now() + Duration::from_secs(seconds));
+    }
+    assert_eq!(told(&h), 0);
+    assert_eq!(h.notices().len(), notices, "the pause is not told again");
+
+    send(&mut h, "/budget resume");
+    h.session.tick(Instant::now() + Duration::from_secs(120));
+    assert_eq!(told(&h), 1);
+}

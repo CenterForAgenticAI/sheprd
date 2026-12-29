@@ -756,7 +756,9 @@ As a fallback, for a worktree deleted without Sheprd or by an app not connected
 to the parent, the parent looks once a minute whether the folder is gone.
 
 What is closed or deleted together makes one update. What the agent removed
-itself in the same turn makes none.
+itself in the same turn makes none. While the parent's
+budget is paused the update waits, and is tried again every
+30 seconds. A worktree that `--host` put on another computer is not watched.
 
 Reports go over the parent's local socket, so a worker on another host does not
 send any. A parent that was closed and continued has another socket, which its

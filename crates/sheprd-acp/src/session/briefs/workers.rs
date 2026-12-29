@@ -322,11 +322,7 @@ impl<R: FnMut(Update)> Session<R> {
         words: &str,
         from: Option<sheprd_chat_protocol::Agent>,
     ) -> Result<(), Rejection> {
-        if matches!(
-            self.transcript.status,
-            Status::Failed { .. } | Status::Exited { .. }
-        ) || self.transcript.inbox.is_some_and(|inbox| inbox.settled)
-        {
+        if self.past_waking() {
             return Err(Rejection::NotReady);
         }
         let stopped = self.stopped_by_person();
@@ -383,6 +379,15 @@ impl<R: FnMut(Update)> Session<R> {
             }
         }
         sent
+    }
+
+    /// Whether the chat ended or was filed away as settled, so that nothing
+    /// wakes it.
+    pub(super) fn past_waking(&self) -> bool {
+        matches!(
+            self.transcript.status,
+            Status::Failed { .. } | Status::Exited { .. }
+        ) || self.transcript.inbox.is_some_and(|inbox| inbox.settled)
     }
 
     /// Marks `text` as another agent's words once it shows.

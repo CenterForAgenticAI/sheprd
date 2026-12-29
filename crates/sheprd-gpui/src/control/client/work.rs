@@ -19,7 +19,7 @@ use crate::{
             Request, Response,
             work::{
                 FanOutRequest, MuteInfo, NoteInfo, ProgressInfo, ProgressState, ProtectInfo, Reply,
-                TeleportDecision, TeleportMove, TeleportState, WorkOp,
+                TeleportDecision, TeleportMove, TeleportState, WorkOp, WorktreeInfo,
             },
         },
     },
@@ -181,6 +181,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             host,
             yes: true,
         } => {
+            let host_named = host.is_some();
             let op = WorkOp::KeptCreate {
                 agent,
                 prompt,
@@ -191,7 +192,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                 host,
                 yes: true,
             };
-            return created(context.call(Request::Work, op)?);
+            return created(context.call(Request::Work, op)?, host_named);
         }
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),
         WorktreeCommand::Delete => return context.act(Request::Work, WorkOp::KeptDelete {}),
@@ -227,8 +228,9 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
 }
 
 /// A created worktree. The chat whose agent asked for it is told where it
-/// is, to hear when it is deleted.
-fn created(response: Response) -> crate::Result<Output> {
+/// is, to hear when it is deleted. `host_named` says whether `--host` chose
+/// the computer.
+fn created(response: Response, host_named: bool) -> crate::Result<Output> {
     if let Response::Work {
         reply: Reply::Worktrees { worktrees },
     } = &response
@@ -236,7 +238,10 @@ fn created(response: Response) -> crate::Result<Output> {
             std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV).as_deref(),
         )
     {
-        for tree in worktrees {
+        for tree in worktrees
+            .iter()
+            .filter(|tree| on_this_computer(tree, host_named))
+        {
             // The worktree stands either way, and an older chat program does
             // not know the command.
             let _ = crate::chat::pull_requests::watch_worktree(
@@ -247,6 +252,13 @@ fn created(response: Response) -> crate::Result<Output> {
         }
     }
     worktrees(response)
+}
+
+/// Whether the chat can look at the folder of a worktree just made: it is on
+/// the caller's own computer unless `--host` named another, where the same
+/// path here is another folder.
+fn on_this_computer(tree: &WorktreeInfo, host_named: bool) -> bool {
+    !host_named || tree.host == crate::endpoint::LOCAL
 }
 
 fn worktrees(response: Response) -> crate::Result<Output> {
