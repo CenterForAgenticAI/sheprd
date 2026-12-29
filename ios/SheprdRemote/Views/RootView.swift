@@ -387,24 +387,24 @@ struct RootView: View {
                 // from Library, where the first tap only moves it back down.
                 Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
                     NavigationStack(path: $searchPath) { SearchTab(path: $searchPath, query: $searchQuery).makesRoomForConnectionToast().withRoutes() }
+                        // On this tab alone: on the tab view, iOS 27 also puts
+                        // the field over Home's list, where it finds nothing.
+                        .searchable(text: $searchQuery, prompt: "Chats, workspaces, pull requests, issues")
+                        .searchFocused($searchFocused)
+                        // The large Search title stays over the field's results.
+                        .searchPresentationToolbarBehavior(.avoidHidingContent)
                         .pushesRoutes(onto: $searchPath, tracking: $searchRoutes)
                         .connectionToast(pairing: $window.pairing)
                 }
             }
         }
-        // On the tab view, so the Search tab's field is the tab bar's, at
-        // the bottom; picking the tab turns the bar into the field, focused
-        // with the keyboard up, as Photos does, and its close button folds
-        // it back into the tabs.
-        // Without a Search tab, SwiftUI puts the field above the setup offer.
-        .searchable($searchQuery, placement: .automatic, prompt: "Chats, workspaces, pull requests, issues", when: model.hasComputers)
-        .searchFocused($searchFocused)
+        // Picking the Search tab turns the bar into its field, focused with
+        // the keyboard up, as Photos does, and its close button folds it back
+        // into the tabs.
         .tabViewSearchActivation(.searchTabSelection)
         .onChange(of: tab) { _, selected in
             searchFocused = selected == .search && searchPath.isEmpty
         }
-        // The large Search title stays over the field's results.
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
         // Ask and New Workspace in the bar above the tabs, under the thumb; not
         // while searching, nor before there is anything to make it on, nor
         // on a screen pushed over a tab, whose hidden tab bar would leave

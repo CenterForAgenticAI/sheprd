@@ -6,8 +6,9 @@ import SwiftUI
 /// search across every computer's workspaces, chats, messages, and
 /// terminals, the Library, then the pull requests and issues the GitHub
 /// tab reads. Before anything is typed it shows the Library. Its field
-/// is the tab bar's (`RootView` makes the tab view searchable), at the
-/// bottom under the thumb, and opens focused as Photos' does.
+/// shows in the tab bar, at the bottom under the thumb, and opens focused
+/// as Photos' does; `RootView` puts it on this tab's own stack, as on the
+/// tab view it would show over Home too.
 struct SearchTab: View {
     @Environment(AppModel.self) private var model
     @Binding var path: NavigationPath
