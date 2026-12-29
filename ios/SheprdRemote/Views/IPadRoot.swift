@@ -121,6 +121,7 @@ struct IPadRoot: View {
             // nearby card, go over it rather than behind it.
             .sheet(item: Bindable(model).creating) { CreatingSheet(creating: $0).environment(model) }
             .signingSheet(model, when: true)
+            .noticeAlert(model, when: workspaceSheet != nil)
             .environment(model)
             .nearbyCard(window)
             .onAppear { window?.panelOpen = true }

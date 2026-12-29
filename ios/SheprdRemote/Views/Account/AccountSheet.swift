@@ -37,13 +37,7 @@ struct AccountSheet: View {
         .sheet(item: Bindable(model).voice) { VoiceSheet(session: $0).environment(model) }
         .signingSheet(model, when: true)
         .sheet(item: Bindable(model).pendingPullRequest) { PullRequestSheet(route: $0).environment(model) }
-        .alert(model.noticeTitle ?? "Not sent", isPresented: Binding(
-            get: { model.notice != nil },
-            set: { if !$0 { model.notice = nil; model.noticeTitle = nil } }
-        )) {
-        } message: {
-            Text(model.notice ?? "")
-        }
+        .noticeAlert(model)
         .nearbyCard(window)
         .onAppear { window.panelOpen = true }
         .onDisappear { window.panelOpen = false }

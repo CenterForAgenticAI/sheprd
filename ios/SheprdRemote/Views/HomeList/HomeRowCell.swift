@@ -44,6 +44,11 @@ final class HomeRowCell: UITableViewCell {
     private let hostname = UILabel()
     private let offline = UIImageView()
     private var button: CardPillButton?
+    private lazy var closing = ClosingMark(in: self)
+    /// The row's close is on its way.
+    var closes = false {
+        didSet { if closes != oldValue { closing.show(closes) } }
+    }
 
     private(set) var content: HomeRowContent?
     private var style: HomeRowStyle?
@@ -296,6 +301,29 @@ final class HomeRowCell: UITableViewCell {
             width: max(contentView.bounds.width - layout.separator, 0), height: hairline
         )
         CATransaction.commit()
+    }
+}
+
+/// Dims a cell that is closing and spins over it.
+@MainActor
+final class ClosingMark {
+    private unowned let cell: UITableViewCell
+    private let spinner = UIActivityIndicatorView(style: .medium)
+
+    init(in cell: UITableViewCell) {
+        self.cell = cell
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+    }
+
+    func show(_ closes: Bool) {
+        cell.contentView.alpha = closes ? 0.45 : 1
+        cell.accessibilityValue = closes ? String(localized: "Closing") : nil
+        if closes { spinner.startAnimating() } else { spinner.stopAnimating() }
     }
 }
 

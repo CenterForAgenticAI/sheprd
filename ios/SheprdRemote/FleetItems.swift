@@ -61,7 +61,7 @@ struct TerminalItem: Identifiable, Hashable {
     var title: String { agent?.title ?? terminal.label }
     /// What closing its row closes: the whole tab.
     var closeTarget: CloseTarget? {
-        terminal.firstPane.map { .tab(PaneKey(device: computer.device, pane: $0.pane), title: terminal.label) }
+        terminal.firstPane.map { .tab(id: id, pane: PaneKey(device: computer.device, pane: $0.pane), title: terminal.label) }
     }
     var needsYou: Bool { agent?.status == .blocked }
     /// When the computer saw its agent last change state.
