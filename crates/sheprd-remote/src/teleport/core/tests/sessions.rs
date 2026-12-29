@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_client::herdr::{PiProgram, Program};
 
 fn terminal(json: &str) -> Terminal {
     serde_json::from_str(json).unwrap()
@@ -59,6 +60,7 @@ fn a_record_of_the_running_process_names_its_session() {
             agent: AgentKind::Claude,
             session: session.clone(),
             flags: vec!["--dangerously-skip-permissions".into()],
+            program: Program::Other("claude"),
         }
     );
     // Without a session it is an agent to hand off, as before.
@@ -66,6 +68,31 @@ fn a_record_of_the_running_process_names_its_session() {
         super::work(&terminals()["t3"], None),
         Work::Agent { .. }
     ));
+}
+
+#[test]
+fn a_pi_family_build_is_kept_as_the_resumed_program() {
+    // herdr-core reports the agent as `pi`; the foreground process is the
+    // Pi-Bolt build, which the resume must keep.
+    let terminal = terminal(
+        r#"{"pid":7,"foreground":{"argv":["pi-bolt"],"cwd":"/w/app"},
+            "status":{"app":"pi","state":"idle"}}"#,
+    );
+    let session = AgentSession {
+        agent: "pi".into(),
+        kind: SessionKind::Path,
+        source: "herdr:pi".into(),
+        value: "/w/app/.pi/sessions/s.jsonl".into(),
+    };
+    assert_eq!(
+        work(&terminal, Some(&session)),
+        Work::Session {
+            agent: AgentKind::Pi,
+            session,
+            flags: vec![],
+            program: Program::Pi(PiProgram::PiBolt),
+        }
+    );
 }
 
 #[test]

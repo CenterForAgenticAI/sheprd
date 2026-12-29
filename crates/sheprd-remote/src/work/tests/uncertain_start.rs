@@ -40,6 +40,7 @@ esac"#
         name: "claude-test",
         model: None,
         prompt: Some("only once"),
+        pi_program: None,
     };
     let error = start_agent(&fixture.host(), &tree, &agent, &never()).unwrap_err();
     let Error::Unprompted { started, source } = error else {

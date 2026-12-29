@@ -7,6 +7,7 @@ fn launcher(choice: AgentChoice) -> Launcher {
         choice,
         find: None,
         continuation: None,
+        pi_program: None,
     }
 }
 
@@ -55,4 +56,24 @@ fn a_program_is_asked_again_only_once_it_changes() {
     assert_eq!(asked.get(program, then), Some(AgentChoice::Open));
     assert_eq!(asked.get(program, Some(SystemTime::now())), None);
     assert_eq!(asked.get(Path::new("/other/sheprd-acp"), then), None);
+}
+
+#[test]
+fn unreadable_settings_stop_only_a_pi_chat() {
+    let denied = || {
+        Err(SettingsError::Read {
+            path: "/sheprd/config-gpui.toml".into(),
+            source: std::io::Error::other("denied"),
+        })
+    };
+    assert_eq!(pi_program(Agent::Claude, denied()).unwrap(), None);
+    assert!(matches!(
+        pi_program(Agent::Pi, denied()),
+        Err(Error::Settings(_))
+    ));
+    // Another agent's chat still carries the choice, for a switch to Pi.
+    assert_eq!(
+        pi_program(Agent::Claude, Ok(Some(PiProgram::Pig))).unwrap(),
+        Some(PiProgram::Pig)
+    );
 }
