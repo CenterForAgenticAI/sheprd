@@ -64,7 +64,7 @@ pub(super) fn browser_tab(tab: &Tab) -> Option<BrowserTab> {
     }
     let page = match tab.location.as_ref()? {
         Location::Web { url } => TabPage::Web {
-            url: url.as_str().to_owned(),
+            url: url.shown().to_owned(),
         },
         // Phone file tabs do not carry the desktop's offline policy.
         Location::Local { file } if !file.offline() => {

@@ -770,7 +770,6 @@ impl SheprdWindow {
             .map(|checks| crate::chat::main_ci::json_view(&checks));
         let theme = &self.theme;
         let mut main = json!({
-                "agents": agents,
                 "hide_host": self.merge_hosts_hides_host(),
                 "merge_hosts": self.merge_hosts_active(),
                 "moonframe_layouts": self.config.features.moonframe_layouts,
@@ -828,7 +827,6 @@ impl SheprdWindow {
                 "details_visible": self.details_position.visible(),
                 "details_left": self.details_position == crate::preferences::DetailsPosition::Left,
                 "panel": panel_id(self.activity_panel()),
-                "panels": panels,
                 "section": self.activity_section().is_some() || self.mod_app().is_some(),
                 "navigation_in_header": self.navigation_fits_sidebar(self.viewport_width),
                 "sidebar_visible": self.sidebar_visible,
@@ -842,13 +840,17 @@ impl SheprdWindow {
                 },
                 "status_bar_visible": self.status_bar_visible,
                 "usage": self.hosted_usage(),
-                "workspaces": workspaces,
                 "main_ci": main_ci,
-                "devices": self.hosted_devices(cx),
                 "device_picker": self.hosted_device_picker(),
                 "multi": self.endpoints.len() > 1,
                 "build": build_state(),
         });
+        // json! serializes nested Values by reference, copying every row.
+        // Transfer the already-built arrays directly into the snapshot.
+        main["agents"] = Value::Array(agents);
+        main["panels"] = Value::Array(panels);
+        main["workspaces"] = Value::Array(workspaces);
+        main["devices"] = Value::Array(self.hosted_devices(cx));
         if let (Some(pick), Some(map)) = (sidebar_pick, main.as_object_mut()) {
             map.insert("sidebar_pick".into(), pick);
         }

@@ -189,3 +189,15 @@ fn unique_branch_avoids_collisions_while_keeping_item_hash() {
         Some(&pr.key)
     );
 }
+
+#[test]
+fn ordinary_branches_need_no_item_lookup_but_a_repo_only_match_still_counts() {
+    let items = [item(&github(), "42", "A remote change")];
+    let workspaces = [workspace("w1", "main"), workspace("w2", "agent/no-hash")];
+    let mut branches = vec!["feature/foo-deadbeef".into()];
+    assert!(found_runs(&items, &[], &workspaces, &branches, &[]).is_empty());
+    branches.push(review_branch(&items[0]));
+    let found = found_runs(&items, &[], &workspaces, &branches, &[]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].item_key, items[0].key.canonical());
+}
