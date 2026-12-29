@@ -6,7 +6,7 @@ use sheprd_chat_protocol::{
 };
 use tempfile::TempDir;
 
-use crate::sharing::{Clock, Content, Error, Guest, History, Invitation, Source, Store};
+use crate::{Clock, Content, Error, Guest, History, Invitation, Source, Store};
 
 mod admission;
 mod pages;
@@ -85,12 +85,7 @@ impl Fixture {
         (invite, guest)
     }
 
-    fn read(
-        &mut self,
-        guest: &Guest,
-        resume: Option<Cursor>,
-        ms: u64,
-    ) -> crate::sharing::Result<Update> {
+    fn read(&mut self, guest: &Guest, resume: Option<Cursor>, ms: u64) -> crate::Result<Update> {
         self.request(guest, resume, None, ms)
     }
 
@@ -100,7 +95,7 @@ impl Fixture {
         resume: Option<Cursor>,
         before: Option<EntryId>,
         ms: u64,
-    ) -> crate::sharing::Result<Update> {
+    ) -> crate::Result<Update> {
         self.store.read(
             guest,
             &serde_json::to_vec(&Read {

@@ -177,7 +177,7 @@ pub struct Prompt<'a> {
     /// as for a prompt of their own.
     #[cfg_attr(
         not(unix),
-        expect(dead_code, reason = "only the Unix chat socket sends prompt origins")
+        expect(dead_code, reason = "only the Unix chat socket sends prompt origin")
     )]
     pub by_hand: bool,
 }

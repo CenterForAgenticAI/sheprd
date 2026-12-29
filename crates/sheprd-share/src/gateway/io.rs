@@ -1,4 +1,4 @@
-use crate::sharing::{Error, Result};
+use crate::{Error, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// One logical message inside the encrypted stream. Reject the length before

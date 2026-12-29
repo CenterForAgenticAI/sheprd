@@ -110,6 +110,8 @@ pub struct Registration {
     /// Dials for this listener; ends when another replaces it.
     pub incoming: mpsc::Receiver<Incoming>,
     pub(crate) removed: oneshot::Receiver<Removal>,
+    /// Dials refused for a key it did not name, once it asked to hear.
+    pub refused: mpsc::Receiver<crate::wire::Refused>,
     /// Its messages about who may dial, limited.
     messages: Mutex<(Limiter<()>, Instant)>,
     pub route: RouteId,
@@ -119,7 +121,11 @@ impl Registration {
     pub(super) fn new(
         hub: Arc<Hub>,
         (generation, address): (u64, IpAddr),
-        (incoming, removed): (mpsc::Receiver<Incoming>, oneshot::Receiver<Removal>),
+        (incoming, removed, refused): (
+            mpsc::Receiver<Incoming>,
+            oneshot::Receiver<Removal>,
+            mpsc::Receiver<crate::wire::Refused>,
+        ),
         route: RouteId,
     ) -> Self {
         Self {
@@ -128,6 +134,7 @@ impl Registration {
             hub,
             incoming,
             removed,
+            refused,
             messages: Mutex::new((Limiter::bounded(MESSAGES, 1), Instant::now())),
             route,
         }
@@ -180,6 +187,11 @@ impl Registration {
     /// Turns this listener's web shares on or off.
     pub fn set_web(&self, on: bool) -> crate::wire::Status {
         self.hub.set_web(self.route, self.generation, on)
+    }
+
+    /// Turns notices of dials refused for a key not named on or off.
+    pub fn set_refusals(&self, on: bool) -> crate::wire::Status {
+        self.hub.set_refusals(self.route, self.generation, on)
     }
 
     /// Sets or clears the DNS-01 value served for this listener's host.

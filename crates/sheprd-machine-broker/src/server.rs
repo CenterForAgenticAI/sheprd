@@ -17,7 +17,7 @@ use std::{
 
 #[cfg(unix)]
 use sheprd_machine_broker_client::protocol::{
-    ErrorCode, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, WireResponse, read_frame,
+    ErrorCode, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Reply, Request, WireResponse, read_frame,
     write_frame,
 };
 #[cfg(unix)]
@@ -252,6 +252,10 @@ fn serve_connection<B: Backend>(
             }
         };
 
+        if matches!(request, Request::PrepareRestart) {
+            hold_for_restart(&stream, engine);
+            break;
+        }
         if let Request::Hello {
             knows_paused: known,
             ..
@@ -273,6 +277,33 @@ fn serve_connection<B: Backend>(
         if write_frame(&mut writer, &response, MAX_RESPONSE_BYTES).is_err() {
             break;
         }
+    }
+}
+
+/// Keep admission closed until the supervisor stops us. An abandoned or
+/// failed handoff releases the guard on EOF, with a bound for a stuck caller.
+#[cfg(unix)]
+fn hold_for_restart<B: Backend>(mut stream: &UnixStream, engine: &BrokerEngine<B>) {
+    use std::io::Read;
+    let reservation = engine.prepare_restart();
+    let response = match &reservation {
+        Ok(_) => WireResponse::ok(Reply::RestartReady),
+        Err(error) => {
+            let (code, message) = error.to_wire_for(true);
+            WireResponse::error(code, message)
+        }
+    };
+    let mut writer = UnixWriter {
+        stream,
+        timeout: IO_TIMEOUT,
+    };
+    if stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .is_ok()
+        && write_frame(&mut writer, &response, MAX_RESPONSE_BYTES).is_ok()
+        && reservation.is_ok()
+    {
+        let _ = stream.read(&mut [0]);
     }
 }
 

@@ -51,7 +51,7 @@ pub fn server_info() -> ServerInfo {
     ServerInfo {
         name: "sheprd-machine-broker".into(),
         title: Some("Sheprd VM Broker".into()),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: crate::version().into(),
     }
 }
 

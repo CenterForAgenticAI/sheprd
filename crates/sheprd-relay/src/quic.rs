@@ -626,6 +626,20 @@ async fn listen(
                     }
                 });
             }
+            // Only a listener that asked hears of keys refused on its
+            // route; a stream that cannot open in time is dropped.
+            Some(refused) = registration.refused.recv() => {
+                let connection = connection.clone();
+                let limit = hub.limits.accept_timeout;
+                tokio::spawn(async move {
+                    let tell = async {
+                        let (mut send, _recv) = connection.open_bi().await.ok()?;
+                        send.write_all(&refused.encode()).await.ok()?;
+                        send.finish().ok()
+                    };
+                    let _ = timeout(limit, tell).await;
+                });
+            }
             // `read_chunk` is cancel-safe: when a dial wins the race, no
             // byte is lost, and `messages` keeps any partial message.
             chunk = recv.read_chunk(MAX_MESSAGE, true) => {

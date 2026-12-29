@@ -4,9 +4,8 @@
 //! host writes the title the owner's chip shows in place of the id, and never
 //! sends the shortcut's whole text.
 
-use super::redact::Fence;
 use crate::control::shortcuts::TextShortcuts;
-use sheprd_chat_protocol::{EntryKind, ShortcutHint, Transcript, next_step, shortcut_hint};
+use sheprd_chat_protocol::{EntryKind, ShortcutHint, Transcript};
 use std::{borrow::Cow, sync::Arc};
 
 /// `transcript` with each suggestion naming a shortcut [`titled`] in the
@@ -38,47 +37,12 @@ pub(super) fn named(transcript: Arc<Transcript>, shortcuts: &TextShortcuts) -> A
     Arc::new(transcript)
 }
 
-/// `text` with the title of the shortcut each `::next shortcut:ID` line
-/// outside code names in place of its id. A line naming a shortcut this
-/// computer does not hold is left out, as the owner's chat shows no chip for
-/// it.
 fn titled<'a>(text: &'a str, shortcuts: &TextShortcuts) -> Cow<'a, str> {
-    if !text.contains(shortcut_hint::SHORTCUT_PREFIX) {
-        return Cow::Borrowed(text);
-    }
-    let mut kept = String::with_capacity(text.len());
-    let mut changed = false;
-    let mut fence: Option<Fence> = None;
-    for line in text.split_inclusive('\n') {
-        let bare = line.trim_end_matches(['\n', '\r']);
-        if let Some(open) = fence {
-            if open.closes(bare) {
-                fence = None;
-            }
-        } else {
-            fence = Fence::open(bare);
-            if let Some(step) = next_step::next_line(bare)
-                && shortcut_hint::shortcut_id(step).is_some()
-            {
-                changed = true;
-                if let Some(hint) = shortcuts
-                    .named_by(step)
-                    .and_then(|shortcut| ShortcutHint::new(&shortcut.id, &shortcut.label()))
-                {
-                    kept.push_str("::next ");
-                    kept.push_str(&hint.title);
-                    kept.push_str(&line[bare.len()..]);
-                }
-                continue;
-            }
-        }
-        kept.push_str(line);
-    }
-    if changed {
-        Cow::Owned(kept)
-    } else {
-        Cow::Borrowed(text)
-    }
+    sheprd_share::projection::title_shortcuts(text, |step| {
+        shortcuts
+            .named_by(step)
+            .and_then(|shortcut| ShortcutHint::new(&shortcut.id, &shortcut.label()))
+    })
 }
 
 #[cfg(test)]
