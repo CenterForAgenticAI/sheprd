@@ -267,7 +267,7 @@ impl SheprdWindow {
                 Some(_) => fl!("core-terminals-pane-own-tab"),
                 None => {
                     tracing::warn!(%terminal, "No room for a herdr-core pane's own tab");
-                    fl!("core-terminals-too-many-tabs")
+                    self.tabs_full_text(&scope, cx)
                 }
             };
             self.show_flash(Flash::warning(said), cx);

@@ -36,11 +36,16 @@ teleport-tab-labeled = Вкладка { $number }: { $label }
 teleport-tab-herdr-2 = { $tab } · Herdr 2
 # $tab — заголовок вкладки; вкладка будет работать в tmux на месте назначения.
 teleport-tab-tmux = { $tab } · tmux
-teleport-too-many-tabs = Открыто слишком много вкладок, чтобы добавить { $count ->
+teleport-too-many-tabs = На всех хостах открыто слишком много вкладок, чтобы добавить { $count ->
     [one] { $count } вкладку Herdr 2
     [few] { $count } вкладки Herdr 2
    *[other] { $count } вкладок Herdr 2
 }, которые открывает этот перенос. Сначала закройте часть из них.
+teleport-too-many-tabs-host = На { $host } открыто слишком много вкладок, чтобы добавить { $count ->
+    [one] { $count } вкладку Herdr 2
+    [few] { $count } вкладки Herdr 2
+   *[other] { $count } вкладок Herdr 2
+}, которые открывает там этот перенос. Сначала закройте там часть из них.
 # Что запускает панель на месте назначения. $program — имя программы,
 # $agent — агент, который продолжит работу, $command — командная строка.
 teleport-pane-shell = Оболочка

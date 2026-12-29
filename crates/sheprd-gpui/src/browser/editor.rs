@@ -107,9 +107,9 @@ impl SheprdWindow {
             return None;
         };
         let Some(id) = Store::update(cx, |store| {
-            store.open_editor_tab(scope, &workspace, editor, location)
+            store.open_editor_tab(scope.clone(), &workspace, editor, location)
         }) else {
-            self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return None;
         };
         match group.or_else(|| self.ensure_layout().map(|layout| layout.active())) {

@@ -175,3 +175,24 @@ fn zoom_gives_the_pane_the_keyboard_and_unzoom_works_from_any_pane() {
     let shown = edit::edit_tab(&zoomed, "s", 1, Change::Zoom(&t1)).unwrap();
     assert_eq!(SavedTabs::parse(&shown).unwrap().tab_zoomed("s", 1), None);
 }
+
+#[test]
+fn a_tab_past_the_first_ones_takes_changes_too() {
+    let core = |id: u64, terminal: &str| {
+        json!({"id": id, "scope": "s", "workspace_id": "w", "title": "", "origin": null,
+            "location": {"kind": "core_terminal", "panes": terminal}})
+    };
+    let file = json!({"tabs": [core(1, "t1")], "more_tabs": [core(2, "t2")]});
+    let bytes = serde_json::to_vec(&file).unwrap();
+    let named = edit::edit_tab(&bytes, "s", 2, Change::Rename(Some("api"))).unwrap();
+    assert_eq!(
+        SavedTabs::parse(&named).unwrap().tab_name("s", 2),
+        Some("api")
+    );
+    let closed = edit::edit_tab(&bytes, "s", 2, Change::Close).unwrap();
+    let left = SavedTabs::parse(&closed).unwrap();
+    assert_eq!(
+        left.core_tabs("s").map(|tab| tab.id).collect::<Vec<_>>(),
+        [1]
+    );
+}

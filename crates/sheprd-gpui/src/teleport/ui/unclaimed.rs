@@ -9,12 +9,10 @@ use crate::{
     SheprdWindow,
     browser::{Location, Scope, Store, TabId},
     core_terminals::Purpose,
-    i18n::fl,
     teleport::{
         Keeping, Landed, Source,
         marks::{Destination as MarkDestination, Mark},
     },
-    window::Flash,
 };
 use gpui::{Context, Global, Window};
 use sheprd_backend::Spawn;
@@ -264,7 +262,7 @@ impl SheprdWindow {
                     .count()
             });
             if missed > 0 {
-                self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+                self.flash_tabs_full(scope, cx);
             }
         }
         self.refresh_core_session(cx);

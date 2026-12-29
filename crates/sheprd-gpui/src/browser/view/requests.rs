@@ -169,7 +169,10 @@ impl SheprdWindow {
             cx,
         );
         let Some(id) = opened else {
-            return Some(Placed::Full);
+            let scope = scope(&self.endpoints[index]);
+            return Some(Placed::Full(
+                super::store(cx).and_then(|store| store.tabs_full(&scope)),
+            ));
         };
         let beside = besides && self.show_beside(id, target, focus, window, cx);
         if besides && !beside && focus {
