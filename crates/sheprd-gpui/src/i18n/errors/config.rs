@@ -50,6 +50,7 @@ impl Localize for Error {
                 key = *key,
                 max = max.to_string()
             ),
+            Self::InvalidSleepAfter => fl!("error-config-invalid-sleep-after"),
             Self::InvalidSoundVolume => fl!("error-config-invalid-sound-volume"),
             Self::InvalidTerminalPadding(key) => {
                 fl!("error-config-invalid-terminal-padding", key = *key)
@@ -80,6 +81,7 @@ impl Localize for Error {
                 name = format!("{name:?}"),
                 directories = format!("{directories:?}")
             ),
+            Self::ThemeOnHost => fl!("error-config-theme-on-host"),
             Self::TooManyDevices(limit) => fl!("error-config-too-many-devices", limit = *limit),
             Self::TooManyFontFallbacks(table) => {
                 fl!("error-config-too-many-font-fallbacks", table = *table)

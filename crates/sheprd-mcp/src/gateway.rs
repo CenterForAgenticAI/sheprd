@@ -14,7 +14,7 @@ pub mod review;
 mod upstream;
 pub use auth::{secret_param, valid_header};
 pub use config::{App, Auth, Config, Record, Server, Settings, valid_name};
-pub use credentials::PendingSignIn;
+pub use credentials::{PendingSignIn, SignedIn};
 pub use error::{Error, Result};
 pub use host::Host;
 pub use keys::Keys;

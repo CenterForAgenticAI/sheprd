@@ -32,7 +32,8 @@ This skips Netlify's build pipeline; production uploads are serialized.
 To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
 docs in a throwaway venv, resolves `/download/*` redirects into
-`site/_redirects` via `website/tools/download_redirects.py`, counts downloads
+`site/_redirects` via `website/tools/download_redirects.py` (the desktop
+installers, and Sheprd VM at `/download/vm` and `/download/vm-zip`), counts downloads
 into `site/downloads.json`, then runs the
 command above against the sheprd.org project. Never run that `netlify deploy`
 alone: without the generated `site/docs/` and `site/_redirects`, production
@@ -80,6 +81,11 @@ To update the social card, replace `site/assets/sheprd-social-preview.png`
 (1200×630), update both image alt tags in `site/index.html`, and raise the
 `?v=` number wherever that image appears in `site/` and `tools/docs-theme/page.html`.
 The new URL prompts crawlers to fetch the updated image.
+
+The VM and Relay cards have independent versions. From `website/`, render the
+edited SVG with `rsvg-convert relay-social.svg -o site/assets/relay-social.png`
+and bump `?v=` on both image URLs in `site/relay/index.html`. For the VM card,
+replace `relay` with `vm` in those paths.
 
 Run `python3 -m unittest discover -s site/tests` for the publishing contracts.
 The **Website and docs** job also tests the platform picker, tour, image zoom,

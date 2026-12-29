@@ -202,6 +202,12 @@ impl Keep {
         self.created_ms.is_some()
     }
 
+    /// Trades the entries kept for matching with those in `other`.
+    pub(super) fn swap_entries(&mut self, other: &mut super::shelf::Entries) {
+        std::mem::swap(&mut self.recovery, &mut other.recovery);
+        std::mem::swap(&mut self.recovered, &mut other.recovered);
+    }
+
     /// Reads the specific saved entries from the kept thread file when kept.
     pub(super) fn read_saved_entries(&mut self, ids: &[EntryId]) -> Option<Vec<Entry>> {
         if !self.kept() {
@@ -618,7 +624,13 @@ impl<R: FnMut(Update)> Session<R> {
             .keep
             .as_mut()
             .filter(|keep| keep.kept())
-            .and_then(|keep| keep.writer.outline_before(start, &exclude).ok())
+            .and_then(|keep| {
+                keep.writer
+                    .outline_before_with_briefs(start, &exclude, |text| {
+                        self.briefs.lookup(text).is_some()
+                    })
+                    .ok()
+            })
             .unwrap_or_default();
         self.send_to(
             conn,
@@ -678,6 +690,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// The session continued or opened: entries from now on are new.
     pub(super) fn keep_opened(&mut self, session: &str) {
         self.save_creator(session);
+        if !self.briefs.children.worktrees().is_empty() {
+            self.save_worktrees();
+        }
         self.keep_entries();
         if let Some(keep) = &mut self.keep {
             keep.recovery.clear();

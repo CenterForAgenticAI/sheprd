@@ -1,4 +1,4 @@
-use super::Gif;
+use crate::chat::view::gif::Gif;
 use crate::config::Theme;
 use crate::{
     config::StillMotion,
@@ -68,7 +68,7 @@ fn shown_in(selectors: &[&'static str], cx: &mut VisualTestContext) -> usize {
     selectors
         .iter()
         .position(|name| cx.debug_bounds(name).is_some())
-        .unwrap_or_else(|| panic!("No GIF frame visible among {selectors:?}"))
+        .unwrap_or_else(|| panic!("no GIF frame visible among {selectors:?}"))
 }
 
 fn shown(cx: &mut VisualTestContext) -> usize {
@@ -86,7 +86,7 @@ fn wait(ms: u64, cx: &mut VisualTestContext) {
 fn press_selector(selector: &'static str, cx: &mut VisualTestContext) {
     let button = cx
         .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("Missing GIF button: {selector}"));
+        .unwrap_or_else(|| panic!("missing GIF button {selector}"));
     cx.simulate_click(button.center(), Modifiers::default());
     cx.run_until_parked();
 }

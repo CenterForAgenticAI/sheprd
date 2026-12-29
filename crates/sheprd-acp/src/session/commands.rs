@@ -1,5 +1,7 @@
 //! What clients ask for.
 
+mod queue;
+
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
     Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
@@ -12,6 +14,7 @@ use crate::session::{ConnId, Pending, Session, Update};
 /// A prompt ready for the agent, and what the transcript shows of it.
 #[derive(Debug)]
 pub(super) struct Outgoing {
+    pub(super) automated: bool,
     pub(super) blocks: Vec<wire::ContentBlock>,
     pub(super) files: usize,
     /// Who wrote it, when the person allowed a guest's prompt.
@@ -87,6 +90,20 @@ impl<R: FnMut(Update)> Session<R> {
             let result = self.sync_handoff(thread, locked);
             return self.ack(conn, id, result.err());
         }
+        // Said once: a chat held read-only by a move notes it for after.
+        if let Command::SpaceLeft {
+            folder,
+            open,
+            space,
+        } = &command
+        {
+            (self.briefs.children).space_left(folder, space.as_deref(), open);
+            return self.ack(conn, id, None);
+        }
+        // One refused may come back only after it was told closed.
+        if let Command::HoldStartedChat { chat } = command {
+            return self.hold_started_chat(conn, id, *chat);
+        }
         if self.transcript.read_only {
             return self.ack(conn, id, Some(Rejection::NotReady));
         }
@@ -102,6 +119,7 @@ impl<R: FnMut(Update)> Session<R> {
                 endpoint,
                 key,
                 idle_only,
+                by_hand,
                 text,
             } => {
                 // No other command can run between this check and prompt().
@@ -130,7 +148,7 @@ impl<R: FnMut(Update)> Session<R> {
                 {
                     Err(Rejection::WatchBusy)
                 } else {
-                    self.prompt(id, text, vec![], None)
+                    self.prompt(id, text, vec![], (!by_hand).then(Origin::automation))
                 }
             }
             Command::DeliverPrompt {
@@ -218,16 +236,34 @@ impl<R: FnMut(Update)> Session<R> {
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::MessageWorker { message } => self.hear_creator(id, &message),
+            Command::WatchWorktree { worktree } => self.watch_worktree(worktree),
             Command::HearMove { news } => self.hear_move(id, &news),
-            Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
-            Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
-            Command::WatchCpu { below, seconds } => self.watch_cpu(below, seconds),
-            Command::UnwatchCpu => self.unwatch_cpu(),
+            Command::AgentClosed { closed } => {
+                (self.briefs.children).closed_by_agent(&closed, std::time::Instant::now());
+                Ok(())
+            }
+            Command::MovedAway => {
+                // Asked again until then: it is closed next.
+                if self.moved_away(true) {
+                    Ok(())
+                } else {
+                    Err(Rejection::NotReady)
+                }
+            }
+            command @ (Command::WatchPullRequest { .. }
+            | Command::UnwatchPullRequest { .. }
+            | Command::WatchCpu { .. }
+            | Command::UnwatchCpu
+            | Command::WatchMemory { .. }
+            | Command::UnwatchMemory
+            | Command::WatchDisk { .. }
+            | Command::UnwatchDisk) => self.watch_command(command),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
             Command::Restart => self.restart_stopped(),
+            command @ (Command::Wake | Command::SetIdleSleep { .. }) => self.idle_command(&command),
             Command::ShowComponent { id, source } => self.show_component(&id, &source),
             command @ (Command::WriteRailTab { .. }
             | Command::CloseRailTab { .. }
@@ -243,6 +279,8 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::LoadMedia { .. }
             | Command::LoadRailTab { .. }
             | Command::LoadOutline { .. }
+            | Command::HoldStartedChat { .. }
+            | Command::SpaceLeft { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
@@ -283,6 +321,9 @@ impl<R: FnMut(Update)> Session<R> {
                 return Err(Rejection::NotReady);
             }
         }
+        if matches!(fence, Some(Fence::Moved { .. })) {
+            self.moved_away(true);
+        }
         if self.transcript.read_only != locked {
             self.transcript.read_only = locked;
             self.replace_snapshot();
@@ -322,6 +363,8 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::NotReady);
         }
         self.check_budget()?;
+        // It goes on here after all.
+        self.moved_away(false);
         self.wake();
         // The agent exited: it starts again, and the prompt waits for it.
         if matches!(self.transcript.status, Status::Exited { .. }) {
@@ -414,6 +457,9 @@ impl<R: FnMut(Update)> Session<R> {
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),
         ));
+        // An automation's prompt says nothing of where the person is.
+        let automated = origin.as_ref().is_some_and(|origin| origin.automated);
+        let origin = origin.filter(|_| !automated);
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         // An agent runs one of its slash commands only when the prompt
         // starts with it: the note and handoff wait for the next prompt.
@@ -497,6 +543,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.share_files(by_path, text);
         Some(Outgoing {
+            automated,
             blocks,
             files: attachments.len(),
             guest,
@@ -547,6 +594,7 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let Outgoing {
+            automated,
             blocks,
             files,
             guest,
@@ -556,6 +604,11 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         } = outgoing;
+        // What an automation's turn left running tells an automation.
+        let automated = automated
+            || (self.briefs.automated
+                && guest.is_none()
+                && sheprd_chat_protocol::Automatic::of(&shown).is_some());
         let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
@@ -597,6 +650,8 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(Change::Turn {
                 turn: Some(Turn {
                     started_ms: self.budget_start(),
+                    automated,
+                    answered: false,
                 }),
             });
             self.status(Status::Working);
@@ -747,6 +802,7 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::UnknownOption);
         }
         self.resolve(permission, Some(option));
+        self.person_answered();
         Ok(())
     }
 
@@ -766,7 +822,20 @@ impl<R: FnMut(Update)> Session<R> {
             .ok_or(Rejection::UnknownOption)?
             .check(&answers)?;
         self.resolve_answers(permission, answers);
+        self.person_answered();
         Ok(())
+    }
+
+    /// The person waits for the running turn now, whoever started it.
+    fn person_answered(&mut self) {
+        if let Some(turn) = self.transcript.turn.filter(|turn| !turn.answered) {
+            self.emit(Change::Turn {
+                turn: Some(Turn {
+                    answered: true,
+                    ..turn
+                }),
+            });
+        }
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {
@@ -841,6 +910,10 @@ impl<R: FnMut(Update)> Session<R> {
         if !Draft::fits(&text) {
             return Err(Rejection::PromptTooLong);
         }
+        // Typing announces a prompt: the agent starts while it is written.
+        if !text.trim().is_empty() {
+            self.wake();
+        }
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
@@ -914,70 +987,5 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
         self.answer_question(permission, vec![answer.trim().to_owned()])
-    }
-
-    // Validate and publish in one session event. Never dequeue or start a
-    // new turn, even if the original ran while the editor was open.
-    fn edit_queued(
-        &mut self,
-        receipt: CommandId,
-        id: CommandId,
-        token: CommandId,
-        text: String,
-        keep: &[usize],
-        added: Vec<Attachment>,
-    ) -> Result<(), Rejection> {
-        let mut queued = self.transcript.queued.clone();
-        let total: usize = queued.iter().map(|q| q.text.len()).sum();
-        let row = queued
-            .iter_mut()
-            .find(|q| q.id == id && q.edit_token == Some(token) && !q.steered && q.guest.is_none())
-            .ok_or(Rejection::UnknownQueued)?;
-        if text.trim_start().starts_with('/') {
-            return Err(Rejection::Unsupported);
-        }
-        if text.trim().is_empty() && keep.is_empty() && added.is_empty() {
-            return Err(Rejection::EmptyPrompt);
-        }
-        if text.len() > MAX_PROMPT_SIZE {
-            return Err(Rejection::PromptTooLong);
-        }
-        if total - row.text.len() + text.len() > MAX_QUEUED_TEXT {
-            return Err(Rejection::QueueFull);
-        }
-        if keep.len() + added.len() > MAX_ATTACHMENTS {
-            return Err(Rejection::TooManyAttachments);
-        }
-        if !keep.windows(2).all(|w| w[0] < w[1]) {
-            return Err(Rejection::UnknownFile);
-        }
-        let mut files = keep
-            .iter()
-            .map(|&index| {
-                row.attachments
-                    .get(index)
-                    .cloned()
-                    .ok_or(Rejection::UnknownFile)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        files.extend(added);
-        if !files.iter().all(crate::files::readable) {
-            return Err(Rejection::UnknownFile);
-        }
-        row.attachments = files;
-        row.text = text;
-        row.edit_token = Some(CommandId::random());
-        self.publish_queue(queued, receipt)
-    }
-
-    fn unqueue(&mut self, receipt: CommandId, id: CommandId) -> Result<(), Rejection> {
-        let mut queued = self.transcript.queued.clone();
-        // A steered prompt is already with the agent.
-        let index = queued
-            .iter()
-            .position(|queued| queued.id == id && !queued.steered)
-            .ok_or(Rejection::UnknownQueued)?;
-        queued.remove(index);
-        self.publish_queue(queued, receipt)
     }
 }

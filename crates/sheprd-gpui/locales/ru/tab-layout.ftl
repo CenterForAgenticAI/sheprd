@@ -6,6 +6,7 @@ tab-layout-outline = Контур
 tab-layout-underline = Подчёркивание
 tab-layout-cards = Карточки
 tab-layout-curved = Скруглённый
+tab-layout-stepped = Ступенчатый
 tab-layout-compact = Компактный
 
 # The tooltip standing in for a tab's title when the tab face hides it;

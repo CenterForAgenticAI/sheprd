@@ -217,10 +217,16 @@ fn the_setting_chooses_only_for_a_plain_launch() {
 
 #[test]
 fn option_at_launch_opens_the_other_window() {
-    assert!(super::choose(true, false));
-    assert!(!super::choose(true, true));
-    assert!(!super::choose(false, false));
-    assert!(super::choose(false, true));
+    assert!(super::choose(true, false, false));
+    assert!(!super::choose(true, false, true));
+    assert!(!super::choose(false, false, false));
+    assert!(super::choose(false, false, true));
+}
+
+#[test]
+fn the_demo_opens_the_classic_window_whichever_one_the_user_keeps() {
+    assert!(!super::choose(true, true, false));
+    assert!(!super::choose(false, true, false));
 }
 
 #[test]
@@ -314,6 +320,7 @@ mod focus;
 mod host_scope;
 mod keys;
 mod layouts;
+mod lists_rule;
 #[cfg(feature = "moondata")]
 mod moondata;
 mod new_worktree;
@@ -338,4 +345,35 @@ fn a_ci_click_opens_its_runs_or_a_check() {
     );
     assert_eq!(open(Some(Data::from(0.0))), None);
     assert_eq!(open(Some(Data::from(1.5))), None);
+}
+
+/// Measure the UI work from reading the window to a publishable sidebar,
+/// excluding fixture construction, provider delivery and frame rendering.
+#[gpui::test]
+#[ignore = "manual benchmark, run bench_hosted_snapshot with --ignored --nocapture"]
+fn bench_hosted_snapshot(cx: &mut gpui::TestAppContext) {
+    use std::{hint::black_box, sync::Arc, time::Instant};
+
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    for workspaces in [20, 200, 400] {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = Some(Arc::new(crate::sidebar::layout_tests::snapshot(workspaces)));
+            let measure = || {
+                let start = Instant::now();
+                let mut state = view.hosted_state(cx);
+                super::budget::fit(&mut state.main);
+                black_box(&state);
+                start.elapsed()
+            };
+            for _ in 0..5 {
+                measure();
+            }
+            let mut samples: Vec<_> = (0..30).map(|_| measure()).collect();
+            samples.sort_unstable();
+            println!(
+                "{workspaces} workspaces, median {:?}, p95 {:?}",
+                samples[14], samples[28]
+            );
+        });
+    }
 }

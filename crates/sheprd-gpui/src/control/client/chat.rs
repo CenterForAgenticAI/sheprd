@@ -10,6 +10,7 @@ use crate::{
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
     },
 };
+use sheprd_chat_protocol::{disk_watch::DiskListed, load_watch::LoadListed};
 use std::fmt::Write as _;
 
 /// One chat pane as a line of text.
@@ -22,7 +23,7 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
         } else {
             &chat.agent
         },
-        chat.status,
+        if chat.asleep { "frozen" } else { &chat.status },
         if chat.attached { "" } else { " (reconnecting)" },
         if chat.shown { "chat view" } else { "terminal" },
     );
@@ -544,10 +545,48 @@ fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Re
     Output::data(
         format!(
             "{pane} has your message. Do not wait or poll: this chat is woken when it \
-             finishes, fails, is stopped, or waits for the person"
+             finishes, fails, is stopped or closed, or waits for the person"
         ),
         &serde_json::json!({ "sent": true, "pane": pane }),
     )
+}
+
+/// What `chat watch` lists.
+pub(super) fn watching(watching: &pull_requests::Watching) -> crate::Result<Output> {
+    let pull_requests::Watching { pulls, loads, disk } = watching;
+    let rows: Vec<_> = pulls
+        .iter()
+        .map(|watch| {
+            serde_json::json!({
+                "url": watch.url,
+                "status": watch.status,
+                "outside": watch.outside,
+            })
+        })
+        .collect();
+    let mut json = serde_json::json!({ "watching": rows });
+    for load in loads {
+        json[load.metric.id()] = serde_json::json!({ "below": load.below, "status": load.status });
+    }
+    if let Some(disk) = disk {
+        json["disk"] = serde_json::json!({ "free_gb": disk.free_gb, "status": disk.status });
+    }
+    if pulls.is_empty() && loads.is_empty() && disk.is_none() {
+        return Ok(Output::data("This chat watches nothing", &json)?.nothing());
+    }
+    let lines: Vec<String> = pulls
+        .iter()
+        .map(|watch| match watch.outside {
+            0 => format!("{}  {}", watch.url, watch.status),
+            outside => format!(
+                "{}  {}, {outside} from outside the project not sent",
+                watch.url, watch.status
+            ),
+        })
+        .chain(loads.iter().map(LoadListed::line))
+        .chain(disk.iter().map(DiskListed::line))
+        .collect();
+    Output::data(lines.join("\n"), &json)
 }
 
 /// `chat watch`, against the chat the caller is the agent of.
@@ -555,38 +594,7 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
     let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
     let chat = pull_requests::address(env.as_deref())?;
     match command {
-        ChatWatchCommand::List => {
-            let (watches, cpu) = pull_requests::watches(&chat)?;
-            let rows: Vec<_> = watches
-                .iter()
-                .map(|watch| {
-                    serde_json::json!({
-                        "url": watch.url,
-                        "status": watch.status,
-                        "outside": watch.outside,
-                    })
-                })
-                .collect();
-            let mut json = serde_json::json!({ "watching": rows });
-            if let Some(cpu) = &cpu {
-                json["cpu"] = serde_json::json!({ "below": cpu.below, "status": cpu.status });
-            }
-            if watches.is_empty() && cpu.is_none() {
-                return Ok(Output::data("This chat watches nothing", &json)?.nothing());
-            }
-            let lines: Vec<String> = watches
-                .iter()
-                .map(|watch| match watch.outside {
-                    0 => format!("{}  {}", watch.url, watch.status),
-                    outside => format!(
-                        "{}  {}, {outside} from outside the project not sent",
-                        watch.url, watch.status
-                    ),
-                })
-                .chain(cpu.map(|cpu| format!("CPU below {}%  {}", cpu.below, cpu.status)))
-                .collect();
-            Output::data(lines.join("\n"), &json)
-        }
+        ChatWatchCommand::List => watching(&pull_requests::watches(&chat)?),
         ChatWatchCommand::PullRequest { url, each } => {
             let pull = pull_requests::watch(&chat, &url, each)?;
             let what = if each {
@@ -603,22 +611,45 @@ fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
                 &serde_json::json!({ "watching": true, "url": pull.url, "each": each }),
             )
         }
-        ChatWatchCommand::Cpu { below, seconds } => {
-            pull_requests::watch_cpu(&chat, below, seconds)?;
+        ChatWatchCommand::Load {
+            metric,
+            below,
+            seconds,
+        } => {
+            pull_requests::watch_load(&chat, metric, below, seconds)?;
+            let mut json = serde_json::json!({ "watching": true, "seconds": seconds });
+            json[format!("{}_below", metric.id())] = below.into();
             Output::data(
                 format!(
-                    "Watching the CPU. End your turn now, without sleeping or polling: Sheprd \
-                     messages this chat with the load once it averages below {below}% over \
-                     {seconds} seconds"
+                    "Watching the {}. End your turn now, without sleeping or polling: Sheprd \
+                     messages this chat with its use once it averages below {below}% over \
+                     {seconds} seconds",
+                    metric.name()
                 ),
-                &serde_json::json!({ "watching": true, "cpu_below": below, "seconds": seconds }),
+                &json,
             )
         }
-        ChatWatchCommand::StopCpu => {
-            pull_requests::unwatch_cpu(&chat)?;
+        ChatWatchCommand::StopLoad(metric) => {
+            pull_requests::unwatch_load(&chat, metric)?;
+            let mut json = serde_json::json!({ "watching": false });
+            json[metric.id()] = true.into();
+            Output::data(format!("Stopped waiting for the {}", metric.name()), &json)
+        }
+        ChatWatchCommand::Disk { free_gb } => {
+            pull_requests::watch_disk(&chat, free_gb)?;
             Output::data(
-                "Stopped waiting for the CPU",
-                &serde_json::json!({ "watching": false, "cpu": true }),
+                format!(
+                    "Watching disk space. End your turn now, without sleeping or polling: Sheprd \
+                     messages this chat once {free_gb} GB are free"
+                ),
+                &serde_json::json!({ "watching": true, "disk_free_gb": free_gb }),
+            )
+        }
+        ChatWatchCommand::StopDisk => {
+            pull_requests::unwatch_disk(&chat)?;
+            Output::data(
+                "Stopped waiting for disk space",
+                &serde_json::json!({ "watching": false, "disk": true }),
             )
         }
         ChatWatchCommand::Stop { url } => {

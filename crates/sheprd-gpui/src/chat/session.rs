@@ -3,6 +3,8 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+pub(super) mod first_prompt;
+mod idle;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -93,7 +95,9 @@ pub(crate) struct Session {
     pending: Vec<Pending>,
     // Connection preferences must never enter the reconnect resend queue.
     pods: bool,
-    pod_updates: Vec<CommandId>,
+    idle: idle::Idle,
+    /// Commands sent for the app itself, whose refusal is not shown.
+    quiet: Vec<CommandId>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
@@ -127,21 +131,16 @@ impl Session {
         self.welcomed = false;
         self.catch_up = Default::default();
         self.pods = false;
-        self.pod_updates.clear();
+        self.idle.begin();
+        self.quiet.clear();
     }
 
     pub(super) fn sync_pods(&mut self, on: bool, send: impl FnOnce(ClientMessage) -> Result<()>) {
         if on == self.pods || !self.live() || self.transcript.read_only {
             return;
         }
-        let id = CommandId::random();
-        let command = Command::SetVirtualPods { on };
-        if send(ClientMessage::Command { command, id }).is_ok() {
+        if self.send_quietly(Command::SetVirtualPods { on }, send) {
             self.pods = on;
-            if self.pod_updates.len() >= MAX_PENDING {
-                self.pod_updates.remove(0);
-            }
-            self.pod_updates.push(id);
         }
     }
 
@@ -564,7 +563,10 @@ impl Session {
     /// Applies one message, returning whether anything shown changed. An
     /// error ends the connection; the session keeps what it had.
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
-        let previous = self.transcript.turn;
+        // By its start: a turn the person joins or answers in changes, and
+        // is still the same one.
+        let started = |turn: Option<sheprd_chat_protocol::Turn>| turn.map(|turn| turn.started_ms);
+        let previous = started(self.transcript.turn);
         let epoch = self.cursor.map(|cursor| cursor.epoch);
         let changed = self.apply(message)?;
         if changed {
@@ -572,7 +574,7 @@ impl Session {
             // avoids attributing changes to later steering or imported history.
             if self.cursor.map(|cursor| cursor.epoch) != epoch {
                 self.turn_prompt = None;
-            } else if self.transcript.turn != previous {
+            } else if started(self.transcript.turn) != previous {
                 use sheprd_chat_protocol::EntryKind;
                 self.turn_prompt = self.transcript.turn.and_then(|_| {
                     self.transcript
@@ -743,7 +745,7 @@ impl Session {
                     self.transcript.truncated = true;
                 } else {
                     if let Change::Truncate { before } = &change {
-                        self.outline.keep(&self.transcript.entries, *before);
+                        self.outline.keep(&self.transcript, *before);
                     }
                     self.transcript.apply(&change).map_err(Error::Apply)?;
                     if matches!(change, Change::Truncate { .. })
@@ -760,10 +762,11 @@ impl Session {
             }
             ServerMessage::History {
                 id,
-                entries,
+                mut entries,
                 has_more,
                 trimmed,
-            } => Ok(self.receive_history(id, entries, has_more, trimmed)),
+            } => Ok(self.outline.first.receive(id, &mut entries)
+                || self.receive_history(id, entries, has_more, trimmed)),
             ServerMessage::Media {
                 id,
                 media_id,
@@ -791,8 +794,11 @@ impl Session {
                 }
                 // A previous-version host can decline the optional feature
                 // without showing a rejection for the user's last prompt.
-                if let Some(index) = self.pod_updates.iter().position(|pending| *pending == id) {
-                    self.pod_updates.swap_remove(index);
+                if let Some(index) = self.quiet.iter().position(|pending| *pending == id) {
+                    self.quiet.swap_remove(index);
+                    self.idle.answered(id);
+                    // Cleared as a connection begins, so this one sent it.
+                    self.catch_up.heard();
                     return Ok(false);
                 }
                 if self.outline.refused(id) {

@@ -21,7 +21,8 @@ fn a_short_window_scrolls_the_category_list(cx: &mut TestAppContext) {
     assert!(bottom.bottom() > list.bottom(), "the fixture must overflow");
 
     view.update(cx, |view, cx| {
-        view.navigation_scroll.scroll_to_item(last_pane.nav_item());
+        view.navigation_scroll
+            .scroll_to_item(last_pane.nav_item(view.panes()));
         cx.notify();
     });
     draw(cx);

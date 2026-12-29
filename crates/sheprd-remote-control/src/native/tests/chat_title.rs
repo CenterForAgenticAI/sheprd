@@ -17,6 +17,7 @@ fn title_over(tab: &str, named: bool, first_prompt: Option<&str>) -> String {
     let summary = Summary {
         creator: Some(parent.chat_target()),
         coordinator: Some(EndpointId::random().chat_target()),
+        managed: true,
         first_prompt: first_prompt.map(str::to_owned),
         last_prompt: first_prompt.map(|_| "Now the logout".to_owned()),
         ..Summary::default()
@@ -42,6 +43,7 @@ fn title_over(tab: &str, named: bool, first_prompt: Option<&str>) -> String {
     let key = crate::web::labels::chat_key(parent.as_str());
     assert_eq!(row.creator, Some(crate::web::labels::target_id(&key)));
     assert_eq!(row.coordinator, None);
+    assert!(row.managed);
     row.title.clone()
 }
 

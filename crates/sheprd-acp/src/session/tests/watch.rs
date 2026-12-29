@@ -7,8 +7,12 @@ use std::{
 };
 
 use super::*;
-use crate::watch::{Check, CheckOutcome, Snapshot, Watches, cpu::CpuWatch};
-use sheprd_chat_protocol::{PullRequest, cpu_watch, watch};
+use crate::watch::{Check, CheckOutcome, Snapshot, Watches, disk::DiskWatch, load::LoadWatch};
+use sheprd_chat_protocol::{
+    PullRequest, disk_watch,
+    load_watch::{self, Metric},
+    watch,
+};
 
 fn checks(outcome: &CheckOutcome) -> Snapshot {
     Snapshot {
@@ -219,14 +223,15 @@ fn a_watch_the_rail_has_no_room_to_list_is_refused() {
 #[test]
 fn the_cpu_the_chat_waits_for_wakes_the_agent_once() {
     let mut harness = ready();
-    harness.session.watches.cpu = CpuWatch::new(Box::new(|| Some(12.)));
+    *harness.session.watches.load(Metric::Cpu) =
+        LoadWatch::new(Metric::Cpu, Box::new(|| Some(12.)));
     let wait = Command::WatchCpu {
         below: 40,
         seconds: 10,
     };
     harness.command(1, wait.clone());
     assert_eq!(harness.session.handled.back().unwrap().1, None);
-    let listed = |harness: &Harness| cpu_watch::listed(&harness.transcript().rail_panels);
+    let listed = |harness: &Harness| load_watch::listed(&harness.transcript().rail_panels).pop();
     assert_eq!(listed(&harness).unwrap().below, 40, "listed at once");
     for stop in [
         Command::UnwatchCpu,
@@ -254,4 +259,65 @@ fn the_cpu_the_chat_waits_for_wakes_the_agent_once() {
         sent[0]
     );
     assert_eq!(listed(&harness), None, "it ends as it tells");
+}
+
+#[test]
+fn cpu_and_memory_are_waited_for_side_by_side() {
+    let mut harness = ready();
+    *harness.session.watches.load(Metric::Cpu) =
+        LoadWatch::new(Metric::Cpu, Box::new(|| Some(90.)));
+    *harness.session.watches.load(Metric::Memory) =
+        LoadWatch::new(Metric::Memory, Box::new(|| Some(55.)));
+    let listed = |harness: &Harness| -> Vec<Metric> {
+        load_watch::listed(&harness.transcript().rail_panels)
+            .into_iter()
+            .map(|load| load.metric)
+            .collect()
+    };
+    let (below, seconds) = (60, 10);
+    harness.command(1, Command::WatchCpu { below, seconds });
+    harness.command(1, Command::WatchMemory { below, seconds });
+    assert_eq!(listed(&harness), Metric::ALL);
+    harness.command(1, Command::UnwatchMemory);
+    assert_eq!(listed(&harness), [Metric::Cpu]);
+    harness.command(1, Command::WatchMemory { below, seconds });
+    harness.sent();
+    let start = Instant::now();
+    for later in [6, 12, 18] {
+        harness.session.tick(start + Duration::from_secs(later));
+    }
+    let sent = prompts(&harness);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("Memory use is now 55%"), "{}", sent[0]);
+    assert_eq!(listed(&harness), [Metric::Cpu], "the CPU is still busy");
+    harness.command(1, Command::UnwatchPullRequest { url: None });
+    assert!(listed(&harness).is_empty());
+}
+
+#[test]
+fn free_disk_space_the_chat_waits_for_wakes_the_agent_once() {
+    let mut harness = ready();
+    harness.session.watches.disk = DiskWatch::new(Arc::new(|_: &Path| Some(62_000_000_000)));
+    let listed = |harness: &Harness| disk_watch::listed(&harness.transcript().rail_panels);
+    harness.command(1, Command::WatchDisk { free_gb: 50 });
+    assert_eq!(listed(&harness).unwrap().free_gb, 50, "listed at once");
+    harness.command(1, Command::UnwatchDisk);
+    assert_eq!(listed(&harness), None);
+    harness.command(1, Command::WatchDisk { free_gb: 50 });
+    harness.sent();
+    let start = Instant::now();
+    let mut later = start;
+    while listed(&harness).is_some() {
+        assert!(start.elapsed() < Duration::from_secs(10), "no reading");
+        std::thread::sleep(Duration::from_millis(1));
+        later += Duration::from_secs(1);
+        harness.session.tick(later);
+    }
+    let sent = prompts(&harness);
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].contains("Free disk space is now 62 GB"),
+        "{}",
+        sent[0]
+    );
 }

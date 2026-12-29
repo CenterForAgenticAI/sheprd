@@ -16,6 +16,9 @@ enum class ChatRowState {
     FINISHED,
     STARTING,
     IDLE,
+
+    /** A managed agent is done, and its caller knows. */
+    REPORTED,
 }
 
 /** A chat row's status line, its rail, and what the row offers for it. */
@@ -33,7 +36,7 @@ data class ChatRowStatus(
             ChatRowState.ASKING, ChatRowState.SIGN_IN, ChatRowState.FAILED -> Home.AgentStatus.BLOCKED
             ChatRowState.WORKING, ChatRowState.BACKGROUND -> Home.AgentStatus.WORKING
             ChatRowState.FINISHED -> Home.AgentStatus.DONE
-            ChatRowState.STARTING, ChatRowState.IDLE -> null
+            ChatRowState.STARTING, ChatRowState.IDLE, ChatRowState.REPORTED -> null
         }
 
     /** A dashed rail: only work left behind by the turn still runs. */
@@ -42,6 +45,29 @@ data class ChatRowStatus(
     companion object {
         /** The longest start of a failure's message a row keeps; the row cuts it to its width. */
         private const val MAX_FAILURE = 200
+
+        /** The line of a chat at rest while [count] agents it manages work. */
+        fun waiting(count: Int) =
+            ChatRowStatus(ChatRowState.BACKGROUND, if (count == 1) "Waiting on 1 agent" else "Waiting on $count agents")
+
+        /** The short line [chat] has under the chat whose agent runs it: done means its caller has the answer. */
+        fun worker(chat: Home.ChatRow, nowMs: Long): ChatRowStatus {
+            val status = of(chat, nowMs)
+            val endedMs = chat.summary?.lastTurnEndedMs?.takeIf { it > 0L }
+            return when (status.state) {
+                ChatRowState.IDLE, ChatRowState.FINISHED -> when {
+                    // Its caller hears once what it left running ends.
+                    (chat.summary?.running ?: 0) > 0 -> status
+                    endedMs != null -> ChatRowStatus(ChatRowState.REPORTED, "Reported ${ago(endedMs, nowMs)}", tellsTime = true)
+                    status.state == ChatRowState.FINISHED -> ChatRowStatus(ChatRowState.REPORTED, "Reported")
+                    else -> status
+                }
+                ChatRowState.ASKING -> ChatRowStatus(ChatRowState.ASKING, "Needs you")
+                ChatRowState.SIGN_IN -> ChatRowStatus(ChatRowState.SIGN_IN, "Needs sign-in")
+                ChatRowState.FAILED -> ChatRowStatus(ChatRowState.FAILED, "Failed")
+                else -> status
+            }
+        }
 
         /** Where [chat] stands at [nowMs], in the words its row shows. */
         fun of(chat: Home.ChatRow, nowMs: Long): ChatRowStatus {

@@ -22,17 +22,14 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let page = div().flex().flex_col();
-        let drill_section = div()
-            .flex()
-            .flex_col()
-            .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
-            .child(self.drill_card(
-                &[(
-                    "chat-drill-text-shortcuts",
-                    super::super::Section::TextShortcuts,
-                )],
-                cx,
-            ));
+        let shortcuts = super::super::Section::TextShortcuts;
+        let drill_section = self.offers(shortcuts).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
+                .child(self.drill_card(&[("chat-drill-text-shortcuts", shortcuts)], cx))
+        });
         if !self.config.features.acp_chats {
             return page
                 .child(
@@ -40,7 +37,7 @@ impl SettingsWindow {
                         .debug_selector(|| "chat-off".into())
                         .child(self.control_note(fl!("settings-chat-off"))),
                 )
-                .child(drill_section);
+                .children(drill_section);
         }
         let enabled = !self.quitting && self.closing.is_none();
         let chat = &self.config.chat;
@@ -61,7 +58,10 @@ impl SettingsWindow {
             .map(|&mode| (mode, mode.label()))
             .collect();
         let mut rail_modes = vec![ChatRailMode::Luau, ChatRailMode::Classic];
-        if let Some(source) = self.source.upgrade() {
+        // A host's own mods are not known here; the one it uses is added below.
+        if self.host.is_none()
+            && let Some(source) = self.source.upgrade()
+        {
             for name in source.read(cx).mods.chat_rail_mod_names() {
                 let mode = ChatRailMode::Mod(name);
                 if !rail_modes.contains(&mode) {
@@ -170,6 +170,7 @@ impl SettingsWindow {
                     cx,
                 )),
             )
+            .child(self.sleep_after_row(cx))
             .child(
                 ui::row(theme, "chat-device-view", fl!("settings-chat-device-view"))
                     .description(fl!("settings-chat-device-view-description"))
@@ -354,7 +355,7 @@ impl SettingsWindow {
             .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
             .child(code_card)
             .child(self.long_text_controls(cx))
-            .child(drill_section)
+            .children(drill_section)
             .children(self.render_chat_env_controls(cx))
     }
 
@@ -518,6 +519,39 @@ impl SettingsWindow {
                         )),
                 )
             })
+    }
+
+    /// The idle minutes before a chat's agent sleeps, zero for never.
+    fn sleep_after_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = NumberField::SleepAfter;
+        let value = self.number_value(field, self.config.chat.sleep_after as f32);
+        let view = cx.entity().downgrade();
+        ui::row(
+            &self.theme,
+            "chat-sleep-after",
+            fl!("settings-chat-sleep-after"),
+        )
+        .description(fl!("settings-chat-sleep-after-description"))
+        .control(ui::number(
+            &self.theme,
+            ui::Number {
+                id: field.selector(),
+                value,
+                range: field.range(),
+                unit: ui::Unit::Minutes,
+                look: ui::Look::Steppers,
+                enabled: !self.quitting && self.closing.is_none(),
+            },
+            self.number_edit_for(field),
+            on_value(cx, move |this, change, _, cx| {
+                this.commit_number(field, change, cx)
+            }),
+            move |window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.begin_number_edit(field, value, window, cx)
+                });
+            },
+        ))
     }
 
     /// How far a `::wizz` shakes the chat: a percentage slider, zero for

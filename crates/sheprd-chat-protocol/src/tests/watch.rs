@@ -15,7 +15,7 @@ fn row(number: usize, outside: u64) -> Listed {
 #[test]
 fn what_outsiders_wrote_is_counted_with_a_button_the_person_confirms() {
     let rows = [row(1, 2), row(2, 0)];
-    let panel = panel(&rows, None).unwrap();
+    let panel = panel(&rows, &[], None).unwrap();
     panel.validate().unwrap();
     assert_eq!(listed(std::slice::from_ref(&panel)), rows);
     let buttons: Vec<_> = panel
@@ -37,9 +37,9 @@ fn what_outsiders_wrote_is_counted_with_a_button_the_person_confirms() {
 
 #[test]
 fn nothing_from_outside_adds_nothing_and_every_watch_fits() {
-    assert_eq!(panel(&[row(1, 0)], None).unwrap().body.len(), 1);
+    assert_eq!(panel(&[row(1, 0)], &[], None).unwrap().body.len(), 1);
     let rows: Vec<_> = (1..=MAX_WATCHES).map(|number| row(number, 9)).collect();
-    let panel = panel(&rows, None).unwrap();
+    let panel = panel(&rows, &[], None).unwrap();
     panel.validate().unwrap();
     assert_eq!(listed(&[panel]), rows);
 }

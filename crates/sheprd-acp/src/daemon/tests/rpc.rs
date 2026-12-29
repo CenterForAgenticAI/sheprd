@@ -167,6 +167,7 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         resume_session_id: None,
         continue_from: None,
         find_file: None,
+        pi_program: None,
     };
     let chat_r1 = client.call_with_id(chat_cmd, create_chat.clone()).unwrap();
     let chat_r2 = client.call_with_id(chat_cmd, create_chat).unwrap();
@@ -429,6 +430,7 @@ fn wake_chat_probes_live_archived_worker_instead_of_spawning_duplicate() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result
@@ -658,6 +660,7 @@ fn stale_chat_disconnect_after_archive_and_wake_does_not_remove_new_connection()
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result

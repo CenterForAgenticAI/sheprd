@@ -531,6 +531,15 @@ fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui
         assert_eq!(studio.state, FleetHostUpdateState::Updating);
         assert_eq!(studio.current.as_deref(), Some("20261101.1"));
 
+        Fleet::set_link_host(cx, &relay_id, Some(studio_host_id.clone()));
+        let rows = view.update_hosts(cx);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].machine, direct);
+        assert!(
+            view.plan_batch_remote_update(Scope::Everywhere, None, cx)
+                .is_empty()
+        );
+
         // Batch planning must also see Studio as already updating, not re-offer it via relay.
         let batch = view.plan_batch_remote_update(Scope::Fleet, Some(&fleet), cx);
         assert!(!batch.items.iter().any(|i| i.label == "Studio"));
@@ -559,7 +568,7 @@ fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui
         host.last = Some(now);
         host.read_at = Some(now);
         host.read = Some(Ok(Remote {
-            phase: Phase::Working,
+            phase: Phase::Working(crate::remote_update::Step::Checking),
             latest: Some("20261109.2".into()),
             current: Some("20261101.1".into()),
             detail: None,

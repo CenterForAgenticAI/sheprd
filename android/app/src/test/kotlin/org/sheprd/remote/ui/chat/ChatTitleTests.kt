@@ -7,7 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
+import org.sheprd.model.FirstPrompt
 import org.sheprd.model.MarkdownBlock
+import org.sheprd.model.Transcript
 
 /** A chat named after its latest prompt is told apart from one with its own name. */
 class ChatTitleTests {
@@ -45,8 +47,31 @@ class ChatTitleTests {
             Entry(3, EntryKind.User(prompt)),
             Entry(4, EntryKind.Agent("Looking.")),
         )
-        assertEquals(prompt, ChatTitle.latestPrompt(entries))
+        assertEquals(FirstPrompt(3, prompt), ChatTitle.latestPrompt(entries))
+        assertEquals(FirstPrompt(1, "Fix the build"), FirstPrompt.of(Transcript(agent = "Claude", entries = entries)))
+        // The oldest prompt left of a longer chat is not its first.
+        assertNull(FirstPrompt.of(Transcript(agent = "Claude", entries = entries, truncated = true)))
         assertNull(ChatTitle.latestPrompt(listOf(Entry(1, EntryKind.Agent("Hello.")))))
+    }
+
+    @Test
+    fun `the first prompt names a chat titled by its latest one`() {
+        val first = FirstPrompt(1, "Let plugins replace\nthe navigation")
+        val latest = FirstPrompt(9, "Fix CI")
+        val ribbon = ChatTitle.ribbon("Fix CI", first, latest)
+        assertEquals(PromptRibbon("Let plugins replace the navigation", namesFirst = true, first, latest), ribbon)
+        // A name of its own stays, and the panel has both prompts.
+        assertEquals(PromptRibbon("layout plugins", namesFirst = false, first, latest), ChatTitle.ribbon("layout plugins", first, latest))
+    }
+
+    @Test
+    fun `a chat of one prompt or an unknown first keeps its title`() {
+        val latest = FirstPrompt(9, "Fix CI")
+        val alone = PromptRibbon("Fix CI", namesFirst = false, first = null, latest)
+        assertEquals(alone, ChatTitle.ribbon("Fix CI", latest, latest))
+        assertEquals(alone, ChatTitle.ribbon("Fix CI", null, latest))
+        assertNull(ChatTitle.ribbon("layout plugins", latest, latest))
+        assertNull(ChatTitle.ribbon("layout plugins", null, null))
     }
 
     @Test

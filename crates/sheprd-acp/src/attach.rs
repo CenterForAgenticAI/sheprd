@@ -141,12 +141,14 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
             drafts,
             initial_tail,
             lazy_media,
+            reports,
             revision,
             since,
             version,
         }) if version == VERSION => {
             downgrade = Downgrade::new(revision, drafts, auth, viewed).with_lazy_media(lazy_media);
             downgrade.inbox = matches!(client, sheprd_chat_protocol::ClientKind::RemoteInbox);
+            downgrade.reports = reports;
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
             let since = since.filter(|_| downgrade.current());
@@ -168,12 +170,13 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     reader.get_mut().set_timeout(None)?;
     let delta = downgrade.supports_delta();
     let conn = ConnId(NEXT_CONN.fetch_add(1, Ordering::Relaxed));
-    let (outbox, queue) = bounded::<ServerMessage>(CLIENT_QUEUE);
+    let (outbox, queue) = crate::session::Outbox::new(CLIENT_QUEUE);
     let writer_closer = closer.try_clone()?;
     thread::Builder::new()
         .name("chat-writer".to_owned())
         .spawn(move || {
             const WRITE_BATCH: usize = 64;
+            const KEPT: usize = 64 * 1024;
             let mut scratch = Vec::with_capacity(4096);
             'write: while let Ok(first) = queue.recv() {
                 let mut current = Some(first);
@@ -192,6 +195,10 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
                 }
                 if writer.flush().is_err() {
                     break;
+                }
+                // One large snapshot must not hold its size from then on.
+                if scratch.capacity() > KEPT {
+                    scratch = Vec::with_capacity(4096);
                 }
             }
             // The session dropped this client, or the client went away; either

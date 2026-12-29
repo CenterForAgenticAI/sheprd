@@ -56,6 +56,7 @@ settings-number-range = { $min } to { $max }
 # Units after a number field's value.
 settings-unit-percent = %
 settings-unit-pixels = px
+settings-unit-minutes = min
 settings-unit-seconds = s
 # A host with no colour of its own, in place of a colour's hex code.
 settings-swatch-none = none
@@ -367,6 +368,8 @@ settings-chat-auto-rename-spaces = Automatically rename spaces
 settings-chat-auto-rename-spaces-description = Rename an unnamed space, or one named from its first prompt, in the background after an agent turn when there is enough context (waiting up to 3 round trips if not), without sending anything to your chat. Customize the prompt in ~/.config/sheprd/chat-prompts/space-name.md.
 settings-chat-message-effects = Message effects
 settings-chat-message-effects-description = Play bubble and screen effects in agent replies. Turn off to show invisible ink as ordinary text and hide replay links.
+settings-chat-sleep-after = Freeze idle agents after
+settings-chat-sleep-after-description = Minutes without activity from you or the agent before its process stops to free memory. Opening the chat starts it again where it left off. 0 never freezes. Works for Claude and Codex chats running on Linux.
 settings-chat-wizz-shake = Wizz shake
 settings-chat-wizz-shake-description = How far a chat shakes when an agent's reply asks for your attention with ::wizz. At 0 the chat stays still and only dims briefly.
 settings-chat-agent-modals = Persistent window modals
@@ -676,3 +679,25 @@ settings-mcp-page-expired-detail = Start a new one from Sheprd.
 settings-mcp-page-no-token = The server did not give Sheprd access.
 settings-mcp-page-other-server = Another server answered this sign-in.
 settings-mcp-page-open = Open Sheprd
+
+# Settings for another host, picked in the tabs above the window's pages. $host
+# is the host's name in the sidebar.
+settings-place-label = Settings for
+settings-place-here = This computer
+# The button after the tabs, which lists the hosts that did not fit.
+settings-place-more = { $count } more
+# A listed host that is not connected. $via is SSH or WSL.
+settings-place-offline = { $via }, offline
+settings-place-note = Accounts, devices and services are set up under This computer.
+settings-host-title = Settings — { $host }
+settings-host-loading = Reading the settings on { $host }…
+settings-host-failed = Could not read the settings on { $host }
+settings-host-retry = Try again
+settings-host-saving = Saving to { $host }…
+settings-host-quitting = Saving to { $host } before quitting. Quit again to leave without waiting.
+settings-host-saved = All changes saved on { $host }
+settings-host-save-failed = Not saved on { $host }: { $error }
+# Someone changed the file on the host since Settings read it.
+settings-host-conflict = Not saved: the settings on { $host } had changed. Here is what it has now, so make your change again.
+settings-host-no-colours = This host has not coloured any others.
+settings-host-file = On { $host }

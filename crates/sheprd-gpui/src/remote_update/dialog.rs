@@ -333,7 +333,7 @@ pub(super) fn dialog_button(
         .child(label)
 }
 
-fn batch_item_detail(item: &BatchItem) -> String {
+pub(crate) fn batch_item_detail(item: &BatchItem) -> String {
     match (item.offered, &item.current, &item.latest) {
         (true, Some(current), Some(latest)) => fl!(
             "remote-update-item-versions",

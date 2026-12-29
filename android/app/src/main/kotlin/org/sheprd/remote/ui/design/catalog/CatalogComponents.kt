@@ -132,6 +132,8 @@ import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.design.WorkspaceMark
 import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.design.settingsItemShape
+import org.sheprd.remote.ui.design.WorkerFoldRow
+import org.sheprd.remote.ui.design.WorkerRow
 import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.home.HomeIndex
 import org.sheprd.remote.ui.home.sectionHeaderKey
@@ -248,6 +250,15 @@ internal fun ListsPage() {
                 )
             }
         }
+    }
+    CatalogSection("Managed agents") {
+        val caller = rows.last()
+        val workers = remember { CatalogSamples.statusRows() }
+        Column {
+            workers.forEachIndexed { i, item -> WorkerRow(item, caller.chat.title, continues = true, onClick = {}, arrives = i == 0) }
+            WorkerFoldRow(hidden = 2, onClick = {})
+        }
+        CatalogCaption("Lines under the row of the chat whose agent runs them. The connector draws itself in when one is started.")
     }
     CatalogSection("Section headers") {
         var folded by remember { mutableStateOf(false) }
@@ -579,16 +590,18 @@ internal fun SurfacesPage() {
             onReveal = {},
         )
         PromptTitle(
-            "Fix the widget refresh and open a pull request once…",
+            "The weather widget shows yesterday's forecast after a night in the background",
             open,
             onToggle = { open = !open },
-            subtitle = "Claude · Opus 5.5 · Default",
+            subtitle = "First prompt · Claude · Opus 5.5 · Default",
         )
         if (open) {
             PromptPanel(
                 prompt = "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
                 session = "Claude · Opus 5.5 · Default",
                 favorite = favorite,
+                first = "The weather widget shows yesterday's forecast after a night in the background. Find out why.",
+                onRevealFirst = { open = false },
                 onReveal = { open = false },
                 onSession = {},
                 onFavorite = { favorite = !favorite },

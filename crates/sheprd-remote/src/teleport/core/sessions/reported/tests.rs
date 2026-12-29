@@ -19,17 +19,22 @@ fn managed_development_helpers_are_found_without_a_guessed_version() {
     })
     .unwrap();
     // Execute only the pure locator script locally. No SSH, daemon or user's
-    // PATH participates in this fixture.
+    // PATH participates in this fixture: the locator sees only the fixture's
+    // own directory, holding the few external commands the script itself
+    // runs, so a sheprd-acp installed on the machine cannot satisfy the
+    // locator's `command -v` before the managed helper below.
+    let bin = home.path().join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    for tool in ["grep", "dirname", "readlink"] {
+        std::os::unix::fs::symlink(format!("/usr/bin/{tool}"), bin.join(tool)).unwrap();
+    }
     let run = || {
         sheprd_client::new_command("/bin/sh")
             .arg("-c")
             .arg(host.session_discovery("t1", "codex"))
             .env_clear()
             .env("HOME", home.path())
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", home.path().join(".local/bin").display()),
-            )
+            .env("PATH", &bin)
             .output()
             .unwrap()
     };

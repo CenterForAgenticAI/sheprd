@@ -23,6 +23,7 @@ pub(crate) mod host_sharing;
 mod live;
 pub(crate) mod machines;
 mod model;
+pub(crate) mod nesting;
 pub(crate) mod previews;
 pub(crate) mod project;
 mod rows;
@@ -125,7 +126,7 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
         tags: state.tags.current(),
         unread: &seen.unread,
         version: crate::server::version(),
-        waiting: seen.needing.len(),
+        waiting: seen.badge,
     });
     home.preview_terminals(&state.previews.current());
     home.list_browsers(&state.browser_tabs.borrow(), &layout.boot);
@@ -232,6 +233,24 @@ pub(crate) async fn chat_history(
 ) -> Result<Json<sheprd_chat_protocol::thread::HistoryPage>, ApiError> {
     let link = chat_link(&state, &pane).await?;
     Ok(Json(link.history(query.epoch, query.before).await?))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct FirstPromptQuery {
+    epoch: uuid::Uuid,
+}
+
+/// `GET /api/v2/chat/{pane}/first-prompt`: what the chat was started with,
+/// for a phone whose transcript no longer reaches back to it; null when the
+/// chat's program does not know.
+pub(crate) async fn chat_first_prompt(
+    State(state): State<Shared>,
+    _device: Device,
+    Path(pane): Path<String>,
+    Query(query): Query<FirstPromptQuery>,
+) -> Result<Json<Option<crate::hub::FirstPrompt>>, ApiError> {
+    let link = chat_link(&state, &pane).await?;
+    Ok(Json(link.first_prompt(query.epoch).await?))
 }
 
 /// `GET /api/v2/live`: upgrades to the socket, unless the device holds

@@ -48,13 +48,16 @@ fn sleeping_preserves_the_pane_and_waits_for_the_old_writer_on_fast_wake() {
         chat.session
             .idle_at(later(31), |agent, id| agent == Agent::Claude && id == "s1")
     );
-    assert_eq!(&before, chat.transcript());
+    let mut slept = before.clone();
+    slept.asleep = true;
+    assert_eq!(&slept, chat.transcript());
     let client = chat.subscribe(1, false, None);
     assert!(matches!(drain(&client)[1], ServerMessage::Snapshot { .. }));
     chat.agent_says("late output");
     assert_eq!(chat.transcript().entries, before.entries);
     assert_eq!(send(&mut chat), Flow::Continue);
     assert_eq!(chat.transcript().status, Status::Starting);
+    assert!(!chat.transcript().asleep);
     assert_eq!(chat.transcript().queued.len(), 1);
     assert_eq!(
         exit(&mut chat),
@@ -250,4 +253,90 @@ fn a_different_session_never_receives_a_sleeping_chats_prompt() {
     assert!(requests(&agent).is_empty());
     assert!(matches!(chat.transcript().status, Status::Failed { .. }));
     assert!(chat.transcript().queued[0].held);
+}
+
+fn command(chat: &mut Harness, command: Command) -> Flow {
+    chat.input(Input::Command {
+        conn: ConnId(1),
+        id: CommandId::random(),
+        command,
+    })
+}
+
+#[test]
+fn returning_to_a_sleeping_chat_wakes_it_and_it_can_sleep_again() {
+    let mut chat = finished();
+    // An awake agent has nothing to start.
+    assert_eq!(command(&mut chat, Command::Wake), Flow::Continue);
+    assert!(chat.session.idle_at(later(31), |_, _| true));
+    exit(&mut chat);
+    assert!(matches!(
+        command(&mut chat, Command::Wake),
+        Flow::Launch { load: Some(_), .. }
+    ));
+    assert_eq!(chat.transcript().status, Status::Starting);
+    let (agent, open) = start(&mut chat, 1, json!({"loadSession":true}));
+    respond_as(
+        &mut chat,
+        1,
+        open["id"].as_i64().unwrap(),
+        json!({"sessionId":"s1","modes":{"currentModeId":"default", "availableModes":[
+            {"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]}}),
+    );
+    assert!(requests(&agent).is_empty());
+    assert_eq!(chat.transcript().status, Status::Idle);
+    assert!(!chat.transcript().asleep);
+    // As the app launches a native agent, which this harness does not.
+    chat.session.config.given = crate::mcp::Given::Launched { reads: true };
+    // Nothing was asked of it since: it was only looked at.
+    assert!(chat.session.idle_at(later(31), |_, _| true));
+    assert!(chat.transcript().asleep);
+}
+
+#[test]
+fn typing_wakes_a_sleeping_agent_but_clearing_a_draft_does_not() {
+    let mut chat = finished();
+    assert!(chat.session.idle_at(later(31), |_, _| true));
+    exit(&mut chat);
+    let editor = sheprd_chat_protocol::EditorId::default();
+    let draft = |text: &str| Command::SetDraft {
+        text: text.into(),
+        editor,
+    };
+    assert_eq!(command(&mut chat, draft("")), Flow::Continue);
+    assert!(chat.transcript().asleep);
+    assert!(matches!(
+        command(&mut chat, draft("n")),
+        Flow::Launch { load: Some(_), .. }
+    ));
+}
+
+#[test]
+fn a_clients_idle_time_counts_from_the_last_use_and_is_no_use_itself() {
+    let mut chat = finished();
+    let set = |minutes| Command::SetIdleSleep { minutes };
+    // Fixed by the environment.
+    command(&mut chat, set(5));
+    assert!(!chat.session.idle_at(later(6), |_, _| true));
+    chat.session.transcript.idle_sleep = Some(30);
+    let used = chat.session.idle.last_used;
+    command(&mut chat, set(10));
+    command(&mut chat, Command::SetVirtualPods { on: false });
+    // A client that reconnected asks whether it is up to date.
+    let before = sheprd_chat_protocol::EntryId(0);
+    command(&mut chat, Command::LoadOutline { before });
+    // Nor is an app saying that a space closed, which every chat is told.
+    let folder = "/w/elsewhere".into();
+    let left = Command::SpaceLeft {
+        folder,
+        open: Vec::new(),
+        space: None,
+    };
+    command(&mut chat, left);
+    assert_eq!(chat.session.idle.last_used, used);
+    assert!(!chat.session.idle_at(later(9), |_, _| true));
+    command(&mut chat, set(0));
+    assert!(!chat.session.idle_at(later(600), |_, _| true));
+    command(&mut chat, set(10));
+    assert!(chat.session.idle_at(later(11), |_, _| true));
 }

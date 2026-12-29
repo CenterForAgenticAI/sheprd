@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="600" viewBox="0 0 1200 600">
+  <title>Sheprd Relay · Connect two peers.</title>
+  <defs>
+    <clipPath id="icon"><rect x="72" y="57" width="54" height="54" rx="13"/></clipPath>
+    <linearGradient id="case" x2=".25" y2="1">
+      <stop stop-color="#ffad68"/>
+      <stop offset="1" stop-color="#e95921"/>
+    </linearGradient>
+    <linearGradient id="screen" x2=".8" y2="1">
+      <stop stop-color="#5b6be2"/>
+      <stop offset="1" stop-color="#252475"/>
+    </linearGradient>
+    <g id="server">
+      <rect y="8" width="224" height="65" rx="18" fill="#ac3617"/>
+      <rect width="224" height="65" rx="18" fill="url(#case)"/>
+      <circle cx="30" cy="33" r="7" fill="#fff8f0"/>
+      <circle cx="55" cy="33" r="7" fill="#fff8f0"/>
+      <path d="M145 33h48" stroke="#9b3217" stroke-width="10" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="1200" height="600" fill="#fff8f0"/>
+  <g font-family="Helvetica Neue, Arial, sans-serif" fill="#34241c">
+    <image x="72" y="57" width="54" height="54" clip-path="url(#icon)" xlink:href="site/assets/paw.svg"/>
+    <text x="142" y="94" font-size="30" font-weight="600">Sheprd Relay</text>
+    <g font-size="92" letter-spacing="-3.5" font-weight="700">
+      <text x="69" y="246">Connect</text>
+      <text x="69" y="340">two peers.</text>
+    </g>
+    <text x="74" y="408" font-size="29" fill="#795b49">Self-hosted QUIC and WebSockets</text>
+    <text x="74" y="536" font-size="23" font-weight="600" fill="#b04518">sheprd.org/relay</text>
+  </g>
+  <g transform="translate(18 0)">
+    <g fill="none" stroke="#dc6029" stroke-linecap="round">
+      <path d="M717 330V203Q717 151 769 151H785M1049 330V203Q1049 151 997 151H981" stroke-width="7" stroke-dasharray="10 16"/>
+      <g fill="#fff8f0" stroke-width="6">
+        <circle cx="717" cy="244" r="11"/>
+        <circle cx="1049" cy="244" r="11"/>
+      </g>
+    </g>
+    <use xlink:href="#server" x="771" y="75"/>
+    <use xlink:href="#server" x="771" y="154"/>
+    <g transform="translate(565 306)">
+      <path d="M131 166h42l6 48h-54z" fill="#5d463c"/>
+      <rect x="89" y="212" width="126" height="14" rx="7" fill="#34241c"/>
+      <rect y="7" width="304" height="186" rx="22" fill="#e5c7ae"/>
+      <rect width="304" height="186" rx="22" fill="#34241c"/>
+      <rect x="11" y="11" width="282" height="164" rx="13" fill="url(#screen)"/>
+      <path d="M99 60l37 33-37 33m64 0h45" stroke="#fff8f0" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="14"/>
+    </g>
+    <g transform="translate(983 286)">
+      <rect y="7" width="132" height="246" rx="29" fill="#e5c7ae"/>
+      <rect width="132" height="246" rx="29" fill="#34241c"/>
+      <rect x="9" y="9" width="114" height="228" rx="21" fill="url(#screen)"/>
+      <rect x="44" y="17" width="44" height="12" rx="6" fill="#34241c"/>
+      <path d="M39 124l19 19 36-42" stroke="#fff8f0" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="13"/>
+    </g>
+  </g>
+</svg>

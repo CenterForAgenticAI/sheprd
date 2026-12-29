@@ -28,6 +28,10 @@ use std::{
 use tokio::sync::{broadcast, oneshot};
 
 mod continuation;
+mod first_prompt;
+mod managed;
+
+pub(crate) use first_prompt::FirstPrompt;
 
 /// Revision 8 adds private history replies. Keep projecting guest names
 /// and handoffs for phones that still read revision 4.
@@ -84,6 +88,8 @@ pub(crate) struct Summary {
     pub(crate) creator_thread: Option<sheprd_chat_protocol::thread::CreatorThread>,
     /// Older programs only know the outer turn that owns the Live Activity.
     pub(crate) coordinator: Option<String>,
+    /// Another agent started it and wrote its every prompt so far.
+    pub(crate) managed: bool,
     pub(crate) failed_tests: Option<u64>,
     /// Only the writer that confirmed a cursor can accept a targeted prompt.
     pub(crate) epoch: Option<uuid::Uuid>,
@@ -161,6 +167,8 @@ impl PushGate {
 struct State {
     push_gate: PushGate,
     thread: Option<sheprd_chat_protocol::thread::Thread>,
+    /// The chat that waits for this one's report. Phones are not told.
+    reports_to: Option<String>,
     cursor: Option<Cursor>,
     transcript: Transcript,
     connected: bool,
@@ -417,6 +425,7 @@ impl Chat {
             coordinator: transcript
                 .delegated_brief()
                 .map(|(owner, _)| owner.endpoint.chat_target()),
+            managed: managed::managed(transcript),
             failed_tests: crate::control::recommendations::failed_tests(transcript),
             epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,
@@ -474,7 +483,16 @@ impl Chat {
     }
 
     pub(crate) async fn history(&self, epoch: uuid::Uuid, before: EntryId) -> Result<HistoryPage> {
-        let command = Command::LoadHistory { before, limit: 100 };
+        self.history_page(epoch, before, 100).await
+    }
+
+    async fn history_page(
+        &self,
+        epoch: uuid::Uuid,
+        before: EntryId,
+        limit: u32,
+    ) -> Result<HistoryPage> {
+        let command = Command::LoadHistory { before, limit };
         let reply = self
             .request(CommandId::random(), command, Some(&epoch.to_string()))
             .await?;
@@ -584,6 +602,7 @@ impl Chat {
             initial_tail: 0,
             lazy_media: false,
             viewed: true,
+            reports: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())

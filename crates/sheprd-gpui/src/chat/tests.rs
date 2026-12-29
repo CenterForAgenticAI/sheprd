@@ -22,6 +22,7 @@ mod agent_picker;
 mod agent_row_rescroll;
 mod arrival;
 mod ask_agent;
+mod asleep;
 mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;
@@ -158,6 +159,7 @@ const WAIT: Duration = Duration::from_secs(5);
 /// Where a prompt typed in a chat on this machine says it comes from.
 /// The chat shows the agent's `::next` suggestions as chips, so it says so.
 const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
+    automated: false,
     device: sheprd_chat_protocol::Device::Desktop,
     via: sheprd_chat_protocol::Via::Local,
     phone: None,
@@ -348,6 +350,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         initial_tail: super::link::INITIAL_TAIL,
         lazy_media: true,
         viewed: false,
+        reports: false,
     }
 }
 

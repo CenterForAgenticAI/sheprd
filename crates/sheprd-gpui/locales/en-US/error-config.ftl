@@ -37,6 +37,7 @@ error-config-invalid-theme-pair = a theme that follows the system must name both
 error-config-invalid-theme-path = theme must be a name, absolute path, or ~/ path
 error-config-invalid-undo-close-seconds = undo_close_tab.seconds must be between 1 and 60
 error-config-invalid-usage-table = usage must be a TOML table
+error-config-invalid-sleep-after = chat.sleep_after must be between 0 and 10080 minutes
 error-config-invalid-wizz-shake = chat.wizz_shake must be between 0 and 100
 error-config-invalid-zen-font-size = zen.font_size must be finite and between 8 and 48 logical pixels
 error-config-invalid-zen-width = zen.width must be 20 to 1000 columns, or a percentage from "10%" to "100%"
@@ -51,6 +52,7 @@ error-config-preferences-not-object = preferences must be an object
 error-config-theme-line = line { $line }: { $key }: { $error }
 # $name is the theme's name, quoted; $directories lists the folders searched.
 error-config-theme-not-found = theme { $name } not found in { $directories }
+error-config-theme-on-host = this theme is a file on the host, which Settings does not open
 # $limit is the most devices the table may list.
 error-config-too-many-devices = [devices] must list at most { $limit } devices
 error-config-too-many-font-fallbacks = { $table }.fallback must list at most 8 families

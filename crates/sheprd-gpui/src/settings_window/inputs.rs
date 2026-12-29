@@ -24,6 +24,7 @@ pub(in crate::settings_window) enum NumberField {
     LongPasteLines,
     LongMessageChars,
     LongMessageLines,
+    SleepAfter,
     WizzShake,
     EdgeLightWidth,
     EdgeLightTrail,
@@ -44,6 +45,7 @@ impl NumberField {
             Self::LongPasteLines => "chat-long-paste-lines-control",
             Self::LongMessageChars => "chat-long-message-chars-control",
             Self::LongMessageLines => "chat-long-message-lines-control",
+            Self::SleepAfter => "chat-sleep-after-control",
             Self::WizzShake => "chat-wizz-shake-control",
             Self::EdgeLightWidth => "edge-light-width-control",
             Self::EdgeLightTrail => "edge-light-trail-control",
@@ -72,6 +74,7 @@ impl NumberField {
                 let range = crate::config::chat::LONG_TEXT_LINES;
                 *range.start() as f32..=*range.end() as f32
             }
+            Self::SleepAfter => 0.0..=crate::config::chat::MAX_SLEEP_AFTER as f32,
             Self::WizzShake => 0.0..=f32::from(crate::config::chat::MAX_WIZZ_SHAKE),
             Self::EdgeLightWidth | Self::EdgeLightTrail => {
                 let range = if self == Self::EdgeLightWidth {
@@ -119,6 +122,8 @@ pub(in crate::settings_window) enum DropdownField {
     /// What kind of virtual machine Settings > Virtual Machines makes.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     NewMachine,
+    /// Whose settings the window shows.
+    Place,
 }
 
 impl DropdownField {
@@ -139,6 +144,7 @@ impl DropdownField {
             Self::PiProgram => "chat-pi-program-control",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::NewMachine => "machine-create-menu",
+            Self::Place => "settings-place-control",
         }
     }
 }
@@ -159,7 +165,7 @@ impl SettingsWindow {
             field,
             options,
             selected,
-            self.config.ui.font(),
+            self.ui_font().font(),
             window,
             cx,
         ));
@@ -167,7 +173,6 @@ impl SettingsWindow {
     }
 
     /// Opens a list whose options carry a second, quieter line.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn open_dropdown_choices(
         &mut self,
         field: DropdownField,
@@ -182,7 +187,7 @@ impl SettingsWindow {
             field,
             choices,
             0,
-            self.config.ui.font(),
+            self.ui_font().font(),
             window,
             cx,
         ));
@@ -223,6 +228,8 @@ impl SettingsWindow {
                 cx.notify();
                 return;
             }
+            // Needs the window: see `pick_place`.
+            DropdownField::Place => return,
             DropdownField::SpeechVoice => {
                 self.pick_voice(index, cx);
                 return;
@@ -374,7 +381,7 @@ impl SettingsWindow {
             input.set_text_selected(&format!("{}", value as i64), cx);
             // The number's field already draws the frame.
             input.set_frameless(cx);
-            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
         });
         let focus = input.read(cx).focus.clone();
         let blur = cx.on_blur(&focus, window, |this, _, cx| {
@@ -485,6 +492,9 @@ impl SettingsWindow {
                 NumberField::LongMessageLines => {
                     self.save_preference(Preference::ChatLongMessageLines(value as u32), cx)
                 }
+                NumberField::SleepAfter => {
+                    self.save_preference(Preference::ChatSleepAfter(value as u32), cx)
+                }
                 NumberField::WizzShake => {
                     self.save_preference(Preference::ChatWizzShake(value as u8), cx)
                 }
@@ -566,6 +576,9 @@ impl SettingsWindow {
             let field = open.field;
             match open.key(event) {
                 crate::dropdown::Key::Dismissed => self.close_dropdown(window, cx),
+                crate::dropdown::Key::Picked(index) if field == DropdownField::Place => {
+                    self.pick_place(index, window, cx);
+                }
                 crate::dropdown::Key::Picked(index) => {
                     self.pick_dropdown(field, index, cx);
                     window.focus(&self.focus, cx);

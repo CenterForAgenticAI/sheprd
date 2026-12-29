@@ -12,9 +12,9 @@ pub mod brief;
 mod change;
 pub mod component;
 pub mod continuation;
-pub mod cpu_watch;
 mod delta;
 pub mod directive;
+pub mod disk_watch;
 pub mod display;
 mod draft;
 mod endpoint;
@@ -28,6 +28,7 @@ pub mod handoff;
 mod harnesses;
 pub mod inbox;
 pub mod inventory;
+pub mod load_watch;
 mod media;
 mod model;
 mod move_news;
@@ -100,7 +101,10 @@ pub use rail_tab::{RailTab, RailTabs};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;
-pub use worker::{MAX_WORKER_TEXT, WorkerMessage, WorkerReport, WorkerState};
+pub use worker::{
+    AgentClosed, MAX_WORKER_TEXT, StartedChat, StartedWorktree, WorkerMessage, WorkerReport,
+    WorkerState,
+};
 
 #[cfg(test)]
 mod tests;

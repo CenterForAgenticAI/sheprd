@@ -42,7 +42,8 @@ public enum AuthMethodKind: String, Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
-        self = AuthMethodKind(rawValue: raw) ?? .other
+        // Older daemons send OAuth as "o_auth".
+        self = raw == "o_auth" ? .oauth : AuthMethodKind(rawValue: raw) ?? .other
     }
 }
 

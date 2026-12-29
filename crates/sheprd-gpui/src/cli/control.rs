@@ -26,6 +26,8 @@ mod reviews;
 mod secret;
 mod settings;
 mod share;
+mod signing;
+mod simulator;
 mod spaces;
 mod suggest;
 mod tabs;
@@ -69,6 +71,7 @@ pub use settings::{
     SoundCommand, ThemeCommand, UpdateCommand,
 };
 pub use share::ShareCommand;
+pub use simulator::SimulatorCommand;
 pub use spaces::SpaceCommand;
 use std::ffi::OsString;
 pub use suggest::SuggestCommand;
@@ -109,6 +112,7 @@ pub enum ControlCommand {
     Code(CodeCommand),
     Devices,
     Display(DisplayCommand),
+    Simulator(SimulatorCommand),
     Machine(MachineCommand),
     Orchestrator(OrchestratorCommand),
     Review,
@@ -168,6 +172,7 @@ pub enum ControlCommand {
     /// The fleet: what the daemon keeps, and Settings > Fleet's questions.
     Fleet(FleetCommand),
     Secret(crate::control::protocol::secret::SecretOp),
+    Signing(crate::control::protocol::signing::SigningOp),
     /// The mods the window runs; `check` runs here.
     Mod(ModCommand),
     /// Review services; `check` runs here.
@@ -287,6 +292,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "Indexed agent session traces and which agents edited files in this worktree",
     ),
     (
+        "simulator",
+        "Show this Mac's iOS Simulators live in tabs, one or several",
+    ),
+    (
         "demo",
         "A demo of made-up projects and agents: start, stop, status, journal",
     ),
@@ -360,6 +369,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "secret",
         "List held secrets, inspect vault metadata and audit history, or open Settings",
+    ),
+    (
+        "signing",
+        "The key your agents sign commits with, and which computers hold it",
     ),
     (
         "fleet",
@@ -535,6 +548,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "traces" => ControlCommand::Traces(traces::command(args)?),
         "demo" => ControlCommand::Demo(demo::demo(args)?),
         "display" => ControlCommand::Display(display::display(args)?),
+        "simulator" => ControlCommand::Simulator(simulator::simulator(args)?),
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),
@@ -582,6 +596,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "remote" => ControlCommand::Remote(remote::remote(args)?),
         "fleet" => ControlCommand::Fleet(fleet::fleet(args)?),
         "secret" => ControlCommand::Secret(secret::parse(args)?),
+        "signing" => ControlCommand::Signing(signing::parse(args)?),
         "phone" => ControlCommand::Phone(phone::phone(args)?),
         "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),

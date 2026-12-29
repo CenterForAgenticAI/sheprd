@@ -16,6 +16,7 @@ fn settings() -> Settings {
         resource_group: Some("my-rg".into()),
         sandbox_group: Some("my-group".into()),
         sandbox_location: Some("EastUS2".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
     Settings::resolve(&config, |_| None).unwrap().unwrap()
@@ -62,6 +63,7 @@ fn sandbox_region_follows_the_vm_region_unless_set() {
     let config = AzureConfig {
         subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
         location: Some("Central US".into()),
+        use_azure_cli: Some(false),
         ..Default::default()
     };
     let settings = Settings::resolve(&config, |_| None).unwrap().unwrap();
@@ -74,6 +76,7 @@ fn sandbox_settings_reject_values_that_would_leave_their_url_segment() {
         (
             AzureConfig {
                 sandbox_group: Some("a/b".into()),
+                use_azure_cli: Some(false),
                 ..Default::default()
             },
             "azure.sandbox_group",
@@ -81,6 +84,7 @@ fn sandbox_settings_reject_values_that_would_leave_their_url_segment() {
         (
             AzureConfig {
                 sandbox_location: Some("evil.example.com/".into()),
+                use_azure_cli: Some(false),
                 ..Default::default()
             },
             "azure.sandbox_location",
@@ -88,6 +92,7 @@ fn sandbox_settings_reject_values_that_would_leave_their_url_segment() {
         (
             AzureConfig {
                 sandbox_image: Some("..".into()),
+                use_azure_cli: Some(false),
                 ..Default::default()
             },
             "azure.sandbox_image",
@@ -95,6 +100,7 @@ fn sandbox_settings_reject_values_that_would_leave_their_url_segment() {
     ] {
         let config = AzureConfig {
             subscription_id: Some("11111111-1111-1111-1111-111111111111".into()),
+            use_azure_cli: Some(false),
             ..config
         };
         let error = Settings::resolve(&config, |_| None).unwrap_err();

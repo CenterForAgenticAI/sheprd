@@ -345,7 +345,9 @@ jobs:
     # request's Linux legs take a machine of either architecture; without it
     # they follow CI_LINUX_ARM_RUNNER.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && (github.event_name == 'pull_request' && vars.CI_LINUX_PR_RUNNER || vars.CI_LINUX_ARM_RUNNER) || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}
-    timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || (startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}
+    # A fork's macOS leg starts cold on a hosted runner: compiling alone took
+    # 94 minutes, and a green run 118.
+    timeout-minutes: ${{ matrix.runner == 'macos-15' && 180 || (startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}
     permissions:
       contents: read
     env:
@@ -925,7 +927,8 @@ jobs:
     # Our own Macs when CI_MACOS_RUNNER names them, for members' code only,
     # as in the checks job.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '"macos-15"') }}
-    timeout-minutes: 60
+    # A hosted runner without a warm cache builds the app twice, over an hour.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:

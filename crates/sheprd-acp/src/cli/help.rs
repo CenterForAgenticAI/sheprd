@@ -62,6 +62,9 @@ Usage:
   sheprd-acp chat-import THREAD FOLDER
                         Keep the thread on stdin, which must be THREAD, for a
                         chat in FOLDER.
+  sheprd-acp chat-moved ENDPOINT
+                        Tell a live chat that it goes on on another computer,
+                        so the chat that started it does not hear it was closed.
   sheprd-acp chat-tell ENDPOINT ID
                         Tell a live chat where an automatic Teleport move left
                         it, read as JSON from stdin. ID, a UUID, makes a repeat
@@ -212,7 +215,8 @@ Options:
 
 Idle chats on Linux:
   SHEPRD_CHAT_HIBERNATE_MINUTES sets the idle time before a saved native
-  Claude or Codex agent sleeps (default 30, 0 disables). A prompt wakes it.
+  Claude or Codex agent sleeps (default 30, 0 disables), in place of the
+  attached app's setting. Returning to the chat or a prompt wakes it.
 
 Keys:
   Enter          Send the prompt, or queue it while the agent works

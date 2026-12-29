@@ -65,6 +65,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-sleep-after",
+        "settings-chat-sleep-after",
+        "settings-chat-sleep-after-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-device-view",
         "settings-chat-device-view",
         "settings-chat-device-view-description",
@@ -520,6 +526,12 @@ pub(super) const TOOLS: &[Entry] = &[
         "vault-entries",
         "settings-vault-entries",
         "settings-vault-entries-search",
+    ),
+    entry(
+        Section::Vault,
+        "vault-commit-key",
+        "settings-vault-commit",
+        "settings-vault-commit-description",
     ),
     entry(
         Section::Vault,

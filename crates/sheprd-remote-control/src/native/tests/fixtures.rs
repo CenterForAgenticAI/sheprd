@@ -54,6 +54,8 @@ fn transcript() -> Transcript {
     transcript.status = Status::Working;
     transcript.turn = Some(Turn {
         started_ms: 1_761_670_000_000,
+        automated: false,
+        answered: false,
     });
     transcript.usage = Some(Usage {
         cost: None,
@@ -125,6 +127,7 @@ pub(super) fn home() -> Home {
         creator: None,
         creator_thread: None,
         coordinator: None,
+        managed: false,
         failed_tests: None,
         epoch: None,
         thread_id: None,

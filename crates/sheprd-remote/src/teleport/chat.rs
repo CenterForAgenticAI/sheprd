@@ -16,7 +16,7 @@ use super::{
 };
 use sheprd_backend::TerminalBackend;
 use sheprd_chat_protocol::{
-    Agent, CommandId, EndpointId, EntryId, MoveNews, TOKEN,
+    Agent, CommandId, EndpointId, EntryId, MoveNews, PiProgram, TOKEN,
     thread::{ThreadId, transfer::Live},
 };
 use sheprd_client::{ScriptLimits, herdr::sessions::reference, shell_quote};
@@ -132,7 +132,37 @@ impl Chat {
         }
     }
 
-    /// The agent's program, which the destination must have.
+    /// What the chat needs on the destination: one program of each group.
+    /// Any pi build runs a native Pi chat, and its `sheprd-acp` picks. An
+    /// `--acp` chat runs an adapter, which starts the agent's own program.
+    fn needs(&self) -> Vec<Vec<&'static str>> {
+        let own = vec![self.program()];
+        if self.launch.adapter {
+            let adapters = self.agent.candidates().iter();
+            vec![own, adapters.map(|(program, _)| *program).collect()]
+        } else if self.agent == Agent::Pi {
+            vec![PiProgram::ALL.iter().map(|build| build.name()).collect()]
+        } else {
+            vec![own]
+        }
+    }
+
+    /// The programs to look for on the destination, to tell what is
+    /// [`Self::missing`].
+    pub(super) fn programs(&self) -> Vec<&'static str> {
+        self.needs().concat()
+    }
+
+    /// The first program the chat needs that the destination lacks, named
+    /// by the one preferred when several would do.
+    pub(super) fn missing(&self, has: impl Fn(&str) -> bool) -> Option<&'static str> {
+        self.needs()
+            .into_iter()
+            .find(|any| !any.iter().any(|program| has(program)))
+            .and_then(|any| any.first().copied())
+    }
+
+    /// The agent's own program, which names it.
     pub(super) fn program(&self) -> &'static str {
         match self.kind() {
             Some(kind) => kind.binary(),
@@ -212,6 +242,8 @@ fn moved(arg: &str, from: &str, to: &str) -> String {
 /// of those that can also tell a chat how an automatic move ended.
 const CARRIES: &str = "chat-import";
 const TELLS: &str = "chat-tell";
+/// The subcommand of one that can tell a chat that it goes on elsewhere.
+const LEAVES: &str = "chat-moved";
 
 /// Finds this host's `sheprd-acp` that knows the subcommand `able` and runs
 /// `command` with it as `$chat`; exits 127 without one.
@@ -308,6 +340,16 @@ pub(super) fn tell(
         id.0
     );
     call_able(place, Step::Launch, TELLS, &command, &input, cancelled).map(drop)
+}
+
+/// Tells the chat at `endpoint` that it goes on on another computer, so that
+/// the chat that started it does not take its end here for its closing. An
+/// older `sheprd-acp` cannot, which costs nothing else.
+pub(super) fn leave(place: &Place, endpoint: &EndpointId, cancelled: &AtomicBool) {
+    let command = format!("exec \"$chat\" {LEAVES} {}", shell_quote(endpoint.as_str()));
+    if let Err(error) = call_able(place, Step::Launch, LEAVES, &command, &[], cancelled) {
+        tracing::debug!(%error, "a chat that moved did not take that it did");
+    }
 }
 
 pub(super) fn live(
@@ -487,7 +529,7 @@ pub(super) fn wait(
         }
         if Instant::now() >= deadline {
             return Err(Error::SessionResumeUnconfirmed {
-                agent: chat.program(),
+                program: chat.program(),
                 host: place.label.clone(),
             });
         }

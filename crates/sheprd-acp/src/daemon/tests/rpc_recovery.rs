@@ -3,7 +3,7 @@ use super::*;
 use sheprd_chat_protocol::Command as ChatCommand;
 use sheprd_daemon::{
     protocol::{
-        Agent, ChatRecord, CommandId, EndpointId, Op, ReplyBody, RpcErrorCode, RunState,
+        Agent, ChatRecord, CommandId, EndpointId, Op, PiProgram, ReplyBody, RpcErrorCode, RunState,
         ShutdownKind, ThreadId,
     },
     store::Store,
@@ -34,6 +34,7 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
             title: Some("Durable".to_owned()),
         })
         .unwrap();
@@ -52,6 +53,7 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
                 workspace_id: None,
                 cwd: "/tmp".to_owned(),
                 agent: Agent::Claude,
+                pi_program: None,
                 adapter: 0,
                 session_id: Some("sess-orig".to_owned()),
                 title: Some("Durable".to_owned()),
@@ -102,6 +104,7 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: None,
             },
         )
         .unwrap()
@@ -146,6 +149,7 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
             title: Some("Mid-launch".to_owned()),
         })
         .unwrap();
@@ -197,6 +201,7 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: None,
             },
         )
         .unwrap()
@@ -263,6 +268,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
             title: None,
         })
         .unwrap();
@@ -322,6 +328,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
                 resume_session_id: None,
                 continue_from: None,
                 find_file: None,
+                pi_program: None,
             },
         )
         .unwrap()
@@ -355,6 +362,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result
@@ -376,6 +384,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result
@@ -399,6 +408,7 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result
@@ -421,6 +431,169 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             .load(Ordering::Acquire),
         "failed CreateChat must stop the unregistered worker"
     );
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn crash_retry_of_create_chat_reuses_the_persisted_pi_program() {
+    // The retry asks for another build each time, standing in for a host
+    // setting changed since: what the claim resolved must win, a resolved
+    // "none" as much as a named program.
+    crash_retry_keeps(Some(PiProgram::Pig), Some(PiProgram::PiBolt));
+    crash_retry_keeps(None, Some(PiProgram::Pig));
+}
+
+fn crash_retry_keeps(persisted: Option<PiProgram>, requested: Option<PiProgram>) {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let cmd_id = CommandId::random();
+    let orig_thread = ThreadId::random();
+    let orig_endpoint = EndpointId::random();
+
+    // Seed the mid-crash state: a live Pi worker spawned under `persisted` and
+    // a durable claim recording that build, but NO chat record (the crash beat
+    // the receipt commit). The retry must reattach this worker and record
+    // `persisted` even though the host's `[chat] pi_program` may differ now.
+    let spawned = chat
+        .spawn(&SpawnChatSpec {
+            thread_id: orig_thread,
+            endpoint_id: orig_endpoint.clone(),
+            cwd: "/tmp".to_owned(),
+            agent: Agent::Pi,
+            adapter: 0,
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
+            pi_program: persisted,
+            title: Some("Persisted build".to_owned()),
+        })
+        .unwrap();
+    let spawned_pid = spawned.pid.unwrap();
+    drop(spawned);
+    assert_eq!(chat.spawn_count(), 1);
+
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        let boot = BootId::new("boot-pi-retry").unwrap();
+        store.set_boot_id(&boot).unwrap();
+        let pending_json = serde_json::json!({
+            cmd_id.0.to_string(): {
+                "kind": "chat",
+                "thread_id": orig_thread,
+                "endpoint_id": orig_endpoint,
+                "worker_pid": spawned_pid,
+                "boot_id": "boot-pi-retry",
+                "pi_program": persisted,
+                "pi_program_resolved": true,
+            }
+        })
+        .to_string();
+        store.set_meta("pending_creates", &pending_json).unwrap();
+    }
+
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-pi-retry",
+        pty,
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+    let mut client = connect_client(&paths, None);
+
+    // The live worker must be reattached, not duplicated.
+    let ReplyBody::Chat(retried) = client
+        .call_with_id(
+            cmd_id,
+            Op::CreateChat {
+                workspace_id: None,
+                cwd: "/tmp".to_owned(),
+                agent: Agent::Pi,
+                model: None,
+                mode: None,
+                auto_accept: false,
+                prompt: None,
+                title: Some("Persisted build".to_owned()),
+                resume_session_id: None,
+                continue_from: None,
+                find_file: None,
+                pi_program: requested,
+            },
+        )
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Chat");
+    };
+    assert_eq!(retried.thread_id, orig_thread);
+    assert_eq!(retried.endpoint_id, orig_endpoint);
+    assert_eq!(
+        retried.pi_program, persisted,
+        "crash retry must reuse the build persisted on the claim"
+    );
+    assert_eq!(
+        chat.spawn_count(),
+        1,
+        "crash retry must reattach the live worker instead of spawning a duplicate"
+    );
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn a_pi_choice_that_cannot_be_saved_starts_no_worker() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+    drop(Store::open(&paths.db_path()).unwrap());
+    // Refuse only the write that records the resolved choice; the claim
+    // before it still commits.
+    rusqlite::Connection::open(paths.db_path())
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_choice BEFORE INSERT ON meta
+             WHEN NEW.key = 'pending_creates'
+                 AND NEW.value LIKE '%\"pi_program_resolved\":true%'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-pi-unsaved",
+        FakePtyLauncher::new(),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+    let mut client = connect_client(&paths, None);
+    let error = client
+        .call(Op::CreateChat {
+            workspace_id: None,
+            cwd: "/tmp".to_owned(),
+            agent: Agent::Pi,
+            model: None,
+            mode: None,
+            auto_accept: false,
+            prompt: None,
+            title: None,
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
+            pi_program: Some(PiProgram::Pig),
+        })
+        .unwrap()
+        .result
+        .unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::Internal);
+    assert_eq!(chat.spawn_count(), 0);
 
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);

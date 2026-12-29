@@ -142,6 +142,7 @@ fn daemon_snapshot_projects_terminals_and_chats_for_notifications() {
             workspace_id: None,
             cwd: "/code/api".to_owned(),
             agent: Agent::Claude,
+            pi_program: None,
             adapter: 0,
             session_id: None,
             title: Some("Review PR".to_owned()),

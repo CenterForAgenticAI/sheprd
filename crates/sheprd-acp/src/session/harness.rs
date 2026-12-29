@@ -385,6 +385,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut transcript = Transcript::new(self.config.agent.clone());
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
+        transcript.idle_sleep = self.transcript.idle_sleep;
         transcript.runs_commands = self.transcript.runs_commands;
         self.inbox = super::inbox::Local::default();
         transcript.inbox = Some(
@@ -400,7 +401,9 @@ impl<R: FnMut(Update)> Session<R> {
         // The conversation stays; what the old agent alone held does not.
         transcript.creator = self.transcript.creator.take();
         transcript.creator_thread = self.transcript.creator_thread.take();
+        transcript.reports_to = self.transcript.reports_to.take();
         transcript.briefs = std::mem::take(&mut self.transcript.briefs);
+        transcript.agent_prompts_through = self.transcript.agent_prompts_through;
         transcript.entries = std::mem::take(&mut self.transcript.entries);
         transcript.truncated = self.transcript.truncated;
         transcript.thread = self.transcript.thread.take();

@@ -81,6 +81,7 @@ import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatCreditTrigger
 import org.sheprd.model.FileLink
 import org.sheprd.model.Home
+import org.sheprd.model.ComposerChoice
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
 import org.sheprd.model.OptionCategory
@@ -450,11 +451,12 @@ fun ChatScreen(
         listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
     }
     // Read from the transcript, not the rows still being laid out, so the bar opens settled.
-    val lastPromptText = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
-    val titlePrompt = remember(title, lastPromptText) { lastPromptText?.takeIf { ChatTitle.repeats(title, it) } }
+    val latestPrompt = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
+    val firstPrompt = rememberFirstPrompt(key, chatState.cursor?.epoch, transcript, historyEnabled) { fleet.firstPrompt(key, it) }
+    val promptRibbon = remember(title, firstPrompt, latestPrompt) { ChatTitle.ribbon(title, firstPrompt, latestPrompt) }
     var showPromptPanel by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(titlePrompt == null, hideSessionRibbon) {
-        if (titlePrompt == null || hideSessionRibbon) showPromptPanel = false
+    LaunchedEffect(promptRibbon == null, hideSessionRibbon) {
+        if (promptRibbon == null || hideSessionRibbon) showPromptPanel = false
     }
     var topBarHeight by remember { mutableIntStateOf(0) }
     val reduceMotion = rememberReduceMotion()
@@ -465,13 +467,17 @@ fun ChatScreen(
         }
     }
     fun revealLatestPrompt() = revealPrompt(latestPromptIndex)
+    // Offered only while its row is loaded; the panel has its words either way.
+    val firstPromptIndex = remember(flatItems, promptRibbon) {
+        promptRibbon?.first?.let { first -> flatItems.indexOfFirst { it is ChatListItem.Prompt && it.turnId == first.id } } ?: -1
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             val hasActivityPanel = transcript?.hasActivityPanel == true
             ChatTopBar(
-                title = title,
-                promptOpen = showPromptPanel.takeIf { titlePrompt != null },
+                title = promptRibbon?.title ?: title,
+                promptOpen = showPromptPanel.takeIf { promptRibbon != null },
                 onTogglePrompt = {
                     keyboard?.hide()
                     showPromptPanel = !showPromptPanel
@@ -485,7 +491,10 @@ fun ChatScreen(
                 },
                 onBack = onBack.takeIf { showBack },
                 modifier = Modifier.onSizeChanged { topBarHeight = it.height },
-                subtitle = ribbonLine.orEmpty(),
+                subtitle = listOfNotNull(
+                    "First prompt".takeIf { promptRibbon?.namesFirst == true },
+                    ribbonLine?.ifEmpty { null },
+                ).joinToString(" · "),
                 showTitleRibbon = !hideSessionRibbon && !typing,
                 onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
                 isFavorite = isFavorite,
@@ -732,6 +741,36 @@ fun ChatScreen(
                 }
             }
 
+            fun dismissNext(entry: Long) =
+                NextStepDismissals.dismiss(key, entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
+
+            fun sendNext(step: NextSuggestion, entry: Long) {
+                if (settings.haptics) {
+                    view.performHapticFeedback(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                        else HapticFeedbackConstants.VIRTUAL_KEY,
+                    )
+                }
+                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
+                    fleet.runCommand(key, line)
+                    dismissNext(entry)
+                    return
+                }
+                // A shortcut counts as used, as when picked in the composer.
+                step.shortcut?.let { id ->
+                    scope.launch {
+                        fleet.repository.updateSettings { s ->
+                            s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
+                        }
+                    }
+                }
+                submit(step.text, emptyList()) { dismissNext(entry) }
+            }
+
+            // What the chat offers whether or not its card was dismissed, to find again under +.
+            val offeredNow = remember(transcript, liveSteps, settings.shortcuts) {
+                ComposerChoice.current(transcript, liveSteps, settings.shortcuts)
+            }
             val canSendShortcut = !sending && !dictation.active && transcript != null &&
                 (!transcript.readOnly || terminal != null)
             val browse = composerActions(
@@ -748,6 +787,13 @@ fun ChatScreen(
                 onSendShortcut = if (!canSendShortcut) null else { text ->
                     draft = text
                     submit(text, emptyList()) { draft = draft.removePrefix(text) }
+                },
+                suggestions = transcript?.takeUnless { it.readOnly }?.let { chat ->
+                    SuggestionActions(
+                        rows = { ComposerChoice.suggestions(chat, liveSteps, settings.shortcuts, history?.entries.orEmpty()) },
+                        offered = offeredNow?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty(),
+                        send = { step -> offeredNow?.let { sendNext(step, it.entry) } },
+                    )
                 },
                 onText = { text, focus ->
                     dictation.cancel()
@@ -796,35 +842,13 @@ fun ChatScreen(
                         ?.let { NextCard(it, nextSuggestions, adding != null) }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
-                        val dismiss = {
-                            NextStepDismissals.dismiss(key, shownNext.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
-                        }
                         NextStepSuggestions(
                             suggestions = card.suggestions,
                             adding = card.adding,
                             runs = transcript?.runsCommands == true,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions
-                                if (settings.haptics) {
-                                    view.performHapticFeedback(
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
-                                        else HapticFeedbackConstants.VIRTUAL_KEY,
-                                    )
-                                }
-                                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
-                                    fleet.runCommand(key, line)
-                                    dismiss()
-                                    return@NextStepSuggestions
-                                }
-                                // A shortcut counts as used, as when picked in the composer.
-                                step.shortcut?.let { id ->
-                                    scope.launch {
-                                        fleet.repository.updateSettings { s ->
-                                            s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
-                                        }
-                                    }
-                                }
-                                submit(step.text, emptyList()) { dismiss() }
+                                sendNext(step, shownNext.entry)
                             },
                             onEdit = { choices ->
                                 val unchanged = adding?.let { it.text == draft } ?: draft.isBlank()
@@ -835,7 +859,7 @@ fun ChatScreen(
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
-                            onDismiss = dismiss,
+                            onDismiss = { dismissNext(shownNext.entry) },
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
@@ -919,12 +943,17 @@ fun ChatScreen(
         }
 
         PromptPanelOverlay(
-            open = showPromptPanel && titlePrompt != null,
+            open = showPromptPanel && promptRibbon != null,
             onClose = { showPromptPanel = false },
             modifier = Modifier.padding(top = with(LocalDensity.current) { topBarHeight.toDp() }),
         ) {
             PromptPanel(
-                prompt = titlePrompt.orEmpty(),
+                prompt = promptRibbon?.latest?.text.orEmpty(),
+                first = promptRibbon?.first?.text,
+                onRevealFirst = {
+                    showPromptPanel = false
+                    revealPrompt(firstPromptIndex)
+                }.takeIf { firstPromptIndex >= 0 },
                 session = ribbonLine.orEmpty(),
                 favorite = isFavorite,
                 onReveal = {
