@@ -20,6 +20,7 @@ pub(super) enum Then {
 pub(super) struct Write {
     /// Added to what it holds, with `>>`.
     pub(super) appends: bool,
+    /// Without its quotes; a `$` they keep from the shell is written `\$`.
     pub(super) path: String,
 }
 
@@ -176,7 +177,7 @@ impl Reader<'_> {
                         self.chars.next_if_eq(&'-');
                         while self.chars.next_if_eq(&' ').is_some() {}
                         let plain = matches!(self.chars.peek(), Some('\'' | '"' | '\\'));
-                        let end = self.word();
+                        let end = self.word(false);
                         let end = end.trim_start_matches('\\').to_owned();
                         self.documents.push((end, !plain));
                     }
@@ -271,21 +272,23 @@ impl Reader<'_> {
         let appends = self.chars.next_if_eq(&'>').is_some();
         self.chars.next_if_eq(&'|');
         let copies = self.chars.next_if_eq(&'&').is_some();
-        let path = self.word();
+        let path = self.word(true);
         if copies && path.chars().all(|c| c.is_ascii_digit() || c == '-') {
             return;
         }
         part.writes.push(Write { appends, path });
     }
 
-    /// The next word, without its quotes.
-    fn word(&mut self) -> String {
+    /// The next word, without its quotes. `marks` is whether to write a `$`
+    /// in single quotes, which names no variable, as `\$`.
+    fn word(&mut self, marks: bool) -> String {
         while self.chars.next_if(|c| matches!(c, ' ' | '\t')).is_some() {}
         let mut word = String::new();
         let mut quote = None;
         while let Some(&c) = self.chars.peek() {
             match quote {
                 Some(open) if c == open => quote = None,
+                Some('\'') if marks && c == '$' => word.push_str("\\$"),
                 Some(_) => word.push(c),
                 None if matches!(c, '\'' | '"') => quote = Some(c),
                 None if c.is_whitespace()

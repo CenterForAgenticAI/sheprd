@@ -164,3 +164,85 @@ fn removing_a_file_mktemp_made_keeps_a_check() {
         assert!(!kept_after(command), "{command}");
     }
 }
+
+/// An agent writes the script, and the Board reads it as it draws.
+#[test]
+fn a_script_too_long_to_read_cheaply_follows_no_variable() {
+    let padded = |bytes: usize| format!("S=cargo; $S test # {}", "x".repeat(bytes));
+    assert_eq!(after_an_edit(&padded(1_000)), Verdict::Proven);
+    assert_ne!(after_an_edit(&padded(64 * 1024)), Verdict::Proven);
+
+    // A long value would grow the script by its length at each use.
+    let valued = |bytes: usize| format!("A={}; cargo test -p $A", "x".repeat(bytes));
+    let filled = |script: &str| {
+        command::steps(script, false)
+            .into_iter()
+            .any(|step| matches!(step, Step::Check(found) if !found.words.contains('$')))
+    };
+    assert!(filled(&valued(256)));
+    assert!(!filled(&valued(257)));
+}
+
+#[test]
+fn a_variable_among_many_is_still_followed() {
+    let others: String = (0..5_000).map(|n| format!("A{n}=1; ")).collect();
+    assert_eq!(
+        after_an_edit(&format!("{others}S=cargo; $S test")),
+        Verdict::Proven
+    );
+}
+
+#[test]
+fn a_variable_the_shell_or_another_name_may_set_is_not_followed() {
+    for command in [
+        // `read` alone fills this one, and others the shell fills itself.
+        "REPLY=cargo; read < runner.txt; $REPLY test",
+        "MAPFILE=cargo; mapfile < runner.txt; $MAPFILE test",
+        "OPTARG=cargo; getopts a: o; $OPTARG test",
+        "PWD=cargo; cd echo; $PWD test",
+        "RANDOM=cargo; $RANDOM test",
+        // Named by a flag, or by what another variable holds.
+        "S=cargo; printf -vS echo; $S test",
+        "S=cargo; N=S; printf -v \"$N\" echo; $S test",
+        "S=cargo; N=S; read -r $N < runner.txt; $S test",
+        "S=cargo; N=S; export \"$N=echo\"; $S test",
+        "S=cargo; declare -n N=S; N=echo; $S test",
+    ] {
+        assert_ne!(after_an_edit(command), Verdict::Proven, "{command}");
+    }
+    // Printing one gives it nothing.
+    let shown = "S=cargo; printf '%s' \"$S\"; $S test";
+    assert_eq!(after_an_edit(shown), Verdict::Proven);
+}
+
+#[test]
+fn an_assignment_after_one_that_may_fail_is_not_certain() {
+    assert_ne!(
+        after_an_edit("B=$(mktemp) && S=cargo; $S test"),
+        Verdict::Proven
+    );
+    assert_eq!(
+        after_an_edit("B=$(mktemp); S=cargo && T=test; $S $T"),
+        Verdict::Proven
+    );
+}
+
+#[test]
+fn a_quoted_dollar_in_a_written_path_is_no_variable() {
+    for path in [
+        "'$D/a.rs'",
+        "'$D'/a.rs",
+        "\\$D/a.rs",
+        "\"\\$D/a.rs\"",
+        "'$TMPDIR/a.rs'",
+    ] {
+        let command = format!("D=/tmp; cargo test && echo changed > {path}");
+        assert_eq!(after_an_edit(&command), Verdict::Stale, "{command}");
+    }
+    for path in ["$D/a.rs", "\"$D/a.rs\"", "\"$D\"/'a.rs'"] {
+        let command = format!("D=/tmp; cargo test && echo changed > {path}");
+        assert_eq!(after_an_edit(&command), Verdict::Proven, "{command}");
+    }
+    // The end of a here-document is read as it stands.
+    assert!(!kept_after("cat <<'$E'\na\n$E\n./generate"));
+}

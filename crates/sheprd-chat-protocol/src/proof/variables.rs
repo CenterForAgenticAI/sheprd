@@ -4,6 +4,8 @@
 //! A name is not followed when anything else in the script may give it a
 //! value, wherever that stands, nor when it comes from outside the script.
 
+use std::collections::HashMap;
+
 use super::{
     command::{KEYWORDS, assigns, makes_scratch, unquoted, words},
     shell::{Part, Then},
@@ -14,23 +16,64 @@ use super::{
 /// unknown as it was.
 const SCRATCH: &str = "$TMPDIR/scratch";
 
+/// The longest script whose variables are followed, and the longest value, in
+/// bytes. A script is an agent's to write and is read while the app draws, so
+/// what filling one in costs has to stay small whatever it says.
+const MAX_SCRIPT: usize = 64 * 1024;
+const MAX_VALUE: usize = 256;
+
+/// Names a shell gives values itself, some for a command that does not say
+/// so, as `read` alone fills `REPLY`.
+const SHELL_OWN: [&str; 24] = [
+    "COPROC",
+    "DIRSTACK",
+    "EPOCHREALTIME",
+    "EPOCHSECONDS",
+    "EUID",
+    "FUNCNAME",
+    "GROUPS",
+    "HISTCMD",
+    "LINENO",
+    "MAPFILE",
+    "MATCH",
+    "OLDPWD",
+    "OPTARG",
+    "OPTIND",
+    "PIPESTATUS",
+    "PPID",
+    "PWD",
+    "RANDOM",
+    "REPLY",
+    "SECONDS",
+    "SRANDOM",
+    "UID",
+    "reply",
+    "status",
+];
+
 struct Variable {
     /// The command that gives it its value.
     at: usize,
-    name: String,
     value: String,
 }
 
+/// The variables to follow, by name.
 #[derive(Default)]
-pub(super) struct Variables(Vec<Variable>);
+pub(super) struct Variables(HashMap<String, Variable>);
 
 impl Variables {
-    /// The certain ones of a script's top-level `parts`.
-    pub(super) fn of(parts: &[Part]) -> Self {
-        if parts.iter().any(evaluates) {
+    /// The certain ones of `script`, whose top-level commands are `parts`.
+    pub(super) fn of(script: &str, parts: &[Part]) -> Self {
+        if script.len() > MAX_SCRIPT || parts.iter().any(evaluates) {
             return Self::default();
         }
-        let mut found: Vec<Variable> = Vec::new();
+        let mut touched = HashMap::new();
+        for part in parts {
+            touch(part, &mut touched);
+        }
+        let mut found = HashMap::new();
+        // Whether the command before surely ran and succeeded.
+        let mut succeeded = false;
         for (at, part) in parts.iter().enumerate() {
             // From here on a command may be skipped, or be in a function.
             if opens_block(part) {
@@ -38,22 +81,17 @@ impl Variables {
             }
             let ran = match at.checked_sub(1).map(|before| parts[before].then) {
                 None | Some(Then::Sequence) => true,
-                // An assignment before it always succeeds.
-                Some(Then::And) => found.last().is_some_and(|last| last.at + 1 == at),
+                Some(Then::And) => succeeded,
                 Some(_) => false,
             };
             // In a pipe or the background it is given to another shell.
             let kept = matches!(part.then, Then::And | Then::End | Then::Sequence);
-            if ran
-                && kept
-                && let Some((name, value)) = given(part)
-                && parts.iter().map(|part| touches(part, name)).sum::<usize>() == 1
-            {
-                found.push(Variable {
-                    at,
-                    name: name.to_owned(),
-                    value,
-                });
+            let certain =
+                given(part).filter(|(name, _)| ran && kept && touched.get(*name) == Some(&1));
+            // A literal always can be given, but `mktemp` may fail.
+            succeeded = certain.as_ref().is_some_and(|(_, value)| value != SCRATCH);
+            if let Some((name, value)) = certain {
+                found.insert(name.to_owned(), Variable { at, value });
             }
         }
         Self(found)
@@ -62,7 +100,7 @@ impl Variables {
     /// `part`, the `at`th, with the variables given before it filled in.
     pub(super) fn fill(&self, part: &Part, at: usize) -> Part {
         let mut part = part.clone();
-        if self.0.iter().any(|variable| variable.at < at) {
+        if !self.0.is_empty() {
             self.fill_in(&mut part, at);
         }
         part
@@ -124,10 +162,7 @@ impl Variables {
                 .is_none_or(|c| c.is_whitespace() || matches!(c, '"' | ',' | '-' | '.' | '/'));
             ends.then_some(after)?
         };
-        let variable = self
-            .0
-            .iter()
-            .find(|variable| variable.at < at && variable.name == name)?;
+        let variable = self.0.get(name).filter(|variable| variable.at < at)?;
         Some((&variable.value, after))
     }
 }
@@ -143,6 +178,8 @@ fn given(part: &Part) -> Option<(&str, String)> {
     if part.unread
         || !part.writes.is_empty()
         || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+        || SHELL_OWN.contains(&name)
+        || name.starts_with("BASH")
     {
         return None;
     }
@@ -158,41 +195,57 @@ fn given(part: &Part) -> Option<(&str, String)> {
     let literal = unquoted(value);
     (part.inner.is_empty()
         && !literal.trim().is_empty()
+        && literal.len() <= MAX_VALUE
         && literal
             .chars()
             .all(|c| c == ' ' || c.is_ascii_alphanumeric() || "%+,-./:@_".contains(c)))
     .then(|| (name, literal.to_owned()))
 }
 
-/// How many words of `part` may give `name` a value: `name=a`, `name+=a`,
-/// and any that is the name alone, as in `read name` or `for name in`.
-fn touches(part: &Part, name: &str) -> usize {
-    let own = words(part)
-        .iter()
-        .filter_map(|word| unquoted(word).strip_prefix(name))
-        .filter(|after| {
-            after
-                .chars()
-                .next()
-                .is_none_or(|c| !c.is_ascii_alphanumeric() && !matches!(c, '_' | ' ' | '/' | '.'))
-        })
-        .count();
-    own + part
-        .inner
-        .iter()
-        .map(|inner| touches(inner, name))
-        .sum::<usize>()
+/// Counts in `touched` the words of `part` that may give each name a value:
+/// `name=a`, `name+=a`, and any that is the name alone, as in `read name` or
+/// `for name in`, a flag's own as in `printf -vname` included.
+fn touch<'a>(part: &'a Part, touched: &mut HashMap<&'a str, usize>) {
+    for word in words(part) {
+        let word = unquoted(word);
+        let word = word
+            .strip_prefix("-v")
+            .or_else(|| word.strip_prefix("-a"))
+            .unwrap_or(word);
+        let end = word
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(word.len());
+        let (name, after) = word.split_at(end);
+        if !name.is_empty() && !after.starts_with([' ', '/', '.']) {
+            *touched.entry(name).or_default() += 1;
+        }
+    }
+    for inner in &part.inner {
+        touch(inner, touched);
+    }
 }
 
-/// Whether `part` runs text this does not read in the same shell, or changes
-/// how the shell splits what a variable holds.
+/// Whether `part` may give any variable a value: it runs text this does not
+/// read in the same shell, or names what it sets by what another one holds.
+/// So does changing how the shell splits what a variable holds.
 fn evaluates(part: &Part) -> bool {
     let words = words(part);
+    let sets = words.iter().any(|word| {
+        matches!(
+            *word,
+            "export" | "getopts" | "mapfile" | "read" | "readarray" | "readonly" | "unset"
+        )
+    });
     words.iter().enumerate().any(|(at, word)| match *word {
-        "eval" | "source" => true,
+        "declare" | "eval" | "local" | "source" | "typeset" => true,
         // An argument is more often the folder.
         "." => at == 0 || KEYWORDS.contains(&words[at - 1]) || assigns(words[at - 1]),
-        word => word.starts_with("IFS"),
+        word if word.starts_with("IFS") => true,
+        // `printf` only prints one that no `-v` comes before.
+        word => {
+            unquoted(word).starts_with('$') && (sets || at > 0 && words[at - 1] == "-v")
+                || word.starts_with("-v") && word.contains('$')
+        }
     }) || part.inner.iter().any(evaluates)
 }
 

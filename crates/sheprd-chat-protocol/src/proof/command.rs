@@ -50,7 +50,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
     let script = inner.as_deref().unwrap_or(script);
     let parts = shell::split(script);
     let pipefail = parts.first().is_some_and(sets_pipefail);
-    let variables = Variables::of(&parts);
+    let variables = Variables::of(script, &parts);
     let mut steps = Vec::new();
     for (index, part) in parts.iter().enumerate() {
         let part = &variables.fill(part, index);
