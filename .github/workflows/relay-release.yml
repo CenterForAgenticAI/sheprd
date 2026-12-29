@@ -83,9 +83,8 @@ jobs:
       - run: swift test && swift test --package-path crates/sheprd-relay/swift
       - name: Resolve the root package by revision from an external Swift application
         # SwiftPM clones the local checkout, which lacks the website's LFS videos.
-        # RelayClient only needs the Swift sources.
         env:
-          GIT_LFS_SKIP_SMUDGE: "1"
+          GIT_LFS_SKIP_SMUDGE: '1'
         run: |
           mkdir -p "$RUNNER_TEMP/client/Sources"
           cd "$RUNNER_TEMP/client"

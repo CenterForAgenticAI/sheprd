@@ -1,6 +1,9 @@
 //! Shared config is read-only on Windows. Native GUI overrides use config.rs's
 //! portable writer; that writer cannot preserve the shared file's Unix safety
 //! contract (owner/ACL validation and descriptor-relative replacement).
+//! Another host's file is edited through a private copy
+//! (`crate::config::elsewhere`), which needs none of that: the host checks and
+//! replaces its own file when the copy is sent.
 use super::Error;
 use std::{fs, io::Read as _, path::Path};
 
@@ -44,7 +47,19 @@ pub(super) fn read(path: &Path) -> Result<Snapshot, Error> {
     Ok(Snapshot { text: Some(text) })
 }
 
-pub(super) fn save(_: &Path, _: &Snapshot, _: &str) -> Result<Snapshot, Error> {
-    // Do not create directories, lock files, or temporary files on this path.
-    Err(Error::Unsupported)
+pub(super) fn save(path: &Path, original: &Snapshot, text: &str) -> Result<Snapshot, Error> {
+    if !crate::config::elsewhere::active() {
+        // Do not create directories, lock files, or temporary files on this path.
+        return Err(Error::Unsupported);
+    }
+    if text.len() as u64 > LIMIT {
+        return Err(Error::TooLarge);
+    }
+    if read(path)? != *original {
+        return Err(Error::Conflict);
+    }
+    sheprd_client::settings_files::replace(path, text)?;
+    Ok(Snapshot {
+        text: Some(text.to_owned()),
+    })
 }

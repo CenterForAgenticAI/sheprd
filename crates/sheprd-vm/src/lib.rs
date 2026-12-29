@@ -13,6 +13,8 @@
 //! which is shared rather than copied.
 
 #[cfg(target_os = "macos")]
+pub mod capture;
+#[cfg(target_os = "macos")]
 pub mod client;
 #[cfg(target_os = "macos")]
 pub mod configuration;

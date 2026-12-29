@@ -133,7 +133,7 @@ Every command accepts:
 | `window fullscreen [on\|off\|toggle]` | |
 | `window size [WIDTHxHEIGHT]` | Print or set the window's size; windows cannot be moved |
 | `window detach\|reconnect` | Detach from, or reconnect to, the selected host |
-| `ui settings [PAGE]` | Open a Settings page, such as `ui settings voice` for speech accounts. Omit PAGE to list pages and row IDs |
+| `ui settings [PAGE] [--host HOST]` | Open a Settings page, such as `ui settings voice` for speech accounts. Omit PAGE to list pages and row IDs. `--host`, a host's ID or label, shows the settings saved on that SSH or WSL host, where pages about this computer exit 8, as does a paused host |
 | `ui highlight ROW_ID` | Open Settings at that row, scroll it into view, and highlight it |
 | `ui guide TEXT [--highlight ROW_ID]` | Update one persistent top banner (three lines maximum), optionally opening and highlighting a Settings row |
 | `ui guide --clear` | Dismiss the banner and highlight; the person can also dismiss it |
@@ -214,6 +214,7 @@ opened a network socket.
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
+| `simulator [list]`, `simulator open [DEVICE...] [--beside] [--focus]`, `simulator stop DEVICE...\|--all` | Show this Mac's iOS Simulators live in tabs, one or several (see [Live iOS Simulators](#live-ios-simulators-simulator)) |
 | `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running. On Apple silicon Macs it also keeps running while Sheprd quits, restarts, or updates; on Linux KVM hosts quitting saves or gracefully shuts it down |
 | `machine start NAME` | Start it without a tab, resuming it if it was saved; `machine agent` tells when it is ready |
 | `machine claim NAME [--wait S]` | Atomically reserve for the calling pane/terminal for 15 idle minutes; repeat to renew. Busy exits 6. `--wait` (1–600 seconds) retries with progress on stderr every five seconds, preserving JSON stdout |
@@ -703,6 +704,63 @@ The existing display commands work separately.
 - `screenshot` captures one scaled JPEG frame and writes it to `PATH` on this
   computer.
 
+### Live iOS Simulators (`simulator`)
+
+```sh
+sheprd simulator list [--json]
+sheprd simulator open "iPhone 17" "iPad Pro 13-inch" --beside
+sheprd simulator stop "iPhone 17"
+sheprd simulator stop --all
+```
+
+Run it on the Mac that has the simulators, in a terminal or chat there. It
+needs Xcode and Node.js 20 or newer, with npm. Each simulator gets its own tab, opened
+in the background, where you can tap, swipe, and type. `--beside` splits the
+view next to your terminal. When the window is on another computer, the page
+goes through Sheprd's port forward, in a plain tab, as for `browser open`.
+
+- **Which device.** An id, or an exact name. Two devices with one name are
+  told apart by the running one, else the command refuses and lists their ids.
+  Without a name it takes the only running simulator, and never picks among
+  several. A named device that is shut down is started.
+- **What runs.** [serve-sim](https://github.com/EvanBacon/serve-sim), a
+  third-party tool (Apache-2.0). On first use `npm ci` installs it into
+  Sheprd's state directory from a lockfile built into Sheprd, which pins it
+  and every package it brings by hash. Install scripts do not run. It reads
+  the simulator's picture directly, so neither Simulator.app nor Device Hub
+  has to be open.
+- **Access.** It listens on `127.0.0.1` only, with its host shell off, and
+  asks for a token on every request there too, so other users of that Mac
+  cannot open the live view. The page Sheprd opens signs itself in. The token
+  is random, one per user, and kept in a file only you can read; it is never
+  passed as an argument, and left out of what Sheprd prints, lists, shows and
+  saves as the tab's address. Your own programs can read it. The browser's
+  sign-in also goes to any other page you open on `127.0.0.1`, and works only
+  until the last live view ends: the next one gets a new token.
+- **No DevTools.** DevTools in the page do not work. serve-sim would start a
+  second server for them that asks for no token, where any user of that Mac
+  could run scripts in the simulators' web views, so Sheprd keeps it to its
+  one port. Safari's Develop menu inspects the same web views.
+- **Where it shows.** Only in Sheprd's own browser tabs, never the system
+  browser: opening that would show the token to other users of the computer.
+  On Linux without X11 the command is refused.
+- **Sharing.** Opening a device again, from any chat, reuses its server, and
+  its tab when you opened it from the same terminal or chat. That also signs
+  the tab in again, as it may need after Sheprd restarts.
+- **Ending.** `stop` ends the live view and leaves the simulator running. It
+  also ends by itself when the simulator shuts down. Closing the tab does not
+  end it. If nothing could show the page, a server just started is stopped.
+- **Device Hub, on Xcode 27 with iOS 27.** Taps, swipes, and typing work while
+  Device Hub is closed. Opening a simulator in Device Hub disconnects all three
+  for that simulator, even with its window in the background; others keep
+  working. To get them back, quit Device Hub, which can shut down running
+  simulators, and restart the simulator before opening it here again.
+
+Exits 4 when there is nothing to list or stop, 5 for an unknown device, 7 when
+the page did not answer within three minutes, and 8 off a Mac or without
+Xcode, `node`, or `npm`. This is separate from
+[watching a simulator from a phone](mobile-devices.md).
+
 ### Standalone VM broker over MCP
 
 For a client that only needs virtual machines, run the broker service and
@@ -769,7 +827,8 @@ open "$HOME/Applications/Sheprd Host Sharing.app"
    do not give it a key. When upgrading from a plain HTTP preview, remove the
    old URL and revoke its keys before creating replacements.
 2. Name each agent locally and create a separate key for it (up to eight).
-   **Ask every session** and **View main display** are the defaults.
+   **Ask every session** and **View main display** are the defaults. The
+   helper keeps the access you chose last until you close it.
    **Trust for one hour** allows reconnections without approval for an hour
    after starting sharing. Both modes use temporary keys.
    **Until revoked** saves that agent’s access across launches. For example,
@@ -831,7 +890,9 @@ After `host_request` it has three tools:
 **Stop sharing** disconnects everyone and discards all temporary keys.
 Use the red menu bar control or the selected iPhone. Detected local input
 during an active session that views or controls the display also stops
-sharing, as do locking the Mac, sleep and closing the window. The VM broker is independent. Relaunching the helper
+sharing, as do locking the Mac, sleep and closing the window. When you
+allow a session that only views on this Mac, moving the pointer does not
+count for the first five seconds. The VM broker is independent. Relaunching the helper
 leaves sharing off until you confirm **Start sharing** on the Mac. That
 enables all listed keys again, including saved agents.
 
@@ -1549,6 +1610,24 @@ sheprd secret remove NAME [--worktree]
 Their JSON objects contain `held`, `entries` and `events` respectively.
 For example, `sheprd secret log --from "My phone" --since 1767225600 --json`
 lists that phone's events since the start of 2026 UTC.
+
+### Commit signing key
+
+```sh
+sheprd signing [status]
+sheprd signing open
+```
+
+- `status` prints the public half of the [key agents sign commits
+  with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
+  computer stands to it. With `--json`, `public` is null when there is no key,
+  and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
+  `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  whether the private key is or may be there (`kept`), and its `protection`
+  (`tpm`, `keyring`, `keychain` or null).
+- `open` opens Settings > Vault, where the person creates, replaces or removes
+  the key, on one computer or all, and adds it to GitHub. No command does that for them, and none
+  prints the private key.
 
 ### Computer secrets on a headless host
 
