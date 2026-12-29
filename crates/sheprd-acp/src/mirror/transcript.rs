@@ -110,6 +110,7 @@ pub(crate) struct Source {
     path: PathBuf,
     pinned: Option<File>,
     stamp: Option<Stamp>,
+    cut: bool,
 }
 
 /// What a file looked like when it was last parsed. A file without a
@@ -146,6 +147,7 @@ impl Source {
             path,
             pinned: None,
             stamp: None,
+            cut: false,
         }
     }
 
@@ -156,6 +158,12 @@ impl Source {
             pinned: Some(file),
             ..Self::new(path, agent)
         }
+    }
+
+    /// Whether the last transcript read holds the log from its start. Its
+    /// `truncated` cannot say: a long message cut anywhere sets that too.
+    pub(crate) fn holds_start(&self) -> bool {
+        !self.cut
     }
 
     pub(crate) fn read(&mut self) -> Result<Option<Transcript>> {
@@ -198,8 +206,9 @@ impl Source {
             offset += skip as u64;
             bytes.drain(..skip);
         }
-        let transcript = parse(self.agent, &bytes, offset);
+        let (transcript, cut) = parse(self.agent, &bytes, offset);
         self.stamp = stamp;
+        self.cut = cut;
         Ok(Some(transcript))
     }
 }
@@ -231,6 +240,9 @@ fn text_block(block: &Value) -> bool {
 
 #[derive(Default)]
 struct Projection {
+    /// Whether the log's start is missing from the entries: the window, a
+    /// skipped record, or the entry limit left out what came first.
+    cut: bool,
     activity: tool_activity::Activity,
     answered: HashMap<QuestionKey, sheprd_chat_protocol::QuestionAnswer>,
     /// Claude Code's sub-agents and background shells in the log.
@@ -245,6 +257,23 @@ struct Projection {
 }
 
 impl Projection {
+    /// Notes a record too large to read. It may have been the first prompt
+    /// when no prompt came before it.
+    fn skipped(&mut self) {
+        self.transcript.truncated = true;
+        // A note Sheprd sent on its own is hidden later, so it is no prompt.
+        self.cut |= !self
+            .transcript
+            .entries
+            .iter()
+            .any(|entry| match &entry.kind {
+                EntryKind::User { text, .. } => {
+                    crate::context::split(text).is_none_or(|(_, words)| !words.is_empty())
+                }
+                _ => false,
+            });
+    }
+
     /// `text` cut to `limit` bytes, noting in the transcript when it was cut.
     fn clip(&mut self, text: &str, limit: usize) -> String {
         self.transcript.truncated |= text.len() > limit;
@@ -587,8 +616,11 @@ impl Projection {
     }
 }
 
-fn parse(agent: TranscriptAgent, bytes: &[u8], mut offset: u64) -> Transcript {
+/// The transcript of a log's `bytes`, which start at `offset`, and whether
+/// the log's start is missing from it.
+fn parse(agent: TranscriptAgent, bytes: &[u8], mut offset: u64) -> (Transcript, bool) {
     let mut projection = Projection {
+        cut: offset > 0,
         transcript: Transcript {
             agent: Agent::from(agent).display_name().to_owned(),
             read_only: true,
@@ -610,15 +642,17 @@ fn parse(agent: TranscriptAgent, bytes: &[u8], mut offset: u64) -> Transcript {
             TranscriptAgent::Claude => RECORD,
         };
         if line.len() > record_limit {
-            projection.transcript.truncated = true;
+            projection.skipped();
             continue;
         }
         let Ok(record) = serde_json::from_slice::<Value>(line) else {
-            projection.transcript.truncated |= line.len() > RECORD;
+            if line.len() > RECORD {
+                projection.skipped();
+            }
             continue;
         };
         if line.len() > RECORD && !codex_messages::image_record(&record) {
-            projection.transcript.truncated = true;
+            projection.skipped();
             continue;
         }
         let Some(base) = start
@@ -642,8 +676,9 @@ fn parse(agent: TranscriptAgent, bytes: &[u8], mut offset: u64) -> Transcript {
     if keep > 0 {
         transcript.entries.drain(..keep);
         transcript.truncated = true;
+        projection.cut = true;
     }
-    projection.transcript
+    (projection.transcript, projection.cut)
 }
 
 #[cfg(test)]

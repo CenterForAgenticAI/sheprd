@@ -1,6 +1,6 @@
 name: VM Menu Bar
 
-# Standalone Mac app (SheprdVMMenuBar.app) and MCP broker for driving
+# Standalone Mac app (Sheprd VM.app) and MCP broker for driving
 # up to 2 isolated Apple Virtualization macOS VMs without installing Sheprd.app.
 # Pull requests build, smoke-test, package, and upload an ad-hoc-signed archive;
 # merges to main (and manual dispatches on main) sign, notarize, attest, and
@@ -70,7 +70,7 @@ jobs:
     if: >-
       github.event.pull_request.draft != true &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui')
-    name: Build SheprdVMMenuBar.app (arm64)
+    name: Build Sheprd VM.app (arm64)
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
@@ -129,8 +129,8 @@ jobs:
             "target/$TARGET/release/sheprd-vm" \
             "target/$TARGET/release/MachineAgent.img" \
             dist/preview
-          archive="dist/SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.zip"
-          ditto -c -k --sequesterRsrc --keepParent dist/preview/SheprdVMMenuBar.app "$archive"
+          archive="dist/Sheprd-VM-${VERSION}-arm64-apple-darwin.zip"
+          ditto -c -k --sequesterRsrc --keepParent "dist/preview/Sheprd VM.app" "$archive"
           (cd dist && shasum -a 256 "$(basename "$archive")" > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Upload standalone app artifact
@@ -138,7 +138,7 @@ jobs:
         with:
           name: sheprd-vm-menubar-macos-arm64
           path: |
-            dist/SheprdVMMenuBar-*.zip
+            dist/Sheprd-VM-*.zip
             dist/SHA256SUMS
           retention-days: 14
           if-no-files-found: error
@@ -162,7 +162,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.actor == 'penso' && github.triggering_actor == 'penso'
-    name: Sign, notarize, and publish SheprdVMMenuBar.app
+    name: Sign, notarize, and publish Sheprd VM.app
     runs-on: macos-15
     timeout-minutes: 45
     environment: release
@@ -206,20 +206,20 @@ jobs:
           MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
-          bash scripts/release/sign-vm-menubar.sh "$VERSION" unsigned/SheprdVMMenuBar.app dist
+          bash scripts/release/sign-vm-menubar.sh "$VERSION" "unsigned/Sheprd VM.app" dist
           (
             cd dist
             shasum -a 256 \
-              "SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.dmg" \
-              "SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.zip" > SHA256SUMS
+              "Sheprd-VM-${VERSION}-arm64-apple-darwin.dmg" \
+              "Sheprd-VM-${VERSION}-arm64-apple-darwin.zip" > SHA256SUMS
           )
           cat dist/SHA256SUMS
       - name: Attest signed standalone assets
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/SheprdVMMenuBar-${{ needs.build.outputs.version }}-arm64-apple-darwin.dmg
-            dist/SheprdVMMenuBar-${{ needs.build.outputs.version }}-arm64-apple-darwin.zip
+            dist/Sheprd-VM-${{ needs.build.outputs.version }}-arm64-apple-darwin.dmg
+            dist/Sheprd-VM-${{ needs.build.outputs.version }}-arm64-apple-darwin.zip
       - name: Publish standalone GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -227,14 +227,14 @@ jobs:
           set -euo pipefail
           tag="vm-menubar-v${VERSION}"
           short_sha="${TARGET_SHA:0:12}"
-          dmg="SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.dmg"
-          zip="SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.zip"
+          dmg="Sheprd-VM-${VERSION}-arm64-apple-darwin.dmg"
+          zip="Sheprd-VM-${VERSION}-arm64-apple-darwin.zip"
           notes=$(mktemp)
           trap 'rm -f "$notes"' EXIT
           {
             printf "Sheprd VM %s — standalone macOS menu bar app and MCP broker (\`%s\`).\n\n" "$VERSION" "$short_sha"
             printf "Manage up to 2 isolated Apple Silicon macOS VMs and expose them over stdio or authenticated loopback HTTP MCP (\`http://127.0.0.1:7475/mcp\`) without installing Sheprd.app.\n\n"
-            printf -- "- **Install:** Open \`%s\` and drag \`SheprdVMMenuBar.app\` to Applications (or unzip \`%s\`).\n" "$dmg" "$zip"
+            printf -- "- **Install:** Open \`%s\` and drag \`Sheprd VM.app\` to Applications (or unzip \`%s\`).\n" "$dmg" "$zip"
             printf -- "- **Requirements:** Apple Silicon Mac, macOS 14.2 or newer. No host Accessibility or Screen Recording permissions required.\n"
             printf -- "- **Guide:** <https://sheprd.org/vm/>\n"
             printf -- "- **Verify:** Check \`SHA256SUMS\` or run \`gh attestation verify\` against \`sheprd-labs/sheprd\`.\n"
@@ -250,3 +250,19 @@ jobs:
             "dist/${zip}" \
             dist/SHA256SUMS
           gh release edit "$tag" --draft=false
+
+  website:
+    needs: publish
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    name: Refresh sheprd.org/download/vm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Refresh website download redirects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"

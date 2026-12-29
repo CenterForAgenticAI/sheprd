@@ -112,7 +112,8 @@ asks for every prompt older than `before` in that file. The program answers the
 requesting connection with `ServerMessage::Outline { id, turns, gap }` followed by
 `Ack`: each prompt's entry id, the start of its text, and the start of its
 reply, oldest first, within `MAX_OUTLINE_TURNS` and `MAX_OUTLINE_SUMMARIES`.
-The ids are those `LoadHistory` pages bring. Prompts trimmed from the file, or
+The optional `personal` flag lets the ruler skip guest and automated messages
+even when their labels are truncated. The ids are those `LoadHistory` pages bring. Prompts trimmed from the file, or
 past the cap, are not named: `gap` counts each kind after the first,
 which is always kept, as each trimmed range in the file counts its prompts. Older programs reject it as they
 do `LoadHistory`.

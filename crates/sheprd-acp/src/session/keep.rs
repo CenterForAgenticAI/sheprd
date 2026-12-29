@@ -624,7 +624,13 @@ impl<R: FnMut(Update)> Session<R> {
             .keep
             .as_mut()
             .filter(|keep| keep.kept())
-            .and_then(|keep| keep.writer.outline_before(start, &exclude).ok())
+            .and_then(|keep| {
+                keep.writer
+                    .outline_before_with_briefs(start, &exclude, |text| {
+                        self.briefs.lookup(text).is_some()
+                    })
+                    .ok()
+            })
             .unwrap_or_default();
         self.send_to(
             conn,

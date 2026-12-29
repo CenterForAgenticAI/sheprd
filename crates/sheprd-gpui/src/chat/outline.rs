@@ -2,10 +2,12 @@
 //! names of them without sending their entries, so the timeline in the left
 //! gutter shows the whole conversation before any of it is paged back.
 
+use super::session::first_prompt::Fetch;
 use std::collections::BTreeMap;
 
 use sheprd_chat_protocol::{
-    ClientMessage, Command, CommandId, Entry, EntryId, EntryKind, OutlineGap, OutlineTurn, outline,
+    ClientMessage, Command, CommandId, Entry, EntryId, EntryKind, OutlineGap, OutlineTurn,
+    Transcript, outline,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -21,6 +23,8 @@ enum State {
 
 #[derive(Debug, Default)]
 pub(crate) struct Outline {
+    /// The first prompt's entry, fetched on its own.
+    pub(super) first: Fetch,
     /// What the program does not name after the first prompt.
     gap: Option<OutlineGap>,
     revision: u64,
@@ -31,6 +35,7 @@ pub(crate) struct Outline {
 impl Outline {
     /// Forgets everything: the conversation may be another one now.
     pub(super) fn clear(&mut self) {
+        self.first = Fetch::default();
         self.gap = None;
         self.turns.clear();
         self.state = State::Unknown;
@@ -39,6 +44,7 @@ impl Outline {
 
     /// The connection ended: a request without its answer is made again.
     pub(super) fn lost(&mut self) {
+        self.first.lost();
         if matches!(self.state, State::Asked(_)) {
             self.state = State::Unknown;
         }
@@ -80,11 +86,24 @@ impl Outline {
         if asked {
             self.state = State::Refused;
         }
-        asked
+        asked || self.first.refused(id)
     }
 
-    /// `entries` are about to lose those before `before`: their prompts stay.
-    pub(super) fn keep(&mut self, entries: &[Entry], before: EntryId) {
+    /// History pages carry entries without brief metadata. Keep the authorship
+    /// already reported for those entries by the saved outline.
+    pub(super) fn loaded(&self, transcript: &Transcript, entries: &[Entry]) -> Vec<OutlineTurn> {
+        outline::turns_with_briefs(entries, |id, _| {
+            transcript.brief(id).is_some()
+                || self
+                    .turns
+                    .get(&id)
+                    .is_some_and(|turn| turn.personal == Some(false))
+        })
+    }
+
+    /// The transcript is about to lose those before `before`: their prompts stay.
+    pub(super) fn keep(&mut self, transcript: &Transcript, before: EntryId) {
+        let entries = &transcript.entries;
         let end = entries.partition_point(|entry| entry.id < before);
         // A long turn drops many entries and no prompt.
         let Some(first) = entries[..end]
@@ -94,7 +113,7 @@ impl Outline {
             return;
         };
         self.turns.extend(
-            outline::turns(&entries[first..])
+            self.loaded(transcript, &entries[first..])
                 .into_iter()
                 .take_while(|turn| turn.id < before)
                 .map(|turn| (turn.id, turn)),
