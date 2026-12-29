@@ -254,6 +254,15 @@ impl<R: FnMut(Update)> Session<R> {
         self.budget_result(result, &caps)
     }
 
+    /// Whether the budget takes no prompt now, without a word of it to the
+    /// person.
+    pub(super) fn budget_paused(&self) -> bool {
+        let caps = self.budget.caps(self.config.harness);
+        self.budget.store.as_ref().is_some_and(|store| {
+            current(store).map_or(true, |account| caps.pause_reason(&account).is_some())
+        })
+    }
+
     pub(super) fn reserve_budget(&mut self) -> Result<(), Rejection> {
         let caps = self.budget.caps(self.config.harness);
         let usd = self.usd();

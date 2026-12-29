@@ -5,7 +5,7 @@ use super::*;
 use sheprd_chat_protocol::{EntryId, EntryKind, TurnEnd};
 
 #[cfg(not(unix))]
-pub(crate) fn send(_: &EndpointId, _: &str, _: &str, _: Until<'_>) -> Result<String> {
+pub(crate) fn send(_: &EndpointId, _: &str, _: Prompt<'_>, _: Until<'_>) -> Result<String> {
     Err(Error::UnsupportedPlatform)
 }
 
@@ -13,7 +13,7 @@ pub(crate) fn send(_: &EndpointId, _: &str, _: &str, _: Until<'_>) -> Result<Str
 pub(crate) fn send(
     endpoint: &EndpointId,
     key: &str,
-    text: &str,
+    prompt: Prompt<'_>,
     until: Until<'_>,
 ) -> Result<String> {
     let (stream, state) = connect_and_snapshot(&address_for(endpoint)?, endpoint.as_str(), until)?;
@@ -23,7 +23,7 @@ pub(crate) fn send(
     if !state.is_idle() || state.queued {
         return Err(Error::Busy);
     }
-    send_over(stream, endpoint, key, text, until)
+    send_over(stream, endpoint, key, prompt, until)
 }
 
 #[cfg(unix)]
@@ -31,15 +31,17 @@ fn send_over(
     mut stream: UnixStream,
     endpoint: &EndpointId,
     key: &str,
-    text: &str,
+    prompt: Prompt<'_>,
     until: Until<'_>,
 ) -> Result<String> {
     let id = CommandId::random();
-    let prompt = format!("[Automation task {}]\n{text}", id.0);
+    let by_hand = prompt.by_hand;
+    let prompt = format!("[Automation task {}]\n{}", id.0, prompt.text);
     let command = Command::BoundPrompt {
         endpoint: endpoint.clone(),
         key: key.into(),
         idle_only: true,
+        by_hand,
         text: prompt.clone(),
     };
     check_until(endpoint.as_str(), until)?;

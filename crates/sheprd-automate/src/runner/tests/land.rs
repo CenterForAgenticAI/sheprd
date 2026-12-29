@@ -140,6 +140,7 @@ impl Host {
             .unwrap();
         let job = Job {
             on_pr: false,
+            by_hand: false,
             hook: None,
             run,
             path,

@@ -270,7 +270,11 @@ fn a_steered_prompt_cannot_be_withdrawn_or_sent_now(cx: &mut TestAppContext) {
         })
         .collect();
     let waiting = transcript.queued[1].id;
-    transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 1 });
+    transcript.turn = Some(sheprd_chat_protocol::Turn {
+        started_ms: 1,
+        automated: false,
+        answered: false,
+    });
     transcript.session = Some(sheprd_chat_protocol::SessionInfo {
         restored_entries: Default::default(),
         can_steer: true,
