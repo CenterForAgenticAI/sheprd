@@ -28,6 +28,8 @@ mod pinned;
 mod pools;
 mod quic;
 mod races;
+#[cfg(feature = "client")]
+mod refusal_notices;
 mod relay;
 mod review;
 mod review2;

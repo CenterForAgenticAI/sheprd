@@ -184,6 +184,9 @@ final class AppModel {
     /// Something to tell the person once, such as a first prompt that
     /// did not go; the root view shows it and clears it.
     var notice: String?
+    /// IDs of the rows the person confirmed closing, until each row leaves
+    /// the lists or its computer refuses (`close`).
+    var closing: Set<CloseTarget.ID> = []
     /// New workspaces computers are making in the background.
     var creations: [PendingCreation] = []
     var unsentIssuePrompts: [UnsentIssuePrompt] = []
@@ -198,6 +201,22 @@ final class AppModel {
     /// until they come back, for as long as the app runs.
     var draftContext: [PaneKey: [DraftContext]] = [:]
     @ObservationIgnored var drafts: [PaneKey: ComposerDraft] = [:]
+
+    /// Puts a prompt that was not sent back in its chat's message box, with
+    /// the reason. Once no screen shows the chat, it joins the saved draft,
+    /// which outlives the chat's store and the app.
+    func giveBack(_ text: String, to store: ChatStore, because failure: String) {
+        let key = store.key
+        guard fleet.chatViewers[key] == nil, !fleet.demo else {
+            store.components.offer(text, because: failure)
+            return
+        }
+        var saved = fleet.cache.draft(key.device, pane: key.pane) ?? Cache.Draft(text: "", pictures: [])
+        saved.text = [drafts[key]?.text ?? saved.text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        drafts[key]?.text = saved.text
+        fleet.save(draft: saved, for: key)
+    }
+
     /// The agent message whose suggested next message (`NextStep`) each
     /// chat's composer no longer offers: dismissed, edited, or sent. Kept
     /// for as long as the app runs.

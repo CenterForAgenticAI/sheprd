@@ -4,6 +4,7 @@ mod batch;
 mod capacity;
 mod cloud;
 pub(super) mod exec;
+mod metrics;
 mod text;
 
 pub(super) use text::{bytes, update_batch};
@@ -22,6 +23,7 @@ use crate::{
     },
 };
 pub(super) use capacity::capacity;
+pub(super) use metrics::metrics;
 
 /// No pull request: said on stderr, exiting [`super::exit::NOTHING`].
 fn no_pr(note: Option<String>) -> crate::Result<Output> {
@@ -33,6 +35,22 @@ fn no_pr(note: Option<String>) -> crate::Result<Output> {
     .nothing())
 }
 
+/// `pr calls`: read from this computer's own log, so no app need run.
+fn github_calls(hours: usize) -> crate::Result<Output> {
+    use sheprd_client::github_calls;
+    let since = github_calls::now_ms().saturating_sub(hours as u64 * 60 * 60 * 1000);
+    let totals = match github_calls::directory() {
+        Some(dir) => github_calls::totals(&dir, since)?,
+        None => Vec::new(),
+    };
+    let output = Output::data(text::github_calls(&totals, hours), &totals)?;
+    Ok(if totals.is_empty() {
+        output.nothing()
+    } else {
+        output
+    })
+}
+
 pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output> {
     if let PrCommand::Review {
         url,
@@ -42,6 +60,9 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
     {
         return pr_review(url, branch, service, context);
     }
+    if let PrCommand::Calls { hours } = command {
+        return github_calls(hours);
+    }
     let op = match command {
         PrCommand::Status | PrCommand::Checks => HostOp::Pr,
         PrCommand::Comments => HostOp::PrComments,
@@ -50,7 +71,7 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         PrCommand::Quota => HostOp::PrQuota,
         PrCommand::Merge => HostOp::PrMerge,
         PrCommand::Queue(change) => HostOp::PrQueue { change },
-        PrCommand::Review { .. } => unreachable!(),
+        PrCommand::Calls { .. } | PrCommand::Review { .. } => unreachable!(),
     };
     match context.call(Request::Host, op)? {
         Response::Host {

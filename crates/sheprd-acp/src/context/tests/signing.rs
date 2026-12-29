@@ -3,8 +3,9 @@ use sheprd_chat_protocol::{Device, Origin, Via};
 
 const GUIDE: &str = "How commits are signed here.\n";
 
-fn context(signing: Option<&'static str>) -> Context {
-    Context::new(Prompts::default(), Facts::default(), Told::default()).with_signing(signing)
+fn context(signing: Option<&str>) -> Context {
+    Context::new(Prompts::default(), Facts::default(), Told::default())
+        .with_signing(signing.map(Into::into))
 }
 
 #[test]

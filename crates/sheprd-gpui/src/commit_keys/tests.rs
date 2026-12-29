@@ -108,6 +108,7 @@ fn started(
     cx.update(|cx| {
         cx.set_global(CommitKeys::new(
             Some(root.join("app")),
+            Some(root.join(HERE)),
             keeper,
             fake.clone(),
         ));
@@ -444,4 +445,44 @@ fn the_original_leaves_this_computers_copy_its_private_folder() {
     };
     assert_eq!(copy.take(&offer, 20).unwrap(), made);
     assert!(copy.sign(b"x").unwrap().is_some());
+}
+
+/// What cannot be read may be a key in use, which only the person replaces.
+#[gpui::test]
+fn a_first_key_waits_until_the_old_record_is_read(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let keeper = Arc::new(Memory::default());
+    Store::new(app.clone(), keeper.clone())
+        .create("a", 10)
+        .unwrap();
+    std::fs::write(app.join(commit_key::RECORD), "not a record").unwrap();
+    cx.update(|cx| {
+        let carrier = Arc::new(Shell);
+        cx.set_global(CommitKeys::new(Some(app), None, keeper, carrier));
+        assert_eq!(CommitKeys::create_unless_made(cx), Err(NotFirst::Busy));
+        CommitKeys::start(cx);
+    });
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(CommitKeys::create_unless_made(cx), Err(NotFirst::Unread)));
+}
+
+/// This app made none, but another computer's did and sent it here.
+#[gpui::test]
+async fn a_key_from_another_computer_is_not_replaced_by_a_first_one(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    let theirs = fake.store(HERE).create("other", 10).unwrap();
+    let first = cx.update(CommitKeys::create_first).await;
+    assert_eq!(first, Err(NotFirst::Exists));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| CommitKeys::public(cx)), None);
+    assert!(fake.offered().is_empty());
+    assert_eq!(fake.store(HERE).held().unwrap(), Some(theirs));
+
+    let record = root.path().join(HERE).join(commit_key::RECORD);
+    std::fs::write(record, "not a record").unwrap();
+    let first = cx.update(CommitKeys::create_first).await;
+    assert_eq!(first, Err(NotFirst::Unread));
 }

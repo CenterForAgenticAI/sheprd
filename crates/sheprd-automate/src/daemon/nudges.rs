@@ -1,7 +1,7 @@
 //! Sending nudges on: to this daemon's own `on_pr`, and to the desktop app
 //! and the chats through the file they look at (`docs/webhooks-plan.md`).
 
-use super::{Daemon, prs::Polls};
+use crate::daemon::{Daemon, prs::Polls};
 use sheprd_chat_protocol::nudge::{self, Kind, Nudge};
 
 impl Daemon<'_> {
@@ -15,7 +15,9 @@ impl Daemon<'_> {
         let Some(rail) = &self.paths.worktree_rail else {
             return;
         };
-        let now_ms = u64::try_from(now).unwrap_or_default().saturating_mul(1_000);
+        // The scheduler uses seconds, but a shared answer from earlier in
+        // this same second can already be stale.
+        let now_ms = sheprd_chat_protocol::github_calls::now_ms();
         if let Err(error) = nudge::publish(&nudge::dir_beside(rail), due, now_ms) {
             self.log
                 .warn(format!("webhooks: could not pass nudges on: {error}"));

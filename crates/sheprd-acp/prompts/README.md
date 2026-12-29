@@ -29,8 +29,9 @@ Where a paired device signs for this computer (Commit Signing in the app's
 Settings), a short note follows the place's text and replaces that part of
 it: commit as usual, waiting up to 10 minutes. Where the agents' own key
 signs (Settings > Vault), the note says that nothing waits for a person, and
-where that key cannot be kept, that commits are unsigned. They are `GUIDE`,
-`KEY_GUIDE` and `ELSEWHERE_GUIDE` in
+where that key cannot be kept, that commits are unsigned. With no key at all,
+it says when to offer one and that `sheprd signing create` makes it once the
+person agrees. They are `GUIDE`, `KEY_GUIDE`, `ELSEWHERE_GUIDE` and `missing` in
 `crates/sheprd-acp/src/signing.rs`, not templates, as they have to match what
 the signing helper does.
 

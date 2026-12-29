@@ -4,11 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.sheprd.model.AgentSort
 import org.sheprd.model.ComputerTags
 import org.sheprd.model.DemoData
 import org.sheprd.model.Home
-import org.sheprd.model.PaneKey
+import org.sheprd.model.nested
+import org.sheprd.model.unreadPanes
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
@@ -26,17 +26,19 @@ class OnlineAgentsTests {
         )
         val workspace = home.workspaces.first().copy(
             chats = listOf(Home.ChatRow("c", "tab", "Unread", unread = true), Home.ChatRow("r", "read", "Read")),
-            terminals = listOf(terminal, terminal.copy(tab = "unknown", agent = terminal.agent?.copy(pane = null))),
+            terminals = listOf(terminal, terminal.copy(
+                tab = "unknown", agent = terminal.agent?.copy(pane = null),
+                panes = listOf(Home.TerminalRow.Pane("shell")),
+            )),
         )
         val shared = home.copy(workspaces = listOf(workspace))
         val fleet = FleetUiState(machines = listOf(studio, laptop).map { MachineState(it, home = shared) })
-        fun targets(tag: String) = unreadTargets(AgentSort.organize(
-            AgentSort.PRIORITY,
-            fleet.chatItems.filter { ComputerTags.matches(it.computer.tags, tag) },
+        fun targets(tag: String) = unreadPanes(
+            fleet.chatItems.filter { ComputerTags.matches(it.computer.tags, tag) }.nested(),
             fleet.agentTerminals.filter { ComputerTags.matches(it.computer.tags, tag) },
-        ))
-        assertEquals(setOf(PaneKey(laptop.device, "c"), PaneKey(laptop.device, "p")), targets("home"))
-        assertEquals(setOf(PaneKey(studio.device, "c"), PaneKey(studio.device, "p")), targets("work"))
+        )
+        assertEquals(mapOf(laptop.device to listOf("c", "p")), targets("home"))
+        assertEquals(mapOf(studio.device to listOf("c", "p")), targets("work"))
     }
 
     @Test

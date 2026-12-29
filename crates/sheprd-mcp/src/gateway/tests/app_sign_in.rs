@@ -1,11 +1,11 @@
 //! A person's own OAuth app: signing in as itself, keeping its secret, and
 //! asking for more scopes.
-use super::{
+use crate::client::{ClientAuth, SavedCredential};
+use crate::gateway::tests::{
     auth_types::config,
     http::{Http, Reply, Request, mcp, reply},
     *,
 };
-use crate::client::{ClientAuth, SavedCredential};
 use secrecy::{ExposeSecret, SecretString};
 use std::{
     sync::{
@@ -41,6 +41,32 @@ fn secret(value: &str) -> SecretString {
 fn token(name: &str) -> Reply {
     reply(200, json!({"access_token":name,"expires_in":1200}))
 }
+// A listing can return before OAuth and discovery finish. Like a subscribed
+// client, ask again only when the gateway announces a change.
+fn assert_search_available(handler: &mut impl Handler) {
+    let start = Instant::now();
+    loop {
+        let revision = handler.tools_revision();
+        let tools = handler.tools();
+        if !tools.is_empty() {
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0].name, "issues__search");
+            return;
+        }
+        while handler.tools_revision() == revision {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "no tool discovery notification"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "search was not discovered"
+        );
+    }
+}
+
 fn call(handler: &mut impl Handler) -> serde_json::Value {
     handler
         .call_value(Call {
@@ -132,7 +158,7 @@ fn an_app_signs_in_as_itself_and_replaces_a_rejected_token_once_per_request() {
 
     let host = Host::new(cfg.clone());
     let mut handler = host.handler("codex".into(), root.path().into());
-    assert_eq!(handler.tools().len(), 1);
+    assert_search_available(&mut handler);
     // The second token works, but the reply repeats the client secret.
     let refused = call(&mut handler);
     assert_eq!(refused["isError"], true);
@@ -521,7 +547,7 @@ fn a_server_that_needs_more_access_gets_one_more_sign_in() {
     assert!(!cfg.signed_in(&r).unwrap());
     assert!(cfg.needs_access(&r).unwrap());
     // The token still lists tools, and a renewed one still needs more access.
-    assert_eq!(handler.tools().len(), 1);
+    assert_search_available(&mut handler);
     let used = cfg.credential(&r, None).unwrap().unwrap();
     cfg.credential(&r, Some(TokenId::of(&used))).unwrap();
     assert!(!cfg.signed_in(&r).unwrap());

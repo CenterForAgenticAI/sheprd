@@ -60,17 +60,24 @@ fn duplicate_logins_keep_a_whole_recent_observation_and_the_longest_pause(cx: &m
                 remaining: 0,
                 reset: Some(reset),
             };
-            for newer in [
-                Quota {
-                    used: 5001,
-                    ..older
-                },
-                Quota {
-                    used: 10,
-                    remaining: 4990,
-                    reset: Some(reset + chrono::TimeDelta::hours(1)),
-                    ..older
-                },
+            // The allowance being refused shows, though another began later.
+            for (newer, shown) in [
+                (
+                    Quota {
+                        used: 5001,
+                        ..older
+                    },
+                    5001,
+                ),
+                (
+                    Quota {
+                        used: 10,
+                        remaining: 4990,
+                        reset: Some(reset + chrono::TimeDelta::hours(1)),
+                        ..older
+                    },
+                    5000,
+                ),
             ] {
                 for reverse in [false, true] {
                     let mut main = crate::github::Auth::connected_fixture();
@@ -83,7 +90,7 @@ fn duplicate_logins_keep_a_whole_recent_observation_and_the_longest_pause(cx: &m
                     let [account] = observed.as_slice() else {
                         panic!("duplicate login was not merged")
                     };
-                    assert_eq!(account.quota, Some(newer));
+                    assert_eq!(account.quota.map(|quota| quota.used), Some(shown));
                     assert!(
                         account
                             .retry_after_seconds

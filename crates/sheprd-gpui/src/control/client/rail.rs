@@ -8,7 +8,7 @@ use crate::{
     },
     cli::control::{ChatRailCommand, PanelSource, RailTarget},
 };
-use sheprd_chat_protocol::{RailError, RailPanel, rail::MAX_PANEL_BYTES};
+use sheprd_chat_protocol::{RailError, RailPanel, prs_ready::State, rail::MAX_PANEL_BYTES};
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -53,6 +53,7 @@ impl Place {
 pub(super) fn rail(command: ChatRailCommand, json: bool) -> crate::Result<Output> {
     match command {
         ChatRailCommand::Run(run) => super::chat::chat_rail_run(&run, json),
+        ChatRailCommand::PrsReady { state, urls, pane } => prs_ready(state, urls, pane),
         ChatRailCommand::List { target } => list(&Place::of(target)?),
         ChatRailCommand::Upsert { panel, target } => {
             // Read before the chat is looked for, so bad JSON says so.
@@ -64,6 +65,24 @@ pub(super) fn rail(command: ChatRailCommand, json: bool) -> crate::Result<Output
         }
         ChatRailCommand::Remove { id, target } => remove(&Place::of(target)?, &id),
     }
+}
+
+fn prs_ready(state: State, urls: Vec<String>, pane: Option<String>) -> crate::Result<Output> {
+    let place = Place::of(RailTarget {
+        pane,
+        ..RailTarget::default()
+    })?;
+    let (Place::Chat(chat) | Place::WorktreeChat(chat) | Place::WorktreeDir(chat)) = place;
+    rail_cli::set_prs_ready(&chat, state, urls)?;
+    let text = match state {
+        State::On => {
+            "The Get PRs ready panel shows in the chat's right sidebar and follows its pull requests on its \
+             own. Run `sheprd chat rail prs-ready done` when they are ready, or `stop` to end it."
+        }
+        State::Done => "Marked done; the pull requests are no longer watched",
+        State::Stopped => "Stopped; the pull requests are no longer watched",
+    };
+    Output::data(text, &serde_json::json!({ "prs_ready": state }))
 }
 
 fn list(place: &Place) -> crate::Result<Output> {

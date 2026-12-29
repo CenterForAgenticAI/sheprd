@@ -11,6 +11,12 @@ socket. The chat recomputes the approved identity immediately before
 acceptance. Only a definite `WatchBusy` refusal allows a watch to retry.
 There is no fallback to an ordinary prompt on older programs.
 
+To deliver a notice without interrupting the running turn, a client sends
+`Command::Prompt` followed by `Command::SteerIfReady` with the prompt's ID.
+The chat checks whether the agent can take the notice now. If it can't, or
+an older chat rejects the second command, the notice stays queued. Only
+an explicit `Command::SendNow` can interrupt the turn to send it.
+
 ## Model
 
 `Transcript` is the whole conversation a client draws: entries (user, agent,

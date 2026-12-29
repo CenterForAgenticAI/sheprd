@@ -154,24 +154,29 @@ class WebsiteTests(unittest.TestCase):
         connect = re.search(r"connect-src ([^;]*)", policy).group(1).split()
         self.assertEqual(connect, ["https://api.digitalocean.com", "https://raw.githubusercontent.com", "https://*.sslip.io"])
 
-    def test_vm_share_card_uses_the_vm_artwork(self):
-        page = (WEBSITE / "vm/index.html").read_text()
-        images = re.findall(r'<meta property="og:image" content="([^"]+)"', page)
-        self.assertEqual(len(images), 1)
-        self.assertRegex(images[0], r"^https://sheprd\.org/assets/vm-social\.png\?v=\d+$")
-        self.assertEqual(re.findall(r'<meta name="twitter:image" content="([^"]+)"', page), images)
-        png = (WEBSITE / "assets/vm-social.png").read_bytes()
-        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
-        width, height = struct.unpack(">II", png[16:24])
-        self.assertEqual((width, height), (1200, 600))
-        self.assertIn(f'<meta property="og:image:width" content="{width}">', page)
-        self.assertIn(f'<meta property="og:image:height" content="{height}">', page)
+    def test_product_share_cards_use_versioned_page_artwork(self):
+        for slug in ("relay", "vm"):
+            with self.subTest(page=slug):
+                page = (WEBSITE / slug / "index.html").read_text()
+                images = re.findall(r'<meta property="og:image" content="([^"]+)"', page)
+                self.assertEqual(len(images), 1)
+                self.assertRegex(images[0], rf"^https://sheprd\.org/assets/{slug}-social\.png\?v=\d+$")
+                self.assertEqual(re.findall(r'<meta name="twitter:image" content="([^"]+)"', page), images)
+                alt = re.findall(r'<meta property="og:image:alt" content="([^"]+)"', page)
+                self.assertEqual(len(alt), 1)
+                self.assertEqual(re.findall(r'<meta name="twitter:image:alt" content="([^"]+)"', page), alt)
+                png = (WEBSITE / f"assets/{slug}-social.png").read_bytes()
+                self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+                width, height = struct.unpack(">II", png[16:24])
+                self.assertEqual((width, height), (1200, 600))
+                self.assertIn(f'<meta property="og:image:width" content="{width}">', page)
+                self.assertIn(f'<meta property="og:image:height" content="{height}">', page)
 
-    def test_vm_standalone_page_is_static_and_linked_from_homepage(self):
+    def test_vm_standalone_page_is_self_contained_and_linked_from_homepage(self):
         """sheprd.org/vm documents standalone Sheprd VM.app installs with
-        no scripts or inline styles and is linked from the homepage install section."""
+        no inline scripts or styles and is linked from the homepage install section."""
         page = (WEBSITE / "vm/index.html").read_text()
-        self.assertNotIn("<script", page)
+        self.assertEqual(re.findall(r"<script.*", page), ['<script src="/assets/download.js" defer></script>'])
         self.assertNotIn("style=", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml", page)
@@ -180,7 +185,7 @@ class WebsiteTests(unittest.TestCase):
         rule = (WEBSITE / "_headers").read_text().split("\n/vm/*\n", 1)[1].split("\n\n", 1)[0]
         policy = re.search(r"Content-Security-Policy: (.*)", rule).group(1)
         self.assertIn("default-src 'none'", policy)
-        self.assertNotIn("script-src", policy)
+        self.assertIn("script-src 'self';", policy)
         self.assertIn("media-src 'self'", policy)
         for path in re.findall(r'(?:src|poster)="(/assets/[^"]+)"', page):
             with self.subTest(asset=path):
@@ -193,6 +198,24 @@ class WebsiteTests(unittest.TestCase):
         for slug in ("vm", "vm-zip"):
             self.assertIn(f'href="/download/{slug}"', page)
         self.assertIn('href="/relay/"', get_section)
+
+    def test_vm_downloads_and_film_give_feedback(self):
+        """Every download button can say "Downloading…", and the film has sound."""
+        page = (WEBSITE / "vm/index.html").read_text()
+        buttons = re.findall(r'<a class="btn[^>]*href="/download/.*', page)
+        self.assertEqual(len(buttons), 4)
+        for button in buttons:
+            self.assertIn('class="dl-label"', button)
+        self.assertNotIn(" muted", page)
+        self.assertIn('<track kind="captions"', page)
+        self.assertNotIn("no sound", page)
+
+    def test_website_changes_do_not_build_or_release_the_vm_app(self):
+        """The site deploys on its own; a page edit must not publish a new .dmg."""
+        workflow = (ROOT / ".github/workflows/vm-menubar.yml").read_text()
+        triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(triggers.count("paths:"), 2)
+        self.assertNotIn("website/", triggers)
 
     def test_deploy_fetches_the_videos_from_git_lfs(self):
         """Without LFS files, the site would serve a text pointer as the film."""

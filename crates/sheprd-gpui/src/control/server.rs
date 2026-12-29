@@ -365,6 +365,10 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Remote(_)
             | Request::Fleet(_)
             | Request::Secret(_)
+            | Request::Signing(super::protocol::Call {
+                op: super::protocol::signing::SigningOp::Create,
+                ..
+            })
             | Request::Phone(_)
             | Request::Share(_)
             | Request::Display(_)
@@ -427,7 +431,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Remote(call) => remote::serve(call, incoming, &mut state.watches, cx),
         Request::Fleet(call) => fleet::serve(call, incoming, &mut state.watches, cx),
         Request::Secret(call) => secret::serve(call, incoming, &mut state.watches, cx),
-        Request::Signing(call) => incoming.respond(signing::serve(call, cx)),
+        Request::Signing(call) => signing::serve(call, incoming, &mut state.watches, cx),
         Request::Phone(call) => phone::serve(call, incoming, &mut state.watches, cx),
         Request::Share(call) => share::serve(call, incoming, &mut state.watches, cx),
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),

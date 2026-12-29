@@ -104,7 +104,7 @@ fn a_request_dropped_after_it_was_sent_is_an_error_not_a_retry() {
 }
 
 #[test]
-fn only_work_and_new_chats_are_relayed() {
+fn only_work_new_chats_and_the_signing_page_are_relayed() {
     assert!(relayed(&chat(new_chat())).is_some());
     assert!(relayed(&chat(ChatOp::Status)).is_none());
     let work = Request::Work(Call {
@@ -112,6 +112,15 @@ fn only_work_and_new_chats_are_relayed() {
         op: WorkOp::Tabs {},
     });
     assert_eq!(relayed(&work).unwrap().operation, WorkOp::Tabs {});
+    let signing = |op| {
+        let caller = Caller::default();
+        relayed(&Request::Signing(Call { caller, op })).map(|asked| asked.operation)
+    };
+    for op in [SigningOp::Create, SigningOp::Open] {
+        assert_eq!(signing(op), Some(WorkOp::SigningOpen {}));
+    }
+    // It names the other computers.
+    assert_eq!(signing(SigningOp::Status), None);
 }
 
 #[test]
