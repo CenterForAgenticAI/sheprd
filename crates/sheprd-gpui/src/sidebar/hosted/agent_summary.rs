@@ -363,6 +363,13 @@ fn transcript_activity(transcript: &Transcript, status: AgentStatus) -> Option<S
         return Some(fl!("chat-needs-input"));
     }
 
+    if transcript.asleep {
+        let frozen = fl!("chat-status-frozen");
+        return Some(match idle_turn_summary(transcript) {
+            Some(last) => format!("{frozen} · {last}"),
+            None => frozen,
+        });
+    }
     idle_turn_summary(transcript)
 }
 
