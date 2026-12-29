@@ -145,6 +145,18 @@ internal fun FleetUiState.agentListing(onlineOnly: Boolean): FleetUiState {
     return copy(machines = machines.filter { it.status == MachineLinkState.ONLINE })
 }
 
+/** Count and mark the same filtered panes. A terminal without an identified agent
+ * pane cannot be marked safely by falling back to the focused shell. */
+internal fun unreadTargets(sections: List<AgentSort.Section>): Set<PaneKey> = buildSet {
+    for (section in sections) for (row in section.items) {
+        if (!row.unread) continue
+        when (row) {
+            is HomeRow.Chat -> add(row.item.key)
+            is HomeRow.AgentTerminal -> row.item.agent?.pane?.let { add(PaneKey(row.computer.device, it)) }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -247,7 +259,7 @@ fun HomeScreen(
     val offlineDevices = remember(state.machines) { state.offlineDevices() }
     val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
     LaunchedEffect(state.machines, selectedTag, selectedDevice) {
-        selectedTag = allTags.firstOrNull { it.equals(selectedTag, ignoreCase = true) }
+        selectedTag = ComputerTags.active(allTags, selectedTag)
         val selected = state.machines.firstOrNull { it.computer.device == selectedDevice }
         if (selected == null || !ComputerTags.matches(selected.computer.tags, selectedTag)) selectedDevice = null
     }
@@ -319,9 +331,8 @@ fun HomeScreen(
         AgentSort.organize(settings.agentSort, filteredChats, filteredAgents)
     }
 
-    val unreadCount = remember(listing.chatItems, listing.agentTerminals) {
-        listing.chatItems.count { it.unread && it.inboxFolder == InboxFolder.ACTIVE } + listing.agentTerminals.count { it.unread }
-    }
+    val unread = remember(sections) { unreadTargets(sections) }
+    val unreadCount = unread.size
 
     inbox?.let { request ->
         val groups = if (request.folder == InboxFolder.ACTIVE) {
@@ -458,8 +469,8 @@ fun HomeScreen(
                                     leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = {
                                         showFilterMenu = false
-                                        listing.chatItems.filter { it.unread && it.inboxFolder == InboxFolder.ACTIVE }.groupBy { it.computer.device }.forEach { (dev, list) ->
-                                            fleet.setRead(dev, list.map { it.chat.pane }, true)
+                                        unread.groupBy({ it.device }, { it.pane }).forEach { (device, panes) ->
+                                            fleet.setRead(device, panes, true)
                                         }
                                     },
                                 )

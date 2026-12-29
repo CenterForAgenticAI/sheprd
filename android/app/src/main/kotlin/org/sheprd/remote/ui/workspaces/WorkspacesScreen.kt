@@ -247,7 +247,7 @@ internal fun WorkspacesScreen(
     var seenDevices by remember { mutableStateOf(state.machines.map { it.computer.device }.toSet()) }
     LaunchedEffect(state.machines) {
         selectedTag = if (tagHidesNewComputer(selectedTag, seenDevices, state.machines)) null
-        else allTags.firstOrNull { it.equals(selectedTag, ignoreCase = true) }
+        else ComputerTags.active(allTags, selectedTag)
         seenDevices = state.machines.map { it.computer.device }.toSet()
     }
     val machines = remember(state.machines, selectedTag) {
@@ -437,10 +437,10 @@ internal fun WorkspacesScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                         ) {
-                            item(key = "tag-all") {
+                            item(key = tagChipKey(null)) {
                                 FilterChip(selected = selectedTag == null, onClick = { selectedTag = null }, label = { Text("All") })
                             }
-                            items(allTags, key = { it }) { tag ->
+                            items(allTags, key = { tagChipKey(it) }) { tag ->
                                 FilterChip(
                                     selected = selectedTag == tag,
                                     onClick = { selectedTag = if (selectedTag == tag) null else tag },

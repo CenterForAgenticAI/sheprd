@@ -4,14 +4,41 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.sheprd.model.AgentSort
+import org.sheprd.model.ComputerTags
 import org.sheprd.model.DemoData
 import org.sheprd.model.Home
+import org.sheprd.model.PaneKey
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.data.UserSettings
 
 class OnlineAgentsTests {
+    @Test
+    fun markAllReadFollowsTheFilteredChatsAndTerminalAgents() {
+        val studio = DemoData.studio.copy(tags = listOf("Work"))
+        val laptop = DemoData.laptop.copy(tags = listOf("home"))
+        val home = requireNotNull(DemoData.home(studio.device))
+        val terminal = Home.TerminalRow(
+            tab = "agent", label = "Agent", panes = listOf(Home.TerminalRow.Pane("p")),
+            agent = Home.TerminalRow.DetectedAgent(pane = "p", unread = true),
+        )
+        val workspace = home.workspaces.first().copy(
+            chats = listOf(Home.ChatRow("c", "tab", "Unread", unread = true), Home.ChatRow("r", "read", "Read")),
+            terminals = listOf(terminal, terminal.copy(tab = "unknown", agent = terminal.agent?.copy(pane = null))),
+        )
+        val shared = home.copy(workspaces = listOf(workspace))
+        val fleet = FleetUiState(machines = listOf(studio, laptop).map { MachineState(it, home = shared) })
+        fun targets(tag: String) = unreadTargets(AgentSort.organize(
+            AgentSort.PRIORITY,
+            fleet.chatItems.filter { ComputerTags.matches(it.computer.tags, tag) },
+            fleet.agentTerminals.filter { ComputerTags.matches(it.computer.tags, tag) },
+        ))
+        assertEquals(setOf(PaneKey(laptop.device, "c"), PaneKey(laptop.device, "p")), targets("home"))
+        assertEquals(setOf(PaneKey(studio.device, "c"), PaneKey(studio.device, "p")), targets("work"))
+    }
+
     @Test
     fun cachedChatsAndTerminalAgentsFollowTheirComputerLink() {
         val studio = DemoData.computers.first()

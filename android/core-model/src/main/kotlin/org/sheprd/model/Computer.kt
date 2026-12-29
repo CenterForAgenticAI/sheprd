@@ -81,8 +81,14 @@ object ComputerTags {
         .take(MAX_PER_COMPUTER)
         .toList()
 
+    /** Match by the same lowercased spelling used for deduplication and by the daemon. */
+    fun active(tags: List<String>, filter: String?): String? {
+        val wanted = filter?.lowercase() ?: return null
+        return tags.firstOrNull { it.lowercase() == wanted }
+    }
+
     fun matches(tags: List<String>, filter: String?): Boolean =
-        filter == null || tags.any { it.equals(filter, ignoreCase = true) }
+        filter == null || active(tags, filter) != null
 
     fun all(computers: List<Computer>): List<String> =
         computers.flatMap { it.tags }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }

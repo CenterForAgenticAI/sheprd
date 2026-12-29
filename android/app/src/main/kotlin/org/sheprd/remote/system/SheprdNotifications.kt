@@ -178,14 +178,7 @@ object SheprdNotifications {
                 .filter { it.kind != PermissionKind.ALLOW_ALWAYS }
                 .take(3)
                 .forEachIndexed { idx, opt ->
-                    val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-                        action = ACTION_ANSWER
-                        data = actionUri("answer", focus.computer.device, focus.chat.pane, idx)
-                        putExtra(EXTRA_DEVICE, focus.computer.device)
-                        putExtra(EXTRA_PANE, focus.chat.pane)
-                        putExtra(EXTRA_PERMISSION_ID, question.id)
-                        putExtra(EXTRA_OPTION_ID, opt.id)
-                    }
+                    val actionIntent = answerIntent(context, focus.computer.device, focus.chat.pane, question.id, opt.id)
                     val pi = PendingIntent.getBroadcast(
                         context,
                         (focus.key.hashCode() * 31) + idx,
@@ -333,14 +326,7 @@ object SheprdNotifications {
                 .filter { it.kind != PermissionKind.ALLOW_ALWAYS && it.kind != PermissionKind.REJECT_ALWAYS }
                 .take(3)
                 .forEachIndexed { idx, opt ->
-                    val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-                        action = ACTION_ANSWER
-                        data = actionUri("answer", deviceId, alert.pane, idx)
-                        putExtra(EXTRA_DEVICE, deviceId)
-                        putExtra(EXTRA_PANE, alert.pane)
-                        putExtra(EXTRA_PERMISSION_ID, perm.id)
-                        putExtra(EXTRA_OPTION_ID, opt.id)
-                    }
+                    val actionIntent = answerIntent(context, deviceId, alert.pane, perm.id, opt.id)
                     val pi = PendingIntent.getBroadcast(
                         context,
                         (notifId * 31) + idx,
@@ -415,7 +401,8 @@ object SheprdNotifications {
             context,
             requestCode,
             nextIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            // A replacement turn may offer different text in the same slot.
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Action.Builder(0, NextStep.actionTitle(text, index), nextPi)
             .setAuthenticationRequired(true)
@@ -443,6 +430,19 @@ object SheprdNotifications {
     fun cancelChatAlert(context: Context, deviceId: String, pane: String) {
         NotificationManagerCompat.from(context).cancel(actionUri("chat", deviceId, pane).toString(), alertNotificationId(deviceId, pane))
     }
+
+    /** A replacement question can put a different decision in the same button slot.
+     * Keep already displayed buttons bound to their original permission and option. */
+    private fun answerIntent(context: Context, device: String, pane: String, permission: Long, option: String) =
+        Intent(context, NotificationActionReceiver::class.java).apply {
+            action = ACTION_ANSWER
+            data = actionUri("answer", device, pane).buildUpon()
+                .appendPath(permission.toString()).appendPath(option).build()
+            putExtra(EXTRA_DEVICE, device)
+            putExtra(EXTRA_PANE, pane)
+            putExtra(EXTRA_PERMISSION_ID, permission)
+            putExtra(EXTRA_OPTION_ID, option)
+        }
 
     /** Extras alone cannot distinguish PendingIntents when request codes collide. */
     private fun actionUri(action: String, deviceId: String, pane: String, index: Int = 0): Uri =

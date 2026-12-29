@@ -52,3 +52,6 @@ internal val Computer.isServer: Boolean
  */
 internal fun tagHidesNewComputer(tag: String?, before: Set<String>, machines: List<MachineState>): Boolean =
     tag != null && machines.any { it.computer.device !in before && !ComputerTags.matches(it.computer.tags, tag) }
+
+/** The All chip must never share a Compose key with a tag from a computer. */
+internal fun tagChipKey(tag: String?): String = if (tag == null) "tag-all" else "tag:$tag"

@@ -20,7 +20,9 @@ internal class ComputerTagSync(
     private val send: suspend (String, Home.Tags) -> Home.Tags,
 ) {
     private val writes = OrderedRequests(scope)
-    private class Offer(val tags: Home.Tags) {
+
+    private class Offer(val tags: Home.Tags, val retry: Boolean) {
+        var reconcile = false
         var waiting: Computer? = null
         var newestHome: Home.Tags? = null
     }
@@ -55,6 +57,11 @@ internal class ComputerTagSync(
         when {
             remote.updatedMs > pc.tagsUpdatedMs -> apply(pc.adopt(remote))
             remote.updatedMs < pc.tagsUpdatedMs -> offer(pc)
+            remote.updatedMs > 0L && remote.tags != pc.tags -> {
+                // On equal timestamps the daemon keeps its stored value.
+                val authoritative = pc.adopt(remote)
+                if (pc != authoritative) apply(authoritative)
+            }
             pc.tagsUpdatedMs == 0L && pc.tags.isNotEmpty() -> {
                 val migrated = pc.copy(tags = ComputerTags.normalized(pc.tags), tagsUpdatedMs = 1)
                 apply(migrated)
@@ -76,14 +83,15 @@ internal class ComputerTagSync(
         if (!state.value.demoMode) writes.launch(pc.device) { save(pc) }
     }
 
-    private fun offer(pc: Computer) {
+    private fun offer(pc: Computer, retry: Boolean = false) {
         val tags = Home.Tags(pc.tags, pc.tagsUpdatedMs)
         val active = sending[pc.device]
         if (active != null) {
             if (active.tags != tags) active.waiting = pc
+            else active.reconcile = true
             return
         }
-        sending[pc.device] = Offer(tags)
+        sending[pc.device] = Offer(tags, retry)
         scope.launch {
             val answer = try {
                 send(pc.device, tags)
@@ -105,9 +113,16 @@ internal class ComputerTagSync(
         if (state.value.demoMode || pc.fingerprint != sent.fingerprint) return
         // A newer edit supersedes this response. Otherwise even a lower
         // timestamp is authoritative when the daemon corrected a fast clock.
-        if (next != null && pc.tagsUpdatedMs == next.tagsUpdatedMs) {
-            offer(next)
-        } else if (answer != null && pc.tagsUpdatedMs == sent.tagsUpdatedMs) {
+        if (next != null && pc.tagsUpdatedMs == next.tagsUpdatedMs && pc.tags == next.tags) {
+            offer(pc)
+            return
+        }
+        if (pc.tagsUpdatedMs != sent.tagsUpdatedMs || pc.tags != sent.tags) return
+        if (answer == null) {
+            // A reconnect may have asked for this edit while the previous
+            // connection was still failing. Coalesce those homes into one retry.
+            if (completed.reconcile && !completed.retry) offer(pc, retry = true)
+        } else {
             val newest = completed.newestHome?.takeIf { it.updatedMs > answer.updatedMs } ?: answer
             val updated = pc.adopt(newest)
             if (updated != pc) apply(updated)

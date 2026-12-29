@@ -58,11 +58,55 @@ class ComputerTagSyncTests {
         assertNull(link.copy(fingerprintPrefix = null).target(paired))
         assertNull(link.copy(fingerprintPrefix = first.fingerprint.hex.take(3)).target(paired))
         val prefix = second.fingerprint.hex.take(16)
-        val legacy = link.copy(fingerprintPrefix = prefix.lowercase())
+        val legacy = link.copy(fingerprintPrefix = prefix.lowercase(), device = null)
         assertEquals(PaneKey(second.device, "p"), legacy.target(paired))
         val collision = first.copy(fingerprint = Fingerprint(prefix + "0".repeat(48)))
         assertNull(legacy.target(listOf(collision, second)))
         assertEquals(PaneKey(second.device, "p"), link.target(listOf(collision, second)))
+    }
+
+    @Test fun linkSelectsThePairingThatReceivedItAndRequiresItsCertificate() {
+        val again = first.copy(device = "new/pairing+id")
+        val link = requireNotNull(ChatLink.parse(ChatLink.forChat(again, "p").toUriString()))
+        assertEquals(PaneKey(again.device, "p"), link.target(listOf(first, again)))
+        assertNull(link.target(listOf(first)))
+        assertNull(link.copy(fingerprintPrefix = first.fingerprint.hex.take(16)).target(listOf(again)))
+        assertNull(link.target(listOf(again.copy(fingerprint = second.fingerprint))))
+        val legacy = ChatLink(first.fingerprint.hex, first.name, "p")
+        assertNull(legacy.target(listOf(first, again)))
+        assertEquals(PaneKey(first.device, "p"), legacy.target(listOf(first)))
+    }
+
+    @Test fun reconnectDuringAFailingOfferRetriesTheCurrentEditOnlyOnce() = runBlocking {
+        val sent = mutableListOf<Home.Tags>()
+        lateinit var sync: ComputerTagSync
+        coroutineScope {
+            sync = ComputerTagSync(this, state, {}) { device, tags ->
+                sent += tags
+                if (sent.size <= 2) {
+                    repeat(3) { sync.home(device, Home.Tags(first.tags, first.tagsUpdatedMs)) }
+                }
+                throw java.io.IOException("Link lost")
+            }
+            sync.edit(first.device) { emptyList() }
+        }
+        assertEquals(2, sent.size)
+        assertEquals(sent.first(), sent.last())
+        assertTrue(paired.first().tags.isEmpty())
+    }
+
+    @Test fun serverWinsEqualEditTimesAndAnOldResponseCannotUndoIt() = runBlocking {
+        val saved = mutableListOf<Computer>()
+        lateinit var sync: ComputerTagSync
+        coroutineScope {
+            sync = ComputerTagSync(this, state, { saved += it }) { device, tags ->
+                sync.home(device, Home.Tags(listOf("desktop"), tags.updatedMs))
+                tags
+            }
+            sync.edit(first.device) { listOf("phone") }
+        }
+        assertEquals(listOf("desktop"), paired.first().tags)
+        assertEquals(paired.first(), saved.last())
     }
 
     @Test fun offlineEditRetriesOnReconnectAndAcceptsClockCorrection() = runBlocking {
@@ -178,6 +222,10 @@ class ComputerTagSyncTests {
         assertEquals(listOf("Home Lab"), ComputerTags.normalized(listOf(" Home  Lab ", "HOME lab", " ")))
         assertEquals(8, ComputerTags.normalized((1..10).map { it.toString() }).size)
         assertEquals(listOf("🦊".repeat(24)), ComputerTags.normalized(listOf("🦊".repeat(25))))
+        val distinct = ComputerTags.normalized(listOf("I", "ı"))
+        assertEquals(listOf("I", "ı"), distinct)
+        assertEquals("ı", ComputerTags.active(distinct, "ı"))
+        assertTrue(!ComputerTags.matches(listOf("I"), "ı"))
         assertEquals(listOf("work"), ComputerTags.all(listOf(first, second.copy(tags = listOf("Work")))))
     }
 }
