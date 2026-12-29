@@ -1098,12 +1098,14 @@ path or effective settings. General displays the shared file and reload control.
 Settings can also edit the files saved **on another host**: choose its tab above
 the pages (hosts that do not fit are listed under **more**), or **Settings…** in
 a host header's right-click menu, or run `sheprd ui settings --host HOST`. The pages then show
-that host's own `config-gpui.toml` and `config.toml`, read over SSH (or `wsl`),
+that host's own `config-gpui.local.toml` and `config.toml`, read over SSH (or `wsl`),
 and each change is written back to them. The window edits a private copy, so
 controls answer at once; the footer says when the change reached the host. A
 file someone changed on the host meanwhile is never overwritten: the window
 shows the host's version and says the change was not saved. Changing Herdr's
-file asks the host's daemon to reload it. Nothing here changes how this app
+file asks the host's daemon to reload it. Quitting waits for a change on its
+way; quitting again leaves at once. A theme that is a file on the host keeps its
+name but has no preview here. `--host` refuses a paused host. Nothing here changes how this app
 looks or behaves. Pages about this computer, such as Providers and Remote
 control, are left out, and hosts reached through a cloud provider are not
 offered.

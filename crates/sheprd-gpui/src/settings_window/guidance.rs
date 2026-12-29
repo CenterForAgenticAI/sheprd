@@ -6,8 +6,8 @@ use crate::{
         app::{Reply, SettingsTarget, UiOp},
     },
     settings_window::{
-        Place, Section, SettingsWindow, SettingsWindowHandle, catalog, open::once_switched,
-        open_now, search::RowBounds,
+        Place, Section, SettingsWindow, SettingsWindowHandle, catalog, host::paused,
+        open::once_switched, open_now, search::RowBounds,
     },
 };
 use gpui::{prelude::*, *};
@@ -121,6 +121,13 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
                         "Settings can only be read from SSH and WSL hosts",
                     )
                 })?;
+                if paused(view, &place) {
+                    return Err(Response::error(
+                        ErrorCode::Unsupported,
+                        // i18n: data
+                        "That host is paused; resume it to show its settings",
+                    ));
+                }
             }
             let section = match page {
                 Some(page) => match Section::ALL

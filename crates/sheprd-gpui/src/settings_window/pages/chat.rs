@@ -58,7 +58,10 @@ impl SettingsWindow {
             .map(|&mode| (mode, mode.label()))
             .collect();
         let mut rail_modes = vec![ChatRailMode::Luau, ChatRailMode::Classic];
-        if let Some(source) = self.source.upgrade() {
+        // A host's own mods are not known here; the one it uses is added below.
+        if self.host.is_none()
+            && let Some(source) = self.source.upgrade()
+        {
             for name in source.read(cx).mods.chat_rail_mod_names() {
                 let mode = ChatRailMode::Mod(name);
                 if !rail_modes.contains(&mode) {

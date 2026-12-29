@@ -81,6 +81,7 @@ impl Localize for Error {
                 name = format!("{name:?}"),
                 directories = format!("{directories:?}")
             ),
+            Self::ThemeOnHost => fl!("error-config-theme-on-host"),
             Self::TooManyDevices(limit) => fl!("error-config-too-many-devices", limit = *limit),
             Self::TooManyFontFallbacks(table) => {
                 fl!("error-config-too-many-font-fallbacks", table = *table)

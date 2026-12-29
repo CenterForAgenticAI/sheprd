@@ -12,6 +12,7 @@ fn each_menu_opens_the_settings_of_its_own_host(cx: &mut TestAppContext) {
     });
     for actions in [
         SSH_ACTIONS,
+        super::super::WSL_ACTIONS,
         super::super::LOCAL_ACTIONS,
         super::super::LOCAL_ACTIONS_WITH_REMOTES,
     ] {

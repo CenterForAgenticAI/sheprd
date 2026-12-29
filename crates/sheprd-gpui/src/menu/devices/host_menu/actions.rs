@@ -67,6 +67,13 @@ pub(super) const SSH_ACTIONS: &[(Action, &str)] = &[
     (Action::Remove, "host-menu-remove"),
 ];
 
+/// A WSL distribution has no SSH profile for the other rows to change.
+pub(super) const WSL_ACTIONS: &[(Action, &str)] = &[
+    (Action::Settings, "host-menu-settings"),
+    (Action::Mute, "host-menu-mute"),
+    (Action::Remove, "host-menu-remove"),
+];
+
 /// Port forwards, server keybindings, and the terminal theme go through the
 /// SSH profile, which a cloud device does not have.
 #[cfg(feature = "cloud")]

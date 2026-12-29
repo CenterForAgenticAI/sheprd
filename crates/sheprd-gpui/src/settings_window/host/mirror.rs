@@ -9,12 +9,48 @@ use crate::{
 };
 use sheprd_client::{RemoteHost, ScriptHost, SshLane, settings_files};
 use std::{
+    fs::File,
     path::Path,
     sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
 };
 
 type Read = dyn Fn(HostFile, &AtomicBool) -> Result<Option<String>, Error> + Send + Sync;
 type Write = dyn Fn(HostFile, Option<&str>, &str, &AtomicBool) -> Result<(), Error> + Send + Sync;
+
+const PREFIX: &str = "sheprd-host-settings-"; // i18n: data
+const LOCK: &str = "lock"; // i18n: data
+
+/// Deletes the copies a crashed app left in the temporary folder `temp`: they
+/// may hold private settings. One another running app still uses is locked.
+pub(crate) fn sweep(temp: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    // Others share the folder; whatever they put there is not ours to touch.
+    #[cfg(unix)]
+    let me = tempfile::tempfile_in(temp)?.metadata()?.uid();
+    for entry in std::fs::read_dir(temp)?.flatten() {
+        let path = entry.path();
+        let named = entry.file_name().to_string_lossy().starts_with(PREFIX);
+        let Some(folder) = named
+            .then(|| path.symlink_metadata().ok())
+            .flatten()
+            .filter(std::fs::Metadata::is_dir)
+        else {
+            continue;
+        };
+        #[cfg(unix)]
+        if folder.uid() != me {
+            continue;
+        }
+        #[cfg(not(unix))]
+        let _ = folder;
+        let unused = File::open(path.join(LOCK)).is_ok_and(|lock| lock.try_lock().is_ok());
+        if unused {
+            std::fs::remove_dir_all(&path)?;
+        }
+    }
+    Ok(())
+}
 
 /// How a host's files are reached; tests swap in files that need no SSH.
 #[derive(Clone)]
@@ -79,6 +115,9 @@ pub(in crate::settings_window) struct Mirror {
     /// Taken before `known`.
     wire: Mutex<()>,
     cancel: Arc<AtomicBool>,
+    /// Locked while the copy is in use, so [`sweep`] leaves it alone. Closed
+    /// before the folder goes, as Windows needs.
+    _lock: File,
     /// Deletes the copy, which may hold private settings, when dropped.
     _dir: tempfile::TempDir,
 }
@@ -109,10 +148,12 @@ impl Mirror {
     /// Reads the host's files into a new copy.
     pub(super) fn open(io: HostIo, cancel: Arc<AtomicBool>) -> crate::Result<Self> {
         let mut builder = tempfile::Builder::new();
-        builder.prefix("sheprd-host-settings-"); // i18n: data
+        builder.prefix(PREFIX);
         #[cfg(unix)]
         builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
         let dir = builder.tempdir()?;
+        let lock = File::create_new(dir.path().join(LOCK))?;
+        lock.try_lock().map_err(std::io::Error::from)?;
         // Not `sheprd` beside `herdr`: loading moves settings an older Sheprd
         // left in a sibling of that name.
         let (app, daemon) = (dir.path().join("app"), dir.path().join("daemon"));
@@ -127,6 +168,7 @@ impl Mirror {
             known: Mutex::default(),
             wire: Mutex::default(),
             cancel,
+            _lock: lock,
             _dir: dir,
         };
         mirror.refresh()?;
@@ -170,10 +212,15 @@ impl Mirror {
         )
     }
 
+    /// Puts the copy back to what the host last had, without asking it.
+    pub(super) fn restore(&self) -> crate::Result<()> {
+        self.revert(&self.known())
+    }
+
     /// After a push failed: shows what the host has now, or, when it cannot
     /// be reached, what it last had.
     pub(super) fn recover(&self) -> crate::Result<()> {
-        self.refresh().or_else(|_| self.revert(&self.known()))
+        self.refresh().or_else(|_| self.restore())
     }
 
     /// `text`, an error, without the copy's own path: the files it names are

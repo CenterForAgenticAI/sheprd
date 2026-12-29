@@ -10,7 +10,7 @@ mod host;
 // Add Device records the request instead in unit tests.
 #[cfg_attr(test, allow(dead_code, unused_imports))]
 pub(crate) use cloud_devices::open as open_cloud;
-pub(crate) use host::{Place, endpoint_place};
+pub(crate) use host::{Place, endpoint_place, hold_quit, sweep as sweep_host_copies};
 mod controls;
 #[cfg(feature = "mcp")]
 mod gateway;
@@ -103,7 +103,6 @@ struct SettingsWindow {
     caption: crate::caption::Caption,
     /// The host whose settings the window edits, or `None` for this computer.
     host: Option<host::HostSettings>,
-    /// The places the picker last listed.
     /// The places last shown as tabs, each with whether it was connected.
     places_seen: Vec<(Place, bool)>,
     /// The places the open list after the tabs has, in its order.

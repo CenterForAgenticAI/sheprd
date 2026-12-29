@@ -1,7 +1,7 @@
 //! Loading and saving preferences off the UI thread, then reconciling the result,
 //! including the config watcher and the saves that finish when the app quits.
 // i18n: migrated
-use super::{Section, SettingsWindow, layouts, themes};
+use super::{Section, SettingsWindow, host::with_files, layouts, themes};
 use crate::{
     config::{Config, FontFace, Theme},
     herdr_settings::{self, Edit},
@@ -441,10 +441,7 @@ impl SettingsWindow {
             // Not read yet: there is nothing to change.
             return;
         }
-        let operation = move || match mirror {
-            Some(mirror) => mirror.edit(operation),
-            None => operation(),
-        };
+        let operation = move || with_files(mirror, operation);
         self.saving = true;
         self.error = None;
         let retained = cx.entity();

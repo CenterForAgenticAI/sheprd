@@ -440,11 +440,18 @@ impl SettingsWindow {
         }
     }
 
-    /// One row per host: connected endpoints first in window order, then
+    /// A host's own file is all that says which hosts it colours, so then
+    /// those. For this computer, one row per host: connected endpoints first in window order, then
     /// configured hosts that are not connected, alphabetically. Each names
     /// the message hinting at its state, or is empty.
     pub(super) fn host_rows(&self, cx: &App) -> Vec<(String, Option<u32>, &'static str)> {
         let hosts = &self.config.sidebar_style.hosts;
+        if self.host.is_some() {
+            return hosts
+                .iter()
+                .map(|(host, color)| (host.clone(), Some(*color), ""))
+                .collect();
+        }
         let mut rows: Vec<(String, Option<u32>, &'static str)> = Vec::new();
         if let Some(source) = self.source.upgrade() {
             for endpoint in &source.read(cx).endpoints {

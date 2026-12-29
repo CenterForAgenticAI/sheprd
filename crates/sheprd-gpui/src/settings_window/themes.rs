@@ -1,6 +1,6 @@
 //! Search-only samples and explicit app-wide theme intents. Disk work stays off the UI thread.
 // i18n: migrated
-use super::SettingsWindow;
+use super::{SettingsWindow, host::with_files};
 use crate::window::main_window::MainWindow;
 use crate::{
     config::{Config, Theme, ThemeName},
@@ -762,19 +762,20 @@ impl SettingsWindow {
 
     /// Resolves a card's raw theme on the background executor; callers apply
     /// the current contrast and accent on the UI thread when the task lands.
-    fn resolve_choice(&self, choice: &Choice, cx: &App) -> Task<crate::Result<Theme>> {
+    pub(super) fn resolve_choice(&self, choice: &Choice, cx: &App) -> Task<crate::Result<Theme>> {
         let light = crate::app::light_appearance(cx);
         let mut config = self.config.clone();
         config.theme = choice.name.clone();
         let scope = choice.scope;
         let shared = self.shared.clone();
+        let mirror = self.mirror();
         cx.background_executor().spawn(async move {
-            match scope {
+            with_files(mirror, || match scope {
                 Scope::Herdr => shared
                     .map_or_else(herdr_settings::Settings::load, Ok)?
                     .preview_theme(&config.theme, light),
                 Scope::App => config.theme_raw(light),
-            }
+            })
         })
     }
 

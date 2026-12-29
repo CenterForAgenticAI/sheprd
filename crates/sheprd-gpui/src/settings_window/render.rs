@@ -60,6 +60,19 @@ impl Render for SettingsWindow {
                 self.section.lead(),
             )
         });
+        // A change made now would be dropped, so nothing takes one. The page
+        // can still be scrolled.
+        let content = if self.rereading() {
+            div().relative().opacity(0.5).child(content).child(
+                div()
+                    .debug_selector(|| "settings-host-rereading".into())
+                    .absolute()
+                    .inset_0()
+                    .block_mouse_except_scroll(),
+            )
+        } else {
+            content
+        };
         let navigation = self.navigation(cx);
         let place_tabs = self.place_tabs(window, cx);
         let font_picker = self.render_control_font_picker(window, cx);

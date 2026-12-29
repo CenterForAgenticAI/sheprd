@@ -450,6 +450,8 @@ impl SettingsWindow {
         let pending = self.pending_drafts();
         if let Some(error) = &self.error {
             error.clone()
+        } else if let Some(text) = self.host_footer().filter(|_| self.loading) {
+            text
         } else if self.loading {
             fl!("settings-loading")
         } else if let Some(status) = &self.status {

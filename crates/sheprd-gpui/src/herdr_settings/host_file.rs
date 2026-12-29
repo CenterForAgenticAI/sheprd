@@ -3,7 +3,13 @@
 
 use super::Error;
 use sheprd_client::{ScriptHost, ScriptLimits, run_script, shell_quote};
-use std::{sync::atomic::AtomicBool, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
+    time::{Duration, Instant},
+};
 
 /// A remote edit embeds no file in a command line, but the whole file still
 /// crosses SSH twice per save. Real configs are a few KiB.
@@ -16,6 +22,9 @@ const LIMITS: ScriptLimits = ScriptLimits {
     output: LIMIT + PRESENT.len() as u64,
     idle: Duration::from_secs(20),
 };
+/// The longest one read or write may take, however often the host shows signs
+/// of life: a window waits for its write before it closes.
+const DEADLINE: Duration = Duration::from_secs(30);
 
 /// The two files Settings edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +126,7 @@ if [ "$links" -gt 0 ] && [ ! -f "$path" ]; then exit {UNSAFE_EXIT}; fi"#,
         if text.len() as u64 > LIMIT {
             return Err(Error::RemoteTooLarge);
         }
-        let script = write_script(&self.find(), expected.map(str::len));
+        let script = write_script(&self.find(), expected.map(str::len), text.len());
         let input = [expected.unwrap_or("").as_bytes(), text.as_bytes()].concat();
         run(host, &format!("{prefix}{script}"), &input, cancelled).map(drop)
     }
@@ -130,7 +139,9 @@ fn run(
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, Error> {
     let mut output = Vec::new();
-    match run_script(host, script, input, &mut output, LIMITS, cancelled) {
+    match within(DEADLINE, cancelled, |stop| {
+        run_script(host, script, input, &mut output, LIMITS, stop)
+    }) {
         Ok(_) => Ok(output),
         Err(sheprd_client::Error::ScriptOutputLimit) => Err(Error::RemoteTooLarge),
         Err(sheprd_client::Error::ScriptExit { status, .. })
@@ -149,6 +160,41 @@ fn run(
             Err(Error::RemoteOutdated)
         }
         Err(error) => Err(Error::Remote(error)),
+    }
+}
+
+/// Runs `work`, setting the flag it gets once `cancelled` is set or `limit`
+/// has passed; the latter reads as a timeout.
+fn within<T>(
+    limit: Duration,
+    cancelled: &AtomicBool,
+    work: impl FnOnce(&AtomicBool) -> sheprd_client::Result<T>,
+) -> sheprd_client::Result<T> {
+    const POLL: Duration = Duration::from_millis(50);
+    let stop = AtomicBool::new(cancelled.load(Ordering::Acquire));
+    let late = AtomicBool::new(false);
+    let start = Instant::now();
+    let result = std::thread::scope(|scope| {
+        // Dropped when the work is done, also when it panics.
+        let (_working, done) = mpsc::channel::<()>();
+        let (stop, late) = (&stop, &late);
+        scope.spawn(move || {
+            while done.recv_timeout(POLL) == Err(RecvTimeoutError::Timeout) {
+                let over = start.elapsed() >= limit;
+                if over || cancelled.load(Ordering::Acquire) {
+                    late.store(over, Ordering::Release);
+                    stop.store(true, Ordering::Release);
+                    return;
+                }
+            }
+        });
+        work(stop)
+    });
+    match result {
+        Err(sheprd_client::Error::ScriptCancelled) if late.load(Ordering::Acquire) => {
+            Err(sheprd_client::Error::ScriptTimeout)
+        }
+        result => result,
     }
 }
 
@@ -172,7 +218,11 @@ exec cat "$path""#,
 /// temporary file beside the config and is renamed over it only while the
 /// config still holds the expected text. Another writer can still slip in
 /// between that comparison and the rename; Herdr itself takes no lock to honor.
-fn write_script(find: &str, expected: Option<usize>) -> String {
+///
+/// A dropped connection ends stdin early, just like the end of the text, so
+/// the script first counts what came: `replacement` is the new text's bytes.
+fn write_script(find: &str, expected: Option<usize>, replacement: usize) -> String {
+    let total = expected.unwrap_or(0) + replacement;
     let check = match expected {
         None => format!(
             // i18n: data
@@ -204,6 +254,7 @@ mkdir -p -- "$dir" || exit 1
 tmp=$(mktemp "$dir/.config.toml.XXXXXX") || exit 1
 trap 'rm -f -- "$tmp" "$tmp.old" "$tmp.new"' EXIT
 cat > "$tmp" || exit 1
+[ $(wc -c < "$tmp") -eq {total} ] || exit 1
 {check}
 mv -f -- "$tmp.new" "$path" || exit 1"#
     )
@@ -251,6 +302,62 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "auto_pull = true\n"
+        );
+    }
+
+    /// As when the connection drops: the script sees its input end early.
+    #[test]
+    fn a_write_cut_short_changes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sheprd/config-gpui.local.toml");
+        let text = "auto_pull = false\nsmooth_scroll = false\n";
+        for before in [None, Some(""), Some("auto_pull = true\n")] {
+            let _ = std::fs::remove_file(&path);
+            if let Some(before) = before {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, before).unwrap();
+            }
+            let script = write_script(&HostFile::Sheprd.find(), before.map(str::len), text.len());
+            let script = format!("{}{script}", prefix(root.path()));
+            let input = [before.unwrap_or(""), text].concat();
+            for cut in (0..input.len()).step_by(6) {
+                let sent = &input.as_bytes()[..cut];
+                run(ScriptHost::Local, &script, sent, &AtomicBool::new(false)).unwrap_err();
+                assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), before);
+            }
+            run(
+                ScriptHost::Local,
+                &script,
+                input.as_bytes(),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        let left = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "no temporary files stay behind");
+    }
+
+    #[test]
+    fn a_host_that_only_seems_busy_runs_out_of_time() {
+        // i18n: data
+        let script = "while :; do echo busy >&2; sleep 0.02; done";
+        let go = |limit, cancelled: bool| {
+            within(limit, &AtomicBool::new(cancelled), |stop| {
+                run_script(ScriptHost::Local, script, &[][..], Vec::new(), LIMITS, stop)
+            })
+        };
+        assert!(matches!(
+            go(Duration::from_millis(100), false),
+            Err(sheprd_client::Error::ScriptTimeout)
+        ));
+        assert!(matches!(
+            go(DEADLINE, true),
+            Err(sheprd_client::Error::ScriptCancelled)
+        ));
+        assert_eq!(
+            within(DEADLINE, &AtomicBool::new(false), |_| Ok(1)).unwrap(),
+            1
         );
     }
 

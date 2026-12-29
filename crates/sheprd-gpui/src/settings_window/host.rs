@@ -7,6 +7,7 @@
 //! each change on, so controls answer at once however far away the host is.
 // i18n: migrated
 mod mirror;
+mod quit;
 mod tabs;
 
 use super::{
@@ -25,6 +26,9 @@ pub(super) use mirror::HostIo;
 #[cfg(not(test))]
 use mirror::HostIo;
 use mirror::Mirror;
+pub(crate) use mirror::sweep;
+pub(super) use quit::Quit;
+pub(crate) use quit::hold_quit;
 use sheprd_client::RemoteHost;
 use std::sync::{
     Arc,
@@ -89,7 +93,7 @@ pub(super) struct HostSettings {
 impl Drop for HostSettings {
     /// Stops a first read nobody waits for.
     fn drop(&mut self) {
-        // Once read, only a write may still run, which quitting waits for.
+        // Once read, only a write may still run, which is let finish.
         if !matches!(self.state, State::Ready(_)) {
             self.cancel.store(true, Ordering::Release);
         }
@@ -133,6 +137,7 @@ const HERE_ONLY: &[&str] = &[
     "config-daemon-remote",
     "general-auto-move-hosts",
     "general-auto-moves",
+    "general-keep-running",
     "general-launch-at-login",
     "general-mcp-config",
 ];
@@ -157,6 +162,15 @@ impl Section {
                 | Self::Labs
                 | Self::Configuration
         )
+    }
+}
+
+/// Runs `work` on the settings files of the place shown: a host's copy, or
+/// this computer's own.
+pub(super) fn with_files<T>(mirror: Option<Arc<Mirror>>, work: impl FnOnce() -> T) -> T {
+    match mirror {
+        Some(mirror) => mirror.edit(work),
+        None => work(),
     }
 }
 
@@ -205,6 +219,11 @@ impl SettingsWindow {
     /// Whether a change is still on its way to the host.
     pub(super) fn sending(&self) -> bool {
         self.host.as_ref().is_some_and(|host| host.pushing)
+    }
+
+    /// Whether a host's files are being read again, when nothing can change.
+    pub(super) fn rereading(&self) -> bool {
+        self.host.is_some() && self.loading
     }
 
     /// Whether closing has something to wait for. A host's files being read
@@ -444,9 +463,10 @@ impl SettingsWindow {
             .is_some_and(|host| host.failure.is_some())
     }
 
-    /// Puts the copy and the pages back to what the host has after a failed
-    /// push. Never beside a save, which could write its own version over that:
-    /// one still running calls this again when it is done.
+    /// Puts the copy and the pages back to what the host last had after a
+    /// failed push, then asks it what it has now. Never beside a save, which
+    /// could write its own version over that: one still running calls this
+    /// again when it is done.
     fn recover_host(&mut self, cx: &mut Context<Self>) {
         if self.busy() {
             return;
@@ -457,12 +477,29 @@ impl SettingsWindow {
         self.loading = true;
         let theme = self.theme.clone();
         let retained = cx.entity();
-        let work = cx.background_executor().spawn(async move {
-            mirror.recover()?;
-            mirror.load(theme)
+        let (copy, look) = (mirror.clone(), theme.clone());
+        let restored = cx.background_executor().spawn(async move {
+            copy.restore()?;
+            copy.load(look)
         });
         cx.spawn(async move |_, cx| {
-            let loaded = work.await;
+            // The host may take long to answer, or never do: what was not
+            // saved must not look saved until then.
+            let loaded = restored.await;
+            retained.update(cx, |this, cx| {
+                if !this.quitting {
+                    this.apply_host_loaded(loaded, cx);
+                    let failure = this.host.as_ref().and_then(|host| host.failure.clone());
+                    this.error = failure.or(this.error.take());
+                }
+            });
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    mirror.recover()?;
+                    mirror.load(theme)
+                })
+                .await;
             retained.update(cx, |this, cx| {
                 this.loading = false;
                 if this.quitting {
@@ -598,6 +635,9 @@ impl SettingsWindow {
     pub(super) fn host_footer(&self) -> Option<String> {
         let host = self.host.as_ref()?;
         Some(match &host.state {
+            State::Ready(_) if self.loading => {
+                fl!("settings-host-loading", host = host.label())
+            }
             State::Ready(_) if host.pushing => fl!("settings-host-saving", host = host.label()),
             State::Ready(_) => fl!("settings-host-saved", host = host.label()),
             State::Loading => fl!("settings-host-loading", host = host.label()),
@@ -630,6 +670,12 @@ pub(super) fn title(place: &Place) -> String {
         Place::Here => fl!("settings-title"),
         Place::Host(host) => fl!("settings-host-title", host = host.label.as_str()),
     }
+}
+
+/// Whether every session on the host at `place` is paused, so nothing should
+/// connect to it unasked.
+pub(super) fn paused(source: &SheprdWindow, place: &Place) -> bool {
+    matches!(place, Place::Host(_)) && !host_places(source).iter().any(|known| known.same(place))
 }
 
 /// The hosts whose files a script can reach, one for each host however many

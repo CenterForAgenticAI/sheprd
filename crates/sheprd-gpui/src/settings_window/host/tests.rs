@@ -442,7 +442,7 @@ fn every_page_a_host_has_draws_and_leaves_out_this_computers_rows(cx: &mut TestA
 fn the_cli_opens_a_hosts_settings(cx: &mut TestAppContext) {
     let host = Fake::default();
     let main = main_window(&host, cx);
-    let run = |page: Option<&str>, host: &str| {
+    let run = |page: Option<&str>, host: &str, cx: &mut TestAppContext| {
         let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
         let slot = answer.clone();
         let op = UiOp::Settings {
@@ -467,24 +467,27 @@ fn the_cli_opens_a_hosts_settings(cx: &mut TestAppContext) {
         answer.take().unwrap()
     };
     assert!(matches!(
-        run(Some("sidebar"), "Linux"),
+        run(Some("sidebar"), "Linux", cx),
         Response::Done { .. }
     ));
     // An open window switches, both ways.
-    assert!(matches!(run(Some("fonts"), "local"), Response::Done { .. }));
     assert!(matches!(
-        run(Some("sidebar"), "linux"),
+        run(Some("fonts"), "local", cx),
         Response::Done { .. }
     ));
     assert!(matches!(
-        run(Some("providers"), SSH),
+        run(Some("sidebar"), "linux", cx),
+        Response::Done { .. }
+    ));
+    assert!(matches!(
+        run(Some("providers"), SSH, cx),
         Response::Error {
             code: ErrorCode::Unsupported,
             ..
         }
     ));
     assert!(matches!(
-        run(None, "nowhere"),
+        run(None, "nowhere", cx),
         Response::Error {
             code: ErrorCode::NotFound,
             ..
@@ -496,6 +499,15 @@ fn the_cli_opens_a_hosts_settings(cx: &mut TestAppContext) {
             assert_eq!(view.section, Section::Sidebar);
         })
         .unwrap();
+    // A script never connects to a host the person paused.
+    main.update(cx, |view, _| view.endpoints[1].enabled = false);
+    assert!(matches!(
+        run(None, "linux", cx),
+        Response::Error {
+            code: ErrorCode::Unsupported,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -729,3 +741,5 @@ fn a_tab_shows_a_host_online_through_herdr_2_alone(cx: &mut TestAppContext) {
     });
     assert!(connected(cx));
 }
+
+mod protections;

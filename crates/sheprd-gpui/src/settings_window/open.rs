@@ -8,6 +8,7 @@ use gpui::{prelude::*, *};
 pub(super) struct SettingsWindowHandle {
     pub(super) window: Option<WindowHandle<SettingsWindow>>,
     pub(super) model: Option<WeakEntity<SettingsWindow>>,
+    pub(super) quit: host::Quit,
 }
 impl Global for SettingsWindowHandle {}
 
