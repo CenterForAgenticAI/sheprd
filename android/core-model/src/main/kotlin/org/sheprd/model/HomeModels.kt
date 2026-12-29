@@ -387,6 +387,12 @@ data class Home(
         val firstPane: Pane? get() = panes.firstOrNull { it.focused } ?: panes.firstOrNull()
         val agentPane: Pane? get() = agent?.pane?.let { id -> panes.firstOrNull { it.pane == id } } ?: firstPane
 
+        /** Resolve the selected pane even if another agent now represents its tab. */
+        fun agentFor(pane: String): DetectedAgent? {
+            if (agent?.pane == pane) return agent
+            return panes.firstOrNull { it.pane == pane }?.agent?.takeIf { it.pane == pane }
+        }
+
         fun offers(action: String): Boolean = actions?.contains(action) ?: true
 
         @Serializable

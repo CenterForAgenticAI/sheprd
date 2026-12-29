@@ -44,6 +44,23 @@ class WorkspaceAttentionTests {
         fun attention(primary: Home.TerminalRow.DetectedAgent) = WorkspaceAttention(
             setOf(device.device), emptyList(), listOf(TerminalItem(device, workspace, tab.copy(agent = primary))),
         )
+        // Chat metadata is resolved from the original tab after navigation.
+        val key = PaneKey(device.device, "c")
+        val pending = PendingFavorites<PaneKey>().begin(key, true).state
+        val item = TerminalItem(device, workspace, tab)
+        val selected = requireNotNull(item.forAgent(key, pending))
+        assertEquals("c", selected.paneId)
+        assertEquals(true, selected.opensAsChat)
+        assertEquals(true, selected.favorite)
+        assertEquals(false, item.favorite)
+        assertEquals(null, item.forAgent(key.copy(device = "another"), pending))
+        assertEquals(null, item.forAgent(key.copy(pane = "gone"), pending))
+        val home = Home(computer = "test", fingerprint = "test", connected = true, waiting = 2,
+            workspaces = listOf(workspace.copy(terminals = listOf(tab))))
+        val starred = home.withFavorite("c", true)
+        assertEquals(true, starred.favoriteState("c"))
+        assertEquals(false, starred.favoriteState("a"))
+
         val first = attention(busy)
         assertEquals(listOf("b"), first.requests.map { it.paneKey?.pane })
         assertEquals("c", first.replies.single().paneKey?.pane)

@@ -79,6 +79,22 @@ final class WorkspaceAttentionTests: XCTestCase {
         }
         XCTAssertEqual(ask.route, .term(PaneKey(device: computer.device, pane: "b"), title: "Shell"))
         XCTAssertEqual(done.route, .chat(PaneKey(device: computer.device, pane: "c"), title: "Tests"))
+        // Resolve the destination again from the original tab, as the chat screen does.
+        let key = PaneKey(device: computer.device, pane: "c")
+        var pending = PendingFavorites<PaneKey>()
+        _ = pending.begin(key, favorite: true)
+        let original = TerminalItem(computer: computer, workspace: workspace, terminal: tab)
+        let selected = try XCTUnwrap(original.selecting(key, pending: pending))
+        XCTAssertEqual(HomeRow.agent(selected).favoriteTarget, FavoriteTarget(key: key, favorite: true))
+        XCTAssertEqual(selected.route, done.route)
+        XCTAssertNotEqual(original.agent?.favorite, true)
+        var older = tab
+        older.panes[2].agent = nil
+        older.panes[2].transcript = true
+        let legacy = TerminalItem(computer: computer, workspace: workspace, terminal: older)
+        let unknown = try XCTUnwrap(legacy.selecting(key, pending: pending))
+        XCTAssertNil(HomeRow.agent(unknown).favoriteTarget)
+
         tab.agent?.status = .blocked
         let both = attention().requests
         XCTAssertEqual(both.count, 2)

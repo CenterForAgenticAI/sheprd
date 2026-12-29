@@ -138,8 +138,8 @@ sealed class AgentRoute {
                 ?.let { return Chat(PaneKey(device, it.pane), it.title) }
             for (terminal in workspaces.flatMap { it.terminals }) {
                 val listed = terminal.panes.firstOrNull { paneNamed(it.pane, pane) } ?: continue
-                val agent = terminal.agent
-                if (agent?.opensAsChat == true && agent.pane == listed.pane) {
+                val agent = terminal.agentFor(listed.pane)
+                if (agent?.opensAsChat == true) {
                     return Chat(PaneKey(device, listed.pane), agent.title?.takeIf { it.isNotBlank() } ?: terminal.label)
                 }
             }

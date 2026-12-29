@@ -708,6 +708,13 @@ public struct Home: Codable, Hashable, Sendable {
             public var opensAsChat: Bool { transcript == true && pane != nil }
         }
 
+        /// A tab's primary agent may change while a sibling chat is open.
+        public func agent(in pane: String) -> DetectedAgent? {
+            if agent?.pane == pane { return agent }
+            guard let split = panes.first(where: { $0.pane == pane })?.agent, split.pane == pane else { return nil }
+            return split
+        }
+
         /// The pane a phone opens for the tab's agent: its own, else the
         /// first.
         public var agentPane: Pane? {
