@@ -20,6 +20,17 @@ type Write = dyn Fn(HostFile, Option<&str>, &str, &AtomicBool) -> Result<(), Err
 const PREFIX: &str = "sheprd-host-settings-"; // i18n: data
 const LOCK: &str = "lock"; // i18n: data
 
+/// Marks `folder` as in use until the file is closed. The lock gets its name
+/// only once it is held: [`sweep`] may run at any moment, and leaves a folder
+/// without one alone.
+fn claim(folder: &Path) -> std::io::Result<File> {
+    let unnamed = folder.join("lock.new"); // i18n: data
+    let lock = File::create_new(&unnamed)?;
+    lock.try_lock()?;
+    std::fs::rename(unnamed, folder.join(LOCK))?;
+    Ok(lock)
+}
+
 /// Deletes the copies a crashed app left in the temporary folder `temp`: they
 /// may hold private settings. One another running app still uses is locked.
 pub(crate) fn sweep(temp: &Path) -> std::io::Result<()> {
@@ -152,8 +163,7 @@ impl Mirror {
         #[cfg(unix)]
         builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
         let dir = builder.tempdir()?;
-        let lock = File::create_new(dir.path().join(LOCK))?;
-        lock.try_lock().map_err(std::io::Error::from)?;
+        let lock = claim(dir.path())?;
         // Not `sheprd` beside `herdr`: loading moves settings an older Sheprd
         // left in a sibling of that name.
         let (app, daemon) = (dir.path().join("app"), dir.path().join("daemon"));

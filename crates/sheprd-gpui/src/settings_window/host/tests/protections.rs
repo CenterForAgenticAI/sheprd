@@ -230,7 +230,29 @@ fn copies_a_crash_left_are_deleted_but_not_one_in_use() {
     sweep(temp.path()).unwrap();
     assert!(!used.exists());
 
-    // An open window's copy is locked.
+    // One just made has no lock to find until it is held.
+    let new = temp.path().join("sheprd-host-settings-new");
+    std::fs::create_dir(&new).unwrap();
+    std::fs::write(new.join("lock.new"), "").unwrap();
+    sweep(temp.path()).unwrap();
+    assert!(new.exists());
+
+    // An open window's copy is locked, also while others are swept beside it.
+    let temp = std::env::temp_dir();
+    let stop = Arc::new(AtomicBool::new(false));
+    let sweeper = std::thread::spawn({
+        let (temp, stop) = (temp.clone(), stop.clone());
+        move || {
+            while !stop.load(Ordering::Acquire) {
+                let _ = sweep(&temp);
+            }
+        }
+    });
+    for _ in 0..200 {
+        load(&Fake::default().mirror());
+    }
+    stop.store(true, Ordering::Release);
+    sweeper.join().unwrap();
     let mirror = Fake::default().mirror();
     sweep(&std::env::temp_dir()).unwrap();
     load(&mirror);
