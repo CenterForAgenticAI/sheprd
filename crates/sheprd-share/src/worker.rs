@@ -2,7 +2,7 @@
 //! is a coalesced watch, not a queue of complete transcripts. No disk I/O or
 //! projection work runs on the async reactor or the UI thread.
 
-use crate::sharing::{
+use crate::{
     Capability, Clock, Content, Error, GrantId, Guest, History, Invitation, Result, ShareId,
     Source, Store,
 };

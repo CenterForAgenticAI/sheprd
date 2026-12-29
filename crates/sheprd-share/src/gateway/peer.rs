@@ -1,6 +1,6 @@
 //! Native reference peer for the draft sharing protocol. It exercises the same
 //! enrollment and read frames as a future browser, without an HTTP/phone client.
-use crate::sharing::{
+use crate::{
     Capability, Error, GrantId, Result, ShareId,
     gateway::{
         ADMISSION, Offer,

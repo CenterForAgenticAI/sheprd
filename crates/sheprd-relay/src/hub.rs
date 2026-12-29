@@ -16,6 +16,7 @@ mod census;
 mod guards;
 pub mod invitations;
 mod rates;
+mod refusals;
 pub mod snapshots;
 pub(crate) mod tally;
 mod web;
@@ -203,6 +204,8 @@ struct Listener {
     shared_streams: Option<usize>,
     /// The DNS-01 value served for its host, and when it was set.
     acme: Option<(AcmeValue, Instant)>,
+    /// Dials refused for keys it did not name, when it asked to hear.
+    refusals: refusals::Refusals,
 }
 
 impl Listener {
@@ -436,6 +439,7 @@ impl Hub {
         token: access::Admitted,
     ) -> Result<Registration, ListenRefusal> {
         let (sender, incoming) = mpsc::channel(INCOMING_QUEUE);
+        let (notices, refused) = mpsc::channel(refusals::NOTICE_QUEUE);
         let (removed, reason) = oneshot::channel();
         let generation = self.next.fetch_add(1, Relaxed);
         let mut state = self.state();
@@ -496,6 +500,7 @@ impl Hub {
                 ),
                 shared_streams: None,
                 acme: None,
+                refusals: refusals::Refusals::new(notices),
             },
         );
         drop(state);
@@ -505,7 +510,7 @@ impl Hub {
         Ok(Registration::new(
             Arc::clone(self),
             (generation, address),
-            (incoming, reason),
+            (incoming, reason, refused),
             route,
         ))
     }
@@ -612,6 +617,7 @@ impl Hub {
             .iter()
             .position(|(allowed, _)| *allowed == key);
         if pairing && pairing_index.is_none() {
+            listener.refusals.note(key, now);
             return Ok(Err(DialRefusal::Unauthorized));
         }
         let incoming = listener.incoming.clone();
