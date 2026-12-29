@@ -1,6 +1,16 @@
 //! Regression tests for lease races, network policy enforcement, cleanup
 //! retries, capacity reservations, and priority queue fairness.
 
+/// Returns once `count` claims wait in the queue, however slow their threads
+/// are to start.
+pub(super) fn until_waiting(engine: &crate::BrokerEngine, count: usize) {
+    let started = std::time::Instant::now();
+    while engine.lock_state().waiting() < count {
+        assert!(started.elapsed().as_secs() < 5, "no claim came to wait");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 #[allow(clippy::expect_used)]
 mod suite {
     use crate::{
@@ -498,7 +508,7 @@ mod suite {
                 },
             })
         });
-        thread::sleep(Duration::from_millis(40));
+        super::until_waiting(&engine, 1);
 
         // Zero-wait automation polling while a human is queued must be refused.
         let poll = engine.handle(Request::Claim {

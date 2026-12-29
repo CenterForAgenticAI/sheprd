@@ -50,6 +50,30 @@ fn local_page_opens_in_system_browser_over_loopback(cx: &mut gpui::TestAppContex
     assert!(port.is_some());
 }
 
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_page_that_signs_in_never_goes_to_the_system_browser(cx: &mut gpui::TestAppContext) {
+    let _wayland = crate::browser::linux::set_embedded_for_test(false);
+    for focus in [true, false] {
+        let request = BrowserOpen {
+            page: Page::Url(WebUrl::signing_in("http://127.0.0.1:4100/", "token=secret")),
+            caller: Caller {
+                pane_id: Some("p1".into()),
+                daemon_socket: Some("/tmp/test.sock".into()),
+                ..Default::default()
+            },
+            focus,
+            placement: Placement::Tab,
+        };
+        let response = cx.update(|cx| open_browser(&request, cx));
+        assert!(matches!(
+            response,
+            Response::Error { code: ErrorCode::Unsupported, ref message, .. }
+                if !message.contains("secret")
+        ));
+    }
+}
+
 #[gpui::test]
 fn local_page_recipient_resolves_default_session_and_isolates_remote_core(
     cx: &mut gpui::TestAppContext,

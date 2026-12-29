@@ -1,14 +1,17 @@
 //! The screen as pictures GPUI draws, and its mouse and keyboard.
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, NoAction, ObjectFit, Pixels, Point, Render, RenderImage, ScrollEvent, Task,
-    Window, canvas, div, img, prelude::*, px,
+    App, Bounds, Context, DevicePixels, Entity, FocusHandle, IntoElement, KeyBinding, KeyDownEvent,
+    KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, NoAction, ObjectFit, Pixels, Point, Render, RenderImage,
+    ScrollEvent, Task, Window, canvas, div, img, prelude::*, px, size,
 };
 use image::{Frame, RgbaImage};
 use sheprd_machine_screen::rfb::{Input, keys};
-use sheprd_vm_menubar::viewer::{HumanLeases, screen::GuestScreen};
+use sheprd_vm_menubar::{
+    capture::Pixels as Captured,
+    viewer::{HumanLeases, screen::GuestScreen},
+};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// The key context while the person drives the machine that has the keyboard.
@@ -72,13 +75,38 @@ impl LiveScreen {
     pub(crate) fn guest_size(&self) -> Option<(u32, u32)> {
         self.guest.guest_size()
     }
+
+    /// The screen as it is, to be read off the UI thread.
+    pub(crate) fn snapshot(
+        &self,
+        cx: &App,
+    ) -> Option<impl FnOnce() -> Option<Captured> + Send + use<>> {
+        let picture = self.view.read(cx).picture.clone()?;
+        Some(move || captured(&picture))
+    }
+}
+
+/// `picture`, which is blue first, as a capture is saved.
+fn captured(picture: &RenderImage) -> Option<Captured> {
+    let size = picture.size(0);
+    let bgra = picture.as_bytes(0)?;
+    Some(Captured {
+        width: size.width.0.try_into().ok()?,
+        height: size.height.0.try_into().ok()?,
+        rgb: bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[blue, green, red, _]| [red, green, blue])
+            .collect(),
+    })
 }
 
 struct GuestView {
     guest: Rc<GuestScreen>,
     picture: Option<Arc<RenderImage>>,
     focus: FocusHandle,
-    /// Where the picture was last drawn, which it fills.
+    /// Where the picture was last drawn, within the room it had.
     bounds: Option<Bounds<Pixels>>,
     held: Held,
     _changes: Task<()>,
@@ -249,6 +277,13 @@ impl GuestView {
     ) {
         window.focus(&self.focus, cx);
         self.guest.touched();
+        // Not on the bars beside a picture of another shape.
+        if !self
+            .bounds
+            .is_some_and(|area| area.contains(&event.position))
+        {
+            return;
+        }
         let Some((x, y)) = self.point(event.position) else {
             return;
         };
@@ -356,12 +391,15 @@ impl Render for GuestView {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .object_fit(ObjectFit::Fill)
+                    .object_fit(ObjectFit::Contain)
             }))
             .child(
                 canvas(
                     move |bounds, _, cx| {
-                        let _ = view.update(cx, |view, _| view.bounds = Some(bounds));
+                        let _ = view.update(cx, |view, _| {
+                            let guest = view.guest.guest_size();
+                            view.bounds = guest.map(|size| fitted(bounds, size));
+                        });
                     },
                     |_, (), _, _| {},
                 )
@@ -388,6 +426,13 @@ fn flags(of: &Modifiers) -> [bool; 4] {
     [of.control, of.shift, of.alt, of.platform]
 }
 
+/// Where a screen of `guest` size shows in `room`, as large as it can be
+/// without changing its shape.
+fn fitted(room: Bounds<Pixels>, guest: (u32, u32)) -> Bounds<Pixels> {
+    let pixels = |length: u32| DevicePixels(i32::try_from(length).unwrap_or(i32::MAX));
+    ObjectFit::Contain.get_bounds(room, size(pixels(guest.0), pixels(guest.1)))
+}
+
 /// The guest's pixel under `at`, for a screen of `size` that fills `bounds`.
 fn within(bounds: Bounds<Pixels>, at: Point<Pixels>, size: (u32, u32)) -> Option<(u16, u16)> {
     if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
@@ -408,7 +453,7 @@ fn within(bounds: Bounds<Pixels>, at: Point<Pixels>, size: (u32, u32)) -> Option
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use gpui::{point, size};
+    use gpui::point;
 
     #[test]
     fn the_pointer_lands_where_the_picture_shows() {
@@ -423,6 +468,27 @@ mod tests {
             within(Bounds::default(), point(px(0.), px(0.)), (1, 1)),
             None
         );
+    }
+
+    #[test]
+    fn a_larger_room_keeps_the_shape_of_the_screen() {
+        let room = Bounds::new(point(px(10.), px(20.)), size(px(1000.), px(400.)));
+        let shown = fitted(room, (1280, 800));
+        assert_eq!(shown.size, size(px(640.), px(400.)));
+        assert_eq!(shown.origin, point(px(190.), px(20.)));
+        assert!(!shown.contains(&point(px(100.), px(100.))));
+        assert_eq!(
+            within(shown, point(px(510.), px(220.)), (1280, 800)),
+            Some((640, 400))
+        );
+    }
+
+    #[test]
+    fn a_capture_has_the_colors_of_the_screen() {
+        let pixels = RgbaImage::from_raw(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
+        let read = captured(&RenderImage::new(vec![Frame::new(pixels)])).unwrap();
+        assert_eq!((read.width, read.height), (2, 1));
+        assert_eq!(read.rgb, [3, 2, 1, 6, 5, 4]);
     }
 
     #[test]

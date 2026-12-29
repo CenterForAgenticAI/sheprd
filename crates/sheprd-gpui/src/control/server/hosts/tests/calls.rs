@@ -22,6 +22,7 @@ fn host(id: &str, label: &str, targets: &[&str]) -> HostInfo {
         muted: false,
         tags: Vec::new(),
         update: None,
+        update_status: None,
         route: targets.first().map(|target| HostRouteInfo {
             kind: "ssh".into(),
             target: (*target).into(),

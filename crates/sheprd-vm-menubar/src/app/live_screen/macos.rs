@@ -1,7 +1,7 @@
 //! The screen as the `NSView` that shows the machine service's frames.
 
 use gpui::{App, IntoElement, NativeView, Window};
-use sheprd_vm_menubar::{guest_view::GuestView, viewer::HumanLeases};
+use sheprd_vm_menubar::{capture::Pixels, guest_view::GuestView, viewer::HumanLeases};
 
 /// A machine's screen embedded in the window. The handle to it goes first,
 /// so the window lets go of the view before its stream stops.
@@ -51,5 +51,21 @@ impl LiveScreen {
 
     pub(crate) fn guest_size(&self) -> Option<(u32, u32)> {
         self.guest.guest_size()
+    }
+
+    /// The screen as it is, to be read off the UI thread.
+    pub(crate) fn snapshot(
+        &self,
+        _: &App,
+    ) -> Option<impl FnOnce() -> Option<Pixels> + Send + use<>> {
+        let frame = self.guest.snapshot_frame()?;
+        Some(move || {
+            let read = frame.into_rgb()?;
+            Some(Pixels {
+                width: read.width,
+                height: read.height,
+                rgb: read.rgb,
+            })
+        })
     }
 }

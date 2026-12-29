@@ -442,6 +442,7 @@ impl SheprdWindow {
                         Store::update(cx, |store| store.visited(id, Some(location), None));
                     }
                     self.page_loaded(id);
+                    self.browser.pages.script(id, super::FORGET_SIGN_IN);
                     self.browser.pages.script(id, &super::favicon::script());
                 }
                 // A chat's page has no tab to show an icon on or notes.

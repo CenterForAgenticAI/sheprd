@@ -195,9 +195,10 @@ pub(super) fn update(command: UpdateCommand, context: &Context) -> crate::Result
             latest,
             current,
             detail,
+            download,
         } => Output::data(
             text::update(&state, latest.as_deref(), detail.as_deref()),
-            &json!({ "state": state, "latest": latest, "current": current, "detail": detail }),
+            &json!({ "state": state, "latest": latest, "current": current, "detail": detail, "download": download }),
         ),
         Reply::CliUpdates {
             auto_update,

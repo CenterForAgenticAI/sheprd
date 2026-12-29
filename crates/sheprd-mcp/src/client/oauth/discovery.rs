@@ -2,7 +2,7 @@
 //! resource metadata (RFC 9728), then authorization server metadata (RFC 8414
 //! or OpenID Connect). Servers from before resource metadata are their own
 //! authorization server.
-use super::{Error, OAuthMetadata, Result, agent, fetch_json};
+use super::{Error, OAuthMetadata, Result, SHEPRD, agent, fetch_json_as};
 use crate::client::{
     challenge::{Bearer, scopes},
     destination::Destination,
@@ -65,11 +65,12 @@ pub(super) fn resource(endpoint: &str) -> Result<String> {
         .to_owned())
 }
 
-pub(super) fn find(endpoint: &str) -> Result<Found> {
+/// Asks as the app `client`.
+pub(super) fn find(client: &str, endpoint: &str) -> Result<Found> {
     let resource = resource(endpoint)?;
     let destination = Destination::new(Some(&resource))?;
     let agent = agent(Some(&resource), true)?;
-    let challenge = probe(&agent, &resource)?;
+    let challenge = probe(client, &agent, &resource)?;
     let root = origin(&resource)?;
     let root_document = well_known(&root, RESOURCE)?;
 
@@ -84,7 +85,7 @@ pub(super) fn find(endpoint: &str) -> Result<Found> {
     }
     let mut described = None;
     for url in places {
-        let Some(document) = document(&agent, &url, "resource")? else {
+        let Some(document) = document(client, &agent, &url, "resource")? else {
             continue;
         };
         let names = |expected: &str| {
@@ -112,13 +113,13 @@ pub(super) fn find(endpoint: &str) -> Result<Found> {
             let issuer = strings(&document, "authorization_servers")
                 .next()
                 .ok_or_else(|| Error::OAuth("the server names no authorization server".into()))?;
-            let document = server(&agent, &destination, issuer)?.ok_or_else(|| {
+            let document = server(client, &agent, &destination, issuer)?.ok_or_else(|| {
                 Error::OAuth("the authorization server does not describe itself".into())
             })?;
             require_issuer(&document, &[issuer])?;
             Server::Described(document)
         }
-        None => match server(&agent, &destination, &root)? {
+        None => match server(client, &agent, &destination, &root)? {
             Some(document) => {
                 // Nobody spelled this issuer for us, so allow either form.
                 require_issuer(&document, &[&root, &format!("{root}/")])?;
@@ -145,7 +146,7 @@ pub(super) fn known_server(
     let agent = agent(Some(resource), custom_server)?;
     destination.endpoint(issuer)?;
     let failed = |e: Error| Error::OAuth(format!("authorization server discovery failed: {e}"));
-    let document = server(&agent, &destination, issuer)
+    let document = server(SHEPRD.client, &agent, &destination, issuer)
         .map_err(failed)?
         .ok_or_else(|| failed(Error::Status(404)))?;
     require_issuer(&document, &[issuer])?;
@@ -154,7 +155,7 @@ pub(super) fn known_server(
 
 /// Asks without a token. Many servers answer GET with 405, so also try the
 /// first message of a session.
-fn probe(agent: &ureq::Agent, resource: &str) -> Result<Bearer> {
+fn probe(client: &str, agent: &ureq::Agent, resource: &str) -> Result<Bearer> {
     let reply = agent
         .get(resource)
         .header("Accept", "text/event-stream")
@@ -170,15 +171,20 @@ fn probe(agent: &ureq::Agent, resource: &str) -> Result<Bearer> {
         "params": {
             "protocolVersion": crate::PROTOCOL_VERSIONS[0],
             "capabilities": {},
-            "clientInfo": { "name": "sheprd", "version": sheprd_updater::APP_VERSION },
+            "clientInfo": { "name": client, "version": sheprd_updater::APP_VERSION },
         },
     });
-    let reply = http::post(agent, resource, None, &[], &initialize)?;
+    let reply = http::post_as(client, agent, resource, None, &[], &initialize)?;
     Ok(Bearer::read(reply.headers()).unwrap_or_default())
 }
 
 /// The first metadata document the issuer publishes, not yet checked.
-fn server(agent: &ureq::Agent, destination: &Destination, issuer: &str) -> Result<Option<Value>> {
+fn server(
+    client: &str,
+    agent: &ureq::Agent,
+    destination: &Destination,
+    issuer: &str,
+) -> Result<Option<Value>> {
     let base = destination.endpoint(issuer)?;
     let url = Url::parse(&base).map_err(|_| Error::InvalidApiUrl)?;
     if url.query().is_some() {
@@ -192,7 +198,7 @@ fn server(agent: &ureq::Agent, destination: &Destination, issuer: &str) -> Resul
         ));
     }
     for place in places {
-        if let Some(document) = document(agent, &place, "issuer")? {
+        if let Some(document) = document(client, agent, &place, "issuer")? {
             return Ok(Some(document));
         }
     }
@@ -203,8 +209,13 @@ fn server(agent: &ureq::Agent, destination: &Destination, issuer: &str) -> Resul
 /// guard unknown paths, redirect them to a login page, or answer with a web
 /// page, so all of those count as nothing. A server that is failing or cannot
 /// be reached does not: guessing further could sign in at the wrong place.
-fn document(agent: &ureq::Agent, url: &str, identifier: &str) -> Result<Option<Value>> {
-    match fetch_json(agent, url) {
+fn document(
+    client: &str,
+    agent: &ureq::Agent,
+    url: &str,
+    identifier: &str,
+) -> Result<Option<Value>> {
+    match fetch_json_as(client, agent, url) {
         Ok(document) => Ok(document[identifier].is_string().then_some(document)),
         Err(Error::Json(_)) => Ok(None),
         Err(Error::Status(status))
@@ -228,7 +239,13 @@ fn read_metadata(
             "the authorization server does not support PKCE with S256".into(),
         ));
     }
+    let token_endpoint = required(destination, document, "token_endpoint")?;
+    let revocation_endpoint = document["revocation_endpoint"]
+        .as_str()
+        .filter(|url| same_origin(url, &token_endpoint))
+        .and_then(|url| destination.endpoint(url).ok());
     Ok(OAuthMetadata {
+        revocation_endpoint,
         registration_endpoint: document["registration_endpoint"]
             .as_str()
             .map(|url| destination.endpoint(url))
@@ -242,7 +259,7 @@ fn read_metadata(
         offline_access: strings(document, "scopes_supported").any(|s| s == "offline_access"),
         ..OAuthMetadata::new(
             required(destination, document, "authorization_endpoint")?,
-            required(destination, document, "token_endpoint")?,
+            token_endpoint,
             scope,
         )
     })
@@ -273,6 +290,12 @@ fn require_issuer(document: &Value, expected: &[&str]) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether both addresses are at one server, so what one was sent may go to
+/// the other.
+pub(super) fn same_origin(a: &str, b: &str) -> bool {
+    matches!((origin(a), origin(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn origin(url: &str) -> Result<String> {

@@ -369,6 +369,11 @@ impl LeaseState {
         Ok(seq)
     }
 
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.waiters.len()
+    }
+
     pub(super) fn remove_waiter(&mut self, seq: u64) {
         self.waiters.retain(|waiter| waiter.seq != seq);
     }

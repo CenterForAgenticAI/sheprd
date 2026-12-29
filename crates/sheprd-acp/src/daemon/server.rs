@@ -479,12 +479,17 @@ impl DaemonHandle {
             let _ = store.clear_shutdown_marker();
         }
         store.set_boot_id(&config.boot_id)?;
+        // Snapshot both groups before accepting WakeChat. It stamps the new
+        // boot ID and replaces the queue with the live worker's prompts.
+        // Reading later can make recovery skip the interrupted turn entirely.
+        let same_boot_chats = store.chats_on_boot(&config.boot_id)?;
+        let mut other_boot_chats = store.chats_from_other_boot(&config.boot_id)?;
         // Scrub stale pre-reboot PIDs before accepting any RPCs so DeleteChat
         // or ListState can never observe or signal a recycled PID from an
         // earlier boot (even while revival waits on network readiness).
-        for mut chat in store.chats_from_other_boot(&config.boot_id)? {
+        for chat in &mut other_boot_chats {
             if chat.worker_pid.take().is_some() {
-                let _ = store.upsert_chat(&chat);
+                let _ = store.upsert_chat(chat);
             }
         }
         for mut term in store.terminals_from_other_boot(&config.boot_id)? {
@@ -540,8 +545,8 @@ impl DaemonHandle {
                 revival: None,
                 last_shutdown,
             }),
-            holder_events_tx: holder_tx.clone(),
-            chat_events_tx: chat_tx.clone(),
+            holder_events_tx: holder_tx,
+            chat_events_tx: chat_tx,
         });
 
         let shutdown_watcher = if config.in_process {
@@ -558,13 +563,7 @@ impl DaemonHandle {
             thread::Builder::new()
                 .name("daemon-revival".to_owned())
                 .spawn(move || {
-                    run_startup_revival(
-                        daemon,
-                        revival_cfg,
-                        previous_shutdown_kind,
-                        holder_tx,
-                        chat_tx,
-                    );
+                    run_startup_revival(daemon, revival_cfg, same_boot_chats, other_boot_chats);
                 })?
         };
 

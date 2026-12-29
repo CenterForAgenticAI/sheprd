@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use sheprd_chat_protocol::{
     Attachment, Author, Device, EntryId, Image, PullRequest, PullRequestAction, Via,
-    thread::ThreadId,
+    load_watch::Metric, thread::ThreadId,
 };
 
 use super::harnesses::requests;
@@ -219,6 +219,15 @@ fn a_chat_that_holds_more_stays_where_it_is() {
         .watch(&pull, false, Instant::now())
         .unwrap();
     assert!(chat.session.hand_off().is_none(), "it watches");
+    chat.session.watches.clear();
+    let now = Instant::now();
+    for metric in Metric::ALL {
+        chat.session.watches.load(metric).watch(40, 30, now);
+        assert!(chat.session.hand_off().is_none(), "it waits for {metric:?}");
+        chat.session.watches.clear();
+    }
+    chat.session.watches.disk.watch(50, now);
+    assert!(chat.session.hand_off().is_none(), "it waits for disk space");
     chat.session.watches.clear();
     let draft = |text: &str| Draft {
         text: text.into(),

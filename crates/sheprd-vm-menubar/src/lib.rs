@@ -7,6 +7,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod capture;
 pub mod clock;
 pub mod controller;
 #[cfg(target_os = "macos")]

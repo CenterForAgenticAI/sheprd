@@ -731,7 +731,7 @@ pub(crate) mod suite {
             })
         });
         // Let the automation waiter enqueue first.
-        thread::sleep(Duration::from_millis(40));
+        super::concurrency::until_waiting(&engine, 1);
 
         let e_human = Arc::clone(&engine);
         let human_thread = thread::spawn(move || {
@@ -744,7 +744,7 @@ pub(crate) mod suite {
                 },
             })
         });
-        thread::sleep(Duration::from_millis(40));
+        super::concurrency::until_waiting(&engine, 2);
 
         // Releasing the initial lease should wake and grant the Human first.
         engine
