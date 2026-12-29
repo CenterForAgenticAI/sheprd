@@ -65,14 +65,14 @@ pub(crate) fn fresh_client(
 fn fetch(
     service: &ServiceConfig,
     store: sheprd_credentials::Store,
-    targets: &[PullRequestTarget],
+    targets: &[(PullRequestTarget, threads::Need)],
     repository: &str,
     tokens: Option<sheprd_github::Tokens>,
 ) -> sheprd_review::Result<(ChatInsights, Capabilities)> {
     let mut client = fresh_client(service, store)?;
     let capabilities = client.capabilities()?;
-    let mut insights =
-        client.fetch_chat_insights(repository, targets, service.security_findings)?;
+    let asked: Vec<_> = targets.iter().map(|(target, _)| target.clone()).collect();
+    let mut insights = client.fetch_chat_insights(repository, &asked, service.security_findings)?;
     if !service.is_custom_server() {
         threads::reconcile(&mut insights, targets, tokens.as_ref());
     }
@@ -167,6 +167,35 @@ impl SheprdWindow {
         Some((self.review_services.chat(&key), targets, key))
     }
 
+    /// How fresh each target's threads have to be: the less can change
+    /// unnoticed, the longer GitHub's last answer stands.
+    fn with_thread_needs(
+        &self,
+        key: &InsightsKey,
+        targets: Vec<PullRequestTarget>,
+    ) -> Vec<(PullRequestTarget, threads::Need)> {
+        let revisions = key.revisions.iter().cloned().chain(std::iter::repeat(None));
+        targets
+            .into_iter()
+            .zip(revisions)
+            .map(|(target, revision)| {
+                let url = format!(
+                    "https://github.com/{}/pull/{}",
+                    target.repository, target.pr_number
+                );
+                let settled = self.menu.pr_cache.by_url(&url).is_some_and(|pr| {
+                    use crate::pull_request::State;
+                    matches!(pr.state, State::Merged | State::Closed)
+                });
+                let covered = self
+                    .nudges
+                    .covered()
+                    .is_some_and(|repos| sheprd_chat_protocol::nudge::covers_pull(repos, &url));
+                (target, threads::Need::new(revision, settled, covered))
+            })
+            .collect()
+    }
+
     /// Starts background reads for `chat`'s services that are stale, after
     /// checking which services have a credential.
     pub(crate) fn poll_chat_reviews(&mut self, pane_id: &str, cx: &mut Context<Self>) {
@@ -234,6 +263,7 @@ impl SheprdWindow {
             cx.notify();
         }
         for (service, key, targets) in fetches {
+            let targets = self.with_thread_needs(&key, targets);
             let tokens = self.pr_tokens();
             let id = service.id.clone();
             cx.spawn(async move |this, cx| {
@@ -344,6 +374,9 @@ impl SheprdWindow {
         if let Some(chat) = self.chats.pane(pane_id)
             && let Some((key, _)) = self.chat_review_scope(chat)
         {
+            for (repo, number) in &key.pulls {
+                threads::THREADS.forget(repo, *number);
+            }
             for state in self.review_services.services_mut() {
                 state.forget(&key);
                 // A sign-in made since the last check counts: look again.

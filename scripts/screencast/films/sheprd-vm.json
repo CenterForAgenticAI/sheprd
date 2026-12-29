@@ -1,0 +1,13 @@
+{
+  "video": "website/site/assets/shots/sheprd-vm.mp4",
+  "lines": [
+    {"at": 0.2, "say": "See which agent is using each virtual Mac."},
+    {"at": 3.2, "say": "Click a bar to see what it did,"},
+    {"at": 6.5, "say": "or follow one project across machines."},
+    {"at": 9.3, "say": "An agent is stuck? Take over, and it pauses."},
+    {"at": 12.9, "say": "Hand back, and it carries on."},
+    {"at": 15.7, "say": "Connect Claude Code, Codex, Cursor, or any MCP client."},
+    {"at": 20.6, "say": "Make a new machine from an image, in seconds."},
+    {"at": 25.6, "say": "And check on them all from the menu bar."}
+  ]
+}

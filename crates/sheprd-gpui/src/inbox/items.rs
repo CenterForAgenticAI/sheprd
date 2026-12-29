@@ -33,6 +33,19 @@ pub(super) struct Steps {
     pub target: Target,
     pub entry: EntryId,
     pub chips: Vec<next_steps::Chip>,
+    /// The command each of `chips` runs, if it runs one.
+    pub runs: Vec<Option<String>>,
+}
+
+/// What came of choosing a suggested reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Sent,
+    /// The chat's window asks or says something about it first.
+    InChat,
+    /// Nothing was sent: the chat moved on, or holds a draft or files of the
+    /// user's.
+    MovedOn,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,8 +158,9 @@ impl SheprdWindow {
         if shown.target != chat.target {
             return None;
         }
+        let transcript = chat.session.transcript();
         let (offer, chips) = next_steps::current(
-            chat.session.transcript(),
+            transcript,
             chat.next.dismissed,
             &chat.next.hidden_hints,
             &self.chat_recommendations(chat, cx),
@@ -155,18 +169,19 @@ impl SheprdWindow {
         Some(Steps {
             target: chat.target.clone(),
             entry: offer.entry,
+            runs: chips.iter().map(|chip| chip.runs(transcript)).collect(),
             chips,
         })
     }
 
-    /// Sends suggestion `index` of `steps`. False when the chat moved on, or
-    /// holds a draft or files of the user's, and nothing is sent.
+    /// Sends suggestion `index` of `steps`.
     pub(super) fn send_inbox_step(
         &mut self,
         steps: &Steps,
         index: usize,
+        window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
-    ) -> bool {
+    ) -> Step {
         let pane = steps.target.pane_id.as_str();
         let here = |view: &Self| {
             view.chats
@@ -175,14 +190,20 @@ impl SheprdWindow {
                 .map(|chat| chat.next.dismissed)
         };
         let (Some(chip), Some(before)) = (steps.chips.get(index), here(self)) else {
-            return false;
+            return Step::MovedOn;
         };
         if before == Some(steps.entry) {
-            return false;
+            return Step::MovedOn;
         }
-        self.send_chat_next_step(pane, steps.entry, chip, cx);
+        if self.send_chat_next_step(pane, steps.entry, chip, window, cx) {
+            return Step::InChat;
+        }
         // Sent suggestions are put away with the reply they came with.
-        here(self) == Some(Some(steps.entry))
+        if here(self) == Some(Some(steps.entry)) {
+            Step::Sent
+        } else {
+            Step::MovedOn
+        }
     }
 }
 

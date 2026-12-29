@@ -22,13 +22,13 @@ client = [
     "dep:sha2",
     "dep:unicode-properties",
 ]
-engine = ["client", "dep:sheprd-luau", "dep:jiff", "dep:mlua"]
+engine = ["client", "dep:jiff", "dep:mlua", "dep:moonkit-luau"]
 
 [dependencies]
 sheprd-chat-protocol = { optional = true, workspace = true }
-sheprd-luau = { optional = true, workspace = true }
 jiff      = { optional = true, workspace = true }
 mlua      = { optional = true, workspace = true }
+moonkit-luau = { optional = true, workspace = true }
 percent-encoding = { optional = true, workspace = true }
 serde.workspace     = true
 serde_json = { optional = true, workspace = true }

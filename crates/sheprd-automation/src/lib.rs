@@ -25,6 +25,8 @@ mod display;
 mod error;
 #[cfg(feature = "engine")]
 mod plan;
+#[cfg(feature = "engine")]
+mod prs_ready;
 pub mod report;
 pub mod samples;
 #[cfg(feature = "engine")]
@@ -51,6 +53,8 @@ pub use error::{Budget, Problem, Refusal};
 pub use error::{Error, Result};
 #[cfg(feature = "engine")]
 pub use plan::{Failure, MAX_PATHS, Plan, PlannedStep, TriggerPlan, Walker};
+#[cfg(feature = "engine")]
+pub use prs_ready::prs_ready_panel;
 #[cfg(feature = "engine")]
 pub use schedule::{
     ClockTime, CommitEvent, Cron, Days, Due, LATE_AFTER, PrEvent, PrScope, Schedule, Webhook, Zone,

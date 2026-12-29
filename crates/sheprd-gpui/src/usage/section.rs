@@ -1,7 +1,8 @@
 //! The activity bar's Usage section: what agents cost and used (the Cost
 //! and Tokens pages, in `activity`), every host's plan limits, one card per
 //! signed-in agent, drawn from the same reports as the status bar's usage
-//! panel, and machines' CPU and memory. Only the selected host's limits are
+//! panel, and machines: the Devices
+//! overview with each one's CPU and memory history. Only the selected host's limits are
 //! read; another host shows what was read while it was selected.
 
 use super::{Host, machines, text, ui::Ui};
@@ -44,6 +45,11 @@ impl SheprdWindow {
         let machines_shown = view.page == Page::Machines;
         let activity_shown = self.usage_activity_shown();
         let you_shown = self.usage_you_shown();
+        let updating = if machines_shown {
+            self.devices_overview.fleet.reading(view.shown())
+        } else {
+            self.usage.busy()
+        };
         let traces_off = !self.config.traces.enabled && (activity_shown || you_shown);
         let header = div()
             .debug_selector(|| "usage-section-header".into())
@@ -63,8 +69,8 @@ impl SheprdWindow {
             )
             .child(machines::switch(&look).children(pages))
             .child(div().flex_1())
-            .when(machines_shown, |header| {
-                header.child(machines::controls(&look, view, cx))
+            .when(machines_shown && self.machines_ranged(), |header| {
+                header.child(machines::ranges(&look, view, cx))
             })
             .when(activity_shown && !traces_off, |header| {
                 header.child(self.usage_activity_controls(&look, cx))
@@ -77,8 +83,7 @@ impl SheprdWindow {
             })
             .when(
                 !traces_off
-                    && !machines_shown
-                    && (activity_shown || you_shown || self.config.usage.show),
+                    && (activity_shown || you_shown || self.config.usage.show || machines_shown),
                 |header| {
                     header.child(
                         div()
@@ -101,12 +106,17 @@ impl SheprdWindow {
                                     .size(px(12.))
                                     .text_color(rgb(theme.subtext())),
                             )
-                            .child(if self.usage.busy() {
+                            .child(if updating {
                                 fl!("usage-updating")
                             } else {
                                 fl!("usage-refresh")
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
+                                if this.machines.view.page == Page::Machines {
+                                    this.refresh_machines(cx);
+                                    cx.notify();
+                                    return;
+                                }
                                 this.usage.refresh(Instant::now());
                                 this.refresh_usage_activity(cx);
                                 this.refresh_usage_you(cx);
@@ -132,8 +142,7 @@ impl SheprdWindow {
         } else if you_shown {
             body = body.child(self.usage_you_body(cx));
         } else if machines_shown {
-            let recording = self.config.record_capacity;
-            body = body.child(machines::body(&look, &self.machines, recording));
+            body = body.child(self.render_usage_machines(&look, cx));
         } else if !self.config.usage.show {
             body = body.child(
                 div()

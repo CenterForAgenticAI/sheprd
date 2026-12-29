@@ -201,12 +201,16 @@ impl Transcript {
             Change::Truncate { before } => {
                 let keep = self.entries.partition_point(|entry| entry.id < *before);
                 if keep > 0 {
+                    self.agent_prompts_through = self.agent_prompt_history(keep);
                     self.entries.drain(..keep);
                     self.truncated = true;
                 }
                 self.drop_briefs_before(*before);
             }
-            Change::Status { status } => self.status = status.clone(),
+            Change::Status { status } => {
+                self.status = status.clone();
+                self.settle_named_model();
+            }
             Change::PermissionAsked { permission } => {
                 if self
                     .permissions
@@ -234,7 +238,10 @@ impl Transcript {
                     .current
                     .clone_from(id);
             }
-            Change::Options { options } => self.options.clone_from(options),
+            Change::Options { options } => {
+                self.options.clone_from(options);
+                self.settle_named_model();
+            }
             Change::Turn { turn } => self.turn = *turn,
             Change::Queue { queued } => self.queued.clone_from(queued),
             Change::Clients { count } => self.clients = *count,

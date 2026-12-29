@@ -35,6 +35,20 @@ pub(crate) fn write(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
+/// Locks the file `name` in the private directory `dir`, making both.
+pub(crate) fn lock_in(dir: &Path, name: &str) -> io::Result<fs::File> {
+    create_dir(dir)?;
+    let lock_path = dir.join(name);
+    let mut options = fs::OpenOptions::new();
+    // Windows cannot lock an append-only handle.
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&lock_path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Opens `path` to append to, creating it private to this user.
 pub(crate) fn open_append(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();

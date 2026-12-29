@@ -93,7 +93,13 @@ fn a_nudge_is_given_the_repository_a_lookup_found() {
     peer.cache.poll(start);
     let (generation, inputs, _, _, _) = peer.incoming.try_recv().unwrap();
     let mut batch = answered(input("fix"), Ok(None));
-    batch.repositories = vec![(input("fix"), "org/app".into())];
+    batch.routes = vec![(
+        input("fix"),
+        crate::pull_request::batch::Route {
+            repository: Some("org/app".into()),
+            account: "fixture".into(),
+        },
+    )];
     assert_eq!(inputs, [input("fix")]);
     peer.outgoing.send((generation, batch)).unwrap();
     peer.cache.poll(start);
@@ -108,4 +114,145 @@ fn a_nudge_is_given_the_repository_a_lookup_found() {
     let now = now + NUDGE_FLOOR;
     peer.cache.nudge(3, of("org/app"), now);
     assert!(asked(&mut peer, "fix", now));
+}
+
+#[test]
+fn a_repository_webhooks_report_on_is_asked_about_less_often() {
+    use crate::pull_request::MergeState;
+    use crate::pull_request::cache::{COVERED_STRETCH, QUIET_REFRESH, REFRESH};
+    let covered = std::collections::BTreeSet::from(["org/app".to_owned()]);
+    let mut peer = Peer::new();
+    let start = Instant::now();
+    let answer = |peer: &mut Peer, merge| {
+        let mut pr = fixture().unwrap();
+        pr.merge_state_status = merge;
+        peer.cache.seed(input("fix"), pr, start);
+        let mut store = peer.cache.store.borrow_mut();
+        let view = peer.cache.view.clone();
+        let entry = store.entry_mut(&view, &input("fix")).unwrap();
+        entry.repository = Some("Org/App".into());
+        entry.due = start + REFRESH;
+    };
+    answer(&mut peer, MergeState::Clean);
+    peer.cache.cover(&covered);
+    assert!(!asked(&mut peer, "fix", start + REFRESH));
+    // A nudge still asks at once.
+    peer.cache.nudge(1, ALL, start + REFRESH);
+    assert!(asked(&mut peer, "fix", start + REFRESH));
+
+    let mut peer = Peer::new();
+    answer(&mut peer, MergeState::Clean);
+    peer.cache.cover(&covered);
+    assert!(asked(&mut peer, "fix", start + REFRESH * COVERED_STRETCH));
+
+    // No delivery says when GitHub worked out whether it can merge, and
+    // once webhooks stop the timer is back.
+    for (merge, covered) in [
+        (MergeState::Unknown, covered),
+        (MergeState::Clean, Default::default()),
+    ] {
+        let mut peer = Peer::new();
+        answer(&mut peer, merge);
+        peer.cache.cover(&covered);
+        assert!(asked(&mut peer, "fix", start + REFRESH));
+    }
+    assert!(QUIET_REFRESH * COVERED_STRETCH <= Duration::from_secs(15 * 60));
+}
+
+#[test]
+fn a_short_allowance_slows_lookups_and_a_refusal_elsewhere_pauses_them() {
+    use crate::pull_request::cache::{IDLE_STRETCH, REFRESH};
+    use sheprd_client::github_calls::Pace;
+    let start = Instant::now();
+    let seeded = |stretch, refused| {
+        let mut peer = Peer::new();
+        peer.cache.seed(input("fix"), fixture().unwrap(), start);
+        let token = peer.cache.token.clone().unwrap();
+        let paces: Vec<_> = token
+            .logins()
+            .map(|login| (login.to_owned(), Pace { stretch, refused }))
+            .collect();
+        peer.cache
+            .store
+            .borrow_mut()
+            .entry_mut(&peer.cache.view, &input("fix"))
+            .unwrap()
+            .account = Some("fixture".into());
+        peer.cache.apply_paces(paces, start);
+        peer
+    };
+    let mut peer = seeded(2., None);
+    assert!(!asked(&mut peer, "fix", start + REFRESH));
+    // Someone who asks is not kept waiting.
+    peer.cache.nudge(1, ALL, start + REFRESH);
+    assert!(asked(&mut peer, "fix", start + REFRESH));
+    assert!(asked(&mut seeded(2., None), "fix", start + REFRESH * 2));
+    // Never so slow that an answer stops counting as live.
+    let latest = start + REFRESH * IDLE_STRETCH;
+    assert!(asked(&mut seeded(8., None), "fix", latest));
+
+    let refusal = Duration::from_secs(600);
+    let mut peer = seeded(1., Some(refusal));
+    assert!(!asked(&mut peer, "fix", start + REFRESH));
+    assert!(asked(&mut peer, "fix", start + refusal));
+}
+
+#[test]
+fn a_commit_status_still_to_come_keeps_the_usual_timer() {
+    use crate::pull_request::{MergeState, cache::REFRESH};
+    let covered = std::collections::BTreeSet::from(["org/app".to_owned()]);
+    let start = Instant::now();
+    for (kind, asked_soon) in [("StatusContext", true), ("CheckRun", false)] {
+        let mut pr = fixture().unwrap();
+        pr.merge_state_status = MergeState::Clean;
+        pr.status_check_rollup = serde_json::from_value(serde_json::json!([
+            {"__typename": kind, "name": "ci", "state": "PENDING", "status": "IN_PROGRESS"}
+        ]))
+        .unwrap();
+        assert_eq!(pr.awaits_status(), asked_soon);
+        let mut peer = Peer::new();
+        peer.cache.seed(input("fix"), pr, start);
+        let view = peer.cache.view.clone();
+        peer.cache
+            .store
+            .borrow_mut()
+            .entry_mut(&view, &input("fix"))
+            .unwrap()
+            .repository = Some("org/app".into());
+        peer.cache.cover(&covered);
+        assert_eq!(asked(&mut peer, "fix", start + REFRESH), asked_soon);
+    }
+}
+
+#[test]
+fn layers_a_read_could_not_get_still_show_but_let_nothing_merge() {
+    use crate::pull_request::{Verdict, ready_stacked_fixture};
+    let start = Instant::now();
+    let full = ready_stacked_fixture().unwrap();
+    let mut unread = full.clone();
+    unread.omit_stack_layers();
+    let mut pushed = unread.clone();
+    pushed.head_ref_oid = "f".repeat(40);
+    let peer = Peer::new();
+    let view = peer.cache.view.clone();
+    // How many layers show, the verdict, and whether it may merge or queue.
+    let kept = |pr: &PullRequest| {
+        let mut store = peer.cache.store.borrow_mut();
+        let due = start + Duration::from_secs(60);
+        let value = Some(Some(pr.clone()));
+        store.record(&view, input("fix"), value, None, (start, due));
+        let pr = store.value(store.entry(&view, &input("fix")).unwrap());
+        let pr = pr.unwrap();
+        let (stack, position) = pr.stack().unwrap();
+        let allowed = (pr.stack_mergeable(), pr.stack_known());
+        (stack.layers.len(), stack.verdict(position), allowed)
+    };
+    let ready = Verdict::Ready { count: 2 };
+    assert_eq!(kept(&full), (4, ready, (true, true)));
+    // Twice: what was kept once is no fresher the next time.
+    for _ in 0..2 {
+        assert_eq!(kept(&unread), (4, Verdict::Unread, (false, false)));
+    }
+    assert_eq!(kept(&full), (4, ready, (true, true)), "read again");
+    assert_eq!(kept(&pushed), (0, Verdict::Unread, (false, false)));
 }

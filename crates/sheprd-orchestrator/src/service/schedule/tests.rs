@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use super::*;
+use crate::service::schedule::*;
 use crate::{ItemKey, Provider, PullRequest, SourceKey, review::Check};
 
 fn pull(number: u64, state: &str, head: &str, updated: DateTime<Utc>) -> Item {
@@ -217,4 +217,35 @@ fn a_capped_listing_stays_capped_until_a_full_listing() {
     assert!(complete(true, false, None));
     assert!(!complete(false, true, None));
     assert!(!complete(false, false, Some(true)));
+}
+
+#[test]
+fn webhooks_only_ever_make_github_reads_rarer() {
+    let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
+    let wait = |visible, covered, nudged| github_wait(minutes(1), visible, covered, nudged);
+    assert_eq!(wait(true, false, false), minutes(1));
+    assert_eq!(wait(true, true, false), minutes(5));
+    assert_eq!(wait(true, true, true), minutes(1));
+    assert_eq!(wait(false, false, false), minutes(20));
+    assert_eq!(wait(false, true, false), minutes(60));
+    assert_eq!(wait(false, true, true), minutes(10));
+    // A nudge read before its webhook stopped does not speed anything up.
+    assert_eq!(wait(true, false, true), minutes(1));
+    assert_eq!(wait(false, false, true), minutes(20));
+}
+
+#[test]
+fn first_and_manual_syncs_skip_stretch_but_wait_out_a_refusal() {
+    let now = Instant::now();
+    let wait = Duration::from_secs(60);
+    let mut pace = Pace {
+        stretch: 5.0,
+        refused: Some(wait),
+    };
+    assert!(!github_due(None, now, wait, pace));
+    assert!(!github_due(Some(now), now + wait * 10, wait, pace));
+    pace.refused = None;
+    assert!(github_due(None, now, wait, pace));
+    assert!(!github_due(Some(now), now + wait, wait, pace));
+    assert!(github_due(Some(now), now + wait * 5, wait, pace));
 }

@@ -24,6 +24,7 @@ pub(crate) use track::{SLOT_SECONDS, Track};
 use crate::{state_file, usage::Host};
 use gpui::App;
 use serde::{Deserialize, Serialize};
+use sheprd_client::link::ops::MetricsRange;
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -50,12 +51,48 @@ pub(crate) struct View {
     pub layout: Layout,
     #[serde(default)]
     pub range: Range,
+    /// 1 or 6 hours, which take the place of `range`. Kept apart so an older
+    /// Sheprd reading this file still finds a range it knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent: Option<MetricsRange>,
     /// The span the Cost and Tokens pages cover.
     #[serde(default)]
     pub span: sheprd_traces::usage::summary::Range,
     /// The span the You page covers.
     #[serde(default)]
     pub you_span: sheprd_traces::habits::Range,
+}
+
+impl View {
+    /// The range shown.
+    pub(crate) fn shown(self) -> MetricsRange {
+        self.recent.unwrap_or(match self.range {
+            Range::Day => MetricsRange::Day,
+            Range::Week => MetricsRange::Week,
+            Range::Month => MetricsRange::Month,
+            Range::Quarter => MetricsRange::Quarter,
+        })
+    }
+
+    pub(crate) fn showing(self, shown: MetricsRange) -> Self {
+        let range = match shown {
+            MetricsRange::Hour | MetricsRange::SixHours => {
+                return Self {
+                    recent: Some(shown),
+                    ..self
+                };
+            }
+            MetricsRange::Day => Range::Day,
+            MetricsRange::Week => Range::Week,
+            MetricsRange::Month => Range::Month,
+            MetricsRange::Quarter => Range::Quarter,
+        };
+        Self {
+            range,
+            recent: None,
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

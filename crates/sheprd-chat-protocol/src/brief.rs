@@ -101,12 +101,46 @@ impl Transcript {
         Ok(())
     }
 
+    /// Verify agent authorship through at least the first `count` entries.
+    /// If only startup messages leave the history, include the first prompt
+    /// so the next check can distinguish that from an unknown older history.
+    pub fn agent_prompt_history(&self, count: usize) -> Option<EntryId> {
+        let mut through = self.agent_prompts_through;
+        if self.creator.is_none() || (self.truncated && through.is_none()) {
+            return None;
+        }
+        for (index, entry) in self.entries.iter().enumerate() {
+            if index >= count && through.is_some() {
+                break;
+            }
+            let EntryKind::User { text, guest, .. } = &entry.kind else {
+                continue;
+            };
+            if guest.is_some() {
+                return None;
+            }
+            if through.is_some_and(|id| entry.id <= id) {
+                continue;
+            }
+            if self.brief(entry.id).is_none() && crate::Automatic::of(text).is_none() {
+                return None;
+            }
+            through = Some(entry.id);
+        }
+        through
+    }
+
     /// Forgets the oldest brief but the first, which the chat was usually
     /// started with, when no other fits. Returns whether it did: no change
     /// says so, so clients then need a new snapshot.
     pub fn make_room_for_brief(&mut self) -> bool {
         let full = self.briefs.len() >= MAX_BRIEFS;
         if full {
+            // The newest prompt may still be awaiting its own brief mark.
+            // Certify only the prefix whose mark we are about to discard.
+            let through = self.briefs[1].entry;
+            let end = self.entries.partition_point(|entry| entry.id <= through);
+            self.agent_prompts_through = self.agent_prompt_history(end);
             self.briefs.remove(1);
         }
         full

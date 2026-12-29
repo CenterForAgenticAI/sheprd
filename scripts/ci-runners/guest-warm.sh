@@ -46,7 +46,10 @@ if running; then
   echo "the runner did not stop; not building"
   exit 1
 fi
-trap 'service start; echo "runner restarted"' EXIT
+trap 'stop_build_cache; service start; echo "runner restarted"' EXIT
+# shellcheck source=guest-cache.sh
+source "$(dirname "$0")/guest-cache.sh"
+load_build_env "$runner/.env"
 
 if [[ ! -d "$work/.git" ]]; then
   mkdir -p "$work" && git -C "$work" init -q &&

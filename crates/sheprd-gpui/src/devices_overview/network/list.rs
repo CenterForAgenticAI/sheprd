@@ -12,7 +12,8 @@ use super::{
 };
 use crate::{
     SheprdWindow,
-    browser::{Slot, TabId},
+    browser::Slot,
+    devices_overview::Place,
     devices_overview::{Link, Look},
     i18n::fl,
     settings_window::open_remote,
@@ -26,7 +27,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         state: &State,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = Palette::of(look.theme);
@@ -34,11 +35,11 @@ impl SheprdWindow {
             .flex()
             .flex_col()
             .gap_5()
-            .child(self.hosts_list_section(look, &palette, snapshot, state, slot, tab_id, cx))
-            .child(self.relays_list_section(look, &palette, snapshot, state, slot, tab_id, cx))
+            .child(self.hosts_list_section(look, &palette, snapshot, state, slot, place, cx))
+            .child(self.relays_list_section(look, &palette, snapshot, state, slot, place, cx))
             .when(!snapshot.phones.is_empty(), |col| {
                 col.child(
-                    self.phones_list_section(look, &palette, snapshot, state, slot, tab_id, cx),
+                    self.phones_list_section(look, &palette, snapshot, state, slot, place, cx),
                 )
             })
     }
@@ -51,7 +52,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         state: &State,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -80,9 +81,7 @@ impl SheprdWindow {
             )
         } else {
             let rows = snapshot.hosts.iter().enumerate().map(|(index, host)| {
-                self.network_host_row(
-                    look, palette, snapshot, host, state, index, slot, tab_id, cx,
-                )
+                self.network_host_row(look, palette, snapshot, host, state, index, slot, place, cx)
             });
             look.panel()
                 .debug_selector(move || slot.selector("devices-net-hosts-list"))
@@ -104,7 +103,7 @@ impl SheprdWindow {
         state: &State,
         index: usize,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = look.theme;
@@ -207,7 +206,7 @@ impl SheprdWindow {
                     ),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = this.devices_overview.pages.get_mut(&tab_id) {
+                if let Some(page) = this.devices_overview.page_mut(place) {
                     if page.network.selected.as_ref() == Some(&key) {
                         page.network.selected = None;
                     } else {
@@ -226,7 +225,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         state: &State,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -264,7 +263,7 @@ impl SheprdWindow {
             )
         } else {
             let rows = snapshot.relays.iter().enumerate().map(|(index, relay)| {
-                self.relay_row(look, palette, relay, state, index, slot, tab_id, cx)
+                self.relay_row(look, palette, relay, state, index, slot, place, cx)
             });
             look.panel()
                 .debug_selector(move || slot.selector("devices-net-relays-list"))
@@ -285,7 +284,7 @@ impl SheprdWindow {
         state: &State,
         index: usize,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = look.theme;
@@ -410,7 +409,7 @@ impl SheprdWindow {
                     ),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = this.devices_overview.pages.get_mut(&tab_id) {
+                if let Some(page) = this.devices_overview.page_mut(place) {
                     if page.network.selected.as_ref() == Some(&key) {
                         page.network.selected = None;
                     } else {
@@ -429,7 +428,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         state: &State,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let heading = look.title(
@@ -437,7 +436,7 @@ impl SheprdWindow {
             snapshot.phones.len(),
         );
         let rows = snapshot.phones.iter().enumerate().map(|(index, phone)| {
-            self.phone_row(look, palette, phone, state, index, slot, tab_id, cx)
+            self.phone_row(look, palette, phone, state, index, slot, place, cx)
         });
         div().flex().flex_col().gap_2().child(heading).child(
             look.panel()
@@ -457,7 +456,7 @@ impl SheprdWindow {
         state: &State,
         index: usize,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = look.theme;
@@ -567,7 +566,7 @@ impl SheprdWindow {
                     ),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = this.devices_overview.pages.get_mut(&tab_id) {
+                if let Some(page) = this.devices_overview.page_mut(place) {
                     if page.network.selected.as_ref() == Some(&key) {
                         page.network.selected = None;
                     } else {

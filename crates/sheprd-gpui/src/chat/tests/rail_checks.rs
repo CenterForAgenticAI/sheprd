@@ -2,7 +2,7 @@
 //! each stopped on, a click opening or closing a check, and Fix drafting
 //! a prompt in the composer.
 
-use super::{
+use crate::chat::tests::{
     overlay::{attach_with, open, poll},
     *,
 };
@@ -111,7 +111,7 @@ fn failed_checks_show_their_steps_and_draft_a_fix(cx: &mut TestAppContext) {
         pr.review_decision = crate::pull_request::ReviewDecision::ChangesRequested;
         pr.review_threads_unresolved = 2;
         window.seed_chat_own_pull_request("w1:p1", pr);
-        window.rail_reviewers.seed_fixture(URL);
+        window.seed_rail_reviewers(URL);
         cx.notify();
     });
     poll(&view, &program, cx);

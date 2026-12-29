@@ -11,3 +11,4 @@ window-sheprd-announcement-critical = Sheprd 重要通知
 window-sheprd-announcement-expand = 显示完整公告
 window-sheprd-announcement-collapse = 将公告显示为一行
 window-dismiss-announcement-failed = 关闭公告失败：{ $error }
+window-broken-layout-notice = 无法绘制 { $folder } 中的布局，因此 Sheprd 打开了经典窗口。请修复或删除该文件夹中的副本：sheprd --check 会说明问题所在。sheprd --classic 可随时打开此窗口。

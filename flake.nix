@@ -118,8 +118,8 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # The rules shared with Moonframe and Moltis, pinned in Cargo.toml.
-            outputHashes."moonkit-memory-0.1.0" = "sha256-FKahBOA1i1DV2PLMlkgSuSSYkxWjZsemvSb9IR9tz5c=";
+            # Moonkit, pinned in Cargo.toml: change this with its revision.
+            outputHashes."moonkit-luau-0.1.0" = "sha256-tGnQqFf0lQuGIVe3OcHcEHTNO5whaAFi5G0TRZJ0lnY=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };

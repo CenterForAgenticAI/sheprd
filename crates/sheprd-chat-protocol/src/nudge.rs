@@ -8,12 +8,15 @@
 //! daemon writes it.
 
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
+
+pub mod coverage;
 
 /// Nudges the file keeps. A reader that missed more relies on its timer.
 pub const KEPT: usize = 64;
@@ -199,14 +202,49 @@ pub fn publish(dir: &Path, nudges: impl IntoIterator<Item = Nudge>, now_ms: u64)
     crate::private::write(dir, &path, &bytes)
 }
 
+/// Whether the pull request at `url` is in one of `repos` (`owner/name`,
+/// lowercase).
+pub fn covers_pull(repos: &BTreeSet<String>, url: &str) -> bool {
+    crate::PullRequest::parse(url)
+        .is_some_and(|pull| repos.contains(&pull.repo.to_ascii_lowercase()))
+}
+
+/// Both files are published by rename. Two successive versions can have
+/// the same size and modification time, even when their contents differ.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Stamp {
+    modified: SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    inode: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            modified: meta.modified().ok()?,
+            len: meta.len(),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(&meta),
+        })
+    }
+
+    fn unchanged(self, previous: Option<Self>) -> bool {
+        // Without a file identity, reread at the usual bounded poll interval.
+        cfg!(unix) && Some(self) == previous
+    }
+}
+
 /// One program's place in the file. The first look only learns it: what
 /// changed before a program started, it reads anyway.
 #[derive(Debug, Default)]
 pub struct Reader {
     path: Option<PathBuf>,
-    stamp: Option<(SystemTime, u64)>,
+    stamp: Option<Stamp>,
     seen: Option<u64>,
     next: Option<Instant>,
+    coverage: coverage::Seen,
 }
 
 impl Reader {
@@ -214,6 +252,7 @@ impl Reader {
     pub fn new(dir: &Path) -> Self {
         Self {
             path: Some(dir.join(FILE)),
+            coverage: coverage::Seen::new(dir),
             ..Self::default()
         }
     }
@@ -221,6 +260,23 @@ impl Reader {
     /// When [`Self::poll`] looks next, once it has looked.
     pub fn next_look(&self) -> Option<Instant> {
         self.next
+    }
+
+    /// The repositories (`owner/name`, lowercase) whose changes nudges
+    /// report now, as of the last [`Self::poll`]; see [`coverage`].
+    pub fn covered(&self) -> Option<&BTreeSet<String>> {
+        self.coverage.at(SystemTime::now())
+    }
+
+    /// Whether nudges report what changes in `repo` (`owner/name`) now.
+    pub fn covers(&self, repo: &str) -> bool {
+        self.covered()
+            .is_some_and(|repos| repos.contains(&repo.to_ascii_lowercase()))
+    }
+
+    /// [`Self::covers`] for the repository of the pull request at `url`.
+    pub fn covers_pull(&self, url: &str) -> bool {
+        self.covered().is_some_and(|repos| covers_pull(repos, url))
     }
 
     /// The nudges sent since the last look, oldest first, at most one look
@@ -233,21 +289,20 @@ impl Reader {
             return Vec::new();
         }
         self.next = Some(now + LOOK_EVERY);
-        let stamp = fs::metadata(path)
-            .ok()
-            .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-        if stamp.is_none() {
+        self.coverage.look();
+        let Some(stamp) = Stamp::of(path) else {
+            self.stamp = None;
             // Nothing was sent yet: whatever comes is new.
             self.seen.get_or_insert(0);
             return Vec::new();
-        }
-        if stamp == self.stamp {
+        };
+        if stamp.unchanged(self.stamp) {
             return Vec::new();
         }
         let Ok(sent) = read(path) else {
             return Vec::new();
         };
-        self.stamp = stamp;
+        self.stamp = Some(stamp);
         let last = sent.last().map_or(0, |sent| sent.seq);
         let Some(seen) = self.seen.replace(last) else {
             return Vec::new();

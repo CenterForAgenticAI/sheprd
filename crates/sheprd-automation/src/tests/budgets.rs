@@ -1,9 +1,17 @@
 use super::*;
 
+#[test]
+fn default_automation_budgets() {
+    let limits = Limits::default();
+    assert_eq!(limits.interrupts, 10_000_000);
+    assert_eq!(limits.memory.get(), 32 * 1024 * 1024);
+    assert_eq!(limits.steps, 32);
+}
+
 fn tight() -> Limits {
     Limits {
         interrupts: 100_000,
-        memory: 4 * 1024 * 1024,
+        memory: std::num::NonZeroUsize::new(4 * 1024 * 1024).unwrap(),
         steps: 4,
     }
 }

@@ -3,7 +3,10 @@
 //! says what a command closed: by the time a closing is told, the agent may
 //! have had other prompts since.
 
-use std::{path::Path, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use sheprd_chat_protocol::{AgentClosed, EntryKind, StartedChat, Tool, ToolStatus};
 
@@ -12,6 +15,19 @@ use super::{
     children::{Child, Children, SAME, missing},
 };
 
+/// Shells within shells whose scripts are read for what they close.
+const NESTED: usize = 2;
+/// Git's options before its command whose value may be the next word.
+const GIT_VALUES: &[&str] = &[
+    "--attr-source",
+    "--config-env",
+    "--git-dir",
+    "--namespace",
+    "--super-prefix",
+    "--work-tree",
+    "-C",
+    "-c",
+];
 /// Calls still running that are looked at, the newest first.
 const MAX_RUNNING: usize = 64;
 
@@ -27,15 +43,15 @@ impl Children {
     /// Notes what `command` closed or removed, and says whether a worktree
     /// went.
     fn ran(&mut self, command: &str, now: Instant) -> bool {
-        // One removed by hand is only known by its folder being gone now.
+        let targets = Targets::of(command);
         let gone: Vec<_> = (self.worktrees.iter().chain(&self.gone))
             .filter(|tree| {
-                missing(&tree.path)
-                    && (names(command, &tree.path, REMOVES)
-                        || tree
-                            .space
-                            .as_deref()
-                            .is_some_and(|space| has(command, space, REMOVES)))
+                (targets.removes(&tree.path)
+                    || tree
+                        .space
+                        .as_ref()
+                        .is_some_and(|id| targets.removed_spaces.contains(id)))
+                    && missing(&tree.path)
             })
             .map(|tree| tree.path.clone())
             .collect();
@@ -44,11 +60,9 @@ impl Children {
         }
         let closed: Vec<_> = (self.worktrees.iter())
             .filter(|tree| {
-                names(command, &tree.path, CLOSES)
-                    || tree
-                        .space
-                        .as_deref()
-                        .is_some_and(|space| has(command, space, CLOSES))
+                tree.space
+                    .as_ref()
+                    .is_some_and(|id| targets.spaces.contains(id))
             })
             .map(|tree| tree.path.clone())
             .collect();
@@ -56,9 +70,9 @@ impl Children {
             self.space_closed_by_agent(path, now);
         }
         self.chats_closed_by_agent(now, |chat| {
-            closes(command, chat)
+            targets.closes(chat)
                 || gone.iter().any(|path| chat.folder.starts_with(path))
-                || (missing(&chat.folder) && names(command, &chat.folder, REMOVES))
+                || (targets.removes(&chat.folder) && missing(&chat.folder))
         });
         !gone.is_empty()
     }
@@ -77,14 +91,20 @@ impl Children {
         });
     }
 
-    fn forget_worktree(&mut self, path: &Path) {
+    pub(super) fn forget_worktree(&mut self, path: &Path) {
         self.worktrees.retain(|tree| tree.path != path);
         self.gone.retain(|tree| tree.path != path);
         self.left.retain(|left| left != path);
+        self.told.retain(|(told, _)| told != path);
     }
 
     fn space_closed_by_agent(&mut self, path: &Path, now: Instant) {
         self.left.retain(|left| left != path);
+        // A space opened there later has another ID, and no app may be
+        // connected to say that this one closed.
+        if let Some(tree) = self.worktrees.iter_mut().find(|tree| tree.path == path) {
+            tree.space = None;
+        }
         self.told.retain(|(told, _)| told != path);
         self.told.push((path.to_owned(), now));
     }
@@ -132,38 +152,99 @@ impl<R: FnMut(Update)> Session<R> {
     }
 }
 
-const CLOSES: &[&str] = &["close"];
-const REMOVES: &[&str] = &["remove", "delete", "rm"];
-
-/// The words of `command`, without quotes and what joins commands.
-fn words(command: &str) -> impl Iterator<Item = &str> {
-    command
-        .split(|c: char| c.is_whitespace() || "\"'`;&|()=".contains(c))
-        .filter(|word| !word.is_empty())
+/// Only the operands of a close or removal can explain a disappearance.
+/// In particular, a tab ID is not a pane ID. Sheprd reports those panes
+/// separately in AgentClosed, including for close-finished.
+#[derive(Default)]
+struct Targets {
+    spaces: Vec<String>,
+    panes: Vec<String>,
+    removed_spaces: Vec<String>,
+    paths: Vec<String>,
 }
 
-/// Whether `command` has the word `id` and one of `verbs`.
-fn has(command: &str, id: &str, verbs: &[&str]) -> bool {
-    words(command).any(|word| word == id) && words(command).any(|word| verbs.contains(&word))
-}
+impl Targets {
+    fn of(command: &str) -> Self {
+        let mut targets = Self::default();
+        let programs = ["sheprd", "herdr", "git", "rm", "rmdir"];
+        crate::pull_requests::visit_commands(
+            command,
+            &programs,
+            NESTED,
+            &mut |program, mut args| {
+                if args.contains(&"--dry-run") {
+                    return;
+                }
+                if program == "git" {
+                    while let [option, rest @ ..] = args
+                        && option.starts_with('-')
+                    {
+                        // The others have their value in the same word, or none.
+                        let apart = usize::from(GIT_VALUES.contains(option));
+                        args = rest.get(apart..).unwrap_or_default();
+                    }
+                }
+                let (out, operands) = match (program, args) {
+                    ("sheprd", ["space", "close", rest @ ..])
+                    | ("herdr", ["workspace", "close", rest @ ..]) => (&mut targets.spaces, rest),
+                    ("herdr", ["pane", "close", rest @ ..]) => (&mut targets.panes, rest),
+                    ("herdr", ["worktree", "remove", rest @ ..]) => {
+                        for (i, arg) in rest.iter().enumerate() {
+                            if let Some(id) = arg.strip_prefix("--workspace=") {
+                                targets.removed_spaces.push(id.to_owned());
+                            } else if *arg == "--workspace"
+                                && let Some(id) = rest.get(i + 1)
+                            {
+                                targets.removed_spaces.push((*id).to_owned());
+                            }
+                        }
+                        return;
+                    }
+                    ("git", ["worktree", "remove", rest @ ..]) => (&mut targets.paths, rest),
+                    ("rm" | "rmdir", rest) => (&mut targets.paths, rest),
+                    _ => return,
+                };
+                out.extend(
+                    operands
+                        .iter()
+                        .take_while(|arg| !arg.starts_with('#'))
+                        .filter(|arg| !arg.starts_with('-'))
+                        .map(|arg| (*arg).to_owned()),
+                );
+            },
+        );
+        targets
+    }
 
-/// Whether `command` names the folder at `path`, whole, and one of `verbs`.
-fn names(command: &str, path: &Path, verbs: &[&str]) -> bool {
-    let folder = |word: &str| {
-        let word = Path::new(word);
-        word == path || (!word.has_root() && word.file_name() == path.file_name())
-    };
-    words(command).any(folder) && words(command).any(|word| verbs.contains(&word))
-}
+    fn removes(&self, path: &Path) -> bool {
+        self.paths.iter().any(|arg| {
+            let named = Path::new(arg);
+            if named.has_root() {
+                return named == path;
+            }
+            // Relative to a folder not known here, or to the home folder or
+            // a variable: what follows says enough of a folder that is gone.
+            let mut parts = named.components().peekable();
+            while parts
+                .next_if(|part| {
+                    let part = part.as_os_str().to_string_lossy();
+                    part == "." || part == ".." || part.starts_with(['~', '$'])
+                })
+                .is_some()
+            {}
+            parts.peek().is_some() && path.ends_with(parts.collect::<PathBuf>())
+        })
+    }
 
-/// Whether `command` closes the pane of `chat`, or its whole Herdr space:
-/// the pane `w1:p7` is in the space `w1`.
-fn closes(command: &str, chat: &StartedChat) -> bool {
-    let Some(pane) = chat.pane.as_deref().map(address) else {
-        return false;
-    };
-    let space = pane.split_once(':').map(|(space, _)| space);
-    has(command, pane, CLOSES) || space.is_some_and(|space| has(command, space, CLOSES))
+    fn closes(&self, chat: &StartedChat) -> bool {
+        let Some(pane) = chat.pane.as_deref().map(address) else {
+            return false;
+        };
+        self.panes.iter().any(|id| address(id) == pane)
+            || pane
+                .split_once(':')
+                .is_some_and(|(space, _)| self.spaces.iter().any(|id| id == space))
+    }
 }
 
 /// A Herdr 2 terminal is `core:t7` to some commands and `t7` to others.
