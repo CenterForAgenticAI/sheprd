@@ -13,7 +13,10 @@ use std::{
 use crossbeam_channel::Sender;
 use sheprd_daemon::{
     boot::BootId,
-    protocol::{ChatRecord, EndpointId, EventKind, RevivalStatus, RunState, ShutdownKind},
+    protocol::{
+        ChatRecord, EndpointId, EventKind, RevivalStatus, RunState, ShutdownKind, TerminalRecord,
+    },
+    store::Store,
 };
 
 #[allow(unused_imports)]
@@ -155,34 +158,51 @@ pub(crate) fn build_reboot_continue_prompt(
     prompt
 }
 
+/// What the previous run left, sorted by the boot it was last live on.
+///
+/// Read before any client can connect: `WakeChat` moves a chat to the current
+/// boot, and one read after that passes for a live chat of this boot, whose
+/// interrupted turn and saved prompts nobody then delivers.
+pub(crate) struct StartupRecords {
+    same_boot_terms: Vec<TerminalRecord>,
+    other_boot_terms: Vec<TerminalRecord>,
+    same_boot_chats: Vec<ChatRecord>,
+    other_boot_chats: Vec<ChatRecord>,
+}
+
+impl StartupRecords {
+    pub(crate) fn read(store: &Store, current_boot: &BootId) -> Self {
+        Self {
+            same_boot_terms: store.terminals_on_boot(current_boot).unwrap_or_default(),
+            other_boot_terms: store
+                .terminals_from_other_boot(current_boot)
+                .unwrap_or_default(),
+            same_boot_chats: store.chats_on_boot(current_boot).unwrap_or_default(),
+            other_boot_chats: store
+                .chats_from_other_boot(current_boot)
+                .unwrap_or_default(),
+        }
+    }
+}
+
 /// Runs startup reconciliation:
 /// 1. Same-boot reattachment (zero disruption to live holders/workers; bounded retry for dead ones).
 /// 2. Cross-boot eager revival (throttled terminals + network-gated auto-continue chats with safety rails).
 pub(crate) fn run_startup_revival(
     daemon: Arc<SharedDaemon>,
+    records: StartupRecords,
     config: RevivalConfig,
     previous_shutdown_kind: ShutdownKind,
     holder_events: Sender<HolderEvent>,
     chat_events: Sender<ChatEvent>,
 ) {
     let current_boot = daemon.boot_id.clone();
-    let (same_boot_terms, other_boot_terms, same_boot_chats, other_boot_chats) = {
-        let state = daemon.lock_state();
-        let same_t = state
-            .store
-            .terminals_on_boot(&current_boot)
-            .unwrap_or_default();
-        let other_t = state
-            .store
-            .terminals_from_other_boot(&current_boot)
-            .unwrap_or_default();
-        let same_c = state.store.chats_on_boot(&current_boot).unwrap_or_default();
-        let other_c = state
-            .store
-            .chats_from_other_boot(&current_boot)
-            .unwrap_or_default();
-        (same_t, other_t, same_c, other_c)
-    };
+    let StartupRecords {
+        same_boot_terms,
+        other_boot_terms,
+        same_boot_chats,
+        other_boot_chats,
+    } = records;
 
     // Phase 1: Same-boot reattachment (synchronous, fast, zero disruption).
     reattach_same_boot_terminals(&daemon, &same_boot_terms, &current_boot, &holder_events);

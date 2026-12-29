@@ -33,7 +33,7 @@ use super::{
     events::EventBus,
     lock::{DaemonLock, remove_info, write_info},
     pty::{HolderEvent, HolderHandle, PtyLauncher},
-    revival::{RevivalConfig, run_startup_revival},
+    revival::{RevivalConfig, StartupRecords, run_startup_revival},
     supervisor::spawn_supervisor,
 };
 
@@ -492,6 +492,7 @@ impl DaemonHandle {
                 let _ = store.upsert_terminal(&term);
             }
         }
+        let records = StartupRecords::read(&store, &config.boot_id);
         let initial_seq = store.event_seq()?;
 
         let socket_path = config.paths.daemon_socket_path()?;
@@ -560,6 +561,7 @@ impl DaemonHandle {
                 .spawn(move || {
                     run_startup_revival(
                         daemon,
+                        records,
                         revival_cfg,
                         previous_shutdown_kind,
                         holder_tx,
