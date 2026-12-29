@@ -248,3 +248,32 @@ fn a_command_is_shown_as_it_runs_and_a_long_prompt_cut() {
     assert!(cut.starts_with("sheprd chat new --prompt 'é"));
     assert!(cut.ends_with('…') && cut.chars().count() == 121);
 }
+
+#[gpui::test]
+fn a_chat_does_not_start_elsewhere_once_its_pane_closed(cx: &mut TestAppContext) {
+    hold(cx, REVIEW);
+    let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(true), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.chats.program = ChatProgram::Found("/opt/herdr-acp".into());
+            view.chats.program_briefs = true;
+            view.pick_running_shortcut("w1:p1", "run", REVIEW, window, cx);
+            // Closed while its prompt is written, with a workspace in front.
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.panes.retain(|pane| pane.pane_id != "w1:p1");
+            assert!(snapshot.focused_workspace_id.is_some());
+        });
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(!view.chat_starting());
+        let flash = &view.flash.as_ref().unwrap().0;
+        assert!(flash.text.contains("has closed"), "{}", flash.text);
+    });
+    assert_eq!(uses(cx), 0);
+}

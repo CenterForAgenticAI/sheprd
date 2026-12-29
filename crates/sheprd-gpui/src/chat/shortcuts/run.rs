@@ -107,7 +107,7 @@ impl SheprdWindow {
 
     /// Picks a shortcut that runs something: closes the menu it was picked
     /// in and takes out the slash query that found it.
-    pub(super) fn pick_running_shortcut(
+    pub(in crate::chat) fn pick_running_shortcut(
         &mut self,
         pane_id: &str,
         id: &str,
@@ -244,6 +244,14 @@ impl SheprdWindow {
         let core = start.pane.starts_with("core:") || start.pane.starts_with("core@");
         if !core && self.selection_epoch != start.epoch {
             return Err(StartError::NotConnected);
+        }
+        // Its prompt took a while to write or copy: a start beside a pane
+        // closed meanwhile would land in the workspace in front instead.
+        if !core
+            && let Some(snapshot) = self.live.snapshot.as_deref()
+            && !snapshot.panes.iter().any(|own| own.pane_id == start.pane)
+        {
+            return Err(StartError::PaneClosed);
         }
         let carry = start.carry.as_ref();
         // The shortcut names this chat's agent, not the one the person wants

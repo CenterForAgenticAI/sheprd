@@ -708,7 +708,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
         | StartError::Line
         | StartError::NotLocal
         | StartError::ProgramMissing => ErrorCode::Unsupported,
-        StartError::NoWorkspace => ErrorCode::NotFound,
+        StartError::NoWorkspace | StartError::PaneClosed => ErrorCode::NotFound,
         StartError::SlotBusy | StartError::ProgramUnknown | StartError::ResumeStarting => {
             ErrorCode::Busy
         }
