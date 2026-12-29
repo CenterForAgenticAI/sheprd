@@ -185,3 +185,49 @@ fn a_tasks_argument_is_no_task() {
     ];
     assert_eq!(verdict(tools), Verdict::Proven);
 }
+
+#[test]
+fn a_task_is_told_from_the_values_and_arguments_around_it() {
+    for command in [
+        "T=test; pnpm --filter app run \"$T\"",
+        "pnpm -F app \"test\"",
+        "pnpm -C app -w \"test\"",
+        "npm -w app run \"test\"",
+        "npm --prefix app run -- test",
+        "yarn workspace app run \"test\"",
+        "yarn --cwd app \"test\" -- a",
+        "bun --cwd app run \"test\"",
+        "make -- test",
+        "make -C app \"test\"",
+        "make -j 4 \"test\"",
+        "make -j test",
+        "just -- test",
+        "npm test --no-update-notifier",
+        "just -f app/justfile \"test\"",
+        "just --set mode fast \"test\"",
+    ] {
+        let checks = proof(command, "").checks;
+        assert_eq!(checks, [(Check::Tests, Outcome::Passed)], "{command}");
+    }
+    for command in [
+        // Where it runs, not what.
+        "pnpm --filter web-tests install",
+        "npm --prefix tests install",
+        "npm -w tests install",
+        "yarn workspace tests install",
+        "make -C tests clean",
+        "make -f test.mk clean",
+        "just -d tests deploy",
+        "just --set mode test deploy",
+        // What the task is given.
+        "npm run commit -- test",
+        "pnpm --filter app run commit \"test\"",
+        "just commit \"test\"",
+        "make -C app \"clean\" \"-n\" test",
+    ] {
+        assert!(proof(command, "").checks.is_empty(), "{command}");
+    }
+    // One that rewrites is no check wherever it stands.
+    assert!(!kept_after("make -- test fix"));
+    assert!(!kept_after("pnpm --filter app run test:fix"));
+}

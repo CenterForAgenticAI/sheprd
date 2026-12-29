@@ -284,20 +284,11 @@ fn classify(words: &[&str]) -> Option<Check> {
             if rest.iter().any(|word| matches!(*word, "-n" | "--dry-run")) {
                 return None;
             }
-            let names = || {
-                rest.iter()
-                    .filter(|word| **word == "--" || !word.starts_with('-') && **word != "run")
-            };
-            if names().any(|word| rewrites(unquoted(word))) {
+            let mut words = rest.iter().map(|word| unquoted(word));
+            if words.any(|word| !word.starts_with('-') && rewrites(word)) {
                 return None;
             }
-            // What follows `--` is the task's own, and so may be a quoted
-            // word that another one comes before.
-            names()
-                .take_while(|word| **word != "--")
-                .enumerate()
-                .filter(|(at, word)| *at == 0 || !word.starts_with(['\'', '"']))
-                .find_map(|(_, word)| task(unquoted(word)))
+            tasks(program, rest).into_iter().find_map(task)
         }
         "gradle" | "gradlew" => gradle(rest),
         "go" | "swift" | "deno" | "dotnet" | "mix" | "mvn" => {
@@ -354,6 +345,45 @@ fn classify(words: &[&str]) -> Option<Check> {
         "mypy" | "pyright" => Some(Check::Build),
         _ => None,
     }
+}
+
+/// The words given to the task `runner` that may name a task: not the value of
+/// a flag, nor what is surely a task's own argument.
+fn tasks<'w>(runner: &str, words: &[&'w str]) -> Vec<&'w str> {
+    let scripts = !matches!(runner, "just" | "make");
+    let mut names: Vec<&str> = Vec::new();
+    let mut words = words.iter().copied();
+    while let Some(word) = words.next() {
+        // How many words after it are its own.
+        let own = match (runner, unquoted(word)) {
+            // What follows is the script's. Without one yet, and for the
+            // others, it only ends the flags.
+            (_, "--") if scripts && !names.is_empty() => break,
+            ("just", "--set") => 2,
+            ("just", "-d" | "-f" | "--justfile" | "--working-directory")
+            | ("make", "-C" | "-I" | "-f" | "--directory" | "--file" | "--makefile")
+            | ("npm", "-C" | "-w" | "--prefix" | "--workspace")
+            | ("pnpm", "-C" | "-F" | "--dir" | "--filter" | "--filter-prod")
+            | ("yarn", "--cwd")
+            | ("bun", "-F" | "--cwd" | "--filter") => 1,
+            ("yarn", "workspace") if names.is_empty() => 1,
+            // `make -j 4`
+            (_, word) if word.chars().all(|c| c.is_ascii_digit()) => 0,
+            (_, flag) if flag.starts_with('-') => 0,
+            (_, "run") if scripts => 0,
+            (_, name) => {
+                // A quoted word after another is more often its argument.
+                if names.is_empty() || !word.starts_with(['\'', '"']) {
+                    names.push(name);
+                }
+                0
+            }
+        };
+        for _ in 0..own {
+            words.next();
+        }
+    }
+    names
 }
 
 /// What Gradle checks, by the first task it is given. Only tasks known to run
