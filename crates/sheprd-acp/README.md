@@ -756,8 +756,9 @@ parent as well (`Command::WatchWorktree`), with or without a chat in it, also
 after it was continued. When Sheprd closes the worktree's space or deletes it,
 the app tells every chat it is attached to on that host, and the phone service
 every chat on its own computer (`Command::SpaceLeft`); only the one that made
-the worktree takes notice, by the ID of the space or else by its folder: the
-shell of a Herdr 1 space may have gone elsewhere. While another space is open in
+the worktree takes notice. When both IDs are known they must match, since a
+Herdr 1 shell can change folders. After the original space closes or the chat
+resumes, the parent matches by folder. While another space is open in
 the worktree, only its deletion is told. The agent hears whether the folder is
 still there.
 As a fallback, for a worktree deleted without Sheprd or by an app not connected
@@ -765,8 +766,9 @@ to the parent, the parent looks once a minute whether the folder is gone.
 
 What is closed or deleted together makes one update. What the agent closed or
 removed itself makes none, also after later prompts
-(`session/briefs/own.rs`): the parent notes it as each command ends, from the
-command's words and whether the folder is really gone, and `sheprd space close`,
+(`session/briefs/own.rs`). The parent checks the target of each local command
+separately, skips dry runs and verifies that a removed folder is gone.
+`sheprd space close`,
 `sheprd tab close`, and `sheprd tab close-finished` say what they closed
 (`Command::AgentClosed`). A script that closes something without naming it is
 not recognized, and the agent is told. While the parent's budget is paused the

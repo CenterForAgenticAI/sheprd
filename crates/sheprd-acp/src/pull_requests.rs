@@ -911,6 +911,26 @@ fn messages(text: &str) -> impl Iterator<Item = PullRequest> + '_ {
     })
 }
 
+/// Visit local invocations of the named programs separately, keeping quoted
+/// arguments together and skipping here-document bodies and remote commands.
+pub(crate) fn visit_commands(
+    command: &str,
+    programs: &[&str],
+    mut visit: impl FnMut(&str, &[&str]),
+) {
+    let tokens = words(without_here_documents(command));
+    for run in commands(&tokens) {
+        for (i, word) in run.words.iter().enumerate() {
+            if let Some(program) = programs.iter().find(|program| runs(word, program)) {
+                if runs_here(&run.words, program) {
+                    visit(program, &run.words[i + 1..]);
+                }
+                break;
+            }
+        }
+    }
+}
+
 /// A direct commit in this tool's original folder, including shell argument
 /// lists joined by the ACP adapter. Never infer it from an argument to echo.
 pub(crate) fn commits_here(command: &str) -> bool {
