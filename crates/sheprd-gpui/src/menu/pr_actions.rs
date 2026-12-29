@@ -122,8 +122,11 @@ impl SheprdWindow {
             }
             let allowed = self
                 .git_open_pull_request()
+                // A failed refresh can keep the same head and layer numbers
+                // for display while the stack is no longer safe to land.
+                .filter(|pr| pr.stack_mergeable())
                 .map(|pr| pr.merge_methods.clone())
-                .unwrap_or_default();
+                .ok_or(sheprd_github::pr_actions::Error::MergeChanged)?;
             let token = self
                 .pr_token()
                 .ok_or(sheprd_github::Error::Authentication)?;
@@ -496,6 +499,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let font = &self.config.ui;
         let pr = self.git_open_pull_request();
+        let stack_ready = pr.as_ref().is_some_and(|pr| pr.stack_mergeable());
         let mut body = div().flex().flex_col().gap(px(8.)).px(px(16.)).py(px(12.));
         if let Some(pr) = pr {
             body = body.child(
@@ -588,7 +592,8 @@ impl SheprdWindow {
         if let Some(error) = self.pr_dialog_error() {
             body = body.child(error);
         }
-        let armed = self.menu.merge_method.is_some() && self.pr_actions.running().is_none();
+        let armed =
+            stack_ready && self.menu.merge_method.is_some() && self.pr_actions.running().is_none();
         let label = self.menu.merge_method.map_or_else(
             || fl!("pr-actions-merge"),
             |method| method.action().to_owned(),

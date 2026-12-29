@@ -63,6 +63,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    sheprd_chat_protocol::github_calls::install("automations");
     let mut out = std::io::stdout().lock();
     match cli::run(&command, &mut out) {
         Ok(code) => code,

@@ -1,6 +1,6 @@
 //! `sheprd pr merge` and `pr queue` open the Git popup's confirmations, which
 //! name what lands; a stacked merge says it lands the layers below.
-use super::{draw, open};
+use crate::menu::pr_actions::tests::{draw, input, open};
 use crate::{
     menu::{Page, PrChange},
     pull_request::{QueueEntry, QueueState, ready_stacked_fixture},
@@ -42,6 +42,39 @@ fn a_stacked_merge_dialog_says_it_lands_the_layers_below(cx: &mut TestAppContext
     draw(cx);
     cx.update(|_, cx| assert_eq!(view.read(cx).menu.page, Some(Page::PrMerge)));
     assert!(cx.debug_bounds("pr-merge-stack").is_some());
+}
+
+#[gpui::test]
+fn a_stack_that_went_stale_after_confirmation_opened_cannot_land(cx: &mut TestAppContext) {
+    for change in [PrChange::Merge, PrChange::Queue(QueueOp::Add)] {
+        let mut pr = ready_stacked_fixture().unwrap();
+        pr.merge_methods = vec![crate::pull_request::MergeMethod::Squash];
+        let (view, cx) = open(cx, pr.clone());
+        assert!(ask(&view, cx, change));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                // The layer read failed, but the head and open layers still match.
+                pr.omit_stack_layers();
+                let now = std::time::Instant::now();
+                view.seed_pr(input(), pr, now);
+                view.update_pr_actions(now);
+                let refreshed = view.git_open_pull_request().unwrap();
+                let (stack, _) = refreshed.stack().unwrap();
+                assert!(stack.stale);
+                drop(refreshed);
+                assert_eq!(view.menu.merge_target.as_ref(), view.pr_actions.target());
+                match change {
+                    PrChange::Merge => view.submit_pr_merge(cx),
+                    PrChange::Queue(_) => view.submit_pr_queue(cx),
+                }
+                assert!(view.pr_actions.running().is_none());
+                assert_eq!(
+                    view.menu.error,
+                    Some(sheprd_github::pr_actions::Error::MergeChanged.to_string())
+                );
+            })
+        });
+    }
 }
 
 #[gpui::test]

@@ -15,6 +15,7 @@ use crate::{
     pull_request::{MergeState, PullRequest, State},
 };
 use gpui::{prelude::*, *};
+use std::rc::Rc;
 
 /// The draft that asks the agent to bring the base branch in. Its name comes
 /// from the repository, so it is quoted as data.
@@ -82,10 +83,11 @@ impl SheprdWindow {
         let small = self.chat_small_text();
         let open = pr.state == State::Open;
         let reviewers = if open {
-            self.rail_reviewers.get(&pr.url)
+            self.reviewers_for(&pr.url)
         } else {
-            &[]
+            Rc::from([])
         };
+        let reviewers = &*reviewers;
         let verdict = Verdict::of(pr, reviewers);
         let checks = Checks::of(pr);
         // One quiet line, so the pull request's title above it stays the lead.

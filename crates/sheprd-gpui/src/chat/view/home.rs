@@ -540,7 +540,7 @@ impl SheprdWindow {
             && project.is_none_or(|repo| repo.branch.as_deref() == Some(&checks.branch))
         {
             let branch = safe_text(&checks.branch, 128);
-            let detail = format!("{branch} · {}", main_ci::summary(checks));
+            let detail = format!("{branch} · {}", main_ci::summary(&checks));
             cards.push((
                 "chat-home-ci",
                 icon("icons/error.svg", hues.red),
