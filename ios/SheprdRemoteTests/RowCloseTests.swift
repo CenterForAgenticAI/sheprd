@@ -26,7 +26,7 @@ final class RowCloseTests: XCTestCase {
         let refusals = CloseRefusals()
         refusals.shown = true
         model.close(target, refusals: refusals) { _ in throw Refused() }
-        XCTAssertEqual(model.closing, [target.key])
+        XCTAssertEqual(model.closing, [target.id])
         try await wait("closing ends") { model.closing.isEmpty }
         XCTAssertEqual(refusals.reason, "Refused")
         XCTAssertNil(model.notice)
@@ -54,10 +54,41 @@ final class RowCloseTests: XCTestCase {
         try await wait("sent") { sent > 0 }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(sent, 1)
-        XCTAssertEqual(model.closing, [target.key], "Still listed, so still closing")
+        XCTAssertEqual(model.closing, [target.id], "Still listed, so still closing")
         model.fleet.updateDemo { machines in for index in machines.indices { machines[index].home = nil } }
         try await wait("closing ends") { model.closing.isEmpty }
         XCTAssertNil(model.notice)
+    }
+
+    func testMovingFocusInASplitTabKeepsTheCloseInProgress() async throws {
+        let (model, _) = try demo()
+        let item = try XCTUnwrap(model.fleet.terminalItems.first { $0.closeTarget != nil })
+        var first = try XCTUnwrap(item.terminal.firstPane)
+        first.focused = false
+        var second = first
+        second.pane += "-split"
+        second.focused = true
+        let original = try XCTUnwrap(item.closeTarget)
+        var sent: [CloseTarget] = []
+        model.close(original) { sent.append($0) }
+        var split = item.terminal
+        split.panes = [first, second]
+        var workspace = item.workspace
+        workspace.terminals = [split]
+        model.fleet.updateDemo { machines in
+            let index = machines.firstIndex { $0.computer.device == item.computer.device }
+            if let index { machines[index].home?.workspaces = [workspace] }
+        }
+        let updated = try XCTUnwrap(model.fleet.terminalItems.first { $0.id == item.id }?.closeTarget)
+        XCTAssertNotEqual(original, updated, "The request now addresses another pane")
+        XCTAssertTrue(model.closing.contains(updated.id))
+        model.close(updated) { sent.append($0) }
+        try await wait("sent") { !sent.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(sent, [original])
+        XCTAssertEqual(model.closing, [updated.id])
+        model.fleet.updateDemo { machines in for index in machines.indices { machines[index].home = nil } }
+        try await wait("closing ends") { model.closing.isEmpty }
     }
 
     func testHomeHoldsStillWhileItAsks() async throws {

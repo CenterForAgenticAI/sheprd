@@ -5,20 +5,25 @@ import SwiftUI
 /// its agent, or a terminal tab with whatever runs in it.
 enum CloseTarget: Hashable, Identifiable {
     case chat(PaneKey, title: String)
-    case tab(PaneKey, title: String)
+    case tab(id: TerminalItem.ID, pane: PaneKey, title: String)
 
-    var id: Self { self }
+    /// A split tab keeps its identity when focus moves. Only the request
+    /// needs the pane that was focused when the person asked to close it.
+    enum ID: Hashable {
+        case chat(PaneKey)
+        case tab(TerminalItem.ID)
+    }
 
-    /// The pane it closes, or one in the tab it closes.
-    var key: PaneKey {
+    var id: ID {
         switch self {
-        case let .chat(key, _), let .tab(key, _): key
+        case let .chat(key, _): .chat(key)
+        case let .tab(id, _, _): .tab(id)
         }
     }
 
     private var title: String {
         switch self {
-        case let .chat(_, title), let .tab(_, title): title.isEmpty ? String(localized: "this tab") : title
+        case let .chat(_, title), let .tab(_, _, title): title.isEmpty ? String(localized: "this tab") : title
         }
     }
 
@@ -89,7 +94,7 @@ private struct CloseSwipe: ViewModifier {
     @State private var asked: CloseTarget?
 
     func body(content: Content) -> some View {
-        let closing = target.map { model.closing.contains($0.key) } ?? false
+        let closing = target.map { model.closing.contains($0.id) } ?? false
         content
             .environment(\.rowCloses, closing)
             .swipeActions(edge: .trailing) {
@@ -144,9 +149,9 @@ extension AppModel {
         _ target: CloseTarget, refusals: CloseRefusals? = nil,
         send: (@MainActor (CloseTarget) async throws -> Void)? = nil
     ) {
-        guard closing.insert(target.key).inserted else { return }
+        guard closing.insert(target.id).inserted else { return }
         Task {
-            defer { closing.remove(target.key) }
+            defer { closing.remove(target.id) }
             do {
                 #if DEBUG
                 // `-slowClose SECONDS` holds a close back, as a slow link does.
@@ -177,14 +182,14 @@ extension AppModel {
     private func sendClose(_ target: CloseTarget) async throws {
         switch target {
         case let .chat(key, _): try await fleet.closeChatPane(key)
-        case let .tab(key, _): try await fleet.closeTab(key)
+        case let .tab(_, key, _): try await fleet.closeTab(key)
         }
     }
 
     private func lists(_ target: CloseTarget) -> Bool {
-        switch target {
-        case let .chat(key, _): fleet.chatItems.contains { $0.key == key }
-        case let .tab(key, _): fleet.terminalItems.contains { $0.closeTarget?.key == key }
+        switch target.id {
+        case let .chat(key): fleet.chatItems.contains { $0.key == key }
+        case let .tab(id): fleet.terminalItems.contains { $0.id == id }
         }
     }
 }

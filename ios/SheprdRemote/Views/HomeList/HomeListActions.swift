@@ -37,7 +37,7 @@ extension HomeListController {
     func tableView(
         _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
-        guard let content = content(at: indexPath), let target = content.close, !model.closing.contains(target.key) else { return nil }
+        guard let content = content(at: indexPath), let target = content.close, !model.closing.contains(target.id) else { return nil }
         // It only asks: the chat closes once the person confirms.
         return UISwipeActionsConfiguration(actions: [
             Self.action(String(localized: "Close"), symbol: "xmark", color: .systemRed) { [weak self] in
@@ -76,7 +76,7 @@ extension HomeListController {
                 ) { _ in model.toggleFavorite(favorite) })
             }
             // Chats offer Close here too; terminal tabs only by swiping.
-            if content.summarize != nil, let target = content.close, !model.closing.contains(target.key) {
+            if content.summarize != nil, let target = content.close, !model.closing.contains(target.id) {
                 items.append(UIAction(
                     title: String(localized: "Close Chat"), image: UIImage(systemName: "xmark.circle"), attributes: .destructive
                 ) { [weak self] _ in self?.confirmClose(target, row: content.id) })
@@ -88,7 +88,7 @@ extension HomeListController {
     /// Asks before closing `target`, in a dialog that points at the row
     /// `id`. The list holds still under it, so it keeps pointing there.
     func confirmClose(_ target: CloseTarget, row id: String) {
-        guard !model.closing.contains(target.key) else { return }
+        guard !model.closing.contains(target.id) else { return }
         let dialog = UIAlertController(title: target.question, message: target.message, preferredStyle: .actionSheet)
         dialog.addAction(UIAlertAction(title: target.button, style: .destructive) { [weak self, model] _ in
             model.close(target)

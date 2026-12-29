@@ -363,7 +363,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     }
 
     private func closes(_ content: HomeRowContent?) -> Bool {
-        content?.close.map { model.closing.contains($0.key) } ?? false
+        content?.close.map { model.closing.contains($0.id) } ?? false
     }
 
     private static func usesCardCell(_ content: HomeRowContent) -> Bool {
