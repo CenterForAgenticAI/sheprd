@@ -2130,9 +2130,11 @@ chat's own. Without room for every `URL`, or for its panels in the sidebar, the
 command fails and changes nothing. A `URL` already merged or closed shows as
 such; the chat's own that were over before are left out.
 
-Stopping it, or removing its panel, stops watching the pull requests and takes
-news about them that still waits in the queue back out. It also shows
-**Stopped** once nothing is watched any more, such as after a day without a push.
+Stopping it or removing its panel ends the watches, including any that started
+since the panel last updated. Sheprd removes pending pull request news from
+the queue but keeps any prompt you edited, even if you only attached a file.
+The panel also shows **Stopped** when the last watch expires, such as after
+a day without a push.
 
 A pull request counts as ready when all its checks passed, it has no conflicts,
 nobody requested changes, no review conversation is open, and a review bot that scores it gave 5/5. The score

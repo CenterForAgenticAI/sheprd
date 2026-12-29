@@ -87,19 +87,48 @@ fn the_panel_follows_a_pull_request_until_it_merges() {
     assert!(text(&harness).contains("1 of 1 PRs ready"));
 }
 
-#[test]
-fn it_takes_the_pull_requests_the_agent_opened() {
-    let mut harness = following(&Arc::new(Mutex::new(passed())));
+fn agent_opens_pull_request(harness: &mut Harness) {
     harness.update(json!({
         "sessionUpdate": "tool_call", "toolCallId": "create",
         "title": "`gh pr create --fill`", "kind": "execute", "status": "completed",
         "content": [{"type": "content", "content": {"type": "text",
             "text": "https://github.com/o/r/pull/9"}}],
     }));
+}
+
+#[test]
+fn it_takes_the_pull_requests_the_agent_opened() {
+    let mut harness = following(&Arc::new(Mutex::new(passed())));
+    agent_opens_pull_request(&mut harness);
     // Also one whose watch was stopped before.
     harness.command(1, Command::UnwatchPullRequest { url: None });
     assert_eq!(set(&mut harness, State::On, &[]), None);
     assert!(text(&harness).contains("o/r#9"));
+}
+
+#[test]
+fn ending_before_the_next_tick_stops_a_newly_armed_watch() {
+    for end in [Some(State::Stopped), Some(State::Done), None] {
+        let mut harness = following(&Arc::new(Mutex::new(passed())));
+        assert_eq!(set(&mut harness, State::On, &[URL]), None);
+        agent_opens_pull_request(&mut harness);
+        assert!(harness.session.watches.watching(&opened(9).url));
+        if let Some(state) = end {
+            assert_eq!(set(&mut harness, state, &[]), None);
+            assert!(text(&harness).contains("o/r#9"));
+        } else {
+            harness.command(
+                1,
+                Command::RemoveRailPanel {
+                    id: PANEL_ID.to_owned(),
+                },
+            );
+            assert_eq!(panel(&harness), None);
+        }
+        assert!(harness.session.watches.listed().is_empty());
+        harness.session.arm_watch(&opened(9));
+        assert!(harness.session.watches.listed().is_empty(), "still muted");
+    }
 }
 
 #[test]
@@ -297,6 +326,42 @@ fn stop_takes_queued_news_back_and_keeps_what_came_with_it() {
         set(&mut harness, State::Stopped, &[]);
         assert_eq!(harness.transcript().queued.len(), usize::from(edited));
     }
+}
+
+#[test]
+fn stop_preserves_an_attachment_only_edit_and_leaves_new_reports_separate() {
+    let mut harness = following(&Arc::new(Mutex::new(passed())));
+    assert_eq!(set(&mut harness, State::On, &[URL]), None);
+    prompt(&mut harness, 0, "Something else");
+    let id = CommandId::random();
+    harness
+        .session
+        .wake_with(id, crate::watch::HEADER, "News", None)
+        .unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let row = &harness.transcript().queued[0];
+    let edit = Command::EditQueued {
+        id,
+        edit_token: row.edit_token.unwrap(),
+        text: row.text.clone(),
+        keep: vec![],
+        attachments: vec![sheprd_chat_protocol::Attachment {
+            path: file.path().display().to_string(),
+        }],
+    };
+    harness.command(1, edit);
+    assert_eq!(harness.session.handled.back().unwrap().1, None);
+    let edited = harness.transcript().queued[0].clone();
+    assert_eq!(edited.attachments.len(), 1);
+    assert_eq!(set(&mut harness, State::Stopped, &[]), None);
+    assert_eq!(harness.transcript().queued, std::slice::from_ref(&edited));
+    harness
+        .session
+        .wake_with(CommandId::random(), "Reports:", "Done", None)
+        .unwrap();
+    let rows = &harness.transcript().queued;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], edited);
 }
 
 #[test]

@@ -62,6 +62,15 @@ pub(super) struct Briefs {
 }
 
 impl Briefs {
+    /// A successful edit, even one that only adds a file, makes this the
+    /// person's prompt. No later update may append to it or take it back.
+    pub(super) fn edited_prompt(&mut self, id: CommandId) {
+        if self.reports == Some(id) {
+            self.reports = None;
+        }
+        self.gathered.retain(|part| part.row != id);
+    }
+
     pub(super) fn lookup(&self, text: &str) -> Option<&Known> {
         if self.known.is_empty() {
             return None;

@@ -142,10 +142,19 @@ impl<R: FnMut(Update)> Session<R> {
         Ok((asked, own))
     }
 
+    /// A completed tool call can arm another watch before the next tick
+    /// redraws the panel. Include it when ending the work or removing the panel.
+    fn take_prs_ready(&mut self) -> Option<Vec<Standing>> {
+        let mut mode = self.prs_ready.take()?;
+        mode.follow(self.watches.standings(), self.watches.take_ended());
+        Some(mode.pulls)
+    }
+
     fn end_prs_ready(&mut self, state: State) -> Result<(), Rejection> {
         // Without one, as after the chat restarted, it ends what is watched.
-        let mode = self.prs_ready.take();
-        let pulls = mode.map_or_else(|| self.watches.standings(), |mode| mode.pulls);
+        let pulls = self
+            .take_prs_ready()
+            .unwrap_or_else(|| self.watches.standings());
         let shown = self.transcript.rail_panels.iter();
         if pulls.is_empty() && !shown.into_iter().any(|panel| panel.id == PANEL_ID) {
             return Ok(());
@@ -157,8 +166,8 @@ impl<R: FnMut(Update)> Session<R> {
     /// Stops the work without a word when its panel is removed, which else
     /// its next change would bring back.
     pub(super) fn drop_prs_ready(&mut self) -> Result<(), Rejection> {
-        match self.prs_ready.take() {
-            Some(mode) => self.leave_prs(State::Stopped, &mode.pulls),
+        match self.take_prs_ready() {
+            Some(pulls) => self.leave_prs(State::Stopped, &pulls),
             None => Ok(()),
         }
     }
