@@ -26,11 +26,11 @@ use sheprd_chat_protocol::{
 };
 
 /// The most a session's file may hold: [`MAX_BRIEFS`] short records and
-/// [`MAX_WORKTREES`] paths.
-const MAX_FILE: u64 = 32 * 1024;
+/// [`MAX_WORKTREES`] paths and branches, escaped.
+const MAX_FILE: u64 = 128 * 1024;
 /// Worktrees kept for a session.
 pub(crate) const MAX_WORKTREES: usize = 32;
-/// The longest path of one, in bytes.
+/// The longest path or branch of one, in bytes.
 pub(crate) const MAX_WORKTREE_PATH: usize = 512;
 /// Session files kept; saving past it removes the oldest.
 const MAX_FILES: usize = 512;

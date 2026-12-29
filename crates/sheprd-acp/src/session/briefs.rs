@@ -12,7 +12,7 @@ pub(super) use link::{Held, hold};
 #[cfg(test)]
 pub(super) use workers::deliver;
 
-pub(super) use link::HeldCreator;
+pub(super) use link::{HeldCreator, Link};
 
 use std::path::PathBuf;
 
@@ -42,7 +42,7 @@ pub(super) struct Briefs {
     /// Where this chat listens; `None` when its closing is no news.
     pub(super) own: Option<EndpointId>,
     /// Shows the chat that started this one that it still runs.
-    pub(super) link: Option<link::Link>,
+    pub(super) link: Option<Link>,
     /// The chats and worktrees this chat's agent started.
     pub(super) children: children::Children,
     /// The first line of what it was started with, which its creator knows
@@ -101,7 +101,7 @@ impl<R: FnMut(Update)> Session<R> {
                 pane: self.config.pane.clone(),
                 task,
             };
-            self.briefs.link = Some(link::Link::start(creator, chat));
+            self.briefs.link = Some(Link::start(creator, chat));
         }
     }
 
@@ -114,7 +114,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The creator as last known, for the program that takes this chat over.
     pub(super) fn held_creator(&self) -> Option<HeldCreator> {
-        self.briefs.link.as_ref().map(link::Link::held)
+        self.briefs.link.as_ref().map(Link::held)
     }
 
     pub(super) fn hold_again(&mut self, held: HeldCreator) {

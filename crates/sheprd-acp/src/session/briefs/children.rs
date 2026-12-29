@@ -204,8 +204,22 @@ struct News {
 impl<R: FnMut(Update)> Session<R> {
     /// Holds on to `chat`, which this one's agent started, over the
     /// connection it came on. That connection gets nothing more, not even an
-    /// answer, and no longer counts as a client.
-    pub(in crate::session) fn hold_started_chat(&mut self, conn: ConnId, chat: StartedChat) {
+    /// answer, and no longer counts as a client. One too many is refused, so
+    /// that it waits longer before it tries again.
+    pub(in crate::session) fn hold_started_chat(
+        &mut self,
+        conn: ConnId,
+        id: CommandId,
+        chat: StartedChat,
+    ) {
+        let children = &self.briefs.children.chats;
+        if children.len() >= MAX_CHATS
+            && !children
+                .iter()
+                .any(|child| child.chat.endpoint == chat.endpoint)
+        {
+            return self.ack(conn, id, Some(Rejection::NotReady));
+        }
         let at = self.subscribers.iter().position(|held| held.conn == conn);
         let Some(at) = at else {
             return;
@@ -220,7 +234,7 @@ impl<R: FnMut(Update)> Session<R> {
             child.finished |= chat.finished;
             child.chat = chat;
             child.held = Some(held);
-        } else if children.chats.len() < MAX_CHATS {
+        } else {
             children.chats.push(Child {
                 finished: chat.finished,
                 chat,
@@ -232,8 +246,10 @@ impl<R: FnMut(Update)> Session<R> {
     /// Watches the worktree this chat's agent made.
     pub(in crate::session) fn watch_worktree(
         &mut self,
-        worktree: StartedWorktree,
+        mut worktree: StartedWorktree,
     ) -> Result<(), Rejection> {
+        // Only a name to tell it by, and the kept file is bounded.
+        worktree.branch = (worktree.branch).filter(|name| name.len() <= briefs::MAX_WORKTREE_PATH);
         if !worktree.path.is_absolute()
             || worktree.path.as_os_str().len() > briefs::MAX_WORKTREE_PATH
             // A linked worktree's `.git` is a file. One made on another

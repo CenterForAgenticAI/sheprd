@@ -7,7 +7,7 @@
 use std::{
     io::{BufReader, BufWriter, Write},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -22,11 +22,22 @@ use sheprd_client::private_endpoint::Connection;
 /// within the time a creator allows before it takes the chat for closed.
 const FIRST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(60);
+/// The wait for a creator whose program is too old to take the chat.
+const OLDER: Duration = Duration::from_secs(10 * 60);
 const CONNECT: Duration = Duration::from_secs(5);
 
-/// Where the creator listens now, and what it is told.
+/// Where the creator listens now, and what it is told. A wait to connect
+/// again ends when that changes.
 #[derive(Clone, Debug)]
-pub(in crate::session) struct Link(Arc<Mutex<(EndpointId, StartedChat)>>);
+pub(in crate::session) struct Link(Arc<(Mutex<Creator>, Condvar)>);
+
+#[derive(Debug)]
+struct Creator {
+    endpoint: EndpointId,
+    chat: StartedChat,
+    /// It wrote to this chat since the thread last connected.
+    wrote: bool,
+}
 
 /// What an updated program needs to go on holding.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -38,18 +49,18 @@ pub(in crate::session) struct HeldCreator {
 
 impl Link {
     pub(super) fn held(&self) -> HeldCreator {
-        let link = self.lock();
+        let creator = self.lock();
         HeldCreator {
-            endpoint: link.0.clone(),
-            finished: link.1.finished,
-            task: link.1.task.clone(),
+            endpoint: creator.endpoint.clone(),
+            finished: creator.chat.finished,
+            task: creator.chat.task.clone(),
         }
     }
 
-    /// Starts holding on to the chat at `creator` as `chat`, on a thread that
+    /// Starts holding on to the chat at `endpoint` as `chat`, on a thread that
     /// lasts as long as the program.
-    pub(super) fn start(creator: EndpointId, chat: StartedChat) -> Self {
-        let link = Self(Arc::new(Mutex::new((creator, chat))));
+    pub(super) fn start(endpoint: EndpointId, chat: StartedChat) -> Self {
+        let link = Self::new(endpoint, chat);
         let followed = link.clone();
         // Without the thread the creator only misses that this chat closed.
         let _ = std::thread::Builder::new()
@@ -57,35 +68,64 @@ impl Link {
             .spawn(move || {
                 let mut wait = FIRST;
                 loop {
-                    let (creator, chat) = followed.lock().clone();
-                    if let Some(address) = endpoint_address(&creator) {
+                    let (endpoint, chat) = followed.next();
+                    if let Some(address) = endpoint_address(&endpoint) {
                         match hold(&address, &chat) {
                             Ok(Held::Lost) => wait = FIRST,
                             Ok(Held::Refused) | Err(_) => {}
-                            Ok(Held::Unsupported) => return,
+                            // It may be updated in place.
+                            Ok(Held::Unsupported) => wait = OLDER,
                         }
                     }
-                    std::thread::sleep(wait);
-                    wait = (wait * 2).min(LONGEST);
+                    wait = if followed.wait(wait) {
+                        FIRST
+                    } else {
+                        (wait * 2).min(LONGEST)
+                    };
                 }
             });
         link
     }
 
+    pub(in crate::session) fn new(endpoint: EndpointId, chat: StartedChat) -> Self {
+        let creator = Creator {
+            endpoint,
+            chat,
+            wrote: false,
+        };
+        Self(Arc::new((Mutex::new(creator), Condvar::new())))
+    }
+
+    /// Whom to connect to now, and as what.
+    fn next(&self) -> (EndpointId, StartedChat) {
+        let mut creator = self.lock();
+        creator.wrote = false;
+        (creator.endpoint.clone(), creator.chat.clone())
+    }
+
+    /// Waits `long`, or until the creator writes; says whether it did.
+    pub(in crate::session) fn wait(&self, long: Duration) -> bool {
+        let quiet = |creator: &mut Creator| !creator.wrote;
+        let waited = (self.0.1).wait_timeout_while(self.lock(), long, quiet);
+        waited.unwrap_or_else(PoisonError::into_inner).0.wrote
+    }
+
     /// The creator runs at `endpoint` since, and gave the chat more to do.
-    pub(super) fn address(&self, endpoint: EndpointId) {
-        let mut link = self.lock();
-        link.0 = endpoint;
-        link.1.finished = false;
+    pub(in crate::session) fn address(&self, endpoint: EndpointId) {
+        let mut creator = self.lock();
+        creator.endpoint = endpoint;
+        creator.chat.finished = false;
+        creator.wrote = true;
+        self.0.1.notify_all();
     }
 
     /// The chat reported its task finished.
     pub(super) fn finished(&self) {
-        self.lock().1.finished = true;
+        self.lock().chat.finished = true;
     }
 
-    fn lock(&self) -> MutexGuard<'_, (EndpointId, StartedChat)> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Creator> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -101,7 +101,7 @@ impl<R: FnMut(Update)> Session<R> {
             return self.ack(conn, id, None);
         }
         if let Command::HoldStartedChat { chat } = command {
-            return self.hold_started_chat(conn, *chat);
+            return self.hold_started_chat(conn, id, *chat);
         }
         let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {

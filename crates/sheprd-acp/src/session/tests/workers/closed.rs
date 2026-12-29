@@ -338,3 +338,60 @@ fn a_hold_lasts_until_the_connection_ends_and_an_old_program_ends_it_for_good() 
         creator.join().unwrap();
     }
 }
+
+#[test]
+fn a_chat_too_many_is_refused_and_a_known_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let first = chat(dir.path());
+    let mut held = vec![hold(&mut harness, 100, &first)];
+    held.extend((101..164).map(|conn| hold(&mut harness, conn, &chat(dir.path()))));
+    let refused = |outbox: &Receiver<ServerMessage>| {
+        drain(outbox).iter().any(|message| {
+            matches!(
+                message,
+                ServerMessage::Ack {
+                    rejected: Some(Rejection::NotReady),
+                    ..
+                }
+            )
+        })
+    };
+    assert!(!held.iter().any(refused));
+    assert!(refused(&hold(&mut harness, 164, &chat(dir.path()))));
+    assert!(!refused(&hold(&mut harness, 165, &first)));
+}
+
+#[test]
+fn a_wait_for_the_creator_ends_when_it_writes() {
+    use crate::session::briefs::Link;
+    let link = Link::new(EndpointId::random(), chat(Path::new("/w")));
+    assert!(!link.wait(Duration::from_millis(1)));
+    let writer = link.clone();
+    let wrote = std::thread::spawn(move || writer.address(EndpointId::random()));
+    assert!(link.wait(Duration::from_secs(30)));
+    wrote.join().unwrap();
+}
+
+#[test]
+fn long_names_do_not_cost_the_kept_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let briefs = dir.path().join("briefs");
+    let mut harness = ready();
+    harness.session.keep_briefs(briefs.clone());
+    for at in 0..32 {
+        let path = worktree(dir.path(), &format!("tree-{at}"));
+        let branch = Some("\"".repeat(if at == 0 { 100_000 } else { 512 }));
+        harness
+            .session
+            .watch_worktree(StartedWorktree { branch, path })
+            .unwrap();
+    }
+    let mut config = config();
+    config.load = Some("s1".to_owned());
+    let mut continued = harness_with(config);
+    continued.session.keep_briefs(briefs);
+    let kept = continued.session.briefs.children.worktrees();
+    assert_eq!(kept.len(), 32);
+    assert_eq!(kept[0].branch, None);
+}
