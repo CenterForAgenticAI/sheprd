@@ -175,6 +175,10 @@ pub struct Prompt<'a> {
     pub text: &'a str,
     /// The person started the run themselves, so they wait for the answer
     /// as for a prompt of their own.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "only Unix chat sockets send the prompt origin")
+    )]
     pub by_hand: bool,
 }
 
