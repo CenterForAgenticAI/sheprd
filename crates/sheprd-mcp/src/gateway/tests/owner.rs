@@ -99,7 +99,7 @@ fn an_app_signs_in_under_its_own_name_and_keeps_it_from_sheprd() {
     r.server.client_id = None;
     let r = cfg.put(None, r).unwrap();
     assert!(cfg.all_signed_in().unwrap().is_empty());
-    assert!(cfg.sign_in_of(&r).unwrap().is_none());
+    assert!(cfg.sign_out(&r).unwrap().is_none());
 
     let pending = cfg.start_sign_in(&r).unwrap();
     let url = pending.authorize_url().to_owned();
@@ -144,8 +144,7 @@ fn an_app_signs_in_under_its_own_name_and_keeps_it_from_sheprd() {
         }
     }
     // Forgotten here first, then by the service.
-    let signed_in = cfg.sign_in_of(&r).unwrap().unwrap();
-    cfg.forget(&r).unwrap();
+    let signed_in = cfg.sign_out(&r).unwrap().unwrap();
     assert!(cfg.all_signed_in().unwrap().is_empty());
     assert!(signed_in.revoke().unwrap());
     let revoked = http.seen("/revoke");
@@ -160,6 +159,93 @@ fn an_app_signs_in_under_its_own_name_and_keeps_it_from_sheprd() {
             ("granted".to_owned(), "registered".to_owned())
         ]
     );
+}
+
+/// A renewal under way would leave new tokens that nobody revokes.
+#[test]
+fn signing_out_waits_for_a_renewal_and_ends_what_it_got() {
+    let (asked, renewing) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let http = Http::new(move |request| {
+        if request.path() == "/token" {
+            asked.send(()).unwrap();
+            wait.recv().unwrap();
+        }
+        reply(
+            200,
+            json!({"access_token":"newer","refresh_token":"newer-again","expires_in":1200}),
+        )
+    });
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(&OTHER, &root);
+    let mut r = remote();
+    r.server.url = Some(http.url("/mcp"));
+    r.server.auth = Auth::Oauth;
+    let r = cfg.put(None, r).unwrap();
+    let old = json!({
+        "kind": "o_auth", "access_token": "old", "refresh_token": "old-again",
+        "expires_at": "2020-01-01T00:00:00Z", "client_id": "app",
+        "token_endpoint": http.url("/token"), "api_url": http.url("/mcp"),
+        "client": { "revocation_endpoint": http.url("/revoke") },
+    });
+    let (store, mut vault) = cfg.vault().unwrap();
+    vault.insert(r.key().unwrap(), serde_json::from_value(old).unwrap());
+    cfg.persist(store, vault).unwrap();
+
+    thread::scope(|scope| {
+        let renewal = scope.spawn(|| cfg.credential(&r, None).map(|_| ()));
+        renewing.recv_timeout(Duration::from_secs(20)).unwrap();
+        let out = scope.spawn(|| cfg.sign_out(&r).unwrap().unwrap());
+        // Long enough to have taken the old tokens, had it not waited.
+        thread::sleep(Duration::from_millis(200));
+        assert!(!out.is_finished());
+        go.send(()).unwrap();
+        renewal.join().unwrap().unwrap();
+        assert!(out.join().unwrap().revoke().unwrap());
+    });
+    assert!(cfg.all_signed_in().unwrap().is_empty());
+    let revoked = http.seen("/revoke");
+    let tokens: Vec<_> = revoked.iter().map(|r| r.form()["token"].clone()).collect();
+    assert_eq!(tokens, ["newer-again", "newer"]);
+}
+
+/// Also where the app signs in as itself, and before it sends a secret.
+#[test]
+fn a_server_is_told_the_app_s_name_wherever_it_is_asked() {
+    let http = Http::new(|request| {
+        let base = format!("http://{}", request.headers["host"]);
+        match request.path() {
+            "/.well-known/oauth-authorization-server" => reply(
+                200,
+                json!({
+                    "issuer": base,
+                    "authorization_endpoint": format!("{base}/auth"),
+                    "token_endpoint": format!("{base}/token"),
+                }),
+            ),
+            "/token" => reply(200, json!({"access_token":"granted"})),
+            _ => reply(401, json!({})),
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(&OTHER, &root);
+    let mut r = remote();
+    r.server.url = Some(http.url("/mcp"));
+    r.server.auth = Auth::ClientCredentials;
+    r.server.client_id = Some("app".into());
+    r.server.app.client_auth = oauth::ClientAuth::Post;
+    let r = cfg.put(None, r).unwrap();
+    cfg.save_client_secret(&r, "private".to_owned().into())
+        .unwrap();
+    let found = cfg.find_secret_address(&r).unwrap();
+    cfg.confirm_secret_address(&r, &found.token_endpoint)
+        .unwrap();
+    cfg.credential(&r, None).unwrap();
+    let names: Vec<_> = (http.seen("/mcp").iter())
+        .filter(|asked| !asked.body.is_empty())
+        .map(|asked| asked.json()["params"]["clientInfo"]["name"].clone())
+        .collect();
+    assert_eq!(names, ["other", "other"]);
 }
 
 /// What the MCP server says of it later is not asked, and a client secret goes
@@ -247,11 +333,22 @@ fn errors_name_the_app_s_own_settings() {
         Error::SignIn.told(&SHEPRD),
         "Sign in again in Settings > MCP"
     );
-    let said = Error::from(sheprd_credentials::Error::Policy).told(&OTHER);
-    assert!(
-        said.contains("Other") && !said.contains("GH_TOKEN"),
-        "{said}"
-    );
+    use sheprd_credentials::Error as Kept;
+    for (error, says) in [
+        (Kept::Permissions, "private file"),
+        (
+            Kept::Io(std::io::ErrorKind::NotFound.into()),
+            "private file",
+        ),
+        (Kept::Policy, "no safe place"),
+        (Kept::Unsupported, "no safe place"),
+    ] {
+        let said = Error::from(error).told(&OTHER);
+        assert!(said.starts_with("Other ") && said.contains(says), "{said}");
+        for sheprds in ["GH_TOKEN", "GitHub", "allow_plaintext", "nlock"] {
+            assert!(!said.contains(sheprds), "{said}");
+        }
+    }
 }
 
 #[test]

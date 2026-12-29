@@ -119,7 +119,12 @@ pub struct SecretAddress {
 impl SecretAddress {
     /// Asks the MCP server at `endpoint`. Sends no client ID or secret.
     pub fn find(endpoint: &str, browser: bool) -> Result<Self> {
-        let found = discovery::find(SHEPRD.client, endpoint)?;
+        Self::find_for(&SHEPRD, endpoint, browser)
+    }
+
+    /// [`Self::find`] on behalf of the app `owner`.
+    pub fn find_for(owner: &Owner, endpoint: &str, browser: bool) -> Result<Self> {
+        let found = discovery::find(owner.client, endpoint)?;
         Ok(Self {
             token_endpoint: found.token_endpoint()?,
             authorization_endpoint: browser
@@ -190,6 +195,11 @@ pub fn sign_in_for(
 /// Gets a token for the app itself. The credential has no refresh token: ask
 /// again when it expires.
 pub fn client_credentials(endpoint: &str, app: &App) -> Result<SavedCredential> {
+    client_credentials_for(&SHEPRD, endpoint, app)
+}
+
+/// [`client_credentials`] on behalf of the app `owner`.
+pub fn client_credentials_for(owner: &Owner, endpoint: &str, app: &App) -> Result<SavedCredential> {
     let id = filled(&app.client_id).ok_or(Error::ClientIdRequired)?;
     if app.client_auth == ClientAuth::None {
         return Err(Error::OAuth(
@@ -204,7 +214,7 @@ pub fn client_credentials(endpoint: &str, app: &App) -> Result<SavedCredential> 
             String::new(),
         ),
         None => {
-            let found = discovery::find(SHEPRD.client, endpoint)?;
+            let found = discovery::find(owner.client, endpoint)?;
             (found.token_endpoint()?, found.scope)
         }
     };

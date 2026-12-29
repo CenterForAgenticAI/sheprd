@@ -302,6 +302,9 @@ impl Config {
     }
     pub fn forget_at(&self, r: &Record, revision: Option<&str>) -> Result<()> {
         let _lock = self.lock("mcp.lock")?;
+        self.forget_locked(r, revision)
+    }
+    fn forget_locked(&self, r: &Record, revision: Option<&str>) -> Result<()> {
         let settings = self.read()?;
         if let Some(expected) = revision
             && (!settings.trusted(r) || settings.revision(r)? != expected)
@@ -357,13 +360,20 @@ impl Config {
         }
         Ok(found)
     }
-    /// The browser sign-in `r` has now, to [`SignedIn::revoke`] once it is
-    /// forgotten here. `None` for one kept on another computer.
-    pub fn sign_in_of(&self, r: &Record) -> Result<Option<SignedIn>> {
-        if r.server.auth != Auth::Oauth || (r.shared && r.home != self.read()?.member) {
-            return Ok(None);
-        }
-        let credential = self.vault()?.1.remove(&r.key()?);
+    /// Forgets the sign-in of `r`, and hands it over to [`SignedIn::revoke`].
+    /// `None` for one that is not the browser's, or kept on another computer.
+    pub fn sign_out(&self, r: &Record) -> Result<Option<SignedIn>> {
+        // A refresh under way ends first, in any process: it would trade the
+        // tokens for ones that nobody then revokes.
+        let _refresh = self.lock(&format!("mcp-{}-refresh.lock", r.id))?;
+        let _lock = self.lock("mcp.lock")?;
+        let ours = r.server.auth == Auth::Oauth && !(r.shared && r.home != self.read()?.member);
+        let credential = if ours {
+            self.vault()?.1.remove(&r.key()?)
+        } else {
+            None
+        };
+        self.forget_locked(r, None)?;
         Ok(credential
             .zip(r.server.url.clone())
             // One saved for another address is not sent to this one.
@@ -419,7 +429,7 @@ impl Config {
                 oauth::refresh(usable.ok_or(Error::SignIn)?, true, r.server.url.as_deref())
                     .map_err(|_| Error::SignIn)?
             }
-            Auth::ClientCredentials => app::mint(r, app::oauth_app(&vault, r)?)?,
+            Auth::ClientCredentials => app::mint(self.owner, r, app::oauth_app(&vault, r)?)?,
             Auth::None | Auth::Bearer | Auth::Header => return Err(Error::SignIn),
         };
         let _lock = self.lock("mcp.lock")?;

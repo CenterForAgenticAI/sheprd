@@ -53,14 +53,30 @@ impl Error {
             return self.to_string();
         }
         match self {
-            Self::Store(_) => format!(
-                "{} cannot use the place its sign-ins are kept: unlock the system's keyring, then try again",
-                owner.name
-            ),
+            Self::Store(kept) => format!("{} {}", owner.name, store(kept)),
             error => error
                 .to_string()
                 .replace(crate::client::SHEPRD.settings, owner.settings),
         }
     }
 }
+/// What keeps an app from its saved sign-ins, and what to do, naming none of
+/// Sheprd's own settings.
+fn store(error: &sheprd_credentials::Error) -> &'static str {
+    use sheprd_credentials::Error as Kept;
+    match error {
+        Kept::Io(_) | Kept::Permissions => {
+            "cannot use the private file its sign-ins are kept in: it must be a regular file in a folder of yours, and only yours to read and write"
+        }
+        Kept::Policy | Kept::Unsupported => {
+            "has no safe place to keep sign-ins: this system has no keyring it can use"
+        }
+        Kept::Encoding(_) => "cannot read its saved sign-ins: sign in again",
+        // The keyrings' own, which differ by system.
+        _ => {
+            "cannot use the system's keyring, where its sign-ins are kept: start or unlock it, then try again"
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
