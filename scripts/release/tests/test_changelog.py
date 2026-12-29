@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -207,7 +208,22 @@ class RealChangelogTests(unittest.TestCase):
             if commit not in newest or key > newest[commit][0]:
                 newest[commit] = (key, tag)
         for _, tag in newest.values():
-            self.assertIn(f"## [{tag}]", changelog)
+            if f"## [{tag}]" in changelog:
+                continue
+            # git-cliff walks commits by date, so a branch older than the tag
+            # before its merge is listed under an earlier version. A tag left
+            # with no commit of its own has no section, but loses no entry.
+            previous = subprocess.run(
+                ["git", "-C", str(ROOT), "describe", "--tags", "--match", "v20*", "--abbrev=0", f"{tag}^"],
+                capture_output=True, text=True, check=True).stdout.strip()
+            subjects = subprocess.run(
+                ["git", "-C", str(ROOT), "log", "--no-merges", "--format=%s", f"{previous}..{tag}"],
+                capture_output=True, text=True, check=True).stdout.splitlines()
+            for subject in subjects:
+                kind = re.match(r"(feat|fix|perf|refactor|revert|docs)(?:\([^)]*\))?!?: *(.+)", subject)
+                if kind:
+                    entry = kind[2].strip()
+                    self.assertIn(entry[0].upper() + entry[1:], changelog, tag)
 
     def test_stable_notes_list_every_unpromoted_beta_change(self):
         with tempfile.TemporaryDirectory(prefix="herdr-changelog-real-") as temp:
