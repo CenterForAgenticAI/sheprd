@@ -7,7 +7,7 @@ use super::Chats;
 use crate::chat::{Route, discovery};
 use sheprd_chat_protocol::Command;
 use sheprd_client::ConnectTarget;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Chats {
     /// How the chats on the host of the Herdr 1 daemon behind `target` are
@@ -20,9 +20,16 @@ impl Chats {
         }
     }
 
-    /// Tells every attached chat reached by `route`; the others ignore a
-    /// folder that is none of theirs.
-    pub(crate) fn space_left(&mut self, route: &Route, folder: &str) {
+    /// Tells every attached chat reached by `route` that `space` closed; the
+    /// others ignore one that is none of theirs. `open` are the folders of the
+    /// host's other spaces.
+    pub(crate) fn space_left(
+        &mut self,
+        route: &Route,
+        folder: &str,
+        space: Option<&str>,
+        open: &[PathBuf],
+    ) {
         let folder = Path::new(folder);
         if !folder.has_root() {
             return;
@@ -34,6 +41,8 @@ impl Chats {
             {
                 let command = Command::SpaceLeft {
                     folder: folder.to_owned(),
+                    open: open.to_vec(),
+                    space: space.map(str::to_owned),
                 };
                 pane.session.tell(command, |message| link.send(message));
             }

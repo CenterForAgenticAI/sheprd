@@ -15,8 +15,11 @@ use std::{
     time::Duration,
 };
 
-/// A chat program that passes on the folders it hears were left.
-fn serve_chat(listener: UnixListener) -> mpsc::Receiver<PathBuf> {
+/// A folder left, the folders of the other spaces, and the space's ID.
+type Left = (PathBuf, Vec<PathBuf>, Option<String>);
+
+/// A chat program that passes on the spaces it hears were left.
+fn serve_chat(listener: UnixListener) -> mpsc::Receiver<Left> {
     let (told, folders) = mpsc::channel();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
@@ -38,11 +41,16 @@ fn serve_chat(listener: UnixListener) -> mpsc::Receiver<PathBuf> {
         write_frame(&mut stream, &snapshot).unwrap();
         while let Ok(Some(message)) = read_frame::<_, ClientMessage>(&mut reader) {
             if let ClientMessage::Command {
-                command: Command::SpaceLeft { folder },
+                command:
+                    Command::SpaceLeft {
+                        folder,
+                        open,
+                        space,
+                    },
                 ..
             } = message
             {
-                let _ = told.send(folder);
+                let _ = told.send((folder, open, space));
             }
         }
     });
@@ -131,5 +139,8 @@ async fn chats_hear_of_a_space_the_phone_closed_and_not_of_a_refused_one() {
     let (status, _, body) = send(&state, close("w3")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let told = tokio::task::spawn_blocking(move || folders.recv_timeout(Duration::from_secs(5)));
-    assert_eq!(told.await.unwrap().unwrap(), Path::new("/code/closed"));
+    let (folder, open, space) = told.await.unwrap().unwrap();
+    assert_eq!(folder, Path::new("/code/closed"));
+    assert_eq!(open, [Path::new("/code/app"), Path::new("/code/refused")]);
+    assert_eq!(space.as_deref(), Some("w3"));
 }

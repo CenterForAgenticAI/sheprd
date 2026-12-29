@@ -187,17 +187,10 @@ pub(super) async fn remove_worktree(
 
 /// Does `action`, then has the chats here hear of it.
 async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<Value>, ApiError> {
-    let folder = {
-        let layout = state.hub.layout();
-        layout.workspace(&workspace).and_then(|listed| {
-            let target = state.hub.workspace_target(listed.session.as_deref());
-            // A folder inside WSL is not one of this computer's.
-            (!matches!(target, ConnectTarget::Wsl { .. })).then(|| listed.cwd.clone())
-        })
-    };
+    let left = state.hub.space_left(&workspace);
     let done = perform(state, workspace, action).await?;
-    if let Some(folder) = folder {
-        state.hub.tell_space_left(&folder);
+    if let Some(left) = left {
+        state.hub.tell_space_left(&left);
     }
     Ok(done)
 }

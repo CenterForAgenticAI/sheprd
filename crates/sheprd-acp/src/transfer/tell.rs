@@ -1,5 +1,6 @@
 //! `sheprd-acp chat-tell`: hands a chat the news of the automatic move its
-//! agent asked for, exactly once however often the caller tries.
+//! agent asked for, exactly once however often the caller tries. And
+//! `sheprd-acp chat-moved`: tells a chat that it goes on on another computer.
 
 use std::{io::Read, time::Duration};
 
@@ -11,6 +12,8 @@ use uuid::Uuid;
 const MAX_NEWS: u64 = 64 * 1024;
 /// Seconds before each try: a chat that just started may not answer yet.
 const TRIES: [u64; 4] = [0, 1, 5, 15];
+/// How long a chat that moved has to pass that on before it is closed.
+const PASS_ON: Duration = Duration::from_millis(500);
 /// Marks the ids of the plain prompt an older chat program takes instead.
 const PLAIN: u128 = 1 << 64;
 
@@ -21,6 +24,18 @@ pub(super) fn run(endpoint: &EndpointId, id: CommandId, input: impl Read) -> any
     tell(id, &news, std::thread::sleep, |id, command| {
         crate::session::ask(&address, id, command)
     })
+}
+
+pub(super) fn moved(endpoint: &EndpointId) -> anyhow::Result<()> {
+    let address =
+        sheprd_chat_protocol::endpoint_address(endpoint).context("no chat socket directory")?;
+    match crate::session::ask(&address, CommandId::random(), Command::MovedAway)? {
+        None => {
+            std::thread::sleep(PASS_ON);
+            Ok(())
+        }
+        Some(rejection) => Err(rejection.into()),
+    }
 }
 
 /// Sends `news` through `ask`. Every id follows from `id` and the answers

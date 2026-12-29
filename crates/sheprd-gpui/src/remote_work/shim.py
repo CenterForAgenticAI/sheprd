@@ -552,20 +552,29 @@ def output(response, as_json):
     return 4 if nothing else 0
 
 
-def watch_worktrees(response):
+def tell_chat(response):
     """Has the chat this runs in tell its agent when a worktree it made here is
-    deleted, as the full CLI does. The worktree stands whether or not it can."""
+    deleted, and nothing of the tabs it closed itself, as the full CLI does.
+    What was done stands whether or not the chat can be reached."""
     chat = os.environ.get("SHEPRD_CHAT_ENDPOINT", "")
     if len(chat) != 32 or any(char not in "0123456789abcdef" for char in chat):
         return
     try:
-        if response["status"] != "work" or response["reply"]["kind"] != "worktrees":
+        reply = response["reply"]
+        commands = []
+        if response["status"] == "work" and reply["kind"] == "worktrees":
+            commands = [{"command": "watch_worktree", "worktree": {
+                "path": tree["path"], "branch": tree.get("branch"), "space": tree.get("workspace")}}
+                for tree in reply["worktrees"]]
+        elif reply["kind"] == "closed_finished" and not reply.get("dry_run"):
+            panes = [pane for tab in reply["closed"] for pane in tab.get("panes") or []]
+            if panes:
+                commands = [{"command": "agent_closed", "closed": {"panes": panes}}]
+        if not commands:
             return
         frames = [{"type": "hello", "client": "cli", "version": 1, "revision": 1, "initial_tail": 1}]
-        for tree in response["reply"]["worktrees"]:
-            frames.append({"type": "command", "id": str(uuid.uuid4()), "command": {
-                "command": "watch_worktree",
-                "worktree": {"path": tree["path"], "branch": tree.get("branch")}}})
+        for command in commands:
+            frames.append({"type": "command", "id": str(uuid.uuid4()), "command": command})
         data = b"".join(len(frame).to_bytes(4, "little") + frame
                         for frame in (json.dumps(frame).encode() for frame in frames))
         waiting = {frame["id"] for frame in frames[1:]}
@@ -693,8 +702,9 @@ Checkpoint reads/diffs and scripts list need the full CLI on this host.""")
                 if not isinstance(text, str) or len(text.encode()) > MAX_REPLY:
                     raise ValueError("Remote work reply exceeds its limit")
                 response = json.loads(text)
-                if json.loads(request)["operation"].get("yes"):
-                    watch_worktrees(response)
+                operation = json.loads(request)["operation"]
+                if operation.get("yes") or operation["op"] == "close_finished_tabs":
+                    tell_chat(response)
                 return output(response, as_json)
             if key not in labels or record.get("state") == "finished":
                 raise ValueError("Request cancelled or terminal ended; do not retry ambiguous work")

@@ -322,7 +322,25 @@ pub enum Command {
     /// programs before it refuse it as [`Rejection::Unsupported`].
     SpaceLeft {
         folder: std::path::PathBuf,
+        /// The folders of the host's other open spaces: a worktree with one
+        /// left still has its space.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        open: Vec<std::path::PathBuf>,
+        /// The space, as its host names it, when no other there may have
+        /// the same ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
     },
+    /// This chat's agent closed these itself, so it is told nothing of them.
+    /// Sent by the `sheprd` command it ran, only over the local attach
+    /// socket; programs before it refuse it as [`Rejection::Unsupported`].
+    AgentClosed {
+        closed: crate::AgentClosed,
+    },
+    /// This chat goes on on another computer, and is about to be closed here.
+    /// Sent only over the local attach socket; programs before it refuse it
+    /// as [`Rejection::Unsupported`].
+    MovedAway,
     /// How the automatic move this chat's agent asked for ended: wakes the
     /// agent to go on. Sent only over the local attach socket; programs
     /// before it refuse it as [`Rejection::Unsupported`].

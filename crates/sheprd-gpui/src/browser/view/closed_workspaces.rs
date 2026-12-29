@@ -501,7 +501,7 @@ impl SheprdWindow {
     ) -> bool {
         let mut changed = false;
         for workspace in closed {
-            self.tell_space_left(scope, &workspace.cwd);
+            self.tell_space_left(scope, workspace, cx);
         }
         let closed_ids: Vec<String> = closed
             .iter()

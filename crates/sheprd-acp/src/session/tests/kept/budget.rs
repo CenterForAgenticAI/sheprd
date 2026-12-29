@@ -252,6 +252,7 @@ fn a_deleted_worktree_is_told_once_the_budget_resumes() {
     let worktree = StartedWorktree {
         branch: None,
         path: path.clone(),
+        space: None,
     };
     h.session.watch_worktree(worktree).unwrap();
     send(&mut h, "/budget pause");
@@ -267,7 +268,14 @@ fn a_deleted_worktree_is_told_once_the_budget_resumes() {
     let notices = h.notices().len();
 
     std::fs::remove_dir_all(&path).unwrap();
-    h.command(9, Command::SpaceLeft { folder: path });
+    h.command(
+        9,
+        Command::SpaceLeft {
+            folder: path,
+            open: Vec::new(),
+            space: None,
+        },
+    );
     for seconds in [7, 40, 80] {
         h.session
             .tick(Instant::now() + Duration::from_secs(seconds));

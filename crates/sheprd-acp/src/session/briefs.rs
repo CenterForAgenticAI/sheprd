@@ -5,6 +5,7 @@
 mod children;
 mod link;
 mod message;
+mod own;
 mod workers;
 
 #[cfg(all(test, unix))]
@@ -41,6 +42,8 @@ pub(super) struct Briefs {
     reporter: Option<workers::Reporter>,
     /// Where this chat listens; `None` when its closing is no news.
     pub(super) own: Option<EndpointId>,
+    /// The terminal it runs in, as commands name it, when Herdr 1 gave none.
+    pub(super) terminal: Option<String>,
     /// Shows the chat that started this one that it still runs.
     pub(super) link: Option<Link>,
     /// The chats and worktrees this chat's agent started.
@@ -91,6 +94,10 @@ impl<R: FnMut(Update)> Session<R> {
     /// Called once its task is known.
     pub(crate) fn hold_creator(&mut self, own: &EndpointId) {
         self.briefs.own = Some(own.clone());
+        self.briefs.terminal = std::env::var("HC_TERMINAL_ID")
+            .ok()
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("core:{id}"));
         if let Some(creator) = creator() {
             self.hold_on_to(creator, self.briefs.task.clone());
         }
@@ -106,7 +113,8 @@ impl<R: FnMut(Update)> Session<R> {
                 endpoint: own.clone(),
                 finished: false,
                 folder: self.config.cwd.clone(),
-                pane: self.config.pane.clone(),
+                moved: false,
+                pane: (self.config.pane.clone()).or_else(|| self.briefs.terminal.clone()),
                 task,
             };
             self.briefs.link = Some(Link::start(creator, chat));
@@ -123,6 +131,14 @@ impl<R: FnMut(Update)> Session<R> {
     /// The creator as last known, for the program that takes this chat over.
     pub(super) fn held_creator(&self) -> Option<HeldCreator> {
         self.briefs.link.as_ref().map(Link::held)
+    }
+
+    /// Has the chat that started this one know whether it goes on on another
+    /// computer.
+    pub(super) fn moved_away(&self, moved: bool) {
+        if let Some(link) = &self.briefs.link {
+            link.moved(moved);
+        }
     }
 
     pub(super) fn hold_again(&mut self, held: HeldCreator) {

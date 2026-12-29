@@ -10,8 +10,8 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    Automatic, CommandId, EntryKind, NoticeLevel, Rejection, StartedChat, StartedWorktree,
-    ToolStatus, WorkerReport, WorkerState, excerpt::one_line,
+    Automatic, CommandId, NoticeLevel, Rejection, StartedChat, StartedWorktree, WorkerReport,
+    WorkerState, excerpt::one_line,
 };
 
 use super::super::{ConnId, Session, Subscriber, Update};
@@ -26,7 +26,7 @@ const GRACE: Duration = Duration::from_secs(6);
 const LOOK: Duration = Duration::from_secs(60);
 /// How long after a space was told closed another word of it is the same
 /// news from another app, rather than of a space opened and closed again.
-const SAME: Duration = Duration::from_secs(60);
+pub(super) const SAME: Duration = Duration::from_secs(60);
 /// How long news waits before it is tried again: the queue is full, or the
 /// budget is paused.
 const RETRY: Duration = Duration::from_secs(30);
@@ -40,26 +40,28 @@ const MAX_NAME: usize = 240;
 const AGAIN: &str = "Do not start it again unless the person asks.";
 
 /// A chat this one's agent started.
-struct Child {
-    chat: StartedChat,
+pub(super) struct Child {
+    pub(super) chat: StartedChat,
     /// It reported its task as finished.
     finished: bool,
     /// Its connection, kept out of the clients the chat streams to. Dropping
     /// it closes the connection. `None` once the chat is gone.
-    held: Option<Subscriber>,
+    pub(super) held: Option<Subscriber>,
+    /// When the agent closed it itself ([`super::own`]).
+    pub(super) own: Option<Instant>,
 }
 
 #[derive(Default)]
 pub(in crate::session) struct Children {
-    chats: Vec<Child>,
-    worktrees: Vec<StartedWorktree>,
+    pub(super) chats: Vec<Child>,
+    pub(super) worktrees: Vec<StartedWorktree>,
     /// Worktrees found gone, still to be told.
-    gone: Vec<StartedWorktree>,
+    pub(super) gone: Vec<StartedWorktree>,
     /// Folders whose space Sheprd said it closed, still to be told.
-    left: Vec<PathBuf>,
+    pub(super) left: Vec<PathBuf>,
     /// Those told of while their folder stands, and when: more than one app
-    /// may say so ([`SAME`]).
-    told: Vec<(PathBuf, Instant)>,
+    /// may say so ([`SAME`]). Also those the agent closed itself.
+    pub(super) told: Vec<(PathBuf, Instant)>,
     /// When to look at the folders again.
     look: Option<Instant>,
     /// When to tell what is gone.
@@ -86,12 +88,21 @@ impl Children {
         self.due.is_none()
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.chats.is_empty() && self.worktrees.is_empty() && self.gone.is_empty()
+    }
+
     /// The chat held by `conn` is gone, unless it comes back in time.
     pub(in crate::session) fn detached(&mut self, conn: ConnId) {
-        let held = |child: &&mut Child| child.held.as_ref().is_some_and(|held| held.conn == conn);
-        if let Some(child) = self.chats.iter_mut().find(held) {
-            child.held = None;
-            self.due = Some(Instant::now() + GRACE);
+        let held = |child: &Child| child.held.as_ref().is_some_and(|held| held.conn == conn);
+        let now = Instant::now();
+        if let Some(at) = self.chats.iter().position(held) {
+            if self.chats[at].closed_by_agent(now) {
+                self.chats.remove(at);
+                return;
+            }
+            self.chats[at].held = None;
+            self.due = Some(now + GRACE);
         }
     }
 
@@ -113,6 +124,10 @@ impl Children {
     pub(super) fn restore(&mut self, worktrees: Vec<StartedWorktree>) {
         self.worktrees = worktrees;
         self.worktrees.retain(|tree| !missing(&tree.path));
+        for tree in &mut self.worktrees {
+            // Another space may have its ID since.
+            tree.space = None;
+        }
         self.look = (!self.worktrees.is_empty()).then(|| Instant::now() + LOOK);
     }
 
@@ -120,16 +135,27 @@ impl Children {
         &self.worktrees
     }
 
-    /// Sheprd closed the space in `folder`, or deleted its worktree. Which
+    /// Sheprd closed `space`, in `folder`, or deleted its worktree. Which
     /// one shows once it is told: an app may say so before the folder goes.
-    pub(in crate::session) fn space_left(&mut self, folder: &Path) {
-        let tree = self
-            .worktrees
-            .iter()
-            .find(|tree| folder.starts_with(&tree.path));
-        if let Some(tree) = tree
-            && !self.left.contains(&tree.path)
-        {
+    /// The folder follows the shell of a Herdr 1 space, so its ID goes first.
+    /// While another space in the worktree is `open`, only its deletion is
+    /// news.
+    pub(in crate::session) fn space_left(
+        &mut self,
+        folder: &Path,
+        space: Option<&str>,
+        open: &[PathBuf],
+    ) {
+        let own = |tree: &&StartedWorktree| space.is_some() && tree.space.as_deref() == space;
+        let tree = (self.worktrees.iter().find(own))
+            .or_else(|| (self.worktrees.iter()).find(|tree| folder.starts_with(&tree.path)));
+        let Some(tree) = tree else {
+            return;
+        };
+        if open.iter().any(|open| open.starts_with(&tree.path)) {
+            let soon = Instant::now() + GRACE;
+            self.look = Some(self.look.map_or(soon, |look| look.min(soon)));
+        } else if !self.left.contains(&tree.path) {
             self.left.push(tree.path.clone());
             self.due = Some(Instant::now() + GRACE);
         }
@@ -167,8 +193,13 @@ impl Children {
         // One put back in the meantime was only moved out of the way.
         let (gone, back) = std::mem::take(&mut self.gone)
             .into_iter()
-            .partition(|tree| missing(&tree.path));
-        self.worktrees.extend::<Vec<_>>(back);
+            .partition::<Vec<_>, _>(|tree| missing(&tree.path));
+        for tree in back {
+            // It may have been made again, and named again.
+            if self.worktrees.iter().all(|known| known.path != tree.path) {
+                self.worktrees.push(tree);
+            }
+        }
         if !self.worktrees.is_empty() {
             self.look.get_or_insert(now + LOOK);
         }
@@ -243,11 +274,13 @@ impl<R: FnMut(Update)> Session<R> {
             child.finished = chat.finished;
             child.chat = chat;
             child.held = Some(held);
+            child.own = None;
         } else {
             children.chats.push(Child {
                 finished: chat.finished,
                 chat,
                 held: Some(held),
+                own: None,
             });
         }
     }
@@ -257,8 +290,10 @@ impl<R: FnMut(Update)> Session<R> {
         &mut self,
         mut worktree: StartedWorktree,
     ) -> Result<(), Rejection> {
-        // Only a name to tell it by, and the kept file is bounded.
-        worktree.branch = (worktree.branch).filter(|name| name.len() <= briefs::MAX_WORKTREE_PATH);
+        // Only names to tell it by, and the kept file is bounded.
+        let short = |name: &String| name.len() <= briefs::MAX_WORKTREE_PATH;
+        worktree.branch = worktree.branch.filter(short);
+        worktree.space = worktree.space.filter(short);
         if !worktree.path.is_absolute()
             || worktree.path.as_os_str().len() > briefs::MAX_WORKTREE_PATH
             // A linked worktree's `.git` is a file. One made on another
@@ -299,46 +334,30 @@ impl<R: FnMut(Update)> Session<R> {
         self.briefs.children.look(now);
         // A paused budget is seen here first: trying a prompt would tell the
         // person of the pause again each time.
-        if self.briefs.children.due.is_some_and(|due| now >= due)
-            && !self.past_waking()
-            && (self.transcript.read_only || self.budget_paused())
-        {
+        if self.briefs.children.due.is_none_or(|due| now < due) {
+            return;
+        }
+        if !self.past_waking() && (self.transcript.read_only || self.budget_paused()) {
             self.briefs.children.due = Some(now + RETRY);
             return;
         }
+        self.unshelve();
+        self.note_running_closings();
         let Some(news) = self.briefs.children.take(now) else {
             return;
         };
-        self.unshelve();
         let News { closed, gone, left } = &news;
         if !gone.is_empty() {
             self.save_worktrees();
         }
-        let ran = self.latest_commands();
-        let mut lines = Vec::new();
-        for child in closed {
-            if !ran.iter().any(|command| closes(command, &child.chat)) {
-                lines.push(chat_words(child));
-            }
-        }
+        let mut lines: Vec<_> = closed.iter().map(chat_words).collect();
         // A closed chat's line says already what became of its folder.
         let told = |tree: &StartedWorktree| {
             let inside = |child: &Child| child.chat.folder.starts_with(&tree.path);
             closed.iter().any(inside)
         };
-        for tree in gone.iter().filter(|tree| !told(tree)) {
-            if !ran.iter().any(|command| removes(command, &tree.path)) {
-                lines.push(worktree_words(tree));
-            }
-        }
-        for tree in left.iter().filter(|tree| !told(tree)) {
-            if !ran
-                .iter()
-                .any(|command| names(command, &tree.path, &["close"]))
-            {
-                lines.push(space_words(tree));
-            }
-        }
+        lines.extend(gone.iter().filter(|tree| !told(tree)).map(worktree_words));
+        lines.extend(left.iter().filter(|tree| !told(tree)).map(space_words));
         if lines.is_empty() {
             return;
         }
@@ -351,60 +370,11 @@ impl<R: FnMut(Update)> Session<R> {
             self.briefs.children.put_back(news, now);
         }
     }
-
-    /// The commands the agent ran since the last prompt, but for those that
-    /// failed or never ran: what they closed is no news to it.
-    fn latest_commands(&self) -> Vec<&str> {
-        self.transcript
-            .entries
-            .iter()
-            .rev()
-            .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. }))
-            .filter_map(|entry| match &entry.kind {
-                EntryKind::Tool(tool)
-                    if matches!(tool.status, ToolStatus::Completed | ToolStatus::InProgress) =>
-                {
-                    self.commands.command(&tool.call_id)
-                }
-                _ => None,
-            })
-            .collect()
-    }
 }
 
 /// Whether the folder is certainly gone, rather than out of reach.
-fn missing(path: &Path) -> bool {
+pub(super) fn missing(path: &Path) -> bool {
     matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// The words of `command`, without quotes and what joins commands.
-fn words(command: &str) -> impl Iterator<Item = &str> {
-    command
-        .split(|c: char| c.is_whitespace() || "\"'`;&|()=".contains(c))
-        .filter(|word| !word.is_empty())
-}
-
-/// Whether `command` names the folder at `path`, whole, and one of `verbs`.
-fn names(command: &str, path: &Path, verbs: &[&str]) -> bool {
-    let folder = |word: &str| {
-        let word = Path::new(word);
-        word == path || (!word.has_root() && word.file_name() == path.file_name())
-    };
-    words(command).any(folder) && words(command).any(|word| verbs.contains(&word))
-}
-
-/// Whether `command` removes the worktree at `path`.
-fn removes(command: &str, path: &Path) -> bool {
-    names(command, path, &["remove", "delete", "rm"])
-}
-
-/// Whether `command` closes the pane of `chat`, or removes its folder.
-fn closes(command: &str, chat: &StartedChat) -> bool {
-    let pane = chat.pane.as_deref().filter(|pane| !pane.is_empty());
-    let closed = |pane| {
-        words(command).any(|word| word == "close") && words(command).any(|word| word == pane)
-    };
-    pane.is_some_and(closed) || (missing(&chat.folder) && removes(command, &chat.folder))
 }
 
 /// `text` on one line, without the quotes that would end its name.
@@ -420,6 +390,7 @@ fn folder(path: &Path) -> String {
 fn chat_words(child: &Child) -> String {
     let StartedChat {
         folder: cwd,
+        moved,
         pane,
         task,
         ..
@@ -429,6 +400,12 @@ fn chat_words(child: &Child) -> String {
         .as_deref()
         .map(|pane| format!(" (pane {})", name(pane)))
         .unwrap_or_default();
+    if *moved {
+        return format!(
+            "Worker \"{label}\"{pane} was moved to another computer. It goes on there and no \
+             longer reports here. {AGAIN}"
+        );
+    }
     let (deleted, place) = if missing(cwd) {
         (
             " and its folder deleted",

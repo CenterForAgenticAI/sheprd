@@ -27,6 +27,8 @@ pub(super) fn uses(command: &Command) -> bool {
             // What becomes of the agent's own chats and worktrees.
             | Command::HoldStartedChat { .. }
             | Command::SpaceLeft { .. }
+            | Command::AgentClosed { .. }
+            | Command::MovedAway
             | Command::WatchWorktree { .. }
             // Asks only whether a client that reconnected is up to date.
             | Command::LoadOutline { before: EntryId(0) }

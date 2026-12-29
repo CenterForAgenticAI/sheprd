@@ -90,9 +90,18 @@ impl<R: FnMut(Update)> Session<R> {
             return self.ack(conn, id, result.err());
         }
         // Said once: a chat held read-only by a move notes it for after.
-        if let Command::SpaceLeft { folder } = &command {
-            self.briefs.children.space_left(folder);
+        if let Command::SpaceLeft {
+            folder,
+            open,
+            space,
+        } = &command
+        {
+            (self.briefs.children).space_left(folder, space.as_deref(), open);
             return self.ack(conn, id, None);
+        }
+        // One refused may come back only after it was told closed.
+        if let Command::HoldStartedChat { chat } = command {
+            return self.hold_started_chat(conn, id, *chat);
         }
         if self.transcript.read_only {
             return self.ack(conn, id, Some(Rejection::NotReady));
@@ -102,9 +111,6 @@ impl<R: FnMut(Update)> Session<R> {
             // The person decides; the outcome is acknowledged then.
             Some(None) => return,
             None => {}
-        }
-        if let Command::HoldStartedChat { chat } = command {
-            return self.hold_started_chat(conn, id, *chat);
         }
         let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {
@@ -230,6 +236,14 @@ impl<R: FnMut(Update)> Session<R> {
             Command::MessageWorker { message } => self.hear_creator(id, &message),
             Command::WatchWorktree { worktree } => self.watch_worktree(worktree),
             Command::HearMove { news } => self.hear_move(id, &news),
+            Command::AgentClosed { closed } => {
+                (self.briefs.children).closed_by_agent(&closed, std::time::Instant::now());
+                Ok(())
+            }
+            Command::MovedAway => {
+                self.moved_away(true);
+                Ok(())
+            }
             Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
             Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
             Command::WatchCpu { below, seconds } => self.watch_cpu(below, seconds),
@@ -297,6 +311,9 @@ impl<R: FnMut(Update)> Session<R> {
                 return Err(Rejection::NotReady);
             }
         }
+        if matches!(fence, Some(Fence::Moved { .. })) {
+            self.moved_away(true);
+        }
         if self.transcript.read_only != locked {
             self.transcript.read_only = locked;
             self.replace_snapshot();
@@ -336,6 +353,8 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::NotReady);
         }
         self.check_budget()?;
+        // It goes on here after all.
+        self.moved_away(false);
         self.wake();
         // The agent exited: it starts again, and the prompt waits for it.
         if matches!(self.transcript.status, Status::Exited { .. }) {

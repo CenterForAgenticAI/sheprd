@@ -211,6 +211,7 @@ impl<R: FnMut(Update)> Session<R> {
         let EntryKind::Tool(tool) = &entry.kind else {
             return;
         };
+        self.note_closings(tool);
         // A call's command stays kept after it ends, as a later update of
         // the same call reads it again; the oldest make room.
         let kept = self.commands.get(&tool.call_id);

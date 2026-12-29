@@ -234,9 +234,7 @@ fn created(response: Response, host_named: bool) -> crate::Result<Output> {
     if let Response::Work {
         reply: Reply::Worktrees { worktrees },
     } = &response
-        && let Ok(chat) = crate::chat::pull_requests::address(
-            std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV).as_deref(),
-        )
+        && let Some(chat) = crate::chat::pull_requests::caller()
     {
         for tree in worktrees
             .iter()
@@ -246,8 +244,11 @@ fn created(response: Response, host_named: bool) -> crate::Result<Output> {
             // not know the command.
             let _ = crate::chat::pull_requests::watch_worktree(
                 &chat,
-                tree.path.clone().into(),
-                tree.branch.clone(),
+                sheprd_chat_protocol::StartedWorktree {
+                    branch: tree.branch.clone(),
+                    path: tree.path.clone().into(),
+                    space: Some(tree.workspace.clone()),
+                },
             );
         }
     }

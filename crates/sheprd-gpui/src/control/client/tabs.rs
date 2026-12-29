@@ -190,16 +190,50 @@ fn close_finished(
     match context.call(Request::Tab, TabOp::CloseFinished { ids, dry_run })? {
         Response::Tab {
             reply: Reply::ClosedFinished(summary),
-        } => Output::data(describe_close_finished(&summary), &summary),
+        } => {
+            if !summary.dry_run {
+                closed_by_agent(summary.closed.iter().flat_map(|tab| &tab.panes).cloned());
+            }
+            Output::data(describe_close_finished(&summary), &summary)
+        }
         response => Err(unexpected(response)),
     }
+}
+
+/// Closes the tab `id`. The chat whose agent does learns which panes went,
+/// which only the list of tabs says.
+fn close(id: u64, context: &Context) -> crate::Result<Output> {
+    let list = TabOp::List {
+        pages: false,
+        workspace: false,
+    };
+    let panes = match crate::chat::pull_requests::caller().map(|_| context.call(Request::Tab, list))
+    {
+        Some(Ok(Response::Tab {
+            reply: Reply::Tabs { tabs, .. },
+        })) => (tabs.into_iter().filter(|tab| tab.id == id))
+            .flat_map(|tab| tab.panes)
+            .map(|pane| pane.id)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let output = context.act(Request::Tab, TabOp::Close { id })?;
+    closed_by_agent(panes);
+    Ok(output)
+}
+
+fn closed_by_agent(panes: impl IntoIterator<Item = String>) {
+    crate::chat::pull_requests::agent_closed(sheprd_chat_protocol::AgentClosed {
+        folders: Vec::new(),
+        panes: panes.into_iter().collect(),
+    });
 }
 
 pub(super) fn tab(command: TabCommand, context: &Context) -> crate::Result<Output> {
     match command {
         TabCommand::List { workspace } => list_tabs(false, workspace, context),
         TabCommand::Focus { id } => context.act(Request::Tab, TabOp::Focus { id }),
-        TabCommand::Close { id } => context.act(Request::Tab, TabOp::Close { id }),
+        TabCommand::Close { id } => close(id, context),
         TabCommand::CloseFinished { ids, dry_run } => close_finished(ids, dry_run, context),
     }
 }

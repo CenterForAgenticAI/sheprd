@@ -12,15 +12,32 @@ use sheprd_chat_protocol::Rejection;
 use sheprd_client::ConnectTarget;
 use std::path::Path;
 
-/// The next folder the program hears was left, with its command's id.
-fn next(stream: &mut Peer) -> (sheprd_chat_protocol::CommandId, PathBuf) {
+/// A space the program hears was left.
+struct Left {
+    id: sheprd_chat_protocol::CommandId,
+    folder: PathBuf,
+    open: Vec<PathBuf>,
+    space: Option<String>,
+}
+
+fn next(stream: &mut Peer) -> Left {
     loop {
         if let ClientMessage::Command {
             id,
-            command: Command::SpaceLeft { folder },
+            command:
+                Command::SpaceLeft {
+                    folder,
+                    open,
+                    space,
+                },
         } = read(stream).expect("still connected")
         {
-            return (id, folder);
+            return Left {
+                id,
+                folder,
+                open,
+                space,
+            };
         }
     }
 }
@@ -30,10 +47,12 @@ fn only_chats_on_that_host_hear_and_an_older_ones_refusal_is_not_shown() {
     let mut harness = Harness::new();
     let mut stream = harness.attach(cursor(1, 0), Vec::new());
     let elsewhere = Route::Ssh("elsewhere".into());
-    harness.chats.space_left(&elsewhere, "/src/same");
-    harness.chats.space_left(&Route::Local, "");
-    harness.chats.space_left(&Route::Local, "/src/api");
-    let (id, folder) = next(&mut stream);
+    harness.chats.space_left(&elsewhere, "/src/same", None, &[]);
+    harness.chats.space_left(&Route::Local, "", None, &[]);
+    harness
+        .chats
+        .space_left(&Route::Local, "/src/api", None, &[]);
+    let Left { id, folder, .. } = next(&mut stream);
     assert_eq!(folder, Path::new("/src/api"));
     send(
         &mut stream,
@@ -84,6 +103,7 @@ fn closing_a_kept_space_beside(daemon: ConnectTarget, cx: &mut TestAppContext) {
         SidebarFixture(view)
     });
     let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    let mut closed = String::new();
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.endpoints[0].connection.target = daemon;
@@ -92,17 +112,30 @@ fn closing_a_kept_space_beside(daemon: ConnectTarget, cx: &mut TestAppContext) {
             view.refresh_core_session(cx);
             view.chats = harness.chats;
             let tab = Location::core_terminal(Panes::single(TerminalId::new("t1").unwrap()), false);
+            let other =
+                Location::core_terminal(Panes::single(TerminalId::new("t2").unwrap()), false);
+            view.open_kept_workspace(None, Path::new("/src/web"), other, window, cx)
+                .unwrap();
             let id = view
                 .open_kept_workspace(None, Path::new("/src/api"), tab, window, cx)
                 .unwrap();
             view.close_kept_workspace(&id, window, cx);
+            closed = id;
         });
     });
-    assert_eq!(next(&mut stream).1, Path::new("/src/api"));
+    let left = next(&mut stream);
+    assert_eq!(left.folder, Path::new("/src/api"));
+    assert_eq!(left.space, Some(closed));
+    assert_eq!(left.open, [Path::new("/src/web")]);
 }
 
-#[gpui::test]
-fn a_herdr_1_space_that_closed_is_told_to_the_chats(cx: &mut TestAppContext) {
+/// What the chats hear as the Herdr 1 spaces `closing` go, in order; `edit`
+/// has the snapshot they are in.
+fn herdr_1_left(
+    edit: impl FnOnce(&mut sheprd_client::protocol::ClientShellSnapshot),
+    closing: usize,
+    cx: &mut TestAppContext,
+) -> Left {
     let mut harness = Harness::new();
     let mut stream = harness.attach(cursor(1, 0), Vec::new());
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -113,6 +146,7 @@ fn a_herdr_1_space_that_closed_is_told_to_the_chats(cx: &mut TestAppContext) {
         )
         .unwrap();
         snapshot.workspaces[0].new_workspace_cwd = "/src/api".into();
+        edit(&mut snapshot);
         view.live.snapshot = Some(Arc::new(snapshot));
         view.chats = harness.chats;
         view
@@ -121,12 +155,41 @@ fn a_herdr_1_space_that_closed_is_told_to_the_chats(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             view.forget_closed_workspaces(cx);
             let mut snapshot = (**view.live.snapshot.as_ref().unwrap()).clone();
-            snapshot.workspaces.clear();
+            snapshot.workspaces.drain(..closing);
             snapshot.tabs.clear();
             snapshot.panes.clear();
             view.live.snapshot = Some(Arc::new(snapshot));
             view.forget_closed_workspaces(cx);
         });
     });
-    assert_eq!(next(&mut stream).1, Path::new("/src/api"));
+    next(&mut stream)
+}
+
+#[gpui::test]
+fn a_herdr_1_space_that_closed_is_told_to_the_chats(cx: &mut TestAppContext) {
+    let left = herdr_1_left(|_| {}, 1, cx);
+    assert_eq!(left.folder, Path::new("/src/api"));
+    assert!(left.space.is_some());
+}
+
+#[gpui::test]
+fn a_shell_that_went_into_another_checkout_is_not_its_space(cx: &mut TestAppContext) {
+    let left = herdr_1_left(
+        |snapshot| {
+            // The first is the main checkout's, its shell in the worktree.
+            let worktree = |linked| sheprd_client::protocol::ClientShellWorktree {
+                key: "r".into(),
+                label: "r".into(),
+                is_linked_worktree: linked,
+            };
+            let mut other = snapshot.workspaces[0].clone();
+            other.workspace_id = "w2".into();
+            other.worktree = Some(worktree(true));
+            snapshot.workspaces[0].worktree = Some(worktree(false));
+            snapshot.workspaces.push(other);
+        },
+        2,
+        cx,
+    );
+    assert_eq!(left.space.as_deref(), Some("w2"));
 }

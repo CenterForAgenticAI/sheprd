@@ -285,6 +285,7 @@ fn a_look_at_the_worktrees_leaves_it_away_and_a_deleted_one_brings_it_back() {
     let worktree = sheprd_chat_protocol::StartedWorktree {
         branch: None,
         path: tree.clone(),
+        space: None,
     };
     chat.session.watch_worktree(worktree).unwrap();
     chat.session.tick(later(2 * 60));

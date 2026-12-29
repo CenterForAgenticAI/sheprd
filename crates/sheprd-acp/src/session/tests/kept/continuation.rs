@@ -253,6 +253,7 @@ fn a_space_closed_during_a_move_that_fails_is_told_after() {
     let worktree = StartedWorktree {
         branch: None,
         path: path.clone(),
+        space: None,
     };
     h.session.watch_worktree(worktree).unwrap();
     let told = |h: &Harness| {
@@ -269,7 +270,14 @@ fn a_space_closed_during_a_move_that_fails_is_told_after() {
     let sync = |locked| Command::SyncHandoff { thread: id, locked };
     h.command(1, sync(true));
     assert!(h.transcript().read_only);
-    h.command(2, Command::SpaceLeft { folder: path });
+    h.command(
+        2,
+        Command::SpaceLeft {
+            folder: path,
+            open: Vec::new(),
+            space: None,
+        },
+    );
     h.session.tick(Instant::now() + Duration::from_secs(7));
     assert!(!told(&h), "nothing is written while it moves");
     assert_eq!(h.transcript().last_entry_id(), Some(last));

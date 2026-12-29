@@ -3,6 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+
+mod own;
+mod spaces;
 use sheprd_chat_protocol::{Automatic, StartedChat, StartedWorktree};
 
 fn chat(folder: &Path) -> StartedChat {
@@ -10,6 +13,7 @@ fn chat(folder: &Path) -> StartedChat {
         endpoint: EndpointId::random(),
         finished: false,
         folder: folder.to_owned(),
+        moved: false,
         pane: Some("p_7".to_owned()),
         task: Some("Fix the relay".to_owned()),
     }
@@ -42,6 +46,7 @@ fn watch(harness: &mut Harness, path: &Path) {
     let worktree = StartedWorktree {
         branch: Some("fix/relay".to_owned()),
         path: path.to_owned(),
+        space: Some("w3".to_owned()),
     };
     harness.session.watch_worktree(worktree).unwrap();
 }
@@ -162,6 +167,8 @@ fn left(harness: &mut Harness, folder: &Path) {
         9,
         Command::SpaceLeft {
             folder: folder.to_owned(),
+            open: Vec::new(),
+            space: None,
         },
     );
 }
@@ -236,12 +243,12 @@ fn a_worktree_the_agent_removed_itself_is_no_news() {
     let path = worktree(dir.path(), "fix-relay");
     watch(&mut harness, &path);
     prompt(&mut harness, 0, "clean up");
+    std::fs::remove_dir_all(&path).unwrap();
     harness.update(json!({
         "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "git",
         "kind": "execute", "status": "completed",
         "rawInput": {"command": format!("git worktree remove {}", path.display())},
     }));
-    std::fs::remove_dir_all(&path).unwrap();
     poll(&mut harness, LATER);
     poll(&mut harness, LATER * 2);
     assert!(woken(&harness).is_empty());
@@ -275,6 +282,7 @@ fn only_a_worktree_on_this_computer_is_watched() {
     let refused = harness.session.watch_worktree(StartedWorktree {
         branch: None,
         path: dir.path().join("elsewhere"),
+        space: None,
     });
     assert_eq!(refused, Err(Rejection::Other));
 }
@@ -384,7 +392,11 @@ fn long_names_do_not_cost_the_kept_file() {
         let branch = Some("\"".repeat(if at == 0 { 100_000 } else { 512 }));
         harness
             .session
-            .watch_worktree(StartedWorktree { branch, path })
+            .watch_worktree(StartedWorktree {
+                branch,
+                path,
+                space: None,
+            })
             .unwrap();
     }
     let mut config = config();

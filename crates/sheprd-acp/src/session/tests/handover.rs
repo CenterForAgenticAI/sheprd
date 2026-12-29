@@ -250,11 +250,12 @@ fn the_creator_goes_along_and_news_for_the_agent_is_told_first() {
     let worktree = sheprd_chat_protocol::StartedWorktree {
         branch: None,
         path: tree.clone(),
+        space: None,
     };
     chat.session.watch_worktree(worktree).unwrap();
     let handover = chat.session.hand_off().expect("a worktree alone may wait");
     assert_eq!(handover.held_creator(), Some(&held));
-    chat.session.briefs.children.space_left(&tree);
+    chat.session.briefs.children.space_left(&tree, None, &[]);
     assert!(chat.session.hand_off().is_none(), "the agent is to hear");
 }
 

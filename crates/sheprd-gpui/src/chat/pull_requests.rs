@@ -112,9 +112,27 @@ pub(crate) fn watch_cpu(chat: &Path, below: u8, seconds: u32) -> Result<()> {
 
 /// Has the chat tell its agent when the worktree at `path`, which the agent
 /// made, is deleted.
-pub(crate) fn watch_worktree(chat: &Path, path: PathBuf, branch: Option<String>) -> Result<()> {
-    let worktree = sheprd_chat_protocol::StartedWorktree { branch, path };
+pub(crate) fn watch_worktree(
+    chat: &Path,
+    worktree: sheprd_chat_protocol::StartedWorktree,
+) -> Result<()> {
     send(chat, Command::WatchWorktree { worktree })
+}
+
+/// Has the chat this command's agent runs in, if any, know that the agent
+/// closed these itself. They are closed either way, and an older chat program
+/// does not know the command.
+pub(crate) fn agent_closed(closed: sheprd_chat_protocol::AgentClosed) {
+    if closed != Default::default()
+        && let Some(chat) = caller()
+    {
+        let _ = send(&chat, Command::AgentClosed { closed });
+    }
+}
+
+/// The chat whose agent runs this command.
+pub(crate) fn caller() -> Option<PathBuf> {
+    address(std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV).as_deref()).ok()
 }
 
 /// Has the chat stop waiting for the CPU.

@@ -83,6 +83,9 @@ pub struct StartedChat {
     pub finished: bool,
     /// The folder it runs in.
     pub folder: PathBuf,
+    /// It goes on on another computer, so its end here is not its closing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
     /// The first line of what it was started with, when it was given a task.
@@ -96,6 +99,19 @@ pub struct StartedWorktree {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub path: PathBuf,
+    /// The space it was opened in, as its host names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+}
+
+/// What a chat's agent closed with a `sheprd` command.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AgentClosed {
+    /// The folders of the spaces it closed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panes: Vec<String>,
 }
 
 /// The proof, or `None` for one of a newer program that names checks this one

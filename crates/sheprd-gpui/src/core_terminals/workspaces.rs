@@ -9,7 +9,6 @@ use super::{Host, Purpose, WORKSPACE};
 use crate::{
     SheprdWindow,
     browser::{Location, MAX_HOST_WORKSPACES, MAX_WORKSPACES, Refused, Scope, Store, scope},
-    chat::Chats,
     i18n::fl,
     window::Flash,
 };
@@ -671,7 +670,8 @@ impl SheprdWindow {
         if let Some(folder) = folder
             && let Some(route) = self.core_chat_route(&host)
         {
-            self.chats.space_left(&route, &folder);
+            let open = self.open_folders(&route, id, cx);
+            self.chats.space_left(&route, &folder, Some(id), &open);
         }
         let tabs = Store::update(cx, |store| store.forget_kept(scope, id));
         let closed: Vec<String> = tabs.iter().map(|tab| tab.id.to_string()).collect();
@@ -701,15 +701,6 @@ impl SheprdWindow {
         self.refresh_core_session(cx);
         window.focus(&self.focus, cx);
         cx.notify();
-    }
-
-    /// Has the chats on the host of `scope` hear that the Herdr 1 space in
-    /// `folder` was closed: one whose agent made that worktree tells it.
-    pub(crate) fn tell_space_left(&mut self, scope: &Scope, folder: &str) {
-        let host = (self.endpoints.iter()).find(|host| crate::browser::scope(host) == *scope);
-        if let Some(route) = host.and_then(|host| Chats::daemon_route(&host.connection.target)) {
-            self.chats.space_left(&route, folder);
-        }
     }
 
     /// Closes the kept workspace `id` of `scope` when it has no tab left and no

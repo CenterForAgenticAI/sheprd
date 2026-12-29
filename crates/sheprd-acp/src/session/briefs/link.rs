@@ -154,6 +154,16 @@ impl Link {
         }
     }
 
+    /// Whether the chat goes on on another computer, or here after all.
+    pub(in crate::session) fn moved(&self, moved: bool) {
+        let mut creator = self.lock();
+        if creator.chat.moved != moved {
+            creator.chat.moved = moved;
+            creator.connect_again();
+            self.0.1.notify_all();
+        }
+    }
+
     /// Connected: `closer` ends it, at once when there is news already.
     pub(in crate::session) fn connected(&self, closer: Closer) {
         let mut creator = self.lock();
