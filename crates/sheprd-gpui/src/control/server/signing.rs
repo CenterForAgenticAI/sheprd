@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use gpui::App;
-use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Less than the caller waits. A TPM takes a second or two.
 const WAIT: Duration = Duration::from_secs(8);
@@ -42,13 +42,22 @@ pub(super) fn serve(
             },
         });
     }
-    if let Err(response) = create(&caller, cx) {
-        return incoming.respond(response);
+    // An outside program has no person's word for it.
+    if caller.via.is_some() {
+        return incoming.respond(Response::error(
+            ErrorCode::Unsupported,
+            "Only the person, or an agent in Sheprd, can make the signing key",
+        ));
     }
+    let started = create(caller, cx);
     watches.add(
         incoming,
         WAIT,
-        made,
+        move |cx| match &mut *started.borrow_mut() {
+            Started::Checking => None,
+            Started::Refused(response) => response.take(),
+            Started::Making => made(cx),
+        },
         Response::error(
             ErrorCode::Timeout,
             "Still making the key; `sheprd signing status` shows it once done",
@@ -65,17 +74,36 @@ fn open(caller: &Caller, cx: &mut App) -> Response {
     })
 }
 
-/// Starts making the first key, with the page open for the person to see it
-/// and to add it to GitHub.
-fn create(caller: &Caller, cx: &mut App) -> Result<(), Response> {
-    // An outside program has no person's word for it.
-    if caller.via.is_some() {
-        return Err(Response::error(
-            ErrorCode::Unsupported,
-            "Only the person, or an agent in Sheprd, can make the signing key",
-        ));
-    }
-    CommitKeys::create_first(cx).map_err(|why| match why {
+/// How far making the first key is.
+enum Started {
+    /// Whether there is one is being read.
+    Checking,
+    Refused(Option<Response>),
+    Making,
+}
+
+/// Makes the first key, with the page open for the person to see it and to
+/// add it to GitHub.
+fn create(caller: Caller, cx: &mut App) -> Rc<RefCell<Started>> {
+    let started = Rc::new(RefCell::new(Started::Checking));
+    let task = CommitKeys::create_first(cx);
+    let slot = started.clone();
+    cx.spawn(async move |cx| {
+        let now = match task.await {
+            Ok(()) => {
+                cx.update(|cx| open(&caller, cx));
+                Started::Making
+            }
+            Err(why) => Started::Refused(Some(refusal(why))),
+        };
+        slot.replace(now);
+    })
+    .detach();
+    started
+}
+
+fn refusal(why: NotFirst) -> Response {
+    match why {
         NotFirst::Exists => Response::done(
             "Agents already have a signing key, so none was made. `sheprd signing status` shows \
              which computers have it; the person copies or replaces it in Settings > Vault.",
@@ -89,9 +117,7 @@ fn create(caller: &Caller, cx: &mut App) -> Result<(), Response> {
             "Sheprd cannot read whether there is a signing key; the person can make a new one in \
              Settings > Vault",
         ),
-    })?;
-    open(caller, cx);
-    Ok(())
+    }
 }
 
 /// The answer once the key is made, or could not be.

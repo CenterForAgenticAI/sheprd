@@ -108,6 +108,7 @@ fn started(
     cx.update(|cx| {
         cx.set_global(CommitKeys::new(
             Some(root.join("app")),
+            Some(root.join(HERE)),
             keeper,
             fake.clone(),
         ));
@@ -458,11 +459,30 @@ fn a_first_key_waits_until_the_old_record_is_read(cx: &mut TestAppContext) {
     std::fs::write(app.join(commit_key::RECORD), "not a record").unwrap();
     cx.update(|cx| {
         let carrier = Arc::new(Shell);
-        cx.set_global(CommitKeys::new(Some(app), keeper, carrier));
+        cx.set_global(CommitKeys::new(Some(app), None, keeper, carrier));
+        assert_eq!(CommitKeys::create_unless_made(cx), Err(NotFirst::Busy));
         CommitKeys::start(cx);
-        assert_eq!(CommitKeys::create_first(cx), Err(NotFirst::Busy));
     });
     cx.executor().allow_parking();
     cx.run_until_parked();
-    cx.update(|cx| assert_eq!(CommitKeys::create_first(cx), Err(NotFirst::Unread)));
+    cx.update(|cx| assert_eq!(CommitKeys::create_unless_made(cx), Err(NotFirst::Unread)));
+}
+
+/// This app made none, but another computer's did and sent it here.
+#[gpui::test]
+async fn a_key_from_another_computer_is_not_replaced_by_a_first_one(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    let theirs = fake.store(HERE).create("other", 10).unwrap();
+    let first = cx.update(CommitKeys::create_first).await;
+    assert_eq!(first, Err(NotFirst::Exists));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| CommitKeys::public(cx)), None);
+    assert!(fake.offered().is_empty());
+    assert_eq!(fake.store(HERE).held().unwrap(), Some(theirs));
+
+    let record = root.path().join(HERE).join(commit_key::RECORD);
+    std::fs::write(record, "not a record").unwrap();
+    let first = cx.update(CommitKeys::create_first).await;
+    assert_eq!(first, Err(NotFirst::Unread));
 }

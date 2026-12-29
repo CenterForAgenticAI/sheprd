@@ -8,8 +8,8 @@ use sheprd_client::commit_key;
 use std::path::Path;
 
 pub(super) fn signing(op: SigningOp, context: &Context) -> crate::Result<Output> {
-    // The app may not know of a key another computer's Sheprd put here, and
-    // a new one would take its place.
+    // The app checks its own computer. It may run on another, and not know
+    // of a key another Sheprd put here, whose place a new one would take.
     if op == SigningOp::Create && commit_key::dir().is_some_and(|dir| known(&dir)) {
         return Ok(Output::message(KNOWN));
     }

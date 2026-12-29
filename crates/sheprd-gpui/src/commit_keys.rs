@@ -20,7 +20,7 @@ mod plan;
 pub(crate) use crate::control::protocol::signing::{Computer, State};
 
 use crate::relay_sharing::FleetHosts;
-use gpui::{App, BorrowAppContext, Global};
+use gpui::{App, BorrowAppContext, Global, Task};
 use ledger::{Book, Ledger};
 use plan::{Entry, Force, Next};
 use secrecy::ExposeSecret as _;
@@ -92,6 +92,9 @@ pub(crate) enum NotFirst {
 
 pub(crate) struct CommitKeys {
     original: Option<Arc<Original>>,
+    /// The folder of this computer's copy, which another computer's Sheprd
+    /// may have sent.
+    agents: Option<PathBuf>,
     carrier: Arc<dyn Carrier>,
     held: Option<CommitKeyHeld>,
     /// The key could not be read, so there may be one.
@@ -119,8 +122,14 @@ fn original_dir(agents: &Path) -> PathBuf {
 
 impl CommitKeys {
     pub(crate) fn install(cx: &mut App) {
-        let dir = commit_key::dir().map(|dir| original_dir(&dir));
-        cx.set_global(Self::new(dir, Arc::new(System::App), Arc::new(Shell)));
+        let agents = commit_key::dir();
+        let dir = agents.as_deref().map(original_dir);
+        cx.set_global(Self::new(
+            dir,
+            agents,
+            Arc::new(System::App),
+            Arc::new(Shell),
+        ));
         Self::start(cx);
         cx.spawn(async move |cx| {
             loop {
@@ -133,6 +142,7 @@ impl CommitKeys {
 
     fn new(
         dir: Option<PathBuf>,
+        agents: Option<PathBuf>,
         keeper: Arc<dyn Keeper + Send + Sync>,
         carrier: Arc<dyn Carrier>,
     ) -> Self {
@@ -141,6 +151,7 @@ impl CommitKeys {
             .map(|dir| Arc::new(Book::new(dir.join(LEDGER))));
         Self {
             original: dir.map(|dir| Arc::new(Store::new(dir, keeper))),
+            agents,
             carrier,
             held: None,
             unread: false,
@@ -296,8 +307,29 @@ impl CommitKeys {
     }
 
     /// Makes a key where there is none, as when an agent asks: one in use is
-    /// the person's to replace.
-    pub(crate) fn create_first(cx: &mut App) -> Result<(), NotFirst> {
+    /// the person's to replace, also one this app did not make. Ends once the
+    /// making started.
+    pub(crate) fn create_first(cx: &mut App) -> Task<Result<(), NotFirst>> {
+        let agents = cx.global::<Self>().agents.clone();
+        let copy = cx.background_executor().spawn(async move {
+            match agents.map_or(Ok(None), |dir| commit_key::held(&dir)) {
+                Ok(held) if held.as_ref().is_some_and(|held| held.public.is_some()) => {
+                    Err(NotFirst::Exists)
+                }
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not read this computer's signing key");
+                    Err(NotFirst::Unread)
+                }
+            }
+        });
+        cx.spawn(async move |cx| {
+            let copy = copy.await;
+            cx.update(|cx| copy.and_then(|()| Self::create_unless_made(cx)))
+        })
+    }
+
+    fn create_unless_made(cx: &mut App) -> Result<(), NotFirst> {
         let this = cx.global::<Self>();
         if this.busy.is_some() || (this.original.is_some() && this.ledger.is_none()) {
             return Err(NotFirst::Busy);
