@@ -2,6 +2,7 @@
 //! Settings, or the menu bar panel.
 
 use super::{
+    ExitExpanded,
     machine_page::LiveScreen,
     screens::{HasScreens, Screens},
     settings_page::Pane,
@@ -953,10 +954,18 @@ impl Render for AppView {
                 .main_window(page, window, &colors, cx)
                 .into_any_element(),
         };
+        let expanded_context = self.screen_layout == ScreenLayout::Expanded
+            && self.viewing_running_machine()
+            && self.sheet.is_none();
         div()
             .id("sheprd-vm")
             .track_focus(&self.focus)
-            .key_context("SheprdVm")
+            .key_context(if expanded_context {
+                "SheprdVm ExpandedMachine"
+            } else {
+                "SheprdVm"
+            })
+            .on_action(cx.listener(|view, _: &ExitExpanded, _, cx| view.exit_expanded(cx)))
             .relative()
             .size_full()
             .when(!panel, |window| window.bg(colors.window))

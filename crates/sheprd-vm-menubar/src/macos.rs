@@ -263,12 +263,12 @@ pub fn uses_twelve_hour_clock() -> bool {
 }
 
 /// Copies a PNG image onto the system pasteboard so the user can paste it right
-/// after capturing.
-pub fn copy_png_to_pasteboard(png: &[u8]) {
+/// after capturing. Returns whether macOS accepted the pasteboard write.
+pub fn copy_png_to_pasteboard(png: &[u8]) -> bool {
     let pasteboard = NSPasteboard::generalPasteboard();
     pasteboard.clearContents();
     let data = NSData::with_bytes(png);
-    let _ = unsafe { pasteboard.setData_forType(Some(&data), NSPasteboardTypePNG) };
+    unsafe { pasteboard.setData_forType(Some(&data), NSPasteboardTypePNG) }
 }
 
 /// Reads macOS's configured screenshot folder (`com.apple.screencapture

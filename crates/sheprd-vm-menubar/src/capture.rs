@@ -3,10 +3,10 @@
 //! File naming, directory fallback, and collision-free creation are plain
 //! cross-platform logic so tests cover them without a window or VM.
 
-use chrono::{DateTime, Local, TimeZone};
+use chrono::{DateTime, TimeZone};
 use std::{
     fmt,
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
@@ -162,11 +162,8 @@ pub fn write_unique_png(
         };
         let path = dir.join(&file_name);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                write_all_and_flush(&mut file, png).map_err(|source| CaptureError::Write {
-                    path: path.clone(),
-                    source,
-                })?;
+            Ok(file) => {
+                write_new_file(&path, file, |f| write_all_and_flush(f, png))?;
                 return Ok((path, file_name));
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -181,6 +178,24 @@ pub fn write_unique_png(
             "too many captures in the same second",
         ),
     })
+}
+
+/// Runs `write` on a newly created file; on error, closes and removes the
+/// partial file while preserving the original I/O error.
+fn write_new_file(
+    path: &Path,
+    mut file: File,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> Result<(), CaptureError> {
+    if let Err(source) = write(&mut file) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(CaptureError::Write {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+    Ok(())
 }
 
 fn write_all_and_flush(file: &mut File, bytes: &[u8]) -> io::Result<()> {
@@ -219,7 +234,7 @@ pub fn save_surface_capture(
     let captured = frame.into_rgb().ok_or(CaptureError::Render)?;
     let png = encode_rgb_png(captured.width, captured.height, &captured.rgb)?;
     let target_dir = dir.map_or_else(default_directory, Path::to_path_buf);
-    let stem = capture_stem(machine, &Local::now());
+    let stem = capture_stem(machine, &chrono::Local::now());
     let (path, file_name) = write_unique_png(&target_dir, &stem, &png)?;
     Ok(SavedCapture {
         path,

@@ -60,6 +60,26 @@ fn writes_unique_filenames_without_overwriting_same_second_captures() {
     assert_eq!(fs::read(&second_path).unwrap(), b"png-2");
 }
 
+#[test]
+fn failed_write_removes_partial_capture_file_and_preserves_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("partial.png");
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    let err = write_new_file(&path, file, |_| {
+        Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"))
+    })
+    .unwrap_err();
+    assert!(!path.exists(), "partial capture file should be removed");
+    assert!(matches!(
+        err,
+        CaptureError::Write { ref source, .. } if source.kind() == io::ErrorKind::StorageFull
+    ));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn encodes_rgb_buffer_to_valid_lossless_png() {

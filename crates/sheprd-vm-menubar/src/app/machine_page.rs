@@ -188,15 +188,19 @@ impl AppView {
                 view.capture_task = None;
                 match result {
                     Ok(saved) => {
-                        copy_png_to_pasteboard(&saved.png);
-                        view.say_capture(
+                        let copied = copy_png_to_pasteboard(&saved.png);
+                        let summary = if copied {
                             format!(
                                 "Saved {} ({}×{}) · Copied",
                                 saved.file_name, saved.width, saved.height
-                            ),
-                            saved.path,
-                            cx,
-                        );
+                            )
+                        } else {
+                            format!(
+                                "Saved {} ({}×{})",
+                                saved.file_name, saved.width, saved.height
+                            )
+                        };
+                        view.say_capture(summary, saved.path, cx);
                     }
                     Err(error) => {
                         view.say(format!("Could not capture screen: {error}"), true, cx);
@@ -350,7 +354,6 @@ impl AppView {
             .flex()
             .flex_col()
             .size_full()
-            .key_context("ExpandedMachine")
             .child(header)
             .children(
                 need_notice(&machine, colors)
