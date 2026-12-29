@@ -276,7 +276,9 @@ impl Guest {
         let mut stream = UnixStream::connect(&self.socket)?;
         stream.set_write_timeout(Some(CONNECT))?;
         stream.set_read_timeout(Some(CONNECT))?;
-        writeln!(stream, "CONNECT {}", self.port)?;
+        // Firecracker parses the first readable chunk. Format before writing
+        // so it never sees a separate prefix before the port.
+        stream.write_all(format!("CONNECT {}\n", self.port).as_bytes())?;
         // Firecracker's OK line can arrive in the same read as the guest
         // cookie. Read exactly those bytes, never a browser payload.
         let mut line = [0u8; 16];

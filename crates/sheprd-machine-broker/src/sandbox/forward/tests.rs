@@ -1,11 +1,8 @@
 use super::*;
 use sheprd_machine_broker_client::protocol::LeaseId;
-use std::{
-    io::{BufRead as _, BufReader},
-    os::unix::{
-        fs::{PermissionsExt as _, symlink},
-        net::UnixListener,
-    },
+use std::os::unix::{
+    fs::{PermissionsExt as _, symlink},
+    net::UnixListener,
 };
 
 fn options(args: &str) -> Option<Preview> {
@@ -148,9 +145,10 @@ fn accept(listener: &UnixListener) -> UnixStream {
     };
     socket.set_read_timeout(Some(CONNECT)).unwrap();
     socket.set_write_timeout(Some(CONNECT)).unwrap();
-    let mut request = String::new();
-    BufReader::new(&mut socket).read_line(&mut request).unwrap();
-    assert_eq!(request, "CONNECT 70000\n");
+    // Like Firecracker, parse only the first read.
+    let mut request = [0; 32];
+    let count = socket.read(&mut request).unwrap();
+    assert_eq!(&request[..count], b"CONNECT 70000\n");
     socket
 }
 
