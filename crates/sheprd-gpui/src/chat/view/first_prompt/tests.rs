@@ -28,6 +28,7 @@ fn a_name_the_outline_cut_says_so() {
         id: EntryId(1),
         label: "Fix it".into(),
         summary: String::new(),
+        personal: Some(true),
     };
     assert_eq!(asked(&FirstPrompt::Named(&turn)), "Fix it");
     turn.label = "a".repeat(OUTLINE_LABEL);
