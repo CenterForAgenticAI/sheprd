@@ -48,21 +48,6 @@ fn map_guest_os(os: sheprd_machine_host::metadata::GuestOs) -> GuestOs {
     }
 }
 
-/// Refuses while another app, such as Sheprd, runs `name`: on Linux each runs
-/// its own machines, and this broker sees only its own as running. On a Mac
-/// one service runs them all.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn ensure_stopped(name: &Name) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-        use sheprd_machine_host::{backend::kvm::process, store};
-        process::ensure_stopped(name, &store::folder(name)?)?;
-    }
-    #[cfg(target_os = "macos")]
-    let _ = name;
-    Ok(())
-}
-
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Backend for HostBackend {
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
@@ -107,19 +92,16 @@ impl Backend for HostBackend {
     }
 
     fn fork_machine(&self, source: &Name, name: &Name) -> Result<()> {
-        ensure_stopped(source)?;
         sheprd_machine_host::image::fork(source, name)?;
         Ok(())
     }
 
     fn delete_machine(&self, name: &Name) -> Result<()> {
-        ensure_stopped(name)?;
         sheprd_machine_host::store::delete(name)?;
         Ok(())
     }
 
     fn rename_machine(&self, name: &Name, new_name: &Name) -> Result<()> {
-        ensure_stopped(name)?;
         Ok(sheprd_machine_host::store::rename(name, new_name)?)
     }
 
@@ -132,7 +114,6 @@ impl Backend for HostBackend {
     }
 
     fn save_image(&self, machine: &Name, image: &Name) -> Result<ImageInfo> {
-        ensure_stopped(machine)?;
         sheprd_machine_host::image::save(machine, image)?;
         let saved = sheprd_machine_host::image::list()?
             .into_iter()

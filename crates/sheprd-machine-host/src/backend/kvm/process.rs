@@ -40,8 +40,20 @@ pub fn display_socket(name: &Name, folder: &Path) -> PathBuf {
 pub fn ensure_stopped(name: &Name, folder: &Path) -> Result<()> {
     // The kernel's list, as connecting would take the place of the machine's
     // own client.
-    let sockets = fs::read("/proc/net/unix").unwrap_or_default();
-    if has_socket_in(&sockets, &runtime_dir(name, folder)) {
+    ensure_none_in(
+        Path::new("/proc/net/unix"),
+        name,
+        &runtime_dir(name, folder),
+    )
+}
+
+/// A `list` that cannot be read refuses too: the machine may be running.
+fn ensure_none_in(list: &Path, name: &Name, dir: &Path) -> Result<()> {
+    let sockets = fs::read(list).map_err(|source| Error::Read {
+        path: list.to_owned(),
+        source,
+    })?;
+    if has_socket_in(&sockets, dir) {
         return Err(Error::Busy(name.clone()));
     }
     Ok(())
@@ -267,6 +279,19 @@ mod tests {
 
     use super::*;
     use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn a_list_that_cannot_be_read_does_not_pass_for_a_stopped_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = Name::try_from("vm".to_owned()).unwrap();
+        let list = dir.path().join("unix");
+        assert!(matches!(
+            ensure_none_in(&list, &name, dir.path()),
+            Err(Error::Read { .. })
+        ));
+        fs::write(&list, "Num RefCount Protocol\n").unwrap();
+        ensure_none_in(&list, &name, dir.path()).unwrap();
+    }
 
     #[test]
     fn only_a_socket_some_process_holds_makes_a_machine_busy() {

@@ -91,10 +91,11 @@ pub fn save(machine: &Name, image: &Name) -> Result<()> {
     save_in(&store::folder(machine)?, machine, &root()?, image)
 }
 
-fn save_in(source: &Path, machine: &Name, root: &Path, image: &Name) -> Result<()> {
+pub(crate) fn save_in(source: &Path, machine: &Name, root: &Path, image: &Name) -> Result<()> {
     if !source.join(DISK).is_file() {
         return Err(Error::NotInstalled(source.to_owned()));
     }
+    store::ensure_stopped(machine, source)?;
     let guest = metadata::read_in(source)?;
     // Its disk only makes sense with the memory saved beside it.
     if guest.capabilities().save_restore && source.join(STATE).is_file() {
@@ -163,6 +164,7 @@ pub fn fork(source: &Name, name: &Name) -> Result<()> {
     if !source_folder.join(DISK).is_file() {
         return Err(Error::NotInstalled(source_folder));
     }
+    store::ensure_stopped(source, &source_folder)?;
     let guest = metadata::read_in(&source_folder)?;
     if guest.capabilities().save_restore && source_folder.join(STATE).is_file() {
         return Err(Error::Suspended(source.clone()));

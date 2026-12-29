@@ -2,6 +2,8 @@
 mod guest_metadata;
 mod locking;
 mod reservation_names;
+#[cfg(target_os = "linux")]
+mod running;
 
 use super::*;
 use crate::Display;
