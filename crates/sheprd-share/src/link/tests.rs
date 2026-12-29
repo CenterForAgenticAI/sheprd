@@ -1,4 +1,4 @@
-use crate::sharing::{
+use crate::{
     Capability, Error, GrantId, Invitation, ShareId,
     gateway::Offer,
     link::{decode, encode},
