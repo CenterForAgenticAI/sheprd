@@ -118,15 +118,10 @@ object SheprdNotifications {
                 ?: "${focus.workspace.cwd} (${focus.workspace.branch ?: "detached"}) · ${lastText.orEmpty()}"
         }
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse(ChatLink.forChat(focus.computer, focus.chat.pane).toUriString())
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
         val openPending = PendingIntent.getActivity(
             context,
             focus.key.hashCode(),
-            openIntent,
+            openAlertIntent(context, ChatLink.forChat(focus.computer, focus.chat.pane)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -289,18 +284,12 @@ object SheprdNotifications {
         }
         val shownBody = NextStep.notificationBody(body, suggestions)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            if (kind != SealedAlert.Kind.TEST) {
-                data = Uri.parse(ChatLink.forChat(computer, alert.pane).toUriString())
-            }
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val link = if (kind == SealedAlert.Kind.TEST) null else ChatLink.forChat(computer, alert.pane)
         val notifId = alertNotificationId(deviceId, alert.pane)
         val openPending = PendingIntent.getActivity(
             context,
             notifId,
-            openIntent,
+            openAlertIntent(context, link),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -372,6 +361,7 @@ object SheprdNotifications {
 
         try {
             NotificationManagerCompat.from(context).notify(actionUri("chat", deviceId, alert.pane).toString(), notifId, builder.build())
+            if (link != null) cancelLegacyAlert(context, computer, alert.pane, notifId)
         } catch (_: SecurityException) {
         }
     }
@@ -426,9 +416,31 @@ object SheprdNotifications {
         }
     }
 
-    /** Clears notifications for a chat when a sealed `clear` push arrives. */
-    fun cancelChatAlert(context: Context, deviceId: String, pane: String) {
-        NotificationManagerCompat.from(context).cancel(actionUri("chat", deviceId, pane).toString(), alertNotificationId(deviceId, pane))
+    private fun openAlertIntent(context: Context, link: ChatLink?) =
+        Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            if (link != null) data = Uri.parse(link.toUriString())
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+    fun cancelChatAlert(context: Context, computer: Computer, pane: String) {
+        val id = alertNotificationId(computer.device, pane)
+        NotificationManagerCompat.from(context).cancel(actionUri("chat", computer.device, pane).toString(), id)
+        cancelLegacyAlert(context, computer, pane, id)
+    }
+
+    // Before tagged notifications, two chats could share a numeric ID. Only retire
+    // the old alert if its actual tap intent matches the pre-upgrade chat link.
+    private fun cancelLegacyAlert(context: Context, computer: Computer, pane: String, id: Int) {
+        val link = ChatLink(computer.fingerprint.hex.take(16), computer.name, pane)
+        val tap = PendingIntent.getActivity(
+            context, id, openAlertIntent(context, link),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        ) ?: return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.activeNotifications.any { it.tag == null && it.id == id && it.notification.contentIntent == tap }) {
+            manager.cancel(id)
+        }
     }
 
     /** A replacement question can put a different decision in the same button slot.
