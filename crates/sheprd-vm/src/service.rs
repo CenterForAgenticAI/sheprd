@@ -89,6 +89,16 @@ impl Service {
         self.definition.is_file()
     }
 
+    /// Whether launchd can start it: it was set up, and the app it came with
+    /// is still where it was. A renamed, moved, or deleted app leaves a
+    /// definition behind that starts nothing.
+    pub fn is_usable(&self) -> bool {
+        fs::read_to_string(&self.definition)
+            .ok()
+            .and_then(|definition| defined_program(&definition))
+            .is_some_and(|program| program.is_file())
+    }
+
     fn contents(&self, program: &Path) -> String {
         let (label, log) = (xml(&self.label), xml(&self.log.to_string_lossy()));
         let program = xml(&program.to_string_lossy());
@@ -214,6 +224,17 @@ impl Loaded {
 /// The service's program in the bundle of the app at `app`, its executable.
 pub fn program(app: &Path) -> Option<PathBuf> {
     Some(app.parent()?.parent()?.join(PROGRAM))
+}
+
+/// The program a definition written by [`Service::contents`] starts.
+fn defined_program(definition: &str) -> Option<PathBuf> {
+    let (_, arguments) = definition.split_once("<key>ProgramArguments</key><array><string>")?;
+    let (program, _) = arguments.split_once("</string>")?;
+    let program = program
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    Some(program.into())
 }
 
 fn domain() -> String {

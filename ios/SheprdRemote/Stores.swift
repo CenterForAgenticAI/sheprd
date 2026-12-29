@@ -26,6 +26,23 @@ final class ChatStore {
         return live
     }
 
+    /// The first prompt as the computer told it, for one session.
+    private var toldFirstPrompt: (epoch: UUID, prompt: FirstPrompt?)?
+
+    /// What the chat was started with, once known.
+    var firstPrompt: FirstPrompt? {
+        if let held = transcript.flatMap(FirstPrompt.init(of:)) { return held }
+        guard let told = toldFirstPrompt, told.epoch == cursor?.epoch else { return nil }
+        return told.prompt
+    }
+
+    /// The session whose first prompt only the computer still has.
+    var missingFirstPrompt: UUID? {
+        guard !stale, transcript?.truncated == true, let epoch = cursor?.epoch,
+              toldFirstPrompt?.epoch != epoch else { return nil }
+        return epoch
+    }
+
     private(set) var cursor: Cursor?
     private(set) var connected = false
     /// The transcript came from the cache and nothing newer arrived yet.
@@ -117,6 +134,20 @@ final class ChatStore {
                     return
                 }
             }
+        }
+    }
+
+    /// Asks the computer what the chat was started with. The title stays as
+    /// it was when that fails, as on a computer too old to say.
+    func loadFirstPrompt(of epoch: UUID, using fleet: Fleet) async {
+        let path = "/api/v2/chat/\(RemoteClient.segment(key.pane))/first-prompt?epoch=\(epoch.uuidString)"
+        do {
+            let prompt: FirstPrompt? = try await fleet.call(key.device) { client, token in
+                try await client.send("GET", path, bearer: token, timeout: 30)
+            }
+            toldFirstPrompt = (epoch, prompt)
+        } catch {
+            // Asked again when the chat next opens or reconnects.
         }
     }
 
