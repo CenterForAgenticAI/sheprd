@@ -106,7 +106,10 @@ pub use role::{
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;
-pub use worker::{MAX_WORKER_TEXT, WorkerMessage, WorkerReport, WorkerState};
+pub use worker::{
+    AgentClosed, MAX_WORKER_TEXT, StartedChat, StartedWorktree, WorkerMessage, WorkerReport,
+    WorkerState,
+};
 
 #[cfg(test)]
 mod tests;

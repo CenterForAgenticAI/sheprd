@@ -541,6 +541,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Vault,
+        "vault-commit-key",
+        "settings-vault-commit",
+        "settings-vault-commit-description",
+    ),
+    entry(
+        Section::Vault,
         "vault-sync",
         "settings-vault-sync",
         "settings-vault-sync-search",

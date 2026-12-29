@@ -228,13 +228,13 @@ impl SettingsWindow {
 
     pub(super) fn refresh_control_appearance(&mut self, cx: &mut Context<Self>) {
         self.controls.integration_search.update(cx, |input, cx| {
-            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
         });
         self.controls.search.update(cx, |input, cx| {
-            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
         });
         self.nav_search.update(cx, |input, cx| {
-            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
         });
         self.plugins
             .refresh_appearance(&self.config, &self.theme, cx);
@@ -248,7 +248,7 @@ impl SettingsWindow {
         self.sync_provider_fields(cx);
         if let Some(edit) = &self.number_edit {
             edit.input.update(cx, |input, cx| {
-                input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+                input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
             });
         }
         if let Some(edit) = &self.hex_edit {
@@ -335,7 +335,7 @@ impl SettingsWindow {
     /// of it: saves and loads refuse overlapping work themselves, and a control
     /// that changes look for their few milliseconds flickers.
     pub(in crate::settings_window) fn controls_shared_ready(&self) -> bool {
-        cfg!(unix) && self.shared.is_some() && self.error.is_none()
+        self.herdr_writable() && self.shared.is_some() && self.error.is_none()
     }
 
     pub(super) fn render_controls(&self, _window: &mut Window, cx: &mut Context<Self>) -> Div {

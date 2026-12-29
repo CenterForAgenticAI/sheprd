@@ -513,7 +513,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut context = Context::new(std::mem::take(&mut config.prompts), facts, told)
             .with_memory(config.sheprd.as_deref(), recall)
             .with_starts(starts)
-            .with_signing(crate::signing::Signing::find().is_some())
+            .with_signing(crate::signing::Signing::find().map(|signing| signing.guide()))
             .with_pull_requests(config.sheprd.as_deref().filter(|_| config.listens))
             .with_launch(
                 config
@@ -600,18 +600,6 @@ impl<R: FnMut(Update)> Session<R> {
         };
         session.restore_turns();
         session
-    }
-
-    /// Loads and watches worktree-scoped right-sidebar panels stored under `dir`.
-    pub(crate) fn keep_worktree_rail(&mut self, dir: PathBuf) {
-        self.watches
-            .follow_nudges(&sheprd_chat_protocol::nudge::dir_beside(&dir));
-        let panels = self
-            .worktree_rail
-            .enable(dir, &self.config.cwd, std::time::Instant::now());
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
     }
 
     #[cfg(test)]
@@ -730,6 +718,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.next_pod)
             .chain(self.worktree_rail.next_tick())
             .chain(self.watches.deadline())
+            .chain(self.briefs.children.deadline())
             .chain(self.inbox.next)
             .min()
     }
@@ -764,7 +753,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.poll_pod(now, false);
         self.poll_inbox(now);
         self.poll_auth_runner();
-        self.report_to_creator(now);
+        self.poll_briefs(now);
         self.explain_sign_in(now);
         if let Some(panels) = self.worktree_rail.poll(now)
             && panels != self.transcript.worktree_rail_panels
@@ -918,6 +907,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     fn detach(&mut self, conn: ConnId) {
         self.guests.detached(conn);
+        self.briefs.children.detached(conn);
         let before = self.remote_clients();
         self.subscribers
             .retain(|subscriber| subscriber.conn != conn);

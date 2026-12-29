@@ -313,6 +313,11 @@ pub fn dispatch(
         | Command::AddPullRequest { .. }
         | Command::ReportWorker { .. }
         | Command::MessageWorker { .. }
+        | Command::HoldStartedChat { .. }
+        | Command::WatchWorktree { .. }
+        | Command::SpaceLeft { .. }
+        | Command::AgentClosed { .. }
+        | Command::MovedAway
         | Command::HearMove { .. }
         | Command::WatchPullRequest { .. }
         | Command::UnwatchPullRequest { .. }

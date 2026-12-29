@@ -5,9 +5,11 @@ use crate::{
     browser::{LocalFile, OrchestratorRepo, Scope, WebUrl},
     code_view::CodeFile,
     control::protocol::Request,
+    core_terminals::panes::Panes,
     sidebar::layout_tests::{fixture_window, snapshot},
 };
 use gpui::{Entity, VisualTestContext};
+use sheprd_backend::TerminalId;
 use std::{path::Path, sync::Arc};
 
 mod finished;
@@ -46,6 +48,11 @@ fn tabs_are_listed_by_kind_with_what_they_show() {
             repo: OrchestratorRepo::new("/src/app".into()).unwrap(),
         }),
         Some(Location::Devices),
+        // The client reads the terminals of a tab it closes from here.
+        Some(Location::core_terminal(
+            Panes::single(TerminalId::new("t1").unwrap()),
+            false,
+        )),
     ];
     for location in locations {
         store.open(scope.clone(), "w_1", location, Some("w_1:p1".into()));
@@ -68,6 +75,7 @@ fn tabs_are_listed_by_kind_with_what_they_show() {
             TabKind::Code,
             TabKind::Orchestrator,
             TabKind::Devices,
+            TabKind::CoreTerminal,
             TabKind::Editor,
         ]
     );
@@ -78,7 +86,8 @@ fn tabs_are_listed_by_kind_with_what_they_show() {
     assert_eq!(locations[3], Some("/src/main.rs"));
     assert_eq!(locations[4], Some("/src/app"));
     assert_eq!(locations[5], None);
-    assert_eq!(locations[6], None);
+    assert_eq!(locations[6], Some("t1"));
+    assert_eq!(locations[7], None);
     let first = &listed[1];
     assert_eq!(first.workspace, "w_1");
     assert_eq!(first.host, "local:/tmp/herdr.sock");

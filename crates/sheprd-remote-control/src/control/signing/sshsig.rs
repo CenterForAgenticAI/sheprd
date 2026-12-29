@@ -1,11 +1,13 @@
-//! OpenSSH's signature file (`PROTOCOL.sshsig`) for a P-256 key: the bytes
-//! a device signs for a Git object, and the armored signature Git keeps.
+//! OpenSSH's signature file (`PROTOCOL.sshsig`): the bytes signed for a Git
+//! object, and the armored signature Git keeps, for a device's P-256 key and
+//! the agents' own Ed25519 one.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier as _};
 use sha2::{Digest as _, Sha512};
 
 const ALGORITHM: &[u8] = b"ecdsa-sha2-nistp256";
+const ED25519: &[u8] = b"ssh-ed25519";
 const MAGIC: &[u8] = b"SSHSIG";
 /// Git's own namespace: a signature for it is good for nothing else.
 const NAMESPACE: &[u8] = b"git";
@@ -62,12 +64,54 @@ pub fn armored(key: &VerifyingKey, object: &[u8], signature: &[u8]) -> Option<St
     let mut numbers = Vec::new();
     integer(&mut numbers, r);
     integer(&mut numbers, s);
+    Some(envelope(ALGORITHM, &key_blob(key), &numbers))
+}
+
+fn ed25519_blob(key: &ed25519_dalek::SigningKey) -> Vec<u8> {
+    let mut blob = Vec::new();
+    string(&mut blob, ED25519);
+    string(&mut blob, key.verifying_key().as_bytes());
+    blob
+}
+
+/// `ssh-ed25519 AAAA… COMMENT`.
+pub(in crate::control) fn ed25519_public(key: &ed25519_dalek::SigningKey, comment: &str) -> String {
+    format!(
+        "ssh-ed25519 {} {comment}",
+        STANDARD.encode(ed25519_blob(key))
+    )
+}
+
+/// Whether `text` is one such line, which a page or a terminal may show.
+pub(in crate::control) fn is_ed25519_public(text: &str) -> bool {
+    let mut head = Vec::new();
+    string(&mut head, ED25519);
+    let mut words = text.split(' ');
+    text.len() <= 1024
+        // Nor what reorders or hides text without being a control character.
+        && text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+        && words.next() == Some("ssh-ed25519")
+        && words
+            .next()
+            .and_then(|key| STANDARD.decode(key).ok())
+            .is_some_and(|blob| blob.starts_with(&head) && blob.len() == head.len() + 36)
+}
+
+/// The signature file for `signature`, made with `key`.
+pub(in crate::control) fn ed25519_armored(
+    key: &ed25519_dalek::SigningKey,
+    signature: &[u8; 64],
+) -> String {
+    envelope(ED25519, &ed25519_blob(key), signature)
+}
+
+fn envelope(algorithm: &[u8], key: &[u8], signature: &[u8]) -> String {
     let mut inner = Vec::new();
-    string(&mut inner, ALGORITHM);
-    string(&mut inner, &numbers);
+    string(&mut inner, algorithm);
+    string(&mut inner, signature);
     let mut blob = MAGIC.to_vec();
     blob.extend_from_slice(&1_u32.to_be_bytes());
-    string(&mut blob, &key_blob(key));
+    string(&mut blob, key);
     string(&mut blob, NAMESPACE);
     string(&mut blob, b"");
     string(&mut blob, HASH);
@@ -82,5 +126,5 @@ pub fn armored(key: &VerifyingKey, object: &[u8], signature: &[u8]) -> Option<St
         rest = after;
     }
     text.push_str("-----END SSH SIGNATURE-----\n");
-    Some(text)
+    text
 }

@@ -60,6 +60,8 @@ mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
+#[cfg(unix)]
+mod space_left;
 mod stream;
 #[cfg(unix)]
 mod streaming;

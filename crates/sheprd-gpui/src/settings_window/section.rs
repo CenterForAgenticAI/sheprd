@@ -193,12 +193,13 @@ impl Pane {
         self.root().selector()
     }
 
-    /// Child index in `#settings-sections`, accounting for inter-cluster
-    /// divider elements so `scroll_to_item` lands directly on this pane.
-    pub(super) fn nav_item(self) -> usize {
+    /// Child index in `#settings-sections` while it lists `panes`, accounting
+    /// for inter-cluster divider elements so `scroll_to_item` lands directly
+    /// on this pane.
+    pub(super) fn nav_item(self, panes: impl IntoIterator<Item = Self>) -> usize {
         let mut item = 0;
         let mut prev_cluster = None;
-        for &pane in Self::ALL {
+        for pane in panes {
             if let Some(prev) = prev_cluster
                 && prev != pane.cluster()
             {
@@ -452,10 +453,5 @@ impl Section {
     /// The page's selector, the same in every language: its message ID.
     pub(super) fn selector(self) -> String {
         self.message().to_owned()
-    }
-
-    /// The owning pane's index in `#settings-sections`.
-    pub(super) fn nav_item(self) -> usize {
-        self.pane().nav_item()
     }
 }

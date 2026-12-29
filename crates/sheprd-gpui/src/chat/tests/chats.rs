@@ -5,6 +5,7 @@ use sheprd_chat_protocol::{Command, EndpointId};
 mod observed_identity;
 mod rest;
 mod roles;
+mod space_left;
 
 const A: &str = "0123456789abcdef0123456789abcdef";
 const B: &str = "fedcba9876543210fedcba9876543210";

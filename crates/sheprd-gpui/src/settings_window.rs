@@ -5,10 +5,12 @@ mod catalog;
 #[cfg(feature = "cloud")]
 mod cloud_devices;
 pub(crate) mod guidance;
+mod host;
 #[cfg(feature = "cloud")]
 // Add Device records the request instead in unit tests.
 #[cfg_attr(test, allow(dead_code, unused_imports))]
 pub(crate) use cloud_devices::open as open_cloud;
+pub(crate) use host::{Place, endpoint_place, hold_quit, sweep as sweep_host_copies};
 mod controls;
 #[cfg(feature = "mcp")]
 mod gateway;
@@ -23,10 +25,10 @@ mod providers;
 #[cfg(feature = "mcp")]
 pub(crate) use gateway::callback::show_server as show_mcp_server;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
-pub(crate) use open::open;
 #[cfg(test)]
 use open::open_with;
 use open::{SettingsWindowHandle, open_now};
+pub(crate) use open::{open, open_place};
 pub(crate) use pages::fleet::{Pending as FleetPending, open as open_fleet};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use pages::machines::{
@@ -100,6 +102,14 @@ pub(crate) fn key_bindings() -> [KeyBinding; 2] {
 
 struct SettingsWindow {
     caption: crate::caption::Caption,
+    /// The host whose settings the window edits, or `None` for this computer.
+    host: Option<host::HostSettings>,
+    /// The places last shown as tabs, each with whether it was connected.
+    places_seen: Vec<(Place, bool)>,
+    /// The places the open list after the tabs has, in its order.
+    places_listed: Vec<Place>,
+    /// What to show instead of closing, once `closing` has saved.
+    next: Option<(Place, Section)>,
     _guidance: Option<Subscription>,
     config: Config,
     /// The config as the last successful load read it, which sidebar saves
@@ -292,6 +302,10 @@ impl SettingsWindow {
         );
         Self {
             caption: Default::default(),
+            host: None,
+            places_seen: Vec::new(),
+            places_listed: Vec::new(),
+            next: None,
             _guidance: None,
             loaded_config: config.clone(),
             config,
@@ -400,6 +414,9 @@ impl SettingsWindow {
             // Shared-theme/OS callbacks in main windows also publish here. Fence
             // their prepared, older palette while an explicit choice is live.
             _theme_guard: cx.observe_global::<crate::app::InitialAppearance>(|this, cx| {
+                if this.host.is_some() {
+                    return this.follow_app_appearance(cx);
+                }
                 if this.theme_intent.is_some()
                     && cx
                         .try_global::<crate::app::InitialAppearance>()
@@ -435,6 +452,13 @@ impl SettingsWindow {
     }
 
     fn source_changed(&mut self, source: Entity<SheprdWindow>, cx: &mut Context<Self>) {
+        self.sync_places(cx);
+        if self.host.is_some() {
+            if self.section == Section::Chat {
+                self.sync_chat_agents(&source, cx);
+            }
+            return;
+        }
         #[cfg(feature = "cloud")]
         self.cloud_source_changed(&source, cx);
         if matches!(
@@ -536,6 +560,8 @@ impl SettingsWindow {
     pub(super) fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.hover_theme(None, cx);
         if self.closing.is_some() {
+            // Closing the window wins over showing another place in it.
+            self.next = None;
             return false;
         }
         if !self.finish_number_edit(true, cx) || !self.finish_hex_edit(true, cx) {
@@ -548,7 +574,7 @@ impl SettingsWindow {
         if !self.theme_dirty()
             && self.layout_intent.is_none()
             && !self.sidebar_dirty()
-            && !self.busy()
+            && !self.settling()
         {
             return true;
         }
@@ -587,10 +613,16 @@ impl SettingsWindow {
             && !self.theme_dirty()
             && self.layout_intent.is_none()
             && !self.sidebar_dirty()
+            && !self.sending()
             && let Some(handle) = self.closing.take()
         {
+            let source = self.source.clone();
+            let next = self.next.take();
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                let _ = handle.update(cx, |_, window, cx| match next {
+                    Some((place, section)) => open::show(source, place, section, window, cx),
+                    None => window.remove_window(),
+                });
             });
         }
     }
