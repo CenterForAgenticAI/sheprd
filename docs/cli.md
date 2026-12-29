@@ -747,12 +747,11 @@ goes through Sheprd's port forward, in a plain tab, as for `browser open`.
 - **Ending.** `stop` ends the live view and leaves the simulator running. It
   also ends by itself when the simulator shuts down. Closing the tab does not
   end it. If nothing could show the page, a server just started is stopped.
-- **Device Hub on Xcode 27.** With iOS 27, keep Device Hub closed. Opening a
-  simulator there stops taps and typing from reaching it, even while Device
-  Hub is in the background; the others keep working. Restarting that simulator
-  brings them back. So does `serve-sim repair-input`, serve-sim says, which
-  restarts SpringBoard and closes the simulator's apps. Quitting Device Hub
-  can shut its simulators down.
+- **Device Hub, on Xcode 27 with iOS 27.** Taps, swipes, and typing work while
+  Device Hub is closed. Opening a simulator in Device Hub disconnects all three
+  for that simulator, even with its window in the background; others keep
+  working. To get them back, quit Device Hub, which can shut down running
+  simulators, and restart the simulator before opening it here again.
 
 Exits 4 when there is nothing to list or stop, 5 for an unknown device, 7 when
 the page did not answer within three minutes, and 8 off a Mac or without
