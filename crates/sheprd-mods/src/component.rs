@@ -4,10 +4,15 @@
 //! what is wrong with it reaches the agent rather than the person.
 
 use crate::{Data, Limits, Mod, Node, Result, Sources, State};
-use std::time::SystemTime;
+use std::{num::NonZeroUsize, time::SystemTime};
 
 /// Bytes of a component's source.
 pub const MAX_COMPONENT_SOURCE: usize = 32 * 1024;
+/// Bytes one component's state may hold.
+const MEMORY: NonZeroUsize = match NonZeroUsize::new(2 * 1024 * 1024) {
+    Some(bytes) => bytes,
+    None => NonZeroUsize::MIN,
+};
 /// Controls tried by [`Component::check`]; each loads the component anew.
 const MAX_TRIED: usize = 24;
 /// The manifest every component runs under: no places, no app state.
@@ -27,7 +32,7 @@ impl Component {
     pub fn limits() -> Limits {
         let mut limits = Limits::default();
         limits.luau.interrupts = 100_000;
-        limits.luau.memory = 2 * 1024 * 1024;
+        limits.luau.memory = MEMORY;
         limits.nodes = 400;
         limits
     }
