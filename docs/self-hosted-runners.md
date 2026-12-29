@@ -246,6 +246,14 @@ reserved for either. `scripts/ci-runners/libvirt/` holds what runs them:
 - `mf-runner-once`, in each VM, runs a runner for a single job. GitHub's own
   service would ask for the next job at once.
 
+On a workstation, set `max_awake`, `reserve_gb`, `vm_gb` and `idle_minutes` in
+`~/.config/mf-runner-scaler/config.json`, then restart the user service.
+The scaler reserves the full `vm_gb` for each wake in the same poll. If
+`MemAvailable` falls below the reserve or the awake cap drops, it withholds
+new jobs from excess VMs and saves them once idle, even with jobs queued.
+Other unassigned VMs sleep after the idle timeout. A reserve is a scheduling
+target. Running jobs can still consume memory until they finish.
+
 A runner with a job is never stopped, so a job a runner accepted runs to its
 end. One stops only without a job: when its repository
 has had none waiting for 90 seconds and the other has, or before its idle VM

@@ -281,6 +281,49 @@ class ScalerTest(unittest.TestCase):
             self.assertEqual(self.assign({MOON: 3}, {}), ({}, {}))
             self.assertEqual(self.assign({MOON: 2, SHEPRD: 2}, {}), ({}, {MOON: 2, SHEPRD: 2}))
 
+    def tick(self, status, available=64, queued=8, maximum=2, state=None):
+        scaler = self.scaler
+        scaler.CONFIG.update(vms=["a", "b", "c", "d"], max_awake=maximum,
+                             vm_gb=16, reserve_gb=32, idle_minutes=3)
+        scaler.virsh = lambda op, vm, **kw: "running" if vm in status else "shut off"
+        scaler.mem_available_gb = lambda: available
+        scaler.queued_jobs = lambda: {MOON: queued} if queued else {}
+        scaler.sync = mock.Mock()
+        scaler.suspend = mock.Mock()
+        scaler.wake = mock.Mock()
+        scaler.log = mock.Mock()
+        scaler.guest = mock.Mock(side_effect=lambda vm, script, **kw: status[vm])
+        scaler.tick({} if state is None else state)
+
+    def test_lower_cap_drains_busy_vms_then_suspends_only_after_their_job(self):
+        status = dict.fromkeys("abcd", "busy")
+        self.tick(status)
+        self.scaler.suspend.assert_not_called()
+        for vm in "cd":
+            self.scaler.guest.assert_any_call(vm, self.scaler.tell([]), timeout=10)
+        status["c"] = "idle"
+        self.tick(status)
+        self.scaler.suspend.assert_called_once_with("c")
+        self.scaler.wake.assert_not_called()
+
+    def test_memory_pressure_prefers_idle_vms_even_during_a_backlog(self):
+        self.tick({"a": "idle", "b": "busy"}, available=31)
+        self.scaler.suspend.assert_called_once_with("a")
+        self.scaler.wake.assert_not_called()
+
+    def test_a_silent_vm_is_not_suspended_or_restarted_when_draining(self):
+        self.tick({"a": "busy", "b": None}, available=12)
+        self.scaler.suspend.assert_not_called()
+        self.scaler.wake.assert_not_called()
+
+    def test_wakes_charge_full_memory_before_the_kernel_reports_it(self):
+        self.tick({}, available=48, maximum=4)
+        self.scaler.wake.assert_called_once_with("a", {}, [MOON])
+
+    def test_idle_timeout_when_only_one_runner_has_demand(self):
+        self.tick({"a": "idle", "b": "idle"}, queued=1, state={"a": 0, "b": 0})
+        self.scaler.suspend.assert_called_once_with("b")
+
     def sync(self, systemctl="true"):
         script = self.scaler.sync_script()
         for path in ("/run/", "/var/tmp/", "/usr/local/", "/etc/systemd/"):

@@ -360,6 +360,16 @@ def suspend(vm):
     virsh("managedsave", vm, "--bypass-cache", check=False)
 
 
+def draining(status, available):
+    """Keep busy VMs first. Withhold the next job from excess workers so
+    they can finish even under sustained demand. An unanswered probe is
+    never proof of idleness."""
+    deficit = max(0, CONFIG["reserve_gb"] - available)
+    keep = max(0, min(CONFIG["max_awake"], len(status) - math.ceil(deficit / CONFIG["vm_gb"])))
+    ordered = sorted(status, key=lambda vm: status[vm] != "busy")
+    return set(ordered[keep:])
+
+
 def tick(state):
     vms = CONFIG["vms"]
     running = [vm for vm in vms if virsh("domstate", vm, check=False) == "running"]
@@ -370,18 +380,28 @@ def tick(state):
             state[vm] = now
     waiting = queued_jobs()
     queued = sum(waiting.values())
-    serve, left = assign(waiting, status)
-    for vm in list(running):
+    available = mem_available_gb()
+    drain = draining(status, available)
+    serve, left = assign(waiting, {vm: probe for vm, probe in status.items() if vm not in drain})
+    for vm in running:
+        if vm in drain:
+            # The guest's --once listener exits after its current job. Do
+            # not restart a silent VM or race a busy one with managedsave.
+            guest(vm, tell([]), timeout=10)
+            continue
         if status[vm] is None:
             wake(vm, state, serve[vm])
         else:
             sync(vm)
             guest(vm, f"rm -f /run/mf-suspending; {tell(serve[vm])}", timeout=10)
+    # A restored guest can take time to fault in its RAM. Charge its full
+    # allocation now even if MemAvailable has not caught up yet.
     for vm in [vm for vm in vms if vm not in running]:
         if not left:
             break
-        if (len(running) >= CONFIG["max_awake"]
-                or mem_available_gb() - CONFIG["vm_gb"] < CONFIG["reserve_gb"]):
+        available = min(available, mem_available_gb())
+        if (drain or len(running) >= CONFIG["max_awake"]
+                or available - CONFIG["vm_gb"] < CONFIG["reserve_gb"]):
             log("demand", queued, "but no room to resume", vm)
             break
         repo = max(left, key=left.get)
@@ -389,13 +409,15 @@ def tick(state):
         if not left[repo]:
             del left[repo]
         running.append(vm)
+        available -= CONFIG["vm_gb"]
         wake(vm, state, [repo])
     idle = CONFIG["idle_minutes"] * 60
-    if queued == 0:
-        for vm in [vm for vm in status if status[vm] != "busy"]:
-            if now - state.setdefault(vm, now) > idle:
-                suspend(vm)
-    log(f"queued={queued} idle={sum(s != 'busy' for s in status.values())} busy={sum(s == 'busy' for s in status.values())} "
+    for vm, probe in status.items():
+        if not probe or not probe.startswith("idle"):
+            continue
+        if vm in drain or (not serve[vm] and now - state.setdefault(vm, now) > idle):
+            suspend(vm)
+    log(f"queued={queued} draining={len(drain)} idle={sum(s != 'busy' for s in status.values())} busy={sum(s == 'busy' for s in status.values())} "
         f"asleep={len([vm for vm in vms if vm not in running])}")
 
 
