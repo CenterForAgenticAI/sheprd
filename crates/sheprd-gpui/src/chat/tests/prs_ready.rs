@@ -172,7 +172,11 @@ fn the_card_replaces_the_panel_and_stop_works_folded(cx: &mut TestAppContext) {
     let pull = PullRequest::parse(OWN).unwrap();
     let mut transcript = chat(vec![panel(State::On, &[OWN])]);
     transcript.status = Status::Working;
-    transcript.turn = Some(Turn { started_ms: 1 });
+    transcript.turn = Some(Turn {
+        started_ms: 1,
+        automated: false,
+        answered: false,
+    });
     transcript.entries.push(Entry {
         id: EntryId(2),
         kind: EntryKind::User {
@@ -280,7 +284,11 @@ fn stop_beside_other_work(
     let program = Program::new();
     let mut transcript = chat(vec![panel(State::On, &[OWN])]);
     transcript.status = Status::Working;
-    transcript.turn = Some(Turn { started_ms: 1 });
+    transcript.turn = Some(Turn {
+        started_ms: 1,
+        automated: false,
+        answered: false,
+    });
     transcript.session = Some(SessionInfo {
         can_steer,
         restored_entries: Default::default(),

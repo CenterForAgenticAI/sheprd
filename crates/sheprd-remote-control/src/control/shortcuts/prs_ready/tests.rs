@@ -7,7 +7,11 @@ fn own() -> PullRequest {
 
 fn running(texts: &[&str]) -> Transcript {
     let mut transcript = Transcript::new("Claude");
-    transcript.turn = Some(Turn { started_ms: 1 });
+    transcript.turn = Some(Turn {
+        started_ms: 1,
+        automated: false,
+        answered: false,
+    });
     let user = |text: &str| EntryKind::User {
         files: 0,
         guest: None,
