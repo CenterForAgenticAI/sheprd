@@ -8,7 +8,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-mod backdrop;
+pub(super) mod backdrop;
 mod bottom_rows;
 mod clear_notifications;
 mod close_window;

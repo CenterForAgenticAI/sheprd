@@ -83,6 +83,10 @@ tab_layouts! {
     /// The chosen tab's body flares into the content below through curved
     /// shoulders and slides between tabs; the content sits in an inset card.
     Curved => "curved", "tab-layout-curved";
+    /// Plain titles on one card around everything beside the sidebar. The
+    /// card's corner steps around the window's controls, and its lower edge
+    /// slides under them as the sidebar closes.
+    Stepped => "stepped", "tab-layout-stepped";
     /// Icons only, with the status on each icon's corner; the chosen tab
     /// names itself.
     Compact => "compact", "tab-layout-compact";
