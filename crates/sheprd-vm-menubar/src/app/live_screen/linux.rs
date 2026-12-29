@@ -90,11 +90,14 @@ struct Held {
     buttons: u8,
     modifiers: Modifiers,
     keys: Vec<(u32, Option<u32>)>,
+    /// Where the pointer was last, in the guest's pixels.
+    at: (u16, u16),
 }
 
 impl Held {
-    /// What lets go of all of it. The pointer stays at `at`.
-    fn release(&mut self, at: (u16, u16)) -> Vec<Input> {
+    /// What lets go of all of it. The pointer stays where it is, as whatever
+    /// it drags is dropped there.
+    fn release(&mut self) -> Vec<Input> {
         let keys = self.keys.drain(..).map(|(keysym, xt_scancode)| Input::Key {
             keysym,
             xt_scancode,
@@ -106,7 +109,7 @@ impl Held {
             [false; 4],
         ));
         if std::mem::take(&mut self.buttons) != 0 {
-            let (x, y) = at;
+            let (x, y) = self.at;
             let_go.push(Input::Pointer {
                 x,
                 y,
@@ -186,7 +189,7 @@ impl GuestView {
     }
 
     fn release(&mut self) {
-        for input in self.held.release((0, 0)) {
+        for input in self.held.release() {
             self.guest.let_go(input);
         }
     }
@@ -250,6 +253,7 @@ impl GuestView {
             return;
         };
         if self.guest.driving() {
+            self.held.at = (x, y);
             self.held.buttons |= bit;
             self.guest.press(Input::Pointer {
                 x,
@@ -265,6 +269,7 @@ impl GuestView {
         }
         self.held.buttons &= !bit;
         if let Some((x, y)) = self.point(event.position) {
+            self.held.at = (x, y);
             self.guest.let_go(Input::Pointer {
                 x,
                 y,
@@ -273,8 +278,9 @@ impl GuestView {
         }
     }
 
-    fn moved(&self, event: &MouseMoveEvent) {
+    fn moved(&mut self, event: &MouseMoveEvent) {
         if let Some((x, y)) = self.point(event.position) {
+            self.held.at = (x, y);
             self.guest.press(Input::Pointer {
                 x,
                 y,
@@ -435,8 +441,9 @@ mod tests {
             buttons: 1,
             modifiers: Modifiers::control(),
             keys: vec![(0x61, Some(0x1E))],
+            at: (3, 4),
         };
-        let let_go = held.release((3, 4));
+        let let_go = held.release();
         assert_eq!(
             let_go,
             [
@@ -457,6 +464,6 @@ mod tests {
                 },
             ]
         );
-        assert!(held.is_empty() && held.release((0, 0)).is_empty());
+        assert!(held.is_empty() && held.release().is_empty());
     }
 }
