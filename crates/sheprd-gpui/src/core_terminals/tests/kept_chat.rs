@@ -418,7 +418,10 @@ fn dispatched_worktree_chat_opens_only_acp_with_the_first_prompt(cx: &mut TestAp
             );
             let mut picker = Picker::new(host, Landing::Chat(Agent::Codex), true);
             picker.prompt = Some("Fix login\nTest it".into());
-            job.launch = Some(Launch::new(&picker));
+            job.launch = Some(Launch::new(
+                &picker,
+                crate::menu::worktree_backend::Backend::CORE,
+            ));
             job.worktree_backend = Some(WorktreeBackend::CORE);
             view.dispatch_job = Some(job);
             view.poll_dispatch(window, cx);

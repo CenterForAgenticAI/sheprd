@@ -37,7 +37,11 @@ apply. Sending, deleting, inviting and revoking stay in the interactive UI.
   - **ACP agents**: any installed built-in Sheprd agent (`antigravity`,
     `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`)
     or a custom ACP stdio command (`acp_command`, executed directly as argv
-    without a shell). Each turn runs inside an OS-level filesystem sandbox
+    without a shell). A Pi bot honours the host's `[chat] pi_program`
+    choice: when it selects Pi-Bolt — or, unset, when Pi-Bolt is the first
+    installed pi-family program, as Pi chats resolve — the bot runs
+    `pi-bolt --acp`; stock `pi` and `pig` have no native ACP mode and run
+    through the external `pi-acp` adapter. Each turn runs inside an OS-level filesystem sandbox
     (`sandbox-exec` on macOS, `bwrap` on Linux) with default-deny file reads
     and writes outside minimal system runtime paths, non-secret user toolchain
     directories (such as `~/.local/bin` and `~/.local/lib`), owner-configured

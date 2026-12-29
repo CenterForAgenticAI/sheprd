@@ -45,7 +45,7 @@ teleport-too-many-tabs = Too many tabs are open to add { $count ->
 # $chat one of the two chat lines, $arguments its agent's own arguments,
 # $tools the names of MCP servers given to that chat alone.
 teleport-pane-shell = Shell
-teleport-pane-resume = { $agent }: resume session
+teleport-pane-resume = { $program }: resume session
 teleport-pane-resume-chat = { $agent } chat: continue with its history
 teleport-pane-new-chat = { $agent } chat: start a new one, its history stays here
 teleport-pane-chat-arguments = { $chat } ({ $arguments })
@@ -82,9 +82,9 @@ teleport-close = Close
 teleport-hide = Hide
 teleport-cancel = Cancel
 # What did not carry over in a move that otherwise finished, shown after
-# it as $first. $agent and $program are program names, $pane a pane's ID,
+# it as $first. $program is a program name, $pane a pane's ID,
 # $host the destination, and $error why.
-teleport-warning-started-afresh = { $agent } started afresh: { $error }
+teleport-warning-started-afresh = { $program } started afresh: { $error }
 teleport-warning-envrc = The repository tracks .envrc, so GH_TOKEN was not added; git pull and push still work
 teleport-warning-github = GitHub access was not set up: { $error }
 teleport-warning-ignored-files = Ignored files were not copied: { $error }

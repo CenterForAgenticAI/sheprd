@@ -311,7 +311,8 @@ impl SheprdWindow {
                 .menu
                 .landing
                 .as_ref()
-                .map(Launch::new)
+                // Herdr 1's daemon makes these checkouts.
+                .map(|picker| Launch::new(picker, crate::menu::worktree_backend::Backend::HERDR))
                 .filter(|_| dialog),
             front: self.front(),
             group: group.clone(),

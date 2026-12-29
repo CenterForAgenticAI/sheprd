@@ -169,3 +169,16 @@ fn terminals_are_read_and_stopped_through_the_core_cli() {
         ]
     );
 }
+
+#[test]
+fn a_pi_build_is_an_agent_before_it_reports_itself() {
+    for line in [r#"["pi-bolt"]"#, r#"["node","/x/pig.js"]"#] {
+        let pi = terminal(&format!(
+            r#"{{"pid":1,"foreground":{{"argv":{line},"pid":2}},"status":null}}"#
+        ));
+        assert!(
+            matches!(pi.work(), Work::Agent { name, .. } if name == "pi"),
+            "{line}"
+        );
+    }
+}

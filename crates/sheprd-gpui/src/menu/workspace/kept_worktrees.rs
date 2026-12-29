@@ -421,7 +421,7 @@ impl SheprdWindow {
                 Ask::Open { .. } if launch => self.worktree_name(cx),
                 Ask::Open { .. } => None,
             },
-            chosen: picker.map(|picker| picker.chosen),
+            chosen: picker.map(|picker| picker.chosen_on(self.worktree_backend())),
             prompt: picker.and_then(|picker| picker.prompt.clone()),
             group: self
                 .menu

@@ -380,7 +380,7 @@ pub fn run(
         };
         let line = match &plan.action {
             Action::Shell | Action::Missing(_) => None,
-            Action::Resume(agent) => {
+            Action::Resume(run) => {
                 let Work::Session { session, flags, .. } = &plan.work else {
                     continue;
                 };
@@ -396,17 +396,15 @@ pub fn run(
                     environment: Some(&environment),
                     ..route
                 };
-                let reference = move_session(*agent, session, &route, cancelled)?;
+                let reference = move_session(run.agent, session, &route, cancelled)?;
                 let argv = environment.resume(
-                    *agent,
+                    *run,
                     &reference,
                     flags,
                     &review.checkout,
                     &landing.checkout,
                 );
-                resume = Some(Resumed::Session(acknowledge::Resume::new(
-                    *agent, reference,
-                )));
+                resume = Some(Resumed::Session(acknowledge::Resume::new(*run, reference)));
                 Some(argv)
             }
             Action::ResumeChat(_) => {
@@ -425,9 +423,13 @@ pub fn run(
                 let there = &destination.place;
                 Some(chat::start(chat, there, route.from, route.to, cancelled)?)
             }
-            Action::Handoff { note, to: agent } => {
+            Action::Handoff {
+                note,
+                to: agent,
+                program,
+            } => {
                 let note = format!("{}/{note}", landing.checkout);
-                Some(agent.start_argv(Some(&handoff_resume_prompt(&note))))
+                Some(agent.start_argv_with(program.name(), Some(&handoff_resume_prompt(&note))))
             }
             Action::Start(argv) | Action::Run(argv) => {
                 Some(remap_argv(argv, &review.checkout, &landing.checkout))

@@ -1,8 +1,9 @@
 use super::*;
+use crate::teleport::launch::AgentRun;
 use sheprd_client::{
     ConnectTarget,
     herdr::{
-        AgentKind,
+        AgentKind, Program,
         sessions::{Binding, Identity, reference},
         snapshot::SessionKind,
     },
@@ -78,10 +79,13 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let fixture = Self::prepared(|_, _| {}).unwrap();
-        assert!(matches!(
+        assert_eq!(
             fixture.review.panes().next().unwrap().action,
-            Action::Resume(AgentKind::Codex)
-        ));
+            Action::Resume(AgentRun {
+                agent: AgentKind::Codex,
+                program: Program::Other("codex"),
+            })
+        );
         fixture
     }
 
