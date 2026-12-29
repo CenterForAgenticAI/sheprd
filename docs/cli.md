@@ -1630,7 +1630,9 @@ sheprd signing open
   that can protect it, and opens Settings > Vault, where the person adds it to
   GitHub. With a key already, it changes nothing, says so and exits 0. Agents
   are told to run it only once the person agreed, and MCP clients cannot.
-  Chats started afterwards sign with the key.
+  It answers once this computer has the key or cannot; chats started here after
+  that sign with it. In a terminal on an SSH host, it only opens that page in the
+  Sheprd showing the terminal, and the person makes the key there.
 - `open` opens Settings > Vault, where the person creates, copies, replaces or
   removes the key, on one computer or all, and adds it to GitHub. No command
   copies, replaces or removes it for them, and none prints the private key.

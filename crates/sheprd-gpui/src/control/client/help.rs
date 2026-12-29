@@ -70,7 +70,9 @@ sheprd signing create
     Make the key when there is none, copy it to the fleet's computers that can
     protect it, and open Settings for the Vault, where the person adds it to
     GitHub. Never replaces a key: with one already, it changes nothing. An
-    agent runs this only once the person said yes.
+    agent runs this only once the person said yes. In a terminal on an SSH
+    host, it only opens that page in the Sheprd showing the terminal, and the
+    person makes the key there.
 sheprd signing open
     Open Settings for the Vault, where the person creates, copies, replaces,
     or removes the key, on one computer or all, and adds it to GitHub.

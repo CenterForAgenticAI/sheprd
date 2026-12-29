@@ -277,7 +277,8 @@ copy.
   is told to offer it when a commit cannot be signed, and to wait for a yes.
   That yes is an instruction, not a lock: a program running as the person can
   run the command too. All it gains is a key GitHub does not know yet, and
-  Settings opens on it at once. An MCP client is refused.
+  Settings opens on it at once. An MCP client is refused, and from an SSH host the
+  command only opens Settings for the person to make the key.
 - **Copied** to this computer's agents and every fleet host this computer may
   reach when the key is made, over the host's `Link`. Any member of the fleet
   can add a host, so one that joins later is told the public half alone and

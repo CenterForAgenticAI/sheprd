@@ -1,7 +1,7 @@
 //! `sheprd signing`: the key agents sign commits with, by its public half.
 use super::{Context, Output, unexpected};
 use crate::control::protocol::{
-    Request, Response,
+    ErrorCode, Request, Response,
     signing::{Protection, Reply, SigningOp, State},
 };
 use sheprd_client::commit_key;
@@ -10,7 +10,10 @@ use std::path::Path;
 pub(super) fn signing(op: SigningOp, context: &Context) -> crate::Result<Output> {
     // The app checks its own computer. It may run on another, and not know
     // of a key another Sheprd put here, whose place a new one would take.
-    if op == SigningOp::Create && commit_key::dir().is_some_and(|dir| known(&dir)) {
+    if op == SigningOp::Create
+        && let Some(dir) = commit_key::dir()
+        && known(&dir)?
+    {
         return Ok(Output::message(KNOWN));
     }
     match context.call(Request::Signing, op)? {
@@ -23,9 +26,19 @@ pub(super) fn signing(op: SigningOp, context: &Context) -> crate::Result<Output>
 const KNOWN: &str = "Agents already have a signing key, so none was made. If this computer does \
                      not sign with it, the person can copy it here in Settings > Vault.";
 
-/// Whether the computer this runs on was told of a key.
-fn known(dir: &Path) -> bool {
-    commit_key::held(dir).is_ok_and(|held| held.is_some_and(|held| held.public.is_some()))
+/// Whether the computer this runs on was told of a key. One that cannot be
+/// read may be in use.
+fn known(dir: &Path) -> crate::Result<bool> {
+    match commit_key::held(dir) {
+        Ok(held) => Ok(held.is_some_and(|held| held.public.is_some())),
+        Err(error) => Err(crate::control::Error::Rejected {
+            code: ErrorCode::Failed,
+            message: format!(
+                "Could not read whether this computer has a signing key, so none was made: {error}"
+            ),
+        }
+        .into()),
+    }
 }
 
 fn text(reply: &Reply) -> String {

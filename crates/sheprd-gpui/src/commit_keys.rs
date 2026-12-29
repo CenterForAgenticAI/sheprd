@@ -225,6 +225,15 @@ impl CommitKeys {
             .is_some_and(|link| link.running)
     }
 
+    /// How this computer stands to the key, `None` until it answered.
+    pub(crate) fn here(cx: &App) -> Option<State> {
+        if !SIGNS_HERE {
+            return Some(State::Unprotected);
+        }
+        let link = cx.try_global::<Self>()?.links.get(HERE)?;
+        link.state.filter(|_| !link.running && !link.due)
+    }
+
     /// Every computer the key concerns: this one, the fleet's, then those
     /// that left it with a copy. Without a key, those that may still have one.
     pub(crate) fn computers(cx: &App) -> Vec<Computer> {

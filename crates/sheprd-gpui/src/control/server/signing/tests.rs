@@ -50,7 +50,10 @@ fn an_agent_makes_the_first_key_and_never_another(cx: &mut TestAppContext) {
         other => panic!("{other:?}"),
     };
     let windows = cx.cx.update(|cx| cx.windows().len());
-    assert!(said(ask(cx, SigningOp::Create, Caller::default())).starts_with("Made"));
+    let made = said(ask(cx, SigningOp::Create, Caller::default()));
+    assert!(made.starts_with("Made"));
+    assert!(made.contains("on this computer from now on sign"), "{made}");
+    assert_eq!(cx.cx.update(|cx| CommitKeys::here(cx)), Some(State::Holds));
     let first = public(cx);
     assert!(first.is_some());
     let shown = cx.cx.update(|cx| cx.windows().len());
@@ -64,4 +67,18 @@ fn an_agent_makes_the_first_key_and_never_another(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(said(ask(cx, SigningOp::Create, Caller::default())).starts_with("Made"));
     assert_ne!(public(cx), first);
+}
+
+/// A host's program has no say in a key that goes to every other computer.
+#[gpui::test]
+fn a_host_only_opens_the_page(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let _carrier = install(cx, root.path());
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let windows = cx.cx.update(|cx| cx.windows().len());
+    let answer = cx.update(|_, cx| view.update(cx, |_, cx| open_from_host(cx)));
+    cx.run_until_parked();
+    assert!(matches!(answer, Response::Done { message } if message.contains("No key was made")));
+    assert_eq!(public(cx), None);
+    assert_eq!(cx.cx.update(|cx| cx.windows().len()), windows + 1);
 }

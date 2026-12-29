@@ -6,7 +6,7 @@ use crate::control::protocol::signing::Computer;
 fn a_key_this_computer_was_told_of_is_known() {
     let dir = tempfile::tempdir().unwrap();
     let keys = dir.path().join("signing");
-    assert!(!known(&keys));
+    assert!(!known(&keys).unwrap());
     let file = keys.join(commit_key::RECORD);
     sheprd_client::private_file::prepare(&file).unwrap();
     for (public, expected) in [(Some("ssh-ed25519 AAAA agents"), true), (None, false)] {
@@ -16,8 +16,10 @@ fn a_key_this_computer_was_told_of_is_known() {
             protection: None,
         };
         std::fs::write(&file, serde_json::to_vec(&held).unwrap()).unwrap();
-        assert_eq!(known(&keys), expected);
+        assert_eq!(known(&keys).unwrap(), expected);
     }
+    std::fs::write(&file, "not a record").unwrap();
+    assert!(known(&keys).is_err());
 }
 
 #[test]
