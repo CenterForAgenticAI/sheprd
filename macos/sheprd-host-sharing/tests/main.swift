@@ -162,3 +162,8 @@ precondition(Bundled.broker(for: bundled)?.path == shared.path && Bundled.broker
 let inside = try program("Sheprd.app/Contents/Helpers/SheprdHostSharing.app/Contents/MacOS/sheprd-machine-broker")
 precondition(Bundled.broker(for: bundled)?.path == inside.path)
 print("The broker comes from this app or the Sheprd.app that holds it.")
+
+precondition(Bundled.keys(for: "so.pen.sheprd.host-sharing").lastPathComponent == "so.pen.sheprd.host-sharing")
+precondition(Bundled.keys(for: nil) == Bundled.keys(for: "so.pen.sheprd.host-sharing"))
+precondition(Bundled.keys(for: "so.pen.sheprd.host-sharing.dev") != Bundled.keys(for: nil))
+print("A development build keeps its own keys.")

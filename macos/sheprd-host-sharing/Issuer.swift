@@ -6,7 +6,7 @@ import Foundation
 final class Issuer {
     private let saved: URL
 
-    init(saved: URL = URL.applicationSupportDirectory.appendingPathComponent("so.pen.sheprd.host-sharing")) {
+    init(saved: URL = Bundled.keys(for: Bundle.main.bundleIdentifier)) {
         self.saved = saved
     }
 

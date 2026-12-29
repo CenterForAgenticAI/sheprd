@@ -1,7 +1,13 @@
 import Foundation
 
-/// Programs this app runs, which came with it.
+/// What belongs to this build of the app: the programs it came with and its keys.
 enum Bundled {
+    /// Where permanent keys are kept. A development build has an ID of its own,
+    /// so revoking a key in it leaves the installed app's keys alone.
+    static func keys(for identifier: String?) -> URL {
+        URL.applicationSupportDirectory.appendingPathComponent(identifier ?? "so.pen.sheprd.host-sharing")
+    }
+
     /// The broker inside this app, as built on its own, or else the one of the
     /// Sheprd.app whose Contents/Helpers holds it: never one found elsewhere.
     static func broker(for app: URL) -> URL? {

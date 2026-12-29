@@ -262,7 +262,7 @@ bundle profile="release" features="":
     cp assets/macos/SheprdVMMenuBar-Info.plist "$menubar/Contents/Info.plist"
     codesign --force --sign - "$menubar"
     # Shares this Mac with agents; runs the sheprd-machine-broker above. An ID
-    # of its own keeps the installed one's permissions.
+    # of its own keeps the installed one's permissions and keys.
     sharing="$app/Contents/Helpers/SheprdHostSharing.app"
     rm -rf "$sharing"
     mkdir -p "$sharing/Contents/MacOS" "$sharing/Contents/Resources"
