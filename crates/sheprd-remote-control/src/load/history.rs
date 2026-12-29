@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use sheprd_client::link::ops::{Metrics, MetricsRange};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
@@ -100,7 +100,7 @@ impl Spread {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Bucket(u32, u8, u8);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Open {
     index: u32,
     cpu: Spread,
@@ -170,6 +170,11 @@ impl History {
     /// The steps of `range` up to the one holding `minute`, the open bucket
     /// included.
     pub(crate) fn view(&self, range: Range, minute: u32) -> View {
+        self.view_with(range, minute, Vec::new())
+    }
+
+    /// Also with `others`, buckets this history does not hold.
+    fn view_with(&self, range: Range, minute: u32, others: Vec<Bucket>) -> View {
         let step = range.step();
         let count = range.minutes().div_ceil(step);
         let last = minute / step;
@@ -177,7 +182,8 @@ impl History {
         let mut cpu = vec![None; count as usize];
         let mut memory = vec![None; count as usize];
         let open = self.open.as_ref().and_then(Open::close);
-        for Bucket(index, busy_cpu, busy_memory) in self.buckets.iter().copied().chain(open) {
+        let kept = self.buckets.iter().copied().chain(open);
+        for Bucket(index, busy_cpu, busy_memory) in kept.chain(others) {
             let at = index * BUCKET / step;
             if !(first..=last).contains(&at) {
                 continue;
@@ -192,6 +198,25 @@ impl History {
             cpu,
             memory,
         }
+    }
+
+    /// Buckets for the half hours of `minutes` this history lacks: the one
+    /// still open, which is not saved, and one a restart lost.
+    fn missing(&self, minutes: impl Iterator<Item = (u32, u8, u8)>) -> Vec<Bucket> {
+        let open = self.open.as_ref().map(|open| open.index);
+        let mut missing: BTreeMap<u32, Open> = BTreeMap::new();
+        for (minute, cpu, memory) in minutes {
+            let index = minute / BUCKET;
+            let kept = self.buckets.binary_search_by_key(&index, |bucket| bucket.0);
+            if kept.is_ok() || open == Some(index) {
+                continue;
+            }
+            let bucket = missing.entry(index).or_default();
+            bucket.index = index;
+            bucket.cpu.add(cpu);
+            bucket.memory.add(memory);
+        }
+        missing.values().filter_map(Open::close).collect()
     }
 }
 
@@ -287,9 +312,16 @@ impl Store {
 impl Store {
     /// Puts the busy peaks kept here into `metrics`, over its own minutes'
     /// peaks: those go back a day only, and a chart must not read a brief
-    /// spike one way today and another tomorrow. The half hour still open has
-    /// only minutes. Ranges under a day are finer than a bucket.
-    pub(crate) fn fill(&self, range: MetricsRange, now: SystemTime, metrics: &mut Metrics) {
+    /// spike one way today and another tomorrow. `minutes`, each with its CPU
+    /// and memory, stand in for a half hour not kept, such as the one still
+    /// open. Ranges under a day are finer than a bucket.
+    pub(crate) fn fill(
+        &self,
+        range: MetricsRange,
+        now: SystemTime,
+        minutes: impl Iterator<Item = (u32, u8, u8)>,
+        metrics: &mut Metrics,
+    ) {
         let range = match range {
             MetricsRange::Hour | MetricsRange::SixHours => return,
             MetricsRange::Day => Range::Day,
@@ -297,13 +329,14 @@ impl Store {
             MetricsRange::Month => Range::Month,
             MetricsRange::Quarter => Range::Quarter,
         };
-        let view = self.view(range, now);
+        let history = self.history();
+        let view = history.view_with(range, minute(now), history.missing(minutes));
         for (own, kept) in [
             (&mut metrics.cpu, view.cpu),
             (&mut metrics.memory, view.memory),
         ] {
             for (own, kept) in own.iter_mut().zip(kept) {
-                *own = kept.or(*own);
+                *own = kept;
             }
         }
     }

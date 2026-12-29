@@ -227,6 +227,12 @@ impl History {
         any
     }
 
+    /// The minutes whose load was read, each with its CPU and memory.
+    pub(crate) fn loads(&self) -> impl Iterator<Item = (u32, u8, u8)> {
+        let minutes = self.minutes.iter();
+        minutes.filter_map(|minute| Some((minute.at, minute.cpu?, minute.memory?)))
+    }
+
     /// The steps of `range` up to the one holding `now`.
     pub(crate) fn view(&self, range: MetricsRange, now: SystemTime) -> Metrics {
         let (step, steps) = (range.step(), range.steps());

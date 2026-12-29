@@ -17,7 +17,8 @@ pub(super) fn history(range: MetricsRange) -> Result<Metrics, Refusal> {
     })?;
     let dir = recorded_in(&dir);
     let now = SystemTime::now();
-    let mut metrics = History::read(&dir).view(range, now);
-    crate::load::history::Store::open(&dir).fill(range, now, &mut metrics);
+    let history = History::read(&dir);
+    let mut metrics = history.view(range, now);
+    crate::load::history::Store::open(&dir).fill(range, now, history.loads(), &mut metrics);
     Ok(metrics)
 }

@@ -161,9 +161,46 @@ fn older_load_peaks_fill_what_the_minutes_do_not_reach() {
     store.record(at(START + 30, 0), 5, 5);
     let now = at(START + 30, 0);
     let mut metrics = History::default().view(MetricsRange::Day, now);
-    store.fill(MetricsRange::Day, now, &mut metrics);
+    store.fill(MetricsRange::Day, now, std::iter::empty(), &mut metrics);
     assert_eq!(metrics.cpu[46], Some(80));
     assert_eq!(metrics.memory[46], Some(60));
+}
+
+#[test]
+fn a_long_step_holds_the_half_hours_its_load_history_lacks() {
+    use super::super::history::Store;
+    let dir = tempfile::tempdir().unwrap();
+    // A week's steps hold eight half hours.
+    let start = START.next_multiple_of(240);
+    let mut recorder = Recorder::open(dir.path());
+    let week = |history: &History, now| {
+        let mut metrics = history.view(MetricsRange::Week, now);
+        // Read from its file, as the operation does: only closed buckets.
+        let store = Store::open(dir.path());
+        store.fill(MetricsRange::Week, now, history.loads(), &mut metrics);
+        (
+            *metrics.cpu.last().unwrap(),
+            *metrics.memory.last().unwrap(),
+        )
+    };
+    let store = Store::open(dir.path());
+    for minute in start..start + 45 {
+        let cpu = if minute < start + 30 { 10 } else { 90 };
+        store.record(at(minute, 0), cpu, 50);
+        run(&mut recorder, minute, minute + 1, sample(cpu, 0, 0));
+    }
+    let now = at(start + 45, 0);
+    assert_eq!(week(&recorder.history, now), (Some(90), Some(50)));
+    assert_eq!(week(&History::default(), now), (Some(10), Some(50)));
+
+    // The service starts again, which loses the half hour that was open.
+    let store = Store::open(dir.path());
+    for minute in start + 60..start + 95 {
+        store.record(at(minute, 0), 10, 50);
+        run(&mut recorder, minute, minute + 1, sample(10, 0, 0));
+    }
+    let now = at(start + 95, 0);
+    assert_eq!(week(&recorder.history, now), (Some(90), Some(50)));
 }
 
 #[test]
@@ -180,7 +217,7 @@ fn a_spike_reads_the_same_before_and_after_its_minutes_are_gone() {
     let now = at(START + 30, 0);
     let read = |history: &History, range| {
         let mut metrics = history.view(range, now);
-        store.fill(range, now, &mut metrics);
+        store.fill(range, now, history.loads(), &mut metrics);
         metrics.cpu
     };
     let (kept, gone) = (&recorder.history, History::default());
