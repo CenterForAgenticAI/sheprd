@@ -7,7 +7,7 @@ mod link;
 mod message;
 mod workers;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) use link::{Held, hold};
 #[cfg(test)]
 pub(super) use workers::deliver;

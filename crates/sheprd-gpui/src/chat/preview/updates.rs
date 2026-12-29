@@ -71,20 +71,20 @@ pub(super) fn closed() -> Vec<Entry> {
         ),
         (
             news(
-                "Worker \"Fix the relay\" (pane w1:p2) was closed and its folder deleted. It had not reported its task finished. The folder was /code/website-fix-relay. Do not start it again unless the person asks.",
-            ), // i18n: data
+                "Worker \"Fix the relay\" (pane w1:p2) was closed and its folder deleted. It had not reported its task finished. The folder was /code/website-fix-relay. Do not start it again unless the person asks.", // i18n: data
+            ),
             "You closed the relay agent and deleted its worktree, so I'll leave the relay alone.", // i18n: data
         ),
         (
             news(
-                "Worktree \"fix/parser\" had its space closed. Its folder is still there: /code/website-fix-parser. Do not open it again unless the person asks.",
-            ), // i18n: data
+                "Worktree \"fix/parser\" had its space closed. Its folder is still there: /code/website-fix-parser. Do not open it again unless the person asks.", // i18n: data
+            ),
             "The parser branch is still on disk. I'll review it from there.", // i18n: data
         ),
         (
             news(
-                "Worktree \"fix/parser\" was deleted. This chat created it at /code/website-fix-parser. Do not create it again unless the person asks.",
-            ), // i18n: data
+                "Worktree \"fix/parser\" was deleted. This chat created it at /code/website-fix-parser. Do not create it again unless the person asks.", // i18n: data
+            ),
             "The parser worktree is gone too. Nothing is left to review.", // i18n: data
         ),
     ];
