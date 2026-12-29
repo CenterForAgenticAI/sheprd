@@ -680,10 +680,14 @@ settings-mcp-page-no-token = The server did not give Sheprd access.
 settings-mcp-page-other-server = Another server answered this sign-in.
 settings-mcp-page-open = Open Sheprd
 
-# Settings for another host, picked above the list of sections. $host is the
-# host's name in the sidebar.
+# Settings for another host, picked in the tabs above the window's pages. $host
+# is the host's name in the sidebar.
 settings-place-label = Settings for
 settings-place-here = This computer
+# The button after the tabs, which lists the hosts that did not fit.
+settings-place-more = { $count } more
+# A listed host that is not connected. $via is SSH or WSL.
+settings-place-offline = { $via }, offline
 settings-place-note = Accounts, devices and services are set up under This computer.
 settings-host-title = Settings — { $host }
 settings-host-loading = Reading the settings on { $host }…

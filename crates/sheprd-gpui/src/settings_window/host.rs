@@ -7,10 +7,10 @@
 //! each change on, so controls answer at once however far away the host is.
 // i18n: migrated
 mod mirror;
+mod tabs;
 
 use super::{
     Loaded, Pane, Section, SettingsWindow,
-    inputs::DropdownField,
     themes::{Choice, Scope, ThemeIntent},
     ui,
 };
@@ -500,7 +500,7 @@ impl SettingsWindow {
         }
     }
 
-    /// Every place the picker offers: this computer, each host that is not
+    /// Every place the tabs offer: this computer, each host that is not
     /// paused, and the one shown.
     pub(super) fn places(&self, cx: &App) -> Vec<Place> {
         let mut places = vec![Place::Here];
@@ -512,40 +512,6 @@ impl SettingsWindow {
             places.push(shown);
         }
         places
-    }
-
-    /// Redraws the picker when the main window's hosts changed.
-    pub(super) fn sync_places(&mut self, cx: &mut Context<Self>) {
-        let places = self.places(cx);
-        if self.places_seen != places {
-            self.places_seen = places;
-            cx.notify();
-        }
-    }
-
-    /// Opens the picker, keeping the places it lists: hosts can come and go
-    /// before one is picked.
-    pub(super) fn open_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let places = self.places(cx);
-        let shown = self.place();
-        let selected = places
-            .iter()
-            .position(|place| place.same(&shown))
-            .unwrap_or(0);
-        let options = places.iter().map(place_name).collect();
-        self.places_listed = places;
-        self.open_dropdown(DropdownField::Place, options, selected, window, cx);
-    }
-
-    /// Goes to the place the open picker lists at `index`.
-    pub(super) fn pick_place(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.dropdown = None;
-        window.focus(&self.focus, cx);
-        let listed = std::mem::take(&mut self.places_listed);
-        if let Some(place) = listed.into_iter().nth(index) {
-            self.request_place(place, self.section, window, cx);
-        }
-        cx.notify();
     }
 
     /// Shows `section` of `place` in this window, once what this one still
@@ -581,63 +547,6 @@ impl SettingsWindow {
         } else if self.closing.is_some() {
             self.next = Some((place, section));
         }
-    }
-
-    /// The picker above the section list, once there is a host to pick.
-    pub(super) fn place_picker(&self, cx: &mut Context<Self>) -> Option<Div> {
-        const FIELD: DropdownField = DropdownField::Place;
-        let places = self.places(cx);
-        if places.len() < 2 {
-            return None;
-        }
-        let shown = self.place();
-        let current = places
-            .iter()
-            .find(|place| place.same(&shown))
-            .map(place_name)
-            .unwrap_or_default();
-        let view = cx.entity().downgrade();
-        let (opener, picker, dismisser) = (view.clone(), view.clone(), view);
-        Some(
-            div()
-                .debug_selector(|| "settings-place".into())
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .pb(px(6.))
-                .child(
-                    div()
-                        .px(px(2.))
-                        .text_size(px(11.))
-                        .text_color(rgb(self.theme.subtext()))
-                        .child(fl!("settings-place-label")),
-                )
-                .child(
-                    ui::dropdown(
-                        &self.theme,
-                        FIELD.selector(),
-                        current,
-                        false,
-                        !self.quitting && self.closing.is_none(),
-                        self.dropdown.as_ref().filter(|open| open.field == FIELD),
-                        move |window, cx| {
-                            let _ = opener.update(cx, |this, cx| this.open_places(window, cx));
-                        },
-                        move |index, window, cx| {
-                            let _ =
-                                picker.update(cx, |this, cx| this.pick_place(index, window, cx));
-                        },
-                        move |window, cx| {
-                            let _ =
-                                dismisser.update(cx, |this, cx| this.close_dropdown(window, cx));
-                        },
-                    )
-                    .w_full()
-                    .min_w_0()
-                    .role(Role::Button)
-                    .aria_label(fl!("settings-place-label")),
-                ),
-        )
     }
 
     /// Under a host's section list: where the missing pages are.

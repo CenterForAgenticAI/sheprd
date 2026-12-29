@@ -55,7 +55,6 @@ impl SettingsWindow {
             .bg(rgb(mix(theme.surface, theme.background, 25)))
             .border_e(px(1.))
             .border_color(rgb(theme.active))
-            .children(self.place_picker(cx))
             .child(
                 div()
                     .debug_selector(|| "settings-nav-search".into())

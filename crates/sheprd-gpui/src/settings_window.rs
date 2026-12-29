@@ -104,8 +104,9 @@ struct SettingsWindow {
     /// The host whose settings the window edits, or `None` for this computer.
     host: Option<host::HostSettings>,
     /// The places the picker last listed.
-    places_seen: Vec<Place>,
-    /// What the open picker lists, in its order.
+    /// The places last shown as tabs, each with whether it was connected.
+    places_seen: Vec<(Place, bool)>,
+    /// The places the open list after the tabs has, in its order.
     places_listed: Vec<Place>,
     /// What to show instead of closing, once `closing` has saved.
     next: Option<(Place, Section)>,

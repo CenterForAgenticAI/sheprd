@@ -61,6 +61,7 @@ impl Render for SettingsWindow {
             )
         });
         let navigation = self.navigation(cx);
+        let place_tabs = self.place_tabs(window, cx);
         let font_picker = self.render_control_font_picker(window, cx);
         let this = cx.entity().downgrade();
         let header = crate::titlebar::header(&self.theme, window, move |window, cx| {
@@ -109,6 +110,7 @@ impl Render for SettingsWindow {
                     .as_ref()
                     .map_or(0., |guide| 92. * guide.read(cx).shown()))),
             )
+            .children(place_tabs)
             .child(
                 div().flex_1().min_h_0().row().child(navigation).child(
                     div()

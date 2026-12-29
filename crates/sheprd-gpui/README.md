@@ -1095,9 +1095,9 @@ explicitly with `HERDR_CONFIG_PATH` when needed. These are local preferences,
 not a remote daemon's configuration: a socket does not expose the daemon's config
 path or effective settings. General displays the shared file and reload control.
 
-Settings can also edit the files saved **on another host**: choose it under
-**Settings for** above the section list, or **Settings…** in a host header's
-right-click menu, or run `sheprd ui settings --host HOST`. The pages then show
+Settings can also edit the files saved **on another host**: choose its tab above
+the pages (hosts that do not fit are listed under **more**), or **Settings…** in
+a host header's right-click menu, or run `sheprd ui settings --host HOST`. The pages then show
 that host's own `config-gpui.toml` and `config.toml`, read over SSH (or `wsl`),
 and each change is written back to them. The window edits a private copy, so
 controls answer at once; the footer says when the change reached the host. A

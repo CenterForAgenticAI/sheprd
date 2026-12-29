@@ -298,8 +298,14 @@ fn the_picker_switches_places_after_saving(cx: &mut TestAppContext) {
             assert!(places[1].same(&linux()));
             view.select_section(Section::Sidebar, window, cx);
             view.save_preference(Preference::SmoothScroll(false), cx);
-            view.open_places(window, cx);
+            view.open_places(vec![(Place::Here, true)], window, cx);
             view.pick_place(0, window, cx);
+            assert!(
+                view.next
+                    .as_ref()
+                    .is_some_and(|(place, _)| *place == Place::Here),
+                "its tab is marked at once"
+            );
             assert!(view.place().same(&linux()), "it saves first");
         })
         .unwrap();
@@ -416,7 +422,7 @@ fn every_page_a_host_has_draws_and_leaves_out_this_computers_rows(cx: &mut TestA
         for id in HERE_ONLY {
             assert!(cx.debug_bounds(id).is_none(), "{id}");
         }
-        assert!(cx.debug_bounds("settings-place-control").is_some());
+        assert!(cx.debug_bounds("settings-place-tabs").is_some());
     }
     assert!(cx.debug_bounds("settings-section-providers").is_none());
     handle
@@ -545,11 +551,9 @@ fn a_failed_send_waits_for_a_running_save_then_drops_both(cx: &mut TestAppContex
     assert_eq!(host.sheprd(), "auto_pull = true\n");
 }
 
-#[gpui::test]
-fn the_picker_opens_the_host_it_listed(cx: &mut TestAppContext) {
-    let host = Fake::default();
-    let main = main_window(&host, cx);
-    main.update(cx, |view, _| {
+/// Adds a second host after the first.
+fn add_second_host(main: &Entity<SheprdWindow>, cx: &mut TestAppContext) {
+    main.update(cx, |view, cx| {
         view.endpoints.push(crate::endpoint::Endpoint::new(
             "ssh:fedcba9876543210fedcba9876543210".into(),
             "second".into(),
@@ -559,12 +563,29 @@ fn the_picker_opens_the_host_it_listed(cx: &mut TestAppContext) {
             },
             true,
         ));
+        cx.notify();
     });
+}
+
+fn label(view: &SettingsWindow) -> String {
+    place_name(&view.place()).to_string()
+}
+
+#[gpui::test]
+fn the_list_opens_the_host_it_listed(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    let main = main_window(&host, cx);
+    add_second_host(&main, cx);
     cx.update(|cx| open(main.downgrade(), cx));
     let handle = settings(cx);
-    handle
-        .update(cx, |view, window, cx| view.open_places(window, cx))
-        .unwrap();
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+    // Too narrow for any tab but the shown one.
+    cx.simulate_resize(size(px(260.), px(700.)));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("settings-place-tab-0").is_some());
+    assert!(cx.debug_bounds("settings-place-tab-1").is_none());
+    let more = cx.debug_bounds("settings-place-control").unwrap();
+    cx.simulate_click(more.center(), Modifiers::default());
     // The host above it goes while the list is open.
     main.update(cx, |view, cx| {
         view.endpoints.retain(|endpoint| endpoint.id != SSH);
@@ -572,14 +593,50 @@ fn the_picker_opens_the_host_it_listed(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     handle
-        .update(cx, |view, window, cx| view.pick_place(2, window, cx))
+        .update(cx, |view, window, cx| {
+            assert_eq!(view.places_listed.len(), 2);
+            view.pick_place(1, window, cx)
+        })
         .unwrap();
     cx.run_until_parked();
     handle
-        .read_with(cx, |view, _| {
-            assert!(matches!(view.place(), Place::Host(host) if host.label == "second"));
-        })
+        .read_with(cx, |view, _| assert_eq!(label(view), "second"))
         .unwrap();
+}
+
+#[gpui::test]
+fn a_click_on_a_tab_shows_that_host(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    let main = main_window(&host, cx);
+    add_second_host(&main, cx);
+    cx.update(|cx| open(main.downgrade(), cx));
+    let handle = settings(cx);
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+    cx.simulate_resize(size(px(960.), px(700.)));
+    for (index, name) in [(2, "second"), (1, "linux")] {
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+        assert!(cx.debug_bounds("settings-place-control").is_none());
+        let tab = ["", "settings-place-tab-1", "settings-place-tab-2"][index];
+        let bounds = cx.debug_bounds(tab).unwrap();
+        assert!(bounds.bottom() <= cx.debug_bounds("settings-body").unwrap().top());
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+        handle
+            .read_with(cx, |view, _| assert_eq!(label(view), name))
+            .unwrap();
+    }
+}
+
+#[gpui::test]
+fn no_tabs_without_a_host_to_pick(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    let main = main_window(&host, cx);
+    main.update(cx, |view, _| view.endpoints.truncate(1));
+    cx.update(|cx| open(main.downgrade(), cx));
+    let handle = settings(cx);
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("settings-place-tabs").is_none());
 }
 
 /// On Windows this computer's Herdr file is read-only, but a host's is not.
