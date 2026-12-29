@@ -84,7 +84,7 @@ fn the_agents_key_signs_unless_the_person_said() {
     record(&keys, true, true);
     let found = || signing(dir.path());
     let with = found().unwrap();
-    assert_eq!(with.guide(), KEY_GUIDE);
+    assert_eq!(with.guide(Some("sheprd")), KEY_GUIDE);
 
     let every = |given: Option<&str>| {
         let env = with.clone().every_commit(dir.path(), given).env(None);
@@ -105,13 +105,41 @@ fn the_agents_key_signs_unless_the_person_said() {
 
     record(&keys, true, false);
     let without = found().unwrap();
-    assert_eq!(without.guide(), ELSEWHERE_GUIDE);
+    assert_eq!(without.guide(None), ELSEWHERE_GUIDE);
+    assert!(
+        without
+            .guide(Some("/a/sheprd"))
+            .contains("`/a/sheprd signing open`")
+    );
     assert!(!without.every_commit(dir.path(), None).every);
     std::fs::write(keys.join("keys.json"), "{}").unwrap();
-    assert_eq!(found().unwrap().guide(), GUIDE);
+    assert_eq!(found().unwrap().guide(None), GUIDE);
     std::fs::remove_file(keys.join("keys.json")).unwrap();
     record(&keys, false, false);
     assert_eq!(found(), None);
+}
+
+/// With no key anywhere, the agent can offer one, but Git is left alone.
+#[cfg(unix)]
+#[test]
+fn an_agent_without_a_key_is_told_how_to_make_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (beside, state) = (dir.path().join("bin"), dir.path().join("remote"));
+    let sheprd = Path::new("/a/sheprd");
+    let guide = |sheprd| guide_at(&beside, state.clone(), sheprd);
+    assert_eq!(guide(Some(sheprd)), None, "nothing here could sign");
+    std::fs::create_dir(&beside).unwrap();
+    std::fs::write(beside.join(HELPER), "").unwrap();
+    assert_eq!(guide(None), None, "no command to make it with");
+    let offers = |text: Option<String>| text.unwrap().contains("`/a/sheprd signing create`");
+    assert!(offers(guide(Some(sheprd))));
+    assert_eq!(signing(dir.path()), None);
+
+    // Also once the person removed the key, but not where one is only missing.
+    record(&state.join("signing"), false, false);
+    assert!(offers(guide(Some(sheprd))));
+    record(&state.join("signing"), true, false);
+    assert!(!offers(guide(Some(sheprd))));
 }
 
 /// What the daemon leaves of a key it knows, and keeps itself or not.

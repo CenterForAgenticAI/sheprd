@@ -655,6 +655,7 @@ what Sheprd shows or keeps.
 | To | Run |
 | --- | --- |
 | See which computers have the agents' own commit signing key, or offer the person its settings | `sheprd signing status`, `sheprd signing open` |
+| Make that key when there is none, once the person said yes | `sheprd signing create` |
 | List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` (`--auth keys --header NAME --param NAME` for secret headers and URL parameters, `--auth bearer\|client-credentials\|none`, or `--client-id ID --scope SCOPES` for an own OAuth app) or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | Show iOS Simulators live beside the chat, one or several, when the person wants to see or try the app | On the Mac: `sheprd simulator list`, `sheprd simulator open "iPhone 17"` (`--beside` only when they ask for a split), then `sheprd simulator stop NAME` for those you opened |

@@ -173,7 +173,7 @@ pub(crate) fn worktree_guide(sheprd: &Path) -> String {
 }
 
 /// `path` as a shell word, quoted when it holds whitespace.
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     let text = path.display().to_string();
     if text.contains(char::is_whitespace) {
         format!("\"{text}\"")
@@ -224,7 +224,7 @@ pub(crate) struct Context {
     /// What the agent should know of the rail's tabs now, if anything.
     rail_tabs: Option<String>,
     /// What to say of how the agent's commits are signed, if anything.
-    signing: Option<&'static str>,
+    signing: Option<String>,
     /// Whether guests read the chat now, and if so whether they see its
     /// tool calls.
     shared: Option<bool>,
@@ -301,10 +301,10 @@ impl Context {
         self
     }
 
-    /// Tells the agent, after where the person is, that a paired device
-    /// signs its commits.
-    pub(crate) fn with_signing(mut self, signing: Option<&'static str>) -> Self {
-        self.signing = signing;
+    /// Tells the agent, after where the person is, what signs its commits, or
+    /// that nothing does yet.
+    pub(crate) fn with_signing(mut self, signing: Option<String>) -> Self {
+        self.signing = signing.map(|signing| note::escape(&signing));
         self
     }
 
@@ -598,7 +598,7 @@ impl Context {
                 body.push_str(&self.part(kind, Some(origin.clone())));
             }
             // After the place's own words on hardware keys, which it changes.
-            if let Some(guide) = self.signing {
+            if let Some(guide) = &self.signing {
                 body.push_str(guide);
             }
         }

@@ -1,5 +1,5 @@
 //! The key agents sign commits with: its public half, and which computers
-//! hold it. A person makes, copies, and removes it in Settings.
+//! hold it. A person copies, replaces, and removes it in Settings.
 use serde::{Deserialize, Serialize};
 pub use sheprd_client::link::ops::Protection;
 
@@ -7,6 +7,9 @@ pub use sheprd_client::link::ops::Protection;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SigningOp {
     Status,
+    /// Makes the first key, never one in place of another, and opens the
+    /// page it is on.
+    Create,
     /// Opens Settings > Vault, where the key is.
     Open,
 }

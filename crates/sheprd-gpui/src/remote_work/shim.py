@@ -277,6 +277,11 @@ def parse(arguments):
         operation, args = chat_new(args[1:]), []
     elif family == "progress":
         operation, args = progress(args), []
+    elif family == "signing":
+        verb = args.pop(0) if args else "status"
+        if verb not in ("create", "open"):
+            raise Unsupported("Only signing create and signing open work from an SSH host, and open Settings for the person; run the others on the computer running Sheprd")
+        operation = {"op": "signing_open"}
     elif family == "scripts" and args and args[0] in ("run", "setup", "archive"):
         operation = {"op": "script", "kind": args.pop(0)}
     elif family == "checkpoint" and args and args.pop(0) == "restore" and len(args) <= 1:
@@ -334,7 +339,7 @@ def parse(arguments):
         else:
             raise ValueError("Use tab [list] or tab close-finished [ID...] [--dry-run]")
     else:
-        raise ValueError("Remote work supports tab, notes, progress, worktree, scripts setup/run, checkpoint restore, teleport, and fan-out")
+        raise ValueError("Remote work supports tab, notes, progress, worktree, scripts setup/run, checkpoint restore, teleport, fan-out, and signing create/open")
     if args:
         raise ValueError("Unexpected arguments: " + " ".join(args))
     request = json.dumps({"version": 1, "window": window, "operation": operation}, ensure_ascii=False)
@@ -630,6 +635,8 @@ def run(arguments):
                                                (shown on this space's sidebar row)
   space rename LABEL|--prefix TEXT|--remove-prefix TEXT
                                                (this space's name in the sidebar)
+  signing create|open                          (opens Settings > Vault, where the
+                                               person makes or copies the key)
   scripts setup|run                            (unseen scripts ask in Sheprd)
   checkpoint restore [ID]
   teleport --to HOST                           (opens the dialog)
