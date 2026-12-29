@@ -24,6 +24,9 @@ pub struct Stack {
     pub size: u64,
     /// The layers read, by ascending position, which starts at 1.
     pub layers: Vec<Layer>,
+    /// The layers are from an earlier read, as the last one got none: they
+    /// may have moved since, so they show but let nothing merge or queue.
+    pub stale: bool,
 }
 
 /// One pull request in a stack, with what decides whether it can merge.
@@ -192,9 +195,11 @@ impl Stack {
             .filter(|layer| layer.state == State::Merged && !layer.head_oid.is_empty())
     }
 
-    /// Whether every layer from the bottom up to `position` was read.
+    /// Whether every layer from the bottom up to `position` was read, by the
+    /// last read.
     pub fn read_through(&self, position: u64) -> bool {
-        (1..=position).all(|wanted| self.layers.iter().any(|layer| layer.position == wanted))
+        !self.stale
+            && (1..=position).all(|wanted| self.layers.iter().any(|layer| layer.position == wanted))
     }
 
     /// Whether some layers were not read.
@@ -204,9 +209,16 @@ impl Stack {
 }
 
 impl super::PullRequest {
+    /// Whether it is in a stack whose layers the last read did not get.
+    pub(super) fn lacks_layers(&self) -> bool {
+        self.stack
+            .as_ref()
+            .is_some_and(|stack| stack.stale || stack.layers.is_empty())
+    }
+
     /// Keeps the layers `last` had when this read got none, as when GitHub
-    /// refused them: while neither the pull request nor its place moved they
-    /// are the best known. Merging still asks GitHub.
+    /// refused them, to show while neither the pull request nor its place
+    /// moved. A layer below may have, so they are [`Stack::stale`].
     pub(super) fn keep_layers(&mut self, last: &Self) {
         let place = |pr: &Self| pr.stack_entry.map(|entry| entry.position);
         let still = self.head_ref_oid == last.head_ref_oid
@@ -218,6 +230,7 @@ impl super::PullRequest {
             && (stack.number, stack.size, &stack.base) == (known.number, known.size, &known.base)
         {
             stack.layers.clone_from(&known.layers);
+            stack.stale = true;
         }
     }
 
@@ -414,6 +427,7 @@ impl From<RawStack> for Stack {
             base: clean(&raw.base_ref_name),
             size: raw.size,
             layers,
+            stale: false,
         }
     }
 }

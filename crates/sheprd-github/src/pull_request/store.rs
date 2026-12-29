@@ -241,7 +241,9 @@ impl Store {
                 .as_ref()
                 .is_some_and(|repo| self.covered.contains(&repo.to_ascii_lowercase()))
             && self.value(entry).is_none_or(|pr| {
-                pr.merge_state_status != MergeState::Unknown && !pr.awaits_status()
+                pr.merge_state_status != MergeState::Unknown
+                    && !pr.awaits_status()
+                    && !pr.lacks_layers()
             })
     }
 

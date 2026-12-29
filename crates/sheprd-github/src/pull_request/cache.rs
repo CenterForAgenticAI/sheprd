@@ -118,6 +118,7 @@ fn freshness(value: Option<&PullRequest>) -> Duration {
         Some(pr) if matches!(pr.state, State::Merged | State::Closed) => SETTLED_REFRESH,
         Some(pr)
             if pr.merge_state_status == MergeState::Unknown
+                || pr.lacks_layers()
                 || pr
                     .check_list()
                     .any(|(_, outcome)| outcome == Outcome::Pending) =>

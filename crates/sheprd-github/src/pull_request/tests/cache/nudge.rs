@@ -213,7 +213,7 @@ fn a_commit_status_still_to_come_keeps_the_usual_timer() {
 }
 
 #[test]
-fn layers_a_read_could_not_get_stay_until_the_pull_request_moves() {
+fn layers_a_read_could_not_get_still_show_but_let_nothing_merge() {
     use crate::pull_request::{Verdict, ready_stacked_fixture};
     let start = Instant::now();
     let full = ready_stacked_fixture().unwrap();
@@ -223,16 +223,24 @@ fn layers_a_read_could_not_get_stay_until_the_pull_request_moves() {
     pushed.head_ref_oid = "f".repeat(40);
     let peer = Peer::new();
     let view = peer.cache.view.clone();
-    let verdict = |pr: PullRequest| {
+    // How many layers show, the verdict, and whether it may merge or queue.
+    let kept = |pr: &PullRequest| {
         let mut store = peer.cache.store.borrow_mut();
         let due = start + Duration::from_secs(60);
-        store.record(&view, input("fix"), Some(Some(pr)), None, (start, due));
+        let value = Some(Some(pr.clone()));
+        store.record(&view, input("fix"), value, None, (start, due));
         let pr = store.value(store.entry(&view, &input("fix")).unwrap());
-        let (stack, position) = pr.unwrap().stack().unwrap();
-        stack.verdict(position)
+        let pr = pr.unwrap();
+        let (stack, position) = pr.stack().unwrap();
+        let allowed = (pr.stack_mergeable(), pr.stack_known());
+        (stack.layers.len(), stack.verdict(position), allowed)
     };
-    let ready = verdict(full);
-    assert!(matches!(ready, Verdict::Ready { .. }));
-    assert_eq!(verdict(unread), ready);
-    assert_eq!(verdict(pushed), Verdict::Unread);
+    let ready = Verdict::Ready { count: 2 };
+    assert_eq!(kept(&full), (4, ready, (true, true)));
+    // Twice: what was kept once is no fresher the next time.
+    for _ in 0..2 {
+        assert_eq!(kept(&unread), (4, Verdict::Unread, (false, false)));
+    }
+    assert_eq!(kept(&full), (4, ready, (true, true)), "read again");
+    assert_eq!(kept(&pushed), (0, Verdict::Unread, (false, false)));
 }
