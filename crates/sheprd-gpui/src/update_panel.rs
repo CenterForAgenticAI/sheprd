@@ -7,6 +7,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod hosts;
 mod reader;
 mod window;
 pub(crate) use window::{Panel, close_binding};
@@ -192,7 +193,6 @@ fn release_notes_section(
 
 /// What the taskbar shows for an update: only work the user started, so a
 /// background check or a finished download leaves the button alone.
-#[cfg(any(windows, test))]
 pub(crate) fn taskbar_progress(state: &State) -> Option<Progress> {
     match state {
         State::Downloading { received, total } if *total > 0 => Some(Progress::Fraction(
@@ -448,28 +448,26 @@ impl SheprdWindow {
         })
     }
 
-    fn can_offer_update_all(&self) -> bool {
+    fn can_show_hosts(&self) -> bool {
         self.update_window.preview.is_none()
-            && self.menu.page.is_none()
-            && self.has_updatable_remote_hosts()
     }
 
-    /// Updates Sheprd on the other machines too.
-    fn app_update_all(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn app_update_hosts(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
         div()
-            .id("app-update-all")
-            .debug_selector(|| "app-update-all".into())
+            .id("app-update-hosts")
+            .debug_selector(|| "app-update-hosts".into())
             .px(px(12.))
             .py(px(8.))
             .rounded(px(crate::config::corners::CONTROL))
             .cursor_pointer()
             .text_color(rgb(theme.muted))
             .hover(|s| s.bg(rgb(theme.active)).text_color(rgb(theme.foreground)))
-            .child(fl!("update-panel-update-all"))
-            .on_click(cx.listener(|this, _, window, cx| {
+            .child(fl!("update-panel-hosts"))
+            .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                this.confirm_update_all(window, cx);
+                this.update_window.hosts = true;
+                this.refresh_remote_updates(cx);
             }))
     }
 
@@ -511,6 +509,9 @@ impl SheprdWindow {
     }
 
     fn render_app_update(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        if self.update_window.showing_hosts() {
+            return self.render_host_updates(cx);
+        }
         if self.update_reader_shows(window.viewport_size(), cx) {
             return self.render_update_reader(cx);
         }
@@ -719,8 +720,8 @@ impl SheprdWindow {
                         }),
                 )
             })
-            .when(self.can_offer_update_all(), |buttons| {
-                buttons.child(self.app_update_all(cx))
+            .when(self.can_show_hosts(), |buttons| {
+                buttons.child(self.app_update_hosts(cx))
             });
         if let Some(action) = action {
             buttons = buttons.child(self.app_update_button(action, state, cx));

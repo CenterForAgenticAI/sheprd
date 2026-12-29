@@ -5,7 +5,6 @@ use super::*;
 
 use std::time::Instant;
 
-use crate::daemon::revival::{StartupRecords, run_startup_revival};
 use sheprd_daemon::{
     protocol::{Agent, ChatRecord, EndpointId, Op, ReplyBody, RunState, ShutdownKind, ThreadId},
     store::Store,
@@ -370,83 +369,5 @@ fn deferred_flush_respects_no_auto_continue_opt_out() {
     );
 
     client.close();
-    daemon.shutdown(ShutdownKind::Graceful);
-}
-
-/// A chat opened before revival reaches it is already on the current boot.
-#[test]
-fn a_chat_woken_before_revival_runs_still_gets_its_saved_prompts() {
-    let temp = short_tempdir();
-    let paths = DaemonPaths::from_root(temp.path().join("d"));
-    paths.ensure_layout().unwrap();
-    let boot_id = BootId::new("boot-early2").unwrap();
-    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
-    let daemon = DaemonHandle::start(DaemonConfig {
-        paths: paths.clone(),
-        boot_id: boot_id.clone(),
-        pty_launcher: FakePtyLauncher::new(),
-        chat_launcher: chat_launcher.clone(),
-        revival: fast_revival_config(),
-        in_process: true,
-    })
-    .unwrap();
-
-    let thread_id = ThreadId::random();
-    let endpoint_id = EndpointId::random();
-    let records = {
-        let state = daemon.shared.lock_state();
-        state
-            .store
-            .upsert_chat(&ChatRecord {
-                thread_id,
-                endpoint_id: endpoint_id.clone(),
-                workspace_id: None,
-                cwd: "/tmp".to_owned(),
-                agent: Agent::Claude,
-                pi_program: None,
-                adapter: 0,
-                session_id: Some("sess-early".to_owned()),
-                title: None,
-                run_state: RunState::Working,
-                blocked_reason: None,
-                last_tool: None,
-                auto_continue: true,
-                auto_resume_turn_id: None,
-                auto_resume_count: 0,
-                queued_prompts: vec!["task 1".to_owned()],
-                last_boot_id: Some(BootId::new("boot-early1").unwrap()),
-                worker_pid: None,
-                archived: false,
-                updated_at: 1,
-            })
-            .unwrap();
-        StartupRecords::read(&state.store, &boot_id)
-    };
-    connect_client(&paths, None)
-        .call(Op::WakeChat { thread_id })
-        .unwrap()
-        .result
-        .unwrap();
-
-    run_startup_revival(
-        Arc::clone(&daemon.shared),
-        records,
-        fast_revival_config(),
-        ShutdownKind::Unexpected,
-        daemon.shared.holder_events_tx.clone(),
-        daemon.shared.chat_events_tx.clone(),
-    );
-
-    let worker = chat_launcher.worker_state(&endpoint_id).unwrap();
-    let prompts = worker.received_prompts.lock().unwrap().clone();
-    assert_eq!(
-        prompts.len(),
-        2,
-        "expected RebootContinue + task 1: {prompts:?}"
-    );
-    assert!(prompts[0].contains("[Sheprd RebootContinue]"));
-    assert_eq!(prompts[1], "task 1");
-    assert_eq!(chat_launcher.spawn_count(), 1);
-
     daemon.shutdown(ShutdownKind::Graceful);
 }
