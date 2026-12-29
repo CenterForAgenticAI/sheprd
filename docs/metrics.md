@@ -37,6 +37,8 @@ Sheprd is older, or whose remote control service never ran, says so in its row.
 A cloud machine is asked through its provider's command, every five
 minutes while it is connected and the page shows. From 24 hours up, CPU and
 memory are each half hour's busy peak, without its briefest 5%.
+A Windows computer leaves out agents in its WSL distributions: each one is a
+device of its own, whose service records them.
 A device reached by a socket path (`--socket`) has no history: the socket may
 lead to any computer.
 

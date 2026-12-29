@@ -34,6 +34,7 @@ use std::{io, sync::atomic::AtomicBool};
 /// How often a device on show is asked again.
 const REFRESH: Duration = Duration::from_secs(60);
 /// A cloud machine is asked less: each time may take the provider a sign-in.
+#[cfg(feature = "cloud")]
 const CLOUD_REFRESH: Duration = Duration::from_secs(5 * 60);
 
 /// One device over one range.

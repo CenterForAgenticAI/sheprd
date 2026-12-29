@@ -11,6 +11,7 @@ fn with_empty_core(dir: &std::path::Path, home: &str) -> Shared {
         boot: "core:b".into(),
         working: 0,
         waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             branch: None,
             chats: Vec::new(),

@@ -91,6 +91,7 @@ pub(crate) fn state(dir: &std::path::Path) -> Shared {
             boot: "b".into(),
             working: 0,
             waiting: 0,
+            in_wsl: (0, 0),
             workspaces: Vec::new(),
         }),
     )

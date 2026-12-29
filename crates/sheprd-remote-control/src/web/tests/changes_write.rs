@@ -54,6 +54,7 @@ fn listing(dir: &Path, cwd: &Path, branch: Option<&str>) -> Shared {
             boot: "b".into(),
             working: 0,
             waiting: 0,
+            in_wsl: (0, 0),
             workspaces: vec![Workspace {
                 id: "w1".into(),
                 label: "App".into(),

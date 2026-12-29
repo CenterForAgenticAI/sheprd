@@ -23,6 +23,8 @@ pub(crate) struct Layout {
     pub(crate) working: usize,
     /// Agents waiting for the person now, counted the same way.
     pub(crate) waiting: usize,
+    /// Those of `working` and `waiting` inside WSL distributions.
+    pub(crate) in_wsl: (usize, usize),
     pub(crate) workspaces: Vec<Workspace>,
 }
 
@@ -156,6 +158,16 @@ impl Terminal {
 }
 
 impl Layout {
+    /// Agents working and waiting on this computer itself. A distribution is
+    /// a device of its own, whose service records its agents.
+    pub(crate) fn own_agents(&self) -> (usize, usize) {
+        let (working, waiting) = self.in_wsl;
+        (
+            self.working.saturating_sub(working),
+            self.waiting.saturating_sub(waiting),
+        )
+    }
+
     pub(crate) fn chat(&self, pane: &str) -> Option<(&Workspace, &Chat)> {
         self.workspaces.iter().find_map(|workspace| {
             workspace
@@ -370,6 +382,7 @@ pub(crate) fn project_with(snapshot: &ClientShellSnapshot, listed: Chats) -> Lay
         boot: snapshot.boot_id.clone(),
         working: count(snapshot, AgentStatus::Working),
         waiting: count(snapshot, AgentStatus::Blocked),
+        in_wsl: (0, 0),
         workspaces,
     }
 }

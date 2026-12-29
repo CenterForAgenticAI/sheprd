@@ -53,6 +53,7 @@ impl Spaces {
             connected: true,
             working: 0,
             waiting: 0,
+            in_wsl: (0, 0),
             workspaces: Vec::new(),
         };
         let held = kept.map(Kept::held).unwrap_or_default();

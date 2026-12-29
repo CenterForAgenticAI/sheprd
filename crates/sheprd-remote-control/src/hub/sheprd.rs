@@ -427,6 +427,7 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
         boot,
         working,
         waiting,
+        in_wsl: (0, 0),
         workspaces,
     }
 }

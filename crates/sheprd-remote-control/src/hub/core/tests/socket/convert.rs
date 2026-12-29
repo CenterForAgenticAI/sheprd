@@ -141,6 +141,7 @@ fn hub_on(stand: &Stand, home: Option<PathBuf>) -> Arc<Hub> {
         connected: true,
         working: 0,
         waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             branch: None,
             chats: Vec::new(),

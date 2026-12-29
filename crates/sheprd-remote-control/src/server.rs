@@ -392,12 +392,12 @@ pub async fn run(options: Options) -> Result<()> {
     tokio::spawn(notifier::run(state.clone()));
     if !options.demo {
         crate::load::metrics::start(options.state_dir.clone(), &state, |state| {
-            let layout = state.hub.layout();
+            let (working, waiting) = state.hub.layout().own_agents();
             let count = |agents: usize| u16::try_from(agents).unwrap_or(u16::MAX);
             crate::load::metrics::Sample {
                 load: state.load.borrow().map(|load| (load.cpu, load.memory)),
-                working: count(layout.working),
-                waiting: count(layout.waiting),
+                working: count(working),
+                waiting: count(waiting),
             }
         });
     }

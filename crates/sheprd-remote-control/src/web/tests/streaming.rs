@@ -104,6 +104,7 @@ async fn an_answer_streams_to_the_phone_as_it_is_written() {
         boot: "b".into(),
         working: 0,
         waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "Work".into(),

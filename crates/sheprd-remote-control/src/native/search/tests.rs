@@ -109,6 +109,7 @@ fn chats() -> Layout {
         boot: "b".into(),
         working: 0,
         waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "app".into(),
