@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use super::*;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::AtomicUsize;
@@ -486,6 +487,72 @@ fn desktop_size_resize_triggers_non_incremental_refresh_without_blank_frame() {
         requests,
         vec![(false, 8, 8), (true, 8, 8), (false, 12, 10), (true, 12, 10),]
     );
+}
+
+/// Reads one update of one rectangle into a 2x2 screen of `buffer`.
+fn update(rect: [u16; 4], encoding: i32, body: &[u8], buffer: &mut Vec<u8>) -> bool {
+    let (mut server, mut client) = UnixStream::pair().unwrap();
+    let mut message = vec![0, 0, 1];
+    for part in rect {
+        message.extend_from_slice(&part.to_be_bytes());
+    }
+    message.extend_from_slice(&encoding.to_be_bytes());
+    message.extend_from_slice(body);
+    server.write_all(&message).unwrap();
+    drop(server);
+    read_framebuffer_update(&mut client, &mut 2, &mut 2, buffer, &mut false).is_ok()
+}
+
+#[test]
+fn a_rectangle_larger_than_the_screen_takes_no_more_memory_than_it() {
+    let pixels = |values: [u8; 4]| values.map(|v| [v, v, v, 0xFF]).concat();
+    let before = pixels([1, 2, 3, 4]);
+    // Copies what there is, from the second column to the first.
+    let mut screen = before.clone();
+    let from = [0, 1, 0, 0];
+    assert!(update(
+        [0, 0, u16::MAX, u16::MAX],
+        ENC_COPY_RECT,
+        &from,
+        &mut screen
+    ));
+    assert_eq!(screen, pixels([2, 2, 4, 4]));
+    let mut screen = before.clone();
+    let outside = [0, 9, 0, 9];
+    assert!(update([0, 0, 1, 1], ENC_COPY_RECT, &outside, &mut screen));
+    assert_eq!(screen, before);
+    // Sixteen GB announced, none sent.
+    assert!(!update(
+        [0, 0, u16::MAX, u16::MAX],
+        ENC_RAW,
+        &[],
+        &mut screen
+    ));
+}
+
+#[test]
+fn a_raw_rectangle_read_in_parts_is_whole_and_cut_to_the_screen() {
+    // Rows far wider than a part's share, of which the screen has two pixels.
+    let (width, rows) = (u16::MAX, 5u16);
+    let mut body = Vec::new();
+    for row in 0..rows {
+        body.extend((0..width).flat_map(|_| [row as u8 + 1; 4]));
+    }
+    let (mut server, mut client) = UnixStream::pair().unwrap();
+    let sent = thread::spawn(move || {
+        let mut message = vec![0, 0, 1];
+        for part in [0, 0, width, rows] {
+            message.extend_from_slice(&part.to_be_bytes());
+        }
+        message.extend_from_slice(&ENC_RAW.to_be_bytes());
+        message.extend_from_slice(&body);
+        server.write_all(&message).unwrap();
+    });
+    let mut screen = allocate_framebuffer(2, 5);
+    read_framebuffer_update(&mut client, &mut 2, &mut 5, &mut screen, &mut false).unwrap();
+    sent.join().unwrap();
+    let blue: Vec<u8> = screen.iter().step_by(4).copied().collect();
+    assert_eq!(blue, [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
 }
 
 #[test]

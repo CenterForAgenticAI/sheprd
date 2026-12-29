@@ -24,6 +24,8 @@ use std::{
 const MAX_DIMENSION: u16 = 8192;
 /// Maximum number of rectangles in a single FramebufferUpdate message.
 const MAX_RECTS: u16 = 4096;
+/// How much of a raw rectangle is read at once. A row may take more.
+const RAW_CHUNK: usize = 1 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_POLL: Duration = Duration::from_millis(25);
 const READ_POLL: Duration = Duration::from_millis(16);
@@ -488,12 +490,21 @@ fn read_framebuffer_update(
                 needs_full_refresh = true;
             }
             ENC_RAW => {
-                let row_bytes = usize::from(rw).saturating_mul(4);
-                let total_bytes = row_bytes.saturating_mul(usize::from(rh));
-                let mut raw = vec![0u8; total_bytes];
-                read_exact_blocking(stream, &mut raw)?;
                 if rw > 0 && rh > 0 {
-                    blit_raw(buffer, *width, *height, rx, ry, rw, rh, &raw);
+                    // A few rows at a time: the size is only the server's word.
+                    let row_bytes = usize::from(rw) * 4;
+                    let most = u16::try_from(RAW_CHUNK / row_bytes).unwrap_or(u16::MAX);
+                    let most = most.clamp(1, rh);
+                    let mut raw = vec![0u8; row_bytes * usize::from(most)];
+                    let mut row = 0;
+                    while row < rh {
+                        let rows = most.min(rh - row);
+                        let part = &mut raw[..row_bytes * usize::from(rows)];
+                        read_exact_blocking(stream, part)?;
+                        let y = ry.saturating_add(row);
+                        blit_raw(buffer, *width, *height, rx, y, rw, rows, part);
+                        row += rows;
+                    }
                     has_pixels = true;
                     if rx == 0 && ry == 0 && rw == *width && rh == *height {
                         needs_full_refresh = false;
@@ -580,12 +591,13 @@ fn copy_rect(
     let fb_w = usize::from(fb_w);
     let fb_h = usize::from(fb_h);
     let stride = fb_w.saturating_mul(4);
-    let w = usize::from(w);
-    let h = usize::from(h);
     let sx = usize::from(sx);
     let sy = usize::from(sy);
     let dx = usize::from(dx);
     let dy = usize::from(dy);
+    // Only what the screen has can be copied, however much is asked for.
+    let w = usize::from(w).min(fb_w.saturating_sub(sx));
+    let h = usize::from(h).min(fb_h.saturating_sub(sy));
 
     let mut temp = vec![0u8; w.saturating_mul(h).saturating_mul(4)];
     for row in 0..h {
