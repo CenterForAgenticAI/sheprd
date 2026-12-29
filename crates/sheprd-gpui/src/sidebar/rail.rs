@@ -103,8 +103,10 @@ impl SheprdWindow {
 
     pub(crate) fn toggle_sidebar(&mut self) {
         self.sidebar_visible = !self.sidebar_visible;
-        self.sidebar_slide
-            .set(self.sidebar_visible, crate::motion::now());
+        if !self.hosted {
+            self.sidebar_slide
+                .set(self.sidebar_visible, crate::motion::now());
+        }
         self.sidebar_start_pending = false;
     }
 

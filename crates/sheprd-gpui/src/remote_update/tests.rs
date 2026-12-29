@@ -30,12 +30,12 @@ fn states_the_command_line_names_map_to_phases() {
         ("ready", Phase::Offered),
         ("homebrew", Phase::Offered),
         ("restart", Phase::Offered),
-        ("checking", Phase::Working),
-        ("downloading", Phase::Working),
-        ("installing", Phase::Working),
-        ("upgrading", Phase::Working),
-        ("restarting", Phase::Working),
-        ("cancelling", Phase::Working),
+        ("checking", Phase::Working(Step::Checking)),
+        ("downloading", Phase::Working(Step::Downloading(None))),
+        ("installing", Phase::Working(Step::Installing)),
+        ("upgrading", Phase::Working(Step::Upgrading)),
+        ("restarting", Phase::Working(Step::Restarting)),
+        ("cancelling", Phase::Working(Step::Cancelling)),
         ("authorizing", Phase::Authorizing),
         ("rejected", Phase::Rejected),
         ("current", Phase::Current),
@@ -45,6 +45,6 @@ fn states_the_command_line_names_map_to_phases() {
         // A newer app's state is nothing to show, not an offer.
         ("something-new", Phase::Idle),
     ] {
-        assert_eq!(Phase::parse(state), phase, "{state}");
+        assert_eq!(Phase::parse(state, None), phase, "{state}");
     }
 }

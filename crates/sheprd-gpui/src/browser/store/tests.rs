@@ -185,6 +185,30 @@ fn an_agent_reopening_its_page_reuses_the_tab() {
     assert_eq!(ids, [mine]);
 }
 
+#[test]
+fn opening_a_signed_in_page_again_reuses_its_tab() {
+    let mut store = Store::default();
+    let scope = Scope::endpoint("local");
+    let address = WebUrl::signing_in("http://127.0.0.1:4100/", "token=secret");
+    let page = url(&address);
+    let tab = store
+        .open(scope.clone(), "w_1", page.clone(), Some("w_1:p1".into()))
+        .unwrap();
+    // Its page loaded, and the address lost the sign-in.
+    let loaded = page.as_ref().unwrap().visited(&address);
+    assert_eq!(loaded, url("http://127.0.0.1:4100/"));
+    assert!(store.visited(tab, loaded, None));
+    assert_eq!(
+        store.opened_before(&scope, "w_1", Some("w_1:p1"), &page.unwrap()),
+        Some(tab)
+    );
+    let other = url("http://127.0.0.1:4101/").unwrap();
+    assert_eq!(
+        store.opened_before(&scope, "w_1", Some("w_1:p1"), &other),
+        None
+    );
+}
+
 /// A workspace's VS Code tab is listed in its strips like any tab, and is
 /// still its one VS Code tab, never handed to an agent.
 #[test]

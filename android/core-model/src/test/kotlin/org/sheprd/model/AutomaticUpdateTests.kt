@@ -27,6 +27,24 @@ class AutomaticUpdateTests {
     }
 
     @Test
+    fun `a memory update is its own kind`() {
+        val update = AutomaticUpdate.read(
+            """{"ok":{"update":{"kind":"memory","headline":"Memory use is now 55%","news":[
+                {"subject":"Memory use is now 55%","url":null,"items":[]}]}}}""",
+        )!!
+        assertEquals("Memory update", update.name)
+    }
+
+    @Test
+    fun `a disk space update is its own kind`() {
+        val update = AutomaticUpdate.read(
+            """{"ok":{"update":{"kind":"disk","headline":"Free disk space is now 62 GB","news":[
+                {"subject":"Free disk space is now 62 GB","url":null,"items":[]}]}}}""",
+        )!!
+        assertEquals("Disk space update", update.name)
+    }
+
+    @Test
     fun `a move update is its own kind`() {
         val update = AutomaticUpdate.read(
             """{"ok":{"update":{"kind":"move","headline":"Moved to Build box from Mac","news":[

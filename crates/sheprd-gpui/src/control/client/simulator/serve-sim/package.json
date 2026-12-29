@@ -1,0 +1,9 @@
+{
+  "name": "sheprd-serve-sim",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "serve-sim": "0.1.50"
+  }
+}

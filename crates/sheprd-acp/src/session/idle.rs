@@ -183,6 +183,18 @@ impl<R: FnMut(Update)> Session<R> {
             && !self.carrying()
     }
 
+    /// Lets go of image copies the conversation or its thread still has.
+    /// Only the conversation tells which, so not while it is away: they went
+    /// as it left, along with those made for a client that only attached.
+    pub(super) fn release_images(&mut self) {
+        if !self.shelf.holds() {
+            self.media.release_cached_images(
+                &self.transcript,
+                self.keep.as_ref().is_some_and(super::keep::Keep::kept),
+            );
+        }
+    }
+
     /// Returns true only when the caller should retire its current child.
     pub(crate) fn idle_at(
         &mut self,
@@ -199,13 +211,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         // Reconnecting clients can always obtain a snapshot or delta. Keep
         // entry sequence numbers, media locations and command deduplication.
-        // Images are kept by the entries showing them, which may be away.
-        if !self.shelf.holds() {
-            self.media.release_cached_images(
-                &self.transcript,
-                self.keep.as_ref().is_some_and(super::keep::Keep::kept),
-            );
-        }
+        self.release_images();
         self.log = Default::default();
         self.log_bytes = 0;
         self.idle.trim = None;
