@@ -22,6 +22,7 @@ mod effects;
 mod embeds;
 mod entries;
 mod files;
+mod first_prompt;
 mod gif;
 pub(super) mod guest;
 mod header;

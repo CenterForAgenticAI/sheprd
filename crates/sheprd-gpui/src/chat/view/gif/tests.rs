@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use super::Gif;
 use crate::config::Theme;
 use crate::{
@@ -68,7 +69,7 @@ fn shown_in(selectors: &[&'static str], cx: &mut VisualTestContext) -> usize {
     selectors
         .iter()
         .position(|name| cx.debug_bounds(name).is_some())
-        .unwrap()
+        .unwrap_or_else(|| panic!("no GIF frame visible among {selectors:?}"))
 }
 
 fn shown(cx: &mut VisualTestContext) -> usize {
@@ -84,7 +85,9 @@ fn wait(ms: u64, cx: &mut VisualTestContext) {
 }
 
 fn press_selector(selector: &'static str, cx: &mut VisualTestContext) {
-    let button = cx.debug_bounds(selector).unwrap();
+    let button = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing GIF button {selector}"));
     cx.simulate_click(button.center(), Modifiers::default());
     cx.run_until_parked();
 }

@@ -361,12 +361,11 @@ fn clicking_load_earlier_pages_entries_and_updates_turns_and_changed_files(
 
     let (turns, changed_paths): (Vec<String>, Vec<String>) = view.read_with(cx, |view, _| {
         let pane = view.chats.pane("w1:p1").unwrap();
-        let turns =
-            crate::chat::turns::turns(std::iter::empty(), &pane.session.transcript().entries, None)
-                .0
-                .into_iter()
-                .map(|turn| turn.label)
-                .collect();
+        let turns = crate::chat::turns::chat_turns(pane)
+            .0
+            .into_iter()
+            .map(|turn| turn.label)
+            .collect();
         let changed = pane
             .prepared
             .changed()
