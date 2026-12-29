@@ -29,6 +29,15 @@ final class HomeRowCell: UITableViewCell {
         layer.masksToBounds = true
         return layer
     }()
+    /// The line from a caller's row to one of its workers.
+    private let connector: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.actions = HomeRowCell.still
+        layer.fillColor = nil
+        layer.lineWidth = 1.5
+        layer.lineCap = .round
+        return layer
+    }()
     private let glyph = HomeRowCell.layer()
     private let draft = HomeRowCell.layer()
     private let pill = HomeRowCell.layer()
@@ -65,7 +74,7 @@ final class HomeRowCell: UITableViewCell {
         status.textAlignment = .right
         hostname.textColor = .label.withAlphaComponent(0.78)
         let layer = contentView.layer
-        for sublayer in [rail, dashes, glyph, draft, pill, disclosure, separator] {
+        for sublayer in [rail, dashes, connector, glyph, draft, pill, disclosure, separator] {
             layer.addSublayer(sublayer)
         }
         for label in [title, time, status, update, detail, place, hostname] {
@@ -108,7 +117,7 @@ final class HomeRowCell: UITableViewCell {
         let text = content.text(style)
         let traits = traitCollection
         let scale = traits.displayScale
-        for layer in [rail, dashes, glyph, draft, pill, disclosure, separator] {
+        for layer in [rail, dashes, connector, glyph, draft, pill, disclosure, separator] {
             layer.contentsScale = scale
         }
         let dashed = face.dashedRail && !style.differentiateWithoutColor
@@ -133,9 +142,13 @@ final class HomeRowCell: UITableViewCell {
             rail.contents = nil
             rail.backgroundColor = nil
         }
+        connector.isHidden = face.nested == nil
+        // Opaque, so lines that meet between rows show no darker dot.
+        connector.strokeColor = UIColor.systemGray3.resolvedColor(with: traits).cgColor
+        disclosure.isHidden = face.nested != nil
         disclosure.contents = style.chevronImage?.cgImage
         title.attributedText = text.title
-        title.numberOfLines = style.titleLines
+        title.numberOfLines = face.nested == nil ? style.titleLines : 1
         labels.show(face.tags, in: contentView, style: style)
         showLine(face.line, style: style, now: now)
         update.attributedText = content.updateText(style)
@@ -253,12 +266,50 @@ final class HomeRowCell: UITableViewCell {
         turn()
     }
 
+    /// Down from the caller and round to the title; and on down when another
+    /// line follows.
+    private static func elbow(in size: CGSize, continues: Bool) -> CGPath {
+        let path = CGMutablePath()
+        let radius = min(7, size.width), middle = size.height / 2
+        path.move(to: .zero)
+        path.addLine(to: CGPoint(x: 0, y: middle - radius))
+        path.addQuadCurve(to: CGPoint(x: radius, y: middle), control: CGPoint(x: 0, y: middle))
+        path.addLine(to: CGPoint(x: size.width, y: middle))
+        if continues {
+            path.move(to: CGPoint(x: 0, y: middle - radius))
+            path.addLine(to: CGPoint(x: 0, y: size.height))
+        }
+        return path
+    }
+
+    /// Draws the connector to a worker that was just started, then its
+    /// words, as the table slides the row out from under its caller.
+    func arrive() {
+        guard content?.face.nested != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        let draw = CABasicAnimation(keyPath: "strokeEnd")
+        draw.fromValue = 0
+        draw.toValue = 1
+        draw.duration = Tokens.Motion.arrive
+        // `Tokens.Easing.enter`, which Core Animation takes only as numbers.
+        draw.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1)
+        connector.add(draw, forKey: "arrive")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.beginTime = CACurrentMediaTime() + Tokens.Motion.leave
+        fade.duration = Tokens.Motion.quick
+        fade.fillMode = .backwards
+        for layer in [title.layer, status.layer, glyph] { layer.add(fade, forKey: "arrive") }
+    }
+
     /// The label reserves room for a longer time. Keep its orbit beside
     /// the actual digits, even when the duration changes units.
     private func alignGlyph() {
         guard !status.isHidden else { return }
         let width = min(status.bounds.width, ceil(status.intrinsicContentSize.width))
         glyph.position.x = status.frame.maxX - width - HomeRowStyle.glyphGap - glyph.bounds.width / 2
+        // A worker's title shares the line, so it takes the room left over.
+        if content?.face.nested != nil { title.frame.size.width = max(glyph.frame.minX - HomeRowStyle.chevronGap - title.frame.minX, 0) }
     }
 
     override func layoutSubviews() {
@@ -275,11 +326,13 @@ final class HomeRowCell: UITableViewCell {
         line.move(to: CGPoint(x: layout.rail.width / 2, y: 0))
         line.addLine(to: CGPoint(x: layout.rail.width / 2, y: layout.rail.height))
         dashes.path = line
+        connector.frame = layout.connector
+        connector.path = Self.elbow(in: layout.connector.size, continues: content.face.nested?.continues == true)
+        title.frame = layout.title
         glyph.frame = layout.glyph
         status.frame = layout.status
         alignGlyph()
         button?.frame = layout.button
-        title.frame = layout.title
         draft.frame = layout.draft
         time.frame = layout.time
         update.frame = layout.update

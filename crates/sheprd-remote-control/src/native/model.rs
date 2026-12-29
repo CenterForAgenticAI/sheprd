@@ -205,6 +205,11 @@ pub(crate) struct Chat {
     pub(crate) creator_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) coordinator: Option<String>,
+    /// The agent of `creator`, or of `coordinator`, runs this chat: the
+    /// person never prompted it, so a list shows it under that chat. Absent
+    /// when not, and from older servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) managed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) recommendations: Option<crate::control::recommendations::Recommendations>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -650,6 +655,7 @@ fn chat(
         creator,
         creator_title,
         coordinator,
+        managed: summary.as_ref().is_some_and(|summary| summary.managed),
         recommendations: None,
         label_target: labels::target_id(&key),
         labels: labels.get(&key).cloned().unwrap_or_default(),

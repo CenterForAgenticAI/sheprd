@@ -287,6 +287,8 @@ data class Home(
         /** What the creator worked on, for when no listed chat is [creator]. */
         @SerialName("creator_title") val creatorTitle: String? = null,
         val coordinator: String? = null,
+        /** The agent that started this chat runs it: the person never prompted it. Older computers leave it out. */
+        val managed: Boolean = false,
     ) {
         /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */
         val backendName: String?

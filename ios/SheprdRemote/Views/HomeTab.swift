@@ -52,12 +52,13 @@ struct HomeTab: View {
     }
 
     /// Home's sections in `sort`'s order, with the unread agents' panes
-    /// among them, which the toolbar counts.
+    /// among them, which the toolbar counts. A managed agent is listed
+    /// under its caller, which answers for it, and counts for nothing here.
     static func sections(_ model: AppModel, sort: AgentSort, unreadOnly: Bool) -> ([AgentSort.Section<HomeRow>], [PaneKey]) {
         let listed = model.agentListFilter()
         let chats = model.fleet.chatItems.filter {
             listed($0.computer, $0.workspace, $0.chat.labels) && $0.inboxFolder == .active
-        }
+        }.nested()
         // A terminal with nothing to open contributes neither a row nor a host.
         let agents = model.fleet.agentTerminals.filter {
             listed($0.computer, $0.workspace, $0.agent?.labels) && $0.route != nil

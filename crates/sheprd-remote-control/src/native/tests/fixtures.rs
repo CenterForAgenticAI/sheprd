@@ -125,6 +125,7 @@ pub(super) fn home() -> Home {
         creator: None,
         creator_thread: None,
         coordinator: None,
+        managed: false,
         failed_tests: None,
         epoch: None,
         thread_id: None,

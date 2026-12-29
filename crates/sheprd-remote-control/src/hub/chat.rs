@@ -28,6 +28,7 @@ use std::{
 use tokio::sync::{broadcast, oneshot};
 
 mod continuation;
+mod managed;
 
 /// Revision 8 adds private history replies. Keep projecting guest names
 /// and handoffs for phones that still read revision 4.
@@ -84,6 +85,8 @@ pub(crate) struct Summary {
     pub(crate) creator_thread: Option<sheprd_chat_protocol::thread::CreatorThread>,
     /// Older programs only know the outer turn that owns the Live Activity.
     pub(crate) coordinator: Option<String>,
+    /// Another agent started it and wrote its every prompt so far.
+    pub(crate) managed: bool,
     pub(crate) failed_tests: Option<u64>,
     /// Only the writer that confirmed a cursor can accept a targeted prompt.
     pub(crate) epoch: Option<uuid::Uuid>,
@@ -417,6 +420,7 @@ impl Chat {
             coordinator: transcript
                 .delegated_brief()
                 .map(|(owner, _)| owner.endpoint.chat_target()),
+            managed: managed::managed(transcript),
             failed_tests: crate::control::recommendations::failed_tests(transcript),
             epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,

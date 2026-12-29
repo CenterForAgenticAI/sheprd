@@ -51,6 +51,9 @@ struct HomeListState {
     var sections: [HomeListSection] = []
     var unpaired: [Computer] = []
     var contents: [String: HomeRowContent] = [:]
+    /// The ids of the rows under a caller's (`HomeRowContent.workers`),
+    /// which the edge index passes over.
+    var workers = Set<String>()
 
     /// The id of the cards' section, which no sort's section has.
     static let unpairedSection = "unpaired"
@@ -80,7 +83,8 @@ struct HomeListState {
         for section in sections {
             for (index, id) in section.rows.enumerated() {
                 let next = index + 1 < section.rows.count ? section.rows[index + 1] : nil
-                if next.map({ contents[$0]?.card != nil }) ?? true { ids.insert(id) }
+                // A line under its caller is joined to it instead.
+                if next.map({ contents[$0]?.card != nil || contents[$0]?.face.nested != nil }) ?? true { ids.insert(id) }
             }
         }
         return ids
@@ -100,6 +104,15 @@ final class HomeListBuilder {
         /// The minute it was made in: times such as "5m" age.
         var minute: Int
         var content: HomeRowContent
+        var expanded: Bool
+        var workers: [HomeRowContent]
+    }
+
+    /// The callers whose folded workers are shown, by row id.
+    private(set) var expanded = Set<String>()
+
+    func toggleWorkers(of caller: String) {
+        if expanded.remove(caller) == nil { expanded.insert(caller) }
     }
 
     private var entries: [String: Entry] = [:]
@@ -131,17 +144,29 @@ final class HomeListBuilder {
                     let grouped = sort == .workspace && !row.favorite
                     let pull = pullRequest(row.workspace)
                     let offline = offlineDevices.contains(row.device)
+                    let open = expanded.contains(row.id)
                     let entry: Entry
-                    if let old = entries[row.id], old.minute == minute, old.grouped == grouped,
+                    if let old = entries[row.id], old.minute == minute, old.grouped == grouped, old.expanded == open,
                        old.content.face.offline == offline, old.pullRequest == pull, old.row == row {
                         entry = old
                     } else {
                         let content = HomeRowContent.make(row, grouped: grouped, pullRequest: pull, now: now, offline: offline, luau: luau)
-                        entry = Entry(row: row, grouped: grouped, pullRequest: pull, minute: minute, content: content)
+                        var workers: [HomeRowContent] = []
+                        if case let .chat(item) = row {
+                            workers = HomeRowContent.workers(of: item, expanded: open, pullRequest: pull, now: now, offline: offline)
+                        }
+                        entry = Entry(
+                            row: row, grouped: grouped, pullRequest: pull, minute: minute, content: content, expanded: open, workers: workers
+                        )
                     }
                     kept[row.id] = entry
                     state.contents[row.id] = entry.content
                     rows.append(row.id)
+                    for worker in entry.workers {
+                        state.contents[worker.id] = worker
+                        state.workers.insert(worker.id)
+                        rows.append(worker.id)
+                    }
                 }
             }
             var header = HomeListSection(

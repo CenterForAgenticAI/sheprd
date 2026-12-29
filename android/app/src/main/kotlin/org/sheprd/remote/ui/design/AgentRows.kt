@@ -120,6 +120,8 @@ fun AgentRowFooter(
     showsWorkspace: Boolean,
     showsPullRequest: Boolean,
     chat: Home.ChatRow? = null,
+    /** How many agents the chat manages still work while it rests. */
+    waitsOn: Int = 0,
     onManageLabels: (() -> Unit)? = null,
     onFilterLabel: ((String) -> Unit)? = null,
 ) {
@@ -155,7 +157,10 @@ fun AgentRowFooter(
                     if (pr != null) PullRequestPill(pr)
                     else if (unopened != null) UnopenedPrPill(unopened)
                 }
-                Box { if (chat != null) StatusLine(chat) }
+                Box {
+                    if (chat != null && waitsOn > 0) StatusLine(chat) { _, _ -> ChatRowStatus.waiting(waitsOn) }
+                    else if (chat != null) StatusLine(chat)
+                }
             },
         ) { children, constraints ->
             val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -468,6 +473,7 @@ fun ChatAgentRow(
                 showsWorkspace = showsWorkspace,
                 showsPullRequest = showsPullRequest,
                 chat = item.chat,
+                waitsOn = item.waitsOn,
             )
 
             val below = Modifier.padding(top = Tokens.Space.s)

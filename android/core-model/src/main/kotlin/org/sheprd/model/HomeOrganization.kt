@@ -15,6 +15,8 @@ data class ChatItem(
     val computer: Computer,
     val workspace: Home.Workspace,
     val chat: Home.ChatRow,
+    /** The agents this chat's agent runs, listed under its row ([nested]). */
+    val workers: List<ChatItem> = emptyList(),
 ) {
     val key: PaneKey get() = PaneKey(computer.device, chat.pane)
     val id: String get() = "${computer.device}/${chat.pane}"
@@ -23,6 +25,10 @@ data class ChatItem(
     val working: Boolean get() = !needsYou && (chat.status == Home.AgentStatus.WORKING || chat.summary?.status == TranscriptStatus.Working)
     val favorite: Boolean get() = chat.favorite == true
     val unread: Boolean get() = chat.unread == true
+
+    /** How many of its workers still work while it is at rest itself. */
+    val waitsOn: Int
+        get() = if (workers.isEmpty() || ChatRowStatus.of(chat, 0L).state != ChatRowState.IDLE) 0 else workers.count { it.working }
     val lastActivityMs: Long get() = chat.summary?.lastTurnEndedMs ?: chat.summary?.turnStartedMs ?: 0L
 }
 
@@ -60,8 +66,10 @@ sealed class HomeRow {
         override val id: String get() = "chat:${item.id}"
         override val computer: Computer get() = item.computer
         override val workspace: Home.Workspace get() = item.workspace
-        override val needsYou: Boolean get() = item.needsYou
-        override val working: Boolean get() = item.working
+
+        // A worker's question lifts its caller, whose row leads to it.
+        override val needsYou: Boolean get() = item.needsYou || item.workers.any { it.needsYou }
+        override val working: Boolean get() = !needsYou && (item.working || item.waitsOn > 0)
         override val favorite: Boolean get() = item.favorite
         override val unread: Boolean get() = item.unread
         override val recencyMs: Long get() = item.lastActivityMs

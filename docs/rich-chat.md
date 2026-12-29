@@ -1794,6 +1794,22 @@ version has no thread, so it cannot follow a creator resumed before the worker
 next starts.
 Sheprd never infers a parent from the brief text or the focused tab.
 
+On iOS and Android, Home lists a chat another chat's agent started with a
+brief as a line under that chat, with a connector, its title, and a short
+status. **Reported** means it finished and its caller has the answer. These
+lines have no unread mark and count for nothing in the unread badge or the
+section's count. Past three they fold into **2 more**. A chat at rest while
+its agents work says **Waiting on 2 agents**. An agent's question still shows
+in full under its caller, which moves to Needs you with it. Tap a line to
+open that chat. A new line slides out from under its caller, and a closed one
+goes back, unless motion is reduced.
+
+A chat gets a row of its own once you or a guest prompt it, when it is
+starred, and while its caller is closed or filtered out of the list. The
+computer decides who wrote the prompts (`managed` in a chat's home row), so
+one running an older Sheprd lists every chat on its own. An agent started
+with `worktree create --agent --prompt` also keeps its own row.
+
 On iOS, a chat and its delegated workers share a progress count. By default
 all concurrent work on a computer shares one Live Activity. In Settings >
 Notifications > Live Activities, choose **One per host** to combine work

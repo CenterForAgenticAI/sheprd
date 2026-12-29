@@ -39,8 +39,9 @@ enum HomeRow: Identifiable, Equatable {
         switch self {
         case let .chat(item):
             // An answered question is on its way, so it no longer waits.
-            let status: Home.AgentStatus = item.needsYou ? .blocked
-                : item.working || item.chat.status == .blocked ? .working : item.chat.status
+            // A worker's question lifts its caller, whose row leads to it.
+            let status: Home.AgentStatus = item.needsYou || item.workers.contains(where: \.needsYou) ? .blocked
+                : item.working || item.chat.status == .blocked || item.waitsOn > 0 ? .working : item.chat.status
             // Set only during a turn, which a question does not end.
             let started = item.chat.summary?.turnStartedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
             return AgentSort.Facts(

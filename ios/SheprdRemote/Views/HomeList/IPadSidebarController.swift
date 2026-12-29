@@ -51,6 +51,12 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
     private var sections: [SectionModel] = []
     private var itemsByID: [String: SidebarItem] = [:]
     private var unseparated: Set<String> = []
+    /// Callers whose folded workers are all shown.
+    private var expanded = Set<String>()
+    /// The rows under a caller, which slide out from under it.
+    private var workerIDs = Set<String>()
+    /// Workers just started, whose lines draw themselves in as they show.
+    private var arriving = Set<String>()
     private var ticker: Timer?
 
     private static let shellCellID = "SidebarShell"
@@ -173,7 +179,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
     private func readModel() {
         guard isViewLoaded else { return }
         let listed = model.agentListFilter()
-        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace, $0.chat.labels) }
+        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace, $0.chat.labels) }.nested()
         let includeShells = model.agentScopeStore.label == nil
         let terminals = model.fleet.terminalItems.filter {
             (includeShells || $0.agent != nil) && listed($0.computer, $0.workspace, $0.agent?.labels)
@@ -186,6 +192,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         var nextSections: [SectionModel] = []
         var nextItems: [String: SidebarItem] = [:]
         var nextUnseparated: Set<String> = []
+        var nextWorkers = Set<String>()
 
         for section in HomeRow.sections(sort, chats: chats, agents: agents) {
             var ids: [String] = []
@@ -199,6 +206,18 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 )
                 ids.append(content.id)
                 nextItems[content.id] = .agent(content)
+                guard case let .chat(item) = row else { continue }
+                let workers = HomeRowContent.workers(
+                    of: item, expanded: expanded.contains(row.id), pullRequest: pr, now: now, offline: offline.contains(row.device)
+                )
+                // Joined to their caller, so nothing parts them.
+                if let first = workers.first, first.face.nested != nil { nextUnseparated.insert(content.id) }
+                for worker in workers {
+                    ids.append(worker.id)
+                    nextWorkers.insert(worker.id)
+                    nextItems[worker.id] = .agent(worker)
+                    if worker.face.nested?.continues == true { nextUnseparated.insert(worker.id) }
+                }
             }
             if let last = ids.last { nextUnseparated.insert(last) }
             let title = section.recentCounts.map { "\(section.title)  \($0)" } ?? section.title
@@ -238,8 +257,17 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
 
         let rearranged = nextSections != sections
         let oldTitles = rearranged ? Dictionary(uniqueKeysWithValues: sections.map { ($0.id, $0.title) }) : [:]
+        let animates = table.window != nil && !UIAccessibility.isReduceMotionEnabled
+        if rearranged {
+            let before = Set(oldItems.keys), after = Set(nextItems.keys)
+            let started = after.subtracting(before), ended = before.subtracting(after)
+            let onlyWorkers = started.isSubset(of: nextWorkers) && ended.isSubset(of: workerIDs)
+            dataSource?.defaultRowAnimation = onlyWorkers ? .top : .fade
+            arriving = animates && !before.isEmpty ? started.intersection(nextWorkers) : []
+        }
         sections = nextSections
         itemsByID = nextItems
+        workerIDs = nextWorkers
         unseparated = nextUnseparated
 
         guard let dataSource else { return }
@@ -254,7 +282,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
             }
             let present = Set(snapshot.itemIdentifiers)
             snapshot.reconfigureItems(changedIDs.filter(present.contains))
-            dataSource.apply(snapshot, animatingDifferences: table.window != nil && !UIAccessibility.isReduceMotionEnabled)
+            dataSource.apply(snapshot, animatingDifferences: animates)
         } else if !changedIDs.isEmpty {
             var snapshot = dataSource.snapshot()
             snapshot.reconfigureItems(changedIDs)
@@ -338,9 +366,18 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         self.tableView(tableView, heightForRowAt: indexPath)
     }
 
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if let row = cell as? HomeRowCell, let id = row.content?.id, arriving.remove(id) != nil { row.arrive() }
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        guard let id = dataSource?.itemIdentifier(for: indexPath), let route = itemsByID[id]?.route else { return }
-        actions.select(route)
+        guard let id = dataSource?.itemIdentifier(for: indexPath), let item = itemsByID[id] else { return }
+        if case let .agent(content) = item, let caller = content.folds {
+            if expanded.remove(caller) == nil { expanded.insert(caller) }
+            readModel()
+        } else if let route = item.route {
+            actions.select(route)
+        }
     }
 
     func tableView(

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandMore
@@ -21,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -32,32 +30,15 @@ import androidx.compose.ui.unit.dp
 import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatItem
 import org.sheprd.model.HomeRow
+import org.sheprd.model.RowText
 import org.sheprd.model.TerminalItem
 import org.sheprd.remote.ui.components.SwipeActionsRow
 import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.TerminalAgentRow
 import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.WorkerRow
 import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.theme.SheprdColors
-
-internal enum class GroupRowPosition {
-    SINGLE,
-    FIRST,
-    MIDDLE,
-    LAST,
-}
-
-private val GroupCardSingleShape = RoundedCornerShape(20.dp)
-private val GroupCardTopShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
-private val GroupCardMiddleShape = RoundedCornerShape(4.dp)
-private val GroupCardBottomShape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
-
-private fun groupRowShape(position: GroupRowPosition): Shape = when (position) {
-    GroupRowPosition.SINGLE -> GroupCardSingleShape
-    GroupRowPosition.FIRST -> GroupCardTopShape
-    GroupRowPosition.MIDDLE -> GroupCardMiddleShape
-    GroupRowPosition.LAST -> GroupCardBottomShape
-}
 
 private val BUILTIN_SECTION_IDS = setOf("starred", "needs_you", "working", "idle")
 
@@ -140,7 +121,7 @@ internal fun ChatListCard(
     showsComputer: Boolean,
     offline: Boolean,
     showsWorkspace: Boolean,
-    position: GroupRowPosition,
+    position: GroupRowShape,
     titleLines: Int,
     detailLines: Int,
     onClick: () -> Unit,
@@ -154,13 +135,12 @@ internal fun ChatListCard(
     onRestart: suspend () -> String?,
     onAskClose: (CloseRequest) -> Unit,
 ) {
-    val hasNextInGroup = position == GroupRowPosition.FIRST || position == GroupRowPosition.MIDDLE
-    val shape = groupRowShape(position)
+    val shape = position.shape
     SwipeActionsRow(
         leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
         trailing = trailingSwipeActions(HomeRow.Chat(item).closeRequest, onAskClose),
         shape = shape,
-        modifier = Modifier.padding(bottom = if (hasNextInGroup) 2.dp else 0.dp),
+        modifier = Modifier.padding(bottom = position.gap),
     ) { actionsModifier ->
         ChatAgentRow(
             item = item,
@@ -192,7 +172,7 @@ internal fun AgentTerminalCard(
     showsComputer: Boolean,
     offline: Boolean,
     showsWorkspace: Boolean,
-    position: GroupRowPosition,
+    position: GroupRowShape,
     titleLines: Int,
     detailLines: Int,
     onClick: () -> Unit,
@@ -203,13 +183,12 @@ internal fun AgentTerminalCard(
     onToggleRead: (() -> Unit)? = null,
     onAskClose: (CloseRequest) -> Unit = {},
 ) {
-    val hasNextInGroup = position == GroupRowPosition.FIRST || position == GroupRowPosition.MIDDLE
-    val shape = groupRowShape(position)
+    val shape = position.shape
     SwipeActionsRow(
         leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
         trailing = trailingSwipeActions(HomeRow.AgentTerminal(item).closeRequest, onAskClose),
         shape = shape,
-        modifier = Modifier.padding(bottom = if (hasNextInGroup) 2.dp else 0.dp),
+        modifier = Modifier.padding(bottom = position.gap),
     ) { actionsModifier ->
         TerminalAgentRow(
             item = item,
@@ -227,6 +206,40 @@ internal fun AgentTerminalCard(
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             cardModifier = actionsModifier,
+        )
+    }
+}
+
+/** A managed agent under its caller, with the same swipes as a row of its own. */
+@Composable
+internal fun WorkerCard(
+    entry: HomeEntry.Worker,
+    position: GroupRowShape,
+    arrives: Boolean,
+    onClick: () -> Unit,
+    onManageLabels: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleRead: () -> Unit,
+    onAskClose: (CloseRequest) -> Unit,
+) {
+    val item = entry.item
+    val shape = position.shape
+    SwipeActionsRow(
+        leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
+        trailing = trailingSwipeActions(HomeRow.Chat(item).closeRequest, onAskClose),
+        shape = shape,
+        modifier = Modifier.padding(bottom = position.gap),
+    ) { actionsModifier ->
+        WorkerRow(
+            item = item,
+            callerTitle = RowText.title(entry.caller),
+            continues = entry.continues,
+            onClick = onClick,
+            onLongClick = onManageLabels,
+            arrives = arrives,
+            shape = shape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = actionsModifier,
         )
     }
 }

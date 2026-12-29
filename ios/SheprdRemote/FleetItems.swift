@@ -15,6 +15,8 @@ struct ChatItem: Identifiable, Hashable {
     var lastAnswer: Date?
     /// The composer holds something not sent yet.
     var drafted = false
+    /// The agents this chat's agent runs, listed under its row (`nested`).
+    var workers: [ChatItem] = []
 
     var id: String { "\(computer.device)/\(chat.pane)" }
     var key: PaneKey { PaneKey(device: computer.device, pane: chat.pane) }
@@ -31,7 +33,39 @@ struct ChatItem: Identifiable, Hashable {
     var unread: Bool { chat.unread == true }
     /// What its row says of where it stands.
     var statusLine: ChatStatusLine {
+        waitsOn > 0 ? .waiting(on: waitsOn) : ownLine
+    }
+    private var ownLine: ChatStatusLine {
         .of(chat, answered: answered, restarting: restarting, lastAnswer: lastAnswer)
+    }
+    /// How many of its workers still work while it is at rest itself.
+    var waitsOn: Int {
+        guard !workers.isEmpty, ownLine.glyph == .idle else { return 0 }
+        return workers.count(where: \.working)
+    }
+}
+
+extension [ChatItem] {
+    /// These with every managed agent among its caller's `workers` instead
+    /// of on its own: the ones waiting on the person and the busy first, those
+    /// with a question last, where it shows in full.
+    func nested() -> [ChatItem] {
+        guard contains(where: { $0.chat.managed == true }) else { return self }
+        var callers: [PaneKey: PaneKey] = [:]
+        for (device, items) in Dictionary(grouping: self, by: \.computer.device) {
+            for (pane, caller) in AgentNesting.callers(of: items.map(\.chat)) {
+                callers[PaneKey(device: device, pane: pane)] = PaneKey(device: device, pane: caller)
+            }
+        }
+        let workers = Dictionary(grouping: filter { callers[$0.key] != nil }, by: { callers[$0.key] })
+        return compactMap { item in
+            guard callers[item.key] == nil else { return nil }
+            guard let mine = workers[item.key] else { return item }
+            var item = item
+            item.workers = mine.filter { $0.needsYou && $0.question == nil } + mine.filter(\.working)
+                + mine.filter { !$0.needsYou && !$0.working } + mine.filter { $0.question != nil }
+            return item
+        }
     }
 }
 

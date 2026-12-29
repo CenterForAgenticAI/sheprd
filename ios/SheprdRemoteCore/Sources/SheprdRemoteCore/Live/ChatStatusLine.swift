@@ -21,6 +21,8 @@ public struct ChatStatusLine: Hashable, Sendable {
         case starting
         /// A ring.
         case idle
+        /// A ringed check: a managed agent is done, and its caller knows.
+        case reported
     }
 
     /// The time the words go on with.
@@ -70,7 +72,7 @@ public struct ChatStatusLine: Hashable, Sendable {
         switch clock {
         case .none: words
         case let .running(start): "\(words) · \(Self.elapsed(now.timeIntervalSince(start)))"
-        case let .ago(date): "\(words)\(glyph == .finished ? "" : " ·") \(Self.ago(now.timeIntervalSince(date)))"
+        case let .ago(date): "\(words)\(glyph == .finished || glyph == .reported ? "" : " ·") \(Self.ago(now.timeIntervalSince(date)))"
         }
     }
 
@@ -100,6 +102,36 @@ public struct ChatStatusLine: Hashable, Sendable {
 }
 
 extension ChatStatusLine {
+    /// This line as the short one a managed agent has under its caller:
+    /// done means its caller has the answer, and a tap does the rest.
+    public var worker: ChatStatusLine {
+        var line = self
+        line.rail = nil
+        line.dashedRail = false
+        line.action = nil
+        switch glyph {
+        case .idle, .finished:
+            guard glyph == .finished || carriesTime else { break }
+            line.tone = nil
+            // Its caller hears once what it left running ends.
+            guard !words.contains("·") else { break }
+            line.glyph = .reported
+            line.words = "Reported"
+        case .blocked:
+            line.words = action == .signIn ? "Needs sign-in" : "Needs you"
+        case .failed:
+            line.words = "Failed"
+        case .working, .background, .starting, .reported:
+            break
+        }
+        return line
+    }
+
+    /// The line of a chat at rest while `count` agents it manages work.
+    public static func waiting(on count: Int) -> ChatStatusLine {
+        ChatStatusLine(glyph: .background, words: count == 1 ? "Waiting on 1 agent" : "Waiting on \(count) agents", tone: .working)
+    }
+
     /// What `chat`'s row says. `answered` when this phone answered its
     /// question and the answer is on its way, `restarting` when it asked
     /// the agent to start again, and `lastAnswer` when the agent last

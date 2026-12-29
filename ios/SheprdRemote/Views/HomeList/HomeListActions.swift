@@ -48,7 +48,7 @@ extension HomeListController {
     func tableView(
         _ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let content = content(at: indexPath) else { return nil }
+        guard let content = content(at: indexPath), content.folds == nil else { return nil }
         let model = model
         let close = actions.close
         let select = actions.selectChat
