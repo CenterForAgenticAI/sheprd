@@ -4692,7 +4692,10 @@ Ctrl+Shift+U is left unbound for
   HEAD instead; only one set is ever shown. They sit inside the yellow pencil
   chip that marks uncommitted work, so they never read as the pull request's;
   a change with no lines to count (an untracked or binary file) keeps the bare
-  pencil. Local counts cover checkouts on this
+  pencil. SSH rows also show the pencil for staged, unstaged, or untracked
+  files. While another computer reads the sidebar, the host daemon checks
+  one checkout at a time, even if the host window is inactive. The marks
+  arrive with the next host report after the check. Local counts cover checkouts on this
   machine only, and every one but the focused checkout is counted on the slow,
   rate-limited schedule of the uncommitted-work probe (one checkout at a time,
   each at most every 30 seconds while the window is active). A branch that has
@@ -4962,7 +4965,9 @@ Ctrl+Shift+U is left unbound for
   squash-merged branch shows its number until it moves past the merged head. The
   default branch is the remote's `HEAD` (`upstream` before `origin`); a clone
   without one has nothing to compare with and shows nothing, until
-  `git remote set-head origin --auto`. This machine's checkouts only.
+  `git remote set-head origin --auto`. SSH rows show the same `+PR` when
+  the host reports commits without a PR. A new branch with no commits
+  beyond the default branch stays blank until there is work to show.
   PR numbers in the sidebar and titlebar share readiness colors: green for a clean
   merge, red for conflicts, failing checks, or requested changes, yellow for pending
   checks/reviews or an unknown merge status, and orange for a blocked/behind branch
@@ -5911,6 +5916,27 @@ Autostart desktop entry at `$XDG_CONFIG_HOME/autostart/org.sheprd.Sheprd.desktop
 (falling back to `~/.config/autostart/org.sheprd.Sheprd.desktop`), treating
 `Hidden=true` or `X-GNOME-Autostart-enabled=false` as off. macOS has no
 launch-at-login setting yet (`src/launch_at_login.rs`).
+
+Some Linux desktops, such as Hyprland started without a session manager, never
+run autostart entries, so nothing opens at login there. **Keep Sheprd running**
+covers them.
+
+#### Keep Sheprd running
+
+**Settings > General > Keep Sheprd running** (`keep_running`, on by default,
+Linux and macOS) has the `sheprd-notify` user service start Sheprd whenever it
+is not running: after a crash, a kill, or a login that did not open it. The
+service is installed while this or notifications while Sheprd is closed need
+it. It looks every 10 seconds, starts Sheprd once it found it stopped twice in
+a row with somebody signed in to a desktop, and waits longer each time, up to
+30 minutes, when Sheprd keeps ending within 5 minutes. Quitting Sheprd yourself
+keeps it closed until you open it or restart the computer
+(`crates/sheprd-notify/src/daemon/keep.rs`).
+
+`sheprd app start` starts it by hand, from SSH too. On another computer, right
+click a saved SSH device in the sidebar: **Sheprd app** says whether it runs
+there, and **Start Sheprd app** starts it. The device needs no newer version
+for that, only somebody signed in to its desktop.
 
 The app runs once per user. A plain second launch, such as the Start menu
 entry or the launcher with no link, sends `app focus` over the control pipe,

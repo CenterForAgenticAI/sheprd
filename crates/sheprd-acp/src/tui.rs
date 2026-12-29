@@ -10,6 +10,7 @@ pub(crate) mod view;
 
 use std::{
     io::{Write, stdout},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -47,6 +48,23 @@ fn frame_interval(status: &str, remote_clients: u32) -> Option<Duration> {
     })
 }
 
+/// How long the view stays ready to draw once nothing happens in the chat.
+fn rest_after(view: &View, status: &str) -> Option<Duration> {
+    if view.transcript.asleep {
+        Some(Duration::from_secs(10))
+    } else {
+        (status == "idle").then_some(Duration::from_secs(60))
+    }
+}
+
+/// Since when nothing happened that the view shows and nobody used its
+/// terminal, given the last answer; `None` while the chat is busy.
+fn quiet_since(last: Option<Instant>, view: &mut View, status: &str) -> Option<Instant> {
+    let stirred = std::mem::take(&mut view.stirred);
+    rest_after(view, status)?;
+    Some(last.filter(|_| !stirred).unwrap_or_else(Instant::now))
+}
+
 /// Why the view closed without an error.
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
@@ -76,7 +94,12 @@ fn closing_line(ended: &Ended, ran: Duration) -> String {
     )
 }
 
-pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<()> {
+/// Whether the pane's composer holds something not sent, which only the view
+/// knows: a chat is not handed to an updated program meanwhile.
+pub(crate) static TYPING: AtomicBool = AtomicBool::new(false);
+
+/// Shows the chat until its view closes, and returns the line that says why.
+pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<String> {
     let opened = Instant::now();
     let mut terminal = ratatui::try_init()?;
     let mut out = stdout();
@@ -101,12 +124,11 @@ pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<()> {
     let _ = write!(out, "\x1b]7501;state=clear\x1b\\\x1b]2;\x1b\\");
     ratatui::restore();
     let ended = result?;
-    eprintln!("{}", closing_line(&ended, opened.elapsed()));
-    Ok(())
+    Ok(closing_line(&ended, opened.elapsed()))
 }
 
 fn attach(inputs: &Sender<Input>, since: Option<Cursor>) -> Receiver<ServerMessage> {
-    let (outbox, receiver) = bounded(QUEUE);
+    let (outbox, receiver) = crate::session::Outbox::new(QUEUE);
     let _ = inputs.send(Input::Detach(LOCAL));
     let _ = inputs.send(Input::Attach(Attach {
         caps: crate::session::ClientCaps::default(),
@@ -117,6 +139,19 @@ fn attach(inputs: &Sender<Input>, since: Option<Cursor>) -> Receiver<ServerMessa
         since,
     }));
     receiver
+}
+
+/// Takes in the conversation again before a key acts on it, as recalling a
+/// prompt does. The session answers at once, or the key goes on without it.
+fn restore(session: &Receiver<ServerMessage>, view: &mut View) -> Option<ByeReason> {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while view.resting {
+        let message = session.recv_deadline(deadline).ok()?;
+        if let Received::Closed(reason) = view.receive(message) {
+            return Some(reason);
+        }
+    }
+    None
 }
 
 /// Terminal events, then the read error that ended them, if any.
@@ -179,28 +214,40 @@ fn event_loop(
     let mut tick = 0_usize;
     let mut reported = None;
     let mut reported_title = None;
+    let mut quiet: Option<Instant> = None;
     loop {
         let status = view::program_status(&view.transcript);
-        let title = view::terminal_title(&view.transcript);
-        if reported != Some(status) || reported_title != title {
-            let mut out = stdout();
-            if reported != Some(status) {
-                reported = Some(status);
-                let _ = write!(out, "\x1b]7501;state={status}:app=herdr-acp\x1b\\");
-            }
-            if reported_title != title {
-                if let Some(title) = &title {
-                    let _ = write!(out, "\x1b]2;{title}\x1b\\");
+        if !view.resting {
+            let title = view::terminal_title(&view.transcript);
+            if reported != Some(status) || reported_title != title {
+                let mut out = stdout();
+                if reported != Some(status) {
+                    reported = Some(status);
+                    let _ = write!(out, "\x1b]7501;state={status}:app=herdr-acp\x1b\\");
                 }
-                reported_title = title;
+                if reported_title != title {
+                    if let Some(title) = &title {
+                        let _ = write!(out, "\x1b]2;{title}\x1b\\");
+                    }
+                    reported_title = title;
+                }
+                let _ = out.flush();
             }
-            let _ = out.flush();
+            terminal.draw(|frame| render::draw(frame, &mut view, tick))?;
         }
-        terminal.draw(|frame| render::draw(frame, &mut view, tick))?;
+        TYPING.store(
+            !view.composer.text.is_empty() || !view.attachments.is_empty(),
+            Ordering::Relaxed,
+        );
         let timer = match frame_interval(status, view.transcript.clients) {
             Some(interval) => crossbeam_channel::after(interval),
             None => never(),
         };
+        quiet = quiet_since(quiet, &mut view, status);
+        let rest = quiet
+            .zip(rest_after(&view, status))
+            .filter(|_| !view.resting)
+            .map_or_else(never, |(since, after)| crossbeam_channel::at(since + after));
         select! {
             recv(session) -> message => {
                 let Ok(message) = message else {
@@ -221,7 +268,20 @@ fn event_loop(
                     next = session.try_recv().ok();
                 }
             }
-            recv(events) -> event => match terminal_event(event)? {
+            recv(rest) -> _ => {
+                view.rest();
+                crate::memory::release();
+            }
+            recv(events) -> event => {
+                let event = terminal_event(event)?;
+                quiet = None;
+                if view.resting {
+                    session = attach(inputs, None);
+                    if let Some(reason) = restore(&session, &mut view) {
+                        return Ok(Ended::Session(reason));
+                    }
+                }
+                match event {
                 Event::Key(key) => match view.key(key) {
                     Some(Out::Quit(quit)) => return Ok(Ended::Key(quit)),
                     Some(Out::Command(command)) => {
@@ -233,6 +293,7 @@ fn event_loop(
                 Event::Paste(text) => view.paste(&text),
                 Event::Mouse(mouse) => view.mouse(mouse.kind),
                 _ => {}
+                }
             },
             recv(timer) -> _ => tick = tick.wrapping_add(1),
         }

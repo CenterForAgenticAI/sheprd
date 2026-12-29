@@ -54,3 +54,24 @@ fn response_namespace_and_malformed_nonces_never_become_requests() {
         assert_eq!(request_id(&format!("{REQUEST_PREFIX}{bad}")), None);
     }
 }
+
+#[test]
+fn a_new_chat_travels_as_work_with_room_for_its_brief() {
+    use crate::protocol::chat::{BRIEF_WAIT_SECONDS, ChatOp};
+    let operation = WorkOp::Chat {
+        chat: Box::new(ChatOp::New {
+            agent: None,
+            pane: None,
+            prompt: Some("x".repeat(64 * 1024)),
+            no_push: true,
+        }),
+    };
+    assert_eq!(operation.wait_seconds(), BRIEF_WAIT_SECONDS);
+    let request = Request {
+        version: VERSION,
+        window: None,
+        operation,
+    };
+    let text = serde_json::to_string(&request).unwrap();
+    assert_eq!(Request::decode(&text).unwrap(), request);
+}

@@ -323,6 +323,8 @@ pub fn dispatch(
         | Command::UnwatchCpu
         | Command::SetShared { .. }
         | Command::SetVirtualPods { .. }
+        | Command::Wake
+        | Command::SetIdleSleep { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }
         | Command::CloseRailTab { .. }

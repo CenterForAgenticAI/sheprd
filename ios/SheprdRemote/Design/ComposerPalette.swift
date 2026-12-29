@@ -119,7 +119,7 @@ private struct PaletteRow: View {
                 VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
                     Text(row.title).font(row.tab == .commands ? .body.monospaced().weight(.semibold) : .body.weight(.semibold))
                     if waiting || !row.detail.isEmpty {
-                        Text(waiting ? "Available when this turn finishes" : row.detail)
+                        Text(waiting ? row.queuedDetail : row.detail)
                             .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
@@ -130,7 +130,7 @@ private struct PaletteRow: View {
             .padding(.vertical, Tokens.Space.m).frame(minHeight: Tokens.Size.tapTargetIOS)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain).disabled(waiting)
+        .buttonStyle(.plain)
         .accessibilityHint(sends ? "Sends this shortcut immediately" : "")
         .accessibilityIdentifier("composerChoice." + row.id)
     }

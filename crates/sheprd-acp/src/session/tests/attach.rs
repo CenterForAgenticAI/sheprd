@@ -146,7 +146,7 @@ fn a_client_that_falls_behind_is_dropped_not_waited_on() {
         conn: ConnId(1),
         delta: false,
         local: false,
-        outbox,
+        outbox: outbox.into(),
         since: None,
     }));
     assert_eq!(harness.transcript().clients, 1);

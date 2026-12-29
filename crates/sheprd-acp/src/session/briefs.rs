@@ -12,6 +12,8 @@ pub(super) use link::{Held, hold};
 #[cfg(test)]
 pub(super) use workers::deliver;
 
+pub(super) use link::HeldCreator;
+
 use std::path::PathBuf;
 
 use sheprd_chat_protocol::{
@@ -48,6 +50,14 @@ pub(super) struct Briefs {
     task: Option<String>,
     /// The queued prompt that holds this chat's own workers' reports.
     reports: Option<CommandId>,
+}
+
+impl Briefs {
+    /// Whether nothing is left to keep, or to tell the chat that started
+    /// this one or this chat's agent.
+    pub(super) fn settled(&self) -> bool {
+        self.reporter.is_none() && self.unsaved.is_empty() && self.children.settled()
+    }
 }
 
 /// The chat whose agent started this one.
@@ -92,6 +102,27 @@ impl<R: FnMut(Update)> Session<R> {
                 task,
             };
             self.briefs.link = Some(link::Link::start(creator, chat));
+        }
+    }
+
+    /// Tells the chat that started this one, and this chat's agent, what is
+    /// due by `now`.
+    pub(super) fn poll_briefs(&mut self, now: std::time::Instant) {
+        self.report_to_creator(now);
+        self.poll_children(now);
+    }
+
+    /// The creator as last known, for the program that takes this chat over.
+    pub(super) fn held_creator(&self) -> Option<HeldCreator> {
+        self.briefs.link.as_ref().map(link::Link::held)
+    }
+
+    pub(super) fn hold_again(&mut self, held: HeldCreator) {
+        self.hold_on_to(held.endpoint, held.task);
+        if held.finished
+            && let Some(link) = &self.briefs.link
+        {
+            link.finished();
         }
     }
 

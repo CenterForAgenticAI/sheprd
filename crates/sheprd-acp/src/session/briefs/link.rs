@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
     ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, Rejection, ServerMessage,
     StartedChat, VERSION, endpoint_address, read_frame, write_frame,
@@ -27,7 +28,24 @@ const CONNECT: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug)]
 pub(in crate::session) struct Link(Arc<Mutex<(EndpointId, StartedChat)>>);
 
+/// What an updated program needs to go on holding.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(in crate::session) struct HeldCreator {
+    pub endpoint: EndpointId,
+    pub finished: bool,
+    pub task: Option<String>,
+}
+
 impl Link {
+    pub(super) fn held(&self) -> HeldCreator {
+        let link = self.lock();
+        HeldCreator {
+            endpoint: link.0.clone(),
+            finished: link.1.finished,
+            task: link.1.task.clone(),
+        }
+    }
+
     /// Starts holding on to the chat at `creator` as `chat`, on a thread that
     /// lasts as long as the program.
     pub(super) fn start(creator: EndpointId, chat: StartedChat) -> Self {

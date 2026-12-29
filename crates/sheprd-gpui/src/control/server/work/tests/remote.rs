@@ -228,3 +228,126 @@ fn a_remote_caller_creates_a_worktree_without_the_dialog(cx: &mut gpui::TestAppC
         })
     });
 }
+
+/// `chat new` from an SSH host is served for the caller's own terminal there,
+/// whatever host the window shows, and answers once it started or could not.
+#[gpui::test]
+fn a_remote_caller_starts_a_chat_on_its_own_host(cx: &mut gpui::TestAppContext) {
+    use crate::control::protocol::{Caller, chat::ChatOp};
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let ask = |label: Option<&str>, pane: Option<&str>| Request {
+        version: 1,
+        window: None,
+        operation: WorkOp::Chat {
+            chat: Box::new(match label {
+                Some(label) => ChatOp::NewSpace {
+                    label: label.into(),
+                    agent: Some("codex".into()),
+                    prompt: None,
+                    no_push: false,
+                    host: None,
+                },
+                None => ChatOp::New {
+                    agent: Some("codex".into()),
+                    pane: pane.map(str::to_owned),
+                    prompt: None,
+                    no_push: false,
+                },
+            }),
+        },
+    };
+    let answers = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let target = sheprd_client::ConnectTarget::Ssh {
+                target: "nobody@invalid.invalid".into(),
+                session: "work".into(),
+            };
+            view.endpoints.push(crate::endpoint::Endpoint::new(
+                "ssh:work".into(),
+                "Work host".into(),
+                target.clone(),
+                true,
+            ));
+            view.selected_endpoint = 1;
+            view.config.herdr_2_terminals = true;
+            let scope = crate::browser::scope(&view.endpoints[1]);
+            view.core_terminals.set_remote_hub_for_test(
+                scope.clone(),
+                target,
+                crate::core_terminals::Hub::with_join(|_| {
+                    Err(crate::core_terminals::Error::NotBundled)
+                }),
+            );
+            let terminal = TerminalId::new("t1").unwrap();
+            let id = view
+                .open_kept_workspace(
+                    Some("tools"),
+                    std::path::Path::new("/home/me/tools"),
+                    Location::core_terminal(Panes::single(terminal.clone()), false),
+                    window,
+                    cx,
+                )
+                .unwrap();
+            let tab = cx
+                .global::<Store>()
+                .in_workspace(&scope, &id)
+                .next()
+                .unwrap()
+                .id;
+            view.core_terminals.show_on_host_for_test(
+                tab,
+                Host::Remote(scope.clone()),
+                terminal.clone(),
+            );
+            view.core_terminals.place_for_test(tab, scope.clone(), &id);
+            // The person looks at another host meanwhile.
+            view.selected_endpoint = 0;
+            let caller = Caller {
+                pane_id: Some(view.core_chat_key(tab, &terminal)),
+                ..Caller::default()
+            };
+            let found = find(view, &caller).unwrap();
+            assert_eq!((found.index, found.workspace.id.as_str()), (1, id.as_str()));
+            let caller = Target {
+                scope: &scope,
+                tab,
+                terminal: &terminal,
+                workspace: &id,
+            };
+            let refused = view.serve_remote_work_deferred(
+                caller,
+                ask(None, Some("core@9:ssh:other:t1")),
+                None,
+                window,
+                cx,
+            );
+            assert!(
+                matches!(&refused, RemoteServed::Now(response)
+                    if error_code(response) == Some(ErrorCode::NotFound)),
+                "{refused:?}"
+            );
+            [
+                ask(None, None),
+                ask(None, Some("t1")),
+                ask(Some("Review"), None),
+            ]
+            .map(|request| {
+                match view.serve_remote_work_deferred(caller, request, None, window, cx) {
+                    RemoteServed::Chat(answer) => answer,
+                    other => panic!("a chat being started, got {other:?}"),
+                }
+            })
+        })
+    });
+    cx.run_until_parked();
+    let [caller, named, space] = answers.map(|answer| answer.poll());
+    for started in [caller, named] {
+        assert!(
+            matches!(&started, Some(Response::Chat { reply: crate::control::protocol::chat::Reply::Started { agent } })
+                if agent == "codex"),
+            "{started:?}"
+        );
+    }
+    // Not refused: it waits for the space's first tab on the host's core.
+    assert_eq!(space, None);
+}

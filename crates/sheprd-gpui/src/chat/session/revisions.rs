@@ -87,6 +87,7 @@ impl Session {
                 .entry(*id)
                 .is_some_and(|entry| matches!(entry.kind, EntryKind::User { .. })),
             Change::Status { .. }
+            | Change::Asleep { .. }
             | Change::PermissionAsked { .. }
             | Change::PermissionResolved { .. }
             | Change::Plan { .. }

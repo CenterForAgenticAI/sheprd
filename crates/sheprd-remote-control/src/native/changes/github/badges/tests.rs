@@ -228,3 +228,119 @@ fn uncommitted_marks_follow_the_checkout() {
     record_uncommitted(&mut badges, &place, false);
     assert!(badges.uncommitted.is_empty());
 }
+
+#[test]
+fn ssh_probes_keep_staged_work_and_unopened_commits_visible_while_the_window_is_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let git = |args: &[&str]| {
+        let opts = [
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        super::super::super::local::git(cwd, &[&opts[..], args].concat()).unwrap()
+    };
+    git(&["init", "-b", "feature"]);
+    git(&["commit", "--allow-empty", "-m", "base"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/example/test.git",
+    ]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    std::fs::write(cwd.join("work"), "staged").unwrap();
+    git(&["add", "work"]);
+
+    let workspace = Workspace {
+        id: "w1".into(),
+        label: "feature".into(),
+        cwd: cwd.to_str().unwrap().into(),
+        branch: Some("feature".into()),
+        worktree: None,
+        session: None,
+        chats: vec![],
+        terminals: vec![],
+    };
+    let here = place(&workspace);
+    let layout = crate::hub::Layout {
+        boot: "boot".into(),
+        workspaces: vec![workspace],
+        ..Default::default()
+    };
+    let mut snapshot = PullRequests {
+        boot_id: layout.boot.clone(),
+        ..Default::default()
+    };
+    record(&mut snapshot, &here, &Ok(Ok(None)));
+    let reader = reader(false);
+    reader.published();
+    assert!(!reader.leads(), "desktop owns PR lookups");
+    assert!(reader.report(&snapshot, &layout).uncommitted.is_empty());
+    let probe = || {
+        let status = ssh::Status::read(cwd, &here.2, true).unwrap();
+        let mut probes = reader.upkeep.ssh.lock().unwrap();
+        let now = Instant::now();
+        assert!(probes.looking(now));
+        probes.record(
+            &layout.boot,
+            std::slice::from_ref(&here),
+            here.clone(),
+            status,
+            now,
+        );
+        assert!(!probes.due(&here, now));
+        assert!(!probes.looking(now + Duration::from_secs(180)));
+    };
+    assert!(ssh::Status::read(cwd, "different", true).is_none());
+    probe();
+    let staged = reader.report(&snapshot, &layout);
+    assert_eq!(staged.uncommitted[0].cwd, here.1);
+    assert!(staged.unopened.is_empty());
+    // An expired PR lookup cannot hide the pencil or come back to life with it.
+    let mut stale = snapshot.clone();
+    stale.live = Some(false);
+    reader
+        .upkeep
+        .ssh()
+        .apply(&mut stale, &layout, Instant::now());
+    assert_eq!(stale.uncommitted, staged.uncommitted);
+    assert!(stale.absent.is_empty() && !stale.stands());
+    let mut other = layout.clone();
+    other.workspaces[0].branch = Some("other".into());
+    assert!(reader.report(&snapshot, &other).uncommitted.is_empty());
+
+    git(&["commit", "-m", "work"]);
+    probe();
+    let committed = reader.report(&snapshot, &layout);
+    assert!(committed.uncommitted.is_empty());
+    assert_eq!(committed.unopened[0].commits, 1);
+    assert!(committed.valid());
+    snapshot.absent.clear();
+    assert!(
+        reader.report(&snapshot, &layout).unopened.is_empty(),
+        "unknown lookup"
+    );
+    record(
+        &mut snapshot,
+        &here,
+        &Ok(Ok(Some(super::super::tests::pr()))),
+    );
+    let opened = reader.report(&snapshot, &layout);
+    assert!(opened.unopened.is_empty());
+    assert!(
+        opened
+            .entries
+            .iter()
+            .any(|entry| entry.workspace_id == here.0)
+    );
+}

@@ -75,6 +75,12 @@ impl Children {
         self.look.into_iter().chain(self.due).min()
     }
 
+    /// Whether nothing waits to be told. What still stands is no reason to
+    /// wait: the worktrees are kept, and the chats connect again.
+    pub(super) fn settled(&self) -> bool {
+        self.due.is_none()
+    }
+
     /// The chat held by `conn` is gone, unless it comes back in time.
     pub(in crate::session) fn detached(&mut self, conn: ConnId) {
         let held = |child: &&mut Child| child.held.as_ref().is_some_and(|held| held.conn == conn);
@@ -269,6 +275,7 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(news) = self.briefs.children.take(now) else {
             return;
         };
+        self.unshelve();
         let News { closed, gone, left } = &news;
         if !gone.is_empty() {
             self.save_worktrees();

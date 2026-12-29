@@ -39,7 +39,10 @@ pub const VERSION: u32 = 1;
 /// `Command::WriteRailTab`, `Command::LoadRailTab`, `Command::CloseRailTab`,
 /// `Command::ReopenRailTab`, `Command::SetRailTabs`, and
 /// `ServerMessage::RailTabSource`.
-pub const REVISION: u32 = 19;
+/// Revision 20 adds sleeping agents: `Transcript::asleep`,
+/// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
+/// `Command::Wake`, and `Command::SetIdleSleep`.
+pub const REVISION: u32 = 20;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -440,6 +443,17 @@ pub enum Command {
     /// Send it only to a chat whose [`Status`](crate::Status) says it
     /// `restarts` (revision 14).
     Restart,
+    /// Starts a sleeping agent again, continuing its session, as the person
+    /// returns to its chat. Does nothing to an agent that is awake
+    /// (revision 20).
+    Wake,
+    /// How many idle minutes pass before the agent sleeps, 0 for never.
+    /// Send it only to a chat whose [`Transcript::idle_sleep`] differs. The
+    /// app sends it by itself, so it is no use of the chat and leaves its
+    /// idle time running (revision 20).
+    SetIdleSleep {
+        minutes: u32,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
