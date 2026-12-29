@@ -65,13 +65,10 @@ impl Render for Pair {
 }
 
 fn shown_in(selectors: &[&'static str], cx: &mut VisualTestContext) -> usize {
-    let Some(shown) = selectors
+    selectors
         .iter()
         .position(|name| cx.debug_bounds(name).is_some())
-    else {
-        panic!("none of {selectors:?} is shown");
-    };
-    shown
+        .unwrap_or_else(|| panic!("no GIF frame visible among {selectors:?}"))
 }
 
 fn shown(cx: &mut VisualTestContext) -> usize {
@@ -87,9 +84,9 @@ fn wait(ms: u64, cx: &mut VisualTestContext) {
 }
 
 fn press_selector(selector: &'static str, cx: &mut VisualTestContext) {
-    let Some(button) = cx.debug_bounds(selector) else {
-        panic!("{selector} is not shown");
-    };
+    let button = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing GIF button {selector}"));
     cx.simulate_click(button.center(), Modifiers::default());
     cx.run_until_parked();
 }
