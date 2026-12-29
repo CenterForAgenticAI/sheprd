@@ -366,6 +366,13 @@ impl SheprdWindow {
     pub(crate) fn update_rail_merge(&mut self, cx: &mut Context<Self>) -> bool {
         let changed = self.rail_merge.actions.poll() | self.drive_auto_merge(cx);
         if self.rail_merge.actions.take_settled() {
+            // GitHub's own answer: every place showing it says merged now,
+            // not after the next read.
+            if let Some(outcome) = self.rail_merge.actions.outcome() {
+                for url in &outcome.merged_urls {
+                    self.menu.pr_cache.mark_merged(url);
+                }
+            }
             if let Some(url) = self.rail_merge.url.clone() {
                 let merged = self.rail_merge.actions.outcome().is_some();
                 let error = self.rail_merge.actions.error().map(Localize::localize);
