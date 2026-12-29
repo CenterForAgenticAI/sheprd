@@ -197,8 +197,7 @@ fn creating_a_sandbox_shows_progress_immediately_and_blocks_another_install(
             assert!(view.sheet.is_none());
             assert!(view.installing());
             assert_eq!(view.pending("install/").unwrap().label, "Preparing…");
-            view.ask_new_machine(None, window, cx);
-            view.choose_source(Source::Sandbox, window, cx);
+            view.ask_new_machine(Some(Source::Sandbox), window, cx);
             view.submit_sheet(window, cx);
             assert!(view.sheet.is_some());
         })
@@ -230,7 +229,8 @@ fn replacing_a_selected_sandbox_template_blocks_desktop_creation(cx: &mut TestAp
                 sandbox: true,
                 disk_bytes: 1,
             });
-            view.ask_new_machine(None, window, cx);
+            let template = crate::app::sheets::Source::from(&view.data.snapshot.images[0]);
+            view.ask_new_machine(Some(template), window, cx);
             view.data.snapshot.images[0].sandbox = false;
             view.submit_sheet(window, cx);
             assert!(view.sheet.is_some());

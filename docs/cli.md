@@ -813,6 +813,13 @@ install downloads a pinned base and kernel. Sandboxes share a read-only
 base, each with its own writable disk. They start offline. The root command
 agent uses a virtual socket. There is no desktop, clipboard or suspend.
 
+In Sheprd VM, choose **New sandbox** for a fresh base or a template.
+On the [sandbox page](screenshots/vm-sandboxes/sandbox-narrow.png),
+copy the command for that broker or adjust CPU and memory. Shut down
+the guest before saving a template.
+
+![New sandbox with a template and a fresh Linux base](screenshots/vm-sandboxes/new-sandbox.png)
+
 Start the broker with `sheprd-machine-broker service install` if needed.
 For a local command, use `--socket PATH` before the command separator `--`
 to choose a broker socket. With a fresh name and a trusted checkout, try

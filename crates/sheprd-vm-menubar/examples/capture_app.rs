@@ -86,8 +86,7 @@ mod capture {
                 view.page = Page::Machine("build".into());
             }),
             ("new-sandbox", WindowAppearance::Dark, |view, window, cx| {
-                view.ask_new_machine(None, window, cx);
-                view.choose_source(Source::Sandbox, window, cx);
+                view.ask_new_machine(Some(Source::Sandbox), window, cx);
             }),
             ("machine", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Machine("checkout-7f2a".into());

@@ -24,6 +24,14 @@ impl From<&ImageInfo> for Source {
 }
 
 impl Source {
+    pub(super) fn desktop(snapshot: &BrokerSnapshot) -> Self {
+        snapshot
+            .images
+            .iter()
+            .find(|image| !image.sandbox)
+            .map_or(Self::Ubuntu, Self::from)
+    }
+
     pub(super) fn sandbox(&self) -> bool {
         matches!(self, Self::Sandbox | Self::Image { sandbox: true, .. })
     }
@@ -102,6 +110,7 @@ mod tests {
                 name: "new".into()
             })
         );
+        assert_eq!(Source::desktop(&snapshot), Source::Ubuntu);
         let template = Source::from(&snapshot.images[0]);
         assert_eq!(
             template.action(&snapshot, "copy".into(), false, true),

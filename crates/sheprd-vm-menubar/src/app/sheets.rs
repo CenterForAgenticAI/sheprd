@@ -129,13 +129,7 @@ impl AppView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let source = source.unwrap_or_else(|| {
-            self.data
-                .snapshot
-                .images
-                .first()
-                .map_or(Source::Ubuntu, Source::from)
-        });
+        let source = source.unwrap_or_else(|| Source::desktop(&self.data.snapshot));
         let name = self.suggested(&source);
         let name = Self::field_with(name, window, cx);
         let sheet = Sheet::New {
@@ -636,6 +630,7 @@ impl AppView {
         let mut choices: Vec<(Source, &'static str, String, String)> = snapshot
             .images
             .iter()
+            .filter(|image| image.sandbox == source.sandbox())
             .map(|image| {
                 (
                     Source::from(image),
@@ -674,6 +669,7 @@ impl AppView {
             ),
         ]
         .into_iter()
+        .filter(|(choice, ..)| choice.sandbox() == source.sandbox())
         // Apple's terms allow it only on a Mac.
         .filter(|(choice, ..)| cfg!(target_os = "macos") || *choice != Source::Macos)
         {
