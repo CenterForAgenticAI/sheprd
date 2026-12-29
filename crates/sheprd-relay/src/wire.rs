@@ -25,6 +25,7 @@
 //! | Card | `0x23`, id (16), lifetime in seconds (2, big-endian, at most [`MAX_INVITATION_SECS`]), length (4, big-endian, 1 to [`MAX_CARD`]), PNG bytes |
 //! | Web shares | `0x24`, on (1: `0` or `1`) |
 //! | ACME challenge | `0x25`, length (1: `0` to clear, or 43), value |
+//! | Refusal notices | `0x26`, on (1: `0` or `1`) |
 //!
 //! Dial keys replace the whole set; sessions of a key no longer in it end
 //! at once. A pairing key works for one dial before it expires. An
@@ -40,6 +41,16 @@
 //! [`Status::Offline`], exactly as if no one listened, so a stranger who
 //! learns a route cannot tell whether its computer is online, and its dial
 //! never reaches the computer.
+//!
+//! **Refusal notices.** A listener that turned them on, on a relay whose
+//! `/v1/info` says `refusal_notices`, hears of those refused dials: the
+//! relay opens a stream that holds only [`REFUSED`], the refused key (33),
+//! and how many times this hour it was refused (4, big-endian), at the
+//! first refusal and at each doubling, for at most [`MAX_REFUSED_KEYS`]
+//! keys an hour. Only the route's own listener is told, and the relay
+//! logs none of it, so a stranger still learns nothing from the route,
+//! while the computer learns which device keeps trying with a key it
+//! dropped.
 //!
 //! For each accepted dial, the relay opens a stream to the listener that
 //! starts with [`INCOMING`] and the dialer's key (33), so the computer
@@ -75,6 +86,12 @@ pub const LISTEN_CONTEXT: &[u8] = b"sheprd-relay/listen/quic/v1\0";
 pub const DIAL_CONTEXT: &[u8] = b"sheprd-relay/dial/quic/v1\0";
 /// The first byte of a stream the relay opens to a listener.
 pub const INCOMING: u8 = 0x10;
+/// The first byte of a stream that tells a listener of refused dials.
+pub const REFUSED: u8 = 0x12;
+/// The bytes after [`REFUSED`]: the key, then the count.
+pub const REFUSED_LEN: usize = KEY_LEN + 4;
+/// The most refused keys a listener hears of in one hour.
+pub const MAX_REFUSED_KEYS: usize = 32;
 /// The most dial keys one listener may name: its paired devices.
 pub const MAX_DIAL_KEYS: usize = 64;
 /// The longest a pairing key may live.
@@ -121,6 +138,7 @@ const CARD: u8 = 0x23;
 const CARD_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 4;
 const WEB: u8 = 0x24;
 const ACME_TXT: u8 = 0x25;
+const REFUSALS: u8 = 0x26;
 const _: () = assert!(ACME_VALUE_LEN <= u8::MAX as usize);
 const PUBLISH_STATIC_HEADER: usize =
     1 + INVITATION_ID_LEN + 4 + DELETE_TOKEN_LEN + 4 + INVITATION_ID_LEN + 4 + 1;
@@ -202,6 +220,48 @@ pub enum Message {
     /// The DNS-01 value the relay serves for this listener's host, or
     /// `None` to stop serving one.
     AcmeTxt(Option<AcmeValue>),
+    /// Whether to hear of dials refused for a key not named.
+    Refusals(bool),
+}
+
+/// Dials the relay refused for `key`, a key the listener did not name:
+/// `count` this hour, as of this notice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Refused {
+    pub key: Key,
+    pub count: u32,
+}
+
+impl Refused {
+    /// The stream's whole header, [`REFUSED`] first.
+    #[must_use]
+    pub fn encode(&self) -> [u8; 1 + REFUSED_LEN] {
+        let mut bytes = [0; 1 + REFUSED_LEN];
+        bytes[0] = REFUSED;
+        bytes[1..=KEY_LEN].copy_from_slice(&self.key);
+        bytes[1 + KEY_LEN..].copy_from_slice(&self.count.to_be_bytes());
+        bytes
+    }
+
+    /// Reads the bytes after [`REFUSED`].
+    #[must_use]
+    pub fn decode(bytes: &[u8; REFUSED_LEN]) -> Self {
+        Self {
+            key: array(&bytes[..KEY_LEN]),
+            count: u32::from_be_bytes(array(&bytes[KEY_LEN..])),
+        }
+    }
+}
+
+/// A short, stable name for a dial key in a computer's own logs: the
+/// first eight base64url characters of its SHA-256. Enough to tell keys
+/// apart and match one a device shows, too few to stand in for it.
+#[must_use]
+pub fn key_fingerprint(key: &Key) -> String {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let mut text = URL_SAFE_NO_PAD.encode(Sha256::digest(key));
+    text.truncate(8);
+    text
 }
 
 /// Why bytes are not a request or message.
@@ -221,8 +281,8 @@ pub enum Malformed {
     StaticShare,
     /// A token longer than 255 bytes cannot be encoded.
     Token,
-    /// A web share flag other than 0 or 1, or an ACME value that is not
-    /// 43 base64url characters.
+    /// A web share or refusal notice flag other than 0 or 1, or an ACME
+    /// value that is not 43 base64url characters.
     Web,
 }
 
@@ -493,6 +553,7 @@ impl Message {
                 Ok(bytes)
             }
             Self::Web(on) => Ok(vec![WEB, u8::from(*on)]),
+            Self::Refusals(on) => Ok(vec![REFUSALS, u8::from(*on)]),
             Self::AcmeTxt(None) => Ok(vec![ACME_TXT, 0]),
             Self::AcmeTxt(Some(value)) => {
                 // 43 fits a byte: `ACME_VALUE_LEN` is checked above.
@@ -599,6 +660,12 @@ impl Message {
                 None => Ok(Parse::Need(2)),
                 Some(0) => Ok(Parse::Done(Self::Web(false), 2)),
                 Some(1) => Ok(Parse::Done(Self::Web(true), 2)),
+                Some(_) => Err(Malformed::Web),
+            },
+            REFUSALS => match bytes.get(1) {
+                None => Ok(Parse::Need(2)),
+                Some(0) => Ok(Parse::Done(Self::Refusals(false), 2)),
+                Some(1) => Ok(Parse::Done(Self::Refusals(true), 2)),
                 Some(_) => Err(Malformed::Web),
             },
             ACME_TXT => {

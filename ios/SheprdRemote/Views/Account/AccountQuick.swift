@@ -212,7 +212,7 @@ private struct UnreadTile: View {
     var mark: ([PaneKey]) -> Void
 
     var body: some View {
-        let unread = (model.fleet.chatItems.map(HomeRow.chat) + model.fleet.agentTerminals.map(HomeRow.agent))
+        let unread = (model.fleet.chatItems.nested().map(HomeRow.chat) + model.fleet.agentTerminals.map(HomeRow.agent))
             .compactMap(\.readTarget).filter(\.unread).map(\.key)
         QuickTile(title: "Mark All Read", value: unread.isEmpty ? "All read" : "\(unread.count) unread", symbol: "envelope.open") {
             mark(unread)
