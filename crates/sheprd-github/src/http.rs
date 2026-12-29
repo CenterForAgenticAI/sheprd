@@ -2,12 +2,12 @@
 //! headers, the GraphQL call, and the account-wide rate-limit cooldown. Remote
 //! diagnostics stay bounded so a hostile response cannot flood the UI.
 
-use super::{Result, Server, ServerToken, log};
-use crate::Error;
+use crate::{Error, Result, Server, ServerToken, log};
 use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, ExposeSecretMut, SecretBox as Secret, SecretString};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use sheprd_client::github_calls;
 use sheprd_updater::{quota_exhausted, rate_limit_reset};
 use std::{
     io::Read,
@@ -280,6 +280,9 @@ pub fn rest<T: DeserializeOwned>(
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("Authorization", authorization(&token.token)?)
             .call()
+            .inspect(|reply| {
+                crate::quota::log_rest(context, token, reply.status().as_u16(), reply.headers())
+            })
             .map_err(log::network(context))
     };
     let mut reply = read(&format!("{}{path}", token.server.rest_root()))?;
@@ -342,6 +345,7 @@ pub fn rest_put(
         .send(body.to_string().as_bytes())
         .map_err(log::network(context))?;
     let status = reply.status().as_u16();
+    crate::quota::log_rest(context, token, status, reply.headers());
     if matches!(status, 400 | 409 | 422) {
         log::http(context, status, reply.headers());
         let answer: Value = self::body(context, status, reply)?;
@@ -473,6 +477,11 @@ fn post(
     if context != crate::idle::ORGANIZATIONS {
         crate::idle::mark_used(&token.token);
     }
+    // The demo answers only the queries it knows.
+    let query = match crate::transport::installed() {
+        true => query.into(),
+        false => github_calls::metered(query),
+    };
     let payload = serde_json::json!({"query":query,"variables":variables});
     if let Some(transport) = crate::transport::transport() {
         let started = Instant::now();
@@ -517,9 +526,11 @@ fn post(
     // GraphQL reports failures with a 200, so the headers that explain them are
     // captured before the body consumes the response.
     crate::quota::record(&token.token, reply.headers());
+    let left = crate::quota::parse(reply.headers());
     let exchange = log::Exchange::new(reply.headers());
-    let result: Value = response(context, reply)?;
-    Ok((result, exchange))
+    let mut result: Result<Value> = response(context, reply);
+    crate::quota::log_call(context, token, left, &mut result);
+    Ok((result?, exchange))
 }
 
 /// GitHub's first error message, as display text. Remote text is untrusted:

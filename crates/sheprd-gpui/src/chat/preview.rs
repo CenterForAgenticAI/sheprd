@@ -142,6 +142,8 @@ impl Options {
                 | "pull-requests-ci"
                 | "pull-requests-ready"
                 | "pull-requests-auto"
+                | "pull-requests-getting-ready"
+                | "pull-requests-getting-ready-folded"
                 | "rail-panels"
                 | "rail-panels-checks"
                 | "rail-panels-checks-running"
@@ -552,6 +554,8 @@ fn install(
     if options.working {
         transcript.turn = Some(sheprd_chat_protocol::Turn {
             started_ms: super::now_ms().saturating_sub(12_000),
+            automated: false,
+            answered: false,
         });
     }
     if options.case == "tool-pane" {

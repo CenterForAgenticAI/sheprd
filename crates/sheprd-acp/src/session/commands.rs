@@ -14,6 +14,7 @@ use crate::session::{ConnId, Pending, Session, Update};
 /// A prompt ready for the agent, and what the transcript shows of it.
 #[derive(Debug)]
 pub(super) struct Outgoing {
+    pub(super) automated: bool,
     pub(super) blocks: Vec<wire::ContentBlock>,
     pub(super) files: usize,
     /// Who wrote it, when the person allowed a guest's prompt.
@@ -118,6 +119,7 @@ impl<R: FnMut(Update)> Session<R> {
                 endpoint,
                 key,
                 idle_only,
+                by_hand,
                 text,
             } => {
                 // No other command can run between this check and prompt().
@@ -146,7 +148,7 @@ impl<R: FnMut(Update)> Session<R> {
                 {
                     Err(Rejection::WatchBusy)
                 } else {
-                    self.prompt(id, text, vec![], None)
+                    self.prompt(id, text, vec![], (!by_hand).then(Origin::automation))
                 }
             }
             Command::DeliverPrompt {
@@ -217,6 +219,7 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id: target } => self.unqueue(id, target),
             Command::SendNow { id: target } => self.send_now(id, target),
+            Command::SteerIfReady { id: target } => self.steer_if_ready(id, target),
             Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
@@ -256,6 +259,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::UnwatchMemory
             | Command::WatchDisk { .. }
             | Command::UnwatchDisk) => self.watch_command(command),
+            Command::SetPrsReady { state, urls } => self.set_prs_ready(state, &urls),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
@@ -455,6 +459,9 @@ impl<R: FnMut(Update)> Session<R> {
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),
         ));
+        // An automation's prompt says nothing of where the person is.
+        let automated = origin.as_ref().is_some_and(|origin| origin.automated);
+        let origin = origin.filter(|_| !automated);
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         // An agent runs one of its slash commands only when the prompt
         // starts with it: the note and handoff wait for the next prompt.
@@ -538,6 +545,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.share_files(by_path, text);
         Some(Outgoing {
+            automated,
             blocks,
             files: attachments.len(),
             guest,
@@ -588,6 +596,7 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let Outgoing {
+            automated,
             blocks,
             files,
             guest,
@@ -597,6 +606,11 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         } = outgoing;
+        // What an automation's turn left running tells an automation.
+        let automated = automated
+            || (self.briefs.automated
+                && guest.is_none()
+                && sheprd_chat_protocol::Automatic::of(&shown).is_some());
         let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
@@ -638,6 +652,8 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(Change::Turn {
                 turn: Some(Turn {
                     started_ms: self.budget_start(),
+                    automated,
+                    answered: false,
                 }),
             });
             self.status(Status::Working);
@@ -788,6 +804,7 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::UnknownOption);
         }
         self.resolve(permission, Some(option));
+        self.person_answered();
         Ok(())
     }
 
@@ -807,7 +824,20 @@ impl<R: FnMut(Update)> Session<R> {
             .ok_or(Rejection::UnknownOption)?
             .check(&answers)?;
         self.resolve_answers(permission, answers);
+        self.person_answered();
         Ok(())
+    }
+
+    /// The person waits for the running turn now, whoever started it.
+    fn person_answered(&mut self) {
+        if let Some(turn) = self.transcript.turn.filter(|turn| !turn.answered) {
+            self.emit(Change::Turn {
+                turn: Some(Turn {
+                    answered: true,
+                    ..turn
+                }),
+            });
+        }
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {

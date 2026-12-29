@@ -30,6 +30,7 @@ internal class TransferLog(context: Context, private val scope: CoroutineScope) 
             is LiveEvent.HomeEvent -> "home"
             is LiveEvent.ChatSnapshotEvent -> "snapshot"
             is LiveEvent.ChatChanges -> "changes"
+            is LiveEvent.ChatRailEvent -> "rail"
             is LiveEvent.TermScreenEvent -> "terminal"
             else -> "other"
         }

@@ -4,8 +4,8 @@
 //! each. Every alias is still parsed and verified like a single lookup.
 
 use super::{
-    Input, Origin, Origins, Result,
-    fetch::{Ask, FIELDS, Head, NUMBER_QUERY, TIMEOUT, Target, target},
+    Input, Origin, Origins, PullRequest, Result,
+    fetch::{Ask, FIELDS, Head, LAYERS, NUMBER_QUERY, TIMEOUT, Target, target},
     parse::{current, is_default_head, moved_head},
     parse_graphql, parse_numbered,
 };
@@ -56,9 +56,15 @@ pub(super) struct Batch {
     /// Checkouts read by an account that was already paused, never asked,
     /// with that account's login.
     pub held: Vec<(Input, String)>,
-    /// The `owner/name` each checkout's pull requests are in, for every one
-    /// identified, whether or not GitHub answered.
-    pub repositories: Vec<(Input, String)>,
+    /// Where each checkout was routed, even when GitHub returned no PR.
+    pub routes: Vec<(Input, Route)>,
+}
+
+pub(super) struct Route {
+    /// Only github.com repositories receive webhook nudges.
+    pub repository: Option<String>,
+    /// The account that reads this checkout, including the Enterprise host.
+    pub account: String,
 }
 
 /// An account GitHub asked to wait, for how long, and the checkouts its
@@ -88,11 +94,6 @@ pub(super) fn fetch_batch(
         |input, deadline| target(input, origin, origins, deadline, &cancelled),
         &mut batch,
     );
-    batch.repositories = targets
-        .iter()
-        .filter(|(_, target)| !target.server.is_enterprise())
-        .map(|(input, target)| (input.clone(), format!("{}/{}", target.owner, target.repo)))
-        .collect();
     let (groups, unread) = by_token(targets, tokens);
     batch.found.extend(
         unread
@@ -100,6 +101,17 @@ pub(super) fn fetch_batch(
             .map(|input| (input, Err(super::Error::Origin.into()))),
     );
     for (login, token, targets) in groups {
+        batch.routes.extend(targets.iter().map(|(input, target)| {
+            let repository = (!target.server.is_enterprise())
+                .then(|| format!("{}/{}", target.owner, target.repo));
+            (
+                input.clone(),
+                Route {
+                    repository,
+                    account: login.clone(),
+                },
+            )
+        }));
         if paused.contains(&login) {
             batch
                 .held
@@ -108,16 +120,19 @@ pub(super) fn fetch_batch(
         }
         let inputs: Vec<Input> = targets.iter().map(|(input, _)| input.clone()).collect();
         let mut cooldown = None;
+        let request = |query: &str, variables, aliases: &[_], cooldown: &mut _| {
+            crate::graphql_aliases(
+                &token, query, variables, aliases, TIMEOUT, &cancelled, cooldown,
+            )
+        };
+        let before = batch.found.len();
         ask(
             targets,
-            |query, variables, aliases, cooldown| {
-                crate::graphql_aliases(
-                    &token, query, variables, aliases, TIMEOUT, &cancelled, cooldown,
-                )
-            },
+            request,
             |response, target, pause| answer_for(response, target, &token, &cancelled, pause),
             (&mut batch, &mut cooldown),
         );
+        read_layers(&mut batch.found[before..], request, &mut cooldown);
         if let Some(cooldown) = cooldown {
             batch.paused.push(Paused {
                 login,
@@ -251,6 +266,78 @@ pub(super) fn ask(
                 batch
                     .deferred
                     .extend(groups.drain(..).flatten().map(|(input, _)| input));
+            }
+        }
+    }
+}
+
+/// Reads the layers of the stacks `found` holds pull requests of, in one
+/// request for up to [`BATCH_LIMIT`] of them. When GitHub does not give them
+/// the stack stays without, which offers no merge (see `Verdict::Unread`).
+pub(super) fn read_layers(
+    found: &mut [(Input, Result)],
+    mut request: impl FnMut(
+        &str,
+        Value,
+        &[(String, String)],
+        &mut Option<Duration>,
+    ) -> crate::Result<Vec<crate::Result<Value>>>,
+    cooldown: &mut Option<Duration>,
+) {
+    let mut stacked: Vec<&mut PullRequest> = found
+        .iter_mut()
+        .filter_map(|(_, result)| result.as_mut().ok()?.as_mut())
+        .filter(|pr| pr.stack.is_some())
+        .collect();
+    for group in stacked.chunks_mut(BATCH_LIMIT) {
+        if cooldown.is_some() {
+            return;
+        }
+        let mut declarations = Vec::new();
+        let mut fields = String::new();
+        let mut variables = serde_json::Map::new();
+        let mut aliases = Vec::new();
+        for (index, pr) in group.iter().enumerate() {
+            // Ends in OWNER/REPO/pull/NUMBER, as the lookup verified.
+            let mut path = pr.url.rsplit('/').skip(2);
+            let (repo, owner) = (path.next(), path.next());
+            let (repo, owner) = (repo.unwrap_or_default(), owner.unwrap_or_default());
+            declarations.push(format!(
+                "$o{index}: String!, $r{index}: String!, $n{index}: Int!"
+            ));
+            variables.insert(format!("o{index}"), owner.into());
+            variables.insert(format!("r{index}"), repo.into());
+            variables.insert(format!("n{index}"), pr.number.into());
+            let _ = writeln!(
+                fields,
+                "  p{index}: repository(owner: $o{index}, name: $r{index}) {{ pullRequest(number: $n{index}) {{ stackEntry {{ position }} stack {{ number baseRefName size {LAYERS} }} }} }}"
+            );
+            aliases.push((format!("p{index}"), format!("{owner}/{repo}")));
+        }
+        let query = format!("query({}) {{\n{fields}}}", declarations.join(", "));
+        let mut pause = None;
+        let answers = request(&query, Value::Object(variables), &aliases, &mut pause);
+        hold(cooldown, pause);
+        let answers = match answers {
+            Ok(answers) => answers,
+            Err(error) => {
+                tracing::debug!(%error, "Cannot read stacks' layers");
+                continue;
+            }
+        };
+        for (pr, answer) in group.iter_mut().zip(answers) {
+            let Ok(mut answer) = answer else { continue };
+            let read = &mut answer["data"]["repository"]["pullRequest"];
+            let entry =
+                serde_json::from_value::<Option<super::stack::Entry>>(read["stackEntry"].take());
+            let stack = serde_json::from_value::<Option<super::Stack>>(read["stack"].take());
+            // It may have moved since the first request: its place comes
+            // with the layers, which have to agree on it.
+            if let (Ok(Some(entry)), Ok(Some(stack))) = (entry, stack)
+                && stack.places(pr.number, entry.position)
+            {
+                pr.stack = Some(stack);
+                pr.stack_entry = Some(entry);
             }
         }
     }

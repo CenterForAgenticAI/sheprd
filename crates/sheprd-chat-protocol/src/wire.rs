@@ -42,7 +42,10 @@ pub const VERSION: u32 = 1;
 /// Revision 20 adds sleeping agents: `Transcript::asleep`,
 /// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
 /// `Command::Wake`, and `Command::SetIdleSleep`.
-pub const REVISION: u32 = 20;
+/// Revision 21 adds the chat a worker still owes a report:
+/// `Transcript::reports_to` and `Change::ReportsTo`, which an earlier client
+/// may ask for with `reports`.
+pub const REVISION: u32 = 21;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -121,6 +124,11 @@ pub enum ClientMessage {
         /// its revision: the remote control daemon shows them on phones.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         viewed: bool,
+        /// Changes to [`Transcript::reports_to`] are sent to this client
+        /// whatever its revision: the remote control daemon reads them to
+        /// send one finished push once every worker has reported.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reports: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.
@@ -147,6 +155,10 @@ pub enum Command {
         endpoint: crate::EndpointId,
         key: String,
         idle_only: bool,
+        /// The person started the automation themselves. Older automation
+        /// daemons omit it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
         text: String,
     },
     /// Only sent to a program advertising Transcript::prompt_delivery_v1.
@@ -232,6 +244,12 @@ pub enum Command {
     /// Sends a queued prompt ahead of the others: into the running turn when
     /// the agent steers, else in place of it, as the turn is stopped.
     SendNow {
+        id: CommandId,
+    },
+    /// Try to steer a queued prompt into the current turn. Leave it queued
+    /// if that is not possible. A distinct command keeps older programs
+    /// from falling back to the interrupting behavior of `SendNow`.
+    SteerIfReady {
         id: CommandId,
     },
     /// Answers permission requests with their allow option from now on,
@@ -392,6 +410,15 @@ pub enum Command {
     UnwatchPullRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+    },
+    /// Shows the Get PRs ready panel ([`crate::prs_ready`]). Turning it on watches
+    /// the pull requests at `urls` and those the agent opened or pushed to;
+    /// ending it stops watching them. Programs before it, and static builds,
+    /// refuse it as [`Rejection::Unsupported`].
+    SetPrsReady {
+        state: crate::prs_ready::State,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        urls: Vec<String>,
     },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with

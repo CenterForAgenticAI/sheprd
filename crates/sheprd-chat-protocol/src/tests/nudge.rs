@@ -1,5 +1,5 @@
-use crate::nudge::{KEPT, Kind, LOOK_EVERY, Nudge, Reader, Target, publish};
-use std::time::Instant;
+use crate::nudge::{KEPT, Kind, LOOK_EVERY, Nudge, Reader, Target, coverage, publish};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn pull(number: u64) -> Nudge {
     Nudge::new("Org/App", Kind::PullRequest, Target::Pull(number)).unwrap()
@@ -84,5 +84,69 @@ fn a_nudge_says_what_it_is_about_and_refuses_odd_parts() {
         Target::Branch("x".repeat(256)),
     ] {
         assert!(Nudge::new("org/app", Kind::Review, target).is_none());
+    }
+}
+
+#[test]
+fn coverage_holds_only_while_it_is_kept_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    let ms = |at: Duration| u64::try_from(at.as_millis()).unwrap();
+    let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let mut reader = Reader::new(&dir);
+    let mut now = Instant::now();
+    let mut look = |reader: &mut Reader| {
+        now += LOOK_EVERY;
+        reader.poll(now);
+    };
+    look(&mut reader);
+    assert!(!reader.covers("org/app"), "nobody said so");
+
+    coverage::publish(&dir, ["Org/App".to_owned()], ms(clock)).unwrap();
+    look(&mut reader);
+    assert!(reader.covers("org/APP"));
+    assert!(reader.covers_pull("https://github.com/org/app/pull/7"));
+    assert!(!reader.covers("org/other"));
+
+    // Left behind by a daemon that stopped, or by a clock set back.
+    for at in [clock - coverage::LASTS, clock + coverage::LASTS] {
+        coverage::publish(&dir, ["org/app".to_owned()], ms(at)).unwrap();
+        look(&mut reader);
+        assert!(!reader.covers("org/app"));
+    }
+    coverage::publish(&dir, ["org/app".to_owned()], ms(clock)).unwrap();
+    look(&mut reader);
+    assert!(reader.covers("org/app"));
+    std::fs::write(dir.join("coverage.json"), "not json").unwrap();
+    look(&mut reader);
+    assert!(!reader.covers("org/app"));
+    assert!(!Reader::default().covers("org/app"));
+}
+
+#[test]
+fn replacements_with_the_same_size_and_timestamp_are_seen() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path();
+    let stamp = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let set_stamp = |name| {
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    };
+    let now = Instant::now();
+    let ms = crate::github_calls::now_ms();
+    let mut reader = Reader::new(dir);
+    for (index, repo) in ["org/one", "org/two"].into_iter().enumerate() {
+        coverage::publish(dir, [repo.to_owned()], ms).unwrap();
+        set_stamp("coverage.json");
+        // A full journal stays the same length as one entry replaces another.
+        publish(dir, (1..=KEPT).map(|_| pull(1)), ms + index as u64 * 100).unwrap();
+        set_stamp("journal.json");
+        let got = reader.poll(now + LOOK_EVERY * index as u32);
+        assert!(reader.covers(repo), "{repo}");
+        assert_eq!(got.len(), index * KEPT);
     }
 }

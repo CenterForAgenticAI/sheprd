@@ -20,6 +20,28 @@ Counts start at zero when a service starts; use `rate()` or `increase()`,
 which expect that. A scrape reads counters in memory and asks no database,
 host or provider, so every 15 to 30 seconds is fine.
 
+## Agent history without Prometheus
+
+The app's **Usage > Machines** page charts agents working and waiting for you,
+CPU and memory on every connected computer, over 1 hour to 90 days, with
+nothing to set up. `sheprd metrics` prints the same.
+
+The Sheprd remote control service on each computer takes a reading every five
+seconds, also while the app is closed. It keeps each minute for a day in
+`metrics-minutes.jsonl` and each half hour for about 90 days in
+`metrics-history.json`, in its state directory. A service started with another
+`--state-dir` is found too. They hold counts and a random
+ID for the computer, no name, path or command. The app reads them over the
+connection it already has, once a minute while the page shows. A computer whose
+Sheprd is older, or whose remote control service never ran, says so in its row.
+A cloud machine is asked through its provider's command, every five
+minutes while it is connected and the page shows. From 24 hours up, CPU and
+memory are each half hour's busy peak, without its briefest 5%.
+A Windows computer leaves out agents in its WSL distributions: each one is a
+device of its own, whose service records them.
+A device reached by a socket path (`--socket`) has no history: the socket may
+lead to any computer.
+
 ## Turning it on
 
 ### App

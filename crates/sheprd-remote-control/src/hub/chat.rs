@@ -29,12 +29,15 @@ use tokio::sync::{broadcast, oneshot};
 
 mod continuation;
 mod first_prompt;
+mod managed;
+pub(crate) mod rail;
 
 pub(crate) use first_prompt::FirstPrompt;
 
-/// Revision 8 adds private history replies. Keep projecting guest names
-/// and handoffs for phones that still read revision 4.
-const PHONE_REVISION: u32 = 8;
+/// Revision 15 adds the right pane's panels, which stay out of the phones'
+/// transcript ([`rail`]). Keep projecting guest names and handoffs for
+/// phones that still read revision 4.
+const PHONE_REVISION: u32 = 15;
 
 enum Reply {
     Ack(Option<Rejection>),
@@ -67,6 +70,8 @@ pub(crate) enum Event {
         change: Arc<sheprd_chat_protocol::Change>,
         cursor: Cursor,
     },
+    /// The right pane's panels changed ([`Chat::rail`]).
+    Rail,
     /// The program became reachable, or stopped being.
     Connection,
     /// The row's summary started, arrived, or failed; only lists redraw.
@@ -87,6 +92,8 @@ pub(crate) struct Summary {
     pub(crate) creator_thread: Option<sheprd_chat_protocol::thread::CreatorThread>,
     /// Older programs only know the outer turn that owns the Live Activity.
     pub(crate) coordinator: Option<String>,
+    /// Another agent started it and wrote its every prompt so far.
+    pub(crate) managed: bool,
     pub(crate) failed_tests: Option<u64>,
     /// Only the writer that confirmed a cursor can accept a targeted prompt.
     pub(crate) epoch: Option<uuid::Uuid>,
@@ -164,8 +171,13 @@ impl PushGate {
 struct State {
     push_gate: PushGate,
     thread: Option<sheprd_chat_protocol::thread::Thread>,
+    /// The chat that waits for this one's report. Phones are not told.
+    reports_to: Option<String>,
     cursor: Option<Cursor>,
     transcript: Transcript,
+    /// Only the panels are ever set, so the protocol's own rules apply
+    /// changes to them.
+    rail: Transcript,
     connected: bool,
     // The cached cursor survives a disconnect for replay. Welcome carries
     // no epoch, so only a cursor received on this writer can guard a send.
@@ -420,7 +432,8 @@ impl Chat {
             coordinator: transcript
                 .delegated_brief()
                 .map(|(owner, _)| owner.endpoint.chat_target()),
-            failed_tests: crate::control::recommendations::failed_tests(transcript),
+            managed: managed::managed(transcript),
+            failed_tests: crate::control::recommendations::failed_tests(&state.rail),
             epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,
             thread_id: state.thread.as_ref().map(|thread| thread.id),
@@ -596,6 +609,7 @@ impl Chat {
             initial_tail: 0,
             lazy_media: false,
             viewed: true,
+            reports: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())
@@ -653,6 +667,9 @@ impl Chat {
                         state.cursor = None;
                         return false;
                     }
+                    let mut transcript = std::mem::take(&mut state.transcript);
+                    state.phone_snapshot(&mut transcript);
+                    state.transcript = transcript;
                     state.confirm(delta.cursor);
                     Arc::new(state.transcript.clone())
                 };
@@ -666,6 +683,7 @@ impl Chat {
                 true
             }
             ServerMessage::Change { change, cursor } => {
+                let to_rail = rail::changes_rail(&change);
                 let change = {
                     let mut state = lock(&self.state);
                     if state.cursor.is_none_or(|known| known.epoch != cursor.epoch) {
@@ -682,6 +700,9 @@ impl Chat {
                     Arc::new(change)
                 };
                 self.publish(Event::Change { change, cursor }, all);
+                if to_rail {
+                    self.publish(Event::Rail, all);
+                }
                 true
             }
             // History precedes its Ack. Only the requesting phone gets the

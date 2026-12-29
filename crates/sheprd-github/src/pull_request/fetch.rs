@@ -16,19 +16,30 @@ use std::{
 
 pub(super) const OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
 pub(super) const TIMEOUT: Duration = Duration::from_secs(15);
-/// Every field a lookup reads, shared by both queries as a GraphQL fragment.
-macro_rules! fields {
+/// A stack's layers. GitHub prices a query by how many nodes it may return,
+/// and these multiply with every pull request asked about, so only a lookup of
+/// one, or of those known to be in a stack, reads them.
+macro_rules! layers {
     () => {
-        r#"
+        "entries(first: 16) { nodes { position pullRequest {
+    number title state isDraft mergeStateStatus reviewDecision headRefOid
+    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  } } }"
+    };
+}
+/// Every field a lookup reads, shared by both queries as a GraphQL fragment.
+/// `$layers` is what it reads of a stack besides its size.
+macro_rules! fields {
+    ($layers:expr) => {
+        concat!(r#"
 fragment PullRequestFields on PullRequest {
   id number url title state isDraft headRefName headRefOid baseRefName additions deletions
   changedFiles updatedAt mergeStateStatus reviewDecision isInMergeQueue isCrossRepository
   headRepositoryOwner { login } headRepository { name }
   stackEntry { position }
-  stack { number baseRefName size entries(first: 16) { nodes { position pullRequest {
-    number title state isDraft mergeStateStatus reviewDecision headRefOid
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  } } } }
+  stack { number baseRefName size "#,
+        $layers,
+        r#" }
   mergeQueueEntry { state position estimatedTimeToMerge } isMergeQueueEnabled
   comments { totalCount }
   reviewThreads(first: 100) { totalCount pageInfo { hasNextPage } nodes { isResolved comments { totalCount } } }
@@ -39,10 +50,13 @@ fragment PullRequestFields on PullRequest {
     }
   } } } }
 }"#
+        )
     };
 }
-/// The fields a lookup reads of each pull request, for batched queries.
-pub(super) const FIELDS: &str = fields!();
+/// The fields a lookup reads of each pull request, for batched queries: all
+/// but a stack's [`LAYERS`].
+pub(super) const FIELDS: &str = fields!("");
+pub(super) const LAYERS: &str = layers!();
 /// A fork's pull request, by the number its local `pr/<number>` branch names.
 pub(super) const NUMBER_QUERY: &str = concat!(
     r#"query($owner: String!, $repo: String!, $number: Int!) {
@@ -51,7 +65,7 @@ pub(super) const NUMBER_QUERY: &str = concat!(
     pullRequest(number: $number) { ...PullRequestFields }
   }
 }"#,
-    fields!()
+    fields!(layers!())
 );
 
 /// How long a remote repository's origin is trusted before SSH reads it again.

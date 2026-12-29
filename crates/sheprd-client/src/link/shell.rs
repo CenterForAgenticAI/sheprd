@@ -4,7 +4,8 @@
 
 use super::{CallLimits, Error, Link, Via, valid_name};
 use crate::{
-    RemoteHost, ScriptHost, ScriptLimits, SshLane, run_script, run_script_command, shell_quote,
+    RemoteHost, ScriptHost, ScriptLimits, SshLane, run_script, run_script_command,
+    script::run_powershell, shell_quote, ssh::powershell::rejected_posix,
 };
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
@@ -70,6 +71,34 @@ const MISSING: i32 = 127;
 /// once the call ran, with the answer or the refusal in its reply.
 const TOO_OLD: i32 = 2;
 
+/// [`MISSING`] from [`windows_script`], apart from [`NO_SHELL`].
+const WINDOWS_MISSING: i32 = 44;
+/// A host with neither a working `/bin/sh` nor `powershell.exe`.
+const NO_SHELL: i32 = 127;
+
+fn exit(error: &crate::Error) -> Option<i32> {
+    match error {
+        crate::Error::ScriptExit { status, .. } => status.code(),
+        _ => None,
+    }
+}
+
+/// Whether an SSH host's shell could not run `/bin/sh`, as Windows' cannot.
+fn may_be_windows(error: &crate::Error) -> bool {
+    let code = exit(error);
+    code != Some(TOO_OLD) && rejected_posix(code)
+}
+
+/// [`ShellLink::script`] for a Windows host, whose `sheprd-remote-control` is
+/// on PATH or where the installer puts it. `Start-Process` hands it the
+/// session's own streams, so PowerShell reads neither request nor reply.
+fn windows_script(name: &str) -> String {
+    format!(
+        // i18n: data
+        "$names = 'sheprd-remote-control.exe', 'herdr-remote-control.exe'; $path = $null; foreach ($name in $names) {{ $found = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($null -ne $found) {{ $path = $found.Source; break }}; $installed = Join-Path $env:LOCALAPPDATA \"Programs\\Herdr UI\\$name\"; if (Test-Path -LiteralPath $installed -PathType Leaf) {{ $path = $installed; break }} }}; if ($null -eq $path) {{ exit {WINDOWS_MISSING} }}; $process = Start-Process -FilePath $path -ArgumentList 'call {name}' -NoNewWindow -PassThru -ErrorAction Stop; $null = $process.Handle; $process.WaitForExit(); exit $process.ExitCode"
+    )
+}
+
 /// A host reached through a shell.
 #[derive(Clone, Debug)]
 pub struct ShellLink {
@@ -103,14 +132,41 @@ impl ShellLink {
     }
 
     fn script(&self, name: &str) -> String {
-        let find = match &self.program {
-            Some(program) => format!("program={}\n", shell_quote(&program.to_string_lossy())),
-            None => crate::find_remote_control!().to_owned(),
-        };
-        format!(
-            "{find}[ -x \"$program\" ] || exit {MISSING}\nexec \"$program\" call {}\n",
-            shell_quote(name)
-        )
+        match &self.program {
+            Some(program) => call_script(
+                &format!("program={}\n", shell_quote(&program.to_string_lossy())),
+                name,
+            ),
+            None => call_script(crate::find_remote_control!(), name),
+        }
+    }
+}
+
+/// The `sh` script that calls `name` on the program `find` sets.
+pub(super) fn call_script(find: &str, name: &str) -> String {
+    format!(
+        "{find}[ -x \"$program\" ] || exit {MISSING}\nexec \"$program\" call {}\n",
+        shell_quote(name)
+    )
+}
+
+/// What a call script's end means, `reply` being what it wrote.
+pub(super) fn outcome(ran: crate::Result<u64>, reply: Vec<u8>) -> Result<Vec<u8>, Error> {
+    match ran {
+        Ok(_) => Ok(reply),
+        // Even a partial reply means a write may have started. Only
+        // interpret a shell exit as a missing program before any reply.
+        Err(crate::Error::ScriptExit { status, .. })
+            if matches!(status.code(), Some(MISSING | WINDOWS_MISSING)) && reply.is_empty() =>
+        {
+            Err(Error::NoRemoteControl)
+        }
+        Err(crate::Error::ScriptExit { status, .. })
+            if status.code() == Some(TOO_OLD) && reply.is_empty() =>
+        {
+            Err(Error::TooOld)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -139,41 +195,49 @@ impl Link for ShellLink {
                 run_script_command(command, request, &mut reply, limits, &cancelled)
             }
             (host, _) => {
-                let host = match host {
+                let script_host = match host {
                     None => ScriptHost::Local,
                     Some(RemoteHost::Ssh(target)) => ScriptHost::Ssh(target, SshLane::Quick),
                     Some(RemoteHost::Wsl(distro)) => ScriptHost::Wsl(distro),
                 };
-                run_script(
-                    host,
+                let ran = run_script(
+                    script_host,
                     &self.script(name),
                     request,
                     &mut reply,
                     limits,
                     &cancelled,
-                )
+                );
+                match (host, ran) {
+                    (Some(RemoteHost::Ssh(target)), Err(error))
+                        if reply.is_empty() && may_be_windows(&error) =>
+                    {
+                        let ran = run_powershell(
+                            target,
+                            SshLane::Quick,
+                            &windows_script(name),
+                            request,
+                            &mut reply,
+                            limits,
+                            &cancelled,
+                        );
+                        // No PowerShell either: the first failure tells more.
+                        match ran {
+                            Err(second) if exit(&second) == Some(NO_SHELL) => Err(error),
+                            ran => ran,
+                        }
+                    }
+                    (_, ran) => ran,
+                }
             }
         };
         match ran {
-            Ok(_) => Ok(reply),
-            // Even a partial reply means a write may have started. Only
-            // interpret a shell exit as a missing program before any reply.
-            Err(crate::Error::ScriptExit { status, .. })
-                if status.code() == Some(MISSING) && reply.is_empty() =>
-            {
-                Err(Error::NoRemoteControl)
-            }
             Err(crate::Error::ScriptSpawn(error))
                 if error.kind() == std::io::ErrorKind::NotFound =>
             {
                 Err(Error::NoRemoteControl)
             }
-            Err(crate::Error::ScriptExit { status, .. })
-                if status.code() == Some(TOO_OLD) && reply.is_empty() =>
-            {
-                Err(Error::TooOld)
-            }
-            Err(error) => Err(error.into()),
+            ran => outcome(ran, reply),
         }
     }
 }
@@ -193,3 +257,7 @@ fn local_command(program: Option<&std::path::Path>, name: &str) -> Option<std::p
     command.args(["call", name]);
     Some(command)
 }
+
+#[cfg(test)]
+#[path = "shell_tests.rs"]
+mod tests;

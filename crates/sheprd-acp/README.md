@@ -802,6 +802,18 @@ volume holding the chat's folder (`watch/disk.rs`,
 a thread of its own, so a network volume that stopped answering cannot block
 the chat.
 
+### The Get PRs ready panel
+
+`sheprd chat rail prs-ready` (`Command::SetPrsReady`, `session/prs_ready.rs`) pins
+a panel of the pull requests the chat watches. The facts come from the watches
+(`watch/standing.rs`); `prs_ready.luau` in `sheprd-automation` lays them out,
+and runs again only when one changes. A panel an agent puts in its place is
+replaced on the next look; removing it ends the work and its watches. Ending
+it as stopped also takes the watches' news out of queued prompts
+(`session/briefs/gathered.rs`). Restarting the chat
+program ends it, as it does the watches. Static musl builds have no Luau and
+answer `Unsupported`.
+
 ### Watched pull requests wake the agent
 
 A chat watches each pull request its agent creates or pushes to, and any it
@@ -827,6 +839,11 @@ tokens; only the update is a prompt.
 - Greptile editing a comment it already posted, which is how it reports a new
   review, wakes the agent after the same 20 seconds, with the confidence score
   the comment gives. Only Greptile's own bot accounts count.
+- When the last open conversation among the latest 100 review threads is
+  resolved without a reply, the agent wakes only if a trusted reviewer or
+  known review bot opened it. Sheprd checks the first comment's author on
+  both looks. Other threads still count in the rail. Deleting a thread or
+  pushing it out of that window cannot trigger the update.
 - The first look only learns where the pull request stands. It also goes back
   through up to 1,000 older comments, a hundred a query, to find Greptile's;
   later looks ask for those by id, and search again only when one was deleted.

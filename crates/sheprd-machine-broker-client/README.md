@@ -43,3 +43,18 @@ These are names, never paths, and grant nothing.
 macOS on its disk. `update_settings` changes what agents may do. The broker
 refuses all of these to an owner that is not `OwnerKind::Human`, but it cannot
 check what a program of the same user says it is.
+
+## Restart after an update
+
+On macOS and Linux, Sheprd checks the installed service's executable, socket
+and process ID before restarting an older release. A dedicated local client
+sends `PrepareRestart` and keeps the connection open after `RestartReady`.
+The broker refuses a handoff during a request, lease, install, pending deletion
+or a broker-owned Linux guest's lifetime. During handoff new requests get
+`Busy`. Closing the connection cancels the reservation. It expires after 30
+seconds if the caller stalls.
+
+A broker predating this protocol needs one manual restart. When leases,
+installs and Linux guests have stopped, run `sheprd-machine-broker service
+restart` for the installed service, or quit and reopen the menu bar app for
+its embedded broker. The manual command unconditionally ends all leases.

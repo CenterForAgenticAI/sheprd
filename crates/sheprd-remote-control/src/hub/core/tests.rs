@@ -74,16 +74,19 @@ fn connectivity_is_the_union_of_the_two_sources() {
 }
 
 #[test]
-fn merge_counts_working_agents_from_both_sources() {
+fn merge_counts_working_and_waiting_agents_from_both_sources() {
     let daemon = Layout {
         working: 2,
+        waiting: 1,
         ..Layout::default()
     };
     let core = Layout {
         working: 3,
+        waiting: 4,
         ..Layout::default()
     };
-    assert_eq!(merge(&daemon, &core).working, 5);
+    let merged = merge(&daemon, &core);
+    assert_eq!((merged.working, merged.waiting), (5, 5));
 }
 
 #[test]

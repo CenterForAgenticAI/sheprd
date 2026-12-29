@@ -406,6 +406,7 @@ async fn info(State(shared): State<Shared>) -> Json<ServerInfo> {
             listen_token: shared.hub.access.requires_token(),
             protocol: PROTOCOL,
             quic: shared.quic.clone(),
+            refusal_notices: shared.quic.is_some(),
             // The major and minor version only: enough for a client to tell
             // what it talks to, not an exact build to look up flaws for.
             version: concat!(

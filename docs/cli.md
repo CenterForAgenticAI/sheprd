@@ -328,7 +328,7 @@ that chat.
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
 | `chat pr comments URL [--outside]` | Print the open comments and reviews on a pull request, oldest first and quoted, by people the project trusts and known review bots, for an agent to read instead of `gh pr view --comments`. Everyone else's are counted, not shown; `--outside` prints those instead, for when the person asks (see [Whose comments reach the agent](#whose-comments-reach-the-agent)). Reads GitHub with `gh`, so it works outside a chat. `--json` returns `url`, `comments` (each with `kind`, `author`, `verdict`, `path`, `line`, `created_at`, `url`, `body`, `quotes`, and `cut`), `outside`, `withheld`, `resolved_threads`, and `truncated`. Exits 4 when there are none, 5 when GitHub shows no such pull request, 7 when it takes over 30 seconds, and 2 for an address that is not a GitHub pull request |
 | `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand and how many comments from outside the project it was not told of (`outside` in `--json`), and the CPU use, memory use, and disk space it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the computer](#waiting-for-the-computer)) |
-| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a conflict, on a review or comment by someone the project trusts, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
+| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a conflict, on a review or comment by someone the project trusts, when Greptile edits its review comment, when the last open review conversation is resolved and a trusted reviewer opened it, and when the pull request merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
 | `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the computer](#waiting-for-the-computer)) |
 | `chat watch memory --below PERCENT [--for DURATION]` | The same for the share of memory in use on that computer, not counting caches it can drop. A chat can wait for both, each with its own prompt |
 | `chat watch disk --free SIZE` | Wake the chat's agent with one prompt when at least `SIZE` (`50GB`, `1TB`) is free on the volume holding the chat's folder. A new one replaces the chat's earlier one. Exits 2 for a value out of range |
@@ -337,6 +337,8 @@ that chat.
 | `chat rail add ID --title TEXT [PARTS] [TARGET]` | Add a panel built from flags, such as `--progress 3/5` and `--button "Fix=send:Fix the build"`, or replace the one with that ID. Exits 2 for a panel that is not valid, and 5 when no running chat is in the pane |
 | `chat rail add JSON\|-\|@FILE [TARGET]` | The same from panel JSON, given as text, on standard input (`-`), or in a file. `upsert` and `set` are other names for `add` |
 | `chat rail remove ID [TARGET]` | Remove a panel |
+| `chat rail prs-ready [on] [URL...] [--pane ID]` | Pin the **Get PRs ready** panel in your chat's right sidebar, and watch its pull requests: those the agent opened or pushed to, those already watched, and each `URL` (see [The Get PRs ready panel](#the-get-prs-ready-panel)) |
+| `chat rail prs-ready done\|stop [--pane ID]` | End it and stop watching its pull requests: `done` leaves a Merge button for each open one, `stop` marks the panel stopped |
 | `chat rail run [--name NAME] [--id ID] [--title TITLE] [--worktree] -- COMMAND...` | Run a test command and show it live in a right-sidebar panel (`tests` unless `--id` names another): a row per `NAME` (the command itself by default) with a progress bar while it runs, then green or red, and a row for each test that failed. Runs naming the same panel share it, side by side or in turn. Counts come from cargo test, cargo-nextest, pytest, swift test, `go test -v`, Gradle, Jest, and Vitest; any other command shows as running, then passed or failed by its exit status. Output passes through unchanged (to standard error with `--json`), and it exits with the command's own status, or 127 when the command cannot start, even when the panel cannot be shown. Stopping it (Ctrl+C, SIGTERM) stops the command and the processes it started. The command gets no terminal input. `--worktree` shares the panel with every chat tab of the worktree and works outside a chat |
 | `chat voice [on\|off\|toggle] [--pane ID]` | Open voice mode over the chat in your pane (or ID, else the focused one), or end it (default: toggle): it listens on the microphone, sends what the person says as a spoken prompt once they pause, and reads the answer aloud (see [Voice mode](rich-chat.md#voice-mode)). Needs a transcription provider in Settings > Voice; without one, voice mode opens and asks for it. Exits 5 when the pane shows no chat that takes prompts |
 | `chat show\|hide\|toggle [--pane ID]` | Show the native chat view over your pane (or ID, else the focused one), or its terminal |
@@ -388,6 +390,7 @@ not take it either.
 | `pr create` | Open the Git popup on Create pull request for your focused local checkout. A core terminal must itself be the focused pane, not just share its workspace. The user confirms with F6 then Enter or a click. Changing checkouts cancels the action. Only then does the existing native action push the branch and create the pull request using Sheprd's GitHub sign-in, with the latest commit's subject as its title. No `gh` login or exported token is needed. The command returns when the popup opens, not when a pull request is created; follow with `pr status` after confirmation. Exits 1 when signed out, not focused, already open, or still checking the checkout, 6 while another menu, dialog, or Git operation is open, 8 for unsupported remote/non-Git checkouts |
 | `pr merge` | Open the Git popup's merge dialog for your branch's pull request, which must be your focused workspace's. On a GitHub stack it lands the open pull requests below it too, bottom first, through GitHub's asynchronous merge API. The user picks the method and confirms with F6 then Enter or a click. Escape cancels. Exits 1 with the reason when it is not open, a draft, already queued, or its stack is blocked (`The stack cannot merge yet: #1362 is checks failed`), 6 while a menu or dialog is open |
 | `pr queue add\|remove` | Open the confirmation that adds your branch's pull request (with the open layers of its stack below it) to its base branch's merge queue, or takes it out; the user confirms there. Exits 1 when the branch has no merge queue, or the pull request is already in it or not in it |
+| `pr calls [--hours N]` | What the app, chats, automations, and phone daemon on this computer asked of GitHub in the last hour, or the last N (up to 168), by program and feature: points, calls, and refusals, costliest first. Read from this computer's own log, so Sheprd need not run. Computers share an account's points but not a log: run it on each. Exits 4 when nothing was logged. |
 | `pr quota` | Last reported GraphQL points used, limit, and remaining, plus rate-limit retry delays for the window's GitHub accounts. `--json` returns records merged by login: known observations are preferred, then the latest reset window and greatest usage within it; retry delays retain the longest pause. Usage is never summed across credentials. Unavailable quotas are `null`. No network request is made. |
 | `pr review [URL] [--service ID] [--branch BRANCH]` | Queue an asynchronous review (`trigger_code_review`) for `URL` (a GitHub pull request or GitLab merge request URL; Sheprd need not run) or for your workspace branch's active pull request, on review service `ID` or on every enabled one that is signed in and offers reviews (Settings → Providers → Review services). `--branch` overrides the repository default branch (defaults to the PR base branch or `main`). Prints each service's answer; exits 1 when every one failed |
 | `pr greptile [URL] [--branch BRANCH]` | `pr review --service greptile`, its name from before review services |
@@ -399,6 +402,7 @@ not take it either.
 | `ports resume PORT` | Resume (SIGCONT) the paused processes listening on `PORT` of this computer; exits 5 when none is paused |
 | `usage`, `system` | Plan usage and load of the selected host: CPU, memory, disk, uptime, and its GPU and video memory when it has one and `show_gpu_load` or `show_sidebar_gpu_load` is on |
 | `capacity [--range 24h\|7d\|30d\|90d]` | Each device's CPU and memory over the range (default `30d`) from the capacity history Sheprd records while it runs, as the Usage section's Machines page shows it: one step every 30 minutes, 4 hours, a day, or 2 days, each its busiest half hour (`null` where nothing was recorded), the range's busy peak, and a verdict (`collecting`, `headroom`, `tight`, `upgrade`) with its reason. Exits 4 when no device has a host to sample |
+| `metrics [--range 1h\|6h\|24h\|7d\|30d\|90d]` | Agents working and waiting for you over the range (default `24h`) on every machine together, then each host's agents, CPU and memory, as the Usage section's Machines page shows them: one step every minute, 5 or 30 minutes, 4 hours, a day, or 2 days, each its busiest moment (`null` where nothing was recorded); from `24h` up, CPU and memory leave out their briefest 5%, as `capacity` does, and the total adds up each machine's own peak in the step. Each host's Sheprd remote control service records its own, also while the app is closed (see [Agent history](metrics.md#agent-history-without-prometheus)). Asks the connected hosts and waits up to 25 seconds; a machine reached under two names counts once (`same_as` in `--json`). `fault` is `outdated` for a host whose Sheprd is too old or has no such service, `unrecorded` when the service never ran, `unidentified` for a device reached by a socket path (`--socket`), which may lead to any computer, `failed` when it could not be read. Exits 4 when no host has a history |
 | `usage pick` | Shows which agent the tab strip’s Agent button would start now and why it would replace the last agent. Set `chat.usage_suggestions` to `false` to keep the last agent when available and hide switch suggestions in the composer. Lists each installed agent's room (`ample`, `unknown`, `tight`, `spent`) with its use, reset, and when it runs out at its pace, as the status bar last read them; reads nothing itself. Exits 4 when no agent can start (see [Choosing the agent](rich-chat.md#choosing-the-agent)) |
 | `security` | Private vulnerability reports in triage (titles and metadata only, never their descriptions) and open Dependabot alerts of the github.com repositories the window's workspaces hold, most severe first, as the Security section last read them. Exits 4 when there are none |
 | `security open REPOSITORY ALERT\|GHSA` | Show alert `ALERT` (its number) or private report `GHSA` (its GHSA ID) of `REPOSITORY` (`owner/name`) in the Security section, beside its list: the fix, the advisory, and the dependency for an alert; the report, its advisory draft, and its conversation for a report. Only items the section lists open; nothing on GitHub changes |
@@ -1952,6 +1956,9 @@ agent with a prompt instead of having the person ask for an update:
   Greptile edits a comment it already posted (how it reports a new review of
   the same pull request, told with its confidence score), or the branch
   starts to conflict, gathered for 20 seconds;
+- when the last open conversation among the latest 100 review threads is
+  resolved, if a trusted reviewer or known review bot opened it. Other
+  conversations still count in the rail but resolving them sends no prompt;
 - at once, when every check of the head commit is done (with how many
   failed), and when the pull request merges or closes.
 
@@ -1961,7 +1968,8 @@ checks run and for ten minutes after the agent pushes or comments, as with
 `@greptileai review`, every two minutes after, which spends none of the
 agent's tokens; the side rail lists each watch under **Watching**. The prompt
 says that the person did not write it, and gathers with others while the
-agent works. It names no check, no account but known review bots', and a score
+agent works. The turn it wakes sends paired phones no finished notification
+unless the person wrote or answered something in it too. It names no check, no account but known review bots', and a score
 is only a digit, so nobody who writes a repository's workflows or comments on
 it words the agent's prompt; the agent reads them with
 `sheprd chat pr comments URL`. A watch ends at a merge or
@@ -2097,6 +2105,49 @@ echo '{"id":"size","title":"Bundle","body":[
   {"type":"grid","items":[{"label":"app.js","value":"412 KB","delta":"+3%","tone":"warning"}]}
 ]}' | sheprd chat rail add - --cwd .
 ```
+
+### The Get PRs ready panel
+
+An agent asked to keep pull requests going until they are ready, as the
+**Get PRs ready** text shortcut does, shows that it does with one command:
+
+```sh
+sheprd chat rail prs-ready                                   # the chat's own
+sheprd chat rail prs-ready https://github.com/OWNER/REPO/pull/7
+sheprd chat rail prs-ready done
+sheprd chat rail prs-ready stop
+```
+
+The panel lists each pull request with its CI, review, and conflicts, a
+progress bar of those ready, and **Stop**, which asks the agent to
+stop. A script that ships with Sheprd
+(`crates/sheprd-automation/src/prs_ready.luau`) lays it out, so it looks the same
+whichever agent runs it. The chat program redraws it as it watches the pull
+requests, without a turn of the agent's. A pull request the agent opens
+meanwhile joins it.
+
+It watches up to 16 pull requests: each `URL` first, then the newest of the
+chat's own. Without room for every `URL`, or for its panels in the sidebar, the
+command fails and changes nothing. A `URL` already merged or closed shows as
+such; the chat's own that were over before are left out.
+
+Stopping it or removing its panel ends the watches, including any that started
+since the panel last updated. Sheprd removes pending pull request news from
+the queue but keeps any prompt you edited, even if you only attached a file.
+The panel also shows **Stopped** when the last watch expires, such as after
+a day without a push.
+
+A pull request counts as ready when all its checks passed, it has no conflicts,
+nobody requested changes, no review conversation is open, and a review bot that scores it gave 5/5. The score
+is the last one given, which may be for an earlier commit. One that only needs
+a person's approval counts as ready, and says so.
+
+On the desktop, the card of the branch's pull request under **Pull requests**
+starts, shows, and stops the same work, so the panel stays out of the rail
+until it is done.
+
+The static chat program that Sheprd copies to machines of another platform has
+no script engine and refuses the command.
 
 ## Recovering a kept Herdr 2 chat
 

@@ -1,23 +1,15 @@
 use super::{ops::Capabilities, *};
-use std::{
-    io::Write as _,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// A stand-in `sheprd-remote-control` that answers with `body`, run with
 /// its arguments and standard input saved beside it.
 fn fake(dir: &Path, body: &str) -> PathBuf {
     let path = dir.join("sheprd-remote-control");
-    let mut file = std::fs::File::create(&path).unwrap();
-    writeln!(
-        file,
-        "#!/bin/sh\nprintf '%s ' \"$@\" > {dir}/args\ncat > {dir}/input\n{body}",
+    let script = format!(
+        "#!/bin/sh\nprintf '%s ' \"$@\" > {dir}/args\ncat > {dir}/input\n{body}\n",
         dir = dir.display()
-    )
-    .unwrap();
-    drop(file);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
+    crate::test_executable::write(&path, script, 0o755).unwrap();
     path
 }
 
@@ -134,4 +126,48 @@ fn a_call_that_failed_on_the_host_is_never_unsupported() {
     }
     let missing = ShellLink::local().with_program(dir.path().join("missing"));
     assert!(missing.call(&Capabilities {}).unwrap_err().unsupported());
+}
+
+/// A provider's command that lands on this machine, with `path` as its PATH.
+fn provider(path: String) -> impl Link {
+    CommandLink::new("azure:lab/vm".into(), move |run| {
+        let mut command = crate::new_command("/bin/sh");
+        command.arg("-c").env("PATH", &path).env("HOME", "/nowhere");
+        run(command);
+        Ok(())
+    })
+}
+
+#[test]
+fn a_providers_command_carries_the_same_call() {
+    let dir = tempfile::tempdir().unwrap();
+    fake(
+        dir.path(),
+        r#"printf '%s' '{"ok":{"operations":["capabilities"]}}'"#,
+    );
+    let link = provider(format!("{}:/usr/bin:/bin", dir.path().display()));
+    let known = link.call(&Capabilities {}).unwrap();
+    assert_eq!(known.operations, ["capabilities"]);
+    let saved = |name| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(
+        (saved("args"), saved("input")),
+        ("call capabilities ".into(), "{}".into())
+    );
+    assert_eq!(link.via(), Via::Cloud("azure:lab/vm".into()));
+}
+
+#[test]
+fn a_provider_that_cannot_connect_is_not_a_missing_remote_control() {
+    let refused = CommandLink::new("azure:lab/vm".into(), |_| {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    });
+    let error = refused.call(&Capabilities {}).unwrap_err();
+    assert!(!error.unsupported(), "{error:?}");
+    // Nor is a provider's tool that this computer lacks.
+    let absent = CommandLink::new("azure:lab/vm".into(), |run| {
+        run(crate::new_command("/nowhere/provider"));
+        Ok(())
+    });
+    let error = absent.call(&Capabilities {}).unwrap_err();
+    assert!(!error.unsupported(), "{error:?}");
 }

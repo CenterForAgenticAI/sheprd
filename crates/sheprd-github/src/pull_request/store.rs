@@ -3,8 +3,11 @@
 //! flight. Two windows showing the same checkouts then ask GitHub once, and a
 //! rate limit one window hit pauses the others. Bounded like a single cache.
 
-use crate::pull_request::{Input, Origin, PullRequest, State};
-use std::time::{Duration, Instant};
+use crate::pull_request::{Input, MergeState, Origin, PullRequest, State};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 pub(super) const CACHE_LIMIT: usize = 128;
 /// Pull requests kept after no checkout points to them any more.
@@ -84,6 +87,8 @@ pub(super) struct Entry {
     /// The `owner/name` its pull requests are in, as the last lookup that
     /// could tell found it.
     pub(super) repository: Option<String>,
+    /// The account the worker selected for the last lookup.
+    pub(super) account: Option<String>,
     pub(super) value: EntryValue,
     pub(super) message: Option<String>,
     pub(super) checked: Instant,
@@ -139,6 +144,9 @@ pub struct Store {
     /// Those of `asking` a nudge came for meanwhile: their answer may be
     /// from before the change, so they are asked once more.
     again: Vec<(View, Input)>,
+    /// Repositories (`owner/name`, lowercase) whose changes nudges report
+    /// now, so their lookups wait longer.
+    covered: BTreeSet<String>,
     /// The last nudge taken, as every window passes on each.
     nudged: u64,
     /// Counts every change a window could show, so each window redraws
@@ -212,6 +220,29 @@ impl Store {
             entry.due = entry.due.min(now.max(entry.checked + NUDGE_FLOOR));
             entry.urgent = true;
         }
+    }
+
+    /// Sets the repositories (`owner/name`, lowercase) nudges report on now.
+    pub(super) fn cover(&mut self, repos: &BTreeSet<String>) {
+        if self.covered != *repos {
+            self.covered.clone_from(repos);
+        }
+    }
+
+    /// Whether nudges say when `entry` changes. Not while GitHub had yet to
+    /// work out whether its pull request can merge or a commit status is to
+    /// come, which deliveries may not report, nor after a failure, whose own wait stands.
+    pub(super) fn covers(&self, entry: &Entry) -> bool {
+        entry.message.is_none()
+            && entry
+                .repository
+                .as_ref()
+                .is_some_and(|repo| self.covered.contains(&repo.to_ascii_lowercase()))
+            && self.value(entry).is_none_or(|pr| {
+                pr.merge_state_status != MergeState::Unknown
+                    && !pr.awaits_status()
+                    && !pr.lacks_layers()
+            })
     }
 
     pub fn merge_revision(&self) -> u64 {
@@ -440,6 +471,7 @@ impl Store {
             .iter_mut()
             .find(|stored| stored.view == *view && stored.branch == branch && stored.url == url)
         {
+            pr.keep_layers(&stored.value);
             stored.value = pr;
             stored.checked = now;
             stored.reported = false;
@@ -623,6 +655,7 @@ impl Store {
             view: view.clone(),
             input,
             repository: None,
+            account: None,
             value: new_value.unwrap_or(EntryValue::None),
             message,
             checked: now,

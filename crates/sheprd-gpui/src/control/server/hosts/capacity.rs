@@ -20,11 +20,12 @@ pub(super) fn reply(view: &SheprdWindow, range: Range, now: SystemTime) -> Respo
     let hosts: Vec<CapacityHost> = rows
         .iter()
         .flatten()
-        .map(|row| CapacityHost {
+        .filter_map(|row| Some((row, row.judgement?)))
+        .map(|(row, judgement)| CapacityHost {
             id: row.id.clone(),
             host: row.label.clone(),
-            verdict: row.judgement.verdict,
-            reason: row.judgement.reason,
+            verdict: judgement.verdict,
+            reason: judgement.reason,
             cpu_peak: capacity::busy(&row.series.cpu),
             memory_peak: capacity::busy(&row.series.memory),
             cpu: row.series.cpu.clone(),

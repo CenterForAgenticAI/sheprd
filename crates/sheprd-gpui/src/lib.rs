@@ -198,6 +198,7 @@ mod settings_window;
 #[cfg(unix)]
 mod setup_relay;
 mod shared_checkout;
+mod shared_reads;
 mod sidebar;
 mod smooth_scroll;
 mod sound;
@@ -207,6 +208,7 @@ mod space_progress;
 mod stagger;
 mod state;
 mod state_file;
+mod stepped_card;
 mod storage_warning;
 mod suggestions;
 mod system_load;

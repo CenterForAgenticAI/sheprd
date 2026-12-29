@@ -54,6 +54,28 @@ fn each_event_names_only_what_to_read_again() {
         );
         assert!(nudges(event, body("created")).is_empty());
     }
+    let status = |state: &str| nudges("status", json!({ "state": state, "sha": sha }));
+    assert_eq!(
+        status("failure"),
+        [nudge(Kind::Checks, Target::Head(sha.clone()))]
+    );
+    assert!(status("pending").is_empty());
+    for action in ["review_requested", "converted_to_draft", "enqueued"] {
+        assert_eq!(
+            nudges(
+                "pull_request",
+                json!({ "action": action, "pull_request": pr })
+            ),
+            pull(Kind::PullRequest)
+        );
+    }
+    assert_eq!(
+        nudges(
+            "pull_request_review_thread",
+            json!({ "action": "resolved", "pull_request": pr })
+        ),
+        pull(Kind::Review)
+    );
     assert_eq!(
         nudges("push", json!({ "ref": "refs/heads/main" })),
         [nudge(Kind::Base, Target::Branch("main".into()))]

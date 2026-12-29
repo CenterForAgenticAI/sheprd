@@ -1,16 +1,52 @@
 //! Periodic and on-demand source synchronization for the orchestrator worker.
 
-use super::{
+use crate::service::{
     Access, Error, Provider, Result, SourceKey, SyncState, Worker, beads, gitlab, naming,
     recognize, retry_wait, schedule, sources, ssh_slots, statuses,
 };
 use chrono::Utc;
+use sheprd_client::github_calls::{self, Pace};
 use sheprd_github::Tokens;
 use sheprd_remote::teleport::Host;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
+};
 
 impl Worker {
+    /// Notes what webhooks said changed since the last look.
+    pub(super) fn take_nudges(&mut self) {
+        for sent in self.nudges.poll(Instant::now()) {
+            self.nudged.insert(sent.nudge.repo().to_owned());
+        }
+    }
+
+    /// Whether the timer reads the GitHub source `key` now (see
+    /// [`schedule::github_wait`]), slower as the account's allowance runs
+    /// out and not at all while GitHub refuses it.
+    fn github_due(&self, key: &SourceKey, tokens: Option<&Tokens>, now: Instant) -> bool {
+        let owner = key.repository.split('/').next().unwrap_or_default();
+        let login = sheprd_github::Server::of_host(&key.host)
+            .and_then(|server| Some(tokens?.reader(&server, owner)?.1.to_owned()));
+        let pace = login.map_or_else(Pace::default, |login| github_calls::pace(Some(&login)));
+        let repository = key.repository.to_ascii_lowercase();
+        let wait = schedule::github_wait(
+            self.request.timing.sync,
+            self.visible.load(Ordering::Relaxed),
+            self.nudges.covers(&repository),
+            self.nudged.contains(&repository),
+        );
+        schedule::github_due(self.github_read.get(key).copied(), now, wait, pace)
+    }
+
+    /// Reads every source, as the user asked or an action needs.
     pub(super) fn sync(&mut self, token: Option<&Tokens>) {
+        self.github_read.clear();
+        self.sync_due(token);
+    }
+
+    /// Reads the sources whose time has come.
+    pub(super) fn sync_due(&mut self, token: Option<&Tokens>) {
         // A sign-out hides its items before any source is read.
         self.reload_if_changed();
         if self.unreached {
@@ -44,6 +80,14 @@ impl Worker {
             if !supported || self.retry.iter().any(|(waiting, _)| *waiting == key) {
                 continue;
             }
+            if key.provider == Provider::Github {
+                if !self.github_due(&key, token, now) {
+                    continue;
+                }
+                // A nudge that comes during the read asks for another.
+                self.github_read.insert(key.clone(), now);
+                self.nudged.remove(&key.repository.to_ascii_lowercase());
+            }
             self.set_syncing(&key);
             self.publish();
             // Only this source's own GitHub reply may set its pause: a delay
@@ -66,6 +110,8 @@ impl Worker {
                 }
                 Err(Error::Cancelled) => return,
                 Err(error) => {
+                    // Its backoff alone says when it is read again.
+                    self.github_read.remove(&key);
                     let failures = self.failures.entry(key.clone()).or_default();
                     *failures = failures.saturating_add(1);
                     let wait =

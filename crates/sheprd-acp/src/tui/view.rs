@@ -233,6 +233,7 @@ impl View {
                         | Change::IdleSleep { .. }
                         | Change::RailPanelRemove { .. }
                         | Change::RailPanelUpsert { .. }
+                        | Change::ReportsTo { .. }
                         | Change::WorktreeRailPanels { .. }
                 );
                 // At rest it follows only what it does not show.
