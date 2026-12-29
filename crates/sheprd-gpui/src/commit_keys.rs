@@ -295,6 +295,8 @@ impl CommitKeys {
             this.error = None;
         });
         let now = crate::chat::now_ms();
+        // The fleet the person sees as they press: it may grow meanwhile.
+        let present = cx.global::<Self>().reachable();
         let task = cx
             .background_executor()
             .spawn(async move { act(&original, now) });
@@ -309,7 +311,7 @@ impl CommitKeys {
                         Err(error) => this.error = Some(error.to_string()),
                     }
                     if created && busy == Busy::Creating {
-                        this.allow_present();
+                        this.allow(&present);
                         this.save(cx);
                     }
                 });
@@ -319,10 +321,13 @@ impl CommitKeys {
         .detach();
     }
 
-    /// The person made a key with these computers in the fleet, so they get
-    /// it; one that joins later asks first ([`Entry::allowed`]).
-    fn allow_present(&mut self) {
-        for id in self.reachable().into_keys() {
+    /// The person made a key with `present` in the fleet, so those still
+    /// there get it; one that joins later asks first ([`Entry::allowed`]).
+    fn allow(&mut self, present: &BTreeMap<String, Option<ConnectTarget>>) {
+        for (id, target) in self.reachable() {
+            if present.get(&id) != Some(&target) {
+                continue;
+            }
             let name = self.name(&id);
             if let Some(ledger) = &mut self.ledger {
                 let entry = ledger.entry(id).or_default();

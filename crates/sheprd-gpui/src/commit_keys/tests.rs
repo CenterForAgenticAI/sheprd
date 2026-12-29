@@ -316,6 +316,30 @@ fn a_computer_withdrawn_while_asked_is_sent_nothing(cx: &mut TestAppContext) {
     assert_eq!(fake.offered(), [sent("me@moved", true)]);
 }
 
+/// Making a key takes a moment, in which a fleet member may add a host.
+#[gpui::test]
+fn a_computer_that_joins_while_the_key_is_made_waits(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one", "leaves"]);
+    cx.update(|cx| {
+        CommitKeys::create(cx);
+        CommitKeys::fleet(cx, &hosts(&["joins", "one"]));
+    });
+    cx.run_until_parked();
+    let offered = [
+        sent(HERE, true),
+        sent("me@joins", false),
+        sent("me@one", true),
+    ];
+    assert_eq!(fake.offered(), offered);
+    let rows = [
+        row("joins", State::New, false),
+        row("one", State::Holds, true),
+    ];
+    assert_eq!(listed(cx), rows);
+}
+
 /// Removed there, or replaced everywhere, once all that is left is to send it.
 #[gpui::test]
 fn a_change_as_the_key_is_about_to_go_stops_it(cx: &mut TestAppContext) {
