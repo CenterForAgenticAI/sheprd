@@ -220,10 +220,12 @@ pub(super) fn close(id: u64, context: &Context) -> crate::Result<Output> {
 }
 
 /// The terminals of the tab `id`, which a list of every tab names as what it
-/// shows.
+/// shows. None for one on another computer, whose terminals have the IDs of
+/// others here: the chat this runs in started none there.
 fn terminals(tabs: &[TabInfo], id: u64) -> Vec<String> {
     (tabs.iter())
         .filter(|tab| tab.id == id && tab.kind == TabKind::CoreTerminal)
+        .filter(|tab| crate::browser::Scope::endpoint(&tab.host).is_local())
         .filter_map(|tab| tab.location.as_deref())
         .flat_map(|terminals| terminals.split(',').map(str::to_owned))
         .collect()
