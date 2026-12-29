@@ -114,6 +114,7 @@ host-menu-route-using = Используется { $route }
 host-menu-route-active = Активный
 host-menu-route-recheck = Проверить снова
 host-menu-route-probing = Проверка…
+host-menu-route-busy = Занят
 host-menu-route-offline = Не в сети
 host-menu-route-unknown = —
 host-menu-route-kind-lan = Локальная сеть
