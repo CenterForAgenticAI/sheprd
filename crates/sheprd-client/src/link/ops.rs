@@ -165,6 +165,13 @@ pub struct CommitKeyOffer {
     pub seed: Option<String>,
 }
 
+/// Wiped from memory once sent or taken.
+impl Drop for CommitKeyOffer {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.seed);
+    }
+}
+
 impl std::fmt::Debug for CommitKeyOffer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CommitKeyOffer")

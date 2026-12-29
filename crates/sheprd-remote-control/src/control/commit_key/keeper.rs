@@ -127,10 +127,19 @@ mod linux {
     /// A TPM takes about a second.
     const LIMIT: Duration = Duration::from_secs(15);
     const MAX_OUTPUT: u64 = 64 * 1024;
+    /// Far past a sealed seed, and below a pipe's size.
+    const MAX_SEALED: u64 = 16 * 1024;
+    /// Where systems install it. Not looked for in `PATH`: this runs in an
+    /// agent's environment, and hands the program the seed.
+    const CREDS: [&str; 2] = [
+        "/usr/bin/systemd-creds",
+        "/run/current-system/sw/bin/systemd-creds",
+    ];
 
     /// `systemd-creds VERB`, from `input` to its output.
     fn creds(args: &[&str], input: &[u8]) -> Result<Vec<u8>, Error> {
-        let mut child = sheprd_client::new_command("systemd-creds")
+        let program = CREDS.iter().find(|path| Path::new(path).is_file());
+        let mut child = sheprd_client::new_command(program.ok_or(Error::Unsupported)?)
             .args(["--user", "--no-ask-password", NAME])
             .args(args)
             .args(["-", "-"])
@@ -181,6 +190,19 @@ mod linux {
         replace(dir, MARK, &[])
     }
 
+    /// The sealed file, if there is one of a size this made.
+    pub(super) fn sealed(dir: &Path) -> Result<Option<Vec<u8>>, Error> {
+        let file = match fs::File::open(dir.join(FILE)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let mut sealed = Vec::new();
+        file.take(MAX_SEALED + 1).read_to_end(&mut sealed)?;
+        let fits = u64::try_from(sealed.len()).is_ok_and(|len| len <= MAX_SEALED);
+        fits.then_some(Some(sealed)).ok_or(Error::Sealing)
+    }
+
     fn remove(dir: &Path, name: &str) -> Result<(), Error> {
         match fs::remove_file(dir.join(name)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
@@ -223,10 +245,8 @@ mod linux {
             if in_keyring(dir) {
                 return Ok(quiet::read(SERVICE, self.account())?);
             }
-            let sealed = match fs::read(dir.join(FILE)) {
-                Ok(sealed) => sealed,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error.into()),
+            let Some(sealed) = sealed(dir)? else {
+                return Ok(None);
             };
             let opened = creds(&["decrypt"], &sealed)?;
             let text = String::from_utf8(opened).map_err(|_| Error::Sealing)?;

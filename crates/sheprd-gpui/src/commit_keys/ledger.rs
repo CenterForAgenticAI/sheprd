@@ -49,7 +49,12 @@ impl Book {
             .file
             .parent()
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-        fs::create_dir_all(folder)?;
+        let mut make = fs::DirBuilder::new();
+        make.recursive(true);
+        // As the key store beside it wants, whichever comes first.
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+        make.create(folder)?;
         let mut file = tempfile::NamedTempFile::new_in(folder)?;
         file.write_all(&serde_json::to_vec(ledger)?)?;
         file.as_file().sync_all()?;
@@ -61,3 +66,7 @@ impl Book {
         Ok(())
     }
 }
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod tests;

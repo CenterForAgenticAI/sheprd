@@ -88,7 +88,8 @@ pub(in crate::control) fn is_ed25519_public(text: &str) -> bool {
     string(&mut head, ED25519);
     let mut words = text.split(' ');
     text.len() <= 1024
-        && !text.chars().any(char::is_control)
+        // Nor what reorders or hides text without being a control character.
+        && text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
         && words.next() == Some("ssh-ed25519")
         && words
             .next()

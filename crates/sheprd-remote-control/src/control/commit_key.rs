@@ -94,7 +94,7 @@ impl<K: Keeper> Store<K> {
         getrandom::fill(&mut *seed).map_err(Error::Random)?;
         let comment: String = comment
             .chars()
-            .filter(|c| !c.is_control())
+            .filter(|c| (' '..='~').contains(c))
             .take(MAX_COMMENT)
             .collect();
         let public = sshsig::ed25519_public(&SigningKey::from_bytes(&seed), &comment);

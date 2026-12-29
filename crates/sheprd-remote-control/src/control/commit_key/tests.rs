@@ -127,7 +127,8 @@ fn the_latest_change_wins_and_a_removal_clears_the_seed() {
     // A clock ahead cannot outlast later changes.
     let ahead = CommitKeyOffer {
         updated_ms: u64::MAX,
-        ..offer(&one, true)
+        public: one.held().unwrap().unwrap().public,
+        seed: offer(&one, true).seed.clone(),
     };
     assert_eq!(host.take(&ahead, 100).unwrap().updated_ms, 100);
 }
@@ -203,4 +204,19 @@ fn a_seed_its_record_does_not_name_is_never_used() {
     assert!(matches!(app.seed(), Err(Error::Mismatch)));
     app.keeper.forget(&app.dir).unwrap();
     assert!(matches!(app.seed(), Err(Error::Mismatch)));
+}
+
+/// A computer's name ends the key, and may hold what reorders a line.
+#[test]
+fn a_key_is_named_in_plain_characters_only() {
+    let root = tempfile::tempdir().unwrap();
+    let [app, host] = ["app", "host"].map(|name| store(&root, name, true));
+    let made = app.create("Zo\u{202e}\u{eb}\n's Mac", 10).unwrap();
+    let public = made.public.clone().unwrap();
+    assert!(public.ends_with(" Zo's Mac"), "{public}");
+    assert_eq!(host.take(&offer(&app, true), 20).unwrap(), made);
+    let mut odd = offer(&app, true);
+    odd.updated_ms = 15;
+    odd.public = Some(format!("{public}\u{202e}"));
+    assert!(matches!(host.take(&odd, 20), Err(Error::NotAKey)));
 }
