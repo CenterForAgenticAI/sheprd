@@ -53,19 +53,19 @@ pub(crate) struct RailReviewers {
     avatars: ProfileAvatars,
     actions: pr_actions::Actions,
     /// The pull request and login a request for review is running for.
-    asking: Option<(String, String)>,
+    asking: Option<(Key, String)>,
 }
 
 /// The reviewers read, for every window.
 #[derive(Default)]
 pub(crate) struct Reads {
-    read: HashMap<String, Read>,
-    in_flight: HashSet<String>,
+    read: HashMap<Key, Read>,
+    in_flight: HashSet<Key>,
     /// Repositories nudges report on now.
     covered: BTreeSet<String>,
     /// Reads that began before GitHub accepted a request for review, whose
     /// answers may still say the reviewer was not asked.
-    outdated: HashSet<String>,
+    outdated: HashSet<Key>,
     /// The last nudge taken, as every window passes on each.
     nudged: u64,
     /// Counts the answers, so each window draws those another one read.
@@ -80,9 +80,20 @@ struct Read {
     nudged: bool,
 }
 
-/// The address a pull request's reviewers are kept under.
-fn key(url: &str) -> String {
-    url.to_ascii_lowercase()
+/// Windows share results and retries only when they use the same account.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct Key {
+    url: String,
+    account: String,
+}
+
+impl Key {
+    fn new(url: &str, account: &str) -> Self {
+        Self {
+            url: url.to_ascii_lowercase(),
+            account: account.to_ascii_lowercase(),
+        }
+    }
 }
 
 impl RailReviewers {
@@ -91,11 +102,6 @@ impl RailReviewers {
             shared,
             ..Self::default()
         }
-    }
-
-    /// The reviewers of the pull request at `url` as last read.
-    pub(crate) fn get(&self, url: &str) -> Rc<[Reviewer]> {
-        self.shared.borrow().get(url)
     }
 
     /// Whether some window's read changed what shows since the last look.
@@ -112,31 +118,7 @@ impl RailReviewers {
     pub(crate) fn asking(&self, url: &str, login: &str) -> bool {
         self.asking
             .as_ref()
-            .is_some_and(|(asked, who)| asked.eq_ignore_ascii_case(url) && who == login)
-    }
-
-    /// A person who asked for changes, an app that commented, one who
-    /// approved, and one still asked.
-    #[cfg(any(test, all(feature = "mockup", feature = "integration-test")))]
-    pub(crate) fn seed_fixture(&mut self, url: &str) {
-        let reviewer = |name: &str, bot: bool, verdict, unresolved| Reviewer {
-            id: (!bot).then(|| "U_fixture".to_owned()),
-            login: name.to_lowercase().replace(' ', "-"),
-            name: name.to_owned(),
-            avatar: None,
-            bot,
-            unresolved,
-            verdict,
-        };
-        let found = vec![
-            reviewer("Jonas Weber", false, Verdict::Waiting, 0), // i18n: data
-            reviewer("Maya Chen", false, Verdict::ChangesRequested, 0), // i18n: data
-            reviewer("greptile-apps", true, Verdict::Commented, 2), // i18n: data
-            reviewer("Ines Novak", false, Verdict::Approved, 0), // i18n: data
-        ];
-        self.shared
-            .borrow_mut()
-            .finish(url, Some(found), Instant::now());
+            .is_some_and(|(asked, who)| asked.url.eq_ignore_ascii_case(url) && who == login)
     }
 
     fn poll_avatars(&mut self) -> bool {
@@ -152,7 +134,7 @@ impl RailReviewers {
     fn ask(
         &mut self,
         target: Target,
-        url: &str,
+        key: Key,
         login: &str,
         token: ServerToken,
     ) -> sheprd_github::Result<()> {
@@ -160,14 +142,16 @@ impl RailReviewers {
             return Err(pr_actions::Error::Busy.into());
         }
         let id = self
-            .get(url)
+            .shared
+            .borrow()
+            .get(&key)
             .iter()
             .find(|reviewer| reviewer.login == login)
             .and_then(|reviewer| reviewer.id.clone())
             .ok_or(pr_actions::Error::Target)?;
         self.actions.track(Some(target));
         self.actions.start(Action::RequestReview(id), &[], token)?;
-        self.asking = Some((url.to_owned(), login.to_owned()));
+        self.asking = Some((key, login.to_owned()));
         Ok(())
     }
 
@@ -178,18 +162,18 @@ impl RailReviewers {
         if !self.actions.take_settled() {
             return None;
         }
-        let (url, login) = self.asking.take()?;
+        let (key, login) = self.asking.take()?;
         if let Some(error) = self.actions.error() {
             return Some(Err(error.localize()));
         }
-        Some(Ok(self.shared.borrow_mut().asked(&url, login)))
+        Some(Ok(self.shared.borrow_mut().asked(&key, login)))
     }
 }
 
 impl Reads {
-    fn get(&self, url: &str) -> Rc<[Reviewer]> {
+    fn get(&self, key: &Key) -> Rc<[Reviewer]> {
         self.read
-            .get(&key(url))
+            .get(key)
             .map_or_else(|| Rc::from([]), |read| read.reviewers.clone())
     }
 
@@ -207,31 +191,24 @@ impl Reads {
         }
         self.nudged = seq;
         // Checks change no review, and are known by a commit alone.
-        for (url, read) in &mut self.read {
-            read.nudged |= nudge.about_pull(url, "");
+        for (key, read) in &mut self.read {
+            read.nudged |= nudge.about_pull(&key.url, "");
         }
     }
 
-    fn due(&self, url: &str, now: Instant) -> bool {
-        self.due_at(url, Pace::default(), now)
-    }
-
-    /// [`Self::due`] at the pace the allowance of the account that reads
-    /// `url` lets its timer go.
-    fn due_at(&self, url: &str, pace: Pace, now: Instant) -> bool {
-        let key = key(url);
-        if self.in_flight.contains(&key)
+    fn due(&self, key: &Key, pace: Pace, now: Instant) -> bool {
+        if self.in_flight.contains(key)
             || self.in_flight.len() >= MAX_IN_FLIGHT
             || pace.refused.is_some()
         {
             return false;
         }
-        self.read.get(&key).is_none_or(|read| {
+        self.read.get(key).is_none_or(|read| {
             let wait = if read.failed {
                 RETRY
             } else if read.nudged {
                 nudge::FLOOR
-            } else if nudge::covers_pull(&self.covered, url) {
+            } else if nudge::covers_pull(&self.covered, &key.url) {
                 COVERED.mul_f32(pace.stretch)
             } else {
                 EVERY.mul_f32(pace.stretch)
@@ -240,18 +217,16 @@ impl Reads {
         })
     }
 
-    fn start(&mut self, url: &str) {
-        let key = key(url);
-        if let Some(read) = self.read.get_mut(&key) {
+    fn start(&mut self, key: &Key) {
+        if let Some(read) = self.read.get_mut(key) {
             read.nudged = false;
         }
-        self.in_flight.insert(key);
+        self.in_flight.insert(key.clone());
     }
 
     /// Keeps what a read of `url` found; a failed one keeps what an earlier
     /// read found, so names do not blink out.
-    pub(crate) fn finish(&mut self, url: &str, found: Option<Vec<Reviewer>>, now: Instant) {
-        let key = key(url);
+    fn finish(&mut self, key: Key, found: Option<Vec<Reviewer>>, now: Instant) {
         self.in_flight.remove(&key);
         if self.outdated.remove(&key) {
             return;
@@ -281,12 +256,11 @@ impl Reads {
     }
 
     /// Notes that GitHub asked `login` to review `url`; the name to say it by.
-    fn asked(&mut self, url: &str, login: String) -> String {
-        let key = key(url);
-        if self.in_flight.contains(&key) {
+    fn asked(&mut self, key: &Key, login: String) -> String {
+        if self.in_flight.contains(key) {
             self.outdated.insert(key.clone());
         }
-        let Some(read) = self.read.get_mut(&key) else {
+        let Some(read) = self.read.get_mut(key) else {
             return login;
         };
         let mut reviewers = read.reviewers.to_vec();
@@ -305,6 +279,48 @@ impl Reads {
 }
 
 impl SheprdWindow {
+    /// A person who asked for changes, an app that commented, one who
+    /// approved, and one still asked.
+    #[cfg(any(test, all(feature = "mockup", feature = "integration-test")))]
+    pub(crate) fn seed_rail_reviewers(&self, url: &str) {
+        let reviewer = |name: &str, bot: bool, verdict, unresolved| Reviewer {
+            id: (!bot).then(|| "U_fixture".to_owned()),
+            login: name.to_lowercase().replace(' ', "-"),
+            name: name.to_owned(),
+            avatar: None,
+            bot,
+            unresolved,
+            verdict,
+        };
+        let found = vec![
+            reviewer("Jonas Weber", false, Verdict::Waiting, 0), // i18n: data
+            reviewer("Maya Chen", false, Verdict::ChangesRequested, 0), // i18n: data
+            reviewer("greptile-apps", true, Verdict::Commented, 2), // i18n: data
+            reviewer("Ines Novak", false, Verdict::Approved, 0), // i18n: data
+        ];
+        self.rail_reviewers.shared.borrow_mut().finish(
+            self.reviewer_key(url),
+            Some(found),
+            Instant::now(),
+        );
+    }
+
+    fn reviewer_key(&self, url: &str) -> Key {
+        let tokens = self.pr_tokens();
+        let account = crate::chat::rail_pulls::parts(url)
+            .and_then(|(owner, ..)| tokens.as_ref()?.reader(&Server::GitHub, &owner))
+            .map_or("", |(_, account)| account);
+        Key::new(url, account)
+    }
+
+    /// Read the same account's answer that polling and review requests use.
+    pub(crate) fn reviewers_for(&self, url: &str) -> Rc<[Reviewer]> {
+        self.rail_reviewers
+            .shared
+            .borrow()
+            .get(&self.reviewer_key(url))
+    }
+
     /// Starts reading who reviews `pane_id`'s own pull request, when due.
     pub(crate) fn poll_chat_reviewers(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         let Some(url) = self
@@ -316,14 +332,6 @@ impl SheprdWindow {
         else {
             return;
         };
-        if !self
-            .rail_reviewers
-            .shared
-            .borrow()
-            .due(&url, Instant::now())
-        {
-            return;
-        }
         // Only an open one still waits for anyone.
         let Some(target) = self
             .rail_pull_request(&url)
@@ -339,11 +347,12 @@ impl SheprdWindow {
         };
         let pace = github_calls::glance(Some(account));
         let reads = self.rail_reviewers.shared.clone();
-        if !reads.borrow().due_at(&url, pace, Instant::now()) {
+        let key = Key::new(&url, account);
+        if !reads.borrow().due(&key, pace, Instant::now()) {
             return;
         }
         let token = token.clone();
-        reads.borrow_mut().start(&url);
+        reads.borrow_mut().start(&key);
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
@@ -352,7 +361,7 @@ impl SheprdWindow {
                 .map_err(|error| tracing::debug!(%error, "Cannot read a pull request's reviewers"))
                 .ok();
             // Also when its window closed: the others wait for it.
-            reads.borrow_mut().finish(&url, found, Instant::now());
+            reads.borrow_mut().finish(key, found, Instant::now());
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -365,10 +374,14 @@ impl SheprdWindow {
             .ok_or(pr_actions::Error::Target.into())
             .and_then(|pr| Target::try_from(&*pr));
         let result = target.and_then(|target| {
-            let token = self
-                .rail_token(&target.owner)
+            let tokens = self
+                .pr_tokens()
                 .ok_or(sheprd_github::Error::Authentication)?;
-            self.rail_reviewers.ask(target, url, login, token)
+            let (token, account) = tokens
+                .reader(&Server::GitHub, &target.owner)
+                .ok_or(sheprd_github::Error::Authentication)?;
+            self.rail_reviewers
+                .ask(target, Key::new(url, account), login, token.clone())
         });
         if let Err(error) = result {
             self.show_flash(

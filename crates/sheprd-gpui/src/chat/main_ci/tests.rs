@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
-use super::{
-    COVERED_RUNNING, COVERED_SETTLED, FAILED, LIMIT, MainCi, RUNNING, Reads, SETTLED, summary,
+use crate::chat::main_ci::{
+    COVERED_RUNNING, COVERED_SETTLED, FAILED, LIMIT, MainCi, Pace, RUNNING, Reads, SETTLED, summary,
 };
 use sheprd_github::pull_request::{Outcome, branch_fixture};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 fn read(ci: &mut Reads, cwd: &str, outcome: Outcome, now: Instant) {
-    assert!(ci.start(cwd, now));
+    assert!(ci.start(cwd, Pace::default(), now));
     let checks = branch_fixture("main", &[("build", outcome)]);
     assert!(ci.finish(cwd, Ok(Some(checks)), None, now));
 }
@@ -20,9 +20,9 @@ fn running_checks_are_read_sooner_than_settled_ones() {
     read(&mut ci, "/running", Outcome::Pending, now);
     read(&mut ci, "/green", Outcome::Passed, now);
     let soon = now + RUNNING;
-    assert!(ci.start("/running", soon));
-    assert!(!ci.start("/green", soon));
-    assert!(ci.start("/green", now + SETTLED));
+    assert!(ci.start("/running", Pace::default(), soon));
+    assert!(!ci.start("/green", Pace::default(), soon));
+    assert!(ci.start("/green", Pace::default(), now + SETTLED));
 }
 
 #[test]
@@ -31,16 +31,19 @@ fn one_read_at_a_time_and_failures_keep_the_last_answer() {
     let mut ci = Reads::default();
     read(&mut ci, "/repo", Outcome::Failed, now);
     let later = now + SETTLED;
-    assert!(ci.start("/repo", later));
-    assert!(!ci.start("/repo", later), "already in flight");
+    assert!(ci.start("/repo", Pace::default(), later));
+    assert!(
+        !ci.start("/repo", Pace::default(), later),
+        "already in flight"
+    );
     let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
     assert!(!ci.finish("/repo", Err(error), None, later));
     assert_eq!(
         ci.get("/repo").and_then(|checks| checks.outcome()),
         Some(Outcome::Failed)
     );
-    assert!(!ci.start("/repo", later + SETTLED));
-    assert!(ci.start("/repo", later + FAILED));
+    assert!(!ci.start("/repo", Pace::default(), later + SETTLED));
+    assert!(ci.start("/repo", Pace::default(), later + FAILED));
 }
 
 #[test]
@@ -48,7 +51,7 @@ fn another_branch_shows_nothing() {
     let now = Instant::now();
     let mut ci = Reads::default();
     read(&mut ci, "/repo", Outcome::Passed, now);
-    assert!(ci.start("/repo", now + SETTLED));
+    assert!(ci.start("/repo", Pace::default(), now + SETTLED));
     assert!(ci.finish("/repo", Ok(None), None, now + SETTLED));
     assert!(ci.get("/repo").is_none());
 }
@@ -74,25 +77,25 @@ fn remembers_a_bounded_number_of_checkouts() {
 fn a_failure_beside_a_running_check_is_read_soon() {
     let now = Instant::now();
     let mut ci = Reads::default();
-    assert!(ci.start("/repo", now));
+    assert!(ci.start("/repo", Pace::default(), now));
     let checks = branch_fixture(
         "main",
         &[("lint", Outcome::Failed), ("test", Outcome::Pending)],
     );
     assert!(ci.finish("/repo", Ok(Some(checks)), None, now));
-    assert!(ci.start("/repo", now + RUNNING));
+    assert!(ci.start("/repo", Pace::default(), now + RUNNING));
 }
 
 #[test]
 fn github_s_cooldown_outlasts_the_retry_delay() {
     let now = Instant::now();
     let mut ci = Reads::default();
-    assert!(ci.start("/repo", now));
+    assert!(ci.start("/repo", Pace::default(), now));
     let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
     let wait = Duration::from_secs(600);
     assert!(!ci.finish("/repo", Err(error), Some(wait), now));
-    assert!(!ci.start("/repo", now + FAILED));
-    assert!(ci.start("/repo", now + wait));
+    assert!(!ci.start("/repo", Pace::default(), now + FAILED));
+    assert!(ci.start("/repo", Pace::default(), now + wait));
 }
 
 #[test]
@@ -145,7 +148,7 @@ fn a_nudge_about_the_branch_reads_sooner_but_not_after_a_failure() {
         assert!(ci.due("/repo", later));
     }
     ci.nudge(5, &push(&repo, "main"));
-    assert!(ci.start("/repo", later));
+    assert!(ci.start("/repo", Pace::default(), later));
     let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
     ci.finish("/repo", Err(error), None, later);
     ci.nudge(6, &push(&repo, "main"));
@@ -185,4 +188,16 @@ fn every_window_draws_what_one_of_them_read() {
         assert!(!window.changed());
         assert!(window.get("/repo").is_some());
     }
+}
+
+#[test]
+fn a_refused_account_does_not_start_or_reserve_a_read() {
+    let now = Instant::now();
+    let reads = std::cell::RefCell::new(Reads::default());
+    let refused = Pace {
+        refused: Some(FAILED),
+        ..Pace::default()
+    };
+    assert!(!reads.borrow_mut().start("/repo", refused, now));
+    assert!(reads.borrow_mut().start("/repo", Pace::default(), now));
 }

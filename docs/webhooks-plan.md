@@ -337,7 +337,11 @@ watching one pull request share each look through `pull-looks/`, beside
 program signed in as them. Sheprd's programs log each call, never its
 content, to `github-calls/calls.jsonl` (`sheprd_chat_protocol::github_calls`),
 under its account, which on an Enterprise Server is `login@host`,
-which `sheprd pr calls` adds up by program and reason. From what GitHub says
+which `sheprd pr calls` adds up by program and reason. GraphQL calls through
+`gh` also carry a digest of its sign-in, so an error without a login can
+only pause the account last seen for that sign-in. Windows share reviewer
+answers and retry delays only for the same pull request and account.
+From what GitHub says
 is left, timers slow by up to eight times once half is spent and the rest
 would not last until the reset, and they stop while GitHub refuses. A nudge
 or a person asking is not slowed, but waits out a refusal.

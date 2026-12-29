@@ -213,7 +213,7 @@ impl SheprdWindow {
                     .is_open()
             })
             .map(|pr| {
-                let reviewers = self.rail_reviewers.get(&pr.url);
+                let reviewers = self.reviewers_for(&pr.url);
                 super::verdict::Verdict::of(pr, &reviewers).headline()
             });
         if count == 0 {

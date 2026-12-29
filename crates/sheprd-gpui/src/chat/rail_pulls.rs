@@ -273,11 +273,6 @@ impl SheprdWindow {
         }
     }
 
-    /// The token that reads pull requests of `owner` on GitHub.
-    pub(crate) fn rail_token(&self, owner: &str) -> Option<ServerToken> {
-        self.pr_tokens()?.for_owner(&Server::GitHub, owner).cloned()
-    }
-
     /// Starts reading the pull requests `pane_id`'s rail shows state for
     /// that no checkout's lookup holds and that are due.
     pub(crate) fn poll_chat_rail_pulls(&mut self, pane_id: &str, cx: &mut Context<Self>) {

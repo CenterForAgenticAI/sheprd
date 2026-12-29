@@ -64,6 +64,10 @@ pub struct Call {
     /// Asked through the `gh` command, with its sign-in.
     #[serde(default)]
     pub gh: bool,
+    /// Digest of the gh sign-in, so a refusal without a login can be
+    /// matched to the right caller even with several GH_TOKEN values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gh_identity: Option<String>,
     #[serde(default)]
     pub resource: String,
     /// The points it cost, when GitHub said.
@@ -134,6 +138,7 @@ pub fn record(call: Call) {
     };
     let call = Call {
         program: installed.program.to_owned(),
+        gh_identity: (call.gh && call.resource == GRAPHQL).then(gh_identity),
         ..call
     };
     let _ = append(&installed.dir, &call);
@@ -153,21 +158,25 @@ fn append(dir: &Path, call: &Call) -> io::Result<()> {
     crate::private::open_append(&path)?.write_all(&line)
 }
 
+fn gh_identity() -> String {
+    crate::pull_looks::identity(|name| std::env::var_os(name))
+}
+
 /// Reads what was logged since the last look. Blocks for it.
-fn refresh(dir: &Path) {
+fn refresh(dir: &Path, use_gh: bool) {
     let mut log = lock(&LOG);
     let log = log.get_or_insert_with(|| Log::new(dir));
-    if log.poll(Instant::now()) {
+    if log.poll(Instant::now(), || use_gh.then(gh_identity)) {
         lock(&KNOWN).budget = Some(log.budget.clone());
     }
 }
 
-/// How fast to ask GitHub as `account`, or as whom `gh` last asked. Looks at
+/// How fast to ask GitHub as `account`, or as this process's `gh` sign-in. Looks at
 /// the log at most once a second, and blocks for it: on a UI thread, use
 /// [`glance`]. Full speed in a program that did not [`install`].
 pub fn pace(account: Option<&str>) -> Pace {
     if let Some(installed) = INSTALLED.get() {
-        refresh(&installed.dir);
+        refresh(&installed.dir, account.is_none());
     }
     known_pace(account)
 }
@@ -203,7 +212,7 @@ fn refresh_behind() {
     let spawned = std::thread::Builder::new()
         .name("sheprd-github-log".into())
         .spawn(|| {
-            refresh(&installed.dir);
+            refresh(&installed.dir, false);
             READING.store(false, Ordering::Release);
         });
     if spawned.is_err() {

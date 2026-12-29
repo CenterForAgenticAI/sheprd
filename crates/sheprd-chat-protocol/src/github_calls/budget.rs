@@ -1,7 +1,7 @@
 //! How much of each account's hourly allowance is left, as the last calls of
 //! every program on this computer reported it.
 
-use super::{Call, FILE, GRAPHQL, Left};
+use crate::github_calls::{Call, FILE, GRAPHQL, Left};
 use std::{
     collections::BTreeMap,
     fs,
@@ -66,8 +66,10 @@ struct Account {
 #[derive(Clone, Debug, Default)]
 pub struct Budget {
     accounts: BTreeMap<String, Account>,
-    /// Whom `gh` last asked as.
-    gh: Option<String>,
+    /// Last reported viewer per gh sign-in, shared only by matching callers.
+    gh: BTreeMap<String, String>,
+    /// This process's sign-in, refreshed off the UI thread.
+    identity: Option<String>,
 }
 
 /// The log, followed as it grows.
@@ -91,15 +93,21 @@ impl Log {
 
     /// Takes in what was logged since the last look, at most one look every
     /// [`LOOK_EVERY`]. Whether anything was.
-    pub(super) fn poll(&mut self, now: Instant) -> bool {
+    pub(super) fn poll(&mut self, now: Instant, identity: impl FnOnce() -> Option<String>) -> bool {
         if self.next.is_some_and(|next| now < next) {
             return false;
         }
         self.next = Some(now + LOOK_EVERY);
         let before = self.read_to;
+        // Only callers using gh need to read its sign-in file.
+        let switched = identity().is_some_and(|id| {
+            let changed = self.budget.identity.as_ref() != Some(&id);
+            self.budget.identity = Some(id);
+            changed
+        });
         // One that cannot be read says nothing new.
         let _ = self.read();
-        self.read_to != before
+        switched || self.read_to != before
     }
 
     fn read(&mut self) -> std::io::Result<()> {
@@ -136,12 +144,13 @@ impl Budget {
         if call.resource != GRAPHQL {
             return;
         }
-        if call.gh && call.account.is_some() {
-            self.gh.clone_from(&call.account);
+        let identity = call.gh_identity.as_ref().filter(|_| call.gh);
+        if let (Some(id), Some(login)) = (identity, &call.account) {
+            self.gh.insert(id.clone(), login.clone());
         }
-        // `gh` says it was refused, but not as whom.
-        let known = self.gh.clone().filter(|_| call.gh);
-        let Some(login) = call.account.clone().or(known) else {
+        // Old log lines without an identity still count for a named login.
+        let known = identity.and_then(|id| self.gh.get(id));
+        let Some(login) = call.account.as_ref().or(known).cloned() else {
             return;
         };
         let account = self.accounts.entry(login).or_default();
@@ -184,7 +193,7 @@ impl Budget {
     pub fn pace(&self, account: Option<&str>, now_ms: u64) -> Pace {
         let Some(login) = account
             .map(str::to_ascii_lowercase)
-            .or_else(|| self.gh.clone())
+            .or_else(|| self.gh.get(self.identity.as_ref()?).cloned())
         else {
             return Pace::default();
         };

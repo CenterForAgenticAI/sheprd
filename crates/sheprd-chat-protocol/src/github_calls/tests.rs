@@ -1,4 +1,4 @@
-use super::*;
+use crate::github_calls::*;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,7 @@ fn followed(dir: &Path, calls: &[Call]) -> Log {
         append(dir, call).unwrap();
     }
     let mut log = Log::new(dir);
-    assert!(log.poll(Instant::now()));
+    assert!(log.poll(Instant::now(), || Some("here".into())));
     log
 }
 
@@ -112,23 +112,52 @@ fn a_spent_counter_holds_though_another_has_points_left() {
 }
 
 #[test]
-fn a_refusal_of_gh_is_its_last_known_account_s() {
+fn gh_refusals_follow_the_callers_sign_in_across_interleaved_calls() {
     let dir = tempfile::tempdir().unwrap();
-    let mut asked = call("mona", 4000, NOW + 30 * MINUTE);
-    asked.gh = true;
-    let refused = Call {
+    let asked = |identity: &str, login, remaining| Call {
+        gh: true,
+        gh_identity: Some(identity.into()),
+        ..call(login, remaining, NOW + 30 * MINUTE)
+    };
+    let refused = |identity: Option<String>| Call {
         at_ms: NOW,
         gh: true,
+        gh_identity: identity,
         resource: GRAPHQL.into(),
         refused: is_refusal("gh: API rate limit already exceeded for user ID 1."),
         ..Call::default()
     };
-    let budget = budget(dir.path(), &[asked, refused]);
+    let here = String::from("here");
+    let calls = [
+        asked(&here, "mona", 4000),
+        asked("other", "octo", 0),
+        refused(None),
+        refused(Some("unknown".into())),
+    ];
+    let mut log = followed(dir.path(), &calls);
+    assert_eq!(log.budget.pace(None, NOW), Pace::default());
     assert_eq!(
-        budget.pace(None, NOW).refused,
+        log.budget.pace(Some("octo"), NOW).refused,
+        Some(Duration::from_secs(1800))
+    );
+    append(dir.path(), &refused(Some(here))).unwrap();
+    assert!(log.poll(Instant::now() + budget::LOOK_EVERY, || Some("here".into())));
+    assert_eq!(
+        log.budget.pace(None, NOW).refused,
         Some(Duration::from_secs(300))
     );
-    assert_eq!(budget.pace(None, NOW), budget.pace(Some("mona"), NOW));
+    assert_eq!(
+        log.budget.pace(None, NOW),
+        log.budget.pace(Some("mona"), NOW)
+    );
+    // A sign-in change takes effect even if nobody appended a call.
+    assert!(log.poll(Instant::now() + budget::LOOK_EVERY * 2, || Some(
+        "other".into()
+    )));
+    assert_eq!(
+        log.budget.pace(None, NOW),
+        log.budget.pace(Some("octo"), NOW)
+    );
 }
 
 #[test]
@@ -137,7 +166,7 @@ fn a_reader_follows_the_log_past_a_half_written_line_and_a_new_log() {
     let mut log = followed(dir.path(), &[call("mona", 4000, NOW + 30 * MINUTE)]);
     let remaining = |log: &Log| log.budget.tightest("mona", NOW).unwrap().left.remaining;
     let look = |log: &mut Log| {
-        log.poll(Instant::now() + Duration::from_secs(60));
+        log.poll(Instant::now() + Duration::from_secs(60), || None);
     };
     let mut line = serde_json::to_vec(&call("mona", 3000, NOW + 30 * MINUTE)).unwrap();
     line.push(b'\n');
@@ -153,11 +182,11 @@ fn a_reader_follows_the_log_past_a_half_written_line_and_a_new_log() {
     look(&mut log);
     assert_eq!(remaining(&log), 4000);
     write(rest);
-    log.poll(Instant::now() + Duration::from_secs(120));
+    log.poll(Instant::now() + Duration::from_secs(120), || None);
     assert_eq!(remaining(&log), 3000);
     fs::remove_file(&path).unwrap();
     append(dir.path(), &call("mona", 2000, NOW + 30 * MINUTE)).unwrap();
-    log.poll(Instant::now() + Duration::from_secs(180));
+    log.poll(Instant::now() + Duration::from_secs(180), || None);
     assert_eq!(remaining(&log), 2000);
 }
 

@@ -297,8 +297,8 @@ impl Reads {
     }
 
     /// Marks `cwd` as being read when it is due; whether it was.
-    fn start(&mut self, cwd: &str, now: Instant) -> bool {
-        if !self.due(cwd, now) {
+    fn start(&mut self, cwd: &str, pace: Pace, now: Instant) -> bool {
+        if !self.due_at(cwd, pace, now) {
             return false;
         }
         if !self.entries.contains_key(cwd) && self.entries.len() >= LIMIT {
@@ -435,7 +435,7 @@ impl SheprdWindow {
             .get(&cwd)
             .map_or_else(Pace::default, |checks| pace(&checks.runs_url, &tokens));
         let now = Instant::now();
-        if !reads.borrow().due_at(&cwd, pace, now) || !reads.borrow_mut().start(&cwd, now) {
+        if !reads.borrow_mut().start(&cwd, pace, now) {
             return;
         }
         cx.spawn(async move |this, cx| {

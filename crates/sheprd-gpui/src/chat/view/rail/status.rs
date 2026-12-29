@@ -83,7 +83,7 @@ impl SheprdWindow {
         let small = self.chat_small_text();
         let open = pr.state == State::Open;
         let reviewers = if open {
-            self.rail_reviewers.get(&pr.url)
+            self.reviewers_for(&pr.url)
         } else {
             Rc::from([])
         };
