@@ -95,18 +95,24 @@ fn space_close_prints_one_line_per_id_with_busy_terminals() {
             label: Some("fix".into()),
             outcome: SpaceCloseOutcome::Closed,
             busy: Vec::new(),
+            path: None,
+            panes: Vec::new(),
         },
         SpaceCloseInfo {
             workspace: "space-2".into(),
             label: Some("agent\u{1b}[2J".into()),
             outcome: SpaceCloseOutcome::Busy,
             busy: vec!["t1".into(), "t2".into()],
+            path: None,
+            panes: Vec::new(),
         },
         SpaceCloseInfo {
             workspace: "space-3".into(),
             label: None,
             outcome: SpaceCloseOutcome::NotFound,
             busy: Vec::new(),
+            path: None,
+            panes: Vec::new(),
         },
     ];
     assert_eq!(

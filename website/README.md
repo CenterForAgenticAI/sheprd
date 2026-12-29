@@ -82,6 +82,10 @@ To update the social card, replace `site/assets/sheprd-social-preview.png`
 `?v=` number wherever that image appears in `site/` and `tools/docs-theme/page.html`.
 The new URL prompts crawlers to fetch the updated image.
 
+The VM card has its own version. After editing `vm-social.svg`, run
+`rsvg-convert vm-social.svg -o site/assets/vm-social.png` from `website/`
+and bump `?v=` on both image URLs in `site/vm/index.html`.
+
 Run `python3 -m unittest discover -s site/tests` for the publishing contracts.
 The **Website and docs** job also tests the platform picker, tour, image zoom,
 feature filters and Replay in Chromium. To run those tests from the repository

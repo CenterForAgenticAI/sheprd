@@ -403,7 +403,15 @@ pub(crate) fn execute(
         if !enabled(ctx, &run.hash)? {
             return Err(Error::BoundTarget);
         }
-        let answer = chat::task::send(endpoint, binding, &prompt, until)?;
+        let answer = chat::task::send(
+            endpoint,
+            binding,
+            chat::Prompt {
+                text: &prompt,
+                by_hand: ctx.by_hand,
+            },
+            until,
+        )?;
         ctx.store.record_answer(ctx.run, &answer)?;
         return Ok(StepResult {
             ok: true,
@@ -413,7 +421,16 @@ pub(crate) fn execute(
             ..StepResult::default()
         });
     }
-    match chat::send_bound(endpoint, binding, &prompt, task.watch.is_some(), until) {
+    match chat::send_bound(
+        endpoint,
+        binding,
+        chat::Prompt {
+            text: &prompt,
+            by_hand: ctx.by_hand,
+        },
+        task.watch.is_some(),
+        until,
+    ) {
         Err(chat::Error::Busy) if task.watch.is_some() => {
             save(&pending)?;
             return quiet(log, "Waiting for idle chat");

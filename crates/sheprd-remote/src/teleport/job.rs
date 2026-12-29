@@ -530,7 +530,11 @@ pub fn run(
     match confirm::checkout(from, review, &captured, &finish)
         .and_then(|()| confirm::programs(source, review, &finish))
         .and_then(|()| confirm::chats(&source.place, review, &copied, &finish))
-        .map(drop)
+        .map(|_| {
+            for chat in &outcome.chats {
+                chat::leave(&source.place, &chat.from, &finish);
+            }
+        })
         .and_then(|()| retire(source, review, &finish))
         .and_then(|()| terminals::stop(from, &core::ids(&source.core_tabs), &finish))
     {

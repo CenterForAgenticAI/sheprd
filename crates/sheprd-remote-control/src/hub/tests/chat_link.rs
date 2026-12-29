@@ -24,8 +24,14 @@ fn send(writer: &mut BufWriter<impl Write>, message: &ServerMessage) {
 
 fn hello(reader: &mut BufReader<impl std::io::Read>) -> Option<Cursor> {
     match read_frame::<_, ClientMessage>(reader).unwrap().unwrap() {
-        ClientMessage::Hello { client, since, .. } => {
+        ClientMessage::Hello {
+            client,
+            reports,
+            since,
+            ..
+        } => {
             assert_eq!(client, ClientKind::RemoteInbox);
+            assert!(reports, "a finished push waits for workers' reports");
             since
         }
         other => panic!("expected hello, got {other:?}"),

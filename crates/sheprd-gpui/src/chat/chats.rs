@@ -21,6 +21,7 @@ mod retry;
 mod room;
 mod schedule;
 mod selected_route;
+mod space_left;
 mod tab_source;
 mod view_sync;
 

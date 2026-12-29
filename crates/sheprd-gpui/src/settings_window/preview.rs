@@ -15,7 +15,8 @@ mod status_bar;
 
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_mini_preview(&self) -> Div {
-        let theme = &self.theme;
+        let shown = self.host_theme();
+        let theme = shown.as_ref().unwrap_or(&self.theme);
         let preset = SidebarMetrics::for_mode(self.config.layout.mode);
         let indent = self
             .config

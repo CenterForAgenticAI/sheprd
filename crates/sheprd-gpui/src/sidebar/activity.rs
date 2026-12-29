@@ -444,7 +444,7 @@ impl SheprdWindow {
         if self.activity_section().is_some() || self.mod_app().is_some() {
             return column;
         }
-        let sidebar = match self.sidebar_mode() {
+        let sidebar = match self.drawn_sidebar_mode() {
             SidebarMode::Expanded => self.render_sidebar(indicators, window, cx),
             // A window too narrow for the rail keeps the bar alone, which
             // still brings the sidebar back.
@@ -464,6 +464,10 @@ impl SheprdWindow {
             .min_h_0()
             .child(self.panel_title(ActivityPanel::Workspaces, window, cx))
             .child(div().row().flex_1().min_h_0().child(sidebar));
+        // The bar stays as it is; only the panel beside it fades.
+        if let Some(cover) = self.sidebar_slide.cover {
+            return column.child(panel.opacity(cover.opacity()));
+        }
         let width = self
             .sidebar_mode()
             .width(self.sidebar_width, f32::from(window.viewport_size().width));
@@ -708,7 +712,11 @@ impl SheprdWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let expanded = self.sidebar_visible;
+        // Covered, the title is the one of whichever shows under the card.
+        let expanded = match self.sidebar_slide.cover {
+            Some(cover) => !cover.shows_rail(),
+            None => self.sidebar_visible,
+        };
         let theme = &self.theme;
         let font = &self.config.sidebar;
         div()

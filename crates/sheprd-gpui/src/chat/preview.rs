@@ -107,6 +107,7 @@ impl Options {
                 | "guests"
                 | "updates"
                 | "updates-open"
+                | "updates-closed"
                 | "sign-in"
                 | "sign-in-before"
                 | "sign-in-progress"
@@ -539,7 +540,11 @@ fn install(
         guests::apply(&mut transcript);
     }
     if options.case.starts_with("updates") {
-        transcript.entries = updates::entries();
+        transcript.entries = if options.case == "updates-closed" {
+            updates::closed()
+        } else {
+            updates::entries()
+        };
     }
     if options.case.starts_with("sign-in") {
         sign_in::apply(&mut transcript, &options.case);
@@ -547,6 +552,8 @@ fn install(
     if options.working {
         transcript.turn = Some(sheprd_chat_protocol::Turn {
             started_ms: super::now_ms().saturating_sub(12_000),
+            automated: false,
+            answered: false,
         });
     }
     if options.case == "tool-pane" {

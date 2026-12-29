@@ -6,6 +6,7 @@ tab-layout-outline = Outline
 tab-layout-underline = Underline
 tab-layout-cards = Cards
 tab-layout-curved = Curved
+tab-layout-stepped = Stepped
 tab-layout-compact = Compact
 
 # The tooltip standing in for a tab's title when the tab face hides it;
