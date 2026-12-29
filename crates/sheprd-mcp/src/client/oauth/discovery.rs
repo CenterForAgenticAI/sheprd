@@ -37,22 +37,6 @@ impl Found {
         }
     }
 
-    /// Where the server that issues tokens at `token_endpoint` takes them
-    /// back. Only on that same origin: discovery is the MCP server's word, so
-    /// it must not say where else a token goes.
-    pub(super) fn revocation_endpoint(&self, token_endpoint: &str) -> Result<Option<String>> {
-        let Server::Described(document) = &self.server else {
-            return Ok(None);
-        };
-        let Some(url) = document["revocation_endpoint"].as_str() else {
-            return Ok(None);
-        };
-        if self.token_endpoint()? != token_endpoint || origin(url)? != origin(token_endpoint)? {
-            return Ok(None);
-        }
-        self.destination.endpoint(url).map(Some)
-    }
-
     pub(super) fn metadata(&self) -> Result<OAuthMetadata> {
         match &self.server {
             Server::Described(document) => {
@@ -245,7 +229,13 @@ fn read_metadata(
             "the authorization server does not support PKCE with S256".into(),
         ));
     }
+    let token_endpoint = required(destination, document, "token_endpoint")?;
+    let revocation_endpoint = document["revocation_endpoint"]
+        .as_str()
+        .filter(|url| same_origin(url, &token_endpoint))
+        .and_then(|url| destination.endpoint(url).ok());
     Ok(OAuthMetadata {
+        revocation_endpoint,
         registration_endpoint: document["registration_endpoint"]
             .as_str()
             .map(|url| destination.endpoint(url))
@@ -259,7 +249,7 @@ fn read_metadata(
         offline_access: strings(document, "scopes_supported").any(|s| s == "offline_access"),
         ..OAuthMetadata::new(
             required(destination, document, "authorization_endpoint")?,
-            required(destination, document, "token_endpoint")?,
+            token_endpoint,
             scope,
         )
     })
@@ -290,6 +280,12 @@ fn require_issuer(document: &Value, expected: &[&str]) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether both addresses are at one server, so what one was sent may go to
+/// the other.
+pub(super) fn same_origin(a: &str, b: &str) -> bool {
+    matches!((origin(a), origin(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn origin(url: &str) -> Result<String> {

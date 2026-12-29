@@ -53,6 +53,8 @@ pub struct OAuthMetadata {
     token_auth_methods: Vec<String>,
     /// Whether the server lists the scope that asks for a refresh token.
     offline_access: bool,
+    /// Where tokens are taken back, if that is where they are issued.
+    revocation_endpoint: Option<String>,
 }
 
 impl OAuthMetadata {
@@ -67,6 +69,7 @@ impl OAuthMetadata {
             issuer_in_callback: false,
             token_auth_methods: Vec::new(),
             offline_access: false,
+            revocation_endpoint: None,
         }
     }
 }
@@ -245,6 +248,7 @@ pub struct PendingOAuth {
     verifier: SecretString,
     client: Identity,
     token_endpoint: String,
+    revocation_endpoint: Option<String>,
     custom_server: bool,
     resource: String,
     scope: String,
@@ -348,6 +352,7 @@ fn open(
         verifier: SecretString::from(verifier),
         client,
         token_endpoint: metadata.token_endpoint,
+        revocation_endpoint: metadata.revocation_endpoint,
         custom_server,
         scope: metadata.scope,
         page: ReturnPage::of(owner),
@@ -420,11 +425,17 @@ impl PendingOAuth {
         if !(200..=299).contains(&status) {
             return Err(Error::TokenRejected(status));
         }
-        Reply::read(response)?.credential(
+        let mut credential = Reply::read(response)?.credential(
             &self.client,
             &self.token_endpoint,
             Some(self.scope.clone()),
-        )
+        )?;
+        if let SavedCredential::OAuth { client, .. } = &mut credential {
+            client
+                .revocation_endpoint
+                .clone_from(&self.revocation_endpoint);
+        }
+        Ok(credential)
     }
 }
 
@@ -537,6 +548,9 @@ pub fn refresh(
     {
         rotated.get_or_insert_with(|| refresh_token.clone());
         client.step_up.clone_from(&saved.step_up);
+        client
+            .revocation_endpoint
+            .clone_from(&saved.revocation_endpoint);
         new_tenant.clone_from(tenant);
         new_email.clone_from(email);
         new_api_url.clone_from(api_url);
@@ -545,8 +559,11 @@ pub fn refresh(
 }
 
 /// Tells the server that issued `credential` for the MCP server at `endpoint`
-/// to stop taking it (RFC 7009). `false` if it has no way to be told.
-pub fn revoke(owner: &Owner, endpoint: &str, credential: &SavedCredential) -> Result<bool> {
+/// to stop taking it (RFC 7009). Asks only where that server said when the
+/// person signed in: what the MCP server says now could name another place.
+/// `false` if it said nowhere, and for an app with a client secret, which goes
+/// only to the token endpoint the person confirmed.
+pub fn revoke(endpoint: &str, credential: &SavedCredential) -> Result<bool> {
     let SavedCredential::OAuth {
         access_token,
         refresh_token,
@@ -558,12 +575,15 @@ pub fn revoke(owner: &Owner, endpoint: &str, credential: &SavedCredential) -> Re
     else {
         return Ok(false);
     };
-    let found = discovery::find(owner.client, endpoint)?;
-    let Some(url) = found.revocation_endpoint(token_endpoint)? else {
+    let Some(url) = &saved.revocation_endpoint else {
         return Ok(false);
     };
-    let client = Identity::new(client_id, saved.auth, saved.secret.clone())?;
+    if saved.secret.is_some() || !discovery::same_origin(url, token_endpoint) {
+        return Ok(false);
+    }
     let resource = discovery::resource(endpoint)?;
+    let url = Destination::new(Some(&resource))?.endpoint(url)?;
+    let client = Identity::public(client_id);
     // The refresh token first: it outlives the other.
     let refresh = refresh_token.iter().map(|token| (token, "refresh_token"));
     for (token, kind) in refresh.chain([(access_token, "access_token")]) {

@@ -60,7 +60,6 @@ pub(super) fn check(token: &str) -> Result<()> {
 }
 /// A sign-in on its way out.
 pub struct SignedIn {
-    owner: &'static Owner,
     endpoint: String,
     credential: SavedCredential,
 }
@@ -68,7 +67,7 @@ impl SignedIn {
     /// Has the service end it, so that no copy of its tokens works. Asks over
     /// the network. `false` if the service has no way to be told.
     pub fn revoke(self) -> Result<bool> {
-        Ok(oauth::revoke(self.owner, &self.endpoint, &self.credential)?)
+        Ok(oauth::revoke(&self.endpoint, &self.credential)?)
     }
 }
 
@@ -370,7 +369,6 @@ impl Config {
             // One saved for another address is not sent to this one.
             .filter(|(credential, url)| credential.api_url() == Some(url.as_str()))
             .map(|(credential, endpoint)| SignedIn {
-                owner: self.owner,
                 endpoint,
                 credential,
             }))

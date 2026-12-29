@@ -156,6 +156,7 @@ impl Reply {
                     .or(asked)
                     .filter(|scope| !scope.is_empty()),
                 step_up: None,
+                revocation_endpoint: None,
             },
             tenant: None,
             email: None,

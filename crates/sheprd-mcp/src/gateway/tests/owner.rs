@@ -3,7 +3,10 @@ use super::{
     http::{Http, mcp, reply},
     *,
 };
-use crate::client::{Owner, SHEPRD, oauth::ReturnPage};
+use crate::client::{
+    Owner, SHEPRD, SavedCredential,
+    oauth::{self, ReturnPage},
+};
 use secrecy::ExposeSecret;
 use std::{
     thread,
@@ -159,9 +162,34 @@ fn an_app_signs_in_under_its_own_name_and_keeps_it_from_sheprd() {
     );
 }
 
-/// What discovery says of where tokens go back is the MCP server's word.
+/// What the MCP server says of it later is not asked, and a client secret goes
+/// only to the token endpoint the person confirmed.
 #[test]
 fn a_token_is_revoked_only_where_it_was_issued() {
+    let http = Http::new(|_| reply(200, json!({})));
+    let told = |revocation_endpoint: &str, secret: Option<&str>| {
+        let mut saved = json!({
+            "kind": "o_auth", "access_token": "granted",
+            "client_id": "app", "token_endpoint": http.url("/token"),
+            "client": { "revocation_endpoint": revocation_endpoint },
+        });
+        if let Some(secret) = secret {
+            saved["client"]["auth"] = "post".into();
+            saved["client"]["secret"] = secret.into();
+        }
+        let saved = serde_json::from_value(saved).unwrap();
+        oauth::revoke(&http.url("/mcp"), &saved).unwrap()
+    };
+    assert!(!told("http://127.0.0.1:9/revoke", None));
+    assert!(!told(&http.url("/revoke"), Some("private")));
+    assert!(http.seen("/revoke").is_empty() && http.seen("/mcp").is_empty());
+    assert!(told(&http.url("/revoke"), None));
+    assert_eq!(http.seen("/revoke").len(), 1);
+}
+
+/// A server that takes tokens back elsewhere than it issues them is not told.
+#[test]
+fn a_sign_in_keeps_no_other_place_to_be_revoked_at() {
     let http = Http::new(|request| {
         let base = format!("http://{}", request.headers["host"]);
         match request.path() {
@@ -171,24 +199,33 @@ fn a_token_is_revoked_only_where_it_was_issued() {
                     "issuer": base,
                     "authorization_endpoint": format!("{base}/auth"),
                     "token_endpoint": format!("{base}/token"),
+                    "registration_endpoint": format!("{base}/register"),
                     "revocation_endpoint": "http://127.0.0.1:9/revoke",
                 }),
             ),
-            "/mcp" => reply(401, json!({})),
-            _ => reply(404, json!({})),
+            "/register" => reply(200, json!({"client_id":"registered"})),
+            "/token" => reply(200, json!({"access_token":"granted"})),
+            "/auth" => {
+                let mut back = reply(302, json!({}));
+                back.headers = format!(
+                    "Location: {}?state={}&code=test\r\n",
+                    query(&format!("{base}{}", request.target), "redirect_uri"),
+                    query(&format!("{base}{}", request.target), "state"),
+                );
+                back
+            }
+            _ => reply(401, json!({})),
         }
     });
-    let credential = |token_endpoint: String| {
-        serde_json::from_value(json!({
-            "kind": "o_auth", "access_token": "granted",
-            "client_id": "app", "token_endpoint": token_endpoint,
-        }))
+    let pending =
+        oauth::sign_in_for(&OTHER, &http.url("/mcp"), &oauth::App::default(), None).unwrap();
+    let oauth::Headless::SignedIn(saved) = pending.sign_in_headless(false).unwrap() else {
+        panic!("not signed in");
     };
-    for token_endpoint in [http.url("/token"), "https://elsewhere.example/token".into()] {
-        let credential = credential(token_endpoint).unwrap();
-        let told = crate::client::oauth::revoke(&OTHER, &http.url("/mcp"), &credential);
-        assert!(!told.unwrap());
-    }
+    let SavedCredential::OAuth { client, .. } = *saved else {
+        panic!("not a browser sign-in");
+    };
+    assert_eq!(client.revocation_endpoint, None);
 }
 
 #[test]
