@@ -79,6 +79,31 @@ fn the_first_look_only_learns() {
 }
 
 #[test]
+fn resolving_the_last_conversation_wakes_once_even_without_a_reply() {
+    let mut tracker = Tracker::default();
+    let mut pull = snapshot("a", vec![check("1", Outcome::Passed)]);
+    pull.resolved.insert("first".into(), false);
+    pull.resolved.insert("last".into(), false);
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.resolved.insert("first".into(), true);
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.resolved.insert("last".into(), true);
+    assert_eq!(
+        tracker.observe(pull.clone()),
+        [Event::ConversationsResolved]
+    );
+    assert!(Event::ConversationsResolved.wakes(false));
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.resolved.insert("outside".into(), false);
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.resolved.remove("outside");
+    assert!(
+        tracker.observe(pull).is_empty(),
+        "deletion is not resolution"
+    );
+}
+
+#[test]
 fn a_failing_check_is_told_once_and_the_end_once_it_settles() {
     let mut tracker = Tracker::default();
     tracker.observe(snapshot("a", vec![]));
@@ -371,7 +396,8 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
                 "totalCount": 2, "nodes": [{"author": {"__typename": "User", "login": "me"}}]}}]},
             "opinions": {"nodes": [{"state": "APPROVED"}, {"state": "CHANGES_REQUESTED"}]},
             "conversations": {"nodes": [
-                {"isResolved": false}, {"isResolved": true}, {"isResolved": false}, null]},
+                {"id": "t1", "isResolved": false}, {"id": "t2", "isResolved": true},
+                {"id": "t3", "isResolved": false}, null]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
                 "pageInfo": {"hasNextPage": false},
                 "nodes": [
@@ -399,7 +425,7 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
         comments: notes(2, &[PullAuthor::Own]),
     };
     assert_eq!(snapshot.threads, [thread]);
-    assert_eq!(snapshot.unresolved, 2);
+    assert_eq!(snapshot.unresolved(), 2);
     assert!(snapshot.changes_requested && snapshot.decision.is_none());
     let ids: Vec<_> = snapshot.checks.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["run:7", "run:8", "status:deploy"]);

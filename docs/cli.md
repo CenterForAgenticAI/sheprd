@@ -328,7 +328,7 @@ that chat.
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
 | `chat pr comments URL [--outside]` | Print the open comments and reviews on a pull request, oldest first and quoted, by people the project trusts and known review bots, for an agent to read instead of `gh pr view --comments`. Everyone else's are counted, not shown; `--outside` prints those instead, for when the person asks (see [Whose comments reach the agent](#whose-comments-reach-the-agent)). Reads GitHub with `gh`, so it works outside a chat. `--json` returns `url`, `comments` (each with `kind`, `author`, `verdict`, `path`, `line`, `created_at`, `url`, `body`, `quotes`, and `cut`), `outside`, `withheld`, `resolved_threads`, and `truncated`. Exits 4 when there are none, 5 when GitHub shows no such pull request, 7 when it takes over 30 seconds, and 2 for an address that is not a GitHub pull request |
 | `chat watch [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests the chat watches to wake its agent, each with where its checks stand and how many comments from outside the project it was not told of (`outside` in `--json`), and the CPU use, memory use, and disk space it waits for. Exits 4 when there are none (see [Watched pull requests](#watched-pull-requests) and [Waiting for the computer](#waiting-for-the-computer)) |
-| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a conflict, on a review or comment by someone the project trusts, when Greptile edits its review comment, and when it merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
+| `chat watch pr URL [--each]` | Watch a pull request: the chat's agent gets a prompt when a check fails, when every check is done, on a conflict, on a review or comment by someone the project trusts, when Greptile edits its review comment, when the last open review conversation is resolved, and when the pull request merges or closes. `--each` also wakes it for every check that passes. The chat watches the pull requests its agent creates or pushes to on its own. Exits 2 for an address that is not a GitHub pull request |
 | `chat watch cpu --below PERCENT [--for DURATION]` | Wake the chat's agent with one prompt when CPU use on the chat's computer averages below `PERCENT` of all cores (1 to 99) over `DURATION` (`10s` to `1h`, default `30s`). A new one replaces the chat's earlier one. Exits 2 for a value out of range (see [Waiting for the computer](#waiting-for-the-computer)) |
 | `chat watch memory --below PERCENT [--for DURATION]` | The same for the share of memory in use on that computer, not counting caches it can drop. A chat can wait for both, each with its own prompt |
 | `chat watch disk --free SIZE` | Wake the chat's agent with one prompt when at least `SIZE` (`50GB`, `1TB`) is free on the volume holding the chat's folder. A new one replaces the chat's earlier one. Exits 2 for a value out of range |
@@ -1952,8 +1952,9 @@ agent with a prompt instead of having the person ask for an update:
   project trusts, other than the `gh` account, reviews, comments, or replies
   on code lines (see [below](#whose-comments-reach-the-agent)),
   Greptile edits a comment it already posted (how it reports a new review of
-  the same pull request, told with its confidence score), or the branch
-  starts to conflict, gathered for 20 seconds;
+  the same pull request, told with its confidence score), the last open
+  conversation among the latest 100 review threads is resolved, or the
+  branch starts to conflict, gathered for 20 seconds;
 - at once, when every check of the head commit is done (with how many
   failed), and when the pull request merges or closes.
 

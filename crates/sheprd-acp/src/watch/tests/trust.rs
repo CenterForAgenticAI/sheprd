@@ -142,6 +142,7 @@ fn whatever_a_watch_says_reads_as_an_automatic_update() {
         Event::Scored(5),
         Event::Replies(1),
         Event::Replies(3),
+        Event::ConversationsResolved,
         Event::Conflicts,
         Event::Merged,
         Event::Closed,

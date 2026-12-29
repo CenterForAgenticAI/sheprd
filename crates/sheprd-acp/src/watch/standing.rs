@@ -66,7 +66,7 @@ impl Standing {
             changes_requested: last.is_some_and(|last| {
                 last.changes_requested || last.decision.as_deref() == Some("CHANGES_REQUESTED")
             }),
-            unresolved: last.map_or(0, |last| last.unresolved),
+            unresolved: last.map_or(0, Snapshot::unresolved),
             score: last.and_then(score),
         }
     }

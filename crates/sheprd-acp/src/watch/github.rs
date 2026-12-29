@@ -50,7 +50,7 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
       reviews(last: 20) { totalCount nodes { authorAssociation author { __typename login } state } }
       reviewThreads(last: 50) { nodes { id comments(last: 10) { totalCount nodes { authorAssociation author { __typename login } } } } }
       opinions: latestOpinionatedReviews(last: 100) { nodes { state } }
-      conversations: reviewThreads(last: 100) { nodes { isResolved } }
+      conversations: reviewThreads(last: 100) { nodes { id isResolved } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -309,13 +309,13 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
             })
         })
         .collect();
-    let unresolved = pull
+    let resolved = pull
         .pointer("/conversations/nodes")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|node| node.get("isResolved").and_then(Value::as_bool) == Some(false))
-        .count();
+        .filter_map(|node| Some((text(node, "id")?, node.get("isResolved")?.as_bool()?)))
+        .collect();
     let changes_requested = pull
         .pointer("/opinions/nodes")
         .and_then(Value::as_array)
@@ -336,7 +336,7 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         comments,
         summaries,
         threads,
-        unresolved,
+        resolved,
         changes_requested,
         checks,
         complete: true,
