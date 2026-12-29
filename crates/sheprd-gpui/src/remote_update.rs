@@ -54,6 +54,8 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(5);
 /// `Install` (for instance, during a release check or an update started
 /// elsewhere) is re-read so it does not appear busy for [`READ_EVERY`].
 const WORKING_EVERY: Duration = Duration::from_secs(30);
+/// Keep following an update started elsewhere across a brief restart.
+const RECONNECT_FOR: Duration = Duration::from_secs(90);
 /// Downloading, installing, and restarting take longer than this only when
 /// something went wrong.
 const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -242,6 +244,8 @@ pub(crate) struct HostUpdate {
     /// When the saved `read` answer actually landed (not when a refresh
     /// started, which is `last`).
     read_at: Option<Instant>,
+    /// First failed read after a busy report starts one bounded retry window.
+    reconnect_until: Option<Instant>,
     /// When the last read started, which the next one is timed from.
     last: Option<Instant>,
     task: Option<Task<()>>,
@@ -257,6 +261,7 @@ impl HostUpdate {
             host: wanted.host,
             read: None,
             read_at: None,
+            reconnect_until: None,
             last: None,
             task: None,
             install: None,
@@ -273,13 +278,9 @@ impl HostUpdate {
     }
 
     pub(crate) fn pill(&self) -> Option<Pill> {
-        let failed = self
-            .install
-            .as_ref()
-            .is_some_and(|install| install.failed.is_some());
-        if let Some(phase) = self.waits_for_password()
-            && !failed
-        {
+        // A local timeout does not cancel the remote password prompt. Keep
+        // manual entry available even when automatic prompts have stopped.
+        if let Some(phase) = self.waits_for_password() {
             return Some(Pill::Password {
                 rejected: phase == Phase::Rejected,
             });
@@ -346,7 +347,8 @@ impl HostUpdate {
             return false;
         }
         let busy = self.remote().is_some_and(|remote| remote.phase.busy());
-        let every = if watching && (self.following() || busy) {
+        let reconnecting = self.reconnect_until.is_some_and(|until| now < until);
+        let every = if watching && (self.following() || busy || reconnecting) {
             Duration::from_secs(2)
         } else if self.following() {
             FOLLOW_EVERY
@@ -363,6 +365,11 @@ impl HostUpdate {
     /// Keeps a read, and moves a followed update on.
     fn take(&mut self, read: Result<Remote, Error>, now: Instant) {
         self.task = None;
+        if read.is_ok() || self.install.is_some() {
+            self.reconnect_until = None;
+        } else if self.remote().is_some_and(|remote| remote.phase.busy()) {
+            self.reconnect_until = Some(now + RECONNECT_FOR);
+        }
         let read = read.map_err(Arc::new);
         if let Some(install) = self.install.as_mut() {
             match settle(install, &read, now) {

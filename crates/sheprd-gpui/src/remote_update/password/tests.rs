@@ -67,12 +67,23 @@ fn a_machine_that_moved_on_asks_nothing() {
 }
 
 #[test]
-fn a_failed_update_shows_its_failure_not_the_password() {
+fn a_timeout_keeps_manual_password_entry_without_prompting_again() {
+    use super::super::{Activity, Error, INSTALL_LIMIT};
     let now = Instant::now();
-    let mut update = host(Phase::Authorizing);
-    let mut install = Install::new(None, now);
-    install.failed = Some(std::sync::Arc::new(super::super::Error::Timeout));
-    update.install = Some(install);
-    assert!(!update.prompt_due(now));
-    assert!(matches!(update.pill(), Some(Pill::Failed(_))));
+    for phase in [Phase::Authorizing, Phase::Rejected] {
+        let mut update = host(phase);
+        update.install = Some(Install::new(None, now));
+        let later = now + INSTALL_LIMIT;
+        update.take(Ok(update.remote().unwrap().clone()), later);
+        assert!(matches!(
+            update.activity(),
+            Activity::Failed(Error::Timeout)
+        ));
+        assert!(!update.prompt_due(later));
+        assert!(!update.startable());
+        assert!(matches!(
+            update.pill(),
+            Some(Pill::Password { rejected }) if rejected == (phase == Phase::Rejected)
+        ));
+    }
 }

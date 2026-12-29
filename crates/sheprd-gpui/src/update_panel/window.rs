@@ -75,6 +75,11 @@ impl Panel {
     }
 
     pub(crate) fn present(&mut self, preview: Option<State>) {
+        // Raising the window or switching pages must not turn a scripted
+        // request into an action that a stray Enter can confirm.
+        if !self.is_open() || preview.is_some() {
+            self.guarded = false;
+        }
         // Raising an already open reader preserves the selected release.
         if !self.is_open() || preview.is_some() || self.preview.is_some() {
             self.scroll.set_offset(Point::default());
@@ -122,14 +127,13 @@ impl SheprdWindow {
             }
         }
         self.update_window.present(preview);
-        self.update_window.guarded = guarded;
+        self.update_window.guarded |= guarded;
         self.refresh_changelog(cx);
         self.raise_updates(cx);
     }
 
     pub(crate) fn show_host_updates(&mut self, cx: &mut Context<Self>) {
         self.update_window.present(None);
-        self.update_window.guarded = false;
         self.update_window.hosts = true;
         self.raise_updates(cx);
         self.refresh_remote_updates(cx);

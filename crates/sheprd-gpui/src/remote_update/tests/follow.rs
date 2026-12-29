@@ -156,6 +156,28 @@ fn reads_follow_an_update_closely_and_a_missing_app_rarely() {
 }
 
 #[test]
+fn an_external_restart_retries_in_the_open_view_until_recovery_or_deadline() {
+    let start = Instant::now();
+    let mut host = host();
+    let step = Duration::from_secs(2);
+    host.take(Ok(remote(Phase::Working(Step::Restarting), "1")), start);
+    host.last = Some(start);
+    host.take(Err(Error::NotRunning), start);
+    assert!(!host.due(start + step));
+    assert!(!host.due_in_view(start + Duration::from_secs(1), true));
+    assert!(host.due_in_view(start + step, true));
+    host.last = Some(start + step);
+    host.take(Err(Error::NotRunning), start + step);
+    assert!(host.due_in_view(start + step * 2, true));
+    assert!(!host.due_in_view(start + RECONNECT_FOR, true));
+
+    host.take(Ok(remote(Phase::Current, "2")), start + step * 2);
+    assert!(!host.due_in_view(start + step * 3, true));
+    host.take(Err(Error::NotRunning), start + step * 3);
+    assert!(!host.due_in_view(start + step * 4, true));
+}
+
+#[test]
 fn a_note_says_why_nothing_is_offered() {
     let start = Instant::now();
     let mut host = host();
