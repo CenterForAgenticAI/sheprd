@@ -281,13 +281,14 @@ class ScalerTest(unittest.TestCase):
             self.assertEqual(self.assign({MOON: 3}, {}), ({}, {}))
             self.assertEqual(self.assign({MOON: 2, SHEPRD: 2}, {}), ({}, {MOON: 2, SHEPRD: 2}))
 
-    def tick(self, status, available=64, queued=8, maximum=2, state=None):
+    def tick(self, status, available=64, queued=8, maximum=2, state=None, queue_error=None):
         scaler = self.scaler
         scaler.CONFIG.update(vms=["a", "b", "c", "d"], max_awake=maximum,
                              vm_gb=16, reserve_gb=32, idle_minutes=3)
         scaler.virsh = lambda op, vm, **kw: "running" if vm in status else "shut off"
         scaler.mem_available_gb = lambda: available
-        scaler.queued_jobs = lambda: {MOON: queued} if queued else {}
+        scaler.queued_jobs = mock.Mock(return_value={MOON: queued} if queued else {},
+                                       side_effect=queue_error)
         scaler.sync = mock.Mock()
         scaler.suspend = mock.Mock()
         scaler.wake = mock.Mock()
@@ -315,6 +316,54 @@ class ScalerTest(unittest.TestCase):
         self.tick({"a": "busy", "b": None}, available=12)
         self.scaler.suspend.assert_not_called()
         self.scaler.wake.assert_not_called()
+
+    def test_a_silent_vm_cannot_block_reclaiming_an_idle_vm(self):
+        for idle, silent in (("a", "b"), ("b", "a")):
+            with self.subTest(idle=idle):
+                self.tick({idle: "idle", silent: None}, available=31)
+                self.scaler.suspend.assert_called_once_with(idle)
+                self.scaler.wake.assert_not_called()
+
+    def test_draining_keeps_the_listener_for_queued_work(self):
+        for keep, drain in (("a", "b"), ("b", "a")):
+            with self.subTest(keep=keep):
+                self.tick({keep: f"idle actions.runner.moonframehq-moonframe.{keep}.service",
+                           drain: f"idle actions.runner.sheprd-labs-sheprd.{drain}.service"},
+                          maximum=1, queued=1)
+                self.scaler.suspend.assert_called_once_with(drain)
+                self.scaler.sync.assert_called_once_with(keep)
+
+    def test_redundant_listeners_do_not_displace_another_repository(self):
+        status = {"a": "idle actions.runner.moonframehq-moonframe.a.service",
+                  "b": "idle actions.runner.moonframehq-moonframe.b.service",
+                  "c": "idle actions.runner.sheprd-labs-sheprd.c.service"}
+        self.scaler.CONFIG.update(max_awake=2, reserve_gb=32, vm_gb=16, share=0.5)
+        active, drain = self.scaler.partition_runners(status, 64, {MOON: 2, SHEPRD: 1})
+        self.assertEqual(set(active), {"a", "c"})
+        self.assertEqual(set(drain), {"b"})
+
+    def test_queue_failure_still_enforces_memory_and_awake_limits(self):
+        for limits in ({"available": 31}, {"maximum": 1}):
+            with self.subTest(limits=limits):
+                self.tick({"a": "idle", "b": "idle actions.runner.moonframehq-moonframe.b.service"},
+                          state={"a": 0, "b": 0}, queue_error=RuntimeError("offline"), **limits)
+                self.scaler.suspend.assert_called_once_with("a")
+                self.scaler.wake.assert_not_called()
+                self.scaler.sync.assert_not_called()
+                self.scaler.guest.assert_any_call("a", self.scaler.tell([]), timeout=10)
+                self.assertEqual(self.scaler.guest.call_count, 3)
+
+    def test_queue_failure_drains_busy_workers_without_suspending_them(self):
+        self.tick({"a": "busy", "b": None}, maximum=1, queue_error=RuntimeError("offline"))
+        self.scaler.guest.assert_any_call("a", self.scaler.tell([]), timeout=10)
+        self.scaler.suspend.assert_not_called()
+        self.scaler.wake.assert_not_called()
+
+    def test_queue_failure_leaves_otherwise_healthy_runners_alone(self):
+        self.tick({"a": "idle", "b": None}, maximum=4, state={"a": 0}, queue_error=TimeoutError())
+        self.scaler.suspend.assert_not_called()
+        self.scaler.wake.assert_not_called()
+        self.assertEqual(self.scaler.guest.call_count, 2)
 
     def test_wakes_charge_full_memory_before_the_kernel_reports_it(self):
         self.tick({}, available=48, maximum=4)

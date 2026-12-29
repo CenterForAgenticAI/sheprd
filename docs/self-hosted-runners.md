@@ -251,8 +251,13 @@ On a workstation, set `max_awake`, `reserve_gb`, `vm_gb` and `idle_minutes` in
 The scaler reserves the full `vm_gb` for each wake in the same poll. If
 `MemAvailable` falls below the reserve or the awake cap drops, it withholds
 new jobs from excess VMs and saves them once idle, even with jobs queued.
-Other unassigned VMs sleep after the idle timeout. A reserve is a scheduling
-target. Running jobs can still consume memory until they finish.
+It saves confirmed idle VMs first, preferring those without a listener needed
+for queued work. Unreachable VMs count toward the cap but cannot be saved
+until they answer. Running jobs can still consume memory until they finish.
+
+Other unassigned VMs sleep after the idle timeout. If the GitHub queue poll
+fails, the scaler still enforces both host limits. It leaves other runners
+alone and skips wakes and idle timeouts until polling succeeds.
 
 A runner with a job is never stopped, so a job a runner accepted runs to its
 end. One stops only without a job: when its repository
