@@ -285,7 +285,26 @@ fn a_delayed_role_edit_cannot_reactivate_a_role_ended_elsewhere() {
 
 #[test]
 fn a_role_picked_before_startup_applies_before_the_first_prompt() {
-    let mut h = harness_with(config());
+    check_startup_role(config());
+}
+
+#[test]
+fn a_custom_agent_applies_the_startup_role_but_skips_inherited_settings() {
+    check_startup_role(Config {
+        agent: "Custom".into(),
+        harness: None,
+        login_hint: None,
+        settings: Some(Settings {
+            agent: "claude".into(),
+            auto_accept: true,
+            ..Settings::default()
+        }),
+        ..config()
+    });
+}
+
+fn check_startup_role(config: Config) {
+    let mut h = harness_with(config);
     h.session.start();
     let mut role = auditor();
     role.model = Some("sonnet".into());
@@ -323,5 +342,6 @@ fn a_role_picked_before_startup_applies_before_the_first_prompt() {
     assert_eq!(h.transcript().queued.len(), 1);
     h.respond(mode["id"].as_i64().unwrap(), json!({}));
     assert!(h.transcript().queued.is_empty());
+    assert!(!h.transcript().auto_accept);
     assert!(last_note(&h).contains("Look for holes."));
 }

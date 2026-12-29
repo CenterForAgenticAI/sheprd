@@ -11,23 +11,10 @@ impl<R: FnMut(Update)> Session<R> {
     /// answered the one before, so it is checked against the settings that
     /// one left, as a model's thinking levels follow the model. A setting
     /// the agent does not offer, or already has, is skipped; auto-accepting
-    /// and the mode come last. Settings read from another agent are dropped.
+    /// and the mode come last. Session startup already filtered inherited settings.
     /// Once none is left, the prompts queued meanwhile go.
     pub(super) fn carry_next(&mut self) {
-        let harness = self.config.harness;
-        loop {
-            let Some(settings) = self
-                .config
-                .settings
-                .as_mut()
-                .filter(|settings| harness.is_some_and(|agent| settings.is_for(agent)))
-            else {
-                if self.config.settings.take().is_some() {
-                    self.status(Status::Idle);
-                    self.next_queued();
-                }
-                return;
-            };
+        while let Some(settings) = self.config.settings.as_mut() {
             if !settings.options.is_empty() {
                 let Setting { id, value } = settings.options.remove(0);
                 let has = self
@@ -97,7 +84,6 @@ impl<R: FnMut(Update)> Session<R> {
             }
             self.status(Status::Idle);
             self.next_queued();
-            return;
         }
     }
 

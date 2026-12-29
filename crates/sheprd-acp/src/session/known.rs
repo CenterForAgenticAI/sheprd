@@ -128,15 +128,11 @@ impl<R: FnMut(Update)> Session<R> {
     /// One the session no longer offers is skipped there: the setting then
     /// shows the agent's own.
     pub(super) fn carry_deferred(&mut self) {
-        let Some(agent) = self.config.harness else {
-            self.deferred.clear();
-            return;
-        };
         if self.deferred.is_empty() {
             return;
         }
         let mut carried = self.config.settings.take().unwrap_or_else(|| Settings {
-            agent: agent.name().to_owned(),
+            agent: self.config.harness.map_or("", Agent::name).to_owned(),
             ..Settings::default()
         });
         for deferred in std::mem::take(&mut self.deferred) {

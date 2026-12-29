@@ -430,6 +430,14 @@ impl<R: FnMut(Update)> Session<R> {
             self.config.settings = self.idle.waking.take();
         }
         self.carry_picks(loaded);
+        // Only a matching built-in agent can inherit settings. Filter before
+        // adding this session's own picks, which custom agents can take too.
+        let harness = self.config.harness;
+        self.config.settings = self
+            .config
+            .settings
+            .take()
+            .filter(|settings| harness.is_some_and(|agent| settings.is_for(agent)));
         self.apply_pending_model();
         self.carry_deferred();
         if waking {
