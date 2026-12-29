@@ -173,7 +173,7 @@ internal fun RailPanelView(
             }
             panel.belowHeader?.let { RailProgressView(it) }
             if (panel.body.isEmpty() && panel.belowHeader == null && panel.badge == null) Muted("Nothing to show yet")
-            panel.body.forEachIndexed { at, part -> Component(part, at, actions, set, perform) }
+            panel.body.forEach { Component(it, actions, set, perform) }
         }
     }
     confirming?.let { prompt ->
@@ -193,7 +193,7 @@ internal fun RailPanelView(
 private class Picker(val picks: RailPicks, val pick: ((RailPicks) -> RailPicks) -> Unit)
 
 @Composable
-private fun Component(component: RailComponent, at: Int, actions: RailActions, set: Picker, perform: (RailAction) -> Unit) {
+private fun Component(component: RailComponent, actions: RailActions, set: Picker, perform: (RailAction) -> Unit) {
     when (component) {
         is RailComponent.Text -> Text(
             component.text,
@@ -227,7 +227,7 @@ private fun Component(component: RailComponent, at: Int, actions: RailActions, s
             component.title?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = component.tone.ink) }
             Text(component.text, style = MaterialTheme.typography.bodyMedium)
         }
-        is RailComponent.Group -> Group(component, "group:$at", set)
+        is RailComponent.Group -> Group(component, "group:${component.key}", set)
         is RailComponent.Choice -> Choice(component, set)
         is RailComponent.Toggle -> Toggle(component, set)
         is RailComponent.Actions -> {

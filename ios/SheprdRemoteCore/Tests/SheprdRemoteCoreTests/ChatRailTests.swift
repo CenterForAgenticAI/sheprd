@@ -70,6 +70,14 @@ struct ChatRailTests {
         #expect(picks == RailPicks())
     }
 
+    @Test func aGroupsFoldIsNamedByItsIdElseItsTitle() throws {
+        let rail = try rail(#"""
+        {"panels":[{"id":"t","title":"T","body":[{"type":"group","id":"g","title":"Later","items":[]},{"type":"group","title":"Later","items":[]}]}]}
+        """#)
+        let keys = rail.panels.flatMap(\.body).compactMap { if case let .group(key, _, _, _, _) = $0 { key } else { nil } }
+        #expect(keys == ["g", "Later"])
+    }
+
     @Test func segmentsFillTheBarWhateverTheMaximumSays() throws {
         let rail = try rail(#"""
         {"panels":[{"id":"t","title":"Tests","below_header":{"max":100,"segments":[

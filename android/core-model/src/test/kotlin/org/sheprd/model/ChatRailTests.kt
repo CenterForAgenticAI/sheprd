@@ -36,6 +36,14 @@ class ChatRailTests {
     }
 
     @Test
+    fun `a group's fold is named by its id, else its title`() {
+        val read = rail(
+            """{"panels":[{"id":"t","title":"T","body":[{"type":"group","id":"g","title":"Later","items":[]},{"type":"group","title":"Later","items":[]}]}]}""",
+        )
+        assertEquals(listOf("g", "Later"), read.panels.single().body.map { (it as RailComponent.Group).key })
+    }
+
+    @Test
     fun `only the part this app cannot read is left out`() {
         val read = rail(
             """{"later":1,"panels":[{"title":"no id"},{"id":"a","title":"A","badge":{"text":"x","tone":"plaid"},"body":[

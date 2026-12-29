@@ -256,7 +256,8 @@ public enum RailComponent: Decodable, Hashable, Sendable {
     case grid(columns: Int, [RailMetric])
     case keyValues([RailKeyValue])
     case callout(title: String?, text: String, tone: RailTone)
-    case group(title: String, badge: RailBadge?, open: Bool, [RailCheckItem])
+    /// `key` names its fold: its id, else its title, as on the desktop.
+    case group(key: String, title: String, badge: RailBadge?, open: Bool, [RailCheckItem])
     case choice(id: String, options: [String], value: String?)
     case toggle(id: String, label: String, value: Bool)
     case actions([RailButton])
@@ -292,8 +293,9 @@ public enum RailComponent: Decodable, Hashable, Sendable {
         case "callout":
             self = .callout(title: try c.decodeIfPresent(String.self, forKey: .title), text: try c.decode(String.self, forKey: .text), tone: try c.tone())
         case "group":
+            let title = try c.decode(String.self, forKey: .title)
             self = .group(
-                title: try c.decode(String.self, forKey: .title), badge: try c.decodeIfPresent(RailBadge.self, forKey: .badge),
+                key: try c.decodeIfPresent(String.self, forKey: .id) ?? title, title: title, badge: try c.decodeIfPresent(RailBadge.self, forKey: .badge),
                 open: try flag(.open), try c.readable([RailCheckItem].self, .items)
             )
         case "choice":

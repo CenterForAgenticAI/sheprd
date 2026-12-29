@@ -97,8 +97,8 @@ struct RailPanelView: View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             if let owner { Text("From \(owner)").font(.footnote).foregroundStyle(.secondary) }
             if let progress = panel.belowHeader { progressBar(progress) }
-            ForEach(Array(panel.body.enumerated()), id: \.offset) { index, part in
-                component(part, index: index)
+            ForEach(Array(panel.body.enumerated()), id: \.offset) { _, part in
+                component(part)
             }
             if panel.body.isEmpty, panel.belowHeader == nil {
                 Text("Nothing here yet.").font(.subheadline).foregroundStyle(.secondary)
@@ -114,7 +114,7 @@ struct RailPanelView: View {
     }
 
     @ViewBuilder
-    private func component(_ part: RailComponent, index: Int) -> some View {
+    private func component(_ part: RailComponent) -> some View {
         switch part {
         case let .text(text, tone, bold, mono):
             Text(text)
@@ -164,9 +164,9 @@ struct RailPanelView: View {
             .padding(Tokens.Space.l)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tone.color.opacity(0.10), in: .rect(cornerRadius: Tokens.Radius.sm))
-        case let .group(title, badge, open, items):
+        case let .group(key, title, badge, open, items):
             card {
-                DisclosureGroup(isExpanded: flag("group:\(index)", open)) { checks(items) } label: {
+                DisclosureGroup(isExpanded: flag("group:\(key)", open)) { checks(items) } label: {
                     HStack {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         Spacer()
@@ -230,7 +230,7 @@ struct RailPanelView: View {
 
     private func checks(_ items: [RailCheckItem]) -> some View {
         rows(items) { item in
-            let on = flag(item.id, item.checked)
+            let on = item.interactive ? flag(item.id, item.checked) : .constant(item.checked)
             Button { on.wrappedValue.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.l) {
                     Image(systemName: on.wrappedValue ? "checkmark.circle.fill" : "circle")

@@ -134,7 +134,16 @@ sealed interface RailComponent {
     data class Metric(val metric: RailMetric) : RailComponent
     data class Kv(val rows: List<RailKvRow>) : RailComponent
     data class Callout(val tone: RailTone, val title: String?, val text: String) : RailComponent
-    data class Group(val title: String, val badge: RailBadge?, val open: Boolean, val items: List<RailCheckItem>) : RailComponent
+    data class Group(
+        val title: String,
+        val badge: RailBadge?,
+        val open: Boolean,
+        val items: List<RailCheckItem>,
+        val id: String? = null,
+    ) : RailComponent {
+        /** Names its fold, as on the desktop. */
+        val key: String get() = id ?: title
+    }
     data class Choice(val id: String, val options: List<String>, val value: String?) : RailComponent
     data class Toggle(val id: String, val label: String, val value: Boolean) : RailComponent
     data class Actions(val buttons: List<RailButton>) : RailComponent
@@ -236,7 +245,7 @@ private fun component(json: JsonObject): RailComponent = when (val type = json.n
         )
     })
     "callout" -> RailComponent.Callout(json.tone(), json.text("title"), json.need("text"))
-    "group" -> RailComponent.Group(json.need("title"), json.part("badge", ::badge), json.flag("open"), json.items("items", ::check))
+    "group" -> RailComponent.Group(json.need("title"), json.part("badge", ::badge), json.flag("open"), json.items("items", ::check), json.text("id"))
     "choice" -> RailComponent.Choice(json.need("id"), strings(json, "options"), json.text("value"))
     "toggle" -> RailComponent.Toggle(json.need("id"), json.need("label"), json.flag("value"))
     "actions" -> RailComponent.Actions(json.items("buttons") {
