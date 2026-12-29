@@ -182,3 +182,25 @@ fn only_a_matching_key_is_taken() {
         assert_eq!(host.held().unwrap(), None);
     }
 }
+
+/// A change cut short after the seed was saved and before its record was.
+#[test]
+fn a_seed_its_record_does_not_name_is_never_used() {
+    let root = tempfile::tempdir().unwrap();
+    let [app, other, host] = ["app", "other", "host"].map(|name| store(&root, name, true));
+    let made = app.create("a", 10).unwrap();
+    other.create("b", 20).unwrap();
+    host.take(&offer(&app, true), 100).unwrap();
+    let stray = other.seed().unwrap().unwrap();
+    host.keeper.save(&host.dir, &stray).unwrap();
+    assert!(matches!(host.sign(b"x"), Err(Error::Mismatch)));
+    assert_eq!(host.standing().unwrap().held, None);
+    // So the app offers it again, and it signs with the key it names.
+    assert_eq!(host.take(&offer(&app, true), 100).unwrap(), made);
+    assert!(host.sign(b"x").unwrap().is_some());
+
+    app.keeper.save(&app.dir, &stray).unwrap();
+    assert!(matches!(app.seed(), Err(Error::Mismatch)));
+    app.keeper.forget(&app.dir).unwrap();
+    assert!(matches!(app.seed(), Err(Error::Mismatch)));
+}

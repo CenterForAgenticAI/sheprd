@@ -38,6 +38,10 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     Keeper(#[from] keeper::Error),
+    #[error(
+        "the signing key saved here is not the one its record names; if this stays, make a new key"
+    )]
+    Mismatch,
     #[error("that is not an Ed25519 signing key")]
     NotAKey,
     #[error(transparent)]
@@ -105,9 +109,10 @@ impl<K: Keeper> Store<K> {
         self.keep(updated_ms, None, None)
     }
 
-    /// The seed, to offer a computer that protects it.
+    /// The seed, to offer a computer that protects it, or `None` when this
+    /// computer does not hold the key itself.
     pub fn seed(&self) -> Result<Option<SecretString>, Error> {
-        Ok(self.keeper.read(&self.dir)?)
+        Ok(self.own()?.map(|(seed, _)| seed))
     }
 
     /// Takes `offer` when it is later than what this holds, or brings the
@@ -120,12 +125,9 @@ impl<K: Keeper> Store<K> {
             return Err(Error::NotAKey);
         }
         if let Some(seed) = &offer.seed {
-            let key = decoded(seed).ok_or(Error::NotAKey)?;
-            let named = sshsig::ed25519_public(&key, "");
-            let same = |public: &String| public.starts_with(named.trim_end());
-            if !offer.public.as_ref().is_some_and(same) {
-                return Err(Error::NotAKey);
-            }
+            let seed = SecretString::from(seed.as_str());
+            let public = offer.public.as_deref().ok_or(Error::NotAKey)?;
+            matching(&seed, public).ok_or(Error::NotAKey)?;
         }
         let _lock = self.lock()?;
         let before = self.usable()?;
@@ -144,19 +146,26 @@ impl<K: Keeper> Store<K> {
     /// `object` signed for Git, or `None` when this computer does not hold
     /// the key itself.
     pub fn sign(&self, object: &[u8]) -> Result<Option<String>, Error> {
-        if !self.held()?.is_some_and(|held| held.protection.is_some()) {
-            return Ok(None);
-        }
-        let Some(seed) = self.seed()? else {
+        let Some((_, key)) = self.own()? else {
             return Ok(None);
         };
-        let key = decoded(seed.expose_secret()).ok_or(Error::NotAKey)?;
         let signature = key.sign(&sshsig::signed_data(object));
         Ok(Some(sshsig::ed25519_armored(&key, &signature.to_bytes())))
     }
 
+    /// The key this computer protects, which must be the one its record names.
+    fn own(&self) -> Result<Option<(SecretString, SigningKey)>, Error> {
+        let Some(held) = self.held()?.filter(|held| held.protection.is_some()) else {
+            return Ok(None);
+        };
+        let seed = self.keeper.read(&self.dir)?.ok_or(Error::Mismatch)?;
+        let key = matching(&seed, held.public.as_deref().unwrap_or_default());
+        Ok(Some((seed, key.ok_or(Error::Mismatch)?)))
+    }
+
     /// What it holds. A key the keeper can no longer open, such as after a
-    /// TPM was cleared, counts as never held, so that it is offered again. A
+    /// TPM was cleared, or that is not the one its record names, as when a
+    /// change was cut short, counts as never held: it is offered again. A
     /// keyring that is only locked still holds it.
     fn usable(&self) -> Result<Option<CommitKeyHeld>, Error> {
         let Some(held) = self.held()? else {
@@ -164,7 +173,10 @@ impl<K: Keeper> Store<K> {
         };
         let opens = held.protection.is_none()
             || match self.keeper.read(&self.dir) {
-                Ok(Some(seed)) => decoded(seed.expose_secret()).is_some(),
+                Ok(Some(seed)) => held
+                    .public
+                    .as_ref()
+                    .is_some_and(|public| matching(&seed, public).is_some()),
                 Err(KeeperError::Locked) => true,
                 Ok(None) | Err(_) => false,
             };
@@ -215,10 +227,14 @@ fn encoded(seed: &[u8; 32]) -> SecretString {
     SecretString::from(STANDARD.encode(seed))
 }
 
-fn decoded(seed: &str) -> Option<SigningKey> {
-    let bytes = Zeroizing::new(STANDARD.decode(seed).ok()?);
+/// The key of `seed`, if it is the one `public` names. The two are saved one
+/// after the other, so whoever uses the seed checks.
+fn matching(seed: &SecretString, public: &str) -> Option<SigningKey> {
+    let bytes = Zeroizing::new(STANDARD.decode(seed.expose_secret()).ok()?);
     let seed: &[u8; 32] = bytes.as_slice().try_into().ok()?;
-    Some(SigningKey::from_bytes(seed))
+    let key = SigningKey::from_bytes(seed);
+    let named = sshsig::ed25519_public(&key, "");
+    public.starts_with(named.trim_end()).then_some(key)
 }
 
 #[cfg(all(test, unix))]
