@@ -8,7 +8,6 @@ code-view-hide-outline = Hide Outline
 code-view-open-in-editor = Open in Editor
 code-view-reading = Reading file…
 code-view-no-workspace = Open a workspace first
-code-view-too-many-tabs = Too many tabs are open
 # What each definition in the outline is.
 code-view-kind-function = function
 code-view-kind-method = method

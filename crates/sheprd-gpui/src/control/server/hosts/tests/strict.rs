@@ -32,10 +32,18 @@ fn a_page_request_succeeds_only_when_a_page_opened() {
         page_answer(Some(PageOpened::SystemBrowser), done),
         Response::Done { .. }
     ));
-    assert_eq!(
-        error_code(&page_answer(Some(PageOpened::Full), done)),
-        Some(ErrorCode::TabLimit)
-    );
+    for (full, said) in [
+        (Some(TabsFull::Host { open: 256 }), "256 on this host"),
+        (Some(TabsFull::All { open: 2048 }), "2048 across every host"),
+        (None, "could not open"),
+    ] {
+        let answer = page_answer(Some(PageOpened::Full(full)), done);
+        assert_eq!(error_code(&answer), Some(ErrorCode::TabLimit));
+        let Response::Error { message, .. } = answer else {
+            panic!("a full host is a failure");
+        };
+        assert!(message.contains(said), "{message}");
+    }
     assert_eq!(
         error_code(&page_answer(Some(PageOpened::Unreachable), done)),
         Some(ErrorCode::Failed)

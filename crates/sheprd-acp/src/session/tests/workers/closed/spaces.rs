@@ -174,3 +174,45 @@ fn a_worker_that_connects_again_while_its_creator_moves_was_not_closed() {
     poll(&mut harness, LATER);
     assert!(woken(&harness).is_empty());
 }
+
+#[test]
+fn another_spaces_shell_in_the_worktree_does_not_own_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    space_left(&mut harness, &path, Some("w4"), &[Path::new("/tmp")]);
+    poll(&mut harness, Duration::from_secs(7));
+    assert!(woken(&harness).is_empty());
+}
+
+#[test]
+fn closing_the_last_shared_space_after_the_original_is_news() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    space_left(&mut harness, Path::new("/tmp"), Some("w3"), &[&path]);
+    poll(&mut harness, Duration::from_secs(7));
+    assert!(woken(&harness).is_empty());
+    space_left(&mut harness, &path, Some("w4"), &[]);
+    poll(&mut harness, Duration::from_secs(7));
+    assert_eq!(woken(&harness).len(), 1);
+}
+
+#[test]
+fn recreating_before_delivery_cancels_the_old_close_and_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    left(&mut harness, &path);
+    std::fs::remove_dir_all(&path).unwrap();
+    worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    poll(&mut harness, Duration::from_secs(7));
+    assert!(woken(&harness).is_empty());
+    left(&mut harness, &path);
+    poll(&mut harness, Duration::from_secs(7));
+    assert_eq!(woken(&harness).len(), 1);
+}

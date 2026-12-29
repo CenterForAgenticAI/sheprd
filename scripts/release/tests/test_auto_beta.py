@@ -134,6 +134,21 @@ class Runs(unittest.TestCase):
         self.assertIn('[[ "$GITHUB_REF" == refs/heads/main && "$CHANNEL" == beta ]]', RELEASE)
 
 
+class FailedGate(unittest.TestCase):
+    def test_a_beta_whose_ci_failed_cancels_itself(self):
+        # Its builds would hold up newer betas, waiting for macOS runners. A
+        # dispatched release keeps them, to rerun only its gate.
+        jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n|  #.*\n)+)", RELEASE.split("\njobs:\n", 1)[1], re.M))
+        stop = jobs["stop-failed-beta"]
+        self.assertIn("    needs: ci-gate\n", stop)
+        self.assertIn("!cancelled() && needs.ci-gate.result == 'failure' &&", stop)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' &&", stop)
+        self.assertIn('actions/runs/$GITHUB_RUN_ID/cancel"', stop)
+        # Only that job may cancel a run.
+        self.assertEqual([name for name, job in jobs.items() if "actions: write # cancel" in job],
+                         ["stop-failed-beta"])
+
+
 class Notes(unittest.TestCase):
     def test_tags_without_a_stable_release_fold_into_the_notes(self):
         script = re.search(r"          set -euo pipefail\n          mkdir release-notes\n(?:          .*\n)+",

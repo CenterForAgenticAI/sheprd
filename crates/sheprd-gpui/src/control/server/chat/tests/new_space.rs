@@ -40,7 +40,10 @@ fn new_space_opens_only_the_briefed_chat_and_preserves_focus(cx: &mut gpui::Test
     let started = cx.cx.update(|cx| {
         start_new(
             &caller,
-            Some("codex".into()),
+            Asked {
+                agent: Some("codex".into()),
+                model: None,
+            },
             Destination::Space("Mobile review".into(), None),
             Some(brief),
             cx,
@@ -99,7 +102,10 @@ fn new_space_opens_only_the_briefed_chat_and_preserves_focus(cx: &mut gpui::Test
     let failed = cx.cx.update(|cx| {
         start_new(
             &caller,
-            Some("codex".into()),
+            Asked {
+                agent: Some("codex".into()),
+                model: None,
+            },
             Destination::Space("Failed".into(), None),
             None,
             cx,
@@ -148,7 +154,10 @@ fn failed_launch_forgets_its_space_after_the_caller_stops_waiting(cx: &mut gpui:
     let started = cx.cx.update(|cx| {
         start_new(
             &Caller::default(),
-            Some("codex".into()),
+            Asked {
+                agent: Some("codex".into()),
+                model: None,
+            },
             Destination::Space("Abandoned".into(), None),
             None,
             cx,
@@ -196,7 +205,10 @@ fn refused_new_space_never_leaves_a_shell_or_empty_space(cx: &mut gpui::TestAppC
         let response = cx.cx.update(|cx| {
             start_new(
                 &Caller::default(),
-                Some("codex".into()),
+                Asked {
+                    agent: Some("codex".into()),
+                    model: None,
+                },
                 Destination::Space(label.into(), None),
                 None,
                 cx,

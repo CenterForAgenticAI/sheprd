@@ -54,6 +54,7 @@ pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
 pub(crate) use outbox::Outbox;
 pub(crate) use pull_requests::ask;
+pub(crate) use steer::SteerLease;
 pub(crate) use totals::keep_from;
 
 use std::{
@@ -149,15 +150,6 @@ pub(crate) enum Input {
         conn: ConnId,
         id: CommandId,
     },
-}
-
-/// Pending hook-steered prompts leased to one `steer-pop` socket exchange
-/// until delivery is confirmed.
-#[derive(Debug, Default)]
-pub(crate) struct SteerLease {
-    pub epoch: u64,
-    pub ids: Vec<CommandId>,
-    pub messages: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -524,6 +516,8 @@ impl<R: FnMut(Update)> Session<R> {
                     .filter(|_| config.harness.is_some()),
             );
         context.set_direct(direct);
+        transcript.named_model = picks::take_named(&mut config);
+        picks::show_named(&mut transcript);
         let worktree_rail = worktree_rail::Watcher::disabled(&config.cwd);
         let mut session = Self {
             accepts: crate::files::Accepts::default(),
@@ -569,7 +563,7 @@ impl<R: FnMut(Update)> Session<R> {
             next_request: 0,
             outbox,
             pending: HashMap::new(),
-            pending_model: None,
+            pending_model: transcript.named_model.clone(),
             pending_switch: None,
             picks: picks::Picks::default(),
             pictures: pictures::Pictures::default(),

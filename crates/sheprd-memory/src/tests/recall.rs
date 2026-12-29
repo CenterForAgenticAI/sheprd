@@ -58,10 +58,20 @@ fn recall_leaves_entries_unused() {
     assert_eq!(memory.get(found[0].id, NOW).unwrap().unwrap().uses, 1);
 }
 
+/// FTS5 reads an underscore as a separator and folds accents, so what it
+/// finds that way must count as a shared word too.
 #[test]
-fn keywords_drop_short_common_and_repeated_words() {
-    assert_eq!(
-        crate::recall::keywords("Fix the CI: the CI fails on a Mac, fix it"),
-        ["fix", "fails", "mac"]
-    );
+fn recall_counts_words_as_the_index_reads_them() {
+    let mut memory = Memory::in_memory().unwrap();
+    memory
+        .add(&fact("Résumé uploads need RUST_LOG set"), NOW)
+        .unwrap();
+    let found = memory
+        .recall(
+            Scope::All,
+            "why does the resume page ignore the log level",
+            3,
+        )
+        .unwrap();
+    assert_eq!(texts(&found), ["Résumé uploads need RUST_LOG set"]);
 }

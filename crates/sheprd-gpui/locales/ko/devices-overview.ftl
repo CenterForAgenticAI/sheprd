@@ -5,7 +5,6 @@ devices-overview-add-device = 기기 추가
 devices-overview-search = 기기, 에이전트, 워크스페이스 검색
 devices-overview-tree-search = 기기와 에이전트 검색
 devices-overview-no-workspace = 먼저 워크스페이스를 여세요
-devices-overview-too-many-tabs = 열린 탭이 너무 많습니다
 devices-overview-working = 작업 중
 devices-overview-working-of = 에이전트 { $total }개 중
 devices-overview-blocked = 입력 대기

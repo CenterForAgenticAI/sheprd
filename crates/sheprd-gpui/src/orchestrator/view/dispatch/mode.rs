@@ -161,6 +161,7 @@ impl Dialog {
             None => Some(mode),
         };
         Some(Settings {
+            model: None,
             agent: agent.name().to_owned(),
             auto_accept: false,
             mode,
@@ -317,6 +318,7 @@ mod tests {
             assert_eq!(
                 dialog.chat_settings(Agent::Claude, Some("bypassPermissions")),
                 Some(Settings {
+                    model: None,
                     agent: "claude".into(),
                     auto_accept: false,
                     mode: Some("bypassPermissions".into()),
@@ -344,6 +346,7 @@ mod tests {
             assert_eq!(
                 dialog.chat_settings(Agent::Gemini, Some("yolo")),
                 Some(Settings {
+                    model: None,
                     agent: "gemini".into(),
                     auto_accept: false,
                     mode: None,

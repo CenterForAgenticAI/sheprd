@@ -261,11 +261,16 @@ impl SheprdWindow {
         };
         let opened = existing.or_else(|| {
             Store::update(cx, |store| {
-                store.open(scope, workspace, Some(Location::Code { file }), None)
+                store.open(
+                    scope.clone(),
+                    workspace,
+                    Some(Location::Code { file }),
+                    None,
+                )
             })
         });
         let Some(id) = opened else {
-            self.show_flash(Flash::warning(fl!("code-view-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return None;
         };
         self.ensure_code_view(id, cx);

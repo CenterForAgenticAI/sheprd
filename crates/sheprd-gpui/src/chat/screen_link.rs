@@ -19,6 +19,14 @@ pub(crate) fn target(destination: &str) -> Option<OwnedNavigationTarget> {
     if url.scheme() != SCHEME {
         return None;
     }
+    // An invalid host selection must not turn into a local link. Terminal
+    // addresses are only unique within one host.
+    let mut hosts = url.query_pairs().filter(|(name, _)| name == "on");
+    if let Some((_, host)) = hosts.next()
+        && (host.is_empty() || hosts.next().is_some())
+    {
+        return None;
+    }
     let kind = url.host_str()?.to_ascii_lowercase();
     let mut segments = url.path_segments()?.filter(|segment| !segment.is_empty());
     let id = segments.next()?;
@@ -71,6 +79,8 @@ mod tests {
             "sheprd://workspace",
             "sheprd://workspace/",
             "sheprd://workspace/a/b",
+            "sheprd://chat/t7?on=",
+            "sheprd://chat/t7?on=local&on=ssh:studio",
             "/tmp/workspace/wF9",
         ] {
             assert_eq!(target(text), None, "{text}");

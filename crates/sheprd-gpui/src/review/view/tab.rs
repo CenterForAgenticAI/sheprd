@@ -160,7 +160,7 @@ impl SheprdWindow {
         let opened = existing.or_else(|| {
             Store::update(cx, |store| {
                 store.open(
-                    scope,
+                    scope.clone(),
                     workspace,
                     Some(Location::Review { checkout }),
                     origin,
@@ -168,7 +168,7 @@ impl SheprdWindow {
             })
         });
         let Some(id) = opened else {
-            self.show_flash(Flash::warning(fl!("review-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return None;
         };
         self.ensure_review(id, endpoint, agent, cx);

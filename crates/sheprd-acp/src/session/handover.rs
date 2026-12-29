@@ -164,6 +164,7 @@ impl<R: FnMut(Update)> Session<R> {
             idle_sleep,
             inbox,
             modes,
+            named_model,
             options,
             plan,
             pull_requests,
@@ -197,6 +198,7 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.draft = draft;
         transcript.inbox = inbox.or(transcript.inbox);
         transcript.modes = modes;
+        transcript.named_model = named_model;
         transcript.options = options;
         transcript.plan = plan;
         transcript.pull_requests = pull_requests;

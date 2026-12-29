@@ -145,14 +145,11 @@ impl SheprdWindow {
             None => {
                 let location =
                     Location::core_terminal(super::panes::Panes::single(terminal), false);
-                let opened = Store::update(cx, |store| store.open(scope, id, Some(location), None));
+                let opened = Store::update(cx, |store| {
+                    store.open(scope.clone(), id, Some(location), None)
+                });
                 let Some(tab) = opened else {
-                    self.show_flash(
-                        crate::window::Flash::warning(crate::i18n::fl!(
-                            "core-terminals-too-many-tabs"
-                        )),
-                        cx,
-                    );
+                    self.flash_tabs_full(&scope, cx);
                     return false;
                 };
                 self.sync_core_views(cx);
