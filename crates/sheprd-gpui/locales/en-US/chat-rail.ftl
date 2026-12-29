@@ -72,6 +72,14 @@ chat-rail-verdict-approvals = { $count ->
    *[other] { $count } approvals
 }
 chat-rail-verdict-no-conflicts = No conflicts
+# The card that has the agent fix the branch's pull request until it is ready.
+chat-rail-ready-start = Get ready
+chat-rail-ready-hint = The agent fixes CI, review, and conflicts, commits, and pushes until it is ready. It never merges.
+chat-rail-ready-running = Getting ready
+chat-rail-ready-stop = Stop
+# A review bot's score of the pull request, such as "review 3/5".
+chat-rail-ready-score = review { $score }/{ $top }
+chat-rail-ready-count = { $done } of { $total } ready
 # Its reviewers. $name is a person's name or login.
 chat-rail-reviews = Reviews
 chat-rail-review-unresolved = { $count } unresolved

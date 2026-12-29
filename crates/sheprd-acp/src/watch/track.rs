@@ -10,7 +10,7 @@
 //! ([`super::inert`]). Whoever writes a workflow or comments on a pull
 //! request cannot word the agent's prompt.
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use sheprd_chat_protocol::{PullAuthor, RailTone};
 
@@ -30,11 +30,29 @@ pub(crate) struct Snapshot {
     pub summaries: Vec<Summary>,
     /// The latest review threads, for replies on code lines.
     pub threads: Vec<Thread>,
+    /// Resolution by id for conversations opened by trusted reviewers and bots.
+    pub trusted_resolved: BTreeMap<String, bool>,
+    /// Other open conversations count in the rail but cannot wake the agent.
+    pub other_open: usize,
+    /// A reviewer's latest opinion asks for changes, which `decision` leaves
+    /// out where reviews are optional.
+    pub changes_requested: bool,
     /// The checks of the head commit.
     pub checks: Vec<Check>,
     /// Whether `checks` holds every one: false when there were more pages
     /// than a look reads, so the checks are never taken as done.
     pub complete: bool,
+}
+
+impl Snapshot {
+    pub(super) fn unresolved(&self) -> usize {
+        self.other_open
+            + self
+                .trusted_resolved
+                .values()
+                .filter(|&&resolved| !resolved)
+                .count()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -83,6 +101,8 @@ impl fmt::Display for Voice {
 pub(crate) struct Summary {
     /// GitHub's id for it.
     pub id: String,
+    /// When it was written, as GitHub writes it, only ever compared.
+    pub created: Option<String>,
     /// When it was last edited, as GitHub writes it, only ever compared.
     pub edited: Option<String>,
     /// The confidence it gives, out of 5.
@@ -151,6 +171,7 @@ pub(crate) enum Event {
     Scored(u8),
     /// New comments on code lines by trusted others.
     Replies(u64),
+    ConversationsResolved,
     Conflicts,
     Merged,
     Closed,
@@ -206,6 +227,9 @@ impl Event {
             Self::Scored(score) => format!("A review bot gave confidence {score}/5."),
             Self::Replies(1) => "A new comment on its code lines.".to_owned(),
             Self::Replies(count) => format!("{count} new comments on its code lines."),
+            Self::ConversationsResolved => {
+                "The last open review conversation was resolved.".to_owned()
+            }
             Self::Conflicts => "It now conflicts with its base branch.".to_owned(),
             Self::Merged => "It was merged; Sheprd stopped watching it.".to_owned(),
             Self::Closed => "It was closed; Sheprd stopped watching it.".to_owned(),
@@ -311,6 +335,17 @@ impl Tracker {
         self.outside += outside;
         if replies > 0 {
             events.push(Event::Replies(replies));
+        }
+        // A resolution need not come with a reply. A conversation that was
+        // deleted or fell out of the query window did not get resolved.
+        if new.state == State::Open
+            && new.unresolved() == 0
+            && old
+                .trusted_resolved
+                .iter()
+                .any(|(id, resolved)| !resolved && new.trusted_resolved.get(id) == Some(&true))
+        {
+            events.push(Event::ConversationsResolved);
         }
         if new.conflicting && !old.conflicting {
             events.push(Event::Conflicts);

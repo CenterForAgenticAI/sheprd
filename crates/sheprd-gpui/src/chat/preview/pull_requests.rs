@@ -11,10 +11,14 @@
 //! request green and clean, so the rail offers to merge it now.
 //! `pull-requests-auto` has merge when ready on for its failing one, with
 //! the failure already sent to the agent.
+//! `pull-requests-getting-ready` has the agent getting that one and another
+//! ready, and `-folded` the same with the section folded.
 
 use sheprd_chat_protocol::{
-    Entry, EntryId, EntryKind, PullRequest, PullRequestAction, Tool, ToolContent, ToolKind,
+    Entry, EntryId, EntryKind, PullRequest, PullRequestAction, RailAction, RailBadge,
+    RailComponent, RailListItem, RailPanel, RailProgress, RailTone, Tool, ToolContent, ToolKind,
     ToolStatus, Transcript,
+    prs_ready::{PANEL_ID, State as Ready},
 };
 
 const REPO: &str = "sheprd-labs/sheprd"; // i18n: data
@@ -87,6 +91,9 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
     if !listed {
         return;
     }
+    if case.starts_with("pull-requests-getting-ready") {
+        transcript.rail_panels = vec![getting_ready()];
+    }
     let pull =
         |number, actions: &[PullRequestAction]| PullRequest::new(REPO, number, actions.to_vec());
     transcript.pull_requests = [
@@ -104,6 +111,51 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
     .collect();
 }
 
+/// The panel the chat program draws while the agent gets #1455 and #1440
+/// ready.
+fn getting_ready() -> RailPanel {
+    let row = |title: &str, value: Option<&str>, dot: RailTone, number: Option<u64>| RailListItem {
+        title: title.into(),
+        subtitle: None,
+        dot,
+        value: value.map(Into::into),
+        spark: None,
+        badge: None,
+        action: number.map(|number| RailAction::OpenUrl {
+            url: PullRequest::url_of(REPO, number),
+        }),
+        mono: false,
+    };
+    let list = |number: u64, ci: &str, tone: RailTone| RailComponent::List {
+        id: None,
+        items: vec![
+            row(&format!("{REPO}#{number}"), None, tone, Some(number)),
+            row("CI", Some(ci), tone, None), // i18n: data
+            row("Review", Some("5/5"), RailTone::Success, None), // i18n: data
+            row("Conflicts", Some("None"), RailTone::Success, None), // i18n: data
+        ],
+    };
+    RailPanel {
+        id: PANEL_ID.into(),
+        title: "Get PRs ready".into(), // i18n: data
+        icon: None,
+        badge: Some(RailBadge {
+            text: Ready::On.badge().into(),
+            tone: RailTone::Accent,
+        }),
+        pinned: true,
+        below_header: Some(RailProgress {
+            value: Some(1),
+            max: 2,
+            ..Default::default()
+        }),
+        body: vec![
+            list(1455, "2 of 24 failed", RailTone::Danger), // i18n: data
+            list(1440, "24 passed", RailTone::Success),     // i18n: data
+        ],
+    }
+}
+
 /// What the app's lookups know of three of them: the branch's own, open
 /// with failed CI and its jobs' steps, one merged, and one a draft; and for
 /// `pull-requests-ci`, the default branch's CI.
@@ -111,6 +163,12 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
 pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
     if case == "pull-requests-ci" {
         seed_main_ci(&mut view.main_ci);
+    }
+    if case.ends_with("-folded")
+        && let Some(pane) = view.chats.pane_mut(pane)
+    {
+        let section = crate::chat::rail_folds::RailSection::PullRequests;
+        pane.rail_folds.toggle(section, crate::motion::now());
     }
     use crate::pull_request::{Input, State, ci_fixture, fixture};
     crate::chat::ci_steps::seed_fixture(&mut view.ci_steps);

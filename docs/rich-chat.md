@@ -846,6 +846,20 @@ when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+While the branch's pull request has failed or running checks, conflicts, or
+review feedback, **Get ready** beside its status asks the agent to fix them,
+commit, and push until it is ready to merge. The agent never merges it.
+Starting it turns [Auto](#auto) off in that chat. The card then says
+**Getting ready** and follows GitHub, and lists the other pull requests the
+agent gets ready in the chat. **Stop** ends it, cancels the running turn unless
+you asked for something else in it, and tells the agent to ask before it pushes
+again. If the agent can't take that message right away, including during a
+network retry, the message stays queued so your other work can continue.
+After you stop, the panel shows how each pull request stood. With the section
+folded, **Stop** is in its header. While a chat is read-only during a move,
+you can still see progress in the panel. Phones show the same work as
+[the Get PRs ready panel](cli.md#the-get-prs-ready-panel).
+
 When you ask an agent to merge a GitHub pull request, Sheprd directs it
 to the shared `sheprd-rail` tool `request_pull_request_merge`. The agent gives
 the exact PR URL. On desktop, confirm with **Merge** in the sidebar. On iOS

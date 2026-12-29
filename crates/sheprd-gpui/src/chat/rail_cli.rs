@@ -5,7 +5,7 @@
 use super::pull_requests::{self, Error, Result};
 use sheprd_chat_protocol::{
     ClientMessage, Command, CommandId, RailPanel, RailSource, ServerMessage, WorktreeRailPanel,
-    worktree_rail, write_frame,
+    prs_ready, worktree_rail, write_frame,
 };
 use std::{
     io::Write,
@@ -52,6 +52,12 @@ pub(crate) fn list_worktree_over_chat(chat: &Path) -> Result<Vec<WorktreeRailPan
         }
     }
     Err(Error::Timeout)
+}
+
+/// Shows the Get PRs ready panel for the pull requests at `urls` and the
+/// chat's own, or ends it.
+pub(crate) fn set_prs_ready(chat: &Path, state: prs_ready::State, urls: Vec<String>) -> Result<()> {
+    pull_requests::send(chat, Command::SetPrsReady { state, urls })
 }
 
 /// Inserts or replaces a tab-scoped `panel` in the chat's right sidebar.

@@ -49,6 +49,48 @@ fn users(harness: &Harness) -> Vec<String> {
 }
 
 #[test]
+fn a_non_interrupting_steer_waits_through_a_network_retry() {
+    let mut h = steering();
+    let first = prompt(&mut h, 0, "keep working");
+    let turn = h.transcript().turn;
+    h.fail(
+        first,
+        crate::harness::out::failure("getaddrinfo EAI_AGAIN api.example"),
+    );
+    let retry_at = h.session.recovery.deadline().unwrap();
+    assert!(h.transcript().session.as_ref().unwrap().can_steer);
+    let id = typed(&mut h, "stop PR work");
+    h.command(0, Command::SteerIfReady { id });
+    assert_eq!(h.session.handled.back().unwrap().1, None);
+    assert_eq!(h.transcript().turn, turn);
+    assert_eq!(h.session.recovery.deadline(), Some(retry_at));
+    assert!(h.sent().is_empty());
+    let row = &h.transcript().queued[0];
+    assert!(!row.held && !row.steered);
+    h.session.tick(retry_at);
+    let retry = h.last_request("session/prompt");
+    assert_eq!(retry["params"]["prompt"][1]["text"], "keep working");
+    h.respond(
+        retry["id"].as_i64().unwrap(),
+        json!({"stopReason":"end_turn"}),
+    );
+    assert_eq!(
+        h.last_request("session/prompt")["params"]["prompt"][0]["text"],
+        "stop PR work"
+    );
+}
+
+#[test]
+fn a_non_interrupting_steer_reaches_a_ready_turn() {
+    let mut h = steering();
+    prompt(&mut h, 0, "keep working");
+    let id = typed(&mut h, "stop PR work");
+    h.command(0, Command::SteerIfReady { id });
+    assert_eq!(h.last_request(steer::METHOD)["params"]["id"], json!(id.0));
+    assert!(h.transcript().queued[0].steered);
+}
+
+#[test]
 fn mobile_edit_never_overwrites_a_returned_steer() {
     let mut h = steering();
     prompt(&mut h, 0, "one");
