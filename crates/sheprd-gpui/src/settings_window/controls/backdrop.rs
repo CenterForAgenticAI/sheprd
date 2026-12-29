@@ -146,6 +146,10 @@ impl SettingsWindow {
         let current = Mode::of(backdrop);
         let mut tiles = div().row().flex_wrap().gap(px(10.));
         for mode in [Mode::Solid, Mode::Translucent, Mode::Picture] {
+            // The chooser lists this computer's files, not a host's.
+            if mode == Mode::Picture && current != mode && self.host.is_some() {
+                continue;
+            }
             tiles = tiles.child(self.backdrop_tile(mode, current == mode, cx));
         }
         let details = match current {
@@ -313,14 +317,14 @@ impl SettingsWindow {
                     .gap(px(10.))
                     .min_w_0()
                     .child(div().min_w_0().truncate().child(name))
-                    .child(
+                    .children(self.host.is_none().then(|| {
                         link(
                             "settings-backdrop-change",
                             fl!("settings-theme-backdrop-change"),
                             theme.muted,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_backdrop_picture(cx))),
-                    )
+                        .on_click(cx.listener(|this, _, _, cx| this.choose_backdrop_picture(cx)))
+                    }))
                     .child(
                         link(
                             "settings-backdrop-remove",

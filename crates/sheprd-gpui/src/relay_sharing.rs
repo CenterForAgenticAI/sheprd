@@ -480,6 +480,19 @@ pub(crate) struct FleetHosts {
     names: BTreeMap<String, String>,
 }
 
+impl FleetHosts {
+    /// Every host by id, with its name, and no target when withheld.
+    pub(crate) fn named(&self) -> BTreeMap<String, (String, Option<ConnectTarget>)> {
+        self.hosts
+            .iter()
+            .map(|(id, target)| {
+                let name = self.names.get(id).unwrap_or(id).clone();
+                (id.clone(), (name, target.clone()))
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 impl FleetHosts {
     /// Hosts in the fleet `fleet`, each named by its id.

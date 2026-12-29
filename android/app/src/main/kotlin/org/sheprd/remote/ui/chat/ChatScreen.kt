@@ -78,6 +78,7 @@ import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatCreditTrigger
 import org.sheprd.model.FileLink
 import org.sheprd.model.Home
+import org.sheprd.model.ComposerChoice
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
 import org.sheprd.model.PaneKey
@@ -715,6 +716,36 @@ fun ChatScreen(
                 }
             }
 
+            fun dismissNext(entry: Long) =
+                NextStepDismissals.dismiss(key, entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
+
+            fun sendNext(step: NextSuggestion, entry: Long) {
+                if (settings.haptics) {
+                    view.performHapticFeedback(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                        else HapticFeedbackConstants.VIRTUAL_KEY,
+                    )
+                }
+                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
+                    fleet.runCommand(key, line)
+                    dismissNext(entry)
+                    return
+                }
+                // A shortcut counts as used, as when picked in the composer.
+                step.shortcut?.let { id ->
+                    scope.launch {
+                        fleet.repository.updateSettings { s ->
+                            s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
+                        }
+                    }
+                }
+                submit(step.text, emptyList()) { dismissNext(entry) }
+            }
+
+            // What the chat offers whether or not its card was dismissed, to find again under +.
+            val offeredNow = remember(transcript, liveSteps, settings.shortcuts) {
+                ComposerChoice.current(transcript, liveSteps, settings.shortcuts)
+            }
             val canSendShortcut = !sending && !dictation.active && transcript != null &&
                 (!transcript.readOnly || terminal != null)
             val browse = composerActions(
@@ -731,6 +762,13 @@ fun ChatScreen(
                 onSendShortcut = if (!canSendShortcut) null else { text ->
                     draft = text
                     submit(text, emptyList()) { draft = draft.removePrefix(text) }
+                },
+                suggestions = transcript?.takeUnless { it.readOnly }?.let { chat ->
+                    SuggestionActions(
+                        rows = { ComposerChoice.suggestions(chat, liveSteps, settings.shortcuts, history?.entries.orEmpty()) },
+                        offered = offeredNow?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty(),
+                        send = { step -> offeredNow?.let { sendNext(step, it.entry) } },
+                    )
                 },
                 onText = { text, focus ->
                     dictation.cancel()
@@ -779,35 +817,13 @@ fun ChatScreen(
                         ?.let { NextCard(it, nextSuggestions, adding != null) }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
-                        val dismiss = {
-                            NextStepDismissals.dismiss(key, shownNext.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
-                        }
                         NextStepSuggestions(
                             suggestions = card.suggestions,
                             adding = card.adding,
                             runs = transcript?.runsCommands == true,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions
-                                if (settings.haptics) {
-                                    view.performHapticFeedback(
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
-                                        else HapticFeedbackConstants.VIRTUAL_KEY,
-                                    )
-                                }
-                                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
-                                    fleet.runCommand(key, line)
-                                    dismiss()
-                                    return@NextStepSuggestions
-                                }
-                                // A shortcut counts as used, as when picked in the composer.
-                                step.shortcut?.let { id ->
-                                    scope.launch {
-                                        fleet.repository.updateSettings { s ->
-                                            s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
-                                        }
-                                    }
-                                }
-                                submit(step.text, emptyList()) { dismiss() }
+                                sendNext(step, shownNext.entry)
                             },
                             onEdit = { choices ->
                                 val unchanged = adding?.let { it.text == draft } ?: draft.isBlank()
@@ -818,7 +834,7 @@ fun ChatScreen(
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
-                            onDismiss = dismiss,
+                            onDismiss = { dismissNext(shownNext.entry) },
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }

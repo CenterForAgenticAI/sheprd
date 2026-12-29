@@ -691,7 +691,11 @@ impl SettingsWindow {
                     .py(px(8.))
                     .text_size(px(12.))
                     .text_color(rgb(theme.muted))
-                    .child(fl!("settings-sidebar-hosts-empty")),
+                    .child(if self.host.is_some() {
+                        fl!("settings-host-no-colours")
+                    } else {
+                        fl!("settings-sidebar-hosts-empty")
+                    }),
             );
         }
         let mut tinted = false;

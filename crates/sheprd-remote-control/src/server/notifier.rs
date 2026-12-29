@@ -18,11 +18,11 @@ use crate::{
     hub::{Event, Layout, PushGate},
     push::{
         Chat, Delivery, Hold, Kind, Notification, Outcome, Privacy, SeenAgent, Subscription,
-        TerminalAgents, Throttle, TurnPull, decide, decide_terminal,
+        TerminalAgents, Throttle, TurnPull, decide, decide_terminal, more_reports_come,
     },
     web::{State, now_ms},
 };
-use sheprd_chat_protocol::{Cursor, Transcript};
+use sheprd_chat_protocol::{Cursor, EndpointId, Transcript};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -205,7 +205,22 @@ fn notification(
         change,
         state.privacy,
     )
+    .filter(|alert| {
+        alert.wizz
+            || !more_reports_come(before, change, || {
+                workers_run(state, &layout, &row.endpoint)
+            })
+    })
     .map(|alert| alert.with_shortcuts(&state.shortcuts.current()))
+}
+
+/// Whether a chat that works for the one at `parent` has yet to report to it.
+fn workers_run(state: &State, layout: &Layout, parent: &EndpointId) -> bool {
+    let target = parent.chat_target();
+    layout
+        .chats()
+        .filter_map(|row| state.hub.chat(&row.pane))
+        .any(|chat| chat.reports_to(&target))
 }
 
 /// Steps every terminal agent's status, starting, updating, or ending its

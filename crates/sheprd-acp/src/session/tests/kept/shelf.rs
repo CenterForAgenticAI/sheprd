@@ -3,7 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use sheprd_chat_protocol::{Entry, ServerMessage};
+use sheprd_chat_protocol::{
+    Entry, ServerMessage,
+    disk_watch::DiskNews,
+    load_watch::{LoadNews, Metric},
+};
 
 use super::*;
 
@@ -334,4 +338,70 @@ fn an_agent_does_not_sleep_while_a_command_runs() {
     run(&mut chat, "sleep 30");
     assert!(!chat.session.idle_at(later(31 * 60), |_, _| true));
     assert!(!chat.transcript().asleep);
+}
+
+#[test]
+fn a_look_at_the_worktrees_leaves_it_away_and_a_deleted_one_brings_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, before) = shelved(dir.path(), ThreadId::random());
+    let tree = dir.path().join("fix-relay");
+    std::fs::create_dir(&tree).unwrap();
+    std::fs::write(tree.join(".git"), "gitdir: elsewhere").unwrap();
+    let worktree = sheprd_chat_protocol::StartedWorktree {
+        branch: None,
+        path: tree.clone(),
+        space: None,
+    };
+    chat.session.watch_worktree(worktree).unwrap();
+    chat.session.tick(later(2 * 60));
+    assert!(chat.session.shelf.holds(), "nothing to tell");
+    std::fs::remove_dir_all(&tree).unwrap();
+    chat.session.tick(later(4 * 60));
+    chat.session.tick(later(5 * 60));
+    assert!(!chat.session.shelf.holds());
+    let entries = &chat.transcript().entries;
+    assert_eq!(entries[..before.entries.len()], before.entries[..]);
+    let told = |text: &String| text.contains("was deleted");
+    let shown = entries.iter().filter_map(|entry| match &entry.kind {
+        EntryKind::User { text, .. } => Some(text),
+        _ => None,
+    });
+    let queued = chat.transcript().queued.iter().map(|queued| &queued.text);
+    assert_eq!(shown.chain(queued).filter(|text| told(text)).count(), 1);
+}
+
+#[test]
+fn news_the_chat_waited_for_brings_the_conversation_back() {
+    let now = Instant::now();
+    for metric in Metric::ALL {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut chat, before) = idle(dir.path(), ThreadId::random());
+        let news = LoadNews::Fell {
+            metric,
+            average: 12,
+            seconds: 30,
+            below: 40,
+        };
+        chat.session.watches.load(metric).hold(news, now);
+        assert_told(&mut chat, &before);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chat, before) = idle(dir.path(), ThreadId::random());
+    let news = DiskNews::Freed {
+        free: 62,
+        wanted: 50,
+    };
+    chat.session.watches.disk.hold(news, now);
+    assert_told(&mut chat, &before);
+}
+
+/// The news due wakes the agent of a chat whose conversation was away, and
+/// comes after all of it.
+fn assert_told(chat: &mut Harness, before: &Transcript) {
+    assert!(chat.session.shelf.holds());
+    chat.session.tick(Instant::now());
+    assert!(!chat.session.shelf.holds());
+    let entries = &chat.transcript().entries;
+    assert_eq!(entries[..before.entries.len()], before.entries);
+    assert!(entries.len() > before.entries.len(), "the agent was told");
 }

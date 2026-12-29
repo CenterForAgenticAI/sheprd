@@ -80,7 +80,6 @@ struct SharingView: View {
                         model.dismissKey()
                         label = ""
                         approval = .ask
-                        access = .view
                     }
                 } else {
                     Button("Create agent key") { model.create(label: name, approval: approval, access: access) }
