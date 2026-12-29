@@ -125,7 +125,7 @@ final class HomeCardCell: UITableViewCell {
         labels.show(HomeCardLayout.tags(item), in: contentView, style: style)
 
         options = asked.options
-        let compact = HomeCardLayout.compact(asked)
+        let permissions = HomeCardLayout.compact(asked)
         while buttons.count < options.count {
             let button = CardPillButton(type: .custom)
             button.tag = buttons.count
@@ -137,8 +137,8 @@ final class HomeCardCell: UITableViewCell {
             button.isHidden = index >= options.count
             guard index < options.count else { continue }
             let option = options[index]
-            let prominent = compact && option.kind == .allowOnce
-            button.configure(title: option.name, prominent: prominent, compact: compact, style: style)
+            let prominent = permissions && option.kind == .allowOnce
+            button.configure(title: option.name, prominent: prominent, compact: false, style: style)
             button.isEnabled = !state.sending
         }
         setNeedsLayout()
@@ -200,8 +200,6 @@ struct HomeCardLayout {
     private static let leadingPadding: CGFloat = 18
     /// Between the card's parts.
     private static let spacing: CGFloat = 10
-    /// Between buttons on one line.
-    private static let buttonGap: CGFloat = 8
     /// Above and below the card, in its row.
     private static let outside: CGFloat = 4
 
@@ -252,17 +250,10 @@ struct HomeCardLayout {
         let options = asked.options
         if Self.compact(asked) {
             let sizes = options.map { style.buttonSize($0.name, prominent: $0.kind == .allowOnce, width: .greatestFiniteMagnitude) }
-            let gaps = Self.buttonGap * CGFloat(max(options.count - 1, 0))
-            let natural = sizes.reduce(0) { $0 + $1.width } + gaps
-            let even = options.isEmpty ? 0 : (inner - gaps) / CGFloat(options.count)
-            let height = sizes.map(\.height).max() ?? 0
-            var x = lead
-            for size in sizes {
-                let width = natural > inner ? even : size.width
-                buttons.append(CGRect(x: x, y: y, width: width, height: height))
-                x += width + Self.buttonGap
-            }
-            y += height
+            buttons = PermissionPillLayout.frames(ideal: sizes, width: inner) { index in
+                style.buttonSize(options[index].name, prominent: false, width: inner).height
+            }.map { $0.offsetBy(dx: lead, dy: y) }
+            y = buttons.last?.maxY ?? y
         } else {
             for (index, option) in options.enumerated() {
                 if index > 0 { y += Self.spacing }
@@ -285,7 +276,7 @@ struct HomeCardLayout {
         height = ceil(y + Self.outside)
     }
 
-    /// Permissions fit on one line; a question's answers get a line each.
+    /// Permissions can share rows. A question’s answers get a row each.
     static func compact(_ asked: Permission?) -> Bool {
         guard let asked else { return true }
         return asked.options.allSatisfy { $0.kind != .other } && asked.options.count <= 4

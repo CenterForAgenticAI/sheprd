@@ -191,7 +191,7 @@ the same change.
 | `InboxSelectionBar` | Actions on selected Home chats with eligible counts. Snooze, Settle, Read and More on active chats, Wake or Reopen in deferred lists. |
 | `DeviceCount` | Chat toolbar icon with the number of attached simulators and emulators. |
 | `BrowserControlBar` | Names who controls the shared browser tab or managed virtual device, with Take control or Hand back and a disabled state during handover. |
-| `AnswerCard` | The needs-you card: answers a question or permission in place. |
+| `AnswerCard` | The needs-you card: answers a question or permission in place. On iOS, keep permission labels whole and in order. Use one row when they fit, then pairs or full-width buttons with wrapping text. |
 | `ReviewDestination` | GitHub account, repository, pull number and commit in a write confirmation. |
 | `ReviewThreadLabel` | Hosted file and line with the open, resolved and outdated states. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |
