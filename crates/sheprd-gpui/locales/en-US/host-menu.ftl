@@ -3,6 +3,23 @@
 
 host-menu-rename = Rename…
 host-menu-route = Connection…
+# Whether the Sheprd app runs on the device itself, said at the row's end.
+host-menu-app = Sheprd app
+# The same row while the app does not run there: starts it.
+host-menu-app-start = Start Sheprd app
+host-menu-app-checking = Checking…
+host-menu-app-starting = Starting…
+host-menu-app-running = Running
+host-menu-app-stopped = Not running
+# Installed, but nobody is signed in to a desktop it could open in.
+host-menu-app-no-desktop = No desktop session
+host-menu-app-missing = Not installed
+host-menu-app-unknown = Unknown
+# $device is the device's name.
+host-menu-app-started = Sheprd is running on { $device }
+host-menu-app-start-no-desktop = Sheprd cannot start on { $device }: nobody is signed in to its desktop
+host-menu-app-start-missing = Sheprd is not installed on { $device }
+host-menu-app-start-failed = Start Sheprd on { $device }: { $error }
 # A switch: the device uses the keys its Herdr server binds.
 host-menu-mute = Mute notifications
 # Tooltip on the header power switch while the device is active.
@@ -115,6 +132,7 @@ host-menu-route-using = Using { $route }
 host-menu-route-active = Active
 host-menu-route-recheck = Re-check
 host-menu-route-probing = Probing…
+host-menu-route-busy = Busy
 host-menu-route-offline = Offline
 host-menu-route-unknown = —
 host-menu-route-local-network-refused = macOS is blocking Sheprd from your local network, so the Local route cannot be used. Turn on Sheprd in Local Network settings; if it is already on, quit and reopen Sheprd.

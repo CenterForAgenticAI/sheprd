@@ -497,6 +497,13 @@ pub(super) const CORE: &[Entry] = &[
     .only(Availability::LaunchAtLogin),
     entry(
         Section::General,
+        "general-keep-running",
+        "settings-general-keep-running",
+        "settings-general-keep-running-description",
+    )
+    .only(Availability::KeepRunning),
+    entry(
+        Section::General,
         "general-auto-update",
         "settings-general-auto-update",
         "settings-general-auto-update-description",

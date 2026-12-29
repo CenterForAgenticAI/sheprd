@@ -89,6 +89,23 @@ impl ChatPane {
         }
     }
 
+    /// Whether this connection's transcript is current, asking the program
+    /// to say so when it may still be sending what was missed.
+    pub(in crate::chat) fn caught_up(&mut self) -> bool {
+        let Some((_, link)) = &self.link else {
+            return false;
+        };
+        if !self.session.live() {
+            return false;
+        }
+        if let Some(message) = self.session.catch_up.ask()
+            && link.send(message).is_err()
+        {
+            self.session.catch_up = Default::default();
+        }
+        self.session.catch_up.current()
+    }
+
     /// The prompt not loaded yet that the view is paging back to.
     pub(crate) fn seeking(&self) -> Option<EntryId> {
         self.seek

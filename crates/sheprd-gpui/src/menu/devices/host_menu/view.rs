@@ -3,7 +3,7 @@
 //! live power switch for pausable devices, the grouped action rows with
 //! right-aligned switches, and the removal confirmation page.
 
-use super::{Action, Focus, HostMenu, removal_note, remove_label};
+use super::{Action, Focus, HostApp, HostMenu, removal_note, remove_label};
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::KeybindingSource, menu::Page};
 use gpui::{prelude::*, *};
@@ -68,7 +68,12 @@ impl SheprdWindow {
                 if index > 0 && action.is_toggle() != prev_toggle {
                     body = body.child(div().h(px(1.)).mx(px(8.)).my(px(4.)).bg(rgb(theme.active)));
                 }
-                let label = crate::i18n::message(message, &[]);
+                let app = (action == Action::App).then(|| self.host_app(&host.id));
+                let label = if app.is_some_and(HostApp::can_start) {
+                    fl!("host-menu-app-start")
+                } else {
+                    crate::i18n::message(message, &[])
+                };
                 let toggle = match action {
                     Action::Mute => Some(muted),
                     Action::PauseOthers => Some(others_paused),
@@ -122,6 +127,17 @@ impl SheprdWindow {
                                 )
                             },
                         )
+                        .when_some(app.map(HostApp::text), |row, state| {
+                            row.child(
+                                div()
+                                    .debug_selector(|| "host-menu-app".into())
+                                    .ml_auto()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(rgb(theme.muted))
+                                    .child(state),
+                            )
+                        })
                         .when_some(
                             device_theme.clone().filter(|_| action == Action::Theme),
                             |row, name| {

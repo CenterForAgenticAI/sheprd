@@ -14,7 +14,9 @@ use sheprd_client::{ConnectTarget, ScriptHost, ScriptLimits, run_script};
 use std::{collections::HashSet, sync::atomic::AtomicBool, time::Duration};
 
 pub(super) const SHIM: &str = concat!(
-    "#!/bin/sh\ncore_work() {\nexec python3 - \"$@\" <<'SHEPRD_WORK_PY'\n",
+    // Python reads its program from standard input, so the caller's own,
+    // which may hold a brief, moves to descriptor 3; a closed one reads empty.
+    "#!/bin/sh\ncore_work() {\n(: 3<&0) 2>/dev/null || exec </dev/null\nexec python3 - \"$@\" 3<&0 <<'SHEPRD_WORK_PY'\n",
     include_str!("../remote_work/shim.py"),
     "\nSHEPRD_WORK_PY\n}\n",
     "find_remote_control() {\n",
