@@ -648,6 +648,8 @@ impl<R: FnMut(Update)> Session<R> {
         {
             if guest.is_some() || (sent_no_note && self.runs_command(shown)) {
                 self.defer_role(entry.id);
+            } else {
+                self.picks.role_pending = false;
             }
             *by = guest;
         }

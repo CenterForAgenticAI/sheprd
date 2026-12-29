@@ -239,6 +239,34 @@ fn a_guest_prompt_does_not_start_a_pending_role() {
 }
 
 #[test]
+fn dropping_the_owner_prompt_does_not_make_an_active_role_pending_again() {
+    for guest in [false, true] {
+        let mut h = ready();
+        set(&mut h, Some(auditor()));
+        let turn = prompt(&mut h, 0, "review this");
+        h.agent_says("reviewed");
+        let reply = h.transcript().last_entry_id().unwrap();
+        h.respond(turn, json!({"stopReason":"end_turn"}));
+        h.session.emit(Change::Truncate { before: reply });
+        assert_eq!(h.transcript().entries[0].id, reply);
+
+        if guest {
+            h.session.show_prompt(
+                "guest",
+                0,
+                None,
+                vec![],
+                Some(sheprd_chat_protocol::Guest::new("Bob", "tma")),
+            );
+        } else {
+            set(&mut h, None);
+        }
+        let roles = h.transcript().roles.as_ref().unwrap();
+        assert_eq!(roles.at(reply), Some(&auditor().role));
+    }
+}
+
+#[test]
 fn a_delayed_role_edit_cannot_reactivate_a_role_ended_elsewhere() {
     let mut h = ready();
     set(&mut h, Some(auditor()));

@@ -4,8 +4,8 @@
 //! is continued.
 
 use sheprd_chat_protocol::{
-    Change, EntryId, EntryKind, OptionCategory, OptionKind, OptionValue, Rejection, RoleBrief,
-    Setting, Settings, Transcript,
+    Change, EntryId, OptionCategory, OptionKind, OptionValue, Rejection, RoleBrief, Setting,
+    Settings, Transcript,
 };
 
 use super::{Session, Update, known::Deferred};
@@ -32,13 +32,12 @@ impl<R: FnMut(Update)> Session<R> {
         let mut roles = self.transcript.roles.clone().unwrap_or_default();
         // A second pick before the next owner prompt supersedes the first,
         // even if an intervening reply has advanced the entry id.
-        if self.role_pending() {
+        if self.picks.role_pending {
             roles.stretches.pop();
         }
-        roles.switch(
-            role.as_ref().map(|role| role.role.clone()),
-            self.transcript.last_entry_id(),
-        );
+        let selected = role.as_ref().map(|brief| &brief.role);
+        self.picks.role_pending = roles.current() != selected;
+        roles.switch(selected.cloned(), self.transcript.last_entry_id());
         self.context.act_as(role.as_ref());
         if self.transcript.roles.as_ref() != Some(&roles) {
             self.emit(Change::Roles { roles });
@@ -78,28 +77,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    fn role_pending(&self) -> bool {
-        let Some(last) = self
-            .transcript
-            .roles
-            .as_ref()
-            .and_then(|roles| roles.stretches.last())
-        else {
-            return false;
-        };
-        !self
-            .transcript
-            .entries
-            .iter()
-            .rev()
-            .take_while(|entry| Some(entry.id) > last.after)
-            .any(|entry| matches!(entry.kind, EntryKind::User { .. }))
-    }
-
     /// Guests and slash commands skip the role note. Keep the selected badge
     /// but move a still-unused switch past this prompt for every client.
     pub(super) fn defer_role(&mut self, prompt: EntryId) {
-        if self.role_pending()
+        if self.picks.role_pending
             && let Some(mut roles) = self.transcript.roles.clone()
             && let Some(last) = roles.stretches.last_mut()
         {

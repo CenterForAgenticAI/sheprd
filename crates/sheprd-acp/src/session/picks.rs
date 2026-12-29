@@ -33,6 +33,9 @@ pub(super) struct Picks {
     /// The model setting a role chose, which is not the person's pick for
     /// their next chat.
     pub(super) role_model: Option<Setting>,
+    /// The latest role boundary still awaits an owner prompt. A delivered
+    /// prompt may fall out of the bounded transcript while its replies remain.
+    pub(super) role_pending: bool,
     /// The picks applied once the agent starting now opens its session.
     pending: Option<Settings>,
 }
