@@ -32,7 +32,8 @@ This skips Netlify's build pipeline; production uploads are serialized.
 To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
 docs in a throwaway venv, resolves `/download/*` redirects into
-`site/_redirects` via `website/tools/download_redirects.py`, counts downloads
+`site/_redirects` via `website/tools/download_redirects.py` (the desktop
+installers, and Sheprd VM at `/download/vm` and `/download/vm-zip`), counts downloads
 into `site/downloads.json`, then runs the
 command above against the sheprd.org project. Never run that `netlify deploy`
 alone: without the generated `site/docs/` and `site/_redirects`, production

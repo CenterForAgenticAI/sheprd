@@ -242,7 +242,7 @@ pub fn vm_service() -> Result<Service> {
 
 fn ensure_service_installed() -> Result<()> {
     let service = vm_service()?;
-    if service.is_installed() {
+    if service.is_usable() {
         return Ok(());
     }
     install_service(&service)
