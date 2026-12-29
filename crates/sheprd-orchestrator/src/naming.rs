@@ -148,6 +148,17 @@ pub fn found_runs(
     branches: &[String],
     agents: &[LiveAgent],
 ) -> Vec<Run> {
+    // Most checkouts have no agent branches. Avoid indexing every issue
+    // and pull request on each live status update when nothing can match.
+    if items.is_empty()
+        || !workspaces
+            .iter()
+            .map(|workspace| &workspace.branch)
+            .chain(branches)
+            .any(|branch| branch_hash(branch).is_some())
+    {
+        return Vec::new();
+    }
     let by_hash: HashMap<String, &Item> = items
         .iter()
         .map(|item| (key_hash(&item.key.canonical())[..HASH].to_owned(), item))
