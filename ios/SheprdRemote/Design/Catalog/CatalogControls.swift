@@ -155,7 +155,8 @@ struct CatalogControls: View {
                     commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
                     shortcuts: [.proceed], session: true, model: true),
                     full: false, paste: true, context: true, busy: false, suggests: true, tab: $tab,
-                    sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true) }
+                    sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true,
+                                                              offered: Self.suggested.compactMap(\.suggestion)) }
                 ) { _ in browsing = false }
             }
             CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {

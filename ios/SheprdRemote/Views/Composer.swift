@@ -376,21 +376,21 @@ struct Composer: View {
     private func browse() {
         focused = false
         suggested = destination == .chat && !readOnly
-            ? ComposerChoice.suggestions(in: transcript, live: liveSteps, shortcuts: model.shortcuts.offered) : []
+            ? ComposerChoice.suggestions(in: store.transcript ?? transcript, older: store.history.entries, live: liveSteps,
+                                         shortcuts: model.shortcuts.offered) : []
         browsing = true
     }
 
     /// What the chat offers now, also after the card was dismissed.
     private var offeredNow: NextStep.Offer? {
-        NextStep.offer(in: transcript, live: liveSteps, shortcuts: model.shortcuts.offered)
+        ComposerChoice.current(in: transcript, live: liveSteps, shortcuts: model.shortcuts.offered)
     }
 
     private func sendsImmediately(_ row: ComposerChoice) -> Bool {
-        // The chat may have moved on since the sheet opened.
-        if let suggestion = row.suggestion, row.current,
-           offeredNow?.suggestions(shortcuts: model.shortcuts.offered).contains(suggestion) != true { return false }
-        return row.sendsImmediately(draft: draft, hasAttachments: !pictures.isEmpty || !contexts.isEmpty,
-                             canSend: !readOnly && !saving && checking == nil && !dictation.active && !composing)
+        row.sendsImmediately(draft: draft, hasAttachments: !pictures.isEmpty || !contexts.isEmpty,
+                             canSend: !readOnly && !saving && checking == nil && !dictation.active && !composing,
+                             // The chat may have moved on since the sheet opened.
+                             offered: row.current ? offeredNow?.suggestions(shortcuts: model.shortcuts.offered) ?? [] : [])
     }
 
     private var attachMenu: some View {
@@ -399,7 +399,7 @@ struct Composer: View {
                 .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
         }
         .buttonStyle(.plain).disabled(readOnly)
-        .accessibilityLabel("Add photos, context, commands, shortcuts or skills")
+        .accessibilityLabel("Add photos, context, commands, shortcuts, skills or suggestions")
         .sheet(isPresented: $browsing, onDismiss: applySelection) {
             ComposerPalette(agent: transcript.agent, choices: choices + suggested, full: pictures.count >= 4,
                             paste: clipboardHasImage, context: contextScope != nil,

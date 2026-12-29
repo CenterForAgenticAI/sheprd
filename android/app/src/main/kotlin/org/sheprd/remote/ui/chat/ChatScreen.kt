@@ -761,7 +761,7 @@ fun ChatScreen(
 
             // What the chat offers whether or not its card was dismissed, to find again under +.
             val offeredNow = remember(transcript, liveSteps, settings.shortcuts) {
-                NextStep.shown(transcript, composerEmpty = true, live = liveSteps, shortcuts = settings.shortcuts)
+                ComposerChoice.current(transcript, liveSteps, settings.shortcuts)
             }
             val canSendShortcut = !sending && !dictation.active && transcript != null &&
                 (!transcript.readOnly || terminal != null)
@@ -782,7 +782,7 @@ fun ChatScreen(
                 },
                 suggestions = transcript?.takeUnless { it.readOnly }?.let { chat ->
                     SuggestionActions(
-                        rows = { ComposerChoice.suggestions(chat, liveSteps, settings.shortcuts) },
+                        rows = { ComposerChoice.suggestions(chat, liveSteps, settings.shortcuts, history?.entries.orEmpty()) },
                         offered = offeredNow?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty(),
                         send = { step -> offeredNow?.let { sendNext(step, it.entry) } },
                     )

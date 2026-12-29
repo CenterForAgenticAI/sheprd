@@ -56,15 +56,40 @@ class ComposerChoiceTest {
     @Test fun onlyACurrentSuggestionSendsAndADraftIsKept() {
         val transcript = chat(EntryKind.Agent("::next Old"), EntryKind.User("Hi"), EntryKind.Agent("::next New"), runs = false)
         val rows = ComposerChoice.suggestions(transcript, null, TextShortcuts(emptyList()))
-        assertEquals(listOf(true, false), rows.map { it.sendsImmediately("", hasAttachments = false, canSend = true) })
-        assertFalse(rows[0].sendsImmediately("Keep", hasAttachments = false, canSend = true))
+        val offered = rows.mapNotNull { it.suggestion }
+        assertEquals(listOf(true, false), rows.map { it.sendsImmediately("", hasAttachments = false, canSend = true, offered = offered) })
+        assertFalse(rows[0].sendsImmediately("Keep", hasAttachments = false, canSend = true, offered = offered))
+        // The chat moved on while the sheet was open.
+        assertFalse(rows[0].sendsImmediately("", hasAttachments = false, canSend = true, offered = emptyList()))
         assertEquals("Keep\nNew", rows[0].applyingTo("Keep", "Claude"))
+        assertEquals("/review\nNew", rows[0].applyingTo("/review", "Codex"))
         assertEquals("New", rows[0].applyingTo("", "Claude"))
+        // Older messages the person loaded count too, but never as current.
+        val older = listOf(Entry(0, EntryKind.Agent("::next Oldest")))
+        val all = ComposerChoice.suggestions(transcript, null, TextShortcuts(emptyList()), older)
+        assertEquals(listOf("New", "Old", "Oldest"), all.map { it.title })
+        assertEquals(listOf(true, false, false), all.map { it.current })
         // While a turn runs, the chat offers none, so all wait for review.
         val working = ComposerChoice.suggestions(transcript.copy(status = TranscriptStatus.Working), null, TextShortcuts(emptyList()))
         assertEquals(listOf(false, false), working.map { it.current })
         val long = chat(*Array(150) { EntryKind.Agent("::next Step $it") })
         assertEquals(100, ComposerChoice.suggestions(long, null, TextShortcuts(emptyList())).size)
+    }
+
+    @Test fun whatTheCardHasNoRoomForIsStillCurrent() {
+        val transcript = chat(EntryKind.Agent("::next Merge PR #7 `$ gh pr merge 7`\n::next Test\n::next Ship\n::next Fourth"))
+        val live = Recommendations(
+            listOf(
+                Recommendations.Hint("ci", "Fix CI"),
+                Recommendations.Hint("merge", "Merge PR #7", run = "gh pr merge 7 --squash"),
+            ),
+            passed = false,
+        )
+        assertEquals(3, NextStep.shown(transcript, composerEmpty = true, live = live)?.suggestions?.size)
+        // The agent's own merge repeats the live one, so it is in neither group.
+        val rows = ComposerChoice.suggestions(transcript, live, TextShortcuts(emptyList()))
+        assertEquals(listOf("Fix CI", "Merge PR #7", "Test", "Ship"), rows.map { it.title })
+        assertTrue(rows.all { it.current })
     }
 
     @Test fun standaloneCommandsKeepDraftsAndAttachments() {

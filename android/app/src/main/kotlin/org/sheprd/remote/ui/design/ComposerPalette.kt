@@ -236,6 +236,6 @@ internal fun ComposerPaletteSample() {
             listOf(org.sheprd.model.TextShortcut("a", "Commit", "Commit the changes")), true, true),
         tab, false, false, { tab = it }, { paletteDraft = null }, {}, {}, {}, {}, {}, {},
         suggests = true,
-        sendsImmediately = { it.sendsImmediately(draft, hasAttachments = false, canSend = true) },
+        sendsImmediately = { it.sendsImmediately(draft, hasAttachments = false, canSend = true, offered = suggestedSamples.mapNotNull { row -> row.suggestion }) },
     )
 }

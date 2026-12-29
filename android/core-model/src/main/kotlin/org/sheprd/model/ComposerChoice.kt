@@ -23,10 +23,11 @@ data class ComposerChoice(
 
     /**
      * A slash query counts as a draft, so completing one always leaves the text editable.
-     * An older suggestion may no longer apply, so it waits in the composer for review.
+     * An older suggestion may no longer apply, so it waits in the composer for review,
+     * as does one no longer among [offered], what the chat offers at the tap.
      */
-    fun sendsImmediately(draft: String, hasAttachments: Boolean, canSend: Boolean) =
-        (shortcut != null || current) && canSend && draft.isEmpty() && !hasAttachments
+    fun sendsImmediately(draft: String, hasAttachments: Boolean, canSend: Boolean, offered: List<NextSuggestion> = emptyList()) =
+        (shortcut != null || (current && suggestion in offered)) && canSend && draft.isEmpty() && !hasAttachments
 
     /** Codex accepts these two commands only as the whole prompt. */
     fun applyingTo(draft: String, agent: String, hasAttachments: Boolean = false): String? {
@@ -36,10 +37,10 @@ data class ComposerChoice(
             return insertion
         }
         return when {
+            // A suggestion never completes a slash query. Several combine one per line, as the card does.
+            tab == Tab.Suggestions -> draft + (if (draft.isEmpty() || draft.endsWith("\n")) "" else "\n") + insertion
             query != null -> insertion
             shortcut != null -> shortcut.appendedTo(draft)
-            // Suggestions combine one per line, as the card above the composer does.
-            tab == Tab.Suggestions -> draft + (if (draft.isEmpty() || draft.endsWith("\n")) "" else "\n") + insertion
             else -> insertion + draft
         }
     }
@@ -72,11 +73,22 @@ data class ComposerChoice(
         }
 
         /**
-         * The + sheet's Suggestions: what [transcript] offers now, dismissed or not, then what its
-         * earlier replies suggested. Scans every entry, so take it when the sheet opens.
+         * What [transcript] offers now, dismissed or not, including what the card above the
+         * composer has no room for.
          */
-        fun suggestions(transcript: Transcript, live: Recommendations?, shortcuts: TextShortcuts): List<ComposerChoice> {
-            val offered = NextSuggestion.current(transcript, live, shortcuts)
+        fun current(transcript: Transcript?, live: Recommendations?, shortcuts: TextShortcuts): NextStep? =
+            NextStep.shown(transcript, composerEmpty = true, live = live, shortcuts = shortcuts, limit = NextStep.MAX_HISTORY)
+
+        /**
+         * The + sheet's Suggestions: what [transcript] offers now, dismissed or not, then what its
+         * earlier replies suggested, [older] being the loaded entries right before it. Scans them
+         * all, so take it when the sheet opens.
+         */
+        fun suggestions(
+            transcript: Transcript, live: Recommendations?, shortcuts: TextShortcuts, older: List<Entry> = emptyList(),
+        ): List<ComposerChoice> {
+            val offer = current(transcript, live, shortcuts)
+            val offered = offer?.let { NextSuggestion.resolve(it.suggestions, shortcuts) }.orEmpty()
             val texts = offered.mapTo(HashSet()) { it.text }
             fun row(step: NextSuggestion, current: Boolean, sent: Boolean) = ComposerChoice(
                 Tab.Suggestions, step.label,
@@ -84,7 +96,7 @@ data class ComposerChoice(
                 step.text, suggestion = step, current = current, runs = step.run != null && transcript.runsCommands,
             )
             return (offered.map { row(it, current = true, sent = false) } +
-                NextStep.history(transcript.entries, shortcuts).filter { it.first.text !in texts }
+                NextStep.history(older + transcript.entries, shortcuts, offer?.entry).filter { it.first.text !in texts }
                     .map { (step, sent) -> row(step, current = false, sent = sent) }).take(NextStep.MAX_HISTORY)
         }
 

@@ -56,14 +56,36 @@ import Testing
             .agent(text: "::next Old"), .user(text: "Hi", files: 0), .agent(text: "::next New"),
         ], runs: false)
         let rows = ComposerChoice.suggestions(in: transcript, shortcuts: [])
-        #expect(rows.map { $0.sendsImmediately(draft: "", hasAttachments: false, canSend: true) } == [true, false])
+        let offered = rows.compactMap(\.suggestion)
+        #expect(rows.map { $0.sendsImmediately(draft: "", hasAttachments: false, canSend: true, offered: offered) } == [true, false])
         let new = try #require(rows.first)
-        #expect(!new.sendsImmediately(draft: "Keep", hasAttachments: false, canSend: true))
+        #expect(!new.sendsImmediately(draft: "Keep", hasAttachments: false, canSend: true, offered: offered))
+        // The chat moved on while the sheet was open.
+        #expect(!new.sendsImmediately(draft: "", hasAttachments: false, canSend: true, offered: []))
         #expect(new.applying(to: "Keep", agent: "Claude") == "Keep\nNew")
+        #expect(new.applying(to: "/review", agent: "Codex") == "/review\nNew")
         #expect(new.applying(to: "", agent: "Claude") == "New")
+        // Older messages the person loaded count too, but never as current.
+        let older = [Entry(id: 0, kind: .agent(text: "::next Oldest"))]
+        let all = ComposerChoice.suggestions(in: transcript, older: older, shortcuts: [])
+        #expect(all.map(\.title) == ["New", "Old", "Oldest"])
+        #expect(all.map(\.current) == [true, false, false])
         // While a turn runs, the chat offers none, so all wait for review.
         transcript.status = .working
         #expect(ComposerChoice.suggestions(in: transcript, shortcuts: []).map(\.current) == [false, false])
+    }
+
+    @Test func whatTheCardHasNoRoomForIsStillCurrent() {
+        let transcript = chat([.agent(text: "::next Merge PR #7 `$ gh pr merge 7`\n::next Test\n::next Ship\n::next Fourth")])
+        let live = NextStep.Recommendations(hints: [
+            .init(key: "ci", label: "Fix CI", shortcut: nil),
+            .init(key: "merge", label: "Merge PR #7", shortcut: nil, run: "gh pr merge 7 --squash"),
+        ], passed: false)
+        #expect(NextStep.offer(in: transcript, live: live)?.texts.count == 3)
+        // The agent's own merge repeats the live one, so it is in neither group.
+        let rows = ComposerChoice.suggestions(in: transcript, live: live, shortcuts: [])
+        #expect(rows.map(\.title) == ["Fix CI", "Merge PR #7", "Test", "Ship"])
+        #expect(rows.map(\.current) == [true, true, true, true])
     }
 
     @Test func aShortcutSuggestedShowsItsLabelAndHistoryIsBounded() {

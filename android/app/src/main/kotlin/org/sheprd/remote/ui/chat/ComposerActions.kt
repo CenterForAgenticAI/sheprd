@@ -118,10 +118,10 @@ internal fun composerActions(
     val choices = remember(commands, settings.shortcuts, session, model) {
         ComposerChoice.choices(commands, settings.shortcuts.usable(), session, model)
     }
-    val suggested = remember(open) { if (open) suggestions?.rows?.invoke().orEmpty() else emptyList() }
+    // A sheet restored with the app opens before its chat has loaded.
+    val suggested = remember(open, suggestions != null) { if (open) suggestions?.rows?.invoke().orEmpty() else emptyList() }
     fun sendsImmediately(row: ComposerChoice) =
-        (row.suggestion == null || row.suggestion in suggestions?.offered.orEmpty()) &&
-            row.sendsImmediately(draft, hasAttachments, canSend = onSendShortcut != null)
+        row.sendsImmediately(draft, hasAttachments, canSend = onSendShortcut != null, offered = suggestions?.offered.orEmpty())
 
     fun pick(row: ComposerChoice) {
         if (!enabled) return

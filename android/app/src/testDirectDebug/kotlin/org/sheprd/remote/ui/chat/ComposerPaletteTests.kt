@@ -59,7 +59,7 @@ class ComposerPaletteTests {
                 "Claude", ComposerChoice.suggestions(chat, null, TextShortcuts(emptyList())), tab,
                 busy = false, full = false, onTab = { tab = it }, onDismiss = {}, onPick = { picked += it },
                 onPhotos = {}, onCamera = {}, onPaste = null, onContext = {}, onManage = {}, suggests = suggests,
-                sendsImmediately = { it.sendsImmediately("", hasAttachments = false, canSend = true) },
+                sendsImmediately = { it.sendsImmediately("", hasAttachments = false, canSend = true, offered = listOfNotNull(it.suggestion)) },
             )
         }
     }
