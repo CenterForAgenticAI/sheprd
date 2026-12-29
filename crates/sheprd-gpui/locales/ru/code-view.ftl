@@ -8,7 +8,6 @@ code-view-hide-outline = Скрыть структуру
 code-view-open-in-editor = Открыть в редакторе
 code-view-reading = Чтение файла…
 code-view-no-workspace = Сначала откройте рабочее пространство
-code-view-too-many-tabs = Открыто слишком много вкладок
 # Чем является каждое определение в структуре.
 code-view-kind-function = function
 code-view-kind-method = method

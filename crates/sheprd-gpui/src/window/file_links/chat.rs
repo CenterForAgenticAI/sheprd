@@ -5,9 +5,8 @@ use crate::{
     SheprdWindow,
     browser::{self, LocalFile, Location},
     config::FileTarget,
-    i18n::fl,
     window::{
-        FileLink, Flash,
+        FileLink,
         file_links::{executable, real_path, text::Document},
     },
 };
@@ -203,7 +202,8 @@ impl SheprdWindow {
                             )
                             .is_none()
                         {
-                            this.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx);
+                            let scope = browser::scope(&this.endpoints[this.selected_endpoint]);
+                            this.flash_tabs_full(&scope, cx);
                         }
                     }
                     Some(Preview::Image(path, image)) => {

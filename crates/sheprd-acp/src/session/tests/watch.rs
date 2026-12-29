@@ -33,6 +33,8 @@ fn watching(outcome: &Arc<Mutex<CheckOutcome>>) -> Harness {
     let outcome = Arc::clone(outcome);
     harness.session.watches = Watches::new(Arc::new(
         move |_: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
+            // As a look on a busy computer: never back within one tick.
+            std::thread::sleep(Duration::from_millis(30));
             Ok(checks(&outcome.lock().unwrap()))
         },
     ));
@@ -48,24 +50,16 @@ fn create_call(harness: &mut Harness) {
     }));
 }
 
-/// Keep the simulated clock fixed until the expected answer arrives. A
-/// refresh leaves the previous status visible while its worker is running.
-#[track_caller]
-fn tick_until(harness: &mut Harness, at: Instant, expected: Option<&str>) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+/// Ticks at `at` until the looks it starts have answered.
+fn tick(harness: &mut Harness, at: Instant) {
+    for _ in 0..2000 {
         harness.session.tick(at);
-        let listed = watch::listed(&harness.transcript().rail_panels);
-        let status = listed.first().map(|row| row.status.as_str());
-        if status == expected {
+        if !harness.session.watches.looking() {
             return;
         }
-        assert!(
-            Instant::now() < deadline,
-            "expected {expected:?}, got {status:?}"
-        );
         std::thread::sleep(Duration::from_millis(5));
     }
+    panic!("a look never answered");
 }
 
 fn prompts(harness: &Harness) -> Vec<String> {
@@ -83,14 +77,15 @@ fn a_pull_request_the_agent_opens_is_watched_and_its_failure_wakes_it() {
     let mut harness = watching(&outcome);
     create_call(&mut harness);
     let start = Instant::now();
-    tick_until(&mut harness, start, Some("1 of 1 checks running"));
+    tick(&mut harness, start);
     let listed = watch::listed(&harness.transcript().rail_panels);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].url, "https://github.com/o/r/pull/9");
+    assert_eq!(listed[0].status, "1 of 1 checks running");
     harness.sent();
     *outcome.lock().unwrap() = CheckOutcome::Failed("failed");
     let later = start + Duration::from_secs(21);
-    tick_until(&mut harness, later, Some("1 of 1 checks failed"));
+    tick(&mut harness, later);
     assert!(prompts(&harness).is_empty(), "gathered for a moment");
     harness.session.tick(later + Duration::from_secs(20));
     let sent = prompts(&harness);
@@ -176,7 +171,7 @@ fn the_agent_watches_and_stops_by_command() {
     // A pull request the agent pushes to is watched until stopped, and a
     // stopped one is not watched again when it is pushed to.
     create_call(&mut harness);
-    tick_until(&mut harness, Instant::now(), Some("1 of 1 checks running"));
+    tick(&mut harness, Instant::now());
     let listed = watch::listed(&harness.transcript().rail_panels);
     assert_eq!(listed[0].url, "https://github.com/o/r/pull/9");
     harness.command(
@@ -186,7 +181,7 @@ fn the_agent_watches_and_stops_by_command() {
         },
     );
     create_call(&mut harness);
-    tick_until(&mut harness, Instant::now(), None);
+    tick(&mut harness, Instant::now());
     assert!(watch::listed(&harness.transcript().rail_panels).is_empty());
 }
 
@@ -224,7 +219,7 @@ fn a_watch_the_rail_has_no_room_to_list_is_refused() {
         Some(Rejection::TooManyRailPanels)
     );
     create_call(&mut harness);
-    tick_until(&mut harness, Instant::now(), None);
+    tick(&mut harness, Instant::now());
     assert!(harness.session.watches.listed().is_empty(), "not hidden");
 }
 

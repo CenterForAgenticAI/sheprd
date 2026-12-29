@@ -395,6 +395,12 @@ impl Watches {
         self.muted = muted;
     }
 
+    /// Whether a look is under way: its answer has not been taken yet.
+    #[cfg(test)]
+    pub(crate) fn looking(&self) -> bool {
+        self.entries.iter().any(|watch| watch.asking.is_some())
+    }
+
     /// When [`Self::poll`] has something to do next.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         let looks = self

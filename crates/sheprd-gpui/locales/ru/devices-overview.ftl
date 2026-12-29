@@ -14,7 +14,6 @@ devices-overview-add-device = Добавить устройство
 devices-overview-search = Поиск устройств, агентов, рабочих пространств
 devices-overview-tree-search = Поиск устройств и агентов
 devices-overview-no-workspace = Сначала откройте рабочее пространство
-devices-overview-too-many-tabs = Открыто слишком много вкладок
 
 # Итоги по всем устройствам.
 devices-overview-working = Работают
