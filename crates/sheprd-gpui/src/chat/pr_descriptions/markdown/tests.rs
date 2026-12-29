@@ -1,0 +1,102 @@
+use super::*;
+
+fn shot(src: &str) -> Shot {
+    Shot {
+        alt: String::new(),
+        src: src.into(),
+        width: None,
+    }
+}
+
+#[test]
+fn a_table_of_pictures_becomes_a_grid_under_its_titles() {
+    let body = "## Screenshots\n\nSame rail.\n\n| Default | With `card_width` |\n| --- | --- |\n| ![one](https://e/a.png) | <img src=\"https://e/b.png\" width=\"300\" alt=\"two\"> |\n\n## Performance\n";
+    let pieces = split(body);
+    assert_eq!(
+        pieces[0],
+        Piece::Prose("## Screenshots\n\nSame rail.".into())
+    );
+    let Piece::Grid { head, rows } = &pieces[1] else {
+        panic!("{pieces:?}");
+    };
+    assert_eq!(head, &["Default", "With card_width"]);
+    assert_eq!(rows[0][0].shots[0].alt, "one");
+    assert_eq!(rows[0][1].shots[0].src, "https://e/b.png");
+    assert_eq!(rows[0][1].shots[0].width, Some(300.));
+    assert_eq!(pieces[2], Piece::Prose("## Performance".into()));
+    assert_eq!(sources(body), ["https://e/a.png", "https://e/b.png"]);
+}
+
+#[test]
+fn pictures_leave_their_paragraph_and_plain_tables_stay_markdown() {
+    let table = "| a | b |\n| --- | --- |\n| 1 | 2 |";
+    let pieces = split(&format!("Before ![](x.png) after.\n\n{table}\n"));
+    assert_eq!(pieces[0], Piece::Prose("Before  after.".into()));
+    assert_eq!(
+        pieces[1],
+        Piece::Grid {
+            head: Vec::new(),
+            rows: vec![vec![Cell {
+                shots: vec![shot("x.png")],
+                text: String::new()
+            }]]
+        }
+    );
+    assert_eq!(pieces[2], Piece::Prose(table.into()));
+}
+
+#[test]
+fn a_linked_picture_leaves_no_empty_link_and_comments_may_span_lines() {
+    let body = "[![CI](https://e/badge.svg)](https://e/ci)\n\n<!--\nhidden\nlines\n-->\n\nShown";
+    let pieces = split(body);
+    assert!(matches!(&pieces[0], Piece::Grid { .. }), "{pieces:?}");
+    assert_eq!(pieces[1], Piece::Prose("Shown".into()));
+    assert_eq!(pieces.len(), 2);
+}
+
+#[test]
+fn html_leaves_its_text_and_comments_go() {
+    let body = "<!-- template -->\n\n<details>\n<summary>Logs</summary>\n\nA `Vec<T>` here.\n\n</details>\n\nx < y and Vec<T>\n";
+    let prose: Vec<_> = split(body)
+        .into_iter()
+        .map(|piece| match piece {
+            Piece::Prose(text) => text,
+            Piece::Grid { .. } => panic!("no pictures"),
+        })
+        .collect();
+    let prose = prose.join("\n");
+    assert!(prose.contains("**Logs**"), "{prose}");
+    assert!(prose.contains("A `Vec<T>` here."), "{prose}");
+    assert!(prose.contains("Vec<T>\n") || prose.ends_with("Vec<T>"));
+    assert!(!prose.contains("template") && !prose.contains("details"));
+}
+
+#[test]
+fn the_lead_is_the_first_prose_not_a_heading_or_picture() {
+    assert_eq!(
+        lead("## Summary\n\n![x](a.png)\n\nA 60 px `rail`\nis narrow.\n\nMore.").as_deref(),
+        Some("A 60 px rail is narrow.")
+    );
+    assert_eq!(
+        lead("## Changes\n\n- First thing\n- Second\n").as_deref(),
+        Some("First thing")
+    );
+    assert_eq!(lead("## Only a heading"), None);
+    assert_eq!(lead(""), None);
+}
+
+#[test]
+fn pictures_are_bounded_and_unclosed_tags_end() {
+    let many: String = (0..40).map(|n| format!("![](p{n}.png)\n\n")).collect();
+    assert_eq!(sources(&many).len(), MAX_PICTURES);
+    // Neither may loop or panic, whatever the text holds.
+    for body in [
+        "<img src=",
+        "<!-- never closed",
+        "<img src='é",
+        "|a|\n|-|\n|![|",
+    ] {
+        split(body);
+        lead(body);
+    }
+}

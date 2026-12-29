@@ -84,6 +84,9 @@ pub(super) fn serve(
         HostOp::Pr => in_window(caller, cx, |view, _, _| pr::status(view, caller)),
         HostOp::PrQuota => in_window(caller, cx, |view, _, _| pr::quota(view)),
         HostOp::PrComments => return pr::comments(call.caller, incoming, watches, cx),
+        HostOp::PrDescription => {
+            in_window(caller, cx, |view, _, cx| pr::description(view, caller, cx))
+        }
         HostOp::PrOpen => in_window(caller, cx, |view, window, cx| {
             pr::open(view, caller, window, cx)
         }),

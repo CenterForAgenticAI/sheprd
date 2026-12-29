@@ -46,6 +46,8 @@ pub(crate) enum Front {
     Context,
     /// The chats this one started.
     Board,
+    /// The branch's own pull request, to read its description.
+    PullRequest,
     /// The agent's tab of this id.
     Tab(String),
     /// The empty tab **+** opened.
@@ -179,7 +181,7 @@ impl TabsUi {
     /// title and ✕ are in reach in a narrow rail.
     pub(crate) fn follow(&self, tabs: &RailTabs) {
         let place = match &self.front {
-            Front::Board | Front::Context => None,
+            Front::Board | Front::Context | Front::PullRequest => None,
             Front::Tab(id) => tabs.open.iter().position(|tab| tab.id == *id),
             Front::Blank => Some(tabs.open.len()),
         };

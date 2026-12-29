@@ -4,6 +4,7 @@
 mod batch;
 mod branch;
 mod cache;
+mod description;
 mod error;
 mod fetch;
 mod lookup;
@@ -20,6 +21,7 @@ mod tests;
 pub use {
     branch::{BranchCheck, BranchChecks, default_branch_checks},
     cache::Cache,
+    description::{Address, DESCRIPTIONS, Description, Listed, descriptions},
     error::Error,
     fetch::{fetch, local_checkout, run, run_bytes},
     lookup::Lookup,
