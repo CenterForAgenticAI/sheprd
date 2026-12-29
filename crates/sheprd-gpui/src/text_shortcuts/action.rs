@@ -28,6 +28,9 @@ pub(crate) enum Action {
     Chat(NewChat),
     /// Run this command line where the chat runs.
     Run(String),
+    /// A command holding characters that do not show as themselves, which
+    /// could hide what it does: it neither runs nor reaches an agent.
+    Refused,
 }
 
 /// The chat `sheprd chat new` starts.
@@ -48,7 +51,13 @@ impl Action {
         let Some(line) = text.trim().strip_prefix(PROMPT).map(str::trim) else {
             return Self::Send;
         };
-        if let Some(chat) = NewChat::parse(line) {
+        let chat = NewChat::parse(line);
+        // Several lines that start no chat are a prompt, whatever they hold.
+        if !sheprd_chat_protocol::shows_as_written(line) && (chat.is_some() || !line.contains('\n'))
+        {
+            return Self::Refused;
+        }
+        if let Some(chat) = chat {
             Self::Chat(chat)
         } else if run_step::valid_line(line) {
             Self::Run(line.to_owned())
@@ -57,11 +66,11 @@ impl Action {
         }
     }
 
-    /// The text of the shortcut that does this; none for [`Self::Send`],
-    /// whose text is its own.
+    /// The text of the shortcut that does this; none for [`Self::Send`] and
+    /// [`Self::Refused`], whose text is their own.
     pub(crate) fn text(&self) -> Option<String> {
         match self {
-            Self::Send => None,
+            Self::Send | Self::Refused => None,
             Self::Chat(chat) => Some(format!("{PROMPT}{}", chat.line())),
             Self::Run(line) => Some(format!("{PROMPT}{}", line.trim())),
         }

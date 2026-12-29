@@ -11,6 +11,7 @@ use crate::{
     text_shortcuts::{
         self, Store,
         action::{Action, NewChat},
+        approved::Approved,
     },
 };
 use gpui::{prelude::*, *};
@@ -102,6 +103,11 @@ impl SettingsWindow {
         });
         let (kind, chat, body) = match Action::of(&shortcut.text) {
             Action::Send => (Kind::Send, NewChat::default(), shortcut.text),
+            // As a command, it says why it cannot be saved as it is.
+            Action::Refused => {
+                let line = shortcut.text.trim().trim_start_matches("$ ");
+                (Kind::Run, NewChat::default(), line.to_owned())
+            }
             Action::Run(line) => (Kind::Run, NewChat::default(), line),
             Action::Chat(mut chat) => {
                 let prompt = chat.prompt.take().unwrap_or_default();
@@ -214,6 +220,10 @@ impl SettingsWindow {
             return;
         }
         self.text_shortcuts.editing = None;
+        // Written or read here whole, so it need not be asked about.
+        if Action::of(&shortcut.text) != Action::Send {
+            Approved::approve(cx, &shortcut.id, &shortcut.text);
+        }
         Store::set(cx, text_shortcuts::with_saved(&list.shortcuts, shortcut));
         window.focus(&self.focus, cx);
         cx.notify();

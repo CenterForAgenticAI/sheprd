@@ -52,5 +52,5 @@ settings-text-shortcuts-prompt-placeholder = Что должен сделать 
 settings-text-shortcuts-command = Команда
 settings-text-shortcuts-command-placeholder = Одна строка, например just test
 settings-text-shortcuts-command-invalid = Команда — это одна строка без скрытых символов.
-settings-text-shortcuts-prompt-invalid = Этот запрос нельзя передать новому чату. Начните его со слова.
+settings-text-shortcuts-prompt-invalid = Этот запрос нельзя передать новому чату. Начните его со слова и уберите скрытые символы.
 settings-text-shortcuts-send-runs = Текст, который начинается с «$ », выполняется как команда. Выберите «{ settings-text-shortcuts-picked-command }» или начните текст со слова.

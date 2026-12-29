@@ -34,3 +34,10 @@ chat-shortcuts-palette-skills = 스킬
 chat-shortcuts-palette-model = 모델 변경
 chat-shortcuts-palette-wait = 이번 턴이 끝날 때까지 대기열에서 대기
 chat-shortcuts-palette-standalone = 먼저 초안과 첨부 파일을 보내거나 지우세요
+chat-shortcuts-approve = “{ $shortcut }” 단축 문구를 실행할까요?
+chat-shortcuts-approve-detail = 이 단축 문구는 이 컴퓨터에서 승인되지 않았습니다. 다음을 실행합니다.
+    { $command }
+chat-shortcuts-approve-cancel = 취소
+chat-shortcuts-approve-run = 승인하고 실행
+chat-shortcuts-approve-long = 이 단축 문구는 여기에 표시하기에 너무 깁니다. 승인하려면 설정 > 단축 문구에서 열어 읽고 저장하세요.
+chat-shortcuts-run-hidden = 이 단축 문구에 숨은 문자가 있어 실행하지 않았습니다. 설정 > 단축 문구에서 다시 작성하세요.

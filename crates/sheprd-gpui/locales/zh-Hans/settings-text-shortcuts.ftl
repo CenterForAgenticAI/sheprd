@@ -50,5 +50,5 @@ settings-text-shortcuts-prompt-placeholder = 新聊天的代理要做的事；�
 settings-text-shortcuts-command = 命令
 settings-text-shortcuts-command-placeholder = 一行，例如 just test
 settings-text-shortcuts-command-invalid = 命令必须是一行，且不含隐藏字符。
-settings-text-shortcuts-prompt-invalid = 此提示词无法传给新聊天。请以文字开头。
+settings-text-shortcuts-prompt-invalid = 此提示词无法传给新聊天。请以文字开头，且不要包含隐藏字符。
 settings-text-shortcuts-send-runs = 以“$ ”开头的文本会作为命令运行。请选择“{ settings-text-shortcuts-picked-command }”，或以文字开头。

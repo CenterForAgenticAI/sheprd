@@ -51,5 +51,5 @@ settings-text-shortcuts-prompt-placeholder = 新しいチャットのエージ�
 settings-text-shortcuts-command = コマンド
 settings-text-shortcuts-command-placeholder = 1 行で入力。例: just test
 settings-text-shortcuts-command-invalid = コマンドは隠れた文字を含まない 1 行にしてください。
-settings-text-shortcuts-prompt-invalid = このプロンプトは新しいチャットに渡せません。文字で始めてください。
+settings-text-shortcuts-prompt-invalid = このプロンプトは新しいチャットに渡せません。文字で始め、隠れた文字を含めないでください。
 settings-text-shortcuts-send-runs = 「$ 」で始まるテキストはコマンドとして実行されます。「{ settings-text-shortcuts-picked-command }」を選ぶか、先頭に言葉を入れてください。

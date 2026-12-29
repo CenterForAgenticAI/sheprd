@@ -41,3 +41,10 @@ chat-shortcuts-palette-skills = Навыки
 chat-shortcuts-palette-model = Сменить модель
 chat-shortcuts-palette-wait = Встанет в очередь до конца этого хода
 chat-shortcuts-palette-standalone = Сначала отправьте или очистите черновик и вложения
+chat-shortcuts-approve = Выполнить «{ $shortcut }»?
+chat-shortcuts-approve-detail = Это сокращение не одобрено на этом компьютере. Оно выполнит:
+    { $command }
+chat-shortcuts-approve-cancel = Отмена
+chat-shortcuts-approve-run = Одобрить и выполнить
+chat-shortcuts-approve-long = Это сокращение слишком длинное, чтобы показать его здесь. Чтобы одобрить его, откройте его в разделе «Настройки» > «Текстовые сокращения», прочитайте и сохраните.
+chat-shortcuts-run-hidden = В этом сокращении есть скрытые символы, поэтому оно не выполнено. Напишите его заново в разделе «Настройки» > «Текстовые сокращения».

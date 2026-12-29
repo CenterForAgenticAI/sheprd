@@ -11,6 +11,7 @@
 //! `sheprd-remote-control` is skipped quietly.
 
 pub(crate) mod action;
+pub(crate) mod approved;
 mod error;
 mod sync;
 

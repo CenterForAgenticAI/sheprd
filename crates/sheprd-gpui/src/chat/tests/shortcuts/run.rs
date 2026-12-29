@@ -1,14 +1,29 @@
 //! Shortcuts that run a command or start a chat instead of prompting.
 
 use super::{super::overlay::open_advertising, *};
-use crate::chat::{brief, shortcuts::run, start::Program as ChatProgram};
+use crate::{
+    chat::{brief, shortcuts::run, start::Program as ChatProgram},
+    text_shortcuts::approved::Approved,
+};
 use sheprd_chat_protocol::{
     Agent, Choice, ConfigOption, OptionCategory, OptionKind, SETTINGS_ENV, Settings,
 };
 
+mod approve;
+
 const REVIEW: &str = "$ sheprd chat new claude --model sonnet --prompt 'Review it'";
 
+/// One shortcut, `run`, which this computer approved.
 fn hold(cx: &mut TestAppContext, text: &str) {
+    hold_unapproved(cx, text);
+    cx.update(|cx| Approved::approve(cx, "run", text));
+}
+
+fn hold_unapproved(cx: &mut TestAppContext, text: &str) {
+    cx.update(|cx| Store::hold(cx, list(text)));
+}
+
+fn list(text: &str) -> TextShortcuts {
     let shortcut = TextShortcut {
         id: "run".into(),
         title: "Go".into(),
@@ -16,7 +31,7 @@ fn hold(cx: &mut TestAppContext, text: &str) {
         uses: 0,
         pinned: false,
     };
-    cx.update(|cx| Store::hold(cx, TextShortcuts::new([shortcut], 10)));
+    TextShortcuts::new([shortcut], 10)
 }
 
 /// An idle Claude chat on Opus, on a program that runs commands or not.
@@ -262,7 +277,7 @@ fn a_chat_does_not_start_elsewhere_once_its_pane_closed(cx: &mut TestAppContext)
         view.update(cx, |view, cx| {
             view.chats.program = ChatProgram::Found("/opt/herdr-acp".into());
             view.chats.program_briefs = true;
-            view.pick_running_shortcut("w1:p1", "run", REVIEW, window, cx);
+            view.pick_running_shortcut("w1:p1", "run", "Go", REVIEW, window, cx);
             // Closed while its prompt is written, with a workspace in front.
             let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
             snapshot.panes.retain(|pane| pane.pane_id != "w1:p1");

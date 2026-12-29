@@ -1,5 +1,6 @@
 //! Writing shortcuts that run a command or start a chat.
 use super::*;
+use crate::text_shortcuts::approved::Approved;
 
 fn write(view: &Entity<SettingsWindow>, text: &str, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, _, cx| {
@@ -81,4 +82,32 @@ fn text_to_send_cannot_be_saved_as_one_that_runs(cx: &mut TestAppContext) {
     write(&view, "Explain `$ just test`, which costs $5", cx);
     assert!(cx.debug_bounds("text-shortcut-invalid").is_none());
     assert_eq!(saved(cx), "Explain `$ just test`, which costs $5");
+}
+
+#[gpui::test]
+fn a_shortcut_saved_here_is_approved_unless_it_hides_something(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx);
+    let allows = |cx: &mut VisualTestContext, text: &str| {
+        cx.update(|_, cx| {
+            let id = Store::current(cx).shortcuts.last().unwrap().id.clone();
+            Approved::allows(cx, &id, text)
+        })
+    };
+    click(cx, "text-shortcuts-add-button");
+    click(cx, "text-shortcut-kind-2");
+    write(&view, "just test", cx);
+    assert_eq!(saved(cx), "$ just test");
+    assert!(allows(cx, "$ just test"));
+    // One changed elsewhere opens as the command it is, and stays refused.
+    let hidden = "$ just\u{200b} test";
+    cx.update(|_, cx| {
+        let changed = shortcut("c", "Test", hidden);
+        Store::hold(cx, TextShortcuts::new([changed], 10));
+    });
+    draw(cx);
+    click(cx, "text-shortcut-edit-0");
+    assert!(cx.debug_bounds("text-shortcut-invalid").is_some());
+    click(cx, "text-shortcut-save");
+    assert!(cx.debug_bounds("text-shortcut-form").is_some());
+    assert!(!allows(cx, hidden));
 }

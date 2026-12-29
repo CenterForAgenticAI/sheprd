@@ -34,3 +34,10 @@ chat-shortcuts-palette-skills = 技能
 chat-shortcuts-palette-model = 更改模型
 chat-shortcuts-palette-wait = 排队，本轮结束后运行
 chat-shortcuts-palette-standalone = 请先发送或清空草稿和附件
+chat-shortcuts-approve = 运行“{ $shortcut }”？
+chat-shortcuts-approve-detail = 此快捷短语尚未在这台电脑上获得批准。它将运行：
+    { $command }
+chat-shortcuts-approve-cancel = 取消
+chat-shortcuts-approve-run = 批准并运行
+chat-shortcuts-approve-long = 此快捷短语过长，无法在此显示。要批准它，请在“设置 > 快捷短语”中打开、阅读并保存。
+chat-shortcuts-run-hidden = 此快捷短语含有隐藏字符，因此未运行。请在“设置 > 快捷短语”中重新编写。

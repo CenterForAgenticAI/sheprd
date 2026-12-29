@@ -23,6 +23,21 @@ fn words_are_sent_and_a_command_runs() {
 }
 
 #[test]
+fn a_command_with_hidden_characters_is_refused() {
+    for text in [
+        "$ just\u{200b} test",
+        "$ sheprd chat new --prompt 'Go\u{202e} on'",
+        "$ sheprd chat new --prompt 'Go\non\u{200b}'",
+    ] {
+        assert_eq!(Action::of(text), Action::Refused, "{text:?}");
+    }
+    // Nothing runs from these, so the agent is sent them like any words.
+    for text in ["Go\u{200b} on", "$ cargo test\r\nfails\u{200b}, why?"] {
+        assert_eq!(Action::of(text), Action::Send, "{text:?}");
+    }
+}
+
+#[test]
 fn chat_new_starts_a_chat_with_its_agent_model_and_prompt() {
     assert_eq!(
         Action::of("$ sheprd chat new claude --model sonnet --prompt 'Review it'"),

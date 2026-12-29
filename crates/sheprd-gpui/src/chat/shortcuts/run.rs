@@ -47,7 +47,7 @@ const MAX_SHOWN: usize = 120;
 pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<String> {
     match Action::of(text) {
         Action::Run(line) if transcript.runs_commands => Some(line),
-        Action::Send | Action::Run(_) => None,
+        Action::Send | Action::Run(_) | Action::Refused => None,
         action @ Action::Chat(_) => {
             let line = one_line(action.text()?.trim_start_matches("$ "));
             Some(match line.char_indices().nth(MAX_SHOWN) {
@@ -64,7 +64,7 @@ pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<St
 pub(in crate::chat) fn runs(text: &str, transcript: &Transcript) -> bool {
     match Action::of(text) {
         Action::Send => false,
-        Action::Chat(_) => true,
+        Action::Chat(_) | Action::Refused => true,
         Action::Run(_) => transcript.runs_commands,
     }
 }
@@ -89,6 +89,10 @@ impl SheprdWindow {
         }
         match Action::of(text) {
             Action::Send => Ran::Sends,
+            Action::Refused => {
+                self.show_flash(Flash::warning(fl!("chat-shortcuts-run-hidden")), cx);
+                Ran::Failed
+            }
             Action::Chat(chat) => self.start_shortcut_chat(pane_id, id, chat, offered, cx),
             Action::Run(line) => {
                 self.chat_send(pane_id, Command::RunCommand { line }, cx);
@@ -111,10 +115,21 @@ impl SheprdWindow {
         &mut self,
         pane_id: &str,
         id: &str,
+        label: &str,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if Action::of(text) != Action::Refused {
+            let again = [pane_id, id, label, text].map(str::to_owned);
+            let shortcut = (id, label, text);
+            if self.asks_before_running(shortcut, window, cx, move |this, window, cx| {
+                let [pane_id, id, label, text] = again;
+                this.pick_running_shortcut(&pane_id, &id, &label, &text, window, cx);
+            }) {
+                return;
+            }
+        }
         if self.run_shortcut(pane_id, id, text, None, cx) == Ran::Sends {
             return;
         }

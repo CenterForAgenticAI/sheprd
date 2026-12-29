@@ -1120,6 +1120,13 @@ $ sheprd chat new claude --model sonnet --prompt 'Review the code in this worktr
 A suggestion that names such a shortcut has a terminal icon, and hovering it
 shows the command. If its chat cannot start, the suggestion stays.
 
+The list of shortcuts is shared by every computer you connect to, so one that
+runs something asks before its first run on this computer and shows all of its
+text. Sheprd asks again whenever that text changes. It does not ask about one
+you saved in this computer's Settings, or about a starter shortcut as it came.
+One too long for the question has to be opened and saved in Settings, and one
+with hidden characters neither runs nor reaches the agent.
+
 Sheprd starts a plain `sheprd chat new` itself. One with `--pane`,
 `--new-space`, `--prompt-file`, or anything a shell must read, such as a
 variable or `&&`, runs as a command. Phones, computers with an older Sheprd,

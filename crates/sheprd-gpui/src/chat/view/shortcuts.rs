@@ -83,6 +83,16 @@ pub(in crate::chat) fn shortcut_mark(
         })
 }
 
+/// The first `limit` characters of `text`, saying so when there are more: a
+/// command must not end out of sight unmarked.
+fn clipped(text: &str, limit: usize) -> String {
+    let mut shown = safe_text(text, limit);
+    if text.chars().nth(limit).is_some() {
+        shown.push(crate::truncate::ELLIPSIS);
+    }
+    shown
+}
+
 /// How the popover says several shortcuts can be added to the draft before sending.
 fn stage_hint() -> String {
     if cfg!(target_os = "macos") {
@@ -293,7 +303,7 @@ impl SheprdWindow {
         };
         let pill_border = mix(theme.surface, theme.primary(), 28);
         let pill_size = (self.chat_small_text() - px(1.)).max(px(10.));
-        let hint = SharedString::from(safe_text(&format!("{label}  {detail}"), 400));
+        let hint = SharedString::from(clipped(&format!("{label}  {detail}"), 400));
         let detail = if quick { String::new() } else { detail };
         let (foreground, surface) = (theme.foreground, theme.surface);
         div()
@@ -349,7 +359,7 @@ impl SheprdWindow {
                     .truncate()
                     .text_size(self.chat_small_text())
                     .text_color(rgb(theme.subtext()))
-                    .child(safe_text(&detail, 200)),
+                    .child(clipped(&detail, 200)),
             )
             .when(staged > 0, |row| {
                 row.child(

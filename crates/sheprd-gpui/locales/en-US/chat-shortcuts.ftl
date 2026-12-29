@@ -37,3 +37,10 @@ chat-shortcuts-palette-skills = Skills
 chat-shortcuts-palette-model = Change model
 chat-shortcuts-palette-wait = Queued until this turn finishes
 chat-shortcuts-palette-standalone = Send or clear your draft and attachments first
+chat-shortcuts-approve = Run “{ $shortcut }”?
+chat-shortcuts-approve-detail = This shortcut has not been approved on this computer. It would run:
+    { $command }
+chat-shortcuts-approve-cancel = Cancel
+chat-shortcuts-approve-run = Approve and run
+chat-shortcuts-approve-long = This shortcut is too long to show here. To approve it, open it in Settings > Text Shortcuts, read it, and save it.
+chat-shortcuts-run-hidden = This shortcut has hidden characters, so it was not run. Write it again in Settings > Text Shortcuts.
