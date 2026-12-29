@@ -51,3 +51,4 @@ settings-text-shortcuts-command = 명령
 settings-text-shortcuts-command-placeholder = 한 줄로 입력. 예: just test
 settings-text-shortcuts-command-invalid = 명령은 숨은 문자가 없는 한 줄이어야 합니다.
 settings-text-shortcuts-prompt-invalid = 이 프롬프트는 새 채팅에 전달할 수 없습니다. 글자로 시작하세요.
+settings-text-shortcuts-send-runs = “$ ”로 시작하는 텍스트는 명령으로 실행됩니다. “{ settings-text-shortcuts-picked-command }”을(를) 선택하거나 단어로 시작하세요.

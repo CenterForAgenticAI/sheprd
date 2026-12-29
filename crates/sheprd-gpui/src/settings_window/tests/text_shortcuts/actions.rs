@@ -66,3 +66,19 @@ fn a_command_is_one_line(cx: &mut TestAppContext) {
     write(&view, "just test", cx);
     assert_eq!(saved(cx), "$ just test");
 }
+
+#[gpui::test]
+fn text_to_send_cannot_be_saved_as_one_that_runs(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx);
+    click(cx, "text-shortcuts-add-button");
+    for runs in ["$ just test", " $ sheprd chat new claude"] {
+        write(&view, runs, cx);
+        assert!(cx.debug_bounds("text-shortcut-invalid").is_some());
+        click(cx, "text-shortcut-save");
+        assert!(cx.debug_bounds("text-shortcut-form").is_some());
+    }
+    // Only a command's own start is taken.
+    write(&view, "Explain `$ just test`, which costs $5", cx);
+    assert!(cx.debug_bounds("text-shortcut-invalid").is_none());
+    assert_eq!(saved(cx), "Explain `$ just test`, which costs $5");
+}

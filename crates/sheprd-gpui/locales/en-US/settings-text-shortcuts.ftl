@@ -52,3 +52,4 @@ settings-text-shortcuts-command = Command
 settings-text-shortcuts-command-placeholder = One line, such as just test
 settings-text-shortcuts-command-invalid = A command is one line without hidden characters.
 settings-text-shortcuts-prompt-invalid = This prompt cannot be passed to a new chat. Start it with a word.
+settings-text-shortcuts-send-runs = Text that starts with “$ ” runs as a command. Choose “{ settings-text-shortcuts-picked-command }”, or start it with a word.

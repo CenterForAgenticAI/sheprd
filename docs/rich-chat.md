@@ -1093,7 +1093,7 @@ Settings > Text Shortcuts:
 
 Picking one leaves your draft alone; Cmd-click (Ctrl-click elsewhere) puts its
 text in the draft instead. It is kept as text, `$ ` and then the command, so
-you can write one by hand:
+a phone can write one too. **Send to chat** refuses text that starts that way:
 
 ```text
 $ just test

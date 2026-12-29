@@ -31,6 +31,8 @@ enum Invalid {
     Blank,
     Command,
     Prompt,
+    /// Text to send that would run instead, as it starts like a command.
+    Runs,
 }
 
 /// One shortcut, while it is written.
@@ -54,6 +56,7 @@ impl Editing {
         let blank = text.trim().is_empty();
         let action = match self.kind {
             Kind::Send if blank => return Err(Invalid::Blank),
+            Kind::Send if Action::of(text) != Action::Send => return Err(Invalid::Runs),
             Kind::Send => return Ok(text.to_owned()),
             Kind::Run if blank => return Err(Invalid::Blank),
             Kind::Run => Action::Run(text.trim().to_owned()),
@@ -378,6 +381,10 @@ impl SettingsWindow {
                 Err(Invalid::Prompt) => Some(warning(
                     "text-shortcut-invalid",
                     fl!("settings-text-shortcuts-prompt-invalid"),
+                )),
+                Err(Invalid::Runs) => Some(warning(
+                    "text-shortcut-invalid",
+                    fl!("settings-text-shortcuts-send-runs"),
                 )),
                 Ok(_) | Err(Invalid::Blank) => None,
             })
