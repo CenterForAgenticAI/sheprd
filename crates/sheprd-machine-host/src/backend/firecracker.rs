@@ -15,12 +15,17 @@ pub mod vsock;
 use crate::{
     Error, Name, Result, Settings,
     backend::kvm::process::prepare_runtime,
+    configuration::require_regular_non_symlink,
     install::sandbox::Base,
     metadata::{self, BootMetadata},
     store::{self, DISK, IDENTITY},
 };
 use process::FirecrackerProcess;
-use std::{fs, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// How long a guest may take from power on to its agent answering. It takes
 /// about a second on an idle computer.
@@ -48,7 +53,7 @@ impl Sandbox {
                     .to_owned(),
             ));
         }
-        let identity_path = folder.join(IDENTITY);
+        let (disk, identity_path) = own_files(&folder)?;
         let identity =
             fs::read(&identity_path).map_err(|source| store::read_error(&identity_path, source))?;
         let settings: Settings = store::boot_settings(&folder, guest.capabilities().save_restore)?;
@@ -63,7 +68,7 @@ impl Sandbox {
                 kernel: &base.kernel,
                 base: &base.disk,
                 tools: &tools,
-                own: &folder.join(DISK),
+                own: &disk,
             },
             &settings,
             &runtime.agent_sock,
@@ -90,5 +95,39 @@ impl Sandbox {
     /// Waits up to `limit` for a guest asked to shut down, then ends it.
     pub fn wait_stopped(self, limit: Duration) {
         self.process.wait(limit);
+    }
+}
+
+/// A sandbox's disk and identity. One that is a link is refused: the guest
+/// writes to its disk and reads its identity, so a folder made elsewhere could
+/// hand it a file of the host's.
+fn own_files(folder: &Path) -> Result<(PathBuf, PathBuf)> {
+    let (disk, identity) = (folder.join(DISK), folder.join(IDENTITY));
+    require_regular_non_symlink(&disk, folder)?;
+    require_regular_non_symlink(&identity, folder)?;
+    Ok((disk, identity))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_disk_or_identity_that_links_to_a_host_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret");
+        fs::write(&secret, "host").unwrap();
+        for linked in [DISK, IDENTITY] {
+            let folder = dir.path().join(format!("linked-{linked}"));
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join(DISK), "disk").unwrap();
+            fs::write(folder.join(IDENTITY), "id").unwrap();
+            own_files(&folder).unwrap();
+            fs::remove_file(folder.join(linked)).unwrap();
+            symlink(&secret, folder.join(linked)).unwrap();
+            assert!(own_files(&folder).is_err(), "{linked}");
+        }
     }
 }

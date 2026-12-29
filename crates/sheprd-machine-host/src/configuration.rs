@@ -305,7 +305,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 /// Requires `path` to exist as a regular file directly inside the machine
 /// folder without traversing a symlink (preventing imported VM bundles from
 /// exposing or overwriting arbitrary host files).
-fn require_regular_non_symlink(path: &Path, folder: &Path) -> Result<()> {
+pub(crate) fn require_regular_non_symlink(path: &Path, folder: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => Err(Error::InvalidMetadata {
             path: path.to_owned(),
