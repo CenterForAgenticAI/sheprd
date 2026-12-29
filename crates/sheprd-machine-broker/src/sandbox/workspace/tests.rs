@@ -59,15 +59,33 @@ fn packing_uses_the_supplied_host_tools_only() {
     let dir = root.path();
     let python = dir.join("host python");
     let git = dir.join("host git");
-    symlink("/usr/bin/python3", &python).unwrap();
+    // Invoke Apple's developer-tool launcher by its real name. A symlink
+    // named "host python" can make it look for a tool with that name.
+    fs::write(
+        &python,
+        "#!/bin/sh\n: > python-called\nexec /usr/bin/python3 \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o700)).unwrap();
     // An empty index produces error 15. Invoking the system Git in this
     // non-repository instead would fail with error 12.
-    fs::write(&git, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::write(&git, "#!/bin/sh\n: > git-called\nexit 0\n").unwrap();
     fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(matches!(
-        snapshot::read_with(dir, &python, &git),
-        Err(Error::Refused("no eligible tracked files to import"))
-    ));
+    let Err(error) = snapshot::read_with(dir, &python, &git) else {
+        panic!("an empty index must not produce a snapshot");
+    };
+    assert!(
+        dir.join("python-called").is_file(),
+        "Python wrapper did not run: {error}"
+    );
+    assert!(
+        dir.join("git-called").is_file(),
+        "Git wrapper did not run: {error}"
+    );
+    assert!(
+        matches!(error, Error::Refused("no eligible tracked files to import")),
+        "unexpected packing error: {error}"
+    );
     assert_eq!(command("diff")[0], "/usr/bin/python3");
 }
 
