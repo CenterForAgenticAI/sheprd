@@ -90,6 +90,14 @@ pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
     };
     if !crate::browser::embedded() {
         match &location {
+            // Its address holds a secret, which the command that opens the
+            // system browser would show every user of this computer.
+            Location::Web { url } if url.signs_in() => {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "This page signs in by itself, which needs browser tabs: macOS, Windows, or Linux on X11",
+                );
+            }
             Location::Web { url } if request.focus => {
                 cx.open_url(url.as_str());
                 return Response::Opened {

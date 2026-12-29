@@ -44,6 +44,8 @@ final class ChatScreenObserver {
     private(set) var subtitle = ""
     private(set) var promptCount = 0
     private(set) var promptBoundary: ChatHistory.PromptBoundary?
+    /// The session to ask for its first prompt; see `ChatStore`.
+    private(set) var missingFirstPrompt: UUID?
     private(set) var hasEarlierMessages = false
     private(set) var runningActivities = 0
     private(set) var usagePercent: Int?
@@ -131,6 +133,7 @@ final class ChatScreenObserver {
         var stale: Bool
         var olderPrompts: Int
         var promptBoundary: ChatHistory.PromptBoundary?
+        var missingFirstPrompt: UUID?
         var raw: Transcript?
         var live: Transcript?
         var pushedQuestion: Permission?
@@ -193,6 +196,7 @@ final class ChatScreenObserver {
                 promptBoundary: raw.flatMap { chat in
                     store.cursor.flatMap { store.history.promptBoundary(chat, epoch: $0.epoch) }
                 },
+                missingFirstPrompt: store.missingFirstPrompt,
                 raw: raw,
                 live: live,
                 pushedQuestion: pushed,
@@ -211,6 +215,7 @@ final class ChatScreenObserver {
             }
         }
 
+        if missingFirstPrompt != snap.missingFirstPrompt { missingFirstPrompt = snap.missingFirstPrompt }
         if promptBoundary != snap.promptBoundary { promptBoundary = snap.promptBoundary }
         let earlier = snap.raw?.truncated == true && snap.raw?.entries.isEmpty == false
         if hasEarlierMessages != earlier { hasEarlierMessages = earlier }

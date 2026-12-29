@@ -110,6 +110,7 @@ impl SheprdWindow {
                     cx.stop_propagation();
                     this.go_to_chat_prompt(&pane, index, cx);
                 }))
+                .children(self.render_chat_first_prompt(chat, entry.id, cx))
                 .child(row)
                 .into_any_element(),
         )

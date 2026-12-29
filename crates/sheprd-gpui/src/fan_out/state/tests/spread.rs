@@ -45,7 +45,7 @@ fn destination(endpoint: &str) -> Option<HostRepositories> {
         },
         repositories: None,
         retired: Vec::new(),
-        lands_in: sheprd_session::Keeper::Herdr1,
+        lands_in: Keeper::Herdr1,
     })
 }
 
@@ -107,6 +107,20 @@ fn a_spread_launch_describes_every_other_host() {
     assert!(fan_out.launch("go", 1, destination));
     assert!(matches!(fan_out.stage, Stage::Launching));
     assert_eq!(fan_out.lanes.len(), 3);
+}
+
+#[test]
+fn a_launch_keeps_the_pi_build_its_agents_were_checked_against() {
+    let mut fan_out = idle();
+    fan_out.pi_program = Some(PiProgram::PiBolt);
+    fan_out.stage = Stage::Compose(Some(Ok(vec![AgentKind::Pi])));
+    assert!(fan_out.toggle(AgentKind::Pi, true));
+    // Work is cancelled at once, so the launch thread does nothing real.
+    fan_out.work.store(true, Ordering::Release);
+    assert!(fan_out.launch("go", 1, |_| None));
+    let records = fan_out.journal.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].pi_program, Some(PiProgram::PiBolt));
 }
 
 #[test]

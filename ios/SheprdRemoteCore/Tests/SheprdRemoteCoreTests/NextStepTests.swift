@@ -49,6 +49,11 @@ import Testing
         #expect(AgentMessage.rowLine("Ready. ::next[Merge the plan] ::next[Wait]") == "Ready.")
     }
 
+    @Test func aFenceBesideABubblesNameHidesItsExample() {
+        #expect(nexts(":::slam ```text\n::next Example\n```\n:::\n::next Real") == ["Real"])
+        #expect(nexts(":::slam Done\n::next Inside\n:::\n::next After") == ["Inside", "After"])
+    }
+
     @Test func upToThreeAreOfferedInTheOrderWritten() {
         let text = "Tests pass.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too"
         #expect(nexts(text) == ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"])

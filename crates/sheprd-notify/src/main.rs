@@ -82,10 +82,11 @@ fn version() -> &'static str {
 
 /// What the app runs whenever the notification settings may have changed:
 /// the service runs while notices go to the OS and the user wants them
-/// while Sheprd is closed, and is gone otherwise.
+/// while Sheprd is closed, or while it keeps the app running, and is gone
+/// otherwise.
 fn sync(paths: &Paths, app: PathBuf) -> ExitCode {
     let wanted = match sheprd_notify::settings::Config::load(&paths.config, &herdr_config()) {
-        Ok(config) => config.notifications.background(),
+        Ok(config) => config.wants_service(),
         Err(error) => return fail(&error),
     };
     if wanted {
@@ -142,7 +143,8 @@ fn status(paths: &Paths, as_json: bool) -> ExitCode {
         "pid": pid,
         "delivery": settings.delivery().name(),
         "when_closed": settings.when_closed(),
-        "wanted": settings.background(),
+        "wanted": config.as_ref().map_or(settings.background(), |config| config.wants_service()),
+        "keep_running": config.as_ref().is_ok_and(|config| config.keep_running()),
         "app_posting": app,
         "connected": pid.is_some() && report.connected,
         "started_at": report.started_at,

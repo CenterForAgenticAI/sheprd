@@ -1,12 +1,15 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// The title ribbon of a chat named after its latest prompt. It stays one
-/// line over the model line however the chat scrolls; a tap opens it into a
-/// panel with the whole prompt, a way back to it, the session, and the star.
+/// The title ribbon of a chat with prompts to show: its first prompt, or its
+/// own name. It stays one line over the model line however the chat scrolls;
+/// a tap opens it into a panel with the whole first and latest prompts, a way
+/// back to each, the session, and the star.
 struct PromptTitleRibbon: View {
     /// Lines of the prompt the panel shows; "Go to prompt" has the rest.
     static let promptLines = 12
+    /// Lines of each prompt while the panel shows two.
+    static let pairLines = 8
 
     /// How the panel opens and closes: unfolding in, folding out faster.
     static func motion(opening: Bool, reduceMotion: Bool) -> Animation {
@@ -15,15 +18,22 @@ struct PromptTitleRibbon: View {
     }
 
     let title: String
+    /// Whether `title` is the chat's first prompt, which the line under it says.
+    var namesFirst = false
     let subtitle: String
     /// What the agent acts as; nil where roles are off or not kept.
     var role: RibbonRole? = nil
+    /// The latest prompt, whole.
     let prompt: String
+    /// The first prompt, whole, unless it is also the latest.
+    var first: String?
     let open: Bool
     /// Whether the chat is a favorite; nil when it cannot be one.
     let favorite: Bool?
     let toggle: () -> Void
     let reveal: () -> Void
+    /// Goes to the first prompt; nil while its row is not loaded.
+    var revealFirst: (() -> Void)?
     /// Opens the session's settings; nil leaves the model line as plain text.
     let openSession: (() -> Void)?
     let toggleFavorite: () -> Void
@@ -48,6 +58,10 @@ struct PromptTitleRibbon: View {
         .padding(.bottom, 2)
     }
 
+    private var caption: String {
+        [namesFirst ? String(localized: "First prompt") : "", subtitle].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     private var header: some View {
         HStack(spacing: 0) {
             if let role { RibbonRoleBadge(held: role).padding(.leading, 14) }
@@ -61,7 +75,7 @@ struct PromptTitleRibbon: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     // Open, the panel's session row says it.
-                    if !open { RibbonSubtitle(held: role, subtitle: subtitle) }
+                    if !open { RibbonSubtitle(held: role, subtitle: caption) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.down")
@@ -77,23 +91,29 @@ struct PromptTitleRibbon: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-prompt-title")
-        .accessibilityLabel(ChatTitleRibbon.sessionLabel(title: title, subtitle: RibbonSubtitle.words(role, subtitle), fallback: title))
+        .accessibilityLabel(ChatTitleRibbon.sessionLabel(title: title, subtitle: RibbonSubtitle.words(role, caption), fallback: title))
         .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed"))
         .accessibilityHint(open ? "Hides the prompt" : "Shows the whole prompt")
     }
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(prompt)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(Self.promptLines)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(Tokens.Space.l)
-                .background(.tint.opacity(0.18), in: .rect(cornerRadius: Tokens.Radius.sm))
-                .padding(.horizontal, Tokens.Space.l)
-                .padding(.bottom, Tokens.Space.xs)
+            if let first {
+                heading("First prompt")
+                box(first, lines: Self.pairLines, fill: AnyShapeStyle(.fill.tertiary))
+                    .accessibilityLabel("Your first prompt: \(first)")
+                    .accessibilityIdentifier("chat-first-prompt")
+                if let revealFirst {
+                    row(String(localized: "Go to first prompt"), symbol: "flag", id: "chat-first-prompt-reveal", action: revealFirst)
+                }
+                heading("Latest prompt")
+            }
+            box(prompt, lines: first == nil ? Self.promptLines : Self.pairLines, fill: AnyShapeStyle(.tint.opacity(0.18)))
                 .accessibilityLabel("Your prompt: \(prompt)")
-            row("Go to prompt", symbol: "arrow.up", id: "chat-prompt-reveal", action: reveal)
+            row(
+                first == nil ? String(localized: "Go to prompt") : String(localized: "Go to latest prompt"),
+                symbol: "arrow.up", id: "chat-prompt-reveal", action: reveal
+            )
             if !subtitle.isEmpty {
                 row(subtitle, symbol: "slider.horizontal.3", id: "chat-session-title", action: openSession)
                     .accessibilityHint(openSession == nil ? "" : "Shows the session's settings")
@@ -110,6 +130,26 @@ struct PromptTitleRibbon: View {
             }
         }
         .padding(.bottom, Tokens.Space.s)
+    }
+
+    private func heading(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, Tokens.Space.xl)
+            .padding(.vertical, Tokens.Space.s)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func box(_ text: String, lines: Int, fill: AnyShapeStyle) -> some View {
+        Text(text)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(lines)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Tokens.Space.l)
+            .background(fill, in: .rect(cornerRadius: Tokens.Radius.sm))
+            .padding(.horizontal, Tokens.Space.l)
+            .padding(.bottom, Tokens.Space.xs)
     }
 
     @ViewBuilder
@@ -156,7 +196,7 @@ struct PromptPanelScrim: View {
 /// chat title and model line room to breathe. The prompts filter shows only
 /// as the selected toolbar button, so filtering adds nothing here.
 ///
-/// A chat named after its latest prompt has a `PromptTitleRibbon` instead.
+/// A chat with prompts to show has a `PromptTitleRibbon` instead.
 struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String

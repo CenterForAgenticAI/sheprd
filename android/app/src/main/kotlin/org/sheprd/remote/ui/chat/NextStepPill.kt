@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,7 +37,6 @@ import androidx.compose.ui.unit.dp
 import org.sheprd.model.NextSuggestion
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.ui.design.Tokens
-import org.sheprd.remote.ui.theme.LocalCodeFontFamily
 
 /**
  * The agent message whose suggestion the person dismissed, per chat, for as long as the
@@ -61,7 +59,7 @@ internal object NextStepDismissals {
  * several show under a "Suggested next" header with one ✕ dismissing them all, the main
  * one filled and the others outlined, each sending its own text on tap and editing it in
  * the composer on long-press. While [adding], both gestures append to the draft. One that
- * runs a command shows it under its label, and a terminal in place of ↑ when the chat [runs] it.
+ * runs a command shows only its label, and a terminal in place of ↑ when the chat [runs] it.
  */
 @Composable
 internal fun NextStepSuggestions(
@@ -152,7 +150,7 @@ private fun NextStepRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SuggestionText(text, command, Modifier.weight(1f).clearAndSetSemantics {})
+            SuggestionText(text, Modifier.weight(1f).clearAndSetSemantics {})
             // The entire row, including its icon, handles both gestures.
             if (main) {
                 SendIcon(suggestionIcon(command, runs))
@@ -170,7 +168,8 @@ private fun NextStepRow(
 /**
  * The agent's suggested next message as a pill above the composer row: tap it or ↑ to send
  * it, long-press to edit it in the composer, ✕ to dismiss it. One that runs a [command]
- * shows it, and a terminal in place of ↑ when the chat [runs] it.
+ * shows only its label, and a terminal in place of ↑ when the chat [runs] it; a long-press
+ * puts the command in the composer, where it reads whole.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -212,7 +211,7 @@ internal fun NextStepPill(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
                 )
-                SuggestionText(text, command)
+                SuggestionText(text)
             }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, contentDescription = "Dismiss suggestion", modifier = Modifier.size(18.dp))
@@ -222,23 +221,10 @@ internal fun NextStepPill(
     }
 }
 
-/**
- * Whole, never ellipsized: a tap sends every word, or runs all of the [command], so every
- * word shows.
- */
+/** The label whole, never ellipsized. */
 @Composable
-private fun SuggestionText(text: String, command: String?, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(text, style = MaterialTheme.typography.bodyMedium)
-        command?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = LocalCodeFontFamily.current,
-                color = LocalContentColor.current.copy(alpha = 0.72f),
-            )
-        }
-    }
+private fun SuggestionText(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier = modifier, style = MaterialTheme.typography.bodyMedium)
 }
 
 private fun suggestionIcon(command: String?, runs: Boolean): ImageVector =

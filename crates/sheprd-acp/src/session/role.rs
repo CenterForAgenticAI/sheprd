@@ -4,10 +4,15 @@
 //! is continued.
 
 use sheprd_chat_protocol::{
-    Change, OptionCategory, OptionKind, OptionValue, Rejection, RoleBrief, Setting,
+    Change, OptionCategory, OptionKind, OptionValue, Rejection, RoleBrief, Setting, Transcript,
 };
 
 use super::{Session, Update};
+
+/// Recover the role from history only for chats that can take a role.
+pub(super) fn seed(transcript: &mut Transcript) {
+    transcript.roles = (!transcript.read_only).then(|| crate::context::roles(&transcript.entries));
+}
 
 impl<R: FnMut(Update)> Session<R> {
     pub(super) fn set_role(&mut self, role: Option<RoleBrief>) -> Result<(), Rejection> {

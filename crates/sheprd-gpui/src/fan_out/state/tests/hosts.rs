@@ -47,8 +47,8 @@ fn an_unfinished_record_can_be_reclaimed_after_its_window_releases_it() {
 fn custom_herdr_socket_keeps_core_recovery_local_without_rerouting_herdr_1() {
     let target = sheprd_client::ConnectTarget::Socket("/custom/herdr.sock".into());
     let host = |_: &str, keeper| match keeper {
-        sheprd_session::Keeper::App => work::host_for_kept(&target).ok(),
-        sheprd_session::Keeper::Herdr1 => crate::teleport::host_for(&target).ok(),
+        Keeper::App => work::host_for_kept(&target).ok(),
+        Keeper::Herdr1 => crate::teleport::host_for(&target).ok(),
     };
     let lanes = plan::lanes(&launched().picks, 7);
     let kept_origin = Origin {

@@ -131,13 +131,21 @@ pub enum Change {
     RailTabReopen {
         id: String,
     },
-    /// The person picked another role for the agent, or none (revision 20).
+    /// The person picked another role for the agent, or none (revision 21).
     Roles {
         roles: crate::Roles,
     },
     /// The person turned the tabs on or off (revision 19).
     RailTabsOn {
         on: bool,
+    },
+    /// The idle agent went to sleep, or is starting again (revision 20).
+    Asleep {
+        on: bool,
+    },
+    /// A client changed the idle minutes before the agent sleeps (revision 20).
+    IdleSleep {
+        minutes: u32,
     },
 }
 
@@ -258,6 +266,8 @@ impl Transcript {
                 self.roles = Some(roles.clone());
             }
             Change::RailTabsOn { on } => self.rail_tabs.on = *on,
+            Change::Asleep { on } => self.asleep = *on,
+            Change::IdleSleep { minutes } => self.idle_sleep = Some(*minutes),
         }
         Ok(())
     }

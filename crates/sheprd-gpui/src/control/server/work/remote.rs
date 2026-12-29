@@ -12,8 +12,9 @@ use crate::{
             ErrorCode, Response,
             work::{WorkOp, remote::Request},
         },
-        server::tabs::finished::{
-            REMOTE_BUDGET, SpaceCaller, close_finished_in_space, list_in_space,
+        server::{
+            chat,
+            tabs::finished::{REMOTE_BUDGET, SpaceCaller, close_finished_in_space, list_in_space},
         },
     },
     core_terminals::Host,
@@ -21,6 +22,7 @@ use crate::{
 };
 use gpui::{Context, Window};
 use sheprd_backend::{TerminalId, TerminalInfo};
+use sheprd_control_protocol::socket::Answer;
 use std::collections::HashMap;
 
 /// What a remote work request gets: its reply now, or a worktree creation
@@ -31,6 +33,8 @@ pub(crate) enum Served {
     Creating(worktrees::Creating),
     /// An automatic move the app has yet to decide.
     Asking(Asking),
+    /// A chat being started, answered as one asked for on this computer is.
+    Chat(Answer),
 }
 
 impl From<Response> for Served {
@@ -66,6 +70,7 @@ impl SheprdWindow {
             Served::Now(response) => response,
             Served::Creating(_) => Response::done("Creating the worktree"),
             Served::Asking(_) => Response::done("Deciding"),
+            Served::Chat(_) => Response::done("Starting the chat"),
         }
     }
 
@@ -224,6 +229,17 @@ impl SheprdWindow {
                 return match auto_teleport::ask(self, source, request, cx) {
                     Asked::Now(response) => response.into(),
                     Asked::Later(asking) => Served::Asking(asking),
+                };
+            }
+            WorkOp::Chat { chat } => {
+                let caller = chat::remote::Asker {
+                    window: window.window_handle().window_id().as_u64(),
+                    pane: &pane,
+                    scope,
+                };
+                return match chat::remote::start(caller, *chat, cx) {
+                    Ok(answer) => Served::Chat(answer),
+                    Err(refused) => refused.into(),
                 };
             }
             WorkOp::TeleportStatus {} => auto_teleport::status(self, source, cx),

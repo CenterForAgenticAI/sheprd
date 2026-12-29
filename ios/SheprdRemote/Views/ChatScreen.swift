@@ -547,6 +547,10 @@ struct ChatDocument: View {
                   observer.promptBoundary != nil, store.history.promptState == .available else { return }
             store.loadHistory(using: model.fleet)
         }
+        .task(id: scenePhase == .active ? observer.missingFirstPrompt : nil) {
+            guard scenePhase == .active, let epoch = observer.missingFirstPrompt else { return }
+            await store.loadFirstPrompt(of: epoch, using: model.fleet)
+        }
         .task(id: jumps?.request(for: key)?.id) {
             guard let jumps, let request = jumps.request(for: key) else { return }
             filter.clear()
@@ -617,6 +621,7 @@ struct ChatDocument: View {
                 canOpenSession: canOpenSession,
                 promptsOnly: filter.promptsOnly,
                 openSession: openSession,
+                goToFirst: goToFirstPrompt,
                 toggleFavorite: {
                     if let target = observer.favoriteTarget { model.toggleFavorite(target) }
                 },
@@ -681,6 +686,17 @@ struct ChatDocument: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Goes to the chat's first prompt, showing the turns down from it.
+    private func goToFirstPrompt(_ id: EntryId) {
+        shownTurns = TurnFilterState.expandedShownTurns(
+            current: shownTurns, allTurns: ChatTurns.split(store.displayedTranscript?.entries ?? []), jumpingTo: id
+        )
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            chrome.scrollToPrompt(id, animated: !reduceMotion)
         }
     }
 

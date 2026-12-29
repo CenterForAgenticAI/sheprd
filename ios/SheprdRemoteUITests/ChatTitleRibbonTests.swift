@@ -2,13 +2,17 @@ import XCTest
 
 final class ChatTitleRibbonTests: XCTestCase {
     @MainActor
-    func testTitleOpensSessionSettings() {
+    func testTheTitlePanelOpensSessionSettings() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-demoChat", "c1", "-hideDemoBar", "YES", "-provisionalAlerts", "YES"]
         app.launch()
-        let title = app.buttons["chat-session-title"]
+        // The chat keeps its own name, over a panel with its first prompt.
+        let title = app.buttons["chat-prompt-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertFalse(title.label.contains("First prompt"), title.label)
         title.tap()
+        XCTAssertTrue(app.staticTexts["chat-first-prompt"].waitForExistence(timeout: 5))
+        app.buttons["chat-session-title"].tap()
         XCTAssertTrue(app.navigationBars["Session"].waitForExistence(timeout: 5))
     }
 
@@ -18,8 +22,11 @@ final class ChatTitleRibbonTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-demoChat", "c1", "-hideDemoBar", "YES", "-provisionalAlerts", "YES"]
         app.launch()
 
+        let title = app.buttons["chat-prompt-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
         let ribbonStar = app.buttons["chat-favorite-button"]
-        XCTAssertTrue(ribbonStar.waitForExistence(timeout: 10))
+        XCTAssertTrue(ribbonStar.waitForExistence(timeout: 5))
         XCTAssertEqual(ribbonStar.label, "Remove from Favorites")
 
         ribbonStar.tap()
@@ -42,7 +49,7 @@ final class ChatTitleRibbonTests: XCTestCase {
         app.launchArguments = ["-demo", "YES", "-demoChat", "c1", "-hideDemoBar", "YES", "-provisionalAlerts", "YES"]
         app.launch()
 
-        let title = app.buttons["chat-session-title"]
+        let title = app.buttons["chat-prompt-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         let pinnedPrompt = app.buttons["chat-pinned-prompt"]
         XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
@@ -70,8 +77,8 @@ final class ChatTitleRibbonTests: XCTestCase {
     }
 }
 
-/// A chat named after its latest prompt (the demo's `c5`) keeps its expandable
-/// title ribbon and also pins a sticky bar once scrolled past the active prompt.
+/// A chat titled by its latest prompt (the demo's `c5`) is named by its first
+/// one, opens to both, and also pins a sticky bar once scrolled past the active prompt.
 final class PromptTitleRibbonTests: XCTestCase {
     private let goToPrompt = "chat-prompt-reveal"
 
@@ -88,8 +95,10 @@ final class PromptTitleRibbonTests: XCTestCase {
         let (app, title) = launch()
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.value as? String, "Collapsed")
+        XCTAssertTrue(title.label.contains("Audit the landing page copy for clarity."), title.label)
+        XCTAssertTrue(title.label.contains("First prompt"), title.label)
 
-        // Sticky bar appears even on a chat named after its latest prompt.
+        // The sticky bar has the latest prompt under it.
         let pinnedPrompt = app.buttons["chat-pinned-prompt"]
         XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
         XCTAssertTrue(pinnedPrompt.label.contains("Make the landing page copy shorter and friendlier."))
@@ -104,6 +113,20 @@ final class PromptTitleRibbonTests: XCTestCase {
         XCTAssertTrue(app.buttons[goToPrompt].waitForNonExistence(timeout: 5))
         XCTAssertEqual(title.value as? String, "Collapsed")
         XCTAssertFalse(pinnedPrompt.exists)
+    }
+
+    @MainActor
+    func testPanelGoesToTheFirstPrompt() {
+        let (app, title) = launch()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        let reveal = app.buttons["chat-first-prompt-reveal"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["chat-first-prompt"].label.contains("Audit the landing page copy for clarity."))
+        reveal.tap()
+        XCTAssertTrue(reveal.waitForNonExistence(timeout: 5))
+        // At the first prompt itself, nothing is pinned over it.
+        XCTAssertTrue(app.buttons["chat-pinned-prompt"].waitForNonExistence(timeout: 5))
     }
 
     @MainActor

@@ -13,12 +13,17 @@ struct ComposerPalette: View {
     let paste: Bool
     let context: Bool
     let busy: Bool
+    /// Offers Suggestions, which only a chat has.
+    var suggests = false
     @Binding var tab: Tab
     var sendsImmediately: (ComposerChoice) -> Bool = { _ in false }
     let select: (Action) -> Void
     @State private var query = ""
     @State private var height = PresentationDetent.fraction(0.68)
     @FocusState private var searching: Bool
+
+    /// The tab is remembered across composers, one of which has no Suggestions.
+    private var shown: Tab { tab == .suggestions && !suggests ? .commands : tab }
 
     var body: some View {
         NavigationStack {
@@ -43,12 +48,12 @@ struct ComposerPalette: View {
                             Button("Paste Photo", systemImage: "doc.on.clipboard") { select(.paste) }.disabled(full)
                         }
                     }
-                    Picker("Browse", selection: $tab) {
-                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker("Browse", selection: Binding { shown } set: { tab = $0 }) {
+                        ForEach(Tab.allCases.filter { suggests || $0 != .suggestions }, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
                     HStack {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Search \(tab.rawValue.lowercased())", text: $query)
+                        TextField("Search \(shown.rawValue.lowercased())", text: $query)
                             .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
                         if !query.isEmpty {
                             Button("Clear", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
@@ -71,24 +76,57 @@ struct ComposerPalette: View {
     }
 
     private var results: some View {
-        let rows = choices.filter { $0.tab == tab && $0.matches(query, inline: false) }
+        let rows = choices.filter { $0.tab == shown && $0.matches(query, inline: false) }
         return LazyVStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(tab == .skills ? "Available to \(agent)" : tab == .commands ? agent : "Text shortcuts")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                if tab == .shortcuts {
-                    NavigationLink("Manage") { TextShortcutsView() }.frame(minHeight: Tokens.Size.tapTargetIOS)
+            if shown != .suggestions || rows.isEmpty {
+                HStack {
+                    title(heading)
+                    Spacer()
+                    if shown == .shortcuts {
+                        NavigationLink("Manage") { TextShortcutsView() }.frame(minHeight: Tokens.Size.tapTargetIOS)
+                    }
                 }
             }
             if rows.isEmpty {
-                Text(query.isEmpty ? "No \(tab.rawValue.lowercased()) available" : "No results")
+                Text(!query.isEmpty ? "No results" : shown == .suggestions
+                    ? "No suggestions in this chat yet" : "No \(shown.rawValue.lowercased()) available")
                     .foregroundStyle(.secondary).padding(.vertical)
             }
-            ForEach(rows) { row in
-                PaletteRow(row: row, busy: busy, sends: sendsImmediately(row)) { select(.pick(row)) }
-                Divider()
+            if shown == .suggestions {
+                group("Suggested now", rows.filter(\.current))
+                group("Earlier in this chat", rows.filter { !$0.current })
+            } else {
+                list(rows)
             }
+        }
+    }
+
+    private var heading: String {
+        switch shown {
+        case .commands: agent
+        case .shortcuts: "Text shortcuts"
+        case .skills: "Available to \(agent)"
+        case .suggestions: "Suggested in this chat"
+        }
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private func group(_ name: String, _ rows: [ComposerChoice]) -> some View {
+        if !rows.isEmpty {
+            title(name).frame(minHeight: Tokens.Size.tapTargetIOS)
+            list(rows)
+        }
+    }
+
+    private func list(_ rows: [ComposerChoice]) -> some View {
+        ForEach(rows) { row in
+            PaletteRow(row: row, busy: busy, sends: sendsImmediately(row)) { select(.pick(row)) }
+            Divider()
         }
     }
 
@@ -119,25 +157,27 @@ private struct PaletteRow: View {
                 VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
                     Text(row.title).font(row.tab == .commands ? .body.monospaced().weight(.semibold) : .body.weight(.semibold))
                     if waiting || !row.detail.isEmpty {
-                        Text(waiting ? "Available when this turn finishes" : row.detail)
+                        Text(waiting ? row.queuedDetail : row.detail)
                             .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 Spacer()
-                Image(systemName: sends ? "arrow.up" : row.opensSession ? "chevron.right" : "arrow.up.left")
+                Image(systemName: sends ? (row.runs ? "terminal" : "arrow.up") : row.opensSession ? "chevron.right" : "arrow.up.left")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .padding(.vertical, Tokens.Space.m).frame(minHeight: Tokens.Size.tapTargetIOS)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain).disabled(waiting)
-        .accessibilityHint(sends ? "Sends this shortcut immediately" : "")
+        .buttonStyle(.plain)
+        .accessibilityHint(!sends ? "" : row.runs ? "Runs this command immediately" : row.suggestion == nil
+            ? "Sends this shortcut immediately" : "Sends this suggestion immediately")
         .accessibilityIdentifier("composerChoice." + row.id)
     }
 
     private var symbol: String {
         switch row.tab {
         case .skills: "puzzlepiece.extension"
+        case .suggestions: "lightbulb"
         case .shortcuts: row.shortcut?.pinned == true ? "pin" : "bolt"
         case .commands:
             switch row.title {

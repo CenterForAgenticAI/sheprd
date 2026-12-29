@@ -176,6 +176,12 @@ fn behaviour_pages_route_every_row_to_its_preference(cx: &mut TestAppContext) {
             "general-ports-toggle",
             Preference::ShowListeningPorts(false),
         ),
+        #[cfg(not(windows))]
+        (
+            Section::General,
+            "general-keep-running-toggle",
+            Preference::KeepRunning(false),
+        ),
         #[cfg(target_os = "linux")]
         (
             Section::General,

@@ -51,7 +51,7 @@ final class MenuScrollTests: XCTestCase {
             "-sharedTextShortcuts", "<" + saved.map { String(format: "%02x", $0) }.joined() + ">",
         ]
         app.launch()
-        let attach = app.buttons["Add photos, context, commands, shortcuts or skills"]
+        let attach = app.buttons["Add photos, context, commands, shortcuts, skills or suggestions"]
         XCTAssertTrue(attach.waitForExistence(timeout: 10))
         attach.tap()
         let shortcutsTab = app.segmentedControls.buttons["Shortcuts"]
@@ -96,7 +96,7 @@ final class MenuScrollTests: XCTestCase {
     @MainActor
     func testShortcutSheetSendsOnTapAndKeepsARefusedPromptForRetry() {
         let app = shortcutChat()
-        let attach = app.buttons["Add photos, context, commands, shortcuts or skills"]
+        let attach = app.buttons["Add photos, context, commands, shortcuts, skills or suggestions"]
         XCTAssertTrue(attach.waitForExistence(timeout: 10))
         attach.tap()
         let tab = app.segmentedControls.buttons["Shortcuts"]

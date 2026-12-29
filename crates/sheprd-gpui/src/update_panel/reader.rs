@@ -252,7 +252,7 @@ impl SheprdWindow {
         let state = self.update_state();
         let (message, action) = self.update_message_action(state);
         let rule = rgb(theme.active);
-        let everywhere = self.can_offer_update_all();
+        let hosts = self.can_show_hosts();
         div()
             .debug_selector(|| "app-update-panel".into())
             .flex()
@@ -304,8 +304,8 @@ impl SheprdWindow {
                                             .child(div().min_w_0().child(message)),
                                     ),
                             )
-                            .when(everywhere, |row| {
-                                row.child(self.app_update_all(cx).flex_none())
+                            .when(hosts, |row| {
+                                row.child(self.app_update_hosts(cx).flex_none())
                             })
                             .children(action.map(|action| {
                                 self.app_update_button(action, state, cx).flex_none()

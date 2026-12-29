@@ -43,7 +43,7 @@ pub use {
     job::{
         ChatArrival, HostRepositories, Keeping, Landed, Place, Retired, Source, open_repositories,
     },
-    launch::AgentKind,
+    launch::{AgentKind, AgentRun},
     marks::{Mark, Marks},
     snapshot::{
         Envelope, HostSnapshot, PaneInfoResult, ProcessInfo, ProcessInfoResult, SnapshotResult,

@@ -34,7 +34,20 @@ impl SheprdWindow {
                 if crate::browser::live::controlled(id, cx) {
                     return None;
                 }
-                self.browser.pages.reload(id);
+                match location {
+                    Location::Web { url } if url.signs_in() => {
+                        // A page this window has not made yet loads from here.
+                        Store::update(cx, |store| {
+                            store.visited(id, Some(location.clone()), None);
+                        });
+                        if self.has_page(id) {
+                            self.browser.pages.script(id, &url.sign_in_script());
+                        } else {
+                            self.browser.pages.load(id, location);
+                        }
+                    }
+                    _ => self.browser.pages.reload(id),
+                }
                 id
             }
             None => {

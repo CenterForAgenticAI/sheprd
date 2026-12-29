@@ -65,6 +65,9 @@ pub(crate) enum RouteProbe {
     Reachable {
         rtt_ms: u32,
     },
+    /// The host accepted the connection but has not answered: it is there,
+    /// and too busy for now.
+    Busy,
     Unreachable,
 }
 
@@ -72,7 +75,7 @@ impl RouteProbe {
     pub(crate) fn rtt_ms(self) -> Option<u32> {
         match self {
             Self::Reachable { rtt_ms } => Some(rtt_ms),
-            Self::Unknown | Self::Probing | Self::Unreachable => None,
+            Self::Unknown | Self::Probing | Self::Busy | Self::Unreachable => None,
         }
     }
 
@@ -81,6 +84,7 @@ impl RouteProbe {
             Self::Unknown => "unknown",
             Self::Probing => "probing",
             Self::Reachable { .. } => "reachable",
+            Self::Busy => "busy",
             Self::Unreachable => "unreachable",
         }
     }
@@ -112,6 +116,9 @@ pub(crate) struct RouteEntry {
     pub(crate) detail: Option<String>,
     pub(crate) source: RouteSource,
     pub(crate) probe: RouteProbe,
+    /// Whether it reaches the host over the local network, as an SSH alias
+    /// for a local address also does.
+    local: bool,
     /// Skip this route for automatic selection until this instant.
     pub(crate) failed_until: Option<Instant>,
     /// Probes answered in a row, up to [`STEADY_PROBES`].
@@ -128,6 +135,7 @@ impl RouteEntry {
             detail: None,
             source,
             probe: RouteProbe::Unknown,
+            local: kind == RouteKind::Lan,
             failed_until: None,
             answers: 0,
             failures: 0,
@@ -136,6 +144,17 @@ impl RouteEntry {
 
     fn eligible(&self, now: Instant) -> bool {
         self.failed_until.is_none_or(|until| now >= until)
+    }
+
+    /// Whether the host answers here well enough to use this route while
+    /// nothing is connected. One that is there on the local network but busy
+    /// is waited for: every other route leads to the same busy machine.
+    fn usable(&self) -> bool {
+        match self.probe {
+            RouteProbe::Reachable { .. } => true,
+            RouteProbe::Busy => self.local,
+            RouteProbe::Unknown | RouteProbe::Probing | RouteProbe::Unreachable => false,
+        }
     }
 }
 
@@ -191,6 +210,12 @@ pub(crate) struct HostRoutes {
     /// down there, as by a host without Herdr 1. Every other route leads to
     /// the same answer, so the endpoint stays on this one.
     pub(crate) answered: bool,
+    /// Whether the connection over a local `active` failed and the next probe
+    /// decides if the host is still there to wait for.
+    holding: bool,
+    /// Whether a probe begun before that failure is still running, whose
+    /// readings say nothing about it.
+    outdated_probe: bool,
     /// The route in use before switches the window has not yet followed.
     switched_from: Option<String>,
     /// Relay routes whose last checks went unanswered, checked less often.
@@ -220,6 +245,8 @@ impl HostRoutes {
             last_probed: None,
             probing: false,
             answered: false,
+            holding: false,
+            outdated_probe: false,
             switched_from: None,
             unanswered: Default::default(),
             local_network_refused: false,
@@ -231,6 +258,7 @@ impl HostRoutes {
     fn switch(&mut self, next: String) {
         let from = std::mem::replace(&mut self.active, next);
         self.answered = false;
+        self.holding = false;
         self.switched_from.get_or_insert(from);
     }
 
@@ -269,6 +297,7 @@ impl HostRoutes {
         self.last_probed = None;
         self.probing = false;
         self.answered = false;
+        self.holding = false;
         self.switched_from = None;
         self.unanswered.clear();
         self.local_network_refused = false;
@@ -416,6 +445,14 @@ impl HostRoutes {
         }
     }
 
+    /// Notes which routes the coming probe readings found go over the local
+    /// network: `local` lists them.
+    pub(crate) fn note_local(&mut self, local: &[String]) {
+        for entry in &mut self.candidates {
+            entry.local = entry.kind == RouteKind::Lan || local.contains(&entry.target);
+        }
+    }
+
     /// Applies completed probe readings from a background worker.
     pub(crate) fn apply_probe(&mut self, results: Vec<ProbeResult>, now: Instant) {
         self.probing = false;
@@ -433,19 +470,52 @@ impl HostRoutes {
                 entry.probe = result.probe;
                 entry.answers = match result.probe {
                     RouteProbe::Reachable { .. } => (entry.answers + 1).min(STEADY_PROBES),
-                    RouteProbe::Unknown | RouteProbe::Probing | RouteProbe::Unreachable => 0,
+                    RouteProbe::Unknown
+                    | RouteProbe::Probing
+                    | RouteProbe::Busy
+                    | RouteProbe::Unreachable => 0,
                 };
                 if result.detail.is_some() {
                     entry.detail = result.detail;
                 }
             }
         }
+        if self.holding && std::mem::take(&mut self.outdated_probe) {
+            // Begun before the failure: the check it asked for is still due.
+            self.last_probed = None;
+        } else if std::mem::take(&mut self.holding)
+            // The host is gone from the local network, so the failure that
+            // asked for this probe counts after all.
+            && self.active_entry().is_some_and(|entry| !entry.usable())
+        {
+            let active = self.active.clone();
+            self.record_failure(&active, false, now);
+        }
         self.sort_candidates();
+    }
+
+    /// After a connection over the active route failed, whether to stay on
+    /// it until a probe, made due now, says if the host still answers there.
+    /// Only a local route is held, and only for one failure without a probe
+    /// in between, so one that cannot be probed is still left.
+    pub(crate) fn hold(&mut self) -> bool {
+        if self.holding
+            || self.selection != RouteSelection::Auto
+            || self.candidates.len() < 2
+            || !self.active_entry().is_some_and(|entry| entry.local)
+        {
+            return false;
+        }
+        self.holding = true;
+        self.outdated_probe = self.probing;
+        self.last_probed = None;
+        true
     }
 
     /// Records a connection failure on `target` so auto-selection immediately
     /// skips to another route instead of looping on a broken path.
     pub(crate) fn record_failure(&mut self, target: &str, auth_like: bool, now: Instant) {
+        self.holding = false;
         if let Some(entry) = self
             .candidates
             .iter_mut()
@@ -467,6 +537,7 @@ impl HostRoutes {
     /// Clears all failure cooldowns (after wake, a network coming back, or a
     /// manual re-check).
     pub(crate) fn clear_failures(&mut self) {
+        self.holding = false;
         for entry in &mut self.candidates {
             entry.failed_until = None;
             entry.failures = 0;
@@ -493,9 +564,10 @@ impl HostRoutes {
             let rank = |entry: &RouteEntry| {
                 let reading = match entry.probe {
                     RouteProbe::Reachable { .. } => 0u8,
-                    RouteProbe::Probing => 1,
-                    RouteProbe::Unknown => 2,
-                    RouteProbe::Unreachable => 3,
+                    RouteProbe::Busy => 1,
+                    RouteProbe::Probing => 2,
+                    RouteProbe::Unknown => 3,
+                    RouteProbe::Unreachable => 4,
                 };
                 let rtt = entry.probe.rtt_ms().unwrap_or(u32::MAX);
                 (reading, preference(entry.kind), rtt)
@@ -534,11 +606,14 @@ impl HostRoutes {
                 .min_by_key(|entry| (preference(entry.kind), entry.probe.rtt_ms()))
                 .map(|entry| entry.target.clone());
         }
+        if self.holding && self.active_entry().is_some() {
+            return None;
+        }
 
         let best = self
             .candidates
             .iter()
-            .filter(|entry| entry.eligible(now) && entry.probe.rtt_ms().is_some())
+            .filter(|entry| entry.eligible(now) && entry.usable())
             .min_by_key(|entry| (preference(entry.kind), entry.probe.rtt_ms()));
         if let Some(best) = best {
             return (best.target != self.active).then(|| best.target.clone());

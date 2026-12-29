@@ -363,7 +363,9 @@ for those can use a sender with its own retries or keep the computer up.
   already reveal: the sender's address, timing, sizes, and which host label
   it reached; paths, headers, and bodies are inside TLS. At its own name it
   holds each delivery in memory while it hands it over, logs none of it, and
-  counts only refusals. A proxy in front of it must not log paths, which hold
+  counts only refusals, forwarded deliveries, and distinct hosts and
+  repositories (as keyed hashes in memory, never storing or logging names) in
+  `/metrics`. A proxy in front of it must not log paths, which hold
   the address's secret and the hook's token; the one in `deploy/relay` keeps
   no access log and leaves the address out of the errors it logs.
 - **Remote control:** nothing about a delivery beyond counters. Its log
@@ -409,14 +411,16 @@ slow its other sessions or ban it.
   operator sets `RELAY_WEBHOOKS=on`. It serves no page and no cookie, so it
   needs neither the Public Suffix List nor a certificate per computer.
 - **Private relays** with a delegated zone take them unread.
-- **Sheprd's public relays** turn web zones on only in web shares'
-  Phase 4: the Public Suffix List entry for `*.sheprd-relay.dev`, an
-  abuse contact and takedown process, and the per-host cap. Hooks need the
-  same wildcard as the UI share, so they share the Let's Encrypt limit of
-  50 new certificates a week for the domain until that entry lands. A
-  hooks origin serves no pages or cookies, so it adds no phishing or
-  cookie risk of its own, but the relay cannot tell a hooks label from a
-  UI label, so there is no hooks-only switch on the relay side.
+- **Sheprd's public relays** take them at their own name, readable ([public
+  relays](public-relays-plan.md#running-them)). They turn web zones, which
+  carry them unread, on only in web shares' Phase 4: the Public Suffix List
+  entry for `*.sheprd-relay.dev`, an abuse contact and takedown process, and
+  the per-host cap. Unread hooks need the same wildcard as the UI share, so
+  they share the Let's Encrypt limit of 50 new certificates a week for the
+  domain until that entry lands. A hooks origin serves no pages or cookies,
+  so it adds no phishing or cookie risk of its own, but the relay cannot
+  tell a hooks label from a UI label, so there is no hooks-only switch on
+  the relay side.
 - A relay with neither: `sheprd remote status` says it does not take
   webhooks, naming the relay.
 - A repository's webhook URL changes when the first relay does, or when that
@@ -437,7 +441,8 @@ sheprd remote status                                    # adds "Webhooks: ADDRES
 - **Settings:** Remote control has a **Receive webhooks** switch and one line
   saying where it stands (waiting for the relay, one that takes no webhooks, getting a
   certificate, ready with how many repositories are connected). **Show
-  repositories** opens the section below.
+  repositories** opens the section below. **How it works** opens a dialog
+  with the way a webhook takes and what the relay could read of it.
 - **Webhooks, in the activity bar:** a card per repository, answering "is it
   connected, and from which computers?". It says **Live · 2 min ago**,
   waiting for the first delivery, or how often it is checked, with
@@ -473,7 +478,7 @@ delivery's headers and body, which are not kept.
 | Forged or changed payload | HMAC over the exact body bytes, compared in constant time, before any parsing reaches a filter. |
 | Replay of a real delivery | Dedupe by delivery id for 7 days, and `max_age`. With a web zone, TLS end to end keeps the relay from capturing one. |
 | Prompt injection through PR text | Data wrapping and neutralizing (Untrusted input), no hook values in shell steps, fork events never fire, the script's permission mode, and asking before outward actions. |
-| A malicious relay operator, at the relay's own name | Reads what passes: titles, descriptions, comments, commit messages, and the URLs. It cannot forge or change a signed delivery, and its key opens nothing but `hooks.sock`. A hook with `verify = "none"` is only as safe as the relay. Settings says so. |
+| A malicious relay operator, at the relay's own name | Reads what passes: titles, descriptions, comments with the diff they are on, commit messages, file names, check output, names and emails, and the URLs. It cannot forge or change a signed delivery, and its key opens nothing but `hooks.sock`. A hook with `verify = "none"` is only as safe as the relay. Settings says so. |
 | A malicious relay operator, with a web zone | Can deny service, and can get a certificate for the host label through its DNS and pose as the computer: it would then read deliveries but still could not forge one without the secret. The CT watch web shares built warns of a certificate this computer did not ask for. |
 | Flooding | Relay limits, then per-hook and per-host limits, before any work; a filtered or duplicate delivery costs one lookup. |
 | An agent chasing a flake all night | The script's caps (`tokens_per_day`, `agents_per_run`, `wall_time`), coalescing, and one run at a time per script. |

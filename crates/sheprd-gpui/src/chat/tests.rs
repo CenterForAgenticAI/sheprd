@@ -22,6 +22,7 @@ mod agent_picker;
 mod agent_row_rescroll;
 mod arrival;
 mod ask_agent;
+mod asleep;
 mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;

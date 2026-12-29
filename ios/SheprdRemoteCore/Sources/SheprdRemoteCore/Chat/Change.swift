@@ -34,7 +34,7 @@ public enum Change: Codable, Hashable, Sendable {
     case draft(Draft)
     /// Agent sign-in state changed (revision 9).
     case auth(AuthPrompt?)
-    /// The person gave the agent another role, or none (revision 20).
+    /// The person gave the agent another role, or none (revision 21).
     case roles(Roles)
 
     enum CodingKeys: String, CodingKey {

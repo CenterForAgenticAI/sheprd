@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::bounded;
 use sheprd_chat_protocol::{
     Change, Command, CommandId, Cursor, EndpointId, EntryId, MAX_IMAGE_DATA, Rejection,
     ServerMessage, Transcript, VERSION,
@@ -38,6 +38,7 @@ pub(crate) fn run(options: MirrorOptions) -> anyhow::Result<()> {
     let mut source = transcript::Source::new(options.path, options.agent);
     let initial = source.read()?.context("the transcript could not be read")?;
     let mut mirror = Mirror::new(initial, options.pane);
+    mirror.set_holds_start(source.holds_start());
     let id = options.endpoint.unwrap_or_else(EndpointId::random);
     let address = sheprd_chat_protocol::endpoint_address(&id)
         .context("neither XDG_STATE_HOME nor HOME is set")?;
@@ -59,6 +60,7 @@ pub(crate) fn run(options: MirrorOptions) -> anyhow::Result<()> {
             // showed and the next poll reads whatever file holds the path,
             // which `update` turns into a fresh snapshot when it was rewritten.
             if let Ok(Some(next)) = source.read() {
+                mirror.set_holds_start(source.holds_start());
                 mirror.update(next);
             }
             next_poll = Instant::now() + POLL;
@@ -71,7 +73,7 @@ struct MirrorClient {
     caps: ClientCaps,
     floor: Option<EntryId>,
     media_budget: MediaBudget,
-    outbox: Sender<ServerMessage>,
+    outbox: crate::session::Outbox,
 }
 
 pub(crate) struct Mirror {
@@ -79,6 +81,9 @@ pub(crate) struct Mirror {
     cursor: Cursor,
     media: MediaIndex,
     pane: Option<String>,
+    /// Whether the entries reach the conversation's start even though the
+    /// transcript is marked truncated, as for a long message cut.
+    holds_start: bool,
     transcript: Transcript,
 }
 
@@ -92,8 +97,15 @@ impl Mirror {
             cursor: Cursor::new_epoch(),
             media: MediaIndex::default(),
             pane,
+            holds_start: false,
             transcript,
         }
+    }
+
+    /// Says whether the entries reach the conversation's start; until then
+    /// a truncated transcript is taken not to.
+    pub(crate) fn set_holds_start(&mut self, holds: bool) {
+        self.holds_start = holds;
     }
 
     fn snapshot_for(
@@ -167,7 +179,7 @@ impl Mirror {
                         self.media.strip_entry(entry, None);
                     }
                 }
-                let trimmed = !page.has_more && self.transcript.truncated;
+                let trimmed = !page.has_more && self.transcript.truncated && !self.holds_start;
                 if let Some(client) = self.clients.get_mut(&conn) {
                     if !page.has_more {
                         client.floor = None;

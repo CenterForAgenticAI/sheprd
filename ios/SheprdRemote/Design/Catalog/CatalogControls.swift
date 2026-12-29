@@ -28,6 +28,18 @@ struct CatalogControls: View {
                      items: ["A check failed", "Conflicts with main"])])
     @State private var focused = false
 
+    private static let suggested: [ComposerChoice] = {
+        var chat = Transcript(agent: "Codex")
+        chat.status = .idle
+        chat.runsCommands = true
+        chat.entries = [
+            Entry(id: 1, kind: .agent(text: "::next Run the full test suite\n::next Commit and open a PR")),
+            Entry(id: 2, kind: .user(text: "Commit and open a PR", files: 0)),
+            Entry(id: 3, kind: .agent(text: "::next Merge PR #12 `$ gh pr merge 12 --merge`\n::next Apply the fix to iOS too"))
+        ]
+        return ComposerChoice.suggestions(in: chat, shortcuts: [])
+    }()
+
     var body: some View {
         CatalogPageScroll {
             CatalogSection(title: "MorningBulb", note: "On return and after opening the recap.") {
@@ -132,13 +144,19 @@ struct CatalogControls: View {
                     tab = .shortcuts
                     browsing = true
                 }
+                Button("Suggestions, current and earlier") {
+                    paletteDraft = ""
+                    tab = .suggestions
+                    browsing = true
+                }
             }
             .sheet(isPresented: $browsing) {
-                ComposerPalette(agent: "Codex", choices: ComposerChoice.choices(
+                ComposerPalette(agent: "Codex", choices: Self.suggested + ComposerChoice.choices(
                     commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
                     shortcuts: [.proceed], session: true, model: true),
-                    full: false, paste: true, context: true, busy: false, tab: $tab,
-                    sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true) }
+                    full: false, paste: true, context: true, busy: false, suggests: true, tab: $tab,
+                    sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true,
+                                                              offered: Self.suggested.compactMap(\.suggestion)) }
                 ) { _ in browsing = false }
             }
             CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
@@ -182,7 +200,7 @@ struct CatalogControls: View {
                     line: UpdateLine(digest: .init(kind: .workers, mark: .note, text: "“Fix the parser” finished"), to: Self.sampleTime),
                     update: nil, text: "The whole text the agent gets.", opening: .constant(.closed))
             }
-            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A terminal runs the command shown, without the agent.") {
+            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A terminal runs a command, without the agent; hold to read it.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: "Run the tests", command: "just test", runs: true, send: {}, edit: {}, dismiss: {})
@@ -257,13 +275,13 @@ private struct CatalogAccount: View {
     }
 }
 
-/// The ribbon of a chat named after its latest prompt, closed and open.
+/// The ribbon of a chat named after its first prompt, closed and open.
 private struct CatalogPromptTitle: View {
     @State private var open = true
     @State private var favorite = false
 
     var body: some View {
-        CatalogSection(title: "Prompt title", note: "Sticky one-line bar for the current response, plus the expandable title ribbon for a chat named after its latest prompt.") {
+        CatalogSection(title: "Prompt title", note: "Sticky one-line bar for the current response, plus the title ribbon, which names a chat by its first prompt and opens to both.") {
             PinnedPrompt(text: "Fix the widget refresh and open a pull request once the tests pass.\nKeep the timeline when the app is in the background.", reveal: {})
             ribbon(open: false, toggle: {})
             ribbon(open: open) { withAnimation(.timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick)) { open.toggle() } }
@@ -272,13 +290,16 @@ private struct CatalogPromptTitle: View {
 
     private func ribbon(open: Bool, toggle: @escaping () -> Void) -> some View {
         PromptTitleRibbon(
-            title: "Fix the widget refresh and open a pull request once…",
+            title: "The weather widget shows yesterday's forecast after a night in the background",
+            namesFirst: true,
             subtitle: "Claude · Opus 5.5 · Default",
             prompt: "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
+            first: "The weather widget shows yesterday's forecast after a night in the background. Find out why.",
             open: open,
             favorite: favorite,
             toggle: toggle,
             reveal: {},
+            revealFirst: {},
             openSession: {},
             toggleFavorite: { favorite.toggle() }
         )

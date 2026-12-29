@@ -3,7 +3,7 @@ import Foundation
 /// Both the + sheet and slash completion use the current chat's choices.
 public struct ComposerChoice: Hashable, Sendable, Identifiable {
     public enum Tab: String, CaseIterable, Sendable {
-        case commands = "Commands", shortcuts = "Shortcuts", skills = "Skills"
+        case commands = "Commands", shortcuts = "Shortcuts", skills = "Skills", suggestions = "Suggestions"
     }
 
     public let tab: Tab
@@ -11,8 +11,18 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
     public let detail: String
     public let insertion: String
     public var shortcut: TextShortcut?
-    public var id: String { tab.rawValue + ":" + (shortcut?.id ?? title) }
+    /// The agent's or the computer's suggestion a Suggestions row brings back.
+    public var suggestion: NextStep.Suggestion?
+    /// Whether the chat still offers `suggestion`, so a tap may act on it.
+    public var current = false
+    /// Whether acting on it runs a command in place of prompting the agent.
+    public var runs = false
+    public var id: String { tab.rawValue + ":" + (shortcut?.id ?? suggestion?.id ?? title) }
     public var opensSession: Bool { insertion.isEmpty }
+    /// While a turn runs, the chat queues a command until it finishes.
+    public var queuedDetail: String {
+        detail.isEmpty ? "Queued until this turn finishes" : "Queued until this turn finishes · " + detail
+    }
 
     public static func choices(commands: [SlashCommand], shortcuts: [TextShortcut],
                                session: Bool, model: Bool) -> [Self] {
@@ -37,6 +47,35 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
         }
     }
 
+    /// What `transcript` offers now, dismissed or not, including what the
+    /// card above the composer has no room for.
+    public static func current(in transcript: Transcript, live: NextStep.Recommendations? = nil,
+                               shortcuts: [TextShortcut]) -> NextStep.Offer? {
+        NextStep.offer(in: transcript, live: live, shortcuts: shortcuts, limit: NextStep.maxHistory)
+    }
+
+    /// The + sheet's Suggestions: what `transcript` offers now, dismissed or
+    /// not, then what its earlier replies suggested, `older` being the
+    /// loaded entries right before it. Scans them all, so take it when the
+    /// sheet opens.
+    public static func suggestions(in transcript: Transcript, older: [Entry] = [], live: NextStep.Recommendations? = nil,
+                                   shortcuts: [TextShortcut]) -> [Self] {
+        let offer = current(in: transcript, live: live, shortcuts: shortcuts)
+        let offered = offer?.suggestions(shortcuts: shortcuts) ?? []
+        let texts = Set(offered.map(\.text))
+        let earlier = NextStep.history(in: older + transcript.entries, except: offer?.entry, shortcuts: shortcuts)
+            .filter { !texts.contains($0.suggestion.text) }
+        func row(_ suggestion: NextStep.Suggestion, current: Bool, sent: Bool) -> Self {
+            let words = suggestion.run ?? (suggestion.shortcut == nil ? nil : suggestion.text)
+            return Self(tab: .suggestions, title: suggestion.label,
+                        detail: [sent ? "Sent" : nil, words].compactMap { $0 }.joined(separator: " · "),
+                        insertion: suggestion.text, suggestion: suggestion, current: current,
+                        runs: suggestion.run != nil && transcript.runsCommands)
+        }
+        return (offered.map { row($0, current: true, sent: false) }
+            + earlier.map { row($0.suggestion, current: false, sent: $0.sent) }).prefix(NextStep.maxHistory).map { $0 }
+    }
+
     public static func slashQuery(_ draft: String) -> String? {
         guard draft.first == "/", !draft.dropFirst().contains(where: { $0.isWhitespace || $0 == "/" }) else { return nil }
         return String(draft.dropFirst())
@@ -49,8 +88,11 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
     }
 
     /// A slash query counts as a draft, so completing one always leaves the text editable.
-    public func sendsImmediately(draft: String, hasAttachments: Bool, canSend: Bool) -> Bool {
-        shortcut != nil && canSend && draft.isEmpty && !hasAttachments
+    /// An older suggestion may no longer apply, so it waits in the composer for review,
+    /// as does one no longer among `offered`, what the chat offers at the tap.
+    public func sendsImmediately(draft: String, hasAttachments: Bool, canSend: Bool,
+                                 offered: [NextStep.Suggestion] = []) -> Bool {
+        (shortcut != nil || current && suggestion.map(offered.contains) == true) && canSend && draft.isEmpty && !hasAttachments
     }
 
     /// Codex accepts these two commands only as the whole prompt.
@@ -60,6 +102,11 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
             guard !hasAttachments else { return nil }
             if draft.allSatisfy({ $0.isWhitespace }) { return insertion }
             guard let query, matches(query, inline: true) else { return nil }
+        }
+        // A suggestion never completes a slash query. Several combine one per
+        // line, as the card above the composer does.
+        if tab == .suggestions {
+            return draft + (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + insertion
         }
         if query != nil { return insertion }
         if opensSession { return draft }

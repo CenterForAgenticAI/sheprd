@@ -82,6 +82,7 @@ impl SheprdWindow {
                 .as_ref()
                 .map(|snapshot| snapshot.boot_id.as_str());
             let report = HostPullRequests::report(cx, &endpoint.id)
+                .filter(|report| report.shown.stands())
                 .filter(|report| boot.is_none_or(|boot| boot == report.shown.boot_id));
             let Some(report) = report else {
                 if self.endpoints[index].reported_prs.take().is_some() {

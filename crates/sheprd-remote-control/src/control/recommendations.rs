@@ -71,6 +71,10 @@ pub struct PrFacts {
     merge: Option<String>,
 }
 
+/// Opens Sheprd's own dialog that deletes the chat's worktree: the person
+/// confirms there, so the command alone removes nothing.
+pub const CLEANUP_LINE: &str = "sheprd worktree delete";
+
 /// The `gh` command that merges `pr`, only at the commit its checks passed
 /// on: with the first method its repository allows, as the rail's Merge now
 /// does, or into its merge queue. `None` when `gh` may not reach it, it is
@@ -194,11 +198,11 @@ impl Checkout {
                     key: format!("{:016x}", revision((head, label, detail))),
                     label: label.to_owned(),
                     shortcut: shortcut.map(str::to_owned),
-                    run: self
-                        .pr
-                        .as_ref()
-                        .filter(|_| step == Step::Merge)
-                        .and_then(|pr| pr.merge.clone()),
+                    run: match step {
+                        Step::Work => None,
+                        Step::Merge => self.pr.as_ref().and_then(|pr| pr.merge.clone()),
+                        Step::Cleanup => Some(CLEANUP_LINE.to_owned()),
+                    },
                     step,
                 });
             }

@@ -5,9 +5,11 @@
 //! only when none answers, as it starts Herdr 1's server; it never stops or
 //! upgrades it.
 
+use sheprd_chat_protocol::PiProgram;
 use sheprd_client::{
     herdr::{AgentKind, worktree},
     login_env,
+    settings_files::SettingsError,
 };
 use sheprd_core_client::{
     Core, Endpoint,
@@ -46,6 +48,8 @@ pub enum Error {
     NoTerminal(String),
     #[error(transparent)]
     Worktree(#[from] worktree::Error),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -155,7 +159,7 @@ impl HerdrCore {
     ) -> Result<Started> {
         let core = self.core()?;
         until.check()?;
-        let argv = argv(harness);
+        let argv = argv(harness, sheprd_client::settings_files::chat_pi_program)?;
         let cwd = checkout.to_string_lossy();
         let mut labels = BTreeMap::from([(RUN_LABEL, label)]);
         if let Some(space) = space.filter(|space| !space.is_empty()) {
@@ -333,10 +337,19 @@ pub fn terminal_agent(terminal: &str) -> Result<Option<String>> {
     Ok(sheprd_core_client::agent_name(&info))
 }
 
-/// How a step's harness starts: a known agent's own program, else the
-/// harness as a command.
-fn argv(harness: &str) -> Vec<String> {
-    AgentKind::parse(harness).map_or_else(|| vec![harness.to_owned()], |kind| kind.start_argv(None))
+/// How a step's harness starts: a known agent's own program — the pi-family
+/// build the host's `[chat] pi_program` picks for the pi agent — else the
+/// harness as a command. Only the pi agent reads `pi_program`, so settings
+/// that cannot be read stop no other.
+fn argv(
+    harness: &str,
+    pi_program: impl FnOnce() -> std::result::Result<Option<PiProgram>, SettingsError>,
+) -> Result<Vec<String>> {
+    Ok(match AgentKind::parse(harness) {
+        Some(AgentKind::Pi) => AgentKind::Pi.start_argv_for(pi_program()?, None),
+        Some(kind) => kind.start_argv(None),
+        None => vec![harness.to_owned()],
+    })
 }
 
 /// Dials a core that `server start` just reported listening, which a slow

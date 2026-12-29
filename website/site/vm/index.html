@@ -17,6 +17,7 @@
 <link rel="icon" href="/assets/paw.svg">
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/vm.css">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -39,26 +40,114 @@
   <section class="tf-hero" aria-labelledby="vm-h">
     <p class="kicker">Sheprd VM · Mac app &amp; MCP server · Apache 2.0</p>
     <h1 id="vm-h">Drive macOS VMs, never your Mac.</h1>
-    <p class="dek">Run up to two isolated Apple Silicon macOS virtual machines, see which agent uses each one and for which project, and open them to Claude, Cursor, Moltis, or any MCP client. You do not need the Sheprd app.</p>
-    <p class="cta">
-      <a class="btn" href="#install">Install Sheprd VM</a>
-      <a class="btn btn-ghost" href="#mcp">Connect an MCP client</a>
+    <p class="dek">Give Claude Code, Codex, Cursor, or any MCP client its own virtual Mac to click, type, and test in. See which agent uses each one and for which project, and take over whenever you want. You do not need the Sheprd app.</p>
+    <p class="cta ins-dl-row">
+      <a class="btn ins-dl" href="/download/vm"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>Download for Mac <span class="dl-ext">.dmg</span></a>
+      <a class="btn btn-ghost" href="/download/vm-zip">Download <span class="dl-ext">.zip</span></a>
     </p>
-    <p class="tf-phone"><a href="#security">Security and isolation</a> · <a href="#install">Install</a> · <a href="#mcp">MCP setup</a> · <a href="#crates">Rust crates</a> · <a href="https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar">Releases</a></p>
+    <p class="note">Apple silicon Mac with macOS 14.2 or newer. Signed, and notarized by Apple. There is no Windows version.</p>
+    <p class="tf-phone"><a href="#film">Watch it</a> · <a href="#install">Install</a> · <a href="#mcp">MCP setup</a> · <a href="#security">Security</a> · <a href="#crates">Rust crates</a> · <a href="https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar">Releases</a></p>
+  </section>
+
+  <figure class="vm-film" id="film">
+    <video controls muted playsinline preload="none" width="1920" height="1080" poster="/assets/shots/vm-poster.webp" aria-label="Screen recording of Sheprd VM, 29 seconds, no sound" aria-describedby="vm-film-text">
+      <source src="/assets/shots/sheprd-vm.mp4" type="video/mp4">
+      <a href="/assets/shots/sheprd-vm.mp4">Watch the 29-second recording</a>
+    </video>
+    <figcaption id="vm-film-text">See what each agent did today, take over a machine and hand it back, connect an agent, make a machine, and check on everything from the menu bar. 29 seconds, no sound, recorded in the app with sample machines.</figcaption>
+  </figure>
+
+  <section class="vm-features" aria-label="What you can do">
+    <div class="vm-feature">
+      <div>
+        <h2>Know who did what</h2>
+        <p>The timeline shows which agent used which machine today, for which project and worktree. Click a bar to see how many commands, screenshots, and clicks it took. Switch to <strong>By project</strong> to follow one piece of work across machines.</p>
+      </div>
+      <img src="/assets/shots/vm-timeline.webp" width="1400" height="570" loading="lazy" alt="Today’s timeline: Codex, Claude Code, and Cursor sessions on four machines, with the details of one session below.">
+    </div>
+    <div class="vm-feature">
+      <div>
+        <h2>Take over, then hand back</h2>
+        <p>When an agent is stuck on a sign-in, the app says so. Click <strong>Take over</strong> and the agent pauses while you use the machine. Click <strong>Hand back</strong> and the same agent carries on.</p>
+      </div>
+      <img src="/assets/shots/vm-take-over.webp" width="1100" height="486" loading="lazy" alt="The checkout-qa machine says You’re driving and Codex is paused, with a Hand back to Codex button.">
+    </div>
+    <div class="vm-feature vm-feature-tall">
+      <div>
+        <h2>Always in the menu bar</h2>
+        <p>The menu bar shows how many machines are running and when an agent needs you. Open it to see their screens, take over, or <strong>Disconnect all agents</strong> in one click.</p>
+      </div>
+      <img src="/assets/shots/vm-menu-bar.webp" width="800" height="960" loading="lazy" alt="The menu bar panel with two running machines, one used by Codex and one by Claude Code, each with a Take over button.">
+    </div>
+  </section>
+
+  <section class="rd-manual" id="install" aria-labelledby="install-h">
+    <h2 id="install-h">Install Sheprd VM</h2>
+    <p><code>Sheprd VM.app</code> is built, signed, notarized, and attested in its own <a href="https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml">VM Menu Bar workflow</a>. No <code>Sheprd.app</code> installation is required.</p>
+    <p class="cta ins-dl-row">
+      <a class="btn ins-dl" href="/download/vm"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>Download for Mac <span class="dl-ext">.dmg</span></a>
+      <a class="btn btn-ghost" href="/download/vm-zip">Download <span class="dl-ext">.zip</span></a>
+      <a class="btn btn-ghost" href="https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml">View CI builds</a>
+    </p>
+  </section>
+
+  <ol class="tf-steps" aria-label="How to install Sheprd VM">
+    <li>
+      <span class="tf-n" aria-hidden="true">1</span>
+      <h2>Download the app</h2>
+      <p>Open the <a href="/download/vm"><code>.dmg</code></a>, or unzip the <a href="/download/vm-zip"><code>.zip</code></a>, and drag <code>Sheprd VM.app</code> into <code>/Applications</code>.</p>
+    </li>
+    <li>
+      <span class="tf-n" aria-hidden="true">2</span>
+      <h2>Open it and make a machine</h2>
+      <p>Open <code>Sheprd VM.app</code> and click <strong>New machine</strong>. It downloads macOS from Apple and installs it, or Ubuntu. Set a new Mac up on its screen in the app, then open <strong>Sheprd Agent</strong> on its desktop and install it, so agents can use it. Close the window and the app stays in the menu bar as <code>VM 0/2</code>.</p>
+    </li>
+    <li>
+      <span class="tf-n" aria-hidden="true">3</span>
+      <h2>Connect your MCP client</h2>
+      <p>Point Claude, Cursor, Moltis, or any MCP client at the bundled <code>sheprd-machine-broker mcp</code> command, or click <strong>Connect an agent</strong> under Agents to copy a setup with its own key.</p>
+    </li>
+  </ol>
+
+  <section class="rd-manual" id="mcp" aria-labelledby="mcp-h">
+    <h2 id="mcp-h">Connect an MCP client</h2>
+    <p>Use <strong>stdio</strong> when one client owns the session (Claude Desktop, Cursor, Claude Code, Codex, Moltis):</p>
+    <pre><code>{
+  "mcpServers": {
+    "sheprd-vm": {
+      "command": "/Applications/Sheprd VM.app/Contents/MacOS/sheprd-machine-broker",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+    <p>Or share one running broker across several local clients over <strong>authenticated loopback Streamable HTTP</strong>. Create a key with <strong>Connect an agent</strong> in the app (or <code>sheprd-machine-broker token create --label claude</code>):</p>
+    <pre><code>{
+  "mcpServers": {
+    "sheprd-vm": {
+      "type": "http",
+      "url": "http://127.0.0.1:7475/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_TOKEN"
+      }
+    }
+  }
+}</code></pre>
+    <p>The app shows each agent&rsquo;s project and worktree. With stdio they come from the folder the agent starts in. Over HTTP, add <code>X-Sheprd-Project</code> and <code>X-Sheprd-Worktree</code> headers, or let the agent name them when it claims a VM.</p>
   </section>
 
   <section id="security" class="rd-design" aria-labelledby="vm-security-title">
-    <p class="kicker">Security comes first</p>
+    <p class="kicker">Security</p>
     <h2 id="vm-security-title">What if an agent goes off the rails?</h2>
-    <p>We built Sheprd VM so coding agents can click, type, screenshot, and test macOS apps without ever touching your desktop, your keychain, or your host permissions.</p>
-    <p><strong>Host control is structurally impossible.</strong> <code>SheprdVMMenuBar.app</code> and <code>sheprd-machine-broker</code> declare zero host Accessibility or Screen Recording usage descriptions and never link host input APIs. Every mouse move, keystroke, screenshot, and file call crosses an explicit guest boundary inside Apple’s Virtualization framework.</p>
+    <p>It breaks a virtual machine, not your Mac. Delete the machine, copy a fresh one from an image, and carry on.</p>
+    <p><strong>Its tools reach only the machines you made.</strong> Sheprd VM never asks for Accessibility or Screen Recording on your Mac, and has no tool that sees or controls your desktop. Every click, keystroke, screenshot, and file goes to a virtual machine run by Apple’s Virtualization framework.</p>
+    <p><strong>What it does not limit.</strong> A machine can use the internet and your local network. An agent that runs on your Mac also keeps any access you gave it elsewhere, such as its own terminal.</p>
 
     <figure class="rd-tunnel" aria-labelledby="vm-tunnel-title">
       <div class="rd-tunnel-title" id="vm-tunnel-title">
         <svg aria-hidden="true" viewBox="0 0 24 24">
           <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>
         </svg>
-        Host control: impossible
+        No tool for your desktop
       </div>
       <div class="rd-path">
         <div class="rd-peer">
@@ -85,12 +174,12 @@
           <strong>macOS VMs</strong>Up to 2 isolated guests
         </div>
       </div>
-      <figcaption>Agents speak only to the broker over stdio or authenticated loopback HTTP. The host desktop has no Accessibility or Screen Recording bridge.</figcaption>
+      <figcaption>Agents speak only to the broker over stdio or authenticated loopback HTTP. No tool leads back to your desktop.</figcaption>
     </figure>
 
     <p class="rd-boundary"><strong>Up to two concurrent macOS VMs.</strong> Apple’s Virtualization framework caps concurrent macOS guests at two per Mac. The menu bar item shows the slots in use (<code>VM 0/2</code> to <code>VM 2/2</code>), and its panel keeps <strong>Disconnect all agents</strong> one click away.</p>
 
-    <h3 id="primitives">What ships in the standalone app</h3>
+    <h3 id="primitives">What is in the app</h3>
     <ol class="rd-primitives" aria-labelledby="primitives">
       <li>
         <svg aria-hidden="true" viewBox="0 0 80 48">
@@ -120,7 +209,7 @@
           <rect x="8" y="10" width="24" height="28" rx="4"/><rect x="48" y="10" width="24" height="28" rx="4"/>
           <path class="signal" d="M32 20h16m-16 8h16"/>
         </svg>
-        <h4>22 MCP tools</h4>
+        <h4>MCP tools</h4>
         <p>Lifecycle, screenshots, mouse/keyboard/scroll, exec, file transfer, clones, and leases over stdio or loopback HTTP (<code>127.0.0.1:7475/mcp</code>).</p>
       </li>
     </ol>
@@ -128,11 +217,11 @@
     <h3>Why we built it this way</h3>
     <details>
       <summary>Why ship a standalone app instead of requiring Sheprd?</summary>
-      <p>People using Claude Desktop, Cursor, Moltis, Codex, or custom agent loops should be able to give agents safe macOS sandboxes without adopting a full workspace app. <code>SheprdVMMenuBar.app</code> bundles <code>sheprd-machine-broker</code> and <code>Helpers/SheprdVM.app</code> so it works on its own.</p>
+      <p>People using Claude Desktop, Cursor, Moltis, Codex, or custom agent loops should be able to give agents safe macOS sandboxes without adopting a full workspace app. <code>Sheprd VM.app</code> bundles <code>sheprd-machine-broker</code> and <code>Helpers/SheprdVM.app</code> so it works on its own.</p>
     </details>
     <details>
       <summary>Why does it need zero host Accessibility or Screen Recording permissions?</summary>
-      <p>Giving an agent host Accessibility or Screen Recording access lets a bug or prompt injection escape into your personal apps. Keeping every screen capture and HID event inside <code>Virtualization.framework</code> makes host escape impossible at the OS boundary.</p>
+      <p>With those permissions, a bug or a prompt injection could reach your personal apps. Sheprd VM captures the screen and sends input inside the virtual machine instead, so it never needs them on your Mac.</p>
     </details>
     <details>
       <summary>How does the HTTP MCP server authenticate clients?</summary>
@@ -144,69 +233,16 @@
     </details>
   </section>
 
-  <section class="rd-manual" id="install" aria-labelledby="install-h">
-    <h2 id="install-h">Install Sheprd VM standalone</h2>
-    <p><code>SheprdVMMenuBar.app</code> is built, signed, notarized, and attested in its own <a href="https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml">VM Menu Bar workflow</a>. No <code>Sheprd.app</code> installation is required.</p>
-    <p class="cta">
-      <a class="btn" href="https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar">Download latest SheprdVMMenuBar.dmg</a>
-      <a class="btn btn-ghost" href="https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml">View CI builds</a>
-    </p>
-  </section>
-
-  <ol class="tf-steps" aria-label="How to install Sheprd VM">
-    <li>
-      <span class="tf-n" aria-hidden="true">1</span>
-      <h2>Download the app</h2>
-      <p>Grab the latest <code>vm-menubar-v*</code> release on GitHub (<code>SheprdVMMenuBar-*-arm64-apple-darwin.dmg</code> or <code>.zip</code>) and drag <code>SheprdVMMenuBar.app</code> into <code>/Applications</code>.</p>
-    </li>
-    <li>
-      <span class="tf-n" aria-hidden="true">2</span>
-      <h2>Open it and make a machine</h2>
-      <p>Open <code>SheprdVMMenuBar.app</code> and click <strong>New machine</strong>. It downloads macOS from Apple and installs it, or Ubuntu. Set a new Mac up on its screen in the app, then open <strong>Sheprd Agent</strong> on its desktop and install it, so agents can use it. Close the window and the app stays in the menu bar as <code>VM 0/2</code>.</p>
-    </li>
-    <li>
-      <span class="tf-n" aria-hidden="true">3</span>
-      <h2>Connect your MCP client</h2>
-      <p>Point Claude, Cursor, Moltis, or any MCP client at the bundled <code>sheprd-machine-broker mcp</code> command, or click <strong>Connect an agent</strong> under Agents to copy a setup with its own key.</p>
-    </li>
-  </ol>
-
   <section class="rd-manual" id="build-source" aria-labelledby="source-h">
-    <h3 id="source-h">Or build from source</h3>
+    <h3 id="source-h">Build from source</h3>
     <p>From an Apple Silicon Mac with Rust and <code>just</code> installed:</p>
     <pre><code>git clone https://github.com/sheprd-labs/sheprd.git
 cd sheprd
 just bundle-vm-menubar release
-open target/release/SheprdVMMenuBar.app</code></pre>
+open "target/release/Sheprd VM.app"</code></pre>
     <p>To run the broker headless as a macOS LaunchAgent without the menu bar UI:</p>
-    <pre><code>/Applications/SheprdVMMenuBar.app/Contents/MacOS/sheprd-machine-broker \
+    <pre><code>"/Applications/Sheprd VM.app/Contents/MacOS/sheprd-machine-broker" \
   service install --mcp-http 127.0.0.1:7475</code></pre>
-  </section>
-
-  <section class="rd-manual" id="mcp" aria-labelledby="mcp-h">
-    <h2 id="mcp-h">Connect an MCP client</h2>
-    <p>Use <strong>stdio</strong> when one client owns the session (Claude Desktop, Cursor, Claude Code, Codex, Moltis):</p>
-    <pre><code>{
-  "mcpServers": {
-    "sheprd-vm": {
-      "command": "/Applications/SheprdVMMenuBar.app/Contents/MacOS/sheprd-machine-broker",
-      "args": ["mcp"]
-    }
-  }
-}</code></pre>
-    <p>Or share one running broker across several local clients over <strong>authenticated loopback Streamable HTTP</strong>. Create a key with <strong>Connect an agent</strong> in the app (or <code>sheprd-machine-broker token create --label claude</code>):</p>
-    <pre><code>{
-  "mcpServers": {
-    "sheprd-vm": {
-      "type": "http",
-      "url": "http://127.0.0.1:7475/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_TOKEN"
-      }
-    }
-  }
-}</code></pre>
-    <p>The app shows each agent&rsquo;s project and worktree. With stdio they come from the folder the agent starts in. Over HTTP, add <code>X-Sheprd-Project</code> and <code>X-Sheprd-Worktree</code> headers, or let the agent name them when it claims a VM.</p>
   </section>
 
   <section class="rd-manual" id="crates" aria-labelledby="crates-h">

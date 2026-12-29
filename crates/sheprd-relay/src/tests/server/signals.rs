@@ -127,6 +127,7 @@ const LABELS: &[(&str, usize)] = &[
     ("resource", 12),
     ("stage", 8),
     ("version", 1),
+    ("window", 2),
 ];
 
 #[test]

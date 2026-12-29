@@ -16,6 +16,7 @@ struct ChatTopChromeOverlay: View {
     let canOpenSession: Bool
     let promptsOnly: Bool
     let openSession: () -> Void
+    let goToFirst: (EntryId) -> Void
     let toggleFavorite: () -> Void
     let pickRole: (RoleBrief?) -> Void
     let device: String
@@ -28,28 +29,31 @@ struct ChatTopChromeOverlay: View {
 
     var body: some View {
         let barsVisible = !chrome.topBarsHidden && !chrome.typing
-        // A title cut from the latest prompt opens a panel with the whole
-        // prompt; a brief's title repeats its goal, and the panel shows all of it.
-        let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? chrome.latestPromptFull ?? $0 : nil }
+        // The panel under the title has the whole prompts: a brief's title
+        // is its goal, and the panel shows all of it.
+        let ribbon = chrome.ribbon(title: title)
         // Keep the active turn's sticky prompt available across turns and scroll
         // directions so a single tap jumps back to the start of the current response.
         let stickyPrompt = (!promptsOnly && !panelOpen && !chrome.typing) ? chrome.stickyPrompt : nil
         VStack(spacing: 6) {
             if barsVisible {
                 Group {
-                    if let titlePrompt, let latestId = chrome.latestTurnId {
+                    if let ribbon {
                         PromptTitleRibbon(
-                            title: title,
+                            title: ribbon.title,
+                            namesFirst: ribbon.namesFirst,
                             subtitle: subtitle,
                             role: ribbonRole,
-                            prompt: titlePrompt,
+                            prompt: ribbon.latest.full,
+                            first: ribbon.first?.full,
                             open: panelOpen,
                             favorite: favorite?.favorite,
                             toggle: { setPanel(open: !panelOpen) },
                             reveal: {
                                 setPanel(open: false)
-                                chrome.scrollToPrompt(latestId, animated: !reduceMotion)
+                                chrome.scrollToPrompt(ribbon.latest.id, animated: !reduceMotion)
                             },
+                            revealFirst: chrome.firstPromptLoaded ? ribbon.first.map(leaveForFirst) : nil,
                             openSession: canOpenSession ? {
                                 setPanel(open: false)
                                 openSession()
@@ -107,7 +111,7 @@ struct ChatTopChromeOverlay: View {
                 PromptPanelScrim { setPanel(open: false) }
             }
         }
-        .onChange(of: barsVisible && titlePrompt != nil) { _, shown in
+        .onChange(of: barsVisible && ribbon != nil) { _, shown in
             if !shown { panelOpen = false }
         }
         .sheet(isPresented: Binding(get: { observer.pickingRole }, set: { observer.pickingRole = $0 })) {
@@ -123,6 +127,14 @@ struct ChatTopChromeOverlay: View {
     private var ribbonRole: RibbonRole? {
         guard let held = observer.role, let role = held.role else { return nil }
         return RibbonRole(role: role, pick: held.canPick ? { observer.pickingRole = true } : nil)
+    }
+
+    /// What "Go to first prompt" does: closes the panel and goes there.
+    private func leaveForFirst(_ first: ChatTitle.Prompt) -> () -> Void {
+        return {
+            setPanel(open: false)
+            goToFirst(first.id)
+        }
     }
 
     private func setPanel(open: Bool) {

@@ -50,6 +50,16 @@ pub struct Transcript {
     pub activities: Vec<Activity>,
     /// The agent's display name, such as `Claude`.
     pub agent: String,
+    /// The agent's process was stopped to free its memory while the chat
+    /// was idle. [`Command::Wake`](crate::Command::Wake) or the next prompt
+    /// continues its session (revision 20).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asleep: bool,
+    /// The idle minutes before the agent sleeps, 0 for never, where
+    /// [`Command::SetIdleSleep`](crate::Command::SetIdleSleep) may change
+    /// it; `None` where nothing sleeps or the time is fixed (revision 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_sleep: Option<u32>,
     /// Accepts guarded delivery from a phone's outbox.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prompt_delivery_v1: bool,
@@ -122,7 +132,7 @@ pub struct Transcript {
     #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
     pub rail_tabs: crate::RailTabs,
     /// What the person has the agent act as, and since when; `None` from
-    /// programs that take no roles (revision 20).
+    /// programs that take no roles (revision 21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roles: Option<crate::Roles>,
     /// Prompts waiting for the current turn to end, oldest first.

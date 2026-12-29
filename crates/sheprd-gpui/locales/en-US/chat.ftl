@@ -33,6 +33,7 @@ chat-html-render-default = On click
 # button back to the chat from the agent's own terminal.
 chat-status-starting = Starting
 chat-status-idle = Idle
+chat-status-frozen = Frozen
 chat-status-working = Working
 chat-status-failed = Failed
 chat-status-exited = Exited
@@ -74,6 +75,9 @@ chat-show-chat = Chat
 chat-jump-to-end = Scroll to the latest message
 chat-jump-waiting = New output below
 chat-pinned-prompt = Go to this prompt
+chat-first-prompt = First prompt
+chat-first-prompt-go = Go to the first prompt
+chat-first-prompt-copied = First prompt copied
 
 # The center of a connected chat before its first message arrives.
 chat-empty-starting-title = Starting your agent
@@ -418,6 +422,8 @@ chat-file-copy = Copy
 chat-file-copied = File copied
 chat-file-on-host = File on the agent’s computer
 
+chat-gif-play = Play GIF
+chat-gif-pause = Pause GIF
 chat-viewer-previous = Previous
 chat-viewer-next = Next
 chat-viewer-copy = Copy

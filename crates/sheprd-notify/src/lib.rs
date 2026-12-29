@@ -8,11 +8,13 @@
 //! - [`settings`]: Sheprd's own `[notifications]` settings;
 //! - [`mutes`]: the mutes the app saved, as the daemon reads them;
 //! - [`presence`]: the lock that tells the daemon the app is posting;
+//! - [`keep`]: what tells the daemon the app runs, or was quit on purpose;
 //! - [`clicks`]: the signed tags a link-borne click must carry.
 //!
 //! The daemon itself is this crate's binary. No GPUI or async runtime here.
 
 pub mod clicks;
+pub mod keep;
 pub mod mutes;
 pub mod news;
 pub mod presence;

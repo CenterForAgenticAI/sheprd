@@ -19,13 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.sheprd.model.ChatHistory
 import org.sheprd.model.ChatHistoryPage
 import org.sheprd.model.Entry
-import org.sheprd.model.Roles
+import org.sheprd.model.FirstPrompt
 import org.sheprd.model.PaneKey
+import org.sheprd.model.Roles
 import org.sheprd.model.Transcript
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.net.RemoteStatusException
@@ -86,6 +88,42 @@ internal fun rememberEarlierMessages(
         }
     }
     return earlier
+}
+
+/**
+ * What the chat was started with. A transcript that reaches back to it has it; for a longer one
+ * [fetch] asks the computer, once per [epoch]. Null until known: older computers cannot say.
+ */
+@Composable
+internal fun rememberFirstPrompt(
+    key: PaneKey,
+    epoch: String?,
+    live: Transcript?,
+    enabled: Boolean,
+    fetch: suspend (epoch: String) -> FirstPrompt?,
+): FirstPrompt? {
+    var known by remember(key, epoch) { mutableStateOf<FirstPrompt?>(null) }
+    val held = remember(live?.truncated, live?.entries) { live?.let(FirstPrompt::of) }
+    // Kept for when the live window moves past it.
+    SideEffect { if (held != null && known != held) known = held }
+    if (enabled && epoch != null && live?.truncated == true && known == null) {
+        LaunchedEffect(key, epoch) {
+            known = try {
+                fetch(epoch)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The title stays as it was; nothing asked for this.
+                null
+            }
+        }
+    }
+    return held ?: known
+}
+
+internal suspend fun FleetController.firstPrompt(key: PaneKey, epoch: String): FirstPrompt? {
+    val (client, token) = sessionFor(key.device)
+    return client.firstPrompt(key.pane, token, epoch)
 }
 
 internal suspend fun FleetController.earlierPage(key: PaneKey, epoch: String, before: Long): ChatHistoryPage {

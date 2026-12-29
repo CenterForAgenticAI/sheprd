@@ -1,5 +1,6 @@
 use super::*;
 use TerminalBackend::{Core, Herdr, Tmux};
+use sheprd_client::herdr::PiProgram;
 
 /// Where a tab goes when the destination runs `there`.
 fn into(
@@ -137,14 +138,19 @@ fn only_claude_resumes_into_tmux_where_others_hand_off() {
     assert_eq!(
         actions(Tmux),
         [
-            Action::Resume(AgentKind::Claude),
+            Action::Resume(AgentRun {
+                agent: AgentKind::Claude,
+                program: Program::Other("claude"),
+            }),
             Action::Handoff {
                 note: handoff_path(0),
-                to: AgentKind::Codex
+                to: AgentKind::Codex,
+                program: Program::Other("codex"),
             },
             Action::Handoff {
                 note: handoff_path(1),
-                to: AgentKind::Copilot
+                to: AgentKind::Copilot,
+                program: Program::Other("copilot"),
             },
         ]
     );
@@ -178,6 +184,7 @@ fn letta_into_tmux_hands_off_to_a_prompt_agent_or_is_refused() {
         Action::Handoff {
             note: handoff_path(0),
             to: AgentKind::Claude,
+            program: Program::Other("claude"),
         }
     );
     // Without any prompt-taking fallback installed, the move is refused.
@@ -204,8 +211,52 @@ fn letta_into_tmux_hands_off_to_a_prompt_agent_or_is_refused() {
             &mut 0,
         )
         .unwrap();
-        assert_eq!(resumed.panes[0].action, Action::Resume(AgentKind::Letta));
+        assert_eq!(
+            resumed.panes[0].action,
+            Action::Resume(AgentRun {
+                agent: AgentKind::Letta,
+                program: Program::Other("letta"),
+            })
+        );
     }
+}
+
+#[test]
+fn a_pi_build_hands_off_into_tmux_as_itself() {
+    let works = vec![(
+        "p".to_owned(),
+        Work::Session {
+            agent: AgentKind::Pi,
+            session: AgentSession {
+                agent: "pi".into(),
+                kind: SessionKind::Path,
+                source: "herdr:pi".into(),
+                value: "/h/s.jsonl".into(),
+            },
+            flags: vec![],
+            program: Program::Pi(PiProgram::PiBolt),
+        },
+        None,
+    )];
+    // tmux cannot show pi resuming, so the move hands off — but it still
+    // runs the chosen build, which the resume gate confirmed is installed.
+    let plan = plan_tree(
+        target(Herdr, Tmux, false),
+        None,
+        Node::Pane("p".into()),
+        &works,
+        &installed(&["pi-bolt"]),
+        &mut 0,
+    )
+    .unwrap();
+    assert_eq!(
+        plan.panes[0].action,
+        Action::Handoff {
+            note: handoff_path(0),
+            to: AgentKind::Pi,
+            program: Program::Pi(PiProgram::PiBolt),
+        }
+    );
 }
 
 #[test]

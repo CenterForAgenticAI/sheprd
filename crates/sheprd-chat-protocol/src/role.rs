@@ -1,5 +1,5 @@
 //! Roles: what the person has the agent act as, such as a reviewer or a
-//! security auditor (revision 20).
+//! security auditor (revision 21).
 //!
 //! A client sends the whole role ([`RoleBrief`]) when the person picks one,
 //! so a role kept on the desktop works on every host. The chat program tells

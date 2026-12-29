@@ -20,7 +20,11 @@ fn chats_are_offered_for_installed_agents_herdr_acp_runs() {
         AgentKind::Droid,
     ]));
     // Droid has no ACP adapter, so it has a terminal tile and no chat tile.
-    assert!(picker.offered().contains(&Landing::Agent(AgentKind::Droid)));
+    assert!(
+        picker
+            .offered(Backend::CORE)
+            .contains(&Landing::Agent(AgentKind::Droid))
+    );
     assert_eq!(
         picker.offered_chats(),
         [Landing::Chat(Agent::Claude), Landing::Chat(Agent::Codex)]
@@ -31,12 +35,12 @@ fn chats_are_offered_for_installed_agents_herdr_acp_runs() {
 fn one_choice_spans_both_rows() {
     let mut picker = picker_with(Landing::Agent(AgentKind::Claude), true);
     picker.offer(Ok(vec![AgentKind::Claude, AgentKind::Codex]));
-    assert!(picker.choose(Landing::Chat(Agent::Codex)));
+    assert!(picker.choose(Landing::Chat(Agent::Codex), Backend::CORE));
     assert_eq!(picker.chosen, Landing::Chat(Agent::Codex));
-    assert!(picker.choose(Landing::Agent(AgentKind::Claude)));
+    assert!(picker.choose(Landing::Agent(AgentKind::Claude), Backend::CORE));
     assert_eq!(picker.chosen, Landing::Agent(AgentKind::Claude));
     // An agent the host lacks has no chat to choose.
-    assert!(!picker.choose(Landing::Chat(Agent::Gemini)));
+    assert!(!picker.choose(Landing::Chat(Agent::Gemini), Backend::CORE));
     assert_eq!(picker.chosen, Landing::Agent(AgentKind::Claude));
 }
 
@@ -47,7 +51,7 @@ fn no_chat_row_where_no_chat_can_start() {
     assert_eq!(picker.chosen, Landing::Agent(AgentKind::Claude));
     picker.offer(Ok(vec![AgentKind::Claude]));
     assert!(picker.offered_chats().is_empty());
-    assert!(!picker.choose(Landing::Chat(Agent::Claude)));
+    assert!(!picker.choose(Landing::Chat(Agent::Claude), Backend::CORE));
 }
 
 #[test]
@@ -96,7 +100,7 @@ fn a_chat_whose_agent_the_host_lacks_falls_back_to_the_shell() {
     picker.offer(Err(sheprd_client::Error::Disconnected));
     // Every agent is offered when the host could not be looked at.
     assert_eq!(picker.chosen, Landing::Chat(Agent::Copilot));
-    picker.installed = Some(vec![AgentKind::Claude]);
+    picker.installed = Some(Installed::of(&["claude".to_owned()], None));
     picker.allow_chats(false);
     assert_eq!(picker.chosen, Landing::Terminal);
 }
@@ -135,7 +139,7 @@ fn antigravity_and_probed_chat_agents_including_gemini_are_offered() {
             Landing::Chat(Agent::Muse),
         ]
     );
-    assert!(picker.choose(Landing::Chat(Agent::Gemini)));
+    assert!(picker.choose(Landing::Chat(Agent::Gemini), Backend::CORE));
     assert_eq!(picker.chosen, Landing::Chat(Agent::Gemini));
     // Gemini has no terminal fallback, so turning chats off lands in the shell.
     picker.allow_chats(false);
@@ -151,6 +155,9 @@ fn every_chat_agent_has_a_non_fetcher_binary_for_host_lookup() {
     }
     assert!(chat_binaries(Agent::Antigravity).any(|bin| bin == "agy"));
     assert!(chat_binaries(Agent::Gemini).any(|bin| bin == "gemini"));
+    for build in ["pi", "pi-bolt", "pig"] {
+        assert!(chat_binaries(Agent::Pi).any(|bin| bin == build));
+    }
 }
 
 #[test]
@@ -167,8 +174,8 @@ fn only_allowed_chats_are_offered_and_a_remembered_one_left_out_falls_back() {
         [Landing::Chat(Agent::Codex), Landing::Chat(Agent::Pi)]
     );
     assert_eq!(picker.chosen, Landing::Terminal);
-    assert!(!picker.choose(Landing::Chat(Agent::Claude)));
-    assert!(picker.choose(Landing::Chat(Agent::Pi)));
+    assert!(!picker.choose(Landing::Chat(Agent::Claude), Backend::CORE));
+    assert!(picker.choose(Landing::Chat(Agent::Pi), Backend::CORE));
 }
 
 #[test]
@@ -182,7 +189,7 @@ fn a_widened_list_shows_its_agents_in_the_open_dialog() {
         [Landing::Chat(Agent::Codex), Landing::Chat(Agent::Pi)]
     );
     // Narrowing it again drops a chosen chat it leaves out.
-    assert!(picker.choose(Landing::Chat(Agent::Codex)));
+    assert!(picker.choose(Landing::Chat(Agent::Codex), Backend::CORE));
     picker.allow(ChatAgents::only(&[Agent::Pi]));
     assert_eq!(picker.chosen, Landing::Terminal);
 }

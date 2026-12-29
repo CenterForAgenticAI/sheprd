@@ -1,5 +1,7 @@
 """Offline tests for website/tools/download_redirects.py."""
 
+import contextlib
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -82,6 +84,52 @@ class DownloadRedirectsTests(unittest.TestCase):
         self.assertIsNone(version)
         self.assertTrue(all(url == download_redirects.RELEASES_LATEST for url in targets.values()))
 
+    def vm_release(self, version, **overrides):
+        family = download_redirects.VM
+        return {
+            "tag_name": f"vm-menubar-v{version}",
+            "draft": False,
+            "prerelease": True,
+            "assets": [
+                {
+                    "name": template.format(version=version),
+                    "browser_download_url": download_redirects.expected_url(version, template, family),
+                }
+                for template in family.routes.values()
+            ],
+        } | overrides
+
+    def test_vm_takes_its_newest_published_release_past_other_releases(self):
+        pages = [
+            [sample_release()] * download_redirects.PER_PAGE,
+            [
+                self.vm_release("20261228.9"),
+                self.vm_release("20261228.10"),
+                self.vm_release("20261229.1", draft=True),
+            ],
+        ]
+        targets = download_redirects.vm_targets(lambda url: pages[int(url.rsplit("=", 1)[1]) - 1])
+        base = "https://github.com/sheprd-labs/sheprd/releases/download/vm-menubar-v20261228.10/Sheprd-VM-20261228.10-arm64-apple-darwin"
+        self.assertEqual(targets, {"vm": f"{base}.dmg", "vm-zip": f"{base}.zip"})
+
+    def test_a_failed_vm_lookup_keeps_live_links_or_the_release_list(self):
+        def offline(_url):
+            raise OSError("offline")
+
+        family = download_redirects.VM
+        live = {
+            slug: download_redirects.expected_url("20261227.1", template, family)
+            for slug, template in family.routes.items()
+        }
+        incomplete = [self.vm_release("20261228.1", assets=[])]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(download_redirects.vm_targets(offline, live.get), live)
+            self.assertEqual(download_redirects.vm_targets(lambda _url: incomplete, live.get), live)
+            self.assertEqual(
+                download_redirects.vm_targets(offline, lambda _slug: None),
+                {"vm": family.fallback, "vm-zip": family.fallback},
+            )
+
     def test_cli_fallback_writes_redirects_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "_redirects"
@@ -90,6 +138,7 @@ class DownloadRedirectsTests(unittest.TestCase):
             self.assertIn(f"/download/macos {download_redirects.RELEASES_LATEST} 302!\n", text)
             self.assertIn(f"/download/windows {download_redirects.RELEASES_LATEST} 302!\n", text)
             self.assertIn(f"/download/windows-arm64 {download_redirects.RELEASES_LATEST} 302!\n", text)
+            self.assertIn(f"/download/vm {download_redirects.VM.fallback} 302!\n", text)
 
 
 if __name__ == "__main__":

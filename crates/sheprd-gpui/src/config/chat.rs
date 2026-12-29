@@ -20,6 +20,7 @@
 //! render_html = "always" # "always", "never", or "default" (a card)
 //! usage_suggestions = true
 //! wrap_code = false
+//! sleep_after = 30 # idle minutes before a chat's agent sleeps; 0 keeps it running
 //! wizz_shake = 30 # percent; 0 holds the chat still when an agent asks for attention
 //! long_paste_as_file = true
 //! long_paste_chars = 800
@@ -55,6 +56,10 @@
 //! background. `render_html` picks how an agent's HTML fence starts:
 //! `always` with the page loaded, `default` as a card that loads the page
 //! on a click, `never` as code.
+//!
+//! `sleep_after` stops the agent of a chat neither side used for that many
+//! minutes, freeing its memory, where its host can tell nothing is lost
+//! (Claude and Codex on Linux). Coming back to the chat starts it again.
 //!
 //! `wizz_shake` sets how far a chat shakes when an agent's reply asks for
 //! attention with `::wizz`, as a percentage of the widest shake. Zero keeps
@@ -113,6 +118,9 @@ pub(crate) const MAX_WIDTH_RANGE: std::ops::RangeInclusive<u16> = 320..=4_000;
 /// The characters and lines a [`LongText`] rule may ask for.
 pub(crate) const LONG_TEXT_CHARS: std::ops::RangeInclusive<u32> = 1..=99_999;
 pub(crate) const LONG_TEXT_LINES: std::ops::RangeInclusive<u32> = 1..=999;
+/// The most idle minutes before an agent sleeps: a week.
+pub(crate) const MAX_SLEEP_AFTER: u32 = 7 * 24 * 60;
+pub(crate) const DEFAULT_SLEEP_AFTER: u32 = 30;
 /// The strongest wizz shake, in percent; a larger value is refused.
 pub(crate) const MAX_WIZZ_SHAKE: u8 = 100;
 /// A nudge that reads at a glance without throwing the text around.
@@ -165,7 +173,9 @@ pub struct ChatConfig {
     pub max_width: u16,
     /// Explicit transcript sidecars. Never starts or replaces the pane's agent.
     pub mirrors: Vec<TranscriptMirror>,
-    /// Which pi-family program a Pi chat starts; `pi`, Pi-Bolt, or pig.
+    /// Which pi-family program a Pi chat starts; `pi`, Pi-Bolt, or pig. The
+    /// hub and isolated bots read the same key through
+    /// `sheprd_client::settings_files`, so the two readers must agree.
     pub pi_program: PiProgram,
     /// Show the floating always-on-top Dynamic Progress Pill during long agent runs.
     pub progress_pill: bool,
@@ -183,6 +193,9 @@ pub struct ChatConfig {
     pub usage_suggestions: bool,
     /// Code blocks wrap long lines unless a block's own button says otherwise.
     pub wrap_code: bool,
+    /// Idle minutes before a chat's agent sleeps; zero never.
+    #[serde(deserialize_with = "deserialize_sleep_after")]
+    pub sleep_after: u32,
     /// How far a `::wizz` shakes the chat, in percent of the widest shake.
     #[serde(deserialize_with = "deserialize_wizz_shake")]
     pub wizz_shake: u8,
@@ -248,6 +261,7 @@ impl Default for ChatConfig {
             render_html: HtmlRender::default(),
             usage_suggestions: true,
             wrap_code: false,
+            sleep_after: DEFAULT_SLEEP_AFTER,
             wizz_shake: DEFAULT_WIZZ_SHAKE,
             long_paste_as_file: true,
             long_paste_chars: 800,
@@ -329,6 +343,22 @@ pub(super) fn check_max_width(width: u16) -> crate::Result<()> {
         Ok(())
     } else {
         Err(super::Error::InvalidChatWidth.into())
+    }
+}
+
+fn deserialize_sleep_after<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    let minutes = u32::try_from(u64::deserialize(deserializer)?).unwrap_or(u32::MAX);
+    check_sleep_after(minutes).map_err(serde::de::Error::custom)?;
+    Ok(minutes)
+}
+
+pub(super) fn check_sleep_after(minutes: u32) -> crate::Result<()> {
+    if minutes <= MAX_SLEEP_AFTER {
+        Ok(())
+    } else {
+        Err(super::Error::InvalidSleepAfter.into())
     }
 }
 
