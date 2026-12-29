@@ -4,6 +4,8 @@
 //! no runtime: zbus drives its own connection thread and these calls block the
 //! background worker that makes them. Never call them on the UI thread.
 
+pub(crate) mod quiet;
+
 use crate::{Error, Result, credential_bytes};
 use futures_lite::future::block_on;
 use oo7::{Keyring, zbus};

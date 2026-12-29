@@ -6,7 +6,7 @@ use crate::{Result, contrast::Contrast};
 use std::{
     collections::HashSet,
     env, fs,
-    io::ErrorKind,
+    io::{ErrorKind, Read},
     path::{Component, Path, PathBuf},
     sync::LazyLock,
 };
@@ -192,10 +192,15 @@ impl Config {
     /// Resolves every side, so a pair is refused before it is saved rather
     /// than when the system next changes appearance.
     pub(crate) fn validate_theme(&self) -> Result<()> {
+        let check = |light| match self.theme(light) {
+            // Only the host can tell what its own file holds.
+            Err(crate::Error::Settings(Error::ThemeOnHost)) => Ok(()),
+            result => result.map(drop),
+        };
         if ThemeName::follows_system(&self.theme) {
-            self.theme(true)?;
+            check(true)?;
         }
-        self.theme(false).map(drop)
+        check(false)
     }
 
     pub(super) fn theme_with_directories(
@@ -231,16 +236,50 @@ pub(super) fn resolve(
     if name == FOLLOW_HERDR {
         return crate::herdr_settings::Settings::load()?.theme(light);
     }
+    // A host's settings must never choose which of this computer's files are
+    // opened, such as a device that never ends or a network share.
+    if super::elsewhere::active() && (name == omarchy::NAME || is_path(name)) {
+        return Err(Error::ThemeOnHost.into());
+    }
     if name == omarchy::NAME {
         return omarchy::load(&home()?);
     }
     if let Some(theme) = Theme::builtin(name) {
         return Ok(theme);
     }
-    let path = theme_file(name, directories)?;
-    let text =
-        fs::read_to_string(&path).map_err(|error| crate::Error::from(error).at_path(&path))?;
+    let path = theme_file(name, directories).map_err(|error| match error {
+        // Its own theme folders are out of sight, so it may well have it.
+        crate::Error::Settings(Error::ThemeNotFound { .. }) if super::elsewhere::active() => {
+            Error::ThemeOnHost.into()
+        }
+        error => error,
+    })?;
+    let text = read_theme(&path).map_err(|error| crate::Error::from(error).at_path(&path))?;
     Theme::parse_ghostty(&text).map_err(|error| error.at_path(&path))
+}
+
+/// Real theme files are a few KiB.
+const THEME_LIMIT: u64 = 1024 * 1024;
+
+fn read_theme(path: &Path) -> std::io::Result<String> {
+    // Looked at before opening, which waits for a writer on a pipe.
+    if !fs::metadata(path)?.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let mut text = String::new();
+    fs::File::open(path)?
+        .take(THEME_LIMIT + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > THEME_LIMIT {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    Ok(text)
+}
+
+/// Whether `name` says where a file is, in any system's way, rather than
+/// naming a theme.
+fn is_path(name: &str) -> bool {
+    name.contains(['/', '\\']) || Path::new(name).is_absolute()
 }
 
 impl Config {

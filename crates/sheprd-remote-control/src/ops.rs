@@ -5,6 +5,7 @@
 //! is written once, here, as Rust on the host.
 
 pub(crate) mod checkpoints;
+mod commit_key;
 mod metrics;
 
 use serde::Serialize;
@@ -23,6 +24,8 @@ const NAMES: &[&str] = &[
     sheprd_client::link::ops::CheckpointList::NAME,
     sheprd_client::link::ops::CheckpointRestore::NAME,
     sheprd_client::link::ops::CheckpointTake::NAME,
+    sheprd_client::link::ops::CommitKeyOffer::NAME,
+    sheprd_client::link::ops::CommitKeyStatus::NAME,
     sheprd_client::link::ops::MetricsHistory::NAME,
 ];
 
@@ -30,7 +33,8 @@ const NAMES: &[&str] = &[
 /// envelope's JSON: always an answer or a refusal, never nothing. Blocking.
 pub fn call(name: &str, request: &[u8]) -> Vec<u8> {
     use sheprd_client::link::ops::{
-        CheckpointList, CheckpointRestore, CheckpointTake, MetricsHistory,
+        CheckpointList, CheckpointRestore, CheckpointTake, CommitKeyOffer, CommitKeyStatus,
+        MetricsHistory,
     };
     match name {
         Capabilities::NAME => run(request, |_: Capabilities| {
@@ -47,6 +51,8 @@ pub fn call(name: &str, request: &[u8]) -> Vec<u8> {
         CheckpointRestore::NAME => run(request, |op: CheckpointRestore| {
             checkpoints::restore(|| checkpoints::find(&op.checkout), &op.id)
         }),
+        CommitKeyStatus::NAME => run(request, |_: CommitKeyStatus| commit_key::standing()),
+        CommitKeyOffer::NAME => run(request, |op: CommitKeyOffer| commit_key::take(&op)),
         MetricsHistory::NAME => run(request, |op: MetricsHistory| metrics::history(op.range)),
         _ => {
             // Never echo a name that is not one: it reached us from a client.

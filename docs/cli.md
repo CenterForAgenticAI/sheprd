@@ -133,7 +133,7 @@ Every command accepts:
 | `window fullscreen [on\|off\|toggle]` | |
 | `window size [WIDTHxHEIGHT]` | Print or set the window's size; windows cannot be moved |
 | `window detach\|reconnect` | Detach from, or reconnect to, the selected host |
-| `ui settings [PAGE]` | Open a Settings page, such as `ui settings voice` for speech accounts. Omit PAGE to list pages and row IDs |
+| `ui settings [PAGE] [--host HOST]` | Open a Settings page, such as `ui settings voice` for speech accounts. Omit PAGE to list pages and row IDs. `--host`, a host's ID or label, shows the settings saved on that SSH or WSL host, where pages about this computer exit 8, as does a paused host |
 | `ui highlight ROW_ID` | Open Settings at that row, scroll it into view, and highlight it |
 | `ui guide TEXT [--highlight ROW_ID]` | Update one persistent top banner (three lines maximum), optionally opening and highlighting a Settings row |
 | `ui guide --clear` | Dismiss the banner and highlight; the person can also dismiss it |
@@ -828,7 +828,8 @@ open "$HOME/Applications/Sheprd Host Sharing.app"
    do not give it a key. When upgrading from a plain HTTP preview, remove the
    old URL and revoke its keys before creating replacements.
 2. Name each agent locally and create a separate key for it (up to eight).
-   **Ask every session** and **View main display** are the defaults.
+   **Ask every session** and **View main display** are the defaults. The
+   helper keeps the access you chose last until you close it.
    **Trust for one hour** allows reconnections without approval for an hour
    after starting sharing. Both modes use temporary keys.
    **Until revoked** saves that agent’s access across launches. For example,
@@ -890,7 +891,9 @@ After `host_request` it has three tools:
 **Stop sharing** disconnects everyone and discards all temporary keys.
 Use the red menu bar control or the selected iPhone. Detected local input
 during an active session that views or controls the display also stops
-sharing, as do locking the Mac, sleep and closing the window. The VM broker is independent. Relaunching the helper
+sharing, as do locking the Mac, sleep and closing the window. When you
+allow a session that only views on this Mac, moving the pointer does not
+count for the first five seconds. The VM broker is independent. Relaunching the helper
 leaves sharing off until you confirm **Start sharing** on the Mac. That
 enables all listed keys again, including saved agents.
 
@@ -1608,6 +1611,24 @@ sheprd secret remove NAME [--worktree]
 Their JSON objects contain `held`, `entries` and `events` respectively.
 For example, `sheprd secret log --from "My phone" --since 1767225600 --json`
 lists that phone's events since the start of 2026 UTC.
+
+### Commit signing key
+
+```sh
+sheprd signing [status]
+sheprd signing open
+```
+
+- `status` prints the public half of the [key agents sign commits
+  with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
+  computer stands to it. With `--json`, `public` is null when there is no key,
+  and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
+  `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  whether the private key is or may be there (`kept`), and its `protection`
+  (`tpm`, `keyring`, `keychain` or null).
+- `open` opens Settings > Vault, where the person creates, replaces or removes
+  the key, on one computer or all, and adds it to GitHub. No command does that for them, and none
+  prints the private key.
 
 ### Computer secrets on a headless host
 

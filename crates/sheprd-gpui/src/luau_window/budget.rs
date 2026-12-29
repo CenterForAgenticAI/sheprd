@@ -26,6 +26,7 @@ pub(super) fn count_values(value: &Value) -> usize {
     }
 }
 
+#[cfg(test)]
 fn within_limits(value: &Value) -> bool {
     count_values(value) <= MAX_ENTRIES
         && serde_json::to_string(value).is_ok_and(|json| json.len() <= MAX_JSON)
@@ -33,62 +34,68 @@ fn within_limits(value: &Value) -> bool {
 
 /// Removes `Value::Null` keys from objects recursively. Array elements are
 /// never removed so list indices stay intact.
-fn strip_nulls(value: &mut Value) {
+/// Count the retained nodes on the same pass.
+fn strip_nulls(value: &mut Value) -> usize {
+    let mut count = 1;
     match value {
         Value::Object(fields) => {
-            fields.retain(|_, v| !v.is_null());
-            for v in fields.values_mut() {
-                strip_nulls(v);
-            }
+            fields.retain(|_, v| {
+                if v.is_null() {
+                    return false;
+                }
+                count += strip_nulls(v);
+                true
+            });
         }
         Value::Array(items) => {
             for item in items {
-                strip_nulls(item);
+                count += strip_nulls(item);
             }
         }
         _ => {}
     }
+    count
 }
 
 /// Ensures `value` fits within Moonframe's provider publish limits.
 pub(super) fn fit(value: &mut Value) {
-    strip_nulls(value);
-    if within_limits(value) {
+    let before = strip_nulls(value);
+    if before <= MAX_ENTRIES
+        && serde_json::to_string(value).is_ok_and(|json| json.len() <= MAX_JSON)
+    {
         return;
     }
-    let before = count_values(value);
-    shed(value);
-    let after = count_values(value);
-    tracing::warn!(
+    shed(value, before);
+    tracing::debug!(
         before,
-        after,
+        after = count_values(value),
         limit = MAX_ENTRIES,
         "Trimmed Moonframe provider snapshot to stay within publish limits"
     );
 }
 
-fn shed(value: &mut Value) {
+fn shed(value: &mut Value, mut count: usize) {
     let Some(root) = value.as_object_mut() else {
         return;
     };
 
     // 1. Shed `search` lists from non-selected devices, then the selected one.
-    if drop_device_field(root, "search", false) && within_limits_obj(root) {
+    if drop_device_field(root, "search", false, &mut count) {
         return;
     }
-    if drop_device_field(root, "search", true) && within_limits_obj(root) {
+    if drop_device_field(root, "search", true, &mut count) {
         return;
     }
 
     // 2. Shed `workspaces` from non-selected devices one at a time, keeping
     // device headers and metadata intact.
-    if drop_device_field(root, "workspaces", false) && within_limits_obj(root) {
+    if drop_device_field(root, "workspaces", false, &mut count) {
         return;
     }
 
     // 3. The selected device's workspaces also live in `root.workspaces`;
     // drop the duplicate copy under `devices` before touching `root.workspaces`.
-    if drop_device_field(root, "workspaces", true) && within_limits_obj(root) {
+    if drop_device_field(root, "workspaces", true, &mut count) {
         return;
     }
 
@@ -140,12 +147,12 @@ fn drop_device_field(
     root: &mut serde_json::Map<String, Value>,
     field: &str,
     selected: bool,
+    count: &mut usize,
 ) -> bool {
     let len = root
         .get("devices")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    let mut changed = false;
     for index in (0..len).rev() {
         let matches = root
             .get("devices")
@@ -155,29 +162,28 @@ fn drop_device_field(
         if !matches {
             continue;
         }
-        let removed = root
+        let Some(list) = root
             .get_mut("devices")
             .and_then(Value::as_array_mut)
             .and_then(|devices| devices.get_mut(index))
             .and_then(Value::as_object_mut)
             .and_then(|device| device.get_mut(field))
             .and_then(Value::as_array_mut)
-            .is_some_and(|list| {
-                if list.is_empty() {
-                    false
-                } else {
-                    list.clear();
-                    true
-                }
-            });
-        if removed {
-            changed = true;
-            if within_limits_obj(root) {
-                return true;
-            }
+            .filter(|list| !list.is_empty())
+        else {
+            continue;
+        };
+        // The array itself stays. Only traverse the removed rows, rather
+        // than recounting the entire fleet after clearing each device.
+        *count -= list.iter().map(count_values).sum::<usize>();
+        list.clear();
+        if *count <= MAX_ENTRIES
+            && serde_json::to_string(root).is_ok_and(|json| json.len() <= MAX_JSON)
+        {
+            return true;
         }
     }
-    changed
+    false
 }
 
 fn trim_chat_turns(root: &mut serde_json::Map<String, Value>) -> bool {

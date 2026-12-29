@@ -26,6 +26,7 @@ mod reviews;
 mod secret;
 mod settings;
 mod share;
+mod signing;
 mod simulator;
 mod spaces;
 mod suggest;
@@ -175,6 +176,7 @@ pub enum ControlCommand {
     /// The fleet: what the daemon keeps, and Settings > Fleet's questions.
     Fleet(FleetCommand),
     Secret(crate::control::protocol::secret::SecretOp),
+    Signing(crate::control::protocol::signing::SigningOp),
     /// The mods the window runs; `check` runs here.
     Mod(ModCommand),
     /// Review services; `check` runs here.
@@ -372,6 +374,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "secret",
         "List held secrets, inspect vault metadata and audit history, or open Settings",
+    ),
+    (
+        "signing",
+        "The key your agents sign commits with, and which computers hold it",
     ),
     (
         "fleet",
@@ -604,6 +610,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "remote" => ControlCommand::Remote(remote::remote(args)?),
         "fleet" => ControlCommand::Fleet(fleet::fleet(args)?),
         "secret" => ControlCommand::Secret(secret::parse(args)?),
+        "signing" => ControlCommand::Signing(signing::parse(args)?),
         "phone" => ControlCommand::Phone(phone::phone(args)?),
         "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),

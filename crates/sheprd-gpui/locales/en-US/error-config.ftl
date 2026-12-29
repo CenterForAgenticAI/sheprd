@@ -52,6 +52,7 @@ error-config-preferences-not-object = preferences must be an object
 error-config-theme-line = line { $line }: { $key }: { $error }
 # $name is the theme's name, quoted; $directories lists the folders searched.
 error-config-theme-not-found = theme { $name } not found in { $directories }
+error-config-theme-on-host = this theme is a file on the host, which Settings does not open
 # $limit is the most devices the table may list.
 error-config-too-many-devices = [devices] must list at most { $limit } devices
 error-config-too-many-font-fallbacks = { $table }.fallback must list at most 8 families

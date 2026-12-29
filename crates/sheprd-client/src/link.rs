@@ -76,7 +76,10 @@ pub enum Reply<T> {
 pub trait LinkExt: Link {
     /// Runs `operation` on the host and reads its answer. Blocking.
     fn call<O: Operation>(&self, operation: &O) -> Result<O::Answer, Error> {
-        let request = serde_json::to_vec(operation).map_err(Error::Encode)?;
+        // One may carry a signing key, so it is wiped, and has the room that
+        // keeps growing it from leaving copies.
+        let mut request = zeroize::Zeroizing::new(Vec::with_capacity(4096));
+        serde_json::to_writer(&mut *request, operation).map_err(Error::Encode)?;
         let reply = self.call_raw(O::NAME, &request, O::LIMITS)?;
         match serde_json::from_slice(&reply).map_err(Error::Decode)? {
             Reply::Ok(answer) => Ok(answer),

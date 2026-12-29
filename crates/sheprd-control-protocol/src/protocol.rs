@@ -19,6 +19,7 @@ pub mod remote;
 pub mod secret;
 pub mod settings;
 pub mod share;
+pub mod signing;
 pub mod suggest;
 pub mod tabs;
 pub mod work;
@@ -72,8 +73,9 @@ pub enum Placement {
 /// 38: `machine` `scroll`, `drag`, `move`, and `wait`.
 /// 39: `secret` (held copies, vault metadata, Settings, audit, removal status).
 /// 40: `host` `rank` (hosts by the room they have for the caller's worktree).
-/// 41: `host` `metrics` (agents and load over a range, from every host).
-pub const PROTOCOL_VERSION: u32 = 41;
+/// 41: `signing` (the key agents sign commits with: status, Settings).
+/// 42: `host` `metrics` (agents and load over a range, from every host).
+pub const PROTOCOL_VERSION: u32 = 42;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -111,6 +113,7 @@ macro_rules! relay {
             Request::Remote(call) => $($borrow)+ call.caller.via,
             Request::Fleet(call) => $($borrow)+ call.caller.via,
             Request::Secret(call) => $($borrow)+ call.caller.via,
+            Request::Signing(call) => $($borrow)+ call.caller.via,
             Request::Phone(call) => $($borrow)+ call.caller.via,
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
@@ -171,6 +174,8 @@ pub enum Request {
     Fleet(Call<fleet::FleetOp>),
     #[serde(rename = "secret")]
     Secret(Call<secret::SecretOp>),
+    #[serde(rename = "signing")]
+    Signing(Call<signing::SigningOp>),
     #[serde(rename = "phone")]
     Phone(Call<phone::Ask>),
     #[serde(rename = "demo")]
@@ -490,6 +495,9 @@ pub enum Response {
     },
     Secret {
         reply: secret::Reply,
+    },
+    Signing {
+        reply: signing::Reply,
     },
     Phone {
         answer: phone::Answer,

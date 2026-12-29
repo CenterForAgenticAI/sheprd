@@ -42,3 +42,16 @@ fn specialized_sidebars_mount_one_complete_panel(cx: &mut TestAppContext) {
         assert!(view.region_sizes(window).sidebar_region);
     });
 }
+
+#[gpui::test]
+fn hiding_the_sidebar_gives_the_host_its_room_at_once(cx: &mut TestAppContext) {
+    let (view, cx) = hosted(cx);
+    view.update(cx, |view, _| {
+        view.sidebar_slide.live = true;
+        view.toggle_sidebar();
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(view.read(cx).region_sizes(window).left, 64.);
+    });
+}
