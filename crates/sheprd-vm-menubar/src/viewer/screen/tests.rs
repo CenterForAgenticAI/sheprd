@@ -40,12 +40,51 @@ fn a_broker_that_does_not_answer_lets_nothing_through() {
         button_mask,
     };
     driven.press(pointer(1));
-    assert_eq!(
-        lock(&driven.link.gate).push(None, pointer(0)),
-        Some(pointer(0))
-    );
+    assert!(matches!(
+        lock(&driven.link.gate).push(None, Event::Input(pointer(0))),
+        Some(Event::Input(input)) if input == pointer(0)
+    ));
 
     assert!(driven.driving());
     driven.link.answered(&lease, Answer::Lost);
     assert!(!driven.driving(), "a lost lease is forgotten at once");
+}
+
+#[test]
+fn a_withheld_shift_is_sent_with_the_next_approved_key() {
+    let lease = LeaseId::new("mine");
+    let mut gate = Gate::default();
+    let shift = [false, true, false, false];
+    let key = Input::Key {
+        keysym: 0x61,
+        xt_scancode: Some(0x1E),
+        down: true,
+    };
+    let mut held = [false; 4];
+    let mut sent = Vec::new();
+    gate.push(Some(lease.clone()), Event::Keyboard(shift, None));
+    assert_eq!(gate.ask(), Some(lease.clone()));
+    assert!(gate.answer(&Answer::Unknown).is_empty());
+
+    for _ in 0..2 {
+        gate.push(
+            Some(lease.clone()),
+            Event::Keyboard(shift, Some(key.clone())),
+        );
+        assert_eq!(gate.ask(), Some(lease.clone()));
+        for event in gate.answer(&Answer::Holds { at: Instant::now() }) {
+            event.deliver(&mut held, |input| sent.push(input));
+        }
+    }
+    // Shift up always passes, but the new Control down still needs approval.
+    gate.push(None, Event::ReleaseModifiers([true, false, false, false]))
+        .unwrap()
+        .deliver(&mut held, |input| sent.push(input));
+    let shift_key = |down| Input::Key {
+        keysym: 0xFFE1,
+        xt_scancode: Some(0x2A),
+        down,
+    };
+    assert_eq!(sent, [shift_key(true), key.clone(), key, shift_key(false)]);
+    assert_eq!(held, [false; 4]);
 }

@@ -17,7 +17,7 @@ use sheprd_machine_host::{
     metadata::{self, BootMetadata},
     store,
 };
-use sheprd_machine_screen::rfb::{Frame, Input, Session};
+use sheprd_machine_screen::rfb::{Frame, Input, Session, keys};
 use std::{
     path::PathBuf,
     sync::{
@@ -44,9 +44,35 @@ enum Place {
 #[derive(Default)]
 struct Line {
     session: Option<Session>,
+    /// Only modifiers sent to this RFB session, never pending presses.
+    modifiers: [bool; 4],
     asked: Option<Instant>,
     /// The screen is gone, so a connection still being made is dropped.
     closed: bool,
+}
+
+enum Event {
+    Input(Input),
+    Keyboard([bool; 4], Option<Input>),
+    /// May pass without a lease, so only clear bits.
+    ReleaseModifiers([bool; 4]),
+}
+
+impl Event {
+    fn deliver(self, held: &mut [bool; 4], mut send: impl FnMut(Input)) {
+        let (now, key) = match self {
+            Self::Input(input) => return send(input),
+            Self::Keyboard(now, key) => (now, key),
+            Self::ReleaseModifiers(now) => (std::array::from_fn(|i| held[i] && now[i]), None),
+        };
+        for input in keys::modifiers(*held, now) {
+            send(input);
+        }
+        *held = now;
+        if let Some(key) = key {
+            send(key);
+        }
+    }
 }
 
 struct Link {
@@ -55,15 +81,19 @@ struct Link {
     line: Mutex<Line>,
     latest: Mutex<Option<Frame>>,
     size: Mutex<Option<(u32, u32)>>,
-    gate: Mutex<Gate<Input>>,
+    gate: Mutex<Gate<Event>>,
     asks: Mutex<Option<Sender<LeaseId>>>,
     headless: AtomicBool,
 }
 
 impl Link {
-    fn send(&self, input: Input) {
-        if let Some(session) = &lock(&self.line).session {
-            session.send_input(input);
+    fn send(&self, event: Event) {
+        let mut line = lock(&self.line);
+        let Line {
+            session, modifiers, ..
+        } = &mut *line;
+        if let Some(session) = session {
+            event.deliver(modifiers, |input| session.send_input(input));
         }
     }
 
@@ -199,13 +229,26 @@ impl GuestScreen {
     /// Sends what presses, moves, or types, if the person drives.
     pub fn press(&self, input: Input) {
         if let Some(lease) = self.link.leases.get(&self.link.machine) {
-            self.push(Some(lease), input);
+            self.push(Some(lease), Event::Input(input));
         }
     }
 
     /// Sends what only ends something held down, whoever drives.
     pub fn let_go(&self, input: Input) {
-        self.push(None, input);
+        self.push(None, Event::Input(input));
+    }
+
+    /// Check the key and its modifiers together. A withheld press must be
+    /// retried if the modifier is still down when the next key arrives.
+    pub fn keyboard(&self, now: [bool; 4], key: Option<Input>) {
+        if let Some(lease) = self.link.leases.get(&self.link.machine) {
+            self.push(Some(lease), Event::Keyboard(now, key));
+        }
+    }
+
+    /// Release modifiers that are physically up, even after losing the lease.
+    pub fn release_modifiers(&self, now: [bool; 4]) {
+        self.push(None, Event::ReleaseModifiers(now));
     }
 
     /// The person tried to use it: says how, if they do not drive.
@@ -215,7 +258,7 @@ impl GuestScreen {
         }
     }
 
-    fn push(&self, lease: Option<LeaseId>, input: Input) {
+    fn push(&self, lease: Option<LeaseId>, input: Event) {
         {
             let mut gate = lock(&self.link.gate);
             if let Some(input) = gate.push(lease, input) {
@@ -285,6 +328,7 @@ fn connect(link: &Arc<Link>, changed: Arc<dyn Fn() + Send + Sync>) {
             if line.closed {
                 session.close();
             } else {
+                line.modifiers = [false; 4];
                 line.session = Some(session);
             }
         }

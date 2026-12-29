@@ -112,7 +112,8 @@ struct GuestView {
     _changes: Task<()>,
 }
 
-/// What the person holds down in the guest.
+/// What the person physically holds. The RFB session tracks which modifiers
+/// the broker allowed through.
 #[derive(Default)]
 struct Held {
     buttons: u8,
@@ -123,8 +124,8 @@ struct Held {
 }
 
 impl Held {
-    /// What lets go of all of it. The pointer stays where it is, as whatever
-    /// it drags is dropped there.
+    /// Release keys and buttons at the last pointer position. The caller
+    /// also asks the session to release its modifiers.
     fn release(&mut self) -> Vec<Input> {
         let keys = self.keys.drain(..).map(|(keysym, xt_scancode)| Input::Key {
             keysym,
@@ -132,10 +133,7 @@ impl Held {
             down: false,
         });
         let mut let_go: Vec<Input> = keys.collect();
-        let_go.extend(keys::modifiers(
-            flags(&std::mem::take(&mut self.modifiers)),
-            [false; 4],
-        ));
+        self.modifiers = Modifiers::none();
         if std::mem::take(&mut self.buttons) != 0 {
             let (x, y) = self.at;
             let_go.push(Input::Pointer {
@@ -220,15 +218,16 @@ impl GuestView {
         for input in self.held.release() {
             self.guest.let_go(input);
         }
+        self.guest.release_modifiers([false; 4]);
     }
 
-    fn modifiers(&mut self, now: Modifiers) {
+    fn keyboard(&mut self, now: Modifiers, key: Option<Input>) {
         let was = std::mem::replace(&mut self.held.modifiers, now);
-        for input in keys::modifiers(flags(&was), flags(&now)) {
-            match input {
-                Input::Key { down: false, .. } => self.guest.let_go(input),
-                _ => self.guest.press(input),
-            }
+        if was.modified() && was != now {
+            self.guest.release_modifiers(flags(&now));
+        }
+        if key.is_some() || now.modified() {
+            self.guest.keyboard(flags(&now), key);
         }
     }
 
@@ -236,18 +235,19 @@ impl GuestView {
         if !self.guest.driving() {
             return;
         }
-        self.modifiers(down_with(&event.keystroke, window.modifiers()));
-        if let Some(key) = key(&event.keystroke) {
+        let now = down_with(&event.keystroke, window.modifiers());
+        let press = key(&event.keystroke).map(|key| {
             cx.stop_propagation();
             if !self.held.keys.contains(&key) {
                 self.held.keys.push(key);
             }
-            self.guest.press(Input::Key {
+            Input::Key {
                 keysym: key.0,
                 xt_scancode: key.1,
                 down: true,
-            });
-        }
+            }
+        });
+        self.keyboard(now, press);
     }
 
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -362,7 +362,7 @@ impl Render for GuestView {
             .on_modifiers_changed(
                 cx.listener(|view, event: &ModifiersChangedEvent, window, _| {
                     if view.guest.driving() && view.focus.is_focused(window) {
-                        view.modifiers(event.modifiers);
+                        view.keyboard(event.modifiers, None);
                     }
                 }),
             )
@@ -516,11 +516,6 @@ mod tests {
                 Input::Key {
                     keysym: 0x61,
                     xt_scancode: Some(0x1E),
-                    down: false
-                },
-                Input::Key {
-                    keysym: 0xFFE3,
-                    xt_scancode: Some(0x1D),
                     down: false
                 },
                 Input::Pointer {
