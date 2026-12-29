@@ -359,9 +359,7 @@ pub(crate) fn more_reports_come(
         if matches!(&entry.kind, EntryKind::Turn(summary) if summary.end == TurnEnd::Done));
     let waiting = || {
         before.queued.iter().any(|queued| {
-            !queued.held
-                && queued.guest.is_none()
-                && Automatic::of(&queued.text) == Some(Automatic::Workers)
+            !queued.held && queued.guest.is_none() && Automatic::reports(&queued.text)
         })
     };
     done && Digest::workers_woke(before) && (waiting() || working())

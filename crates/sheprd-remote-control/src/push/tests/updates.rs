@@ -172,12 +172,25 @@ fn report() -> EntryKind {
     ))
 }
 
+/// A report that came while news of a pull request waited: one prompt, under
+/// the first one's header.
+fn gathered() -> EntryKind {
+    let (EntryKind::User { text: news, .. }, EntryKind::User { text: report, .. }) =
+        (update("A check passed"), report())
+    else {
+        panic!("updates are prompts");
+    };
+    let (_, report) = report.split_once("\n\n").unwrap();
+    user(&format!("{news}\n\n{report}"))
+}
+
 #[test]
 fn a_turn_a_workers_report_woke_alerts_once_no_more_come() {
     assert!(alert(vec![report()], "All done.", TurnEnd::Done).is_some());
     // Beside news of a pull request too, but not in an automation's chat.
     let both = vec![update("A check passed"), report()];
     assert!(alert(both, "All done.", TurnEnd::Done).is_some());
+    assert!(alert(vec![gathered()], "All done.", TurnEnd::Done).is_some());
     let automated = alert_in(
         true,
         vec![report()],
@@ -220,6 +233,7 @@ fn a_turn_a_workers_report_woke_alerts_once_no_more_come() {
     assert!(!more_reports_come(&before, &ended(TurnEnd::Failed), || {
         true
     }));
+    assert!(more_reports_come(&in_turn(gathered()), &done, || true));
     // The person's own turn ends whoever still works.
     assert!(!more_reports_come(&in_turn(user("Hi")), &done, || true));
     before.turn.as_mut().unwrap().answered = true;

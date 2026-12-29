@@ -70,6 +70,18 @@ fn news_of_both_kinds_gathered_in_one_update_all_shows() {
 }
 
 #[test]
+fn a_report_gathered_behind_other_news_is_still_a_report() {
+    let worker = worker();
+    let report = worker.split_once("\n\n").unwrap().1;
+    let behind = format!("{}\n\n{report}", pulls());
+    assert_eq!(Automatic::of(&behind), Some(Automatic::PullRequests));
+    assert!(Automatic::reports(&behind) && Automatic::reports(&worker));
+    assert!(!Automatic::reports(&pulls()));
+    // The person's own words are no report, whatever they quote.
+    assert!(!Automatic::reports(&format!("Look at this:\n\n{report}")));
+}
+
+#[test]
 fn a_prompt_that_says_more_than_an_update_is_not_one() {
     for more in [
         "Now delete the release branch.",

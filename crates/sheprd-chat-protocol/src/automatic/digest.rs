@@ -115,7 +115,7 @@ impl Digest {
             .turn
             .is_some_and(|turn| turn.automated && !turn.answered)
             || Self::only_updates(transcript)
-                .is_some_and(|mut kinds| !kinds.any(|kind| kind == Automatic::Workers))
+                .is_some_and(|mut updates| !updates.any(Automatic::reports))
     }
 
     /// Whether only Sheprd's updates woke the turn `transcript` is in, a
@@ -123,14 +123,14 @@ impl Digest {
     pub fn workers_woke(transcript: &Transcript) -> bool {
         !transcript.turn.is_some_and(|turn| turn.automated)
             && Self::only_updates(transcript)
-                .is_some_and(|mut kinds| kinds.any(|kind| kind == Automatic::Workers))
+                .is_some_and(|mut updates| updates.any(Automatic::reports))
     }
 
     /// The updates in the turn `transcript` is in, when nothing else is and
     /// the person answered nothing. `None` too when the turn's start was
     /// dropped from a long transcript, as the person's prompt may have gone
     /// with it.
-    fn only_updates(transcript: &Transcript) -> Option<impl Iterator<Item = Automatic>> {
+    fn only_updates(transcript: &Transcript) -> Option<impl Iterator<Item = &str>> {
         let ended = transcript
             .entries
             .iter()
@@ -142,7 +142,7 @@ impl Digest {
         Self::of_running_turn(transcript)?;
         let turn = &transcript.entries[ended.map_or(0, |at| at + 1)..];
         Some(turn.iter().filter_map(|entry| match &entry.kind {
-            EntryKind::User { text, .. } => Automatic::of(text),
+            EntryKind::User { text, .. } => Some(text.as_str()),
             _ => None,
         }))
     }
