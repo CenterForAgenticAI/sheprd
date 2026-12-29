@@ -174,7 +174,7 @@ def check_apps(root):
                                      jpeg=base64.b64encode(jpeg).decode()),
             }[action["op"]]
             if action.get("window") == 9:
-                reply = dict(ok=False, message="No such window. Call host_apps again.")
+                reply = dict(ok=False, failed=True, message="No such window. Call host_apps again.")
             process.stdin.write(json.dumps(reply).encode() + b"\n")
             process.stdin.flush()
 
@@ -202,7 +202,7 @@ def check_apps(root):
         picture = call("host_window_screenshot", window=7)["result"]["content"][0]
         assert picture["type"] == "image" and base64.b64decode(picture["data"]) == jpeg
         gone = call("host_read_window", window=9)["result"]
-        assert gone["isError"] and "host_apps" in gone["content"][0]["text"]
+        assert gone["isError"] and gone["content"][0]["text"] == "No such window. Call host_apps again."
         assert "result" in call("host_release")
         assert call("host_apps")["result"]["isError"]
         assert [a["op"] for a in seen] == [

@@ -117,15 +117,22 @@ fn space_close_closes_other_kept_spaces_but_never_the_callers_or_a_busy_one(
             assert!(store.kept_workspace(&scope, &busy).is_some());
 
             // --force closes the busy one; the caller's stays whatever.
-            let forced = outcomes(close::close_in(
-                view,
-                &caller,
-                &[busy.clone(), own.clone()],
-                true,
-                false,
-                window,
-                cx,
-            ));
+            let ids = [busy.clone(), own.clone()];
+            let forced = close::close_in(view, &caller, &ids, true, false, window, cx);
+            // The caller's chat is told what its agent closed.
+            let Response::Work {
+                reply: Reply::SpacesClosed { spaces, .. },
+            } = &forced
+            else {
+                panic!("the spaces");
+            };
+            assert_eq!(
+                spaces[0].panes,
+                ["tmux-01234567-89ab-cdef-0123-456789abcdef"]
+            );
+            assert!(spaces[0].path.as_deref().unwrap().ends_with("/src/busy"));
+            assert_eq!((&spaces[1].path, spaces[1].panes.len()), (&None, 0));
+            let forced = outcomes(forced);
             assert_eq!(forced[0].1, SpaceCloseOutcome::Closed);
             assert_eq!(forced[1].1, SpaceCloseOutcome::Caller);
             let store = cx.global::<Store>();

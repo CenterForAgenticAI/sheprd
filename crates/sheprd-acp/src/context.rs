@@ -223,8 +223,8 @@ pub(crate) struct Context {
     running: Running,
     /// What the agent should know of the rail's tabs now, if anything.
     rail_tabs: Option<String>,
-    /// Whether a paired device signs the agent's commits.
-    signing: bool,
+    /// What to say of how the agent's commits are signed, if anything.
+    signing: Option<&'static str>,
     /// Whether guests read the chat now, and if so whether they see its
     /// tool calls.
     shared: Option<bool>,
@@ -263,7 +263,7 @@ impl Context {
             starts: None,
             running: Running::default(),
             rail_tabs: None,
-            signing: false,
+            signing: None,
             shared: None,
         }
     }
@@ -303,7 +303,7 @@ impl Context {
 
     /// Tells the agent, after where the person is, that a paired device
     /// signs its commits.
-    pub(crate) fn with_signing(mut self, signing: bool) -> Self {
+    pub(crate) fn with_signing(mut self, signing: Option<&'static str>) -> Self {
         self.signing = signing;
         self
     }
@@ -598,8 +598,8 @@ impl Context {
                 body.push_str(&self.part(kind, Some(origin.clone())));
             }
             // After the place's own words on hardware keys, which it changes.
-            if self.signing {
-                body.push_str(crate::signing::GUIDE);
+            if let Some(guide) = self.signing {
+                body.push_str(guide);
             }
         }
         if let Some(origin) = &origin {

@@ -2,17 +2,25 @@
 //! chat was started with, and on a continued session the replayed prompts
 //! whose text matches one kept for it.
 
+mod children;
 mod gathered;
+mod link;
 mod message;
+mod own;
 mod workers;
 
+#[cfg(all(test, unix))]
+pub(super) use link::{Held, hold};
 #[cfg(test)]
 pub(super) use workers::deliver;
+
+pub(super) use link::{HeldCreator, Link};
 
 use std::path::PathBuf;
 
 use sheprd_chat_protocol::{
-    Brief, Change, CommandId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel, thread::CreatorThread,
+    Brief, Change, CommandId, EndpointId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel,
+    thread::CreatorThread,
 };
 
 use super::{Session, Update};
@@ -33,6 +41,14 @@ pub(super) struct Briefs {
     /// Tells the chat that started this one with a brief when it finishes,
     /// asks, or fails.
     reporter: Option<workers::Reporter>,
+    /// Where this chat listens; `None` when its closing is no news.
+    pub(super) own: Option<EndpointId>,
+    /// The terminal it runs in, as commands name it, when Herdr 1 gave none.
+    pub(super) terminal: Option<String>,
+    /// Shows the chat that started this one that it still runs.
+    pub(super) link: Option<Link>,
+    /// The chats and worktrees this chat's agent started.
+    pub(super) children: children::Children,
     /// The first line of what it was started with, which its creator knows
     /// it by.
     task: Option<String>,
@@ -51,25 +67,21 @@ impl Briefs {
         self.known.iter().find(|known| known.sum == sum)
     }
 
-    /// Whether nothing is left to keep or to tell the chat that started
-    /// this one.
+    /// Whether nothing is left to keep, or to tell the chat that started
+    /// this one or this chat's agent.
     pub(super) fn settled(&self) -> bool {
-        self.reporter.is_none() && self.unsaved.is_empty()
+        self.reporter.is_none() && self.unsaved.is_empty() && self.children.settled()
     }
 }
 
 /// The chat whose agent started this one.
-fn creator() -> Option<sheprd_chat_protocol::EndpointId> {
-    std::env::var(sheprd_chat_protocol::EndpointId::CREATOR_ENV)
-        .ok()?
-        .parse()
-        .ok()
+fn creator() -> Option<EndpointId> {
+    std::env::var(EndpointId::CREATOR_ENV).ok()?.parse().ok()
 }
 
 impl<R: FnMut(Update)> Session<R> {
     /// Unlike a Live Activity, the launching chat need not be in a turn.
     pub(crate) fn link_creator(&mut self) {
-        use sheprd_chat_protocol::EndpointId;
         if let Ok(value) = std::env::var(EndpointId::CREATOR_ENV)
             && let Ok(endpoint) = value.parse::<EndpointId>()
         {
@@ -78,6 +90,64 @@ impl<R: FnMut(Update)> Session<R> {
                 .ok()
                 .and_then(|id| id.parse().ok())
                 .map(|id| CreatorThread { id, title: None });
+        }
+    }
+
+    /// Has the chat that started this one, at `own`, hear when it is closed.
+    /// Called once its task is known.
+    pub(crate) fn hold_creator(&mut self, own: &EndpointId) {
+        self.briefs.own = Some(own.clone());
+        self.briefs.terminal = std::env::var("HC_TERMINAL_ID")
+            .ok()
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("core:{id}"));
+        if let Some(creator) = creator() {
+            self.hold_on_to(creator, self.briefs.task.clone());
+        }
+    }
+
+    /// Holds on to the chat at `creator`, which knows this one by `task`: from
+    /// the start, or for a continued chat once its creator writes to it.
+    fn hold_on_to(&mut self, creator: EndpointId, task: Option<String>) {
+        if let Some(link) = &self.briefs.link {
+            link.address(creator);
+        } else if let Some(own) = &self.briefs.own {
+            let chat = sheprd_chat_protocol::StartedChat {
+                endpoint: own.clone(),
+                finished: false,
+                folder: self.config.cwd.clone(),
+                moved: false,
+                pane: (self.config.pane.clone()).or_else(|| self.briefs.terminal.clone()),
+                task,
+            };
+            self.briefs.link = Some(Link::start(creator, chat));
+        }
+    }
+
+    /// Tells the chat that started this one, and this chat's agent, what is
+    /// due by `now`.
+    pub(super) fn poll_briefs(&mut self, now: std::time::Instant) {
+        self.report_to_creator(now);
+        self.poll_children(now);
+    }
+
+    /// The creator as last known, for the program that takes this chat over.
+    pub(super) fn held_creator(&self) -> Option<HeldCreator> {
+        self.briefs.link.as_ref().map(Link::held)
+    }
+
+    /// Has the chat that started this one know whether it goes on on another
+    /// computer.
+    pub(super) fn moved_away(&self, moved: bool) -> bool {
+        (self.briefs.link.as_ref()).is_none_or(|link| link.moved(moved))
+    }
+
+    pub(super) fn hold_again(&mut self, held: HeldCreator) {
+        self.hold_on_to(held.endpoint, held.task);
+        if held.finished
+            && let Some(link) = &self.briefs.link
+        {
+            link.finished();
         }
     }
 
@@ -96,16 +166,12 @@ impl<R: FnMut(Update)> Session<R> {
     /// Reports to the chat that started this one with a task but no brief:
     /// the app sends the task as the first prompt, as for a new worktree.
     pub(crate) fn link_task(&mut self) {
-        let task = std::env::var(sheprd_chat_protocol::EndpointId::TASK_ENV).ok();
+        let task = std::env::var(EndpointId::TASK_ENV).ok();
         self.take_task(task, creator());
     }
 
     /// A continued chat has done its task, or said how it went.
-    pub(super) fn take_task(
-        &mut self,
-        task: Option<String>,
-        creator: Option<sheprd_chat_protocol::EndpointId>,
-    ) {
+    pub(super) fn take_task(&mut self, task: Option<String>, creator: Option<EndpointId>) {
         if self.config.load.is_none()
             && let Some(task) = task
             && let Some(creator) = creator
@@ -123,7 +189,7 @@ impl<R: FnMut(Update)> Session<R> {
         &mut self,
         brief: &str,
         parent: Option<sheprd_chat_protocol::brief::Delegation>,
-        creator: Option<sheprd_chat_protocol::EndpointId>,
+        creator: Option<EndpointId>,
     ) {
         use sheprd_chat_protocol::brief::{DelegatedTask, label};
         self.briefs.parent = parent
@@ -141,6 +207,7 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(session) = &self.config.load {
             let file = briefs::load(&dir, session);
             self.briefs.known = file.briefs;
+            self.briefs.children.restore(file.worktrees);
             self.briefs.task = self.briefs.task.take().or(file.task);
             if self.transcript.creator.is_none() {
                 self.transcript.creator = file.creator;

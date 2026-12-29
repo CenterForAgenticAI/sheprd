@@ -77,3 +77,19 @@ fn a_chat_that_cannot_take_it_is_not_asked_again() {
     assert!(told.is_err());
     assert_eq!(asked, 1);
 }
+
+#[test]
+fn a_moved_chat_is_left_once_its_creator_heard_or_after_a_while() {
+    let asks = |answers: &dyn Fn(usize) -> Option<Rejection>| {
+        let mut asked = 0;
+        let result = pass_on(drop, || {
+            asked += 1;
+            Ok(answers(asked))
+        });
+        (asked, result.is_ok())
+    };
+    let heard = |asked| (asked < 4).then_some(Rejection::NotReady);
+    assert_eq!(asks(&heard), (4, true));
+    assert_eq!(asks(&|_| Some(Rejection::NotReady)), (ASKS, false));
+    assert_eq!(asks(&|_| Some(Rejection::Unsupported)), (1, false));
+}

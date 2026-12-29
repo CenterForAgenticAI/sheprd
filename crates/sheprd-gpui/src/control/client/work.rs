@@ -19,7 +19,7 @@ use crate::{
             Request, Response,
             work::{
                 FanOutRequest, MuteInfo, NoteInfo, ProgressInfo, ProgressState, ProtectInfo, Reply,
-                TeleportDecision, TeleportMove, TeleportState, WorkOp,
+                TeleportDecision, TeleportMove, TeleportState, WorkOp, WorktreeInfo,
             },
         },
     },
@@ -180,16 +180,20 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             cwd,
             host,
             yes: true,
-        } => WorkOp::KeptCreate {
-            agent,
-            prompt,
-            branch,
-            backend,
-            base,
-            cwd,
-            host,
-            yes: true,
-        },
+        } => {
+            let host_named = host.is_some();
+            let op = WorkOp::KeptCreate {
+                agent,
+                prompt,
+                branch,
+                backend,
+                base,
+                cwd,
+                host,
+                yes: true,
+            };
+            return created(context.call(Request::Work, op)?, host_named);
+        }
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),
         WorktreeCommand::Delete => return context.act(Request::Work, WorkOp::KeptDelete {}),
         WorktreeCommand::Status => WorkOp::MuteStatus,
@@ -210,6 +214,56 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                 .join("\n");
             Output::data(text, &serde_json::json!({"groups":groups}))
         }
+        response @ Response::Work {
+            reply: Reply::Worktrees { .. },
+        } => worktrees(response),
+        Response::Work {
+            reply: Reply::Mute { mute },
+        } => Output::data(describe_mute(&mute), &mute),
+        Response::Work {
+            reply: Reply::Protect { protect },
+        } => Output::data(describe_protect(&protect), &protect),
+        response => Err(unexpected(response)),
+    }
+}
+
+/// A created worktree. The chat whose agent asked for it is told where it
+/// is, to hear when it is deleted. `host_named` says whether `--host` chose
+/// the computer.
+fn created(response: Response, host_named: bool) -> crate::Result<Output> {
+    if let Response::Work {
+        reply: Reply::Worktrees { worktrees },
+    } = &response
+        && let Some(chat) = crate::chat::pull_requests::caller()
+    {
+        for tree in worktrees
+            .iter()
+            .filter(|tree| on_this_computer(tree, host_named))
+        {
+            // The worktree stands either way, and an older chat program does
+            // not know the command.
+            let _ = crate::chat::pull_requests::watch_worktree(
+                &chat,
+                sheprd_chat_protocol::StartedWorktree {
+                    branch: tree.branch.clone(),
+                    path: tree.path.clone().into(),
+                    space: Some(tree.workspace.clone()),
+                },
+            );
+        }
+    }
+    worktrees(response)
+}
+
+/// Whether the chat can look at the folder of a worktree just made: it is on
+/// the caller's own computer unless `--host` named another, where the same
+/// path here is another folder.
+fn on_this_computer(tree: &WorktreeInfo, host_named: bool) -> bool {
+    !host_named || tree.host == crate::endpoint::LOCAL
+}
+
+fn worktrees(response: Response) -> crate::Result<Output> {
+    match response {
         Response::Work {
             reply: Reply::Worktrees { worktrees },
         } => {
@@ -234,12 +288,6 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                 .join("\n");
             Output::data(text, &serde_json::json!({"worktrees": worktrees}))
         }
-        Response::Work {
-            reply: Reply::Mute { mute },
-        } => Output::data(describe_mute(&mute), &mute),
-        Response::Work {
-            reply: Reply::Protect { protect },
-        } => Output::data(describe_protect(&protect), &protect),
         response => Err(unexpected(response)),
     }
 }

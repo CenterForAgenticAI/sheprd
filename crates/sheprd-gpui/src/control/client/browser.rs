@@ -209,7 +209,7 @@ pub(super) fn run(command: BrowserCommand, context: &Context) -> crate::Result<O
         BrowserCommand::Reload => reload(),
         BrowserCommand::Feedback { wait } => feedback(wait, context),
         BrowserCommand::List => tabs::list(true, context),
-        BrowserCommand::Close { id } => context.act(Request::Tab, TabOp::Close { id }),
+        BrowserCommand::Close { id } => tabs::close(id, context),
         BrowserCommand::Navigate { id, url } => {
             let url = WebUrl::from_typed(&url)?;
             context.act(
