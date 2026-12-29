@@ -156,6 +156,9 @@ fn removing_a_file_mktemp_made_keeps_a_check() {
         "true && B=$(mktemp); rm $B",
         "D=$(mktemp -d); rm -rf $D/../src",
         "B=$(mktemp); rm -f $B src/a.rs",
+        // Without a file from `mktemp`, this is one of the code's.
+        "B=$(mktemp); rm -f ${B}src/a.rs",
+        "B=$(mktemp); rm -f \"$B\"src/a.rs",
         "B=$(mktemp); mv $B src/a.rs",
         // What it holds may do anything.
         "B=$(mktemp); $B",
@@ -207,12 +210,19 @@ fn a_variable_the_shell_or_another_name_may_set_is_not_followed() {
         "S=cargo; N=S; read -r $N < runner.txt; $S test",
         "S=cargo; N=S; export \"$N=echo\"; $S test",
         "S=cargo; declare -n N=S; N=echo; $S test",
+        "S=cargo; read -raS < runner.txt; $S test",
+        // Run before each command, in the same shell.
+        "S=cargo; trap 'N=1; S=echo' DEBUG; $S test",
     ] {
         assert_ne!(after_an_edit(command), Verdict::Proven, "{command}");
     }
-    // Printing one gives it nothing.
-    let shown = "S=cargo; printf '%s' \"$S\"; $S test";
-    assert_eq!(after_an_edit(shown), Verdict::Proven);
+    for command in [
+        // Printing one gives it nothing, and this runs once all is done.
+        "S=cargo; printf '%s' \"$S\"; $S test",
+        "S=cargo; trap 'rm -f /tmp/a' EXIT; $S test",
+    ] {
+        assert_eq!(after_an_edit(command), Verdict::Proven, "{command}");
+    }
 }
 
 #[test]

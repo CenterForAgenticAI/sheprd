@@ -163,6 +163,13 @@ impl Variables {
             ends.then_some(after)?
         };
         let variable = self.0.get(name).filter(|variable| variable.at < at)?;
+        // Should `mktemp` fail, what is written on to its name is the path.
+        let more = after.trim_start_matches('"').chars().next();
+        if variable.value == SCRATCH
+            && more.is_some_and(|c| !c.is_whitespace() && !matches!(c, '/' | '.'))
+        {
+            return None;
+        }
         Some((&variable.value, after))
     }
 }
@@ -238,6 +245,12 @@ fn evaluates(part: &Part) -> bool {
     });
     words.iter().enumerate().any(|(at, word)| match *word {
         "declare" | "eval" | "local" | "source" | "typeset" => true,
+        // One for the end alone runs once all else has.
+        "trap" => !matches!(words[at + 1..], [_, "0" | "EXIT"]),
+        // `-raname` is `-r -a name`.
+        word if sets && word.starts_with('-') => word
+            .split_once('a')
+            .is_some_and(|(_, name)| !name.is_empty()),
         // An argument is more often the folder.
         "." => at == 0 || KEYWORDS.contains(&words[at - 1]) || assigns(words[at - 1]),
         word if word.starts_with("IFS") => true,
