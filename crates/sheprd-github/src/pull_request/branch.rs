@@ -10,6 +10,7 @@ use super::{
     parse::object_id,
 };
 use crate::{Server, Tokens};
+use sheprd_client::github_calls;
 use std::time::Instant;
 
 /// How many checks one read lists; GitHub pages past it.
@@ -135,9 +136,14 @@ pub fn default_branch_checks(
         return Ok(None);
     };
     let base = super::remote::base_repository(checkout, deadline, &cancelled)?;
-    let token = tokens
-        .for_owner(&base.server, &base.owner)
+    let (token, account) = tokens
+        .reader(&base.server, &base.owner)
         .ok_or(Error::Origin)?;
+    // Whoever asked could not tell which account this takes.
+    if let Some(refused) = github_calls::pace(Some(account)).refused {
+        *cooldown = Some(refused);
+        return Err(crate::Error::RateLimit { reset: None });
+    }
     let response = crate::graphql(
         "default_branch_checks",
         token,

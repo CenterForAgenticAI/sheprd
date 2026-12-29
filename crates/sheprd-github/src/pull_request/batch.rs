@@ -298,7 +298,7 @@ pub(super) fn read_layers(
             variables.insert(format!("n{index}"), pr.number.into());
             let _ = writeln!(
                 fields,
-                "  p{index}: repository(owner: $o{index}, name: $r{index}) {{ pullRequest(number: $n{index}) {{ stack {{ number baseRefName size {LAYERS} }} }} }}"
+                "  p{index}: repository(owner: $o{index}, name: $r{index}) {{ pullRequest(number: $n{index}) {{ stackEntry {{ position }} stack {{ number baseRefName size {LAYERS} }} }} }}"
             );
             aliases.push((format!("p{index}"), format!("{owner}/{repo}")));
         }
@@ -315,9 +315,17 @@ pub(super) fn read_layers(
         };
         for (pr, answer) in group.iter_mut().zip(answers) {
             let Ok(mut answer) = answer else { continue };
-            let stack = answer["data"]["repository"]["pullRequest"]["stack"].take();
-            if let Ok(Some(stack)) = serde_json::from_value::<Option<super::Stack>>(stack) {
+            let read = &mut answer["data"]["repository"]["pullRequest"];
+            let entry =
+                serde_json::from_value::<Option<super::stack::Entry>>(read["stackEntry"].take());
+            let stack = serde_json::from_value::<Option<super::Stack>>(read["stack"].take());
+            // It may have moved since the first request: its place comes
+            // with the layers, which have to agree on it.
+            if let (Ok(Some(entry)), Ok(Some(stack))) = (entry, stack)
+                && stack.places(pr.number, entry.position)
+            {
                 pr.stack = Some(stack);
+                pr.stack_entry = Some(entry);
             }
         }
     }

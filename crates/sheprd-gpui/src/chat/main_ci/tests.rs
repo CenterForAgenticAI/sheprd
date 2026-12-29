@@ -3,7 +3,6 @@
 use super::{
     COVERED_RUNNING, COVERED_SETTLED, FAILED, LIMIT, MainCi, RUNNING, Reads, SETTLED, summary,
 };
-use sheprd_chat_protocol::github_calls::Pace;
 use sheprd_github::pull_request::{Outcome, branch_fixture};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -162,12 +161,12 @@ fn a_branch_webhooks_report_on_is_read_less_often() {
     let url = &ci.get("/green").unwrap().runs_url;
     let path = url.strip_prefix("https://github.com/").unwrap();
     let repo = path.split_once("/actions").unwrap().0.to_ascii_lowercase();
-    ci.cover(&BTreeSet::from([repo]), Pace::default());
+    ci.cover(&BTreeSet::from([repo]));
     assert!(!ci.due("/running", now + RUNNING));
     assert!(ci.due("/running", now + COVERED_RUNNING));
     assert!(!ci.due("/green", now + SETTLED));
     assert!(ci.due("/green", now + COVERED_SETTLED));
-    ci.cover(&BTreeSet::new(), Pace::default());
+    ci.cover(&BTreeSet::new());
     assert!(ci.due("/running", now + RUNNING));
 }
 

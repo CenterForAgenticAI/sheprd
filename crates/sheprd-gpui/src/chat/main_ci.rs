@@ -7,10 +7,13 @@
 use crate::{SheprdWindow, i18n::fl, notifications::safe_text, shared_reads::Shared};
 use gpui::Context;
 use sheprd_chat_protocol::{
-    github_calls::Pace,
+    github_calls::{self, Pace},
     nudge::{self, Kind, Nudge, Target},
 };
-use sheprd_github::pull_request::{BranchChecks, Outcome};
+use sheprd_github::{
+    Server, Tokens,
+    pull_request::{BranchChecks, Outcome},
+};
 use sheprd_mods::{ChatMainCi, ChatMainCiCheck};
 use std::{
     cell::RefCell,
@@ -88,8 +91,6 @@ pub(crate) struct Reads {
     entries: HashMap<String, Entry>,
     /// Repositories nudges report on now.
     covered: BTreeSet<String>,
-    /// How fast the account's allowance lets the timer go.
-    pace: Pace,
     /// The last nudge taken, as every window passes on each.
     nudged: u64,
     /// Counts the answers, so each window draws those another one read.
@@ -190,6 +191,19 @@ pub(crate) fn json_view(checks: &BranchChecks) -> serde_json::Value {
     })
 }
 
+/// How fast the allowance of the account that reads the repository `url` is
+/// in lets a timer go.
+fn pace(url: &str, tokens: &Tokens) -> Pace {
+    let mut parts = url.split('/').skip(2);
+    let (host, owner) = (parts.next(), parts.next());
+    host.and_then(Server::of_host)
+        .zip(owner)
+        .and_then(|(server, owner)| tokens.reader(&server, owner))
+        .map_or_else(Pace::default, |(_, account)| {
+            github_calls::glance(Some(account))
+        })
+}
+
 /// Whether the GitHub address `url` is in `repo`, as `owner/name`.
 fn of_repository(url: &str, repo: &str) -> bool {
     let mut parts = url
@@ -260,21 +274,25 @@ impl Reads {
         self.entries.get(cwd)?.checks.clone()
     }
 
-    /// Sets the repositories (`owner/name`, lowercase) nudges report on now,
-    /// and how fast the timer may go for the others.
-    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>, pace: Pace) {
+    /// Sets the repositories (`owner/name`, lowercase) nudges report on now.
+    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>) {
         if self.covered != *repos {
             self.covered.clone_from(repos);
         }
-        self.pace = pace;
     }
 
     /// Whether `cwd` is due a read.
     fn due(&self, cwd: &str, now: Instant) -> bool {
+        self.due_at(cwd, Pace::default(), now)
+    }
+
+    /// [`Self::due`] at the pace the allowance of the account that reads
+    /// `cwd`'s repository lets its timer go.
+    fn due_at(&self, cwd: &str, pace: Pace, now: Instant) -> bool {
         self.entries
             .get(cwd)
-            .map_or(self.pace.refused.is_none(), |entry| {
-                entry.due(&self.covered, self.pace, now)
+            .map_or(pace.refused.is_none(), |entry| {
+                entry.due(&self.covered, pace, now)
             })
     }
 
@@ -411,7 +429,13 @@ impl SheprdWindow {
             return;
         };
         let reads = self.main_ci.shared.clone();
-        if !reads.borrow_mut().start(&cwd, Instant::now()) {
+        // Before the first read, which looks itself, its account is unknown.
+        let pace = reads
+            .borrow()
+            .get(&cwd)
+            .map_or_else(Pace::default, |checks| pace(&checks.runs_url, &tokens));
+        let now = Instant::now();
+        if !reads.borrow().due_at(&cwd, pace, now) || !reads.borrow_mut().start(&cwd, now) {
             return;
         }
         cx.spawn(async move |this, cx| {

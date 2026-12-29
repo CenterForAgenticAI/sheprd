@@ -7,7 +7,7 @@
 use crate::{
     SheprdWindow,
     avatars::ProfileAvatars,
-    github::ServerToken,
+    github::{Server, ServerToken},
     i18n::{Localize, fl},
     pr_actions::{
         self, Action, Target,
@@ -18,7 +18,7 @@ use crate::{
 };
 use gpui::{Context, Image};
 use sheprd_chat_protocol::{
-    github_calls::Pace,
+    github_calls::{self, Pace},
     nudge::{self, Nudge},
 };
 use std::{
@@ -66,8 +66,6 @@ pub(crate) struct Reads {
     /// Reads that began before GitHub accepted a request for review, whose
     /// answers may still say the reviewer was not asked.
     outdated: HashSet<String>,
-    /// How fast the account's allowance lets the timer go.
-    pace: Pace,
     /// The last nudge taken, as every window passes on each.
     nudged: u64,
     /// Counts the answers, so each window draws those another one read.
@@ -195,13 +193,11 @@ impl Reads {
             .map_or_else(|| Rc::from([]), |read| read.reviewers.clone())
     }
 
-    /// Sets the repositories (`owner/name`, lowercase) nudges report on now,
-    /// and how fast the timer may go for the others.
-    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>, pace: Pace) {
+    /// Sets the repositories (`owner/name`, lowercase) nudges report on now.
+    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>) {
         if self.covered != *repos {
             self.covered.clone_from(repos);
         }
-        self.pace = pace;
     }
 
     /// Reads the pull request nudge number `seq` is about again soon.
@@ -217,10 +213,16 @@ impl Reads {
     }
 
     fn due(&self, url: &str, now: Instant) -> bool {
+        self.due_at(url, Pace::default(), now)
+    }
+
+    /// [`Self::due`] at the pace the allowance of the account that reads
+    /// `url` lets its timer go.
+    fn due_at(&self, url: &str, pace: Pace, now: Instant) -> bool {
         let key = key(url);
         if self.in_flight.contains(&key)
             || self.in_flight.len() >= MAX_IN_FLIGHT
-            || self.pace.refused.is_some()
+            || pace.refused.is_some()
         {
             return false;
         }
@@ -230,9 +232,9 @@ impl Reads {
             } else if read.nudged {
                 nudge::FLOOR
             } else if nudge::covers_pull(&self.covered, url) {
-                COVERED.mul_f32(self.pace.stretch)
+                COVERED.mul_f32(pace.stretch)
             } else {
-                EVERY.mul_f32(self.pace.stretch)
+                EVERY.mul_f32(pace.stretch)
             };
             now.saturating_duration_since(read.at) >= wait
         })
@@ -329,10 +331,18 @@ impl SheprdWindow {
         else {
             return;
         };
-        let Some(token) = self.rail_token(&target.owner) else {
+        let Some(tokens) = self.pr_tokens() else {
             return;
         };
+        let Some((token, account)) = tokens.reader(&Server::GitHub, &target.owner) else {
+            return;
+        };
+        let pace = github_calls::glance(Some(account));
         let reads = self.rail_reviewers.shared.clone();
+        if !reads.borrow().due_at(&url, pace, Instant::now()) {
+            return;
+        }
+        let token = token.clone();
         reads.borrow_mut().start(&url);
         cx.spawn(async move |this, cx| {
             let found = cx

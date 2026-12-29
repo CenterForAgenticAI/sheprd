@@ -145,7 +145,7 @@ fn a_pull_request_webhooks_report_on_is_read_less_often() {
     let mut open = fixture().unwrap();
     open.merge_state_status = MergeState::Clean;
     pulls.finish(URL, Some(&open), now);
-    pulls.cover(&covered, Pace::default());
+    pulls.cover(&covered);
     assert!(!pulls.due(URL, true, now + EVERY));
     assert!(pulls.due(URL, true, now + COVERED), "should one get lost");
     // No webhook says when GitHub worked out whether it can merge.
@@ -155,7 +155,7 @@ fn a_pull_request_webhooks_report_on_is_read_less_often() {
     // They stopped: back to the timer.
     open.merge_state_status = MergeState::Clean;
     pulls.finish(URL, Some(&open), now);
-    pulls.cover(&BTreeSet::new(), Pace::default());
+    pulls.cover(&BTreeSet::new());
     assert!(pulls.due(URL, true, now + EVERY));
 }
 
@@ -170,13 +170,13 @@ fn a_short_allowance_slows_the_timer_and_a_refusal_stops_it() {
         stretch: 2.,
         refused: None,
     };
-    pulls.cover(&BTreeSet::new(), pace);
-    assert!(!pulls.due(URL, true, now + EVERY));
-    assert!(pulls.due(URL, true, now + EVERY * 2));
+    assert!(!pulls.due_at(URL, true, pace, now + EVERY));
+    assert!(pulls.due_at(URL, true, pace, now + EVERY * 2));
     pace.refused = Some(Duration::from_secs(60));
-    pulls.cover(&BTreeSet::new(), pace);
-    assert!(!pulls.due(URL, true, now + SETTLED));
-    assert!(!pulls.due("https://github.com/o/r/pull/1", false, now));
+    assert!(!pulls.due_at(URL, true, pace, now + SETTLED));
+    assert!(!pulls.due_at("https://github.com/o/r/pull/1", false, pace, now));
+    // Another account still has its own allowance.
+    assert!(pulls.due_at(URL, true, Pace::default(), now + EVERY));
 }
 
 #[test]

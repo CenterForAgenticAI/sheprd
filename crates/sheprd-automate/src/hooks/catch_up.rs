@@ -12,7 +12,10 @@ use crate::{
     github::webhooks,
     logbook::Logbook,
     paths::Paths,
-    store::{Store, hooks::DeliveryRow},
+    store::{
+        Store,
+        hooks::{DeliveryRow, KEEP_SECONDS},
+    },
 };
 use sheprd_chat_protocol::nudge::{self, coverage};
 use sheprd_core_client::agent::Until;
@@ -64,13 +67,16 @@ impl Fetches {
 /// The repositories whose own webhook works: GitHub knows its present URL
 /// and secret, and a signed delivery came within the days the log is kept.
 /// A script's webhook does not count, as it reports only what it filters.
-fn covered(store: &Store) -> crate::Result<Vec<String>> {
+/// The log drops old deliveries only as new ones come, so one that stopped
+/// is told by the time of its last.
+fn covered(store: &Store, now: i64) -> crate::Result<Vec<String>> {
     let mut repos = Vec::new();
     for hook in store.hooks()? {
         if let Some(repo) = hook.repository()
             && hook.github.is_some()
             && !hook.github_pending
-            && store.last_accepted(&hook.path, &hook.name)?.is_some()
+            && let Some((at, _)) = store.last_accepted(&hook.path, &hook.name)?
+            && now.saturating_sub(at) <= KEEP_SECONDS
         {
             repos.push(repo.to_owned());
         }
@@ -195,7 +201,7 @@ impl Keeper {
         };
         let now_ms = u64::try_from(now).unwrap_or_default().saturating_mul(1_000);
         let published = Store::open(&self.paths.database())
-            .and_then(|store| covered(&store))
+            .and_then(|store| covered(&store, now))
             .and_then(|repos| {
                 let dir = nudge::dir_beside(rail);
                 coverage::publish(&dir, repos, now_ms).map_err(crate::Error::io(dir))
@@ -401,16 +407,19 @@ mod tests {
         store
             .record_delivery(&row.path, &row.name, &delivery("refused", 401))
             .unwrap();
-        assert!(covered(&store).unwrap().is_empty());
+        assert!(covered(&store, now).unwrap().is_empty());
         store
             .set_hook_github(&row.path, &row.name, Some(("Org/App", 9)))
             .unwrap();
         // Registered, but nothing signed ever arrived.
-        assert!(covered(&store).unwrap().is_empty());
+        assert!(covered(&store, now).unwrap().is_empty());
         store
             .record_delivery(&row.path, &row.name, &delivery("signed", 202))
             .unwrap();
-        assert_eq!(covered(&store).unwrap(), ["org/app"]);
+        assert_eq!(covered(&store, now).unwrap(), ["org/app"]);
+        // It stopped: its last delivery stays in the log, as none follows.
+        assert_eq!(covered(&store, now + KEEP_SECONDS).unwrap(), ["org/app"]);
+        assert!(covered(&store, now + KEEP_SECONDS + 1).unwrap().is_empty());
         // A script's webhook reports only what its script filters for.
         store.hook("/s/ci.luau", "main-ci", now).unwrap();
         store
@@ -419,7 +428,7 @@ mod tests {
         store
             .record_delivery("/s/ci.luau", "main-ci", &delivery("script", 202))
             .unwrap();
-        assert_eq!(covered(&store).unwrap(), ["org/app"]);
+        assert_eq!(covered(&store, now).unwrap(), ["org/app"]);
     }
 
     #[test]

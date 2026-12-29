@@ -17,7 +17,7 @@ use crate::{
 use gpui::Context;
 use sheprd_chat_protocol::{
     RailAction, RailComponent, RailPanel,
-    github_calls::Pace,
+    github_calls::{self, Pace},
     nudge::{self, Nudge},
 };
 use std::{
@@ -59,8 +59,6 @@ pub(crate) struct RailPulls {
     in_flight: HashSet<String>,
     /// Repositories nudges report on now.
     covered: BTreeSet<String>,
-    /// How fast the account's allowance lets the timer go.
-    pace: Pace,
     /// The last nudge taken, as every window passes on each.
     nudged: u64,
 }
@@ -81,23 +79,27 @@ struct Read {
 }
 
 impl RailPulls {
-    /// Sets the repositories (`owner/name`, lowercase) nudges report on now,
-    /// and how fast the timer may go for the others.
-    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>, pace: Pace) {
+    /// Sets the repositories (`owner/name`, lowercase) nudges report on now.
+    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>) {
         if self.covered != *repos {
             self.covered.clone_from(repos);
         }
-        self.pace = pace;
     }
 
     /// Whether `url` should be read at `now`. One a read found but the
     /// shared store no longer `answered` for, as after a sign-out or an
     /// eviction, is read again after [`DROPPED`] rather than its timer.
     fn due(&self, url: &str, answered: bool, now: Instant) -> bool {
+        self.due_at(url, answered, Pace::default(), now)
+    }
+
+    /// [`Self::due`] at the pace the allowance of the account that reads
+    /// `url` lets its timer go.
+    fn due_at(&self, url: &str, answered: bool, pace: Pace, now: Instant) -> bool {
         let key = key(url);
         if self.in_flight.contains(&key)
             || self.in_flight.len() >= MAX_IN_FLIGHT
-            || self.pace.refused.is_some()
+            || pace.refused.is_some()
         {
             return false;
         }
@@ -106,9 +108,9 @@ impl RailPulls {
                 Some(_) if !answered => DROPPED,
                 None => RETRY,
                 Some(_) if read.nudged => nudge::FLOOR,
-                Some(true) => SETTLED.mul_f32(self.pace.stretch),
+                Some(true) => SETTLED.mul_f32(pace.stretch),
                 Some(false) if !read.undecided && nudge::covers_pull(&self.covered, url) => COVERED,
-                Some(false) => EVERY.mul_f32(self.pace.stretch).min(COVERED),
+                Some(false) => EVERY.mul_f32(pace.stretch).min(COVERED),
             };
             now.saturating_duration_since(read.at) >= wait
         })
@@ -283,6 +285,8 @@ impl SheprdWindow {
             return;
         };
         let now = Instant::now();
+        // Built once, and only when something may be read.
+        let mut tokens = None;
         for url in chat_urls(chat) {
             let answered = self.menu.pr_cache.by_url(&url).is_some();
             if self.menu.pr_cache.has_live(&url)
@@ -290,9 +294,21 @@ impl SheprdWindow {
             {
                 continue;
             }
-            let Some(token) = parts(&url).and_then(|(owner, ..)| self.rail_token(&owner)) else {
+            let Some((owner, ..)) = parts(&url) else {
                 continue;
             };
+            let tokens = tokens.get_or_insert_with(|| self.pr_tokens());
+            let Some((token, account)) = tokens
+                .as_ref()
+                .and_then(|tokens| tokens.reader(&Server::GitHub, &owner))
+            else {
+                continue;
+            };
+            let pace = github_calls::glance(Some(account));
+            if !self.rail_pulls.borrow().due_at(&url, answered, pace, now) {
+                continue;
+            }
+            let token = token.clone();
             let reads = self.rail_pulls.clone();
             reads.borrow_mut().start(&url);
             cx.spawn(async move |this, cx| {

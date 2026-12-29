@@ -359,8 +359,8 @@ fn a_batch_reads_layers_only_of_the_pull_requests_in_a_stack() {
     assert_eq!(stack.verdict(position), Verdict::Unread);
     assert!(!unread.stack_mergeable());
 
-    let answer =
-        |query: &str, variables: serde_json::Value, aliases: &[(String, String)], _: &mut _| {
+    let answer = |position: u64| {
+        move |query: &str, variables: serde_json::Value, aliases: &[(String, String)], _: &mut _| {
             assert_eq!(aliases, [("p0".to_owned(), "example/project".to_owned())]);
             assert_eq!(
                 variables,
@@ -374,13 +374,23 @@ fn a_batch_reads_layers_only_of_the_pull_requests_in_a_stack() {
                 }})
             };
             Ok(vec![Ok(
-                serde_json::json!({"data": {"repository": {"pullRequest": {"stack": {
+                serde_json::json!({"data": {"repository": {"pullRequest": {
+                    "stackEntry": {"position": position}, "stack": {
                     "number": 950, "baseRefName": "main", "size": 3,
                     "entries": {"nodes": [layer(1, 1361), layer(2, 1362), layer(3, 1364)]}
                 }}}}}),
             )])
-        };
-    read_layers(&mut both, answer, &mut None);
+        }
+    };
+    // Layers that place another pull request where it says it is.
+    read_layers(&mut both, answer(2), &mut None);
+    let unread = both[1].1.as_ref().unwrap().as_ref().unwrap();
+    assert!(!unread.stack_mergeable());
+    // It moved since the first request: its new place is taken too.
+    if let Ok(Some(pr)) = &mut both[1].1 {
+        pr.stack_entry.as_mut().unwrap().position = 2;
+    }
+    read_layers(&mut both, answer(3), &mut None);
     let read = both[1].1.as_ref().unwrap().as_ref().unwrap();
     assert_eq!(read.lands(), [1361, 1362, 1364]);
     assert!(read.stack_mergeable());

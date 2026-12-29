@@ -202,6 +202,15 @@ impl Stack {
             && (1..=position).all(|wanted| self.layers.iter().any(|layer| layer.position == wanted))
     }
 
+    /// Whether no layer read contradicts pull request `number` being at
+    /// `position`. One past the layers read is left to
+    /// [`Self::read_through`].
+    pub(super) fn places(&self, number: u64, position: u64) -> bool {
+        self.layers
+            .iter()
+            .all(|layer| (layer.position == position) == (layer.number == number))
+    }
+
     /// Whether some layers were not read.
     pub fn truncated(&self) -> bool {
         self.size > self.layers.len() as u64

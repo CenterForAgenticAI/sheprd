@@ -101,10 +101,7 @@ fn webhooks_replace_the_timer_and_a_review_is_read_at_once() {
     let mut reviewers = Reads::default();
     let now = Instant::now();
     reviewers.finish(URL, Some(Vec::new()), now);
-    reviewers.cover(
-        &BTreeSet::from([pull.repo.to_ascii_lowercase()]),
-        Pace::default(),
-    );
+    reviewers.cover(&BTreeSet::from([pull.repo.to_ascii_lowercase()]));
     assert!(!reviewers.due(URL, now + EVERY));
     assert!(reviewers.due(URL, now + COVERED));
     let review = Nudge::new(&pull.repo, Kind::Review, Target::Pull(pull.number)).unwrap();
