@@ -138,7 +138,7 @@ impl<B: Backend> BrokerEngine<B> {
                     .record("hello", None, Some(client), "ok");
                 Ok(Reply::Hello {
                     protocol: PROTOCOL_VERSION,
-                    broker_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    broker_version: crate::version().to_owned(),
                     boot_id: self.boot_id.clone(),
                 })
             }
