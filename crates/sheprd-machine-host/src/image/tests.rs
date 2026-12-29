@@ -323,3 +323,20 @@ fn a_sparse_copy_keeps_the_data_the_size_and_the_holes() {
     copy_sparse_linux(&from, &to, len).unwrap();
     assert_eq!(fs::metadata(&to).unwrap().len(), len);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_copy_reads_everything_where_the_filesystem_cannot_tell_its_holes() {
+    // procfs refuses to seek to data, as some network filesystems do.
+    let from = Path::new("/proc/version");
+    let held = fs::read(from).unwrap();
+    let source = fs::File::open(from).unwrap();
+    assert_eq!(
+        rustix::fs::seek(&source, rustix::fs::SeekFrom::Data(0)),
+        Err(rustix::io::Errno::INVAL)
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("copy");
+    copy_sparse_linux(from, &to, held.len() as u64).unwrap();
+    assert_eq!(fs::read(&to).unwrap(), held);
+}

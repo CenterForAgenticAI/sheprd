@@ -346,11 +346,29 @@ fn try_reflink_linux(from: &Path, to: &Path) -> Result<bool> {
     }
 }
 
+/// Where `file`, `len` bytes long, next holds data at or after `offset`, and
+/// where that ends. A filesystem that cannot tell, as some network and FUSE
+/// ones cannot, has the rest read as data; one that keeps no holes calls it all data.
+#[cfg(target_os = "linux")]
+fn next_data(file: &fs::File, offset: u64, len: u64) -> rustix::io::Result<Option<(u64, u64)>> {
+    use rustix::{
+        fs::{SeekFrom as Find, seek},
+        io::Errno,
+    };
+    let found = seek(file, Find::Data(offset))
+        .and_then(|start| Ok((start, seek(file, Find::Hole(start))?)));
+    match found {
+        Ok(data) => Ok(Some(data)),
+        Err(Errno::NXIO) => Ok(None),
+        Err(Errno::INVAL | Errno::OPNOTSUPP | Errno::NOSYS) => Ok(Some((offset, len))),
+        Err(errno) => Err(errno),
+    }
+}
+
 /// Copies what `from` holds, asking the filesystem where that is rather than
 /// reading its holes: a disk of many gigabytes may hold a few megabytes.
 #[cfg(target_os = "linux")]
 fn copy_sparse_linux(from: &Path, to: &Path, len: u64) -> Result<()> {
-    use rustix::fs::{SeekFrom as Find, seek};
     use std::os::unix::fs::FileExt as _;
     let read_error = |source| store::read_error(from, source);
     let write_error = |source| store::write_error(to, source);
@@ -360,13 +378,12 @@ fn copy_sparse_linux(from: &Path, to: &Path, len: u64) -> Result<()> {
     let mut buf = vec![0u8; 256 * 1024];
     let mut offset: u64 = 0;
     while offset < len {
-        // A filesystem that keeps no holes calls the whole file data.
-        offset = match seek(&src, Find::Data(offset)) {
-            Ok(start) => start,
-            Err(rustix::io::Errno::NXIO) => break,
+        let (start, end) = match next_data(&src, offset, len) {
+            Ok(Some(data)) => data,
+            Ok(None) => break,
             Err(errno) => return Err(read_error(errno.into())),
         };
-        let end = seek(&src, Find::Hole(offset)).map_err(|errno| read_error(errno.into()))?;
+        offset = start;
         while offset < end {
             let want = usize::try_from(end - offset).map_or(buf.len(), |left| left.min(buf.len()));
             let n = src.read_at(&mut buf[..want], offset).map_err(read_error)?;
