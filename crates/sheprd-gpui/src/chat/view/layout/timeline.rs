@@ -100,6 +100,10 @@ impl ChatLayout for Timeline {
         true
     }
 
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        12. + GUTTER + 10.
+    }
+
     fn composer(&self, parts: ComposerParts, look: &Look<'_>) -> Div {
         let theme = look.theme;
         div()

@@ -11,6 +11,10 @@ use sheprd_chat_protocol::EntryKind;
 pub(super) struct Document;
 
 impl ChatLayout for Document {
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        24.
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         let Some(side) = row.side() else {
             return summary_row(row, look, 10.);

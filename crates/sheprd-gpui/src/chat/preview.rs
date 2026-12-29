@@ -108,6 +108,7 @@ impl Options {
                 | "updates"
                 | "updates-open"
                 | "updates-closed"
+                | "updates-running"
                 | "sign-in"
                 | "sign-in-before"
                 | "sign-in-progress"
@@ -547,6 +548,9 @@ fn install(
         } else {
             updates::entries()
         };
+        if options.case == "updates-running" {
+            updates::run(&mut transcript);
+        }
     }
     if options.case.starts_with("sign-in") {
         sign_in::apply(&mut transcript, &options.case);
