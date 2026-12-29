@@ -1,32 +1,16 @@
 //! Whether another agent runs a chat, so phones list it under that agent
 //! instead of as one more chat for the person to look after.
 
-use sheprd_chat_protocol::{Automatic, EntryKind, Transcript};
+use sheprd_chat_protocol::Transcript;
 
 /// Whether an agent started the chat and wrote every prompt in it so far.
 /// Once the person, or a guest, prompts it, the chat is theirs.
 pub(super) fn managed(transcript: &Transcript) -> bool {
-    // Set before the brief is sent, outlives a truncation, and ends with the
-    // second prompt.
-    if transcript.delegation.is_some() {
-        return true;
-    }
-    // A prompt of the person's may be among those no longer here.
-    if transcript.creator.is_none() || transcript.truncated {
-        return false;
-    }
-    let mut prompts = transcript
-        .entries
-        .iter()
-        .filter_map(|entry| match &entry.kind {
-            EntryKind::User { text, guest, .. } => Some(
-                guest.is_none()
-                    && (transcript.brief(entry.id).is_some() || Automatic::of(text).is_some()),
-            ),
-            _ => None,
-        })
-        .peekable();
-    prompts.peek().is_some() && prompts.all(|agent| agent)
+    // Delegation is known even before the launch prompt arrives.
+    transcript.delegation.is_some()
+        || transcript
+            .agent_prompt_history(transcript.entries.len())
+            .is_some()
 }
 
 #[cfg(test)]
@@ -34,7 +18,7 @@ pub(super) fn managed(transcript: &Transcript) -> bool {
 mod tests {
     use super::*;
     use sheprd_chat_protocol::{
-        Brief, Change, Entry, EntryId,
+        Brief, Change, Entry, EntryId, EntryKind,
         brief::{DelegatedTask, Delegation},
     };
 

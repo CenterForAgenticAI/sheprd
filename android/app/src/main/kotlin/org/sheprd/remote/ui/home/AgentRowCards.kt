@@ -17,6 +17,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +38,7 @@ import org.sheprd.model.RowText
 import org.sheprd.model.TerminalItem
 import org.sheprd.remote.ui.components.SwipeActionsRow
 import org.sheprd.remote.ui.design.ChatAgentRow
+import org.sheprd.remote.ui.design.ChatRowMenu
 import org.sheprd.remote.ui.design.TerminalAgentRow
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.WorkerRow
@@ -216,6 +221,10 @@ internal fun WorkerCard(
     entry: HomeEntry.Worker,
     position: GroupRowShape,
     arrives: Boolean,
+    offline: Boolean,
+    onSelect: () -> Unit,
+    onSummarize: () -> Unit,
+    onOpenWorkspace: () -> Unit,
     onClick: () -> Unit,
     onManageLabels: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -230,16 +239,24 @@ internal fun WorkerCard(
         shape = shape,
         modifier = Modifier.padding(bottom = position.gap),
     ) { actionsModifier ->
-        WorkerRow(
-            item = item,
-            callerTitle = RowText.title(entry.caller),
-            continues = entry.continues,
-            onClick = onClick,
-            onLongClick = onManageLabels,
-            arrives = arrives,
-            shape = shape,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = actionsModifier,
-        )
+        var menuOpen by remember(item.key) { mutableStateOf(false) }
+        Box {
+            WorkerRow(
+                item = item,
+                callerTitle = RowText.title(entry.caller),
+                continues = entry.continues,
+                onClick = onClick,
+                onLongClick = { menuOpen = true },
+                offline = offline,
+                arrives = arrives,
+                shape = shape,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = actionsModifier,
+            )
+            ChatRowMenu(
+                item, menuOpen, { menuOpen = false }, onManageLabels, onToggleFavorite,
+                onSelect, onSummarize, onToggleRead, onOpenWorkspace,
+            )
+        }
     }
 }

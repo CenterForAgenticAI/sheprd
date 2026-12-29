@@ -484,68 +484,86 @@ fun ChatAgentRow(
         }
 
         if (hasMenu) {
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                if (onManageLabels != null) {
-                    ManageLabelsItem { menuOpen = false; onManageLabels() }
-                }
-                if (onToggleFavorite != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (item.favorite) "Remove from Favorites" else "Add to Favorites") },
-                        leadingIcon = {
-                            Icon(
-                                if (item.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                contentDescription = null,
-                                tint = if (item.favorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onToggleFavorite()
-                        },
+            ChatRowMenu(
+                item, menuOpen, { menuOpen = false }, onManageLabels, onToggleFavorite,
+                onSelect, onSummarize, onToggleRead, if (showsWorkspace) onOpenWorkspace else null,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ChatRowMenu(
+    item: ChatItem,
+    expanded: Boolean,
+    dismiss: () -> Unit,
+    onManageLabels: (() -> Unit)?,
+    onToggleFavorite: (() -> Unit)?,
+    onSelect: (() -> Unit)?,
+    onSummarize: (() -> Unit)?,
+    onToggleRead: (() -> Unit)?,
+    onOpenWorkspace: (() -> Unit)?,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = dismiss) {
+        if (onManageLabels != null) {
+            ManageLabelsItem { dismiss(); onManageLabels() }
+        }
+        if (onToggleFavorite != null) {
+            DropdownMenuItem(
+                text = { Text(if (item.favorite) "Remove from Favorites" else "Add to Favorites") },
+                leadingIcon = {
+                    Icon(
+                        if (item.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        contentDescription = null,
+                        tint = if (item.favorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                if (onSelect != null) {
-                    DropdownMenuItem(text = { Text("Select") }, onClick = {
-                        menuOpen = false
-                        onSelect()
-                    })
-                }
-                if (onSummarize != null) {
-                    DropdownMenuItem(
-                        text = { Text("Summarize") },
-                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onSummarize()
-                        },
+                },
+                onClick = {
+                    dismiss()
+                    onToggleFavorite()
+                },
+            )
+        }
+        if (onSelect != null) {
+            DropdownMenuItem(text = { Text("Select") }, onClick = {
+                dismiss()
+                onSelect()
+            })
+        }
+        if (onSummarize != null) {
+            DropdownMenuItem(
+                text = { Text("Summarize") },
+                leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                onClick = {
+                    dismiss()
+                    onSummarize()
+                },
+            )
+        }
+        if (onToggleRead != null) {
+            DropdownMenuItem(
+                text = { Text(if (item.unread) "Mark as Read" else "Mark as Unread") },
+                leadingIcon = {
+                    Icon(
+                        if (item.unread) Icons.Rounded.MarkChatRead else Icons.Rounded.MarkChatUnread,
+                        contentDescription = null,
                     )
-                }
-                if (onToggleRead != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (item.unread) "Mark as Read" else "Mark as Unread") },
-                        leadingIcon = {
-                            Icon(
-                                if (item.unread) Icons.Rounded.MarkChatRead else Icons.Rounded.MarkChatUnread,
-                                contentDescription = null,
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onToggleRead()
-                        },
-                    )
-                }
-                if (showsWorkspace && onOpenWorkspace != null) {
-                    DropdownMenuItem(
-                        text = { Text("Open workspace") },
-                        leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenWorkspace()
-                        },
-                    )
-                }
-            }
+                },
+                onClick = {
+                    dismiss()
+                    onToggleRead()
+                },
+            )
+        }
+        if (onOpenWorkspace != null) {
+            DropdownMenuItem(
+                text = { Text("Open workspace") },
+                leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null) },
+                onClick = {
+                    dismiss()
+                    onOpenWorkspace()
+                },
+            )
         }
     }
 }

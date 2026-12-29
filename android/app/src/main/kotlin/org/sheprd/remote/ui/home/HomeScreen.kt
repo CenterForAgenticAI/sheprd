@@ -77,6 +77,7 @@ import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.nested
+import org.sheprd.model.unreadPanes
 import org.sheprd.model.AgentSort
 import org.sheprd.model.InboxFolder
 import org.sheprd.model.inboxFolder
@@ -304,8 +305,11 @@ fun HomeScreen(
         }
     }
     // Managed agents list under their caller, which answers for them.
-    val filteredChats = remember(scopedChats, settings.unreadOnly) {
-        scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE }.nested().filter { !settings.unreadOnly || it.listsAsUnread }
+    val activeChats = remember(scopedChats) {
+        scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE }.nested()
+    }
+    val filteredChats = remember(activeChats, settings.unreadOnly) {
+        if (settings.unreadOnly) activeChats.filter { it.listsAsUnread } else activeChats
     }
     val filteredAgents = remember(listing.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
         listing.agentTerminals.filter { item ->
@@ -319,9 +323,12 @@ fun HomeScreen(
         AgentSort.organize(settings.agentSort, filteredChats, filteredAgents)
     }
 
-    val unreadCount = remember(listing.chatItems, listing.agentTerminals) {
-        listing.chatItems.filter { it.inboxFolder == InboxFolder.ACTIVE }.nested().count { it.unread } + listing.agentTerminals.count { it.unread }
+    // Mark exactly the panes the menu counts, including a worker shown on
+    // its own when the current filter leaves its caller out.
+    val unreadPanes = remember(activeChats, filteredAgents) {
+        unreadPanes(activeChats, filteredAgents)
     }
+    val unreadCount = unreadPanes.values.sumOf { it.size }
 
     inbox?.let { request ->
         val groups = if (request.folder == InboxFolder.ACTIVE) {
@@ -458,9 +465,7 @@ fun HomeScreen(
                                     leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = {
                                         showFilterMenu = false
-                                        listing.chatItems.filter { it.unread && it.inboxFolder == InboxFolder.ACTIVE }.groupBy { it.computer.device }.forEach { (dev, list) ->
-                                            fleet.setRead(dev, list.map { it.chat.pane }, true)
-                                        }
+                                        unreadPanes.forEach { (device, panes) -> fleet.setRead(device, panes, true) }
                                     },
                                 )
                             }
@@ -805,6 +810,10 @@ fun HomeScreen(
                                             entry = entry,
                                             position = position,
                                             arrives = entry.key in arriving,
+                                            offline = entry.item.computer.device in offlineDevices,
+                                            onSelect = { inbox = InboxRequest(InboxFolder.ACTIVE, entry.item.key) },
+                                            onSummarize = { fleet.summarizeChat(entry.item.key) },
+                                            onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(entry.item.computer.device, entry.item.workspace.id)) },
                                             onClick = { onOpenChat(entry.item.key, entry.item.chat.title) },
                                             onManageLabels = { manageLabels(HomeRow.Chat(entry.item)) },
                                             onToggleFavorite = { fleet.setFavorite(entry.item.key, !entry.item.favorite) },

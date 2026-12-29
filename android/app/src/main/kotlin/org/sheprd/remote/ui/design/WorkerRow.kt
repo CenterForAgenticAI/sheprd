@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatRowStatus
 import org.sheprd.model.RowText
+import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.components.MachineStatusBadge
 import org.sheprd.remote.ui.components.rememberRowMarkdown
 import kotlin.math.roundToInt
 
@@ -69,6 +71,7 @@ fun WorkerRow(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     arrives: Boolean = false,
+    offline: Boolean = false,
     shape: Shape = MaterialTheme.shapes.medium,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
 ) {
@@ -81,6 +84,7 @@ fun WorkerRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        if (offline) MachineStatusBadge(MachineLinkState.OFFLINE)
         StatusLine(item.chat, Modifier.atMost(STATUS_SHARE), read = ChatRowStatus::worker)
     }
 }
