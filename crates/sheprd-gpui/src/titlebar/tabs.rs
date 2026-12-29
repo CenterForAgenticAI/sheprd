@@ -130,7 +130,22 @@ impl SheprdWindow {
             .when_some(self.sidebar_slide.cover, |header, cover| {
                 header.w(px(cover.upper))
             })
-            .bg(self.fill().panel(self.theme.sidebar_background()))
+            .map(|header| {
+                let chrome = self.fill().panel(self.theme.sidebar_background());
+                // The translucent card fills the step behind the controls.
+                match self.sidebar_slide.cover {
+                    Some(cover) if self.fill().translucent() => header.relative().child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .h_full()
+                            .w(px(cover.edge))
+                            .bg(chrome),
+                    ),
+                    _ => header.bg(chrome),
+                }
+            })
             .child(div().flex_none().w(px(LEADING)).h_full())
             .when(self.sidebar_header_has_toggle(window), |header| {
                 header.child(self.sidebar_toggle(cx))

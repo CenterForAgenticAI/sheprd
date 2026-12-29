@@ -127,3 +127,33 @@ fn other_layouts_slide_their_sidebar_as_before(cx: &mut TestAppContext) {
         assert_eq!(cx.debug_bounds("stepped-card").is_some(), covered, "{mode}");
     }
 }
+
+#[gpui::test]
+fn translucent_card_has_no_rectangular_fill_under_its_top_inset(cx: &mut TestAppContext) {
+    let (view, cx) = layouts::strip(cx, TabLayoutMode::Stepped);
+    assert!(cx.debug_bounds("stepped-background").is_none());
+    view.update(cx, |view, cx| {
+        view.config.backdrop.opacity = 0.5;
+        cx.notify();
+    });
+    for shown in [None, Some(0.5), Some(0.)] {
+        hold(&view, shown, cx);
+        let frame = cx.debug_bounds("stepped-card").unwrap();
+        assert!(cx.debug_bounds("stepped-background").is_some());
+        let strip = cx.debug_bounds("tab-scroller").unwrap();
+        // The two shaped paths supply the only background here. A strip
+        // quad or a margin quad would darken the inset a second time.
+        let sample = point(strip.center().x, frame.top() + px(2.));
+        cx.update(|window, _| {
+            let sample = sample.scale(window.scale_factor());
+            assert!(
+                !window.painted_quads().iter().any(|quad| {
+                    quad.bounds.contains(&sample)
+                        && quad.content_mask.bounds.contains(&sample)
+                        && quad.background.as_solid().is_some_and(|color| color.a > 0.)
+                }),
+                "{shown:?}"
+            );
+        });
+    }
+}

@@ -415,7 +415,7 @@ impl SheprdWindow {
             .flex_none()
             .relative()
             .child(crate::tour::probe_union(&self.tour.anchors.tabs))
-            .bg(self.fill().panel(self.strip_ground()))
+            .bg(self.group_fill(self.strip_ground()))
             .text_color(rgb(self.theme.foreground))
             .when(self.tab_drag_in(slot.id), |strip| {
                 strip.child(self.tab_drag_listeners(cx))
@@ -840,7 +840,7 @@ impl SheprdWindow {
                 .min_h_0()
                 .map(|content| self.cover_content(slot, content))
                 .child(body),
-            self.fill().ground(),
+            self.group_fill(self.theme.background),
         );
         let body = self.content_card(slot, body, strip_side);
         let column = div()
@@ -931,9 +931,9 @@ impl SheprdWindow {
                 div()
                     .flex_none()
                     .h(px(self.tab_strip_height()))
-                    .bg(self.fill().panel(self.strip_ground())),
+                    .bg(self.group_fill(self.strip_ground())),
             )
-            .child(div().flex_1().bg(self.fill().ground()))
+            .child(div().flex_1().bg(self.group_fill(self.theme.background)))
             .into_any_element()
     }
 }

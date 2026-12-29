@@ -18,6 +18,7 @@ use crate::{
     titlebar::Ends,
 };
 use gpui::{prelude::*, *};
+use std::{cell::Cell, rc::Rc};
 
 /// Room between the last control and the card's step.
 const CONTROLS_END: f32 = 4.;
@@ -42,6 +43,16 @@ impl SheprdWindow {
         match self.card_shape() {
             Some(_) if !self.hosted => Pace::Glide,
             _ => Pace::Brisk,
+        }
+    }
+
+    /// The card paints its shaped background once under every group when
+    /// translucent. Rectangular strip and body fills would stack over it.
+    pub(super) fn group_fill(&self, color: u32) -> Hsla {
+        if self.card_shape().is_some() && self.fill().translucent() {
+            transparent_black()
+        } else {
+            self.fill().panel(color)
         }
     }
 
@@ -201,7 +212,7 @@ impl SheprdWindow {
         leading
             .relative()
             .pr(px(CONTROLS_END))
-            .bg(self.fill().panel(self.theme.sidebar_background()))
+            .bg(self.group_fill(self.theme.sidebar_background()))
             .child(
                 canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
                     .absolute()
@@ -251,11 +262,16 @@ impl SheprdWindow {
         }
     }
 
-    /// The card's edge and the chrome around it, painted over what it holds.
-    /// `merged` says the strips stand in for the header, with the window's
-    /// controls beside them for the card to step around.
-    pub(in crate::window) fn card_frame(&self, merged: bool) -> Option<AnyElement> {
-        let shape = self.card_shape()?;
+    /// The frame measures the card after the controls during prepaint.
+    /// A translucent background uses that same shape before either the
+    /// sidebar or the groups paint, since the step can cross the sidebar.
+    pub(in crate::window) fn card_layers(
+        &self,
+        merged: bool,
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
+        let Some(shape) = self.card_shape() else {
+            return (None, None);
+        };
         let theme = &self.theme;
         let chrome = theme.sidebar_background();
         let colors = Colors {
@@ -267,9 +283,14 @@ impl SheprdWindow {
         let cover = self.sidebar_slide.cover;
         let row = self.tab_strip_height();
         let (lead, rtl) = (self.area_lead(), crate::direction::is_rtl());
-        Some(
+        let measured = self
+            .fill()
+            .translucent()
+            .then(|| Rc::new(Cell::new(None::<(Bounds<Pixels>, SteppedCard)>)));
+        let background = measured.clone().map(|measured| {
+            let pages_under = self.pages_under();
             div()
-                .debug_selector(|| "stepped-card".into())
+                .debug_selector(|| "stepped-background".into())
                 .absolute()
                 .top_0()
                 .left_0()
@@ -277,42 +298,64 @@ impl SheprdWindow {
                 .child(
                     canvas(
                         |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            let left = f32::from(bounds.left());
-                            let top = f32::from(bounds.top());
-                            let (before, after) = if rtl {
-                                (shape.inset, lead)
-                            } else {
-                                (lead, shape.inset)
-                            };
-                            let edge = left + cover.map_or(before, |cover| -cover.reach());
-                            let step = match cover {
-                                Some(cover) => merged.then_some(Step {
-                                    right: left - cover.column + cover.controls,
-                                    bottom: top + row,
-                                    reach: cover.controls - cover.rest,
-                                }),
-                                None => controls.get().map(|controls| Step {
-                                    right: f32::from(controls.right()),
-                                    bottom: f32::from(controls.bottom()),
-                                    reach: f32::from(controls.right()) - edge,
-                                }),
-                            };
-                            SteppedCard {
-                                left: edge,
-                                // Below a header, the header is the chrome.
-                                top: top + if merged { shape.inset } else { 0. },
-                                right: f32::from(bounds.right()) - after,
-                                bottom: f32::from(bounds.bottom()) - shape.inset,
-                                radius: shape.radius,
-                                step,
+                        move |_, _, window, _| {
+                            if let Some((bounds, card)) = measured.get() {
+                                card.paint_background(bounds, colors, &pages_under, window);
                             }
-                            .paint(bounds, colors, window);
                         },
                     )
                     .size_full(),
                 )
-                .into_any_element(),
-        )
+                .into_any_element()
+        });
+        let frame = div()
+            .debug_selector(|| "stepped-card".into())
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        let left = f32::from(bounds.left());
+                        let top = f32::from(bounds.top());
+                        let (before, after) = if rtl {
+                            (shape.inset, lead)
+                        } else {
+                            (lead, shape.inset)
+                        };
+                        let edge = left + cover.map_or(before, |cover| -cover.reach());
+                        let step = match cover {
+                            Some(cover) => merged.then_some(Step {
+                                right: left - cover.column + cover.controls,
+                                bottom: top + row,
+                                reach: cover.controls - cover.rest,
+                            }),
+                            None => controls.get().map(|controls| Step {
+                                right: f32::from(controls.right()),
+                                bottom: f32::from(controls.bottom()),
+                                reach: f32::from(controls.right()) - edge,
+                            }),
+                        };
+                        let card = SteppedCard {
+                            left: edge,
+                            // Below a header, the header is the chrome.
+                            top: top + if merged { shape.inset } else { 0. },
+                            right: f32::from(bounds.right()) - after,
+                            bottom: f32::from(bounds.bottom()) - shape.inset,
+                            radius: shape.radius,
+                            step,
+                        };
+                        if let Some(measured) = measured {
+                            measured.set(Some((bounds, card)));
+                        }
+                        card
+                    },
+                    move |bounds, card, window, _| card.paint(bounds, colors, window),
+                )
+                .size_full(),
+            )
+            .into_any_element();
+        (background, Some(frame))
     }
 }

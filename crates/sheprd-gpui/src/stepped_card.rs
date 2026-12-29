@@ -158,11 +158,10 @@ impl SteppedCard {
         corners
     }
 
-    /// The hairline along the card's edge.
-    fn line(&self) -> Option<Path> {
+    /// Use exactly the same outline for the fill, its complement and the hairline.
+    fn outline(&self, mut path: PathBuilder) -> Option<Path> {
         let corners = self.corners();
         let first = corners.first()?;
-        let mut path = PathBuilder::stroke(px(LINE));
         path.move_to(at(first.from));
         for corner in &corners {
             let (a, b) = corner.handles();
@@ -171,6 +170,47 @@ impl SteppedCard {
         }
         path.close();
         path.build().ok()
+    }
+
+    /// GPUI fills paths even-odd, so the card cuts a hole out of the chrome.
+    /// Include the part of the sidebar the card has already crossed.
+    fn surroundings(&self, around: Bounds<Pixels>) -> Option<Path> {
+        let left = around.left().min(px(self.left));
+        let mut path = PathBuilder::fill();
+        path.move_to(point(left, around.top()));
+        path.line_to(point(left, around.bottom()));
+        path.line_to(around.bottom_right());
+        path.line_to(around.top_right());
+        path.close();
+        self.outline(path)
+    }
+
+    /// A translucent card owns both backgrounds. Paint them before the
+    /// content, leaving any native pages below the window uncovered.
+    pub(crate) fn paint_background(
+        &self,
+        around: Bounds<Pixels>,
+        colors: Colors,
+        pages_under: &impl Fn(Bounds<Pixels>) -> Option<Vec<Bounds<Pixels>>>,
+        window: &mut Window,
+    ) {
+        if let Some(chrome) = self.surroundings(around) {
+            window.paint_path(chrome, colors.chrome);
+        }
+        let Some(ground) = self.outline(PathBuilder::fill()) else {
+            return;
+        };
+        let bounds = Bounds::from_corners(at((self.left, self.top)), at((self.right, self.bottom)));
+        match pages_under(bounds) {
+            None => window.paint_path(ground, colors.ground),
+            Some(pieces) => {
+                for bounds in pieces {
+                    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                        window.paint_path(ground.clone(), colors.ground);
+                    });
+                }
+            }
+        }
     }
 
     /// The straight bands of `around` outside the card. The step's own room
@@ -197,6 +237,15 @@ impl SteppedCard {
     /// then its edge. Call it after the card's content has painted, so its
     /// corners trim what the card holds.
     pub(crate) fn paint(&self, around: Bounds<Pixels>, colors: Colors, window: &mut Window) {
+        if colors.chrome.a == 1. {
+            self.trim(around, colors, window);
+        }
+        if let Some(line) = self.outline(PathBuilder::stroke(px(LINE))) {
+            window.paint_path(line, colors.line);
+        }
+    }
+
+    fn trim(&self, around: Bounds<Pixels>, colors: Colors, window: &mut Window) {
         for band in self.margins(around) {
             window.paint_quad(fill(band, colors.chrome));
         }
@@ -209,9 +258,6 @@ impl SteppedCard {
                 };
                 window.paint_path(wedge, color);
             }
-        }
-        if let Some(line) = self.line() {
-            window.paint_path(line, colors.line);
         }
     }
 }

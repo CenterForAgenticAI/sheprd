@@ -37,6 +37,7 @@ impl SheprdWindow {
         });
         let drag_view = cx.entity().downgrade();
         let prompt = self.render_tailscale_prompt(cx);
+        let (background, frame) = self.card_layers(merged);
         div()
             .debug_selector(|| "window-body".into())
             // The sidebar leads, on the right in a right-to-left language; the
@@ -57,6 +58,7 @@ impl SheprdWindow {
                 });
                 style
             })
+            .children(background)
             .children(sidebar)
             .child(
                 div()
@@ -79,7 +81,7 @@ impl SheprdWindow {
                             .min_h_0()
                             .map(|area| self.card_room(area))
                             .child(content)
-                            .children(self.card_frame(merged))
+                            .children(frame)
                             .children(prompt),
                     )
                     .children(
