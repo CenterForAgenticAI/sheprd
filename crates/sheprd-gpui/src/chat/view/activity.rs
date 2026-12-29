@@ -20,6 +20,8 @@ pub(super) enum State {
     Completed,
     Exited,
     Failed,
+    /// Its process stopped while idle; returning to the chat starts it.
+    Frozen,
     Idle,
     Starting,
     Stopped,
@@ -37,6 +39,7 @@ impl State {
             _ if needs_input => Self::Waiting,
             Status::Starting => Self::Starting,
             Status::Working => Self::Working,
+            Status::Idle if transcript.asleep => Self::Frozen,
             Status::Idle => Self::after_turn(transcript),
         }
     }
@@ -66,6 +69,7 @@ impl State {
         match self {
             Self::Completed => fl!("chat-activity-completed"),
             Self::Failed => fl!("chat-status-failed"),
+            Self::Frozen => fl!("chat-status-frozen"),
             Self::Stopped => fl!("chat-activity-stopped"),
             Self::Waiting => fl!("chat-needs-input"),
             Self::Exited | Self::Idle | Self::Starting | Self::Working => status_text(transcript),
@@ -79,7 +83,7 @@ impl State {
             Self::Exited | Self::Failed => Some("icons/error.svg"),
             Self::Stopped => Some("icons/close.svg"),
             Self::Waiting => Some(super::working::WAITING_ICON),
-            Self::Idle | Self::Starting | Self::Working => None,
+            Self::Frozen | Self::Idle | Self::Starting | Self::Working => None,
         }
     }
 
@@ -88,7 +92,7 @@ impl State {
         match self {
             Self::Completed | Self::Idle => hues.green,
             Self::Exited | Self::Failed => hues.red,
-            Self::Starting => theme.muted,
+            Self::Frozen | Self::Starting => theme.muted,
             Self::Stopped => theme.subtext(),
             Self::Waiting => hues.yellow,
             Self::Working => hues.blue,

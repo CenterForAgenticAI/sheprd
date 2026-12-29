@@ -33,3 +33,30 @@ fn a_row_dates_the_chat_by_its_latest_turn() {
     transcript.entries.push(turn(4, None));
     assert_eq!(transcript.last_turn_ended_ms(), None);
 }
+
+#[test]
+fn an_update_is_never_a_rows_prompt() {
+    use crate::hub::chat::{first_prompt, last_prompt};
+    let user = |id, text: String| Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            text,
+            files: 0,
+            note: None,
+            guest: None,
+        },
+    };
+    let update = format!(
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check failed.",
+        sheprd_chat_protocol::Automatic::PullRequests.header()
+    );
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![
+        user(1, update.clone()),
+        user(2, "Fix the login".into()),
+        user(3, "Now the logout".into()),
+        user(4, update),
+    ];
+    assert_eq!(first_prompt(&transcript).as_deref(), Some("Fix the login"));
+    assert_eq!(last_prompt(&transcript).as_deref(), Some("Now the logout"));
+}

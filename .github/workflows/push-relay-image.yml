@@ -45,7 +45,7 @@ permissions: {}
 
 concurrency:
   group: push-relay-image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Pull requests: build and check both architectures; nothing is pushed,

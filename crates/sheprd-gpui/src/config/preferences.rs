@@ -63,6 +63,8 @@ pub(crate) enum Preference {
     ChatUsageSuggestions(bool),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
     ChatWrapCode(bool),
+    /// `[chat] sleep_after`: idle minutes before an agent sleeps.
+    ChatSleepAfter(u32),
     /// `[chat] wizz_shake`: how far a wizz shakes the chat, in percent.
     ChatWizzShake(u8),
     ConfirmCloseTab(bool),
@@ -75,8 +77,13 @@ pub(crate) enum Preference {
     AutoPull(bool),
     /// `[teleport] auto_moves`: whether worktrees may move by themselves.
     TeleportAutoMoves(bool),
-    /// `[teleport] auto_move_hosts`: the endpoint IDs they may move to.
-    TeleportAutoMoveHosts(Vec<String>),
+    /// `[teleport] auto_move_allowed_hosts` and `auto_move_refused_hosts`: whether
+    /// they may move to the endpoint `id`. `known` is what the window has.
+    TeleportAutoMoveHost {
+        id: String,
+        allowed: bool,
+        known: TeleportConfig,
+    },
     ShowSystemLoad(bool),
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
@@ -86,6 +93,8 @@ pub(crate) enum Preference {
     /// `sidebar_load`: each host's load in the Moonframe sidebar, compact or detailed.
     SidebarLoad(status_bar::Detail),
     AgentCheckpoints(bool),
+    /// `keep_running`: whether the app is started again when it is not running.
+    KeepRunning(bool),
     ShowListeningPorts(bool),
     /// `open_links_in`: whether web links open in the system browser or a Sheprd browser tab.
     OpenLinksIn(LinkTarget),
@@ -357,6 +366,10 @@ impl Config {
                     (Some("chat"), "usage_suggestions", Some(value.into()))
                 }
                 Preference::ChatWrapCode(value) => (Some("chat"), "wrap_code", Some(value.into())),
+                Preference::ChatSleepAfter(value) => {
+                    chat::check_sleep_after(value)?;
+                    (Some("chat"), "sleep_after", Some(i64::from(value).into()))
+                }
                 Preference::ChatWizzShake(value) => {
                     chat::check_wizz_shake(value)?;
                     (Some("chat"), "wizz_shake", Some(i64::from(value).into()))
@@ -380,11 +393,15 @@ impl Config {
                 Preference::TeleportAutoMoves(value) => {
                     (Some("teleport"), "auto_moves", Some(value.into()))
                 }
-                Preference::TeleportAutoMoveHosts(hosts) => (
-                    Some("teleport"),
-                    "auto_move_hosts",
-                    Some(toml_edit::Value::Array(hosts.into_iter().collect())),
-                ),
+                Preference::TeleportAutoMoveHost { id, allowed, known } => {
+                    let teleport = document
+                        .entry("teleport")
+                        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+                        .as_table_like_mut()
+                        .ok_or(crate::herdr_settings::Error::Table("teleport"))?;
+                    known.write_answer(teleport, &id, allowed);
+                    return write_config(path, &document.to_string());
+                }
                 Preference::ShowSystemLoad(value) => (None, "show_system_load", Some(value.into())),
                 Preference::ShowNetworkQuality(value) => {
                     (None, "show_network_quality", Some(value.into()))
@@ -403,6 +420,7 @@ impl Config {
                 Preference::AgentCheckpoints(value) => {
                     (None, "agent_checkpoints", Some(value.into()))
                 }
+                Preference::KeepRunning(value) => (None, "keep_running", Some(value.into())),
                 Preference::ShowListeningPorts(value) => {
                     (None, "show_listening_ports", Some(value.into()))
                 }
@@ -423,9 +441,11 @@ impl Config {
                 Preference::ShowChangesPanel(value) => {
                     (None, "show_changes_panel", Some(value.into()))
                 }
-                Preference::TerminalBackend(value) => {
-                    (None, "terminal_backend", Some(value.name().into()))
-                }
+                Preference::TerminalBackend(value) => (
+                    None,
+                    "terminal_backend",
+                    Some(sheprd_backend::SavedBackend::name(value).into()),
+                ),
                 Preference::Herdr2Scrollback(lines) => {
                     (None, "herdr_2_scrollback", Some(i64::from(lines).into()))
                 }

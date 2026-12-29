@@ -124,6 +124,10 @@ pub(super) fn serve(
 /// Requests answered at once, without parking.
 fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut App) {
     let response = match op {
+        WorkOp::Chat { .. } => Response::error(
+            ErrorCode::InvalidRequest,
+            "A chat started on this computer is asked for as a chat request",
+        ),
         WorkOp::Tabs {}
         | WorkOp::CloseFinishedTabs { .. }
         | WorkOp::ClosedList { .. }
@@ -308,7 +312,18 @@ pub(super) fn find<'a, 'b>(
     caller: impl Into<Source<'b>>,
 ) -> Result<Found<'a>, Response> {
     let caller = match caller.into() {
-        Source::Local(caller) => caller,
+        Source::Local(caller) => {
+            // A chat asked for from another host names its caller by the
+            // terminal's key there, never by an ID that repeats across hosts.
+            if let Some((host @ crate::core_terminals::Host::Remote(_), terminal)) = caller
+                .pane_id
+                .as_deref()
+                .and_then(crate::chat::core_pane::parse_key)
+            {
+                return on_host(view, &host, &terminal);
+            }
+            caller
+        }
         Source::Remote {
             index,
             scope,
@@ -406,6 +421,32 @@ pub(super) fn find<'a, 'b>(
         workspace: session,
         herdr: Some(Herdr { snapshot }),
     })
+}
+
+/// The app-kept workspace of the tab holding `terminal` of a remote core.
+fn on_host<'a>(
+    view: &'a SheprdWindow,
+    host: &crate::core_terminals::Host,
+    terminal: &sheprd_backend::TerminalId,
+) -> Result<Found<'a>, Response> {
+    let placed = view
+        .core_terminals
+        .chat_tab_on(host, terminal)
+        .and_then(|tab| view.core_terminals.tab_workspace(tab));
+    placed
+        .and_then(|(scope, workspace)| {
+            let index = view
+                .endpoints
+                .iter()
+                .position(|endpoint| crate::browser::scope(endpoint) == *scope)?;
+            let workspace = view.sessions(index).core?.workspace(workspace).cloned()?;
+            Some(Found {
+                index,
+                workspace,
+                herdr: None,
+            })
+        })
+        .ok_or_else(|| not_found("The caller's workspace is no longer kept"))
 }
 
 /// The caller's workspace ID, when it is on the window's selected host:

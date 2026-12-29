@@ -86,7 +86,15 @@ impl Store {
 
     /// The store for a feature's credential, from its own plaintext opt-in.
     pub const fn for_policy(allow_plaintext: bool) -> Self {
-        Self::choose(allow_plaintext && OPT_IN, KEYRING, FILE_DEFAULT)
+        Self::for_owner(allow_plaintext, RELEASE_BUILD)
+    }
+
+    /// The same for an app of its own using this crate, which knows whether
+    /// it is `signed`: `RELEASE_BUILD` tells only of Sheprd's builds.
+    pub const fn for_owner(allow_plaintext: bool, signed: bool) -> Self {
+        let mac = cfg!(target_os = "macos");
+        let keyring = (mac && signed) || cfg!(target_os = "linux") || cfg!(windows);
+        Self::choose(allow_plaintext && OPT_IN, keyring, mac && !signed)
     }
 }
 

@@ -19,7 +19,7 @@ When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
 `relay-agent` on macOS, and `build-macos` to runners with every label in it.
 `CI_LINUX_ARM_RUNNER` does the same for the `checks` and `relay-agent` legs on
 `ubuntu-24.04-arm`, for example with
-`["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs, and
+`["self-hosted", "Linux", "ARM64"]`, on any of our ARM64 Ubuntu 24.04 VMs, and
 `CI_LINUX_RUNNER` for the x86_64 `ubuntu-24.04` legs, for example with
 `["self-hosted", "Linux", "X64", "mf-linux"]`: Ubuntu 24.04 libvirt VMs with
 8 vCPU and 16 GB each, on two Linux hosts, shared with moonframehq/moonframe.
@@ -30,7 +30,7 @@ their labels, so a job may wait a few seconds for one to wake (see
 GitHub-hosted `ubuntu-24.04` runners: they take seconds to a few minutes, need no warm `target/`
 directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
 on the small self-hosted Linux VM pool (stalling every downstream job on
-`commits` and delaying mergeability on `checks-passed`). All three runner
+`commits` and delaying mergeability on `checks-passed`). All these runner
 variables follow one rule, members' code only:
 
 | Run | macOS runner |
@@ -76,8 +76,13 @@ instrumentation APKs and runs them on an accelerated x86_64 emulator. It
 doesn't need Gradle or Maven Central. Release builds, signing and Google
 Play uploads stay on GitHub-hosted Ubuntu.
 
-A members' pull request runs its Linux checks on ARM64 rather than x86_64,
-so they land on our VMs too; x86_64 Linux runs on main.
+A members' pull request runs one pair of Linux checks, on our VMs too, while
+`main` runs a pair on each architecture. `CI_LINUX_PR_RUNNER`, set to
+`["self-hosted", "Linux"]`, lets a pull request's pair take whichever Linux
+VM is free, ARM64 or x86_64, so it holds up `main`'s ARM64 legs less. The checks
+keep `ubuntu-24.04-arm` in their names wherever they run. Without the
+variable they follow `CI_LINUX_ARM_RUNNER`. The scaler wakes an x86_64 VM for
+such a job, as it has every label the job asks for.
 Windows, hosted and the slowest platform, runs on a pull request only
 for what a Windows build reads (`scripts/ci-scope.py`).
 

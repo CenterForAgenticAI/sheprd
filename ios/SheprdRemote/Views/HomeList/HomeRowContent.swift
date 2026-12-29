@@ -27,6 +27,8 @@ final class HomeRowContent {
         var line: ChatStatusLine?
         var drafted = false
         var trailing = Trailing.none
+        /// The update that woke the agent last, on a line over the preview.
+        var update: UpdateDigest?
         /// The symbol starting the preview line.
         var symbol: String?
         /// The preview text shown below the title.
@@ -172,7 +174,7 @@ final class HomeRowContent {
         var face = Face(
             title: title, unread: item.unread, rail: (line.rail ?? .idle).unreadRail(unread: item.unread),
             dashedRail: item.unread && line.dashedRail, line: line,
-            drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
+            drafted: item.drafted, trailing: trailing, update: RowText.update(of: item), symbol: symbol, detail: detail, place: place,
             hostname: item.computer.name, offline: offline, detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
         )
         luau?.bind(&face, terminal: false)
@@ -218,6 +220,7 @@ final class HomeRowContent {
         if case .time = face.trailing, let lastAnswer {
             words.append(String(localized: "Last answered \(lastAnswer.formatted(.relative(presentation: .named)))"))
         }
+        if let update = face.update { words.append(update.text) }
         words.append(face.markdown ? RowMarkdown.plain(face.detail) : String(localized: "Terminal: \(face.detail)"))
         if let place = face.place { words.append(place.text) }
         if let hostname = face.hostname { words.append(hostname) }
@@ -257,6 +260,23 @@ final class HomeRowContent {
         let place = NSAttributedString(string: workspace?.text ?? "", attributes: [.font: style.caption, .foregroundColor: ink])
         strings = (ObjectIdentifier(style), title, detail, place)
         return (title, detail, place)
+    }
+
+    /// The update's line: its mark in color, its words dimmed unless it failed.
+    func updateText(_ style: HomeRowStyle) -> NSAttributedString? {
+        guard let update = face.update else { return nil }
+        let color = UIColor(update.color)
+        let line = NSMutableAttributedString()
+        if let image = style.art.symbol(update.symbol, font: style.footnote) {
+            line.append(NSAttributedString(attachment: NSTextAttachment(image: image.withTintColor(color))))
+            line.append(NSAttributedString(string: " "))
+        }
+        line.append(NSAttributedString(string: update.text))
+        line.addAttributes(
+            [.font: style.footnote, .foregroundColor: update.mark == .failed ? color : .secondaryLabel],
+            range: NSRange(location: 0, length: line.length)
+        )
+        return line
     }
 
     /// The last answer time or terminal status.
@@ -308,6 +328,7 @@ struct HomeRowLayout {
     /// The status line's glyph and words, empty without one.
     var glyph = CGRect.zero
     var status = CGRect.zero
+    var update = CGRect.zero
     var detail = CGRect.zero
     var place = CGRect.zero
     var hostname = CGRect.zero
@@ -343,6 +364,7 @@ struct HomeRowLayout {
         let titleHeight = TextMeasure.height(text.title, width: titleWidth, lines: style.titleLines)
 
         let detailHeight = TextMeasure.height(text.detail, width: available, lines: style.detailLines)
+        let updateHeight = face.update == nil ? 0 : ceil(style.footnote.lineHeight) + HomeRowStyle.lineGap
         let footer = HomeRowFooter(face, workspace: text.place, style: style, width: available, terminalWidth: face.line == nil ? timeWidth : 0)
 
         // Tags wrap under the footer (or preview when no footer shows).
@@ -364,7 +386,7 @@ struct HomeRowLayout {
 
         let buttonSize: CGSize = face.line?.action.map { style.buttonSize($0.title, prominent: false, width: .greatestFiniteMagnitude) } ?? .zero
 
-        var column = titleHeight + HomeRowStyle.lineGap + detailHeight
+        var column = titleHeight + HomeRowStyle.lineGap + updateHeight + detailHeight
         if footer.height > 0 { column += HomeRowStyle.lineGap + 1 + footer.height }
         if tagsHeight > 0 { column += HomeRowStyle.lineGap + 2 + tagsHeight }
         if buttonSize.height > 0 { column += HomeRowStyle.buttonGap + buttonSize.height }
@@ -400,7 +422,9 @@ struct HomeRowLayout {
             x -= draftSize.width
             draft = CGRect(x: x, y: round(top + (style.title.lineHeight - draftSize.height) / 2), width: draftSize.width, height: draftSize.height)
         }
-        let detailY = top + titleHeight + HomeRowStyle.lineGap
+        let updateY = top + titleHeight + HomeRowStyle.lineGap
+        if face.update != nil { update = CGRect(x: textX, y: updateY, width: available, height: updateHeight - HomeRowStyle.lineGap) }
+        let detailY = updateY + updateHeight
         detail = CGRect(x: textX, y: detailY, width: available, height: detailHeight)
         var cursorY = detail.maxY
         if footer.height > 0 {

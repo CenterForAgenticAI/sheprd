@@ -22,6 +22,7 @@ mod effects;
 mod embeds;
 mod entries;
 mod files;
+mod gif;
 pub(super) mod guest;
 mod header;
 mod history;
@@ -365,6 +366,7 @@ impl SheprdWindow {
             self.chat_scroll_area(chat, entries, cx).into_any_element()
         };
         let focus_pane = pane_id.clone();
+        let wake_pane = pane_id.clone();
         let key_pane = pane_id.clone();
         let capture_pane = pane_id.clone();
         let move_pane = pane_id.clone();
@@ -425,6 +427,12 @@ impl SheprdWindow {
                     this.focus_chat(&focus_pane, window, cx);
                 }),
             )
+            // Before a card or button inside takes the click.
+            .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, _, _| {
+                if let Some(pane) = this.chats.pane_mut(&wake_pane) {
+                    pane.session.returned();
+                }
+            }))
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -816,7 +824,11 @@ impl SheprdWindow {
         let usage = (rail_fits && (chat.input() != ChatInput::Composer))
             .then(|| self.render_chat_usage(chat))
             .flatten();
-        let rail = self.render_chat_rail_controls(chat, rail_fits, cx);
+        let rail = if self.chat_header_shared(chat, cx) {
+            Vec::new()
+        } else {
+            self.render_chat_rail_controls(chat, rail_fits, false, cx)
+        };
         let terminal = {
             let pane_id = pane_id.clone();
             button("chat-terminal")

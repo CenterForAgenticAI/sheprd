@@ -250,6 +250,7 @@ impl Mover for Fake {
                 cwd: "/there/feature".into(),
                 tools: vec!["db".into()],
             }],
+            ignored_files: 2,
         };
         arrived(&outcome)?;
         self.crash(COMMITTED);
@@ -358,7 +359,8 @@ impl<'a> Scene<'a> {
                 }
                 view.config.teleport = TeleportConfig {
                     auto_moves: true,
-                    auto_move_hosts: vec!["ssh:box".into(), "ssh:farm".into()],
+                    auto_move_allowed_hosts: vec!["ssh:box".into(), "ssh:farm".into()],
+                    auto_move_refused_hosts: Vec::new(),
                 };
             })
         });

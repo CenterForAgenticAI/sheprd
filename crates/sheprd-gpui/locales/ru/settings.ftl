@@ -241,9 +241,11 @@ settings-general-auto-pull = Автоматически подтягивать �
 settings-general-auto-pull-description = Получает изменения с remote и делает fast-forward для основной ветки и всех остальных веток с upstream, когда они чистые и неактивны. Применяет коммиты, отправленные кем угодно с правом записи в эти remote, без запроса.
 settings-general-section-auto-moves = Автоматические перемещения
 settings-general-auto-moves = Разрешить автоматические перемещения
-settings-general-auto-moves-description = Позволяет агенту без запроса перенести свой worktree на менее загруженное устройство через Teleport. Включить это можете только вы: команды этого не меняют.
+settings-general-auto-moves-description = Позволяет агенту попросить о переносе своего worktree на менее загруженное устройство через Teleport. Sheprd спросит вас один раз для каждого устройства. Команды этого не меняют.
 settings-general-auto-move-hosts = Устройства, куда можно переносить worktree
-settings-general-auto-move-hosts-description = Пока вы не выберете, их нет. Чтобы работа могла вернуться на этот компьютер, включите и его.
+settings-general-auto-move-hosts-description = На включённое устройство любой агент сможет без запроса перенести свой worktree вместе с небольшими игнорируемыми файлами, например .env. Чтобы работа могла вернуться на этот компьютер, включите и его.
+# Под устройством, которое пользователь ещё не разрешил и не запретил.
+settings-general-auto-move-asks = В первый раз Sheprd спросит
 # $id is a device's ID, for one the settings still name.
 settings-general-auto-move-gone = { $id } (больше не сохранено)
 settings-general-browser-skill = Обучать локальных агентов использованию вкладок браузера
@@ -426,6 +428,12 @@ settings-remote-idle = Забывать неактивные устройств�
 settings-remote-idle-description = День, неделю, месяц или никогда: как долго сопряжённое устройство может отсутствовать.
 settings-remote-pair-card = Сопрячь устройство
 settings-remote-pair-card-description = Показать QR-код для сканирования телефоном или для обнаружения компьютером поблизости, а затем подтвердить.
+settings-remote-mobile-apps = Sheprd на вашем телефоне
+settings-remote-mobile-apps-description = Установите его на телефон перед сопряжением: из TestFlight на iPhone и iPad или из бета-версии в Google Play на Android. На самом телефоне откройте sheprd.org/testflight или sheprd.org/android.
+settings-remote-mobile-apps-ios = Приложение для iPhone
+settings-remote-mobile-apps-ios-note = Бета в TestFlight, также для iPad
+settings-remote-mobile-apps-android = Приложение для Android
+settings-remote-mobile-apps-android-note = Бета в Google Play
 settings-remote-devices = Сопряжённые устройства
 settings-remote-devices-description = Устройства, которые могут управлять вашими чатами, и время, когда каждое из них было видно последний раз. Отозвать можно здесь.
 settings-config-local = Настройки Sheprd

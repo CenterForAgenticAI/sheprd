@@ -33,6 +33,7 @@ chat-html-render-default = On click
 # button back to the chat from the agent's own terminal.
 chat-status-starting = Starting
 chat-status-idle = Idle
+chat-status-frozen = Frozen
 chat-status-working = Working
 chat-status-failed = Failed
 chat-status-exited = Exited
@@ -418,6 +419,8 @@ chat-file-copy = Copy
 chat-file-copied = File copied
 chat-file-on-host = File on the agent’s computer
 
+chat-gif-play = Play GIF
+chat-gif-pause = Pause GIF
 chat-viewer-previous = Previous
 chat-viewer-next = Next
 chat-viewer-copy = Copy

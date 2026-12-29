@@ -6,7 +6,7 @@ fn page() -> ReturnPage {
     ReturnPage {
         server: "Issues <b>".into(),
         link: Some("sheprd://mcp?server=1&x=\"".into()),
-        text: PageText::default(),
+        ..ReturnPage::default()
     }
 }
 
@@ -122,7 +122,7 @@ fn write_the_pages() {
     let page = ReturnPage {
         server: "Linear".into(),
         link: Some("sheprd://mcp?server=1".into()),
-        text: PageText::default(),
+        ..ReturnPage::default()
     };
     for (name, outcome) in [
         ("signed-in", Outcome::SignedIn),

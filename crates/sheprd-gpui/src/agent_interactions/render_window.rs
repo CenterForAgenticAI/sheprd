@@ -218,7 +218,12 @@ impl SheprdWindow {
                         let volume = this.sound.cue_volume();
                         let win_id = window.window_handle().window_id();
                         let (workspace_label, workspace_root) =
-                            this.workspace_info_for_pane(&pane_owned);
+                            this.workspace_info_for_pane(&pane_owned, cx);
+                        let endpoint_id = this.chat_endpoint_id(&pane_owned).to_owned();
+                        let agent_label = this.chats.pane(&pane_owned).map_or_else(
+                            || "Agent".to_owned(),
+                            |chat| chat.session.transcript().agent.clone(),
+                        );
                         let display_level = if parsed_reopen.scope == ModalScope::All
                             && this.config.chat.global_modals
                         {
@@ -230,9 +235,10 @@ impl SheprdWindow {
                             s.upsert(super::UpsertInteraction {
                                 source: super::SourceKey {
                                     window_id: Some(win_id),
+                                    endpoint_id: Some(endpoint_id),
                                     pane_id: Some(pane_owned.clone()),
                                 },
-                                agent_label: "Agent".to_owned(),
+                                agent_label,
                                 workspace_label,
                                 workspace_root,
                                 entry_id: Some(entry),
@@ -314,7 +320,7 @@ impl SheprdWindow {
 
         let id_dismiss = item.id.clone();
         let id_snooze = item.id.clone();
-        let pane_jump = item.source.pane_id.clone();
+        let jump = item.source.pane_id.is_some().then(|| item.clone());
         let store_dismiss = store.clone();
         let store_snooze = store.clone();
         let store_prev = store.clone();
@@ -483,10 +489,11 @@ impl SheprdWindow {
                                         });
                                     })),
                             )
-                            .when_some(pane_jump, |row, pane| {
+                            .when_some(jump, |row, item| {
                                 row.child(
                                     div()
                                         .id("modal-jump")
+                                        .debug_selector(|| "modal-jump".to_owned())
                                         .map(card_button)
                                         .px(px(12.))
                                         .py(px(5.))
@@ -496,9 +503,8 @@ impl SheprdWindow {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .cursor_pointer()
                                         .child("Go to chat")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.focus_chat_pane_by_id(&pane, cx);
-                                            cx.notify();
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.go_to_interaction(&item, window, cx);
                                         })),
                                 )
                             }),

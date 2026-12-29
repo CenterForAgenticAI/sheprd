@@ -46,6 +46,8 @@ pub enum Error {
     InvalidSidebarGap,
     #[error("sidebar.{key} must be finite and between 0 and {max} logical pixels")]
     InvalidSidebarMetric { key: &'static str, max: f32 },
+    #[error("chat.sleep_after must be between 0 and 10080 minutes")]
+    InvalidSleepAfter,
     #[error("sound.volume must be between 0 and 100")]
     InvalidSoundVolume,
     #[error(

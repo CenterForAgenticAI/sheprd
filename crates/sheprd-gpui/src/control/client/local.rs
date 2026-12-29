@@ -4,7 +4,7 @@ mod demo;
 mod diagnostics;
 mod logs;
 mod notifications;
-mod processes;
+pub(super) mod processes;
 mod search;
 
 use super::Output;

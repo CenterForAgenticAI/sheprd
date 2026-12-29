@@ -16,12 +16,13 @@ mod home;
 mod pane_menu;
 mod pane_name;
 mod remote;
+mod remote_start;
 
 fn id(name: &str) -> TerminalId {
     TerminalId::new(name).unwrap()
 }
 
-fn info(name: &str, endpoint: Option<&str>) -> TerminalInfo {
+pub(super) fn info(name: &str, endpoint: Option<&str>) -> TerminalInfo {
     TerminalInfo {
         agent: AgentStatus::Unknown,
         cwd: None,
@@ -59,8 +60,32 @@ fn attached_on(
     cx: &mut TestAppContext,
     target: ConnectTarget,
 ) -> (Entity<SheprdWindow>, Peer, Program, &mut VisualTestContext) {
-    let (view, _peer, cx) = open(cx, target.clone());
+    let (view, cx) = unattached_on(cx, target);
     let program = Program::new();
+    poll_core(&view, &program, cx);
+    let (mut stream, _) = program.accept();
+    send(&mut stream, &welcome());
+    send(
+        &mut stream,
+        &snapshot(cursor(1, 0), vec![agent(1, "Ready.")]),
+    );
+    wait_until(|| {
+        poll_core(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane(&view.core_chat_key(TabId::test(DRIVEN), &id("t1")))
+                .is_some_and(|chat| chat.available() && chat.composer.is_some())
+        })
+    });
+    (view, stream, program, cx)
+}
+
+/// The window of [`attached_on`] before it reached the chat.
+fn unattached_on(
+    cx: &mut TestAppContext,
+    target: ConnectTarget,
+) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
+    let (view, _peer, cx) = open(cx, target.clone());
     let endpoint = "fedcba9876543210fedcba9876543210";
     view.update(cx, |view, _| {
         // The fixture's Herdr pane runs no chat here.
@@ -98,37 +123,22 @@ fn attached_on(
             }
         }
     });
+    (view, cx)
+}
+
+/// Polls the window's chats, connecting them to `program`, and draws.
+fn poll_core(view: &Entity<SheprdWindow>, program: &Program, cx: &mut VisualTestContext) {
     let path = program.path.clone();
-    let poll = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.poll_chats_with(
-                    &mut |_, since, resend| {
-                        crate::chat::link::Link::start(path.clone(), since, resend)
-                    },
-                    window,
-                    cx,
-                );
-            });
-            full_draw(window, cx).clear(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.poll_chats_with(
+                &mut |_, since, resend| crate::chat::link::Link::start(path.clone(), since, resend),
+                window,
+                cx,
+            );
         });
-    };
-    poll(cx);
-    let (mut stream, _) = program.accept();
-    send(&mut stream, &welcome());
-    send(
-        &mut stream,
-        &snapshot(cursor(1, 0), vec![agent(1, "Ready.")]),
-    );
-    wait_until(|| {
-        poll(cx);
-        view.read_with(cx, |view, _| {
-            view.chats
-                .pane(&view.core_chat_key(TabId::test(DRIVEN), &id("t1")))
-                .is_some_and(|chat| chat.available() && chat.composer.is_some())
-        })
+        full_draw(window, cx).clear(cx);
     });
-    (view, stream, program, cx)
 }
 
 #[gpui::test]

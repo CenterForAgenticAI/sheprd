@@ -8,7 +8,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SHIM = ROOT / "crates/sheprd-gpui/src/remote_browser/herdr-gpui.sh"
+INSTALL = ROOT / "crates/sheprd-gpui/src/remote_browser/install.rs"
 WORK = ROOT / "crates/sheprd-gpui/src/remote_work/shim.py"
+# What the app writes ahead of the program, from the Rust string itself.
+OPENING = json.loads(next(line.strip().rstrip(",") for line in INSTALL.read_text().splitlines() if "core_work() {" in line))
 FAKE = r'''#!/usr/bin/env python3
 import json, os, pathlib, signal, sys
 state = pathlib.Path(os.environ["FAKE_STATE"])
@@ -54,6 +57,8 @@ elif args[0] == "get":
         op = request["operation"]
         if op["op"] in ("mute", "mute_status"):
             response = {"status":"work", "reply":{"kind":"mute", "mute":{"host":"SSH", "workspace":"tools", "muted":op.get("muted",False), "host_muted":False}}}
+        elif op["op"] == "chat":
+            response = {"status":"chat", "reply":{"kind":"started", "agent":op["chat"].get("agent", "claude")}}
         elif op["op"] == "tabs":
             response = {"status":"tab", "reply":{"kind":"tabs", "tabs":[
                 {"id":3, "kind":"core_terminal", "title":"Caller", "location":"t1", "workspace":"kept-1", "host":"ssh:box", "opened_by":None, "caller":True,
@@ -83,15 +88,15 @@ class RemoteWork(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.state = self.root / "state.json"
         self.shim = self.root / "sheprd"
-        self.shim.write_text("#!/bin/sh\ncore_work() {\nexec python3 - \"$@\" <<'SHEPRD_WORK_PY'\n" + WORK.read_text() + "\nSHEPRD_WORK_PY\n}\n" + SHIM.read_text())
+        self.shim.write_text(OPENING + WORK.read_text() + "\nSHEPRD_WORK_PY\n}\n" + SHIM.read_text())
         core = self.root / "herdr-core"
         core.write_text(FAKE)
         core.chmod(0o700)
         self.env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"], HC_TERMINAL_ID="t1", FAKE_STATE=str(self.state))
         self.env.pop("HERDR_WORKSPACE_ID", None)
 
-    def run_work(self, *args, mode="ok"):
-        return subprocess.run(["sh", str(self.shim), *args], env=dict(self.env, FAKE_MODE=mode), text=True, capture_output=True, timeout=5)
+    def run_work(self, *args, mode="ok", **options):
+        return subprocess.run(["sh", str(self.shim), *args], env=dict(self.env, FAKE_MODE=mode), text=True, **options, capture_output=True, timeout=5)
 
     def writes(self):
         return json.loads(self.state.read_text())["writes"]
@@ -111,6 +116,36 @@ class RemoteWork(unittest.TestCase):
         request = self.assert_once_and_cleaned()
         self.assertEqual(request["window"], 17)
         self.assertEqual(request["operation"], {"op":"mute", "muted":True})
+
+    def test_chat_new_carries_its_brief_and_reports_the_agent(self):
+        brief = "Review the branch\n" + "x" * 20000
+        path = self.root / "brief.md"
+        path.write_text(brief)
+        result = self.run_work("chat", "new", "codex", "--pane", "t7", "--prompt-file", str(path), "--no-push", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"agent": "codex", "started": True})
+        self.assertEqual(self.assert_once_and_cleaned()["operation"], {"op": "chat", "chat": {
+            "op": "new", "agent": "codex", "pane": "t7", "prompt": brief, "no_push": True}})
+        self.state.unlink()
+        self.assertEqual(self.run_work("chat", "new", "--new-space", "Review").returncode, 0)
+        self.assertEqual(self.assert_once_and_cleaned()["operation"], {"op": "chat", "chat": {"op": "new_space", "label": "Review"}})
+        self.state.unlink()
+        for args, status in [(("chat", "status"), 8), (("chat", "new", "--host", "other"), 8),
+                             (("chat", "new", "--no-push"), 2), (("chat", "new", "--pane", "t1", "--new-space", "x"), 2)]:
+            self.assertEqual(self.run_work(*args, "--json").returncode, status, args)
+        self.assertFalse(self.state.exists())
+
+    def test_chat_new_reads_a_piped_brief(self):
+        result = self.run_work("chat", "new", "codex", "--prompt-file", "-", "--json", input="Review the branch\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.assert_once_and_cleaned()["operation"]["chat"]["prompt"], "Review the branch\n")
+        self.state.unlink()
+        self.assertEqual(self.run_work("chat", "new", "--prompt-file", "-", input="").returncode, 2)
+        self.assertFalse(self.state.exists())
+        # Closed standard input must not stop a command that needs none.
+        closed = subprocess.run(["sh", "-c", 'exec sh "$0" chat new codex <&-', str(self.shim)],
+                                env=self.env, text=True, capture_output=True, timeout=5)
+        self.assertEqual(closed.returncode, 0, closed.stderr)
 
     def test_dialog_requests_only_report_preparation(self):
         for args in [("scripts", "run"), ("fan-out", "fix bug", "--agent", "claude:2"),

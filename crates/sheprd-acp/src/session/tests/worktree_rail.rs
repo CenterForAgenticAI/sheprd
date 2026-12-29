@@ -81,7 +81,7 @@ fn sibling_chats_in_same_worktree_share_panels_and_see_automation_updates() {
         conn: ConnId(1),
         delta: false,
         local: false,
-        outbox: tx_b,
+        outbox: tx_b.into(),
         since: None,
     }));
     let cmd_id = CommandId::random();
@@ -201,7 +201,7 @@ fn worktree_rail_panels_survive_agent_switch() {
         conn: ConnId(1),
         delta: false,
         local: false,
-        outbox: tx,
+        outbox: tx.into(),
         since: None,
     }));
     let _ = rx.try_iter().count();

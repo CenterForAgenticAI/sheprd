@@ -6,11 +6,13 @@
 //!
 //! An agent asks for a move with `sheprd teleport --to auto --when-idle
 //! --yes`. [`queue`] holds it until the worktree is idle, [`drive`] decides
-//! and starts it from a window's tick, and [`mover`] carries it out. After a
+//! and starts it from a window's tick, [`consent`] has the person's answer
+//! for a host nobody asked them about yet, and [`mover`] carries it out. After a
 //! quit or a crash [`late`] tells the chats [`ledger`] still lists.
 // i18n: migrated
 
 mod ask;
+mod consent;
 mod drive;
 mod history;
 mod late;
@@ -79,8 +81,11 @@ pub(crate) struct Request<'a> {
 /// Why a worktree stays where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stay {
-    /// The person has not allowed automatic moves.
+    /// The person turned automatic moves off.
     Off,
+    /// This host has room, and the person has not said yet whether work may
+    /// move there by itself. No host they allowed can take it.
+    NotAnswered { endpoint_id: String, host: String },
     /// Earlier moves are unknown, or this one cannot be saved, so no limit
     /// could be kept.
     HistoryUnavailable,
@@ -95,11 +100,11 @@ pub(crate) enum Stay {
     SourceUnknown,
     /// The host it is on has room.
     SourceNotBusy,
-    /// No host the person allowed can take it, other than its own.
+    /// No host can take it, other than its own and those the person refused.
     NoAllowedHost,
-    /// Allowed hosts are connected, but none has a load sample.
+    /// Such hosts are connected, but none has a load sample.
     TargetUnknown,
-    /// No allowed host has [`MARGIN_CORES`] more room.
+    /// None of them has [`MARGIN_CORES`] more room.
     NoClearGain,
     /// A move of it from or to the host with room began within a [`DAY`].
     WouldReturn { host: String },
@@ -163,6 +168,7 @@ pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Ranked, Stay> {
 
     let mut stay = Stay::NoAllowedHost;
     let mut blocked = None;
+    let mut unanswered = None;
     // Best first, so the first host that passes every rule is the answer,
     // and the first one a limit holds back is the one to explain.
     for host in request.hosts {
@@ -170,7 +176,7 @@ pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Ranked, Stay> {
         if host.block.is_some()
             || !target.online
             || target.endpoint_id == request.source
-            || !settings.allows(&target.endpoint_id)
+            || settings.refuses(&target.endpoint_id)
         {
             continue;
         }
@@ -203,9 +209,15 @@ pub(crate) fn decide<'a>(request: &Request<'a>) -> Result<&'a Ranked, Stay> {
             });
             continue;
         }
-        return Ok(host);
+        if settings.allows(&target.endpoint_id) {
+            return Ok(host);
+        }
+        unanswered.get_or_insert_with(|| Stay::NotAnswered {
+            endpoint_id: target.endpoint_id.clone(),
+            host: target.label.clone(),
+        });
     }
-    Err(blocked.unwrap_or(stay))
+    Err(unanswered.or(blocked).unwrap_or(stay))
 }
 
 /// The share of a host's cores with nothing to run, or `None` without a

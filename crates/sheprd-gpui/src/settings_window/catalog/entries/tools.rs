@@ -65,6 +65,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-sleep-after",
+        "settings-chat-sleep-after",
+        "settings-chat-sleep-after-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-device-view",
         "settings-chat-device-view",
         "settings-chat-device-view-description",
@@ -490,6 +496,12 @@ pub(super) const TOOLS: &[Entry] = &[
         "remote-pair-card",
         "settings-remote-pair-card",
         "settings-remote-pair-card-description",
+    ),
+    entry(
+        Section::RemoteControl,
+        "remote-mobile-apps",
+        "settings-remote-mobile-apps",
+        "settings-remote-mobile-apps-description",
     ),
     entry(
         Section::RemoteControl,

@@ -447,6 +447,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.update_queue(queued);
         }
         self.recovery.progressed();
+        let guest = outgoing.guest.is_some();
         self.show_prompt(
             &outgoing.shown,
             outgoing.files,
@@ -454,7 +455,17 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.images,
             outgoing.guest,
         );
-        (self.report)(Update::Prompt(outgoing.shown));
+        self.report_prompt(&outgoing.shown, outgoing.files, guest);
+    }
+
+    /// Reports a prompt that went to the agent, which names the pane and its
+    /// tab: its words, without its files. An update Sheprd wrote keeps the
+    /// name the person's words gave, and so does a prompt of files alone.
+    pub(super) fn report_prompt(&mut self, shown: &str, files: usize, guest: bool) {
+        if guest || sheprd_chat_protocol::Automatic::of(shown).is_none() {
+            let words = sheprd_chat_protocol::naming::without_files(shown, files);
+            (self.report)(Update::Prompt(words.into_owned()));
+        }
     }
 
     /// The prompt did not reach the turn: it waits as an ordinary prompt,
