@@ -7,6 +7,7 @@ use crate::{
         work::{ClosedSpaceInfo, KeptSpaceInfo, Reply, SpaceCloseInfo, SpaceInfo, WorkOp},
     },
 };
+use sheprd_chat_protocol::AgentClosed;
 
 pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
@@ -77,6 +78,12 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
         Response::Work {
             reply: Reply::SpacesClosed { spaces, dry_run },
         } => {
+            crate::chat::pull_requests::agent_closed(AgentClosed {
+                folders: (spaces.iter().filter_map(|space| space.path.as_ref()))
+                    .map(Into::into)
+                    .collect(),
+                panes: (spaces.iter().flat_map(|space| &space.panes).cloned()).collect(),
+            });
             let json = serde_json::json!({ "spaces": spaces, "dry_run": dry_run });
             let output = Output::data(close_lines(&spaces), &json)?;
             // A script learns from the status that a space it named is still open.

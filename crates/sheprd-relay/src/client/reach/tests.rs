@@ -94,6 +94,7 @@ fn missing_listen_token_is_refused_before_dialing_quic() {
         listen_token: false,
         protocol: 1,
         quic: None,
+        refusal_notices: false,
         version: "0.1".into(),
         web: None,
         websocket: false,

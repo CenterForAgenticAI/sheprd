@@ -710,6 +710,12 @@ pub(crate) fn run_owned(
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);
             }
+            // A search's chat closes itself, which is no news.
+            if find.is_none()
+                && let Some(chat) = chat.as_ref()
+            {
+                session.hold_creator(chat);
+            }
             if let Some(recorder) = crate::library::Recorder::start() {
                 session.keep_library(recorder);
             }

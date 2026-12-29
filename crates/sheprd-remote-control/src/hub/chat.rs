@@ -164,6 +164,8 @@ impl PushGate {
 struct State {
     push_gate: PushGate,
     thread: Option<sheprd_chat_protocol::thread::Thread>,
+    /// The chat that waits for this one's report. Phones are not told.
+    reports_to: Option<String>,
     cursor: Option<Cursor>,
     transcript: Transcript,
     connected: bool,
@@ -596,6 +598,7 @@ impl Chat {
             initial_tail: 0,
             lazy_media: false,
             viewed: true,
+            reports: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())
