@@ -59,7 +59,9 @@ pub fn end(
         listed,
         &tree.path,
         owner,
-        &command(agent.kind.binary(), agent),
+        // Recognize the build `start` saved with the lane, not the stock
+        // binary, or a pi-bolt/pig lane can never be ended before removal.
+        &command(agent.kind.start_program(agent.pi_program), agent),
         expected,
         Purpose::End,
         agent.kind,

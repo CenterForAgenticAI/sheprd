@@ -7,7 +7,7 @@
 use super::{
     error::{Result, Step, decode},
     host::Host,
-    launch::{AgentKind, Work},
+    launch::{AgentKind, Work, basename},
     layout::Node,
     snapshot::SplitDirection,
 };
@@ -129,6 +129,10 @@ impl Terminal {
             let app = self.status.as_ref()?.app.as_deref()?;
             AgentKind::parse(app).or_else(|| AgentKind::parse(app.strip_suffix("-code")?))
         });
+        // A pi build runs under its own name, or as a script of it.
+        let agent = agent.or_else(|| {
+            AgentKind::identify(None, program, argv).filter(|kind| *kind == AgentKind::Pi)
+        });
         match agent {
             Some(agent) => Work::Agent {
                 name: agent.name().to_owned(),
@@ -143,10 +147,6 @@ impl Terminal {
 /// allowed), is a shell a terminal opens with.
 pub(crate) fn is_shell(program: &str) -> bool {
     SHELLS.contains(&basename(program).trim_start_matches('-'))
-}
-
-fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// Each of `terminals` as its host's core reports it. One the core no

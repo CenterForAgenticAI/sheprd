@@ -101,6 +101,8 @@ impl Keeper {
                 session: String::new(),
                 helper: std::env::current_exe().ok()?,
                 directories: Default::default(),
+                // Kept whatever the agent: the chat may switch to Pi later.
+                pi_program: crate::pi::selected(),
             },
             dir: state_dir()?,
         })
@@ -234,6 +236,7 @@ mod tests {
                 session: String::new(),
                 helper: "/tools/sheprd-acp".into(),
                 directories: Default::default(),
+                pi_program: None,
             },
             dir: dir.path().into(),
         };
