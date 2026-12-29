@@ -58,6 +58,9 @@ extension AgentMessage {
                 fence = open
             } else if let directive = NextDirective(line: line) {
                 NextDirective.offer(directive.text, to: &next)
+            } else if case let .bubble(_, rest, closed)? = ChatDirective(line: line), !closed {
+                // Text beside a bubble's name may open a fence itself.
+                fence = OpenFence(opening: rest)
             }
         }
         return next
@@ -189,7 +192,8 @@ public enum NextStep {
 
         /// The live suggestions, then the agent's. With `answers`, the
         /// agent's answer its question, so they come first.
-        func merge(_ agent: [String], answers: Bool, hidden: Set<String>, shortcuts: [TextShortcut]) -> [String] {
+        func merge(_ agent: [String], answers: Bool, hidden: Set<String>, shortcuts: [TextShortcut],
+                   limit: Int = NextDirective.maxOffered) -> [String] {
             let chips = agent.compactMap { Suggestion(text: $0, shortcuts: shortcuts) }
                 .filter { !(passed && $0.label.lowercased() == "fix ci") }
             func same(_ hint: Hint, _ chip: Suggestion) -> Bool {
@@ -211,8 +215,8 @@ public enum NextStep {
             // Two that send the same words are one, whatever they are called.
             var sent: Set<String> = []
             var result: [String] = []
-            for chip in ranked where sent.insert(chip.text).inserted {
-                NextDirective.offer(chip.id, to: &result)
+            for chip in ranked where result.count < limit && sent.insert(chip.text).inserted {
+                result.append(chip.id)
             }
             return result
         }
@@ -304,10 +308,11 @@ public enum NextStep {
     /// The suggestions `transcript` offers: the last agent message's, when
     /// nothing was said after it, the turn is over with nothing waiting on
     /// the person, and it is not the one `dismissed`. They come after
-    /// `live`'s, unless the reply ends with a question they answer.
+    /// `live`'s, unless the reply ends with a question they answer, at most
+    /// `limit` in all.
     public static func offer(
         in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
-        hidden: Set<String> = [], shortcuts: [TextShortcut] = []
+        hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered
     ) -> Offer? {
         guard transcript.status == .idle, transcript.turn == nil, !transcript.readOnly,
               transcript.permissions.isEmpty, transcript.queued.isEmpty
@@ -319,7 +324,7 @@ public enum NextStep {
             case let .agent(text):
                 let agent = entry.id == dismissed ? [] : AgentMessage.nextSteps(in: text)
                 let next = live?.merge(
-                    agent, answers: !agent.isEmpty && AgentMessage.asks(text), hidden: hidden, shortcuts: shortcuts
+                    agent, answers: !agent.isEmpty && AgentMessage.asks(text), hidden: hidden, shortcuts: shortcuts, limit: limit
                 ) ?? agent
                 guard !next.isEmpty else { return nil }
                 return Offer(entry: entry.id, texts: next)
@@ -328,5 +333,45 @@ public enum NextStep {
             }
         }
         return nil
+    }
+
+    /// A suggestion an agent message made, however long ago.
+    public struct Past: Hashable, Sendable {
+        public let suggestion: Suggestion
+        /// Whether the person's next message was exactly this one.
+        public let sent: Bool
+    }
+
+    /// The most suggestions `history` keeps.
+    static let maxHistory = 100
+
+    /// What the loaded messages suggested, newest reply first, each
+    /// reply's in the order written, repeats dropped (`next_steps::history`
+    /// on the computer). Scans every entry, so take it on demand. Leaves out
+    /// `offered`, the entry whose suggestions the chat offers now.
+    static func history(in entries: [Entry], except offered: EntryId? = nil, shortcuts: [TextShortcut]) -> [Past] {
+        var rows: [Past] = []
+        var seen: Set<String> = []
+        // A reply can span several entries, all followed by the same prompt.
+        var prompt: String?
+        for entry in entries.reversed() {
+            switch entry.kind {
+            case let .user(text, _):
+                prompt = text
+            case .image(author: .user, _, _):
+                prompt = nil
+            case let .agent(text):
+                if entry.id == offered { continue }
+                for step in AgentMessage.nextSteps(in: text) {
+                    guard let suggestion = Suggestion(text: step, shortcuts: shortcuts),
+                          seen.insert(suggestion.text).inserted else { continue }
+                    rows.append(Past(suggestion: suggestion, sent: suggestion.text == prompt))
+                    if rows.count == maxHistory { return rows }
+                }
+            case .thought, .image, .tool, .turn, .notice:
+                continue
+            }
+        }
+        return rows
     }
 }
