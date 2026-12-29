@@ -395,7 +395,7 @@ class CiPolicy(unittest.TestCase):
     def test_linux_checks_bound_cargo_memory_for_both_architectures(self):
         checks = JOBS["checks"]
         self.assertIn(
-            "timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || "
+            "timeout-minutes: ${{ matrix.runner == 'macos-15' && 180 || "
             "(startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}",
             checks,
         )

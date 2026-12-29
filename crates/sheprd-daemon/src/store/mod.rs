@@ -24,7 +24,7 @@ use crate::{
 use rows::{CHAT_COLUMNS, RawChatRow, RawTerminalRow, TERMINAL_COLUMNS};
 
 /// Current SQLite schema version recorded in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Maximum retained idempotency receipts in `command_receipts`.
 pub const MAX_COMMAND_RECEIPTS: usize = 2_048;
@@ -155,6 +155,9 @@ impl Store {
                 tx.execute_batch(
                     "ALTER TABLE terminals ADD COLUMN labels_json TEXT NOT NULL DEFAULT '{}';",
                 )?;
+            }
+            if tx_version < 3 {
+                tx.execute_batch("ALTER TABLE chats ADD COLUMN pi_program TEXT;")?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
@@ -472,9 +475,9 @@ impl Store {
                 thread_id, endpoint_id, workspace_id, cwd, agent, adapter, session_id, title,
                 run_state, blocked_reason, last_tool, auto_continue, auto_resume_turn_id,
                 auto_resume_count, queued_prompts_json, last_boot_id, worker_pid, archived,
-                updated_at
+                updated_at, pi_program
             ) VALUES (
-                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20
             )
             ON CONFLICT(thread_id) DO UPDATE SET
                 endpoint_id = excluded.endpoint_id,
@@ -494,7 +497,8 @@ impl Store {
                 last_boot_id = excluded.last_boot_id,
                 worker_pid = excluded.worker_pid,
                 archived = excluded.archived,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at,
+                pi_program = excluded.pi_program",
         )?;
         stmt.execute(params![
             record.thread_id.to_string(),
@@ -516,6 +520,7 @@ impl Store {
             record.worker_pid.map(i64::from),
             i64::from(record.archived),
             record.updated_at,
+            record.pi_program.map(|program| program.name().to_owned()),
         ])?;
         Ok(())
     }

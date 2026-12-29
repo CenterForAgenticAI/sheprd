@@ -48,6 +48,7 @@ url.workspace                 = true
 uuid.workspace                = true
 
 [dev-dependencies]
+rusqlite.workspace       = true
 sheprd-backend.workspace = true
 tungstenite.workspace    = true
 

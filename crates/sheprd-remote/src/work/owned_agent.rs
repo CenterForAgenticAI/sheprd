@@ -77,8 +77,15 @@ pub fn start(
             cancelled,
         )?);
     }
+    // The pi agent's launch runs the build the host's choice picks, every
+    // other kind its stock program, as the chat path's launch does.
+    let binary = agent
+        .kind
+        .selected_pi_program(agent.pi_program)
+        .map(|program| program.name())
+        .unwrap_or_else(|| agent.kind.binary());
     let (program, env) = host
-        .agent_launch(agent.kind.binary(), cancelled)
+        .agent_launch(binary, cancelled)
         .map_err(script(Step::StartAgent))?;
     let argv = command(&program, agent);
     let ran: crate::work::Ran = rpc::call(
@@ -130,7 +137,9 @@ pub fn inspect(
 ) -> Result<Started> {
     owner.validate()?;
     let list = rpc::inventory(host, Some(owner), cancelled)?;
-    let argv = command(agent.kind.binary(), agent);
+    // The same build `start` ran and labelled: a Pi lane's selected program,
+    // not the stock binary, so recovery and removal recognize the saved lane.
+    let argv = command(agent.kind.start_program(agent.pi_program), agent);
     select(
         list, &tree.path, owner, &argv, expected, purpose, agent.kind,
     )
@@ -162,8 +171,9 @@ fn select(
         // the agent exited; a program started there since is the user's.
         || (terminal.state == TerminalState::Live
             && !terminal.foreground.as_ref().is_some_and(|foreground| {
-                crate::teleport::AgentKind::identify(None, &foreground.name, &foreground.argv)
-                    == Some(kind)
+                argv.first().is_some_and(|program| {
+                    kind.is_process(program, &foreground.name, &foreground.argv)
+                })
                     || foreground.argv == terminal.argv
                     || (purpose == Purpose::End && at_prompt(&foreground.name, &foreground.argv))
             }))

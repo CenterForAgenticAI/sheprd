@@ -1,6 +1,113 @@
 use super::*;
-use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, TOKEN};
+use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, PI_PROGRAM_ENV, PiProgram, TOKEN};
 use std::path::Path;
+
+#[test]
+fn a_pi_chat_launch_carries_its_pi_program_in_the_environment() {
+    let (source, fake) = fake();
+    source.poll().unwrap();
+    let launcher = crate::hub::Launcher {
+        program: Path::new("/bin/sheprd-acp").to_owned(),
+        choice: sheprd_client::agent_choice::AgentChoice::Open,
+        find: None,
+        continuation: None,
+        pi_program: Some(PiProgram::PiBolt),
+    };
+    source
+        .open_chat(Agent::Pi, &launcher, "/code", None)
+        .unwrap();
+    let request = fake.inputs.recv_timeout(Duration::from_secs(2)).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    let params = &request["params"];
+    assert_eq!(params["env"][PI_PROGRAM_ENV], "pi-bolt");
+    assert_eq!(params["argv"][0], "/bin/sheprd-acp");
+    drop(source);
+    fake.server.join().unwrap();
+}
+
+#[test]
+fn a_non_pi_chat_still_carries_the_pi_choice_for_a_later_switch() {
+    let (source, fake) = fake();
+    source.poll().unwrap();
+    let launcher = crate::hub::Launcher {
+        program: Path::new("/bin/sheprd-acp").to_owned(),
+        choice: sheprd_client::agent_choice::AgentChoice::Open,
+        find: None,
+        continuation: None,
+        pi_program: Some(PiProgram::PiBolt),
+    };
+    // A chat may switch agents mid-conversation, and the worker reads
+    // SHEPRD_PI_PROGRAM when it starts the agent a switch names, so the
+    // choice rides along even on a chat that does not start as Pi.
+    source
+        .open_chat(Agent::Claude, &launcher, "/code", None)
+        .unwrap();
+    let request = fake.inputs.recv_timeout(Duration::from_secs(2)).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    let params = &request["params"];
+    assert_eq!(params["env"][PI_PROGRAM_ENV], "pi-bolt");
+    drop(source);
+    fake.server.join().unwrap();
+}
+
+#[test]
+fn a_chat_without_a_host_choice_carries_no_pi_program() {
+    let (source, fake) = fake();
+    source.poll().unwrap();
+    let launcher = crate::hub::Launcher {
+        program: Path::new("/bin/sheprd-acp").to_owned(),
+        choice: sheprd_client::agent_choice::AgentChoice::Open,
+        find: None,
+        continuation: None,
+        pi_program: None,
+    };
+    source
+        .open_chat(Agent::Claude, &launcher, "/code", None)
+        .unwrap();
+    let request = fake.inputs.recv_timeout(Duration::from_secs(2)).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    let params = &request["params"];
+    assert!(params["env"].get(PI_PROGRAM_ENV).is_none(), "{params}");
+    drop(source);
+    fake.server.join().unwrap();
+}
+
+#[test]
+fn a_pi_agent_terminal_runs_the_hosts_chosen_build() {
+    let (source, fake) = fake();
+    source.poll().unwrap();
+    // The landing carries the host's pi choice, as a chat launcher does.
+    let landing = crate::hub::new_workspace::Landing::Agent(
+        sheprd_client::herdr::AgentKind::Pi,
+        Some(PiProgram::PiBolt),
+    );
+    source.open_landing(&landing, "/code", None).unwrap();
+    let request = fake.inputs.recv_timeout(Duration::from_secs(2)).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    let params = &request["params"];
+    assert_eq!(params["argv"][0], "pi-bolt");
+    assert_eq!(params["env"][PI_PROGRAM_ENV], "pi-bolt");
+    drop(source);
+    fake.server.join().unwrap();
+}
+
+#[test]
+fn another_agents_terminal_ignores_the_hosts_pi_choice() {
+    let (source, fake) = fake();
+    source.poll().unwrap();
+    let landing = crate::hub::new_workspace::Landing::Agent(
+        sheprd_client::herdr::AgentKind::Claude,
+        Some(PiProgram::PiBolt),
+    );
+    source.open_landing(&landing, "/code", None).unwrap();
+    let request = fake.inputs.recv_timeout(Duration::from_secs(2)).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    let params = &request["params"];
+    assert_eq!(params["argv"][0], "claude");
+    assert!(params["env"].get(PI_PROGRAM_ENV).is_none(), "{params}");
+    drop(source);
+    fake.server.join().unwrap();
+}
 
 #[test]
 fn moved_chat_keeps_its_thread_and_gets_a_fresh_endpoint() {
@@ -12,6 +119,7 @@ fn moved_chat_keeps_its_thread_and_gets_a_fresh_endpoint() {
         choice: sheprd_client::agent_choice::AgentChoice::Open,
         find: None,
         continuation: None,
+        pi_program: None,
     };
     source
         .receive_chat(Agent::Claude, &launcher, "/code", thread)
@@ -50,6 +158,7 @@ fn a_lost_chat_keeps_its_terminal_and_folder_like_a_desktop_chat() {
                 choice: sheprd_client::agent_choice::AgentChoice::Open,
                 find: None,
                 continuation: None,
+                pi_program: None,
             },
             "/code",
             None,

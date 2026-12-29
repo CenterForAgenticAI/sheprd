@@ -54,6 +54,7 @@ fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zer
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap();
     let ReplyBody::Chat(chat_rec) = chat_reply.result.unwrap() else {
@@ -169,6 +170,7 @@ fn graceful_shutdown_stamps_store_fast_without_killing_detached_processes() {
             resume_session_id: None,
             continue_from: None,
             find_file: None,
+            pi_program: None,
         })
         .unwrap()
         .result
@@ -275,6 +277,7 @@ fn wake_chat_then_daemon_restart_during_network_wait_preserves_pre_reboot_queue(
         workspace_id: None,
         cwd: "/tmp".to_owned(),
         agent: Agent::Claude,
+        pi_program: None,
         adapter: 0,
         session_id: Some("sess-pre-reboot".to_owned()),
         title: Some("Pre-reboot task".to_owned()),
@@ -391,6 +394,7 @@ fn network_timeout_does_not_overwrite_woken_live_chat() {
         workspace_id: None,
         cwd: "/tmp".to_owned(),
         agent: Agent::Claude,
+        pi_program: None,
         adapter: 0,
         session_id: Some("sess-timeout".to_owned()),
         title: Some("Woken before timeout".to_owned()),
@@ -486,6 +490,7 @@ fn unfinished_recovery_delivery_completes_on_restart_despite_claimed_turn() {
         workspace_id: None,
         cwd: "/tmp".to_owned(),
         agent: Agent::Claude,
+        pi_program: None,
         adapter: 0,
         session_id: Some("sess-unfinished".to_owned()),
         title: Some("Interrupted delivery".to_owned()),
@@ -568,6 +573,7 @@ fn wake_chat_live_queue_is_not_replayed_twice_by_reboot_recovery() {
         workspace_id: None,
         cwd: "/tmp".to_owned(),
         agent: Agent::Claude,
+        pi_program: None,
         adapter: 0,
         session_id: Some("sess-live-q".to_owned()),
         title: Some("Live queue test".to_owned()),

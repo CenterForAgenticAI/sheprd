@@ -52,6 +52,7 @@ fn make_chat(
         workspace_id: Some("ws1".to_owned()),
         cwd: "/workspace/app".to_owned(),
         agent: Agent::Claude,
+        pi_program: None,
         adapter: 0,
         session_id: Some(format!("native-{thread_id}")),
         title: Some("Pre-reboot task".to_owned()),
