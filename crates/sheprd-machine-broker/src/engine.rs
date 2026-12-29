@@ -15,8 +15,8 @@ use crate::{
     history::Recorder,
 };
 use sheprd_machine_broker_client::protocol::{
-    History, LeaseId, LeasePolicy, LeaseRole, MAX_ALLOWLIST_DOMAINS, MachineInfo, NetworkPolicy,
-    Owner, PROTOCOL_VERSION, Reply, Request, clamp_ttl,
+    History, LeaseId, LeasePolicy, LeaseRole, MAX_ALLOWLIST_DOMAINS, MachineInfo, MachineState,
+    NetworkPolicy, Owner, PROTOCOL_VERSION, Reply, Request, clamp_ttl,
 };
 use sheprd_machine_host::Name;
 use state::{ActiveLease, LeaseLocator, LeaseState, MAX_WATCHERS_PER_MACHINE};
@@ -182,6 +182,12 @@ impl<B: Backend> BrokerEngine<B> {
                 lease_id,
                 ttl_seconds,
             } => self.renew(&lease_id, ttl_seconds, clock.now()),
+            #[cfg(target_os = "macos")]
+            Request::OpenOfflineViewer { lease_id } => self.open_offline_viewer(&lease_id, clock),
+            #[cfg(not(target_os = "macos"))]
+            Request::OpenOfflineViewer { .. } => Err(Error::Unsupported(
+                "native offline screens require macOS".into(),
+            )),
             Request::CheckLease { lease_id } => {
                 let now = clock.now();
                 let lease = self.lock_state().find_lease_mut(&lease_id)?.to_info(now);
@@ -233,7 +239,10 @@ impl<B: Backend> BrokerEngine<B> {
             Request::Configure { .. } => Err(Error::Unsupported(
                 "VM configuration requires macOS or Linux".into(),
             )),
-            Request::Start { lease_id } => self.start_machine(&lease_id, clock),
+            Request::Start { lease_id } => self.start_machine(&lease_id, None, clock),
+            Request::StartProject { lease_id, project } => {
+                self.start_machine(&lease_id, Some(project), clock)
+            }
             Request::Suspend { lease_id } => self.suspend_machine(&lease_id, clock),
             Request::Stop { lease_id, force } => self.stop_machine(&lease_id, force, clock),
             Request::Snapshot { lease_id, image } => self.snapshot(&lease_id, &image, clock),
@@ -447,19 +456,9 @@ impl<B: Backend> BrokerEngine<B> {
 
     fn stop_and_delete_clone_disk(&self, name: &str) -> Result<()> {
         let parsed = parse_name(name)?;
-        if let Err(stop_error) = self.backend.stop(&parsed, true) {
-            // Never delete a disk while the VM is still live; retry later.
-            let still_live = self
-                .backend
-                .list_machines()
-                .map(|list| {
-                    list.iter()
-                        .any(|item| item.name == name && item.state.is_live())
-                })
-                .unwrap_or(true);
-            if still_live {
-                return Err(stop_error);
-            }
+        // Listings can be cached. Only the runtime can confirm a stop.
+        if self.backend.stop(&parsed, true)? != MachineState::Stopped {
+            return Err(Error::MachineRunning(name.to_owned()));
         }
         self.backend.delete_machine(&parsed)
     }
@@ -500,7 +499,8 @@ impl<B: Backend> BrokerEngine<B> {
                     .unwrap_or(u32::MAX)
             })
             .unwrap_or(0);
-        let disposable = state.disposable_machines.contains_key(&item.name);
+        let disposable = item.network == NetworkPolicy::Offline
+            || state.disposable_machines.contains_key(&item.name);
         let source_image = state
             .disposable_machines
             .get(&item.name)
@@ -510,6 +510,7 @@ impl<B: Backend> BrokerEngine<B> {
             .get(&item.name)
             .map(|lease| Box::new(lease.to_summary(now)));
         MachineInfo {
+            network: item.network,
             name: item.name,
             guest_os: item.guest_os,
             state: item.state,
@@ -534,8 +535,11 @@ impl<B: Backend> BrokerEngine<B> {
         owner.validate()?;
         let name = parse_name(raw_machine)?;
         let canonical = name.as_str().to_owned();
-        if !self.machine_exists(&canonical)? {
-            return Err(Error::NotFound(format!("machine {canonical}")));
+        let machine = self.find_machine(&canonical)?;
+        if machine.network == NetworkPolicy::Offline {
+            return Err(Error::Unauthorized(
+                "offline machines require the driver lease".into(),
+            ));
         }
         let ttl = Duration::from_secs(
             ttl_seconds
@@ -565,6 +569,7 @@ impl<B: Backend> BrokerEngine<B> {
             network: NetworkPolicy::HostNat,
             ttl,
             expires_at: now + ttl,
+            guest: Default::default(),
             paused_for_human: None,
         };
         let info = lease.to_info(now);

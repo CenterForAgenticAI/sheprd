@@ -8,6 +8,7 @@ mod tools;
 
 use crate::{Call, Handler, ServerInfo, Tool, ToolResult, UnknownTool, serve};
 use serde_json::{Value, json};
+use std::sync::{Arc, atomic::AtomicBool};
 use std::{
     io::{self, BufReader, Read, Write},
     sync::mpsc::{self, Receiver, Sender},
@@ -29,12 +30,17 @@ fn info() -> ServerInfo {
 /// One tool, `echo`, answering with its arguments. A call to `block`
 /// reports it started, then waits for the test's go-ahead.
 struct Echo {
-    started: Option<Sender<()>>,
+    cancelled: Arc<AtomicBool>,
+    started: Option<Sender<Arc<AtomicBool>>>,
     go: Option<Receiver<()>>,
     calls: Sender<Call>,
 }
 
 impl Handler for Echo {
+    fn begin_request(&mut self, cancelled: Arc<AtomicBool>) {
+        self.cancelled = cancelled;
+    }
+
     fn instructions(&mut self) -> Option<String> {
         Some("Call echo.".into())
     }
@@ -56,7 +62,7 @@ impl Handler for Echo {
             "huge" => Ok(ToolResult::text("x".repeat(crate::MAX_MESSAGE))),
             "block" => {
                 if let Some(started) = &self.started {
-                    let _ = started.send(());
+                    let _ = started.send(Arc::clone(&self.cancelled));
                 }
                 if let Some(go) = &self.go {
                     let _ = go.recv_timeout(WAIT);
@@ -113,7 +119,7 @@ struct Running {
     input: Option<Sender<Vec<u8>>>,
     output: Receiver<Value>,
     calls: Receiver<Call>,
-    started: Receiver<()>,
+    started: Receiver<Arc<AtomicBool>>,
     go: Sender<()>,
     server: Option<thread::JoinHandle<crate::Result<()>>>,
 }
@@ -126,6 +132,7 @@ impl Running {
         let (started_sender, started) = mpsc::channel();
         let (go, go_receiver) = mpsc::channel();
         let handler = Echo {
+            cancelled: Arc::default(),
             started: Some(started_sender),
             go: Some(go_receiver),
             calls: call_sender,
@@ -200,6 +207,7 @@ fn serve_all(input: &[u8]) -> Vec<Value> {
     let (sent, output) = mpsc::channel();
     let (calls, _) = mpsc::channel();
     let handler = Echo {
+        cancelled: Arc::default(),
         started: None,
         go: None,
         calls,
