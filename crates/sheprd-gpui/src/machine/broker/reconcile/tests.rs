@@ -1,82 +1,10 @@
 #![allow(clippy::unwrap_used)]
-use super::*;
-use sheprd_machine_broker_client::protocol::{
-    BrokerSettings, CapacityInfo, ErrorCode, GuestOs, InstallInfo, InstallPhase, LeaseRole,
-    LeaseSummary, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MachineInfo, MachineState, Owner,
-    OwnerKind, PROTOCOL_VERSION, Reply, Request, WireResponse, read_frame, write_frame,
-};
+use crate::machine::broker::reconcile::*;
 use std::{
     os::unix::net::UnixListener,
     thread,
     time::{Duration, UNIX_EPOCH},
 };
-
-fn sample_machine(state: MachineState, driver: Option<LeaseSummary>) -> MachineInfo {
-    MachineInfo {
-        name: "simple-film-2".into(),
-        guest_os: GuestOs::Macos,
-        state,
-        saved: false,
-        ready: true,
-        disk_bytes: 1024,
-        driver,
-        watchers: 0,
-        disposable: false,
-        source_image: None,
-        parked: None,
-    }
-}
-
-fn agent_lease() -> LeaseSummary {
-    LeaseSummary {
-        owner: Owner::new("claude-1", "Claude Code", OwnerKind::Agent).unwrap(),
-        role: LeaseRole::Driver,
-        disposable: false,
-        source_image: None,
-        expires_in_seconds: 60,
-        paused_for_human: None,
-    }
-}
-
-fn spawn_mock_broker(
-    socket_path: &Path,
-    broker_version: &'static str,
-    settings_supported: bool,
-    machines: Vec<MachineInfo>,
-    install: Option<InstallInfo>,
-) -> thread::JoinHandle<()> {
-    let listener = UnixListener::bind(socket_path).unwrap();
-    thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        while let Ok(request) = read_frame::<Request>(&mut stream, MAX_REQUEST_BYTES) {
-            let reply = match request {
-                Request::Hello { .. } => WireResponse::ok(Reply::Hello {
-                    protocol: PROTOCOL_VERSION,
-                    broker_version: broker_version.to_owned(),
-                    boot_id: "boot-test".into(),
-                }),
-                Request::Settings => {
-                    if settings_supported {
-                        WireResponse::ok(Reply::BrokerSettings {
-                            settings: BrokerSettings::default(),
-                            problem: None,
-                        })
-                    } else {
-                        WireResponse::error(ErrorCode::Unsupported, "settings not supported")
-                    }
-                }
-                Request::Status => WireResponse::ok(Reply::Status {
-                    machines: machines.clone(),
-                    images: Vec::new(),
-                    capacity: CapacityInfo::new(1, 0, 2),
-                    install: install.clone(),
-                }),
-                other => panic!("unexpected probe request: {other:?}"),
-            };
-            write_frame(&mut stream, &reply, MAX_RESPONSE_BYTES).unwrap();
-        }
-    })
-}
 
 #[test]
 fn stale_bundled_menubar_is_detected_when_binary_is_newer_than_launch() {
@@ -194,129 +122,109 @@ fn vanished_backup_bundle_in_same_applications_dir_is_marked_stale() {
 }
 
 #[test]
-fn parses_launchd_and_systemd_broker_service_programs() {
-    let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>so.pen.sheprd.machine-broker</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/Applications/Sheprd &amp; Co.app/Contents/MacOS/sheprd-machine-broker</string>
-    <string>serve</string>
-  </array>
-</dict>
-</plist>"#;
-    assert_eq!(
-        launchd_program_from_plist(plist),
-        Some(PathBuf::from(
-            "/Applications/Sheprd & Co.app/Contents/MacOS/sheprd-machine-broker"
-        ))
-    );
-
-    let unit = "[Service]\nExecStart=\"/opt/sheprd/sheprd-machine-broker\" \"serve\"\n";
-    assert_eq!(
-        systemd_program_from_unit(unit),
-        Some(PathBuf::from("/opt/sheprd/sheprd-machine-broker"))
-    );
+fn service_uses_its_own_socket_and_executable() {
+    use sheprd_machine_broker::service::{
+        MACOS_LABEL, ServiceConfig, render_launchd_plist, render_systemd_unit,
+    };
+    let config = ServiceConfig {
+        program: "/Applications/Sheprd & Co.app/Contents/MacOS/sheprd-machine-broker".into(),
+        socket: Some("/tmp/custom 100% & special.sock".into()),
+        mcp_http: Some("127.0.0.1:7475".into()),
+        tokens: Some("/tmp/tokens".into()),
+        log_path: "/tmp/log".into(),
+    };
+    for args in [
+        launchd_arguments(&render_launchd_plist(MACOS_LABEL, &config)),
+        systemd_arguments(&render_systemd_unit(&config)),
+    ] {
+        let args = args.unwrap();
+        assert_eq!(service_socket(&args, &config.program), config.socket);
+        assert_eq!(service_socket(&args, Path::new("/other/broker")), None);
+        assert_eq!(service_socket(&args[..3], &config.program), None);
+    }
 }
 
 #[test]
-fn outdated_idle_broker_requests_restart_even_when_vm_is_running() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("broker.sock");
-    let server = spawn_mock_broker(
-        &socket,
-        "20261222.384",
-        true,
-        vec![sample_machine(MachineState::Running, None)],
-        None,
-    );
-
-    let verdict = broker_needs_restart_on_socket(&socket, Some("20261228.525"));
-    assert_eq!(verdict, BrokerReconcile::RestartNeeded);
-    server.join().unwrap();
+fn only_known_older_releases_need_automatic_restart() {
+    assert!(older_release("20261228.9", "20261228.10"));
+    for version in ["20261228.10", "20261229.1", "0.1.0", "unknown"] {
+        assert!(!older_release(version, "20261228.10"));
+    }
 }
 
 #[test]
-fn outdated_broker_with_active_lease_or_install_defers_restart() {
+fn menu_bar_restart_requires_positive_identification() {
     let dir = tempfile::tempdir().unwrap();
+    let apps = dir.path();
+    let helper = "Contents/Helpers/SheprdVMMenuBar.app";
+    let bundled = apps.join("Sheprd.app").join(helper);
+    let unknown = RunningMenuBar {
+        bundle_path: None,
+        executable_path: None,
+        launched_at: None,
+    };
+    assert!(!is_stale_bundled_menubar(
+        &unknown,
+        &bundled,
+        Some(UNIX_EPOCH),
+        None
+    ));
+    for unrelated in [
+        "Other.app",
+        ".Other.app.backup-123",
+        "other/previous-installation",
+    ] {
+        let instance = RunningMenuBar {
+            bundle_path: Some(apps.join(unrelated).join(helper)),
+            ..unknown.clone()
+        };
+        assert!(!is_stale_bundled_menubar(
+            &instance,
+            &bundled,
+            Some(UNIX_EPOCH),
+            None
+        ));
+    }
 
-    let busy_lease_sock = dir.path().join("busy-lease.sock");
-    let server = spawn_mock_broker(
-        &busy_lease_sock,
-        "0.1.0",
-        false,
-        vec![sample_machine(MachineState::Running, Some(agent_lease()))],
-        None,
-    );
-    assert_eq!(
-        broker_needs_restart_on_socket(&busy_lease_sock, Some("20261228.525")),
-        BrokerReconcile::Busy
-    );
-    server.join().unwrap();
-
-    let busy_install_sock = dir.path().join("busy-install.sock");
-    let server = spawn_mock_broker(
-        &busy_install_sock,
-        "0.1.0",
-        false,
-        Vec::new(),
-        Some(InstallInfo {
-            machine: "mac-new".into(),
-            image: "macos".into(),
-            phase: InstallPhase::Preparing,
-            percent: Some(42),
-        }),
-    );
-    assert_eq!(
-        broker_needs_restart_on_socket(&busy_install_sock, Some("20261228.525")),
-        BrokerReconcile::Busy
-    );
-    server.join().unwrap();
-
-    // A previously failed install is not running, so restart is allowed.
-    let failed_install_sock = dir.path().join("failed-install.sock");
-    let server = spawn_mock_broker(
-        &failed_install_sock,
-        "0.1.0",
-        false,
-        Vec::new(),
-        Some(InstallInfo {
-            machine: "mac-new".into(),
-            image: "macos".into(),
-            phase: InstallPhase::Failed {
-                message: "disk full".into(),
-            },
-            percent: None,
-        }),
-    );
-    assert_eq!(
-        broker_needs_restart_on_socket(&failed_install_sock, Some("20261228.525")),
-        BrokerReconcile::RestartNeeded
-    );
-    server.join().unwrap();
+    let previous = apps
+        .join(".herdr-update-abcdef/previous-installation")
+        .join(helper);
+    let previous_exe = previous.join("Contents/MacOS/sheprd-vm-menubar");
+    std::fs::create_dir_all(previous_exe.parent().unwrap()).unwrap();
+    std::fs::write(&previous_exe, b"old").unwrap();
+    let instance = RunningMenuBar {
+        bundle_path: Some(previous),
+        executable_path: Some(previous_exe),
+        launched_at: Some(UNIX_EPOCH),
+    };
+    assert!(is_stale_bundled_menubar(
+        &instance,
+        &bundled,
+        Some(UNIX_EPOCH),
+        None
+    ));
+    let dev = apps.join("Sheprd Dev.app").join(helper);
+    assert!(!is_stale_bundled_menubar(
+        &instance,
+        &dev,
+        Some(UNIX_EPOCH),
+        None
+    ));
 }
 
 #[test]
-fn current_release_broker_and_legacy_dev_broker_are_classified_correctly() {
+fn unreachable_embedded_broker_does_not_authorize_termination() {
     let dir = tempfile::tempdir().unwrap();
-
-    let current_sock = dir.path().join("current.sock");
-    let server = spawn_mock_broker(&current_sock, "20261228.525", true, Vec::new(), None);
-    assert_eq!(
-        broker_needs_restart_on_socket(&current_sock, Some("20261228.525")),
-        BrokerReconcile::Current
-    );
-    server.join().unwrap();
-
-    // Even in a dev build (`expected_release: None`), a legacy pre-settings
-    // broker is detected as outdated and restarted when idle.
-    let legacy_sock = dir.path().join("legacy.sock");
-    let server = spawn_mock_broker(&legacy_sock, "0.1.0", false, Vec::new(), None);
-    assert_eq!(
-        broker_needs_restart_on_socket(&legacy_sock, None),
-        BrokerReconcile::RestartNeeded
-    );
+    let socket = dir.path().join("unavailable.sock");
+    let pid = std::process::id();
+    assert!(connect_to_process(&socket, pid).is_none());
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = thread::spawn(move || {
+        drop(listener.accept().unwrap());
+        drop(listener.accept().unwrap());
+    });
+    assert!(connect_to_process(&socket, pid + 1).is_none());
+    let mut client = connect_to_process(&socket, pid).unwrap();
+    assert!(!reserve_restart(&mut client));
     server.join().unwrap();
 }

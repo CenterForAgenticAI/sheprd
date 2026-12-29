@@ -489,9 +489,10 @@ fn cmd_service(args: &[String]) -> Result<(), String> {
         "status" => {
             let status = service::status().map_err(|error| error.to_string())?;
             println!(
-                "installed={} running={} path={}",
+                "installed={} running={} pid={} path={}",
                 status.installed,
                 status.running,
+                status.pid.unwrap_or_default(),
                 status.definition_path.display()
             );
             Ok(())

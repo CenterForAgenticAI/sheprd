@@ -22,7 +22,7 @@ use sheprd_machine_host::Name;
 use state::{ActiveLease, LeaseLocator, LeaseState, MAX_WATCHERS_PER_MACHINE};
 use std::{
     path::PathBuf,
-    sync::{Condvar, Mutex, OnceLock},
+    sync::{Condvar, Mutex, OnceLock, RwLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -67,6 +67,7 @@ impl<B: Backend> Drop for MachineGateGuard<'_, B> {
 pub struct BrokerEngine<B: Backend> {
     backend: B,
     boot_id: String,
+    admission: RwLock<()>,
     capacity_lock: Mutex<()>,
     state: Mutex<LeaseState>,
     notify: Condvar,
@@ -88,6 +89,7 @@ impl<B: Backend> BrokerEngine<B> {
         Self {
             backend,
             boot_id,
+            admission: RwLock::default(),
             capacity_lock: Mutex::new(()),
             state: Mutex::new(LeaseState::default()),
             notify: Condvar::new(),
@@ -129,8 +131,17 @@ impl<B: Backend> BrokerEngine<B> {
     }
 
     fn handle_with_clock(&self, request: Request, clock: Clock) -> Result<Reply> {
-        self.reap_expired(clock.now());
+        // Socket, embedded and HTTP callers all enter here. Never queue a
+        // mutation behind a restart: its caller may already have timed out.
+        let _operation = self
+            .admission
+            .try_read()
+            .map_err(|_| Error::Busy("broker restarting".into()))?;
+        self.reap_inner(clock.now());
         match request {
+            Request::PrepareRestart => Err(Error::Unsupported(
+                "requires a dedicated local socket".into(),
+            )),
             Request::Hello { client, .. } => {
                 client.validate()?;
                 self.lock_state()
@@ -327,9 +338,43 @@ impl<B: Backend> BrokerEngine<B> {
         }
     }
 
+    /// A successful handoff must exclude both in-flight requests and new
+    /// ones, including work that does not yet have a lease (e.g. a clone).
+    #[cfg(unix)]
+    pub(crate) fn prepare_restart(&self) -> Result<std::sync::RwLockWriteGuard<'_, ()>> {
+        let busy = || Error::Busy("broker has active work".into());
+        let guard = self.admission.try_write().map_err(|_| busy())?;
+        {
+            let state = self.lock_state();
+            if !state.by_id.is_empty()
+                || !state.parked.is_empty()
+                || !state.pending_deletes.is_empty()
+            {
+                return Err(busy());
+            }
+        }
+        if self.install_info().is_some_and(|info| info.running()) {
+            return Err(busy());
+        }
+        // Linux owns QEMU children even after the driver's lease ends.
+        // On macOS the separate VM service owns running guests.
+        #[cfg(target_os = "linux")]
+        if self.backend.capacity()?.in_use != 0 {
+            return Err(busy());
+        }
+        Ok(guard)
+    }
+
     /// Expires idle leases and drains any queued disposable clone deletions
     /// (including retries of earlier failed stops/deletes).
     pub fn reap_expired(&self, now: Instant) -> Vec<String> {
+        let Ok(_operation) = self.admission.try_read() else {
+            return Vec::new();
+        };
+        self.reap_inner(now)
+    }
+
+    fn reap_inner(&self, now: Instant) -> Vec<String> {
         let _ = self.lock_state().prune_expired(now);
         self.drain_pending_deletes()
     }

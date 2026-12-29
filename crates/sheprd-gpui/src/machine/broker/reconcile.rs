@@ -6,22 +6,23 @@
 //! detects stale helpers belonging to *this* app bundle and restarts them
 //! cleanly once no active leases or machine installs would be disrupted.
 
-use super::{
-    CONNECT_READ_TIMEOUT, CONNECT_WRITE_TIMEOUT, ControlResult, broker_binary, run_broker_command,
+use crate::machine::broker::{
+    CONNECT_READ_TIMEOUT, CONNECT_WRITE_TIMEOUT, broker_binary, run_broker_command,
     service_definition_path, sheprd_human_owner, verify_service_started,
 };
 use sheprd_machine_broker_client::{
-    Client, Error as ClientError, paths,
-    protocol::{ErrorCode, InstallInfo, MachineInfo, Reply, Request},
+    Client, paths,
+    protocol::{Reply, Request},
 };
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", test))]
 use std::time::SystemTime;
 
 #[cfg(target_os = "macos")]
-use super::{
-    BrokerControlError, HANDOFF_STOP_POLL, MENUBAR_BUNDLE_ID, MenuBarLaunch, bundled_menubar_from,
-    open_menubar_bundle, probe_service_status, socket_accepting, standalone_menubar_in,
+use crate::machine::broker::{
+    BrokerControlError, ControlResult, HANDOFF_STOP_POLL, MENUBAR_BUNDLE_ID, MenuBarLaunch,
+    bundled_menubar_from, launch_menubar, open_menubar_bundle, socket_accepting,
+    standalone_menubar_in,
 };
 #[cfg(target_os = "macos")]
 use objc2::rc::Retained;
@@ -36,22 +37,6 @@ use std::{
 
 #[cfg(target_os = "macos")]
 const MENUBAR_RESTART_STOP_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Result of checking whether a running `sheprd-machine-broker` needs a
-/// restart to pick up an updated binary on disk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BrokerReconcile {
-    /// No broker is answering on the socket (or the probe hit a transient I/O
-    /// error), so nothing is restarted.
-    Unreachable,
-    /// Running broker already matches this app's release and capabilities.
-    Current,
-    /// Running broker is outdated, but active leases or an install are in
-    /// flight; defer restart rather than interrupting agents.
-    Busy,
-    /// Running broker is outdated and idle; safe to restart in place.
-    RestartNeeded,
-}
 
 /// Inspects a running `sheprd-vm-menubar` instance for staleness checks.
 #[cfg(any(target_os = "macos", test))]
@@ -85,184 +70,157 @@ pub(crate) fn reconcile_helpers_at_startup(vm_menubar: bool, cx: &mut gpui::App)
         .detach();
 }
 
-/// Restarts an outdated, idle background `sheprd-machine-broker` service when
-/// its service definition points to this app's bundled binary.
-pub(super) fn reconcile_broker_service() {
-    let Some(bin) = broker_binary() else {
-        return;
-    };
-    let Some(def_path) = service_definition_path() else {
-        return;
-    };
-    let Ok(definition) = std::fs::read_to_string(&def_path) else {
-        return;
-    };
-    if !service_definition_points_to(&definition, &bin) {
+/// Only the installed service can authorize its own restart. A custom socket
+/// can coexist with the menu bar's embedded broker on the default socket.
+fn reconcile_broker_service() {
+    if !crate::RELEASE_BUILD {
         return;
     }
-    let Ok(socket) = paths::default_socket_path() else {
+    let Some(bin) = broker_binary() else { return };
+    let Some(definition) =
+        service_definition_path().and_then(|path| std::fs::read_to_string(path).ok())
+    else {
         return;
     };
-    let expected_release = crate::RELEASE_BUILD.then_some(crate::APP_VERSION);
-    match broker_needs_restart_on_socket(&socket, expected_release) {
-        BrokerReconcile::Unreachable | BrokerReconcile::Current => {}
-        BrokerReconcile::Busy => {
-            tracing::info!(
-                "Bundled sheprd-machine-broker is outdated but has active leases or an install; deferring auto-restart"
-            );
-        }
-        BrokerReconcile::RestartNeeded => {
-            tracing::info!(
-                program = %bin.display(),
-                "Restarting outdated bundled sheprd-machine-broker service"
-            );
-            if let Err(error) = restart_broker_service(&bin) {
-                tracing::warn!(%error, "Could not auto-restart outdated sheprd-machine-broker");
-            }
-        }
+    #[cfg(target_os = "macos")]
+    let args = launchd_arguments(&definition);
+    #[cfg(target_os = "linux")]
+    let args = systemd_arguments(&definition);
+    let Some(socket) = args.and_then(|args| service_socket(&args, &bin)) else {
+        return;
+    };
+    let Some(pid) = service_pid(&bin) else { return };
+    let Some(mut client) = connect_to_process(&socket, pid) else {
+        return;
+    };
+    let Ok((_, version, _)) = client.hello(sheprd_human_owner()) else {
+        return;
+    };
+    if !older_release(&version, crate::APP_VERSION) {
+        return;
     }
-}
-
-fn restart_broker_service(bin: &Path) -> ControlResult<()> {
-    run_broker_command(bin, &["service", "restart"])?;
-    verify_service_started(bin)
-}
-
-/// Checks whether the broker answering `socket` is outdated relative to
-/// `expected_release` (or lacks current capabilities) and whether it is idle.
-pub(super) fn broker_needs_restart_on_socket(
-    socket: &Path,
-    expected_release: Option<&str>,
-) -> BrokerReconcile {
-    let Ok(mut client) = Client::connect(socket) else {
-        return BrokerReconcile::Unreachable;
-    };
-    let _ = client.set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT);
-    let Ok((_, broker_version, _)) = client.hello(sheprd_human_owner()) else {
-        return BrokerReconcile::Unreachable;
-    };
-
-    let version_mismatch = expected_release.is_some_and(|expected| expected != broker_version);
-    let outdated = if version_mismatch {
-        true
-    } else {
-        match client.call(&Request::Settings) {
-            Ok(Reply::BrokerSettings { .. }) => false,
-            Err(ClientError::Broker {
-                code: ErrorCode::Unsupported | ErrorCode::InvalidRequest,
-                ..
-            }) => true,
-            _ => return BrokerReconcile::Unreachable,
-        }
-    };
-    if !outdated {
-        return BrokerReconcile::Current;
+    if !reserve_restart(&mut client) {
+        tracing::info!("Broker busy or missing restart support; deferring automatic restart");
+        return;
     }
-
-    match client.call(&Request::Status) {
-        Ok(Reply::Status {
-            machines, install, ..
-        }) => {
-            if status_is_busy(&machines, install.as_ref()) {
-                BrokerReconcile::Busy
-            } else {
-                BrokerReconcile::RestartNeeded
-            }
-        }
-        _ => BrokerReconcile::Unreachable,
+    // Keep the dedicated connection alive until the service manager returns.
+    if let Err(error) = run_broker_command(&bin, &["service", "restart"]) {
+        tracing::warn!(%error, "Could not auto-restart outdated sheprd-machine-broker");
+        return;
+    }
+    drop(client);
+    if let Err(error) = verify_service_started(&bin, Some(&socket)) {
+        tracing::warn!(%error, "Broker did not come back after automatic restart");
     }
 }
 
-/// Returns true if any machine currently has an active driver, watcher, parked
-/// agent lease, or an active OS install is in progress. Running VMs with no
-/// active leases live in `sheprd-vm` and survive a broker restart untouched.
-pub(super) fn status_is_busy(machines: &[MachineInfo], install: Option<&InstallInfo>) -> bool {
-    if install.is_some_and(InstallInfo::running) {
-        return true;
-    }
-    machines
-        .iter()
-        .any(|machine| machine.driver.is_some() || machine.watchers > 0 || machine.parked.is_some())
-}
-
-/// Checks whether the broker currently answering `socket` has any active
-/// leases or an in-progress install.
-#[cfg(target_os = "macos")]
-fn socket_is_busy(socket: &Path) -> bool {
-    let Ok(mut client) = Client::connect(socket) else {
-        return false;
-    };
-    let _ = client.set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT);
+fn older_release(running: &str, expected: &str) -> bool {
     matches!(
-        client.call(&Request::Status),
-        Ok(Reply::Status {
-            machines, install, ..
-        }) if status_is_busy(&machines, install.as_ref())
+        (sheprd_client::parse_release_version(running), sheprd_client::parse_release_version(expected)),
+        (Some(old), Some(new)) if old < new
     )
 }
 
-/// Returns true if the LaunchAgent plist (macOS) or systemd unit (Linux)
-/// configures `program` as its executable.
-pub(super) fn service_definition_points_to(definition: &str, program: &Path) -> bool {
-    let configured = {
-        #[cfg(target_os = "macos")]
-        {
-            launchd_program_from_plist(definition)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            systemd_program_from_unit(definition)
-        }
+fn service_pid(bin: &Path) -> Option<u32> {
+    let output = run_broker_command(bin, &["service", "status"]).ok()?;
+    let pid = output
+        .strip_prefix("installed=true running=true pid=")?
+        .split_whitespace()
+        .next()?;
+    pid.parse().ok().filter(|pid| *pid > 0)
+}
+
+fn connect_to_process(socket: &Path, pid: u32) -> Option<Client> {
+    let mut client = Client::connect(socket).ok()?;
+    if client.peer_pid() != Some(pid) {
+        return None;
+    }
+    client
+        .set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT)
+        .ok()?;
+    Some(client)
+}
+
+fn reserve_restart(client: &mut Client) -> bool {
+    matches!(
+        client.call(&Request::PrepareRestart),
+        Ok(Reply::RestartReady)
+    )
+}
+
+/// Accept only the option pairs generated by ServiceConfig::arguments.
+fn service_socket(args: &[String], bin: &Path) -> Option<PathBuf> {
+    let [program, action, options @ ..] = args else {
+        return None;
     };
-    configured.is_some_and(|path| paths_match(&path, program))
+    if action != "serve" || !paths_match(Path::new(program), bin) {
+        return None;
+    }
+    let mut socket = None;
+    let (pairs, remainder) = options.as_chunks::<2>();
+    for [flag, value] in pairs {
+        match flag.as_str() {
+            "--socket" if socket.is_none() && !value.is_empty() => {
+                socket = Some(PathBuf::from(value))
+            }
+            "--mcp-http" | "--tokens" => {}
+            _ => return None,
+        }
+    }
+    if !remainder.is_empty() {
+        return None;
+    }
+    socket.or_else(|| paths::default_socket_path().ok())
 }
 
-/// Extracts the first `<string>` inside `<key>ProgramArguments</key>` from a
-/// LaunchAgent plist generated by `sheprd-machine-broker service install`.
 #[cfg(any(target_os = "macos", test))]
-pub(super) fn launchd_program_from_plist(plist: &str) -> Option<PathBuf> {
-    let key_idx = plist.find("<key>ProgramArguments</key>")?;
-    let after_key = &plist[key_idx..];
-    let array_idx = after_key.find("<array>")?;
-    let after_array = &after_key[array_idx..];
-    let start_tag = "<string>";
-    let start = after_array.find(start_tag)? + start_tag.len();
-    let end = after_array[start..].find("</string>")?;
-    let raw = &after_array[start..start + end];
-    let unescaped = xml_unescape(raw);
-    (!unescaped.is_empty()).then(|| PathBuf::from(unescaped))
+fn launchd_arguments(plist: &str) -> Option<Vec<String>> {
+    let (_, after_key) = plist.split_once("<key>ProgramArguments</key>")?;
+    let (mut array, _) = after_key
+        .trim_start()
+        .strip_prefix("<array>")?
+        .split_once("</array>")?;
+    let mut args = Vec::new();
+    while !array.trim().is_empty() {
+        let (arg, rest) = array
+            .trim_start()
+            .strip_prefix("<string>")?
+            .split_once("</string>")?;
+        args.push(xml_unescape(arg));
+        array = rest;
+    }
+    Some(args)
 }
 
-/// Extracts the executable path from `ExecStart=...` in a systemd user unit
-/// generated by `sheprd-machine-broker service install`.
-#[cfg(any(not(target_os = "macos"), test))]
-pub(super) fn systemd_program_from_unit(unit: &str) -> Option<PathBuf> {
-    let line = unit
+#[cfg(any(target_os = "linux", test))]
+fn systemd_arguments(unit: &str) -> Option<Vec<String>> {
+    let mut commands = unit
         .lines()
-        .map(str::trim)
-        .find_map(|line| line.strip_prefix("ExecStart="))?;
-    let trimmed = line.trim_start();
-    let token = if let Some(rest) = trimmed.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars();
+        .filter_map(|line| line.trim().strip_prefix("ExecStart="));
+    let mut line = commands.next()?;
+    if commands.next().is_some() {
+        return None;
+    }
+    let mut args = Vec::new();
+    while !line.trim().is_empty() {
+        let mut chars = line.trim_start().strip_prefix('"')?.chars();
+        let mut arg = String::new();
         loop {
             match chars.next()? {
                 '"' => break,
-                '\\' => out.push(chars.next()?),
-                '%' => {
-                    if chars.clone().next() == Some('%') {
-                        chars.next();
-                    }
-                    out.push('%');
-                }
-                other => out.push(other),
+                '\\' => match chars.next()? {
+                    ch @ ('\\' | '"') => arg.push(ch),
+                    _ => return None,
+                },
+                '%' if chars.next()? == '%' => arg.push('%'),
+                '%' => return None,
+                ch => arg.push(ch),
             }
         }
-        out
-    } else {
-        trimmed.split_whitespace().next()?.replace("%%", "%")
-    };
-    (!token.is_empty()).then(|| PathBuf::from(token))
+        args.push(arg);
+        line = chars.as_str();
+    }
+    Some(args)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -323,53 +281,56 @@ pub(super) fn is_stale_bundled_menubar(
         );
     }
 
-    // After an atomic app-bundle swap (`Sheprd.app` moved to backup then
-    // deleted), LaunchServices may report either no executable URL or the
-    // vanished backup path under the same parent directory (e.g. `/Applications`).
-    let exe_missing = instance
+    // A shared bundle identifier alone cannot distinguish a standalone copy.
+    let Some(candidate) = instance.bundle_path.as_deref() else {
+        return false;
+    };
+    if instance
         .executable_path
         .as_deref()
-        .is_none_or(|path| !path.exists());
-    if !exe_missing {
+        .is_some_and(|exe| exe != candidate.join("Contents/MacOS/sheprd-vm-menubar"))
+    {
         return false;
     }
-    match instance.bundle_path.as_deref() {
-        None => true,
-        Some(path) => path_is_vanished_sibling_helper(path, bundled),
-    }
+    is_update_backup(candidate, bundled)
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn path_is_vanished_sibling_helper(candidate: &Path, bundled: &Path) -> bool {
-    if candidate.exists() {
+fn is_update_backup(candidate: &Path, bundled: &Path) -> bool {
+    let suffix = Path::new("Contents/Helpers/SheprdVMMenuBar.app");
+    if !candidate.ends_with(suffix) || !bundled.ends_with(suffix) {
         return false;
     }
-    let Some(candidate_parent) = enclosing_app_parent(candidate) else {
+    let (Some(old), Some(current)) = (candidate.ancestors().nth(3), bundled.ancestors().nth(3))
+    else {
         return false;
     };
-    let Some(bundled_parent) = enclosing_app_parent(bundled) else {
+    let (Some(parent), Some(name)) = (
+        current.parent(),
+        current.file_name().and_then(|n| n.to_str()),
+    ) else {
         return false;
     };
-    paths_match(candidate_parent, bundled_parent)
-}
-
-/// For `.../Parent/Sheprd.app/Contents/Helpers/SheprdVMMenuBar.app`, returns
-/// `.../Parent`. Returns `None` if `path` is not shaped like a bundled helper.
-#[cfg(any(target_os = "macos", test))]
-fn enclosing_app_parent(path: &Path) -> Option<&Path> {
-    if path.file_name().and_then(|n| n.to_str()) != Some("SheprdVMMenuBar.app") {
-        return None;
+    // The updater keeps the previous installation in a private staging directory.
+    if old
+        .file_name()
+        .is_some_and(|n| n == "previous-installation")
+    {
+        return name == "Sheprd.app"
+            && old.parent().is_some_and(|stage| {
+                stage
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(".herdr-update-"))
+                    && stage.parent().is_some_and(|dir| paths_match(dir, parent))
+            });
     }
-    let helpers = path.parent()?;
-    if helpers.file_name().and_then(|n| n.to_str()) != Some("Helpers") {
-        return None;
-    }
-    let contents = helpers.parent()?;
-    if contents.file_name().and_then(|n| n.to_str()) != Some("Contents") {
-        return None;
-    }
-    let app = contents.parent()?;
-    app.parent()
+    old.parent().is_some_and(|dir| paths_match(dir, parent))
+        && old
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&format!(".{name}.backup-")))
+        && matches!(candidate.try_exists(), Ok(false))
 }
 
 #[cfg(target_os = "macos")]
@@ -389,10 +350,7 @@ fn menubar_executable_stamp(bundled: &Path) -> Option<SystemTime> {
 
 #[cfg(target_os = "macos")]
 fn system_time_from_unix_secs(secs: f64) -> Option<SystemTime> {
-    if !secs.is_finite() || secs < 0.0 {
-        return None;
-    }
-    UNIX_EPOCH.checked_add(Duration::from_secs_f64(secs))
+    UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(secs).ok()?)
 }
 
 #[cfg(target_os = "macos")]
@@ -451,34 +409,87 @@ pub(super) fn restart_stale_menubar_if_needed() -> ControlResult<Option<MenuBarL
         })
         .map(|(app, _)| app)
         .collect();
-    if stale.is_empty() {
+    // Never let one instance authorize terminating another.
+    let [app] = stale.as_slice() else {
+        return Ok(None);
+    };
+    let Ok(pid) = u32::try_from(app.processIdentifier()) else {
+        return Ok(None);
+    };
+    let Ok(socket) = paths::default_socket_path() else {
+        return Ok(None);
+    };
+    if !default_menubar_invocation(pid) {
         return Ok(None);
     }
-
-    let (_, broker_service_running) = probe_service_status(broker_binary().as_deref());
-    let socket = paths::default_socket_path().ok();
-    if !broker_service_running && socket.as_deref().is_some_and(socket_is_busy) {
+    let Ok(mut guard) = Client::connect(&socket) else {
+        return Ok(None);
+    };
+    let Some(peer) = guard.peer_pid() else {
+        return Ok(None);
+    };
+    let embedded = peer == pid;
+    // A client-only menu bar leaves the managed broker's socket open.
+    if !embedded && broker_binary().as_deref().and_then(service_pid) != Some(peer) {
+        return Ok(None);
+    }
+    if guard
+        .set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    if !reserve_restart(&mut guard) {
         tracing::info!(
-            "Bundled SheprdVMMenuBar.app is outdated but its embedded broker has active leases or an install; deferring auto-restart"
+            "Bundled SheprdVMMenuBar.app is outdated but the broker is busy or unavailable; deferring auto-restart"
         );
         return Ok(None);
     }
 
+    if !stop_stale_menubar(app, &bundled, embedded.then_some(&socket))? {
+        return Ok(None);
+    }
+    drop(guard);
+    open_menubar_bundle(&bundled, true)?;
+    Ok(Some(MenuBarLaunch::Launched { standalone: false }))
+}
+
+#[cfg(target_os = "macos")]
+fn default_menubar_invocation(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    system
+        .process(pid)
+        .is_some_and(|process| match process.cmd() {
+            [_] => true,
+            [_, arg] => arg == "--background",
+            _ => false,
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn stop_stale_menubar(
+    app: &NSRunningApplication,
+    bundled: &Path,
+    embedded_socket: Option<&Path>,
+) -> ControlResult<bool> {
     tracing::info!(
-        count = stale.len(),
         bundle = %bundled.display(),
         "Restarting outdated bundled SheprdVMMenuBar.app"
     );
-    for app in &stale {
-        let _ = app.terminate();
+    if !app.terminate() {
+        return Ok(false);
     }
 
     let deadline = Instant::now() + MENUBAR_RESTART_STOP_TIMEOUT;
     loop {
-        let all_stopped = stale.iter().all(|app| app.isTerminated());
-        let socket_ready =
-            broker_service_running || socket.as_deref().is_none_or(|path| !socket_accepting(path));
-        if all_stopped && socket_ready {
+        if app.isTerminated() && embedded_socket.is_none_or(|path| !socket_accepting(path)) {
             break;
         }
         if Instant::now() >= deadline {
@@ -490,22 +501,18 @@ pub(super) fn restart_stale_menubar_if_needed() -> ControlResult<Option<MenuBarL
         thread::sleep(HANDOFF_STOP_POLL);
     }
 
-    open_menubar_bundle(&bundled, true)?;
-    Ok(Some(MenuBarLaunch::Launched { standalone: false }))
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]
 fn reconcile_menubar_at_startup(vm_menubar: bool) {
-    match restart_stale_menubar_if_needed() {
-        Ok(Some(_)) => return,
-        Ok(None) => {}
-        Err(error) => {
-            tracing::warn!(%error, "Could not auto-restart outdated SheprdVMMenuBar.app");
-            return;
-        }
-    }
-    if vm_menubar && let Err(error) = super::launch_menubar() {
-        tracing::debug!(%error, "Could not auto-launch SheprdVMMenuBar.app");
+    let result = if vm_menubar {
+        launch_menubar().map(Some)
+    } else {
+        restart_stale_menubar_if_needed()
+    };
+    if let Err(error) = result {
+        tracing::warn!(%error, "Could not reconcile SheprdVMMenuBar.app");
     }
 }
 
