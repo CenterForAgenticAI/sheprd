@@ -499,7 +499,8 @@ impl<B: Backend> BrokerEngine<B> {
                     .unwrap_or(u32::MAX)
             })
             .unwrap_or(0);
-        let disposable = state.disposable_machines.contains_key(&item.name);
+        let disposable = item.network == NetworkPolicy::Offline
+            || state.disposable_machines.contains_key(&item.name);
         let source_image = state
             .disposable_machines
             .get(&item.name)

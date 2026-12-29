@@ -318,9 +318,9 @@ impl Client {
         self.take_over_with_options(machine, owner, ttl_seconds, false, true)
     }
 
-    /// Preempts any active driver on `machine` as a human caller and promotes
-    /// any broker-created disposable clone to persistent so lease expiry or
-    /// release will never delete its disk or saved state.
+    /// Takes over as a person and keeps the machine after release or
+    /// expiry. Offline clones always remain disposable, including after
+    /// broker recovery.
     pub fn take_over_preserving(
         &mut self,
         machine: impl Into<String>,
@@ -330,8 +330,8 @@ impl Client {
         self.take_over_with_options(machine, owner, ttl_seconds, true, false)
     }
 
-    /// Takes `machine` over, saying what stands: `keep_machine` makes a
-    /// temporary clone permanent, `keep_driver` lets an agent wait for it.
+    /// Takes over as a person. `keep_machine` makes a temporary clone
+    /// permanent unless offline. `keep_driver` lets an agent wait for it.
     pub fn take_over_with_options(
         &mut self,
         machine: impl Into<String>,

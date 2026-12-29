@@ -516,7 +516,7 @@ pub enum Request {
     ///
     /// When `keep_machine` is `true`, a disposable clone is promoted to a
     /// persistent machine so lease expiry or release will not delete its disk
-    /// or saved state.
+    /// or saved state. Offline clones always remain disposable.
     ///
     /// When `keep_driver` is `true`, an agent's lease is parked rather than
     /// ended: the agent waits, and gets the machine back when the caller's

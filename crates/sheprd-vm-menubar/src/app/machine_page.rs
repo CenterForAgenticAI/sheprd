@@ -576,7 +576,9 @@ impl AppView {
         let name = machine.name.clone();
         let busy = self.pending(&name).is_some();
         // Its disk must be whole, without a state saved beside it.
-        let why_not = if machine.is_live() {
+        let why_not = if machine.offline {
+            Some("Offline sandboxes cannot be saved or duplicated")
+        } else if machine.is_live() {
             Some("Shut it down first")
         } else if machine.saved {
             Some("It is suspended. Resume it, then shut it down first")
@@ -630,7 +632,7 @@ impl AppView {
             .flex_col()
             .items_start()
             .gap(px(7.))
-            .when(machine.temporary, |list| {
+            .when(machine.temporary && !machine.offline, |list| {
                 let name = name.clone();
                 list.child(
                     button(

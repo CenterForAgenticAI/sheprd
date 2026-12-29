@@ -852,8 +852,9 @@ shutdown is confirmed before deleting the clone.
 
 If the broker crashes, its in-memory leases are lost. On macOS the VM
 service stops offline guests when their broker connection closes. A leftover
-disk stays marked offline and refuses named claims. Use human takeover to
-confirm shutdown and delete it.
+disk stays marked offline and refuses named claims. Human takeover restores
+the disposable lease. Releasing it or letting it expire stops the guest and
+deletes the disk, even if you restarted the guest after recovery.
 
 #### Live viewer
 

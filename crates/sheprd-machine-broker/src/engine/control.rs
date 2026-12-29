@@ -5,7 +5,10 @@ use super::{
     BrokerEngine, Clock, OWNERSHIP_WAIT_TIMEOUT, new_lease_id, parse_name,
     state::{ActiveLease, LeaseLocator},
 };
-use crate::{Error, Result, backend::Backend};
+use crate::{
+    Error, Result,
+    backend::{Backend, BackendMachine},
+};
 use sheprd_machine_broker_client::protocol::{
     LeaseId, LeasePolicy, LeaseRole, MAX_REASON_BYTES, NetworkPolicy, Owner, OwnerKind, Reply,
     clamp_ttl,
@@ -175,9 +178,21 @@ impl<B: Backend> BrokerEngine<B> {
             ));
         }
         let name = parse_name(raw_machine)?;
-        let canonical = name.as_str().to_owned();
-        let _gate = self.acquire_machine_gate(&canonical, Some(OWNERSHIP_WAIT_TIMEOUT))?;
-        let offline = self.find_machine(&canonical)?.network == NetworkPolicy::Offline;
+        let _gate = self.acquire_machine_gate(name.as_str(), Some(OWNERSHIP_WAIT_TIMEOUT))?;
+        let machine = self.find_machine(name.as_str())?;
+        self.grant_takeover(machine, owner, ttl_seconds, keep, clock)
+    }
+
+    fn grant_takeover(
+        &self,
+        machine: BackendMachine,
+        owner: Owner,
+        ttl_seconds: Option<u64>,
+        keep: Keep,
+        clock: Clock,
+    ) -> Result<Reply> {
+        let canonical = machine.name;
+        let offline = machine.network == NetworkPolicy::Offline;
         let keep = keep.for_machine(offline);
         // Sample time AFTER acquiring the gate so waiting never consumes the
         // new lease's lifetime.
@@ -230,20 +245,16 @@ impl<B: Backend> BrokerEngine<B> {
                 }
                 kept
             } else {
-                let disposable = guard.disposable_machines.contains_key(&canonical);
-                let source_image = guard
-                    .disposable_machines
-                    .get(&canonical)
-                    .and_then(Clone::clone);
-                (
-                    disposable,
-                    source_image,
-                    if offline {
-                        NetworkPolicy::Offline
-                    } else {
-                        NetworkPolicy::HostNat
-                    },
-                )
+                // Offline disks can only be disposable clones. After a broker
+                // restart the disk retains that fact but not its source name.
+                if offline {
+                    guard
+                        .disposable_machines
+                        .entry(canonical.clone())
+                        .or_default();
+                }
+                let source = guard.disposable_machines.get(&canonical);
+                (source.is_some(), source.cloned().flatten(), machine.network)
             };
 
         // When the human caller explicitly preserves the machine (for example
@@ -437,7 +448,60 @@ impl<B: Backend> BrokerEngine<B> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::control::Keep;
+    use crate::{
+        BackendMachine, BrokerEngine, HostBackend,
+        engine::{Clock, control::Keep},
+    };
+    use sheprd_machine_broker_client::protocol::{
+        GuestOs, MachineState, NetworkPolicy, Owner, OwnerKind, Reply,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn offline_recovery_restores_cleanup_without_marking_persistent_disks() -> crate::Result<()> {
+        let now = Instant::now();
+        for network in [NetworkPolicy::Offline, NetworkPolicy::HostNat] {
+            let engine = BrokerEngine::new(HostBackend::new());
+            let offline = network == NetworkPolicy::Offline;
+            let machine = BackendMachine {
+                name: "recovered".into(),
+                network,
+                guest_os: GuestOs::Linux,
+                state: MachineState::Stopped,
+                saved: false,
+                ready: true,
+                disk_bytes: 1024,
+            };
+            let listed = BrokerEngine::<HostBackend>::decorate_machine(
+                machine.clone(),
+                &engine.lock_state(),
+                now,
+            );
+            assert_eq!(listed.disposable, offline);
+            assert!(engine.lock_state().pending_deletes.is_empty());
+            let reply = engine.grant_takeover(
+                machine,
+                Owner::new("person", "Person", OwnerKind::Human)?,
+                Some(30),
+                Keep {
+                    machine: true,
+                    driver: true,
+                },
+                Clock::Fixed(now),
+            )?;
+            let Reply::Claimed { lease } = reply else {
+                return Err(crate::Error::LeaseExpired);
+            };
+            assert_eq!(lease.disposable, offline);
+            assert_eq!(lease.network, listed.network);
+            assert!(lease.source_image.is_none());
+            let mut state = engine.lock_state();
+            assert_eq!(state.disposable_machines.contains_key("recovered"), offline);
+            assert_eq!(state.prune_expired(now + Duration::from_secs(31)), offline);
+            assert_eq!(state.pending_deletes.contains("recovered"), offline);
+        }
+        Ok(())
+    }
 
     #[test]
     fn offline_takeover_never_promotes_the_clone() {
