@@ -290,7 +290,7 @@ impl Location {
     /// What an agent's prompt names it by, in English like the prompt.
     pub(crate) fn display(&self) -> String {
         match self {
-            Self::Web { url } => url.as_str().to_owned(),
+            Self::Web { url } => url.shown().to_owned(),
             Self::Local { file } => file.path().display().to_string(),
             Self::HostFile { file } => file.path(),
             // i18n: data
@@ -378,7 +378,8 @@ impl Location {
                 },
             });
         }
-        WebUrl::try_from(reported).ok().map(|url| Self::Web { url })
+        let url = WebUrl::try_from(reported).ok()?.signed_in();
+        Some(Self::Web { url })
     }
 }
 

@@ -731,7 +731,8 @@ goes through Sheprd's port forward, in a plain tab, as for `browser open`.
   asks for a token on every request there too, so no other user of that Mac
   can see or drive the simulator. The page Sheprd opens signs itself in. The
   token is random, one per user, and kept in a file only you can read; it is
-  never printed or passed as an argument. Your own programs can read it.
+  never passed as an argument, and left out of what Sheprd prints, lists,
+  shows and saves as the tab's address. Your own programs can read it.
 - **Sharing.** Opening a device again, from any chat, reuses its server.
 - **Ending.** `stop` ends the live view and leaves the simulator running. It
   also ends by itself when the simulator shuts down. Closing the tab does not

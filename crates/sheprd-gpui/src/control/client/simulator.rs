@@ -4,7 +4,7 @@
 use super::{Context, Output};
 use crate::cli::control::SimulatorCommand;
 #[cfg(unix)]
-use crate::control::protocol::Page;
+use crate::{browser::WebUrl, control::protocol::Page};
 
 #[cfg(unix)]
 mod devices;
@@ -57,10 +57,10 @@ fn on_mac(
                     eprintln!("Starting the live view of {}…", device.name);
                 }
                 let (served, fresh, answer) = host.show(device, |port, token| {
-                    // The page trades the token for a cookie and drops it from
-                    // its address. A fragment is never sent to a server.
+                    // The page trades the token for a cookie. A fragment is
+                    // never sent to a server, and Sheprd never shows this one.
                     let shown = format!("http://localhost:{port}/");
-                    let page = Page::Url(format!("{shown}#token={token}"));
+                    let page = Page::Url(WebUrl::signing_in(&shown, &format!("token={token}")));
                     super::browser::open_page(page, &shown, None, focus, placement, context)
                 })?;
                 opened.push((device, served.port, fresh, answer));

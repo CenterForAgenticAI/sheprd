@@ -154,9 +154,43 @@ pub(crate) fn kit_theme(theme: &crate::config::Theme) -> String {
 #[serde(try_from = "String", into = "String")]
 pub(crate) struct WebUrl(url::Url);
 
+/// Starts the fragment of an address that signs its page in. What follows is
+/// a secret, which the page itself is given and nothing else ever shows.
+const SIGN_IN: &str = "sheprd-sign-in&";
+
+/// Takes the sign-in out of a loaded page's own address, for a page that was
+/// signed in already and so left it there.
+pub(crate) const FORGET_SIGN_IN: &str = "if (location.hash.startsWith('#sheprd-sign-in&')) \
+     history.replaceState(history.state, '', location.pathname + location.search);";
+
 impl WebUrl {
+    /// All of it, for the page to load. To show, list, or save it, use
+    /// [`Self::shown`].
     pub(crate) fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// `address`, signing its page in with `fragment`.
+    #[cfg(unix)]
+    pub(crate) fn signing_in(address: &str, fragment: &str) -> String {
+        format!("{address}#{SIGN_IN}{fragment}")
+    }
+
+    /// The address without a sign-in it carries.
+    pub(crate) fn shown(&self) -> &str {
+        let all = self.as_str();
+        match all.split_once('#') {
+            Some((address, fragment)) if fragment.starts_with(SIGN_IN) => address,
+            _ => all,
+        }
+    }
+
+    /// This address once its page has loaded, and taken its sign-in.
+    pub(crate) fn signed_in(mut self) -> Self {
+        if self.shown().len() < self.as_str().len() {
+            self.0.set_fragment(None);
+        }
+        self
     }
 
     pub(crate) fn host(&self) -> &str {
@@ -249,8 +283,9 @@ impl TryFrom<String> for WebUrl {
 }
 
 impl From<WebUrl> for String {
+    /// As it is saved, so without a sign-in.
     fn from(url: WebUrl) -> Self {
-        url.0.into()
+        url.shown().to_owned()
     }
 }
 
@@ -258,6 +293,29 @@ impl From<WebUrl> for String {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_sign_in_reaches_its_page_and_nothing_else() {
+        let address = WebUrl::signing_in("http://localhost:4100/", "token=secret");
+        let url = WebUrl::try_from(address.as_str()).unwrap();
+        assert!(url.as_str().ends_with("token=secret"));
+        // Through a forward too.
+        let forwarded = url.at_local_port(9).unwrap();
+        assert!(forwarded.as_str().ends_with("token=secret"));
+        assert_eq!(forwarded.shown(), "http://127.0.0.1:9/");
+        assert_eq!(url.shown(), "http://localhost:4100/");
+        assert_eq!(
+            serde_json::to_string(&url).unwrap(),
+            r#""http://localhost:4100/""#
+        );
+        assert_eq!(url.signed_in().as_str(), "http://localhost:4100/");
+        assert!(FORGET_SIGN_IN.contains(SIGN_IN));
+
+        // Any other page's fragment is its own.
+        let other = WebUrl::try_from("http://localhost:4100/#token=a").unwrap();
+        assert_eq!(other.shown(), other.as_str());
+        assert_eq!(other.clone().signed_in(), other);
+    }
 
     #[test]
     fn only_bounded_web_addresses_with_a_host_are_accepted() {

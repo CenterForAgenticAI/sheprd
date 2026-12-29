@@ -207,7 +207,7 @@ fn location(tab: &Tab) -> Option<String> {
         return None;
     }
     Some(match tab.location.as_ref()? {
-        Location::Web { url } => url.as_str().to_owned(),
+        Location::Web { url } => url.shown().to_owned(),
         Location::Local { file } => file.path().display().to_string(),
         Location::HostFile { file } => file.path(),
         Location::Review { checkout } => checkout
