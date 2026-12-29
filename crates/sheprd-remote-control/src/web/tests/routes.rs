@@ -152,6 +152,26 @@ async fn the_home_screen_icon_needs_no_second_fetch() {
 }
 
 #[tokio::test]
+async fn a_chats_first_prompt_requires_a_device_and_an_epoch() {
+    let dir = tempfile::tempdir().expect("private state");
+    let state = state(dir.path());
+    let path = "/api/v2/chat/missing/first-prompt";
+    let valid = format!("{path}?epoch={}", uuid::Uuid::new_v4());
+    assert_eq!(send(&state, get(&valid)).await.0, StatusCode::UNAUTHORIZED);
+    let (_, token) = signed_in(&state, 1);
+    for (url, expected) in [
+        (path.to_owned(), StatusCode::BAD_REQUEST),
+        (valid, StatusCode::NOT_FOUND),
+    ] {
+        let request = HttpRequest::get(url)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .expect("request");
+        assert_eq!(send(&state, request).await.0, expected);
+    }
+}
+
+#[tokio::test]
 async fn chat_history_requires_a_session_epoch_and_numeric_boundary() {
     let dir = tempfile::tempdir().expect("private state");
     let state = state(dir.path());

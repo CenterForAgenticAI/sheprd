@@ -3,6 +3,7 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+pub(super) mod first_prompt;
 mod idle;
 mod revisions;
 
@@ -741,7 +742,7 @@ impl Session {
                     self.transcript.truncated = true;
                 } else {
                     if let Change::Truncate { before } = &change {
-                        self.outline.keep(&self.transcript.entries, *before);
+                        self.outline.keep(&self.transcript, *before);
                     }
                     self.transcript.apply(&change).map_err(Error::Apply)?;
                     if matches!(change, Change::Truncate { .. })
@@ -758,10 +759,11 @@ impl Session {
             }
             ServerMessage::History {
                 id,
-                entries,
+                mut entries,
                 has_more,
                 trimmed,
-            } => Ok(self.receive_history(id, entries, has_more, trimmed)),
+            } => Ok(self.outline.first.receive(id, &mut entries)
+                || self.receive_history(id, entries, has_more, trimmed)),
             ServerMessage::Media {
                 id,
                 media_id,

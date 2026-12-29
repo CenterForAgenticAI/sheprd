@@ -112,7 +112,10 @@ impl Agent {
 }
 
 /// The environment variable a chat carries its pi program choice in; unset
-/// or unknown, a Pi chat starts [`PiProgram::default`].
+/// or unknown, a Pi chat starts [`PiProgram::default`]. Every chat and
+/// landing carries it whatever agent it starts with: a chat can switch
+/// agents mid-conversation, and the worker reads this when it starts the
+/// agent a switch names. It is inert for an agent that is not Pi.
 pub const PI_PROGRAM_ENV: &str = "SHEPRD_PI_PROGRAM";
 
 /// Declares each pi-family program once: its variant, the program name and
@@ -155,6 +158,12 @@ macro_rules! pi_programs {
                     $($name => Some(Self::$variant),)+
                     _ => None,
                 }
+            }
+        }
+
+        impl serde::Serialize for PiProgram {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.name())
             }
         }
 
