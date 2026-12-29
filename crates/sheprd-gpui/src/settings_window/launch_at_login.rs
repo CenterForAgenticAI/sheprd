@@ -73,7 +73,7 @@ impl SettingsWindow {
         .detach();
     }
 
-    pub(super) fn launch_at_login_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn launch_at_login_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let state = self.launch_at_login.state;
         let on = state == Some(State::On);
@@ -91,15 +91,15 @@ impl SettingsWindow {
         } else {
             row
         };
+        // Keep Sheprd running follows it elsewhere.
+        #[cfg(windows)]
+        let row = row.last();
         let toggle =
             ui::toggle(theme, "general-launch-at-login-toggle", on, ready).when(ready, |toggle| {
                 toggle.on_click(
                     cx.listener(move |this, _, _, cx| this.refresh_launch_at_login(Some(!on), cx)),
                 )
             });
-        vec![
-            ui::section(theme, &fl!("settings-general-section-startup"), None).into_any_element(),
-            row.switch(toggle).into_any_element(),
-        ]
+        row.switch(toggle).into_any_element()
     }
 }

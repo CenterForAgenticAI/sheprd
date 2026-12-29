@@ -12,6 +12,7 @@ use crate::session::tests::*;
 mod budget;
 mod continuation;
 mod durable;
+mod shelf;
 
 /// A chat that may switch between Claude and Codex, keeping thread `id` in
 /// `dir`, whose agent opened session `s1`; `load` continues a session.

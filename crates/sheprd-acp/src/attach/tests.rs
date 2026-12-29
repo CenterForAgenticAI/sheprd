@@ -83,7 +83,7 @@ fn a_client_attaches_sends_commands_and_detaches() {
     assert!(!attach.local);
     attach
         .outbox
-        .send(ServerMessage::Ack {
+        .try_send(ServerMessage::Ack {
             id: CommandId::random(),
             rejected: None,
         })

@@ -58,6 +58,7 @@ fn chat_replies_round_trip() {
                 pane_id: "w1:p1".into(),
                 agent: "Claude".into(),
                 status: "working".into(),
+                asleep: true,
                 attached: true,
                 shown: true,
                 permissions: 1,

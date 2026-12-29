@@ -15,6 +15,10 @@ fn unknown_work_even_under_a_helper_prevents_sleep() {
     symlink("/bin/sheprd-acp", root.join("2/exe")).unwrap();
     fs::write(root.join("2/cmdline"), b"sheprd-acp\0thread-mcp\0").unwrap();
     assert_eq!(only_helpers(1, root), Some(true));
+    // An app update replaced the helper's file while it ran.
+    fs::remove_file(root.join("2/exe")).unwrap();
+    symlink("/bin/sheprd-acp (deleted)", root.join("2/exe")).unwrap();
+    assert_eq!(only_helpers(1, root), Some(true));
     fs::write(root.join("2/task/2/children"), "3 ").unwrap();
     assert_eq!(only_helpers(1, root), None);
     symlink("/bin/sh", root.join("3/exe")).unwrap();

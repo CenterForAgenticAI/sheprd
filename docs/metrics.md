@@ -46,6 +46,9 @@ sheprd config set prometheus.port 9464      # the default
 curl -s http://127.0.0.1:9464/metrics
 ```
 
+An agent in Sheprd can run these commands for you: ask it to turn on Sheprd's
+metrics. They apply at once, without a restart.
+
 It listens on 127.0.0.1 only and has no password, so the address cannot be
 changed, only the port. Requests whose `Host` is not `127.0.0.1`, `localhost`
 or `[::1]` get 403. To collect from another machine, run a collector here, or

@@ -486,7 +486,7 @@ fn an_agent_that_moved_on_is_told_apart_from_an_undo(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_choice_that_runs_a_command_shows_it(cx: &mut TestAppContext) {
+fn a_choice_that_runs_a_command_is_marked(cx: &mut TestAppContext) {
     let (window, _) = main(cx);
     let panel = open(cx);
     panel

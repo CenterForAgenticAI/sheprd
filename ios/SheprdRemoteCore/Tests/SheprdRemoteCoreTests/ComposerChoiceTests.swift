@@ -3,6 +3,14 @@ import Testing
 @testable import SheprdRemoteCore
 
 @Suite struct ComposerChoiceTests {
+    @Test func aCommandSaysItWaitsForTheRunningTurn() {
+        let rows = ComposerChoice.choices(
+            commands: [SlashCommand(name: "review", description: "Look it over"), SlashCommand(name: "compact", description: "")],
+            shortcuts: [], session: false, model: false
+        )
+        #expect(rows.map(\.queuedDetail) == ["Queued until this turn finishes · Look it over", "Queued until this turn finishes"])
+    }
+
     @Test func onlyShortcutsSendIntoAnEmptyChatComposer() {
         let rows = ComposerChoice.choices(
             commands: [SlashCommand(name: "review", description: ""), SlashCommand(name: "skill:pdf", description: "")],

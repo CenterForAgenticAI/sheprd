@@ -66,7 +66,48 @@ pub enum Event {
     },
 }
 
+/// The answer to a request that came another way than this socket. Dropping
+/// it is the caller hanging up.
+pub struct Answer {
+    reply: Arc<Mutex<Reply>>,
+    receiver: Receiver<Response>,
+}
+
+impl Answer {
+    /// The answer, once there is one.
+    pub fn poll(&self) -> Option<Response> {
+        self.receiver.try_recv().ok()
+    }
+}
+
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Answer").finish_non_exhaustive()
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        self.reply
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .live = false;
+    }
+}
+
 impl Incoming {
+    /// A request another transport carried, served as one from the socket,
+    /// and where its answer arrives.
+    pub fn relayed(request: Request) -> (Self, Answer) {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let reply = Arc::new(Mutex::new(Reply { live: true, sender }));
+        let answer = Answer {
+            reply: reply.clone(),
+            receiver,
+        };
+        (Self { request, reply }, answer)
+    }
+
     pub fn respond(self, response: Response) {
         let _ = self.try_respond(response);
     }

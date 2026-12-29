@@ -298,8 +298,17 @@ pub(super) fn upstream_head(
         .strip_prefix("refs/heads/")
         .filter(|branch| !branch.is_empty())
         .ok_or(super::Error::Branch)?;
-    let url = config(&format!("remote.{remote}.url"))?.ok_or(super::Error::Origin)?;
-    let repo = crate::github_repo(&url)
+    // Git also takes a URL in place of a remote's name, as `git push -u URL`
+    // saves it. It is read as it is: it may hold a token, which must not go
+    // into another command's arguments.
+    let repo = match crate::github_repo(&remote) {
+        Some(repo) => Some(repo),
+        None => {
+            let url = config(&format!("remote.{remote}.url"))?.ok_or(super::Error::Origin)?;
+            crate::github_repo(&url)
+        }
+    };
+    let repo = repo
         .filter(|repo| repo.server.same(server))
         .ok_or(super::Error::Origin)?;
     Ok(Some(Head {

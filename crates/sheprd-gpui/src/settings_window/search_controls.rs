@@ -117,6 +117,7 @@ impl SettingsWindow {
             "general-language" => c.language != d.language,
             "browser-open-links" => c.open_links_in != d.open_links_in,
             "general-ports" => c.show_listening_ports != d.show_listening_ports,
+            "general-keep-running" => c.keep_running != d.keep_running,
             "general-checkpoints" => c.agent_checkpoints != d.agent_checkpoints,
             "general-smooth-scroll" => c.smooth_scroll != d.smooth_scroll,
             "general-copy-on-select" => shared.is_some_and(|s| !s.copy_on_select),
@@ -158,6 +159,7 @@ impl SettingsWindow {
             "chat-device-view" => c.chat.device_view != d.chat.device_view,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
+            "chat-sleep-after" => c.chat.sleep_after != d.chat.sleep_after,
             "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
             "chat-component-look" => c.chat.component_look != d.chat.component_look,
             "chat-agent-modals" => c.chat.agent_modals != d.chat.agent_modals,
@@ -259,6 +261,9 @@ impl SettingsWindow {
                         c.show_listening_ports,
                         Preference::ShowListeningPorts(!c.show_listening_ports),
                     ),
+                    "general-keep-running" => {
+                        (c.keep_running, Preference::KeepRunning(!c.keep_running))
+                    }
                     "general-checkpoints" => (
                         c.agent_checkpoints,
                         Preference::AgentCheckpoints(!c.agent_checkpoints),
