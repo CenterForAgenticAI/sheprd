@@ -364,17 +364,18 @@ up each of the VM's runners, Sheprd's and Moonframe's:
   `RUSTC_WRAPPER` only under that name, and caches Rust alone otherwise.
 - `RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0` and the cache's `SCCACHE_*` options
   in the runner's `.env`, each repository under its own
-  `SCCACHE_S3_KEY_PREFIX`.
+  `SCCACHE_S3_KEY_PREFIX`. An organization's runner is taken to serve the one
+  repository in its `job-started.repositories`. `warm` builds with these too.
 
 A runner is switched only after C compiled twice through the wrapper came
 back from the cache, and restarted only while no job runs: run `cache` again
 for one that was busy. One that is already set up is not restarted.
 
 The settings come from the first VM on the host that has them, so the keys
-never leave it. On a host with none, put them in
-`~/.config/sccache-runners.env` (mode 600) as `NAME=value` lines: the three
-above, `SCCACHE_BUCKET`, `SCCACHE_REGION` and `SCCACHE_S3_USE_SSL`. A runner
-outside Tart (a libvirt VM, or a Mac itself) takes the same lines by hand,
+never leave it. On a host with none `cache` fails, though `warm` still runs:
+put them in the host's `~/.config/sccache-runners.env` (mode 600) as
+`NAME=value` lines, the three above, `SCCACHE_BUCKET`, `SCCACHE_REGION` and
+`SCCACHE_S3_USE_SSL`. A runner outside Tart (a libvirt VM, or a Mac itself) takes the same lines by hand,
 from a checkout on it:
 
 ```sh

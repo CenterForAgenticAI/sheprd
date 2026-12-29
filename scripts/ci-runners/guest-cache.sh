@@ -15,8 +15,20 @@ wrapper="$HOME/.local/lib/sccache-wrap/sccache"
 keys="$HOME/.config/sccache-aws.env"
 version=v0.23.0
 
-# The repository a runner directory serves, as OWNER/NAME.
-repository() { sed -n 's|.*"gitHubUrl": *"https://github.com/\([^"]*\)".*|\1|p' "$1/.runner"; }
+# The repository a runner directory serves, as OWNER/NAME. An organization's
+# runner is registered without one, and serves what its job hook allows.
+repository() {
+  local url allowed
+  url="$(sed -n 's|.*"gitHubUrl": *"https://github.com/\([^"]*\)".*|\1|p' "$1/.runner")"
+  url="${url%/}"
+  if [[ "$url" == */* ]]; then
+    echo "$url"
+    return
+  fi
+  allowed="$(grep -v '^[[:space:]]*$' "$1/job-started.repositories" 2>/dev/null)"
+  [[ -n "$allowed" && "$allowed" != *$'\n'* ]] || return 1
+  echo "$allowed"
+}
 
 # Where a repository's entries go in the shared cache.
 prefix_for() {
@@ -90,6 +102,20 @@ cache_works() {
   rm -rf "$tmp"
   return "$status"
 }
+
+# For guest-warm.sh, which builds with the runner stopped: the build settings
+# of its .env, so the build fills and uses the cache as a job would. Its
+# server is its own: one left for another repository's job would file that
+# job's entries under this one's prefix.
+load_build_env() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in SCCACHE_*=* | CARGO_INCREMENTAL=* | RUSTC_WRAPPER=*) export "${line?}" ;; esac
+  done < <(awk 1 "$1")
+  export SCCACHE_SERVER_PORT=14230
+}
+
+stop_build_cache() { [[ -z "${RUSTC_WRAPPER:-}" ]] || "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1; }
 
 swap_env() { mv .env.cache .env; }
 
@@ -166,7 +192,11 @@ apply() {
     mv "$wrapper.new" "$wrapper" || return 1
   for dir in "$HOME"/actions-runner*; do
     [[ -f "$dir/.runner" && -f "$dir/.env" && -f "$dir/.service" ]] || continue
-    repo="$(repository "$dir")"
+    if ! repo="$(repository "$dir")"; then
+      echo "${dir##*/}: cannot tell which repository it serves, runner unchanged" >&2
+      status=1
+      continue
+    fi
     (cd "$dir" && configure "$settings" "$repo") || status=1
   done
   return "$status"

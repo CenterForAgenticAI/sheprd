@@ -116,6 +116,39 @@ class RunnerCache(unittest.TestCase):
         self.assertIn("RUSTC_WRAPPER=", (home / "actions-runner/.env").read_text())
         self.assertEqual(self.services(home), [])
 
+    def test_an_organization_runner_is_known_by_its_job_hook(self):
+        home = self.guest("vm", ("actions-runner", "sheprd-labs"))
+        result = self.run_guest(home, "apply", SETTINGS)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot tell which repository", result.stderr)
+        (home / "actions-runner/job-started.repositories").write_text("sheprd-labs/sheprd\n")
+        self.assertEqual(self.run_guest(home, "apply", SETTINGS).returncode, 0)
+        self.assertIn("SCCACHE_S3_KEY_PREFIX=/sheprd/", (home / "actions-runner/.env").read_text())
+
+    def test_a_warm_build_uses_the_runners_cache_on_its_own_server(self):
+        home = self.guest("vm", ("actions-runner", "sheprd-labs/sheprd"))
+        self.run_guest(home, "apply", SETTINGS)
+        script = ('source "$0/guest-cache.sh"; load_build_env "$HOME/actions-runner/.env"; '
+                  'echo "$RUSTC_WRAPPER $CARGO_INCREMENTAL $SCCACHE_S3_KEY_PREFIX $SCCACHE_SERVER_PORT ${HOOK:-}"; '
+                  "stop_build_cache")
+        result = subprocess.run(["/bin/bash", "-c", script, SCRIPTS], env=self.env(home),
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.stdout.strip(), f"{home}/.local/lib/sccache-wrap/sccache 0 /sheprd/ 14230")
+        warm = (SCRIPTS / "guest-warm.sh").read_text()
+        self.assertLess(warm.index("load_build_env"), warm.index("step cargo"))
+
+    @unittest.skipIf(Path("/opt/homebrew/bin/tart").exists(), "this Mac has a real tart")
+    def test_a_host_without_settings_fails(self):
+        agents = self.root / "Library/LaunchAgents"
+        agents.mkdir(parents=True)
+        (agents / "com.sheprd.tartvm.vm.plist").touch()
+        (self.root / "tmp").mkdir()
+        self.stub("tart", "exit 1")
+        result = subprocess.run(["/bin/bash", SCRIPTS / "host.sh", "cache"], env=self.env(self.root),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no cache settings on this host", result.stdout)
+
     def test_incomplete_settings_change_nothing(self):
         home = self.guest("vm", ("actions-runner", "sheprd-labs/sheprd"))
         result = self.run_guest(home, "apply", "SCCACHE_BUCKET=sccache\n")

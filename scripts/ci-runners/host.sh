@@ -115,7 +115,7 @@ cache_settings() {
 cache() {
   if [[ ! -s "$settings" ]]; then
     echo "$1: no cache settings on this host, builds go without the cache"
-    return 0
+    return 1
   fi
   wait_up "$1" || return 1
   copy_in "$1" || return 1
