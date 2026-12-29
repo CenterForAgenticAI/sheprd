@@ -48,6 +48,8 @@ pub struct TranscriptMeta {
     /// The creator's conversation, which outlives the program `creator` names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator_thread: Option<crate::thread::CreatorThread>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
     #[serde(default)]
     pub clients: u32,
     #[serde(default)]
@@ -130,6 +132,7 @@ impl Transcript {
             delegation,
             creator,
             creator_thread,
+            reports_to,
             clients,
             commands,
             draft,
@@ -167,6 +170,7 @@ impl Transcript {
             delegation: delegation.clone(),
             creator: creator.clone(),
             creator_thread: creator_thread.clone(),
+            reports_to: reports_to.clone(),
             clients: *clients,
             commands: commands.clone(),
             draft: draft.clone(),
@@ -207,6 +211,7 @@ impl Transcript {
             delegation,
             creator,
             creator_thread,
+            reports_to,
             clients,
             commands,
             draft,
@@ -242,6 +247,7 @@ impl Transcript {
         self.delegation = delegation;
         self.creator = creator;
         self.creator_thread = creator_thread;
+        self.reports_to = reports_to;
         self.clients = clients;
         self.commands = commands;
         self.draft = draft;

@@ -243,6 +243,10 @@ has at most 16 triggers. Times are read in the host's zone unless `tz` names one
 Binding a schedule with `{ action = handle }` (or `{ action = "name" }`) reuses
 the action's handler without duplicating it in the plan.
 
+A run you start by hand prompts its agents as you would, so paired phones hear
+when they finish. The turns of any other run send no finished notification
+unless you write or answer something in them.
+
 The handler gets `fire`, whose `date` and `time` are tokens (see below).
 
 ## Reviewing every commit (`sheprd.on_commit`)
