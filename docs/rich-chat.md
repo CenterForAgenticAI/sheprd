@@ -1800,8 +1800,8 @@ status. **Reported** means it finished and its caller has the answer. These
 lines have no unread mark and count for nothing in the unread badge or the
 section's count. Past three they fold into **2 more**. A chat at rest while
 its agents work says **Waiting on 2 agents**. An agent's question still shows
-in full under its caller, which moves to Needs you with it. Tap a line to
-open that chat. A new line slides out from under its caller, and a closed one
+in full under its caller, which moves to Needs you with it and stays listed
+under Unread Only. Tap a line to open that chat. A new line slides out from under its caller, and a closed one
 goes back, unless motion is reduced.
 
 A chat gets a row of its own once you or a guest prompt it, when it is

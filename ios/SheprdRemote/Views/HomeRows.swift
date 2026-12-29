@@ -113,3 +113,16 @@ struct AgentSortMenu: View {
         .accessibilityLabel("Sort agents")
     }
 }
+
+extension AgentSort.Section<HomeRow> {
+    /// Its chats, each worker on its own after its caller, so any can be
+    /// selected.
+    var selectableChats: [ChatItem] {
+        items.flatMap { row -> [ChatItem] in
+            guard case var .chat(item) = row else { return [] }
+            let workers = item.workers
+            item.workers = []
+            return [item] + workers
+        }
+    }
+}

@@ -31,6 +31,9 @@ struct ChatItem: Identifiable, Hashable {
     }
     /// It replied since anyone last read it, on any device.
     var unread: Bool { chat.unread == true }
+    /// Whether Unread Only lists it: unread itself, or leading to a worker
+    /// that waits on the person.
+    var listsAsUnread: Bool { unread || workers.contains(where: \.needsYou) }
     /// What its row says of where it stands.
     var statusLine: ChatStatusLine {
         waitsOn > 0 ? .waiting(on: waitsOn) : ownLine

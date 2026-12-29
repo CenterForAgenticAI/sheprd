@@ -305,7 +305,7 @@ fun HomeScreen(
     }
     // Managed agents list under their caller, which answers for them.
     val filteredChats = remember(scopedChats, settings.unreadOnly) {
-        scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE }.nested().filter { !settings.unreadOnly || it.unread }
+        scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE }.nested().filter { !settings.unreadOnly || it.listsAsUnread }
     }
     val filteredAgents = remember(listing.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
         listing.agentTerminals.filter { item ->
@@ -325,9 +325,7 @@ fun HomeScreen(
 
     inbox?.let { request ->
         val groups = if (request.folder == InboxFolder.ACTIVE) {
-            // Each on its own, so any can be selected.
-            val each = filteredChats.flatMap { listOf(it.copy(workers = emptyList())) + it.workers }
-            AgentSort.organize(settings.agentSort, each, filteredAgents).filterNot { "${settings.agentSort.name}/${it.id}" in collapsedSections }
+            sections.filterNot { "${settings.agentSort.name}/${it.id}" in collapsedSections }.map { it.unnested() }
         } else {
             AgentSort.organize(settings.agentSort, scopedChats.filter { it.inboxFolder == request.folder }, emptyList())
         }

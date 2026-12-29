@@ -94,6 +94,17 @@ final class HomeWorkerTests: XCTestCase {
         XCTAssertEqual(caller.workers.map(\.chat.pane), ["w0", "w1"])
     }
 
+    func testUnreadOnlyKeepsACallerWhoseWorkerAsks() throws {
+        XCTAssertEqual(try items(workers: 1, asking: true, unread: true).nested().map(\.listsAsUnread), [true])
+        XCTAssertEqual(try items(workers: 1, unread: true).nested().map(\.listsAsUnread), [false])
+    }
+
+    func testSelectingKeepsWorkersInTheirCallersSection() throws {
+        let sections = HomeRow.sections(.priority, chats: try items(workers: 2, working: 1).nested(), agents: [])
+        XCTAssertEqual(sections.map(\.status), [.working])
+        XCTAssertEqual(sections.first?.selectableChats.map(\.chat.pane), ["lead", "w0", "w1"])
+    }
+
     func testALineKeepsItsTitleBesideTheStatusAtEveryTextSize() throws {
         let state = state(HomeListBuilder(), try items(workers: 1))
         let content = try XCTUnwrap(state.contents[try XCTUnwrap(state.workers.first)])

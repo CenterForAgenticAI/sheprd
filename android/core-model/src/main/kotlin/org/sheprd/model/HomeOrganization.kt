@@ -26,6 +26,9 @@ data class ChatItem(
     val favorite: Boolean get() = chat.favorite == true
     val unread: Boolean get() = chat.unread == true
 
+    /** Whether Unread Only lists it: unread itself, or leading to a worker that waits on the person. */
+    val listsAsUnread: Boolean get() = unread || workers.any { it.needsYou }
+
     /** How many of its workers still work while it is at rest itself. */
     val waitsOn: Int
         get() = if (workers.isEmpty() || ChatRowStatus.of(chat, 0L).state != ChatRowState.IDLE) 0 else workers.count { it.working }
@@ -101,6 +104,11 @@ enum class AgentSort(val label: String) {
             val hosts = if (id == "recent") items.mapTo(mutableSetOf()) { it.computer.device }.size else 0
             if (hosts > 1) "${items.size} on $hosts hosts" else items.size.toString()
         }
+
+        /** With each worker as a row of its own after its caller, so any can be selected. */
+        fun unnested() = copy(items = items.flatMap { row ->
+            if (row is HomeRow.Chat) (listOf(row.item.copy(workers = emptyList())) + row.item.workers).map { HomeRow.Chat(it) } else listOf(row)
+        })
     }
 
     companion object {

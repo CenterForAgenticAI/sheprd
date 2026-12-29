@@ -52,6 +52,22 @@ class AgentNestingTests {
     }
 
     @Test
+    fun unreadOnlyKeepsAReadCallerWhoseWorkerWaitsOnThePerson() {
+        fun lists(status: Home.AgentStatus) =
+            items(chat("lead"), chat("w", "lead", status = status).copy(unread = true)).nested().single().listsAsUnread
+        assertTrue(lists(Home.AgentStatus.BLOCKED))
+        assertFalse(lists(Home.AgentStatus.IDLE))
+    }
+
+    @Test
+    fun selectingKeepsWorkersInTheirCallersSection() {
+        val chats = items(chat("lead"), chat("busy", "lead", status = Home.AgentStatus.WORKING), chat("done", "lead")).nested()
+        val section = AgentSort.organize(AgentSort.PRIORITY, chats, emptyList()).single()
+        assertEquals("working", section.id)
+        assertEquals(listOf("lead", "busy", "done"), section.unnested().items.map { it.paneKey?.pane })
+    }
+
+    @Test
     fun aWorkersLineIsShort() {
         fun read(fields: String, status: String = "idle") = ChatRowStatus.worker(
             SheprdJson.decodeFromString(Home.ChatRow.serializer(), """{"pane":"p","tab":"t","title":"T","status":"$status","managed":true$fields}"""), now,

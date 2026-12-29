@@ -67,7 +67,7 @@ struct HomeTab: View {
             .compactMap(\.readTarget).filter(\.unread).map(\.key)
         let sections = HomeRow.sections(
             sort,
-            chats: unreadOnly ? chats.filter(\.unread) : chats,
+            chats: unreadOnly ? chats.filter(\.listsAsUnread) : chats,
             agents: unreadOnly ? agents.filter(\.unread) : agents
         )
         return (sections, unread)
