@@ -77,6 +77,7 @@ import org.sheprd.model.DiffLine
 import org.sheprd.model.Home
 import org.sheprd.model.PlanEntry
 import org.sheprd.model.PlanStatus
+import org.sheprd.model.RailPicks
 import org.sheprd.model.RailVerdict
 import org.sheprd.model.RowText
 import org.sheprd.model.Transcript
@@ -194,6 +195,8 @@ internal fun AgentActivitySheet(
     onDismiss: () -> Unit,
     onWatch: (ChatPullRequest) -> Unit,
     onStopActivity: suspend (String) -> String?,
+    picks: Map<String, RailPicks> = emptyMap(),
+    onPick: (String, (RailPicks) -> RailPicks) -> Unit = { _, _ -> },
 ) {
     var page by remember { mutableStateOf<ActivityPage?>(null) }
     ModalBottomSheet(
@@ -204,6 +207,7 @@ internal fun AgentActivitySheet(
         AgentActivityContent(
             transcript, knownPulls, actions, onStopActivity,
             rail = rail, branch = branch, onWatch = onWatch, page = page, onPage = { page = it },
+            picks = picks, onPick = onPick,
         )
     }
 }
@@ -225,11 +229,14 @@ internal fun AgentActivityContent(
     onWatch: ((ChatPullRequest) -> Unit)? = null,
     page: ActivityPage? = null,
     onPage: (ActivityPage?) -> Unit = {},
+    picks: Map<String, RailPicks> = emptyMap(),
+    onPick: (String, (RailPicks) -> RailPicks) -> Unit = { _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     val shown = remember(transcript, branch?.url) { transcript.withPullRequest(branch?.url) }
     var stopping by remember { mutableStateOf(emptySet<String>()) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    // Why a Stop failed, on the page it was pressed on until that closes.
+    var problem by remember(page) { mutableStateOf<String?>(null) }
     val changed = remember(transcript.entries) { transcript.changedFiles }
     val sections = remember(transcript.activities, transcript.plan, shown.pullRequests, changed) {
         ActivitySection.shown(shown)
@@ -246,9 +253,10 @@ internal fun AgentActivityContent(
     fun stop(callId: String) {
         if (callId in stopping) return
         stopping = stopping + callId
+        problem = null
         scope.launch {
-            problem = onStopActivity(callId)
-            if (problem == null) delay(STOP_WAIT_MS)
+            val failure = onStopActivity(callId)
+            if (failure == null) delay(STOP_WAIT_MS) else problem = failure
             stopping = stopping - callId
         }
     }
@@ -316,7 +324,12 @@ internal fun AgentActivityContent(
                     item(key = "file-${file.path}") { ChangedFileCard(file) }
                 }
             }
-            panel != null -> item(key = "panel-${panel.key}") { RailPanelView(panel.panel, actions, owner = panel.owner) }
+            panel != null -> item(key = "panel-${panel.key}") {
+                RailPanelView(
+                    panel.panel, actions, owner = panel.owner,
+                    picks = picks[panel.key] ?: RailPicks(), onPick = { change -> onPick(panel.key, change) },
+                )
+            }
             else -> {
                 if (verdict != null) item(key = "verdict") {
                     RailVerdictCard(

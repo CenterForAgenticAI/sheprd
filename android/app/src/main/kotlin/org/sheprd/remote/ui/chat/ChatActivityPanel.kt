@@ -50,6 +50,7 @@ internal fun ChatActivityPanel(
     val knownPulls by remember(fleet) {
         fleet.state.map { it.knownPulls }.distinctUntilChanged()
     }.collectAsState(initial = fleet.state.value.knownPulls)
+    val railPicks by fleet.railPicks.collectAsState()
     val listedPulls = remember(transcript.pullRequests, branch?.url) { transcript.withPullRequest(branch?.url).pullRequests }
     LaunchedEffect(listedPulls, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -73,6 +74,8 @@ internal fun ChatActivityPanel(
             draft = onDraft?.let { draft -> { text -> onDismiss(); draft(text) } },
             send = onSend?.let { send -> { text -> onDismiss(); send(text) } },
         ),
+        picks = railPicks.of(key),
+        onPick = { panel, change -> fleet.pickInRail(key, panel, change) },
         onDismiss = onDismiss,
         onWatch = { onDismiss(); onWatch(it) },
         onStopActivity = { callId ->

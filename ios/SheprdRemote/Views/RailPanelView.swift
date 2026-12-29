@@ -82,6 +82,8 @@ struct RailVerdictCard: View {
 struct RailPanelView: View {
     let panel: RailPanel
     var owner: String?
+    /// What the person set here, by the control's id.
+    @Binding var picks: RailPicks
     let canSend: Bool
     let draft: (String) -> Void
     let send: (String) -> Void
@@ -90,9 +92,6 @@ struct RailPanelView: View {
     @Environment(\.openURL) private var openURL
     @State private var confirming: String?
     @State private var copied = 0
-    /// What the person set here, by the control's id.
-    @State private var flags: [String: Bool] = [:]
-    @State private var choices: [String: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
@@ -167,7 +166,7 @@ struct RailPanelView: View {
             .background(tone.color.opacity(0.10), in: .rect(cornerRadius: Tokens.Radius.sm))
         case let .group(title, badge, open, items):
             card {
-                DisclosureGroup(isExpanded: flag("group-\(index)", open)) { checks(items) } label: {
+                DisclosureGroup(isExpanded: flag("group:\(index)", open)) { checks(items) } label: {
                     HStack {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         Spacer()
@@ -177,7 +176,7 @@ struct RailPanelView: View {
                 }
             }
         case let .choice(id, options, value):
-            Picker("Choice", selection: Binding(get: { choices[id] ?? value ?? "" }, set: { choices[id] = $0 })) {
+            Picker("Choice", selection: Binding(get: { picks.choice(id, default: value) ?? "" }, set: { picks.choose(id, $0, default: value) })) {
                 ForEach(options, id: \.self) { Text($0).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -266,7 +265,7 @@ struct RailPanelView: View {
             if let badge = item.badge { RailBadgeView(badge: badge) }
         }
         .contentShape(.rect)
-        if let action = item.action {
+        if let action = item.action, canSend || !action.writes {
             // A row's text to send is only ever drafted, as on the desktop.
             Button { if case let .send(text) = action { draft(text) } else { perform(action) } } label: { row }
                 .buttonStyle(.plain)
@@ -324,7 +323,7 @@ struct RailPanelView: View {
     }
 
     private func flag(_ id: String, _ value: Bool) -> Binding<Bool> {
-        Binding(get: { flags[id] ?? value }, set: { flags[id] = $0 })
+        Binding(get: { picks.isOn(id, default: value) }, set: { picks.set(id, on: $0, default: value) })
     }
 
     private func copy(_ text: String) {
@@ -353,7 +352,8 @@ private extension RailAction {
     }
 }
 
-/// Pills that wrap onto the next line.
+/// Pills that wrap onto the next line. One wider than a whole line wraps
+/// its own words.
 private struct FlowRow<Pill: View>: View {
     let items: [String]
     @ViewBuilder let pill: (Int) -> Pill
@@ -372,14 +372,17 @@ private struct WrapLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         for (view, point) in zip(subviews, place(subviews, width: bounds.width).points) {
-            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+            view.place(
+                at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
+                proposal: ProposedViewSize(width: bounds.width, height: nil)
+            )
         }
     }
 
     private func place(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
         var (points, x, y, line, widest) = ([CGPoint](), CGFloat.zero, CGFloat.zero, CGFloat.zero, CGFloat.zero)
         for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
+            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
             if x > 0, x + size.width > width { (x, y, line) = (0, y + line + spacing, 0) }
             points.append(CGPoint(x: x, y: y))
             x += size.width + spacing

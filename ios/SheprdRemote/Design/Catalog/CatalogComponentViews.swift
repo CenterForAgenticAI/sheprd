@@ -6,6 +6,7 @@ import SwiftUI
 /// What agents show with Luau, in each look, and the states around it.
 struct CatalogComponentViews: View {
     @State private var components = ChatComponents()
+    @State private var picks = RailPickStore<String>()
 
     var body: some View {
         CatalogPageScroll {
@@ -24,7 +25,10 @@ struct CatalogComponentViews: View {
             }
             ForEach(ChatRail.activitySample.listed) { listed in
                 CatalogSection(title: "Panel · \(listed.panel.title)", note: "What an agent put in the desktop's right pane.") {
-                    RailPanelView(panel: listed.panel, owner: listed.owner, canSend: true, draft: { _ in }, send: { _ in }, merge: { _ in })
+                    RailPanelView(
+                        panel: listed.panel, owner: listed.owner, picks: $picks["catalog", listed.id],
+                        canSend: true, draft: { _ in }, send: { _ in }, merge: { _ in }
+                    )
                 }
             }
             CatalogSection(title: "Diagram · flowchart", note: "A closed mermaid or DOT fence, drawn as the desktop draws it. Tap to zoom.") {

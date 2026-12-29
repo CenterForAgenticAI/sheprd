@@ -73,6 +73,7 @@ import org.sheprd.model.RailKvRow
 import org.sheprd.model.RailListItem
 import org.sheprd.model.RailMetric
 import org.sheprd.model.RailPanel
+import org.sheprd.model.RailPicks
 import org.sheprd.model.RailTone
 import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.IconCircleButton
@@ -142,7 +143,15 @@ internal fun RailBadgePill(badge: RailBadge, modifier: Modifier = Modifier) {
  * one that merges opens the pull request, which asks there.
  */
 @Composable
-internal fun RailPanelView(panel: RailPanel, actions: RailActions, modifier: Modifier = Modifier, owner: String? = null) {
+internal fun RailPanelView(
+    panel: RailPanel,
+    actions: RailActions,
+    picks: RailPicks,
+    onPick: ((RailPicks) -> RailPicks) -> Unit,
+    modifier: Modifier = Modifier,
+    owner: String? = null,
+) {
+    val set = Picker(picks, onPick)
     var confirming by remember { mutableStateOf<String?>(null) }
     val perform = { action: RailAction ->
         when (action) {
@@ -164,7 +173,7 @@ internal fun RailPanelView(panel: RailPanel, actions: RailActions, modifier: Mod
             }
             panel.belowHeader?.let { RailProgressView(it) }
             if (panel.body.isEmpty() && panel.belowHeader == null && panel.badge == null) Muted("Nothing to show yet")
-            panel.body.forEach { Component(it, actions, perform) }
+            panel.body.forEachIndexed { at, part -> Component(part, at, actions, set, perform) }
         }
     }
     confirming?.let { prompt ->
@@ -180,8 +189,11 @@ internal fun RailPanelView(panel: RailPanel, actions: RailActions, modifier: Mod
     }
 }
 
+/** Reads and keeps what the person set in one panel. */
+private class Picker(val picks: RailPicks, val pick: ((RailPicks) -> RailPicks) -> Unit)
+
 @Composable
-private fun Component(component: RailComponent, actions: RailActions, perform: (RailAction) -> Unit) {
+private fun Component(component: RailComponent, at: Int, actions: RailActions, set: Picker, perform: (RailAction) -> Unit) {
     when (component) {
         is RailComponent.Text -> Text(
             component.text,
@@ -192,7 +204,7 @@ private fun Component(component: RailComponent, actions: RailActions, perform: (
         is RailComponent.Progress -> RailProgressView(component)
         is RailComponent.Score -> Score(component)
         is RailComponent.StatStrip -> Strip { component.items.forEach { RailBadgePill(it) } }
-        is RailComponent.Checklist -> Column { component.items.forEach { CheckRow(it) } }
+        is RailComponent.Checklist -> Column { component.items.forEach { CheckRow(it, set) } }
         is RailComponent.Rows -> Column { component.items.forEach { ListRow(it, actions, perform) } }
         is RailComponent.Grid -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
             component.items.chunked(component.cols).forEach { row ->
@@ -215,9 +227,9 @@ private fun Component(component: RailComponent, actions: RailActions, perform: (
             component.title?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = component.tone.ink) }
             Text(component.text, style = MaterialTheme.typography.bodyMedium)
         }
-        is RailComponent.Group -> Group(component)
-        is RailComponent.Choice -> Choice(component)
-        is RailComponent.Toggle -> Toggle(component)
+        is RailComponent.Group -> Group(component, "group:$at", set)
+        is RailComponent.Choice -> Choice(component, set)
+        is RailComponent.Toggle -> Toggle(component, set)
         is RailComponent.Actions -> {
             val buttons = component.buttons.filter { it.shows(actions) }
             if (buttons.isNotEmpty()) Strip {
@@ -338,16 +350,16 @@ private fun Score(score: RailComponent.Score) {
     }
 }
 
-/** A box ticked on the computer keeps the person's own tick until the agent changes it. */
 @Composable
-private fun CheckRow(item: RailCheckItem) {
-    var checked by remember(item.id, item.checked) { mutableStateOf(item.checked) }
+private fun CheckRow(item: RailCheckItem, set: Picker) {
+    val checked = if (item.interactive) set.picks.isOn(item.id, item.checked) else item.checked
     Row(
         Modifier
             .fillMaxWidth()
             .then(
                 if (item.interactive) {
-                    Modifier.toggleable(checked, role = Role.Checkbox) { checked = it }.sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
+                    Modifier.toggleable(checked, role = Role.Checkbox) { on -> set.pick { it.set(item.id, on, item.checked) } }
+                        .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
                 } else {
                     Modifier.semantics(mergeDescendants = true) { stateDescription = if (checked) "Done" else "Not done" }
                 },
@@ -457,13 +469,13 @@ private fun KvRow(row: RailKvRow, actions: RailActions) {
 }
 
 @Composable
-private fun Group(group: RailComponent.Group) {
-    var open by remember(group.title) { mutableStateOf(group.open) }
+private fun Group(group: RailComponent.Group, id: String, set: Picker) {
+    val open = set.picks.isOn(id, group.open)
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button) { open = !open }
+                .clickable(role = Role.Button) { set.pick { it.set(id, !open, group.open) } }
                 .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
                 .sizeIn(minHeight = Tokens.Size.tapTargetAndroid),
             verticalAlignment = Alignment.CenterVertically,
@@ -473,19 +485,19 @@ private fun Group(group: RailComponent.Group) {
             group.badge?.let { RailBadgePill(it) }
             Chevron(open)
         }
-        if (open) group.items.forEach { CheckRow(it) }
+        if (open) group.items.forEach { CheckRow(it, set) }
     }
 }
 
 @Composable
-private fun Choice(choice: RailComponent.Choice) {
-    var picked by remember(choice.id, choice.value) { mutableStateOf(choice.value) }
+private fun Choice(choice: RailComponent.Choice, set: Picker) {
+    val picked = set.picks.choice(choice.id, choice.value)
     Column(Modifier.selectableGroup()) {
         choice.options.forEach { option ->
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .selectable(option == picked, role = Role.RadioButton) { picked = option }
+                    .selectable(option == picked, role = Role.RadioButton) { set.pick { it.choose(choice.id, option, choice.value) } }
                     .sizeIn(minHeight = Tokens.Size.tapTargetAndroid),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
@@ -498,12 +510,12 @@ private fun Choice(choice: RailComponent.Choice) {
 }
 
 @Composable
-private fun Toggle(toggle: RailComponent.Toggle) {
-    var on by remember(toggle.id, toggle.value) { mutableStateOf(toggle.value) }
+private fun Toggle(toggle: RailComponent.Toggle, set: Picker) {
+    val on = set.picks.isOn(toggle.id, toggle.value)
     Row(
         Modifier
             .fillMaxWidth()
-            .toggleable(on, role = Role.Switch) { on = it }
+            .toggleable(on, role = Role.Switch) { now -> set.pick { it.set(toggle.id, now, toggle.value) } }
             .sizeIn(minHeight = Tokens.Size.tapTargetAndroid),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -17,7 +17,8 @@ struct AgentPanel: View {
     /// Activities a Stop was sent for, until they end or `stopWait`
     /// passes without them ending.
     @State private var stopping: Set<String> = []
-    @State private var problem: String?
+    /// Why a Stop failed, on the page it was pressed on until that closes.
+    @State private var problems: [PanelSection: String] = [:]
     @State private var path: [PanelPage] = []
 
     var body: some View {
@@ -37,6 +38,7 @@ struct AgentPanel: View {
         .onChange(of: store.transcript?.activities) { _, activities in
             stopping = stopping.filter { id in activities?.contains { $0.callId == id && $0.isRunning } ?? false }
         }
+        .onChange(of: path) { _, path in problems = problems.filter { path.contains(.section($0.key)) } }
         #if DEBUG
         // The simulator loop's `-agentPanelPage plan|changed|...|PANEL`
         // opens that page.
@@ -104,7 +106,7 @@ struct AgentPanel: View {
             scroll {
                 if let transcript, section.shows(in: transcript) { sectionContent(section, transcript: transcript) }
                 else { gone }
-                if let problem {
+                if let problem = problems[section] {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
                 }
             }
@@ -114,15 +116,12 @@ struct AgentPanel: View {
             scroll {
                 if let listed {
                     RailPanelView(
-                        panel: listed.panel, owner: listed.owner, canSend: transcript?.readOnly == false,
+                        panel: listed.panel, owner: listed.owner, picks: picks(id), canSend: transcript?.readOnly == false,
                         draft: { store.components.offer($0); dismiss() }, send: send,
                         merge: { path.append(.pull($0)) }
                     )
                 } else {
                     gone
-                }
-                if let problem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
                 }
             }
             .navigationTitle(listed?.panel.title ?? "")
@@ -160,7 +159,7 @@ struct AgentPanel: View {
                     group: transcript.activityGroup(kind),
                     canStop: !transcript.readOnly,
                     stopping: stopping,
-                    stop: stop
+                    stop: { stop($0, on: section) }
                 )
             }
         case .plan: PlanList(plan: transcript.plan)
@@ -181,21 +180,32 @@ struct AgentPanel: View {
     }
 
     /// Sends what a panel's button carries, which the person confirmed.
-    /// Closing first shows the chat, where the prompt appears.
+    /// Closing first shows the chat, where the prompt appears at once; one
+    /// that fails goes to the message box, with the reason.
     private func send(_ text: String) {
-        problem = nil
+        let outgoing = store.sending(text, uploads: [])
+        dismiss()
         Task {
-            // What the phone still holds for this chat was written first.
-            if !model.fleet.demo, let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
-                await model.fleet.outbox.load()
-                guard model.fleet.outbox.canSendContext(key, machine.computer.fingerprint) else {
-                    problem = "Messages saved on this phone go first. Send or remove them in the chat, then try again."
-                    return
-                }
-            }
-            problem = await model.fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
-            if problem == nil { dismiss() }
+            let failure = await deliver(text)
+            store.sent(outgoing, failed: failure != nil)
+            if let failure { store.components.offer(text, because: failure) }
         }
+    }
+
+    /// Why `text` was not sent, or nil once the chat took it.
+    private func deliver(_ text: String) async -> String? {
+        // What the phone still holds for this chat was written first.
+        if !model.fleet.demo, let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
+            await model.fleet.outbox.load()
+            guard model.fleet.outbox.canSendContext(key, machine.computer.fingerprint) else {
+                return "Messages saved on this phone go first. Send or remove them, then send this one."
+            }
+        }
+        return await model.fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
+    }
+
+    private func picks(_ panel: String) -> Binding<RailPicks> {
+        Binding(get: { model.fleet.railPicks[key, panel] }, set: { model.fleet.railPicks[key, panel] = $0 })
     }
 
     /// How long a Stop the chat accepted may take to end its activity.
@@ -204,12 +214,14 @@ struct AgentPanel: View {
     /// button comes back and the person can try again.
     static let stopWait = Duration.seconds(10)
 
-    private func stop(_ activity: AgentActivity) {
+    private func stop(_ activity: AgentActivity, on section: PanelSection) {
         let id = activity.callId
+        problems[section] = nil
         stopping.insert(id)
         Task {
-            problem = await model.fleet.send(.stopActivity(callId: id), to: key)
-            if problem == nil { try? await Task.sleep(for: Self.stopWait) }
+            let failure = await model.fleet.send(.stopActivity(callId: id), to: key)
+            if failure == nil { try? await Task.sleep(for: Self.stopWait) }
+            else if path.contains(.section(section)) { problems[section] = failure }
             stopping.remove(id)
         }
     }

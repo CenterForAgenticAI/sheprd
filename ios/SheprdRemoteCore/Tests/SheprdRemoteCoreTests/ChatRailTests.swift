@@ -51,6 +51,25 @@ struct ChatRailTests {
         #expect(RailVerdict(rail: failing, branch: pull)?.headline == "2 things to fix")
     }
 
+    @Test func aPickHoldsUntilItMatchesTheAgentOrItsPanelGoes() throws {
+        var picks = RailPicks()
+        picks.set("a", on: true, default: false)
+        picks.choose("mode", "Failed", default: "All")
+        #expect(picks.isOn("a", default: false))
+        #expect(picks.choice("mode", default: "All") == "Failed")
+        var store = RailPickStore<String>()
+        store["p1", "chat/a"] = picks
+        store["p1", "chat/b"] = picks
+        store.keep("p1", listed: try rail(#"{"panels":[{"id":"a","title":"A"}]}"#))
+        #expect(store["p1", "chat/a"] == picks)
+        #expect(store["p1", "chat/b"] == RailPicks())
+        store.forget { $0 == "p1" }
+        #expect(store["p1", "chat/a"] == RailPicks())
+        picks.set("a", on: false, default: false)
+        picks.choose("mode", "All", default: "All")
+        #expect(picks == RailPicks())
+    }
+
     @Test func segmentsFillTheBarWhateverTheMaximumSays() throws {
         let rail = try rail(#"""
         {"panels":[{"id":"t","title":"Tests","below_header":{"max":100,"segments":[

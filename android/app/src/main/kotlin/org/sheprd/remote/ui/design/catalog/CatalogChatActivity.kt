@@ -24,6 +24,7 @@ import org.sheprd.model.RailKvRow
 import org.sheprd.model.RailListItem
 import org.sheprd.model.RailMetric
 import org.sheprd.model.RailPanel
+import org.sheprd.model.RailPicks
 import org.sheprd.model.RailTone
 import org.sheprd.model.RailVerdict
 import org.sheprd.remote.ui.chat.ActivityLine
@@ -64,8 +65,11 @@ internal fun ChatActivityPage() {
             ActivityLine(railIcon(panel.icon), MaterialTheme.colorScheme.primary, panel.title, settingsPositionFor(2, 3), {}, badge = panel.badge, progress = panel.belowHeader)
         }
     }
-    CatalogSection("RailPanelView · every part") { RailPanelView(RailSamples.tests, actions, owner = "nightly.luau") }
-    CatalogSection("RailPanelView · empty") { RailPanelView(RailPanel("empty", "Nightly"), actions) }
+    var picks by remember { mutableStateOf(RailPicks()) }
+    CatalogSection("RailPanelView · every part") {
+        RailPanelView(RailSamples.tests, actions, picks, onPick = { picks = it(picks) }, owner = "nightly.luau")
+    }
+    CatalogSection("RailPanelView · empty") { RailPanelView(RailPanel("empty", "Nightly"), actions, RailPicks(), onPick = {}) }
 }
 
 /** Panels as an agent sends them, for the catalog and the pictures tests take. */

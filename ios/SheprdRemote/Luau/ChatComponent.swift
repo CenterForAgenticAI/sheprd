@@ -56,8 +56,20 @@ final class ChatComponents {
         return component
     }
 
-    /// Puts `text` in the message box, for the person to send.
-    func offer(_ text: String) { results.append(text) }
+    /// Why the last text offered was not sent, until the composer says so.
+    @ObservationIgnored private var refusal: String?
+
+    /// Puts `text` in the message box, for the person to send, telling them
+    /// why it is there when sending it failed.
+    func offer(_ text: String, because refusal: String? = nil) {
+        if let refusal { self.refusal = refusal }
+        results.append(text)
+    }
+
+    func takeRefusal() -> String? {
+        defer { refusal = nil }
+        return refusal
+    }
 
     /// Gives up the results waiting, to put in the message box.
     func takeResults() -> [String] {

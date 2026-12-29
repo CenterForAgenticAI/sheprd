@@ -85,6 +85,7 @@ final class Fleet {
     /// Commands sent to chats that have not come back yet.
     let pending = PendingCommands()
     let outbox = PhoneOutbox()
+    var railPicks = RailPickStore<PaneKey>()
     private var active = false
     let sessions: Sessions
     let cache: Cache
@@ -115,6 +116,7 @@ final class Fleet {
         let wanted = Set(computers.map(\.device))
         for machine in machines where !wanted.contains(machine.id) {
             outbox.forget(machine.id)
+            railPicks.forget { $0.device == machine.id }
             carrier?.forget(machine.id)
             stopLink(machine.id)
             cache.clear(machine.id)
@@ -963,6 +965,7 @@ final class Fleet {
             guard let pane = event.pane, let store = chats[PaneKey(device: device, pane: pane)] else { return }
             let before = store.diverged
             store.apply(event)
+            if case let .chatRail(_, rail) = event { railPicks.keep(store.key, listed: rail) }
             // Keep warm chats and finished turns too, without re-indexing
             // the conversation on every streaming delta.
             switch event {

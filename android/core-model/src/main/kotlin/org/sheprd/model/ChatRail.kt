@@ -151,7 +151,7 @@ private fun JsonObject.flag(name: String): Boolean = (get(name) as? JsonPrimitiv
 
 private fun JsonObject.number(name: String): Long? = (get(name) as? JsonPrimitive)?.longOrNull
 
-/** Absent is normal; one a later version adds drops the item it colors. */
+/** Absent is normal, and so is one a later version adds. */
 private fun JsonObject.tone(name: String = "tone"): RailTone {
     val word = text(name) ?: return RailTone.NORMAL
     return RailTone.entries.firstOrNull { it.name.lowercase() == word } ?: RailTone.NORMAL

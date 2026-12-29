@@ -599,6 +599,7 @@ struct Composer: View {
     private func takeComponentResults() {
         guard destination == .chat, !store.components.results.isEmpty else { return }
         let results = store.components.takeResults()
+        if let refusal = store.components.takeRefusal() { problem = refusal }
         guard !readOnly else { return }
         draft = ([draft].filter { !$0.isEmpty } + results).joined(separator: "\n\n")
     }

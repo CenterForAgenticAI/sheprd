@@ -80,6 +80,7 @@ extension ChatRail {
           "body":[
             {"type":"grid","cols":2,"items":[{"label":"Passed","value":"212","tone":"success"},{"label":"Time","value":"38 s","delta":"4 s faster"}]},
             {"type":"progress","label":"Suites","segments":[{"label":"passed","value":2,"tone":"success"},{"label":"failed","value":1,"tone":"danger"}]},
+            {"type":"stat_strip","items":[{"label":"3 agents","tone":"accent"},{"label":"1 blocked","tone":"warning"},{"label":"Waiting for the nightly benchmark on the shared runner to finish"}]},
             {"type":"list","id":"checks","items":[
               {"title":"restores_tabs","subtitle":"tabs/restore.rs","dot":"danger","value":"failed","mono":true},
               {"title":"keeps_order","subtitle":"tabs/order.rs","dot":"danger","value":"failed","mono":true},

@@ -56,6 +56,18 @@ final class ChatComponentTests: XCTestCase {
         }
     }
 
+    /// A panel's prompt that failed to send comes back with the reason, once.
+    func testAPromptThatFailedComesBackWithWhy() {
+        let components = ChatComponents()
+        components.offer("Look at this")
+        XCTAssertNil(components.takeRefusal())
+        components.offer("Fix the tests", because: "The computer is offline.")
+        XCTAssertEqual(components.takeResults(), ["Look at this", "Fix the tests"])
+        XCTAssertEqual(components.takeRefusal(), "The computer is offline.")
+        XCTAssertNil(components.takeRefusal())
+        XCTAssertEqual(components.takeResults(), [])
+    }
+
     /// And every one of them draws with elements MoonUI has.
     func testEveryFixtureDraws() throws {
         for name in Self.names {
