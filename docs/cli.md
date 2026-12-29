@@ -332,6 +332,8 @@ that chat.
 | `chat rail add ID --title TEXT [PARTS] [TARGET]` | Add a panel built from flags, such as `--progress 3/5` and `--button "Fix=send:Fix the build"`, or replace the one with that ID. Exits 2 for a panel that is not valid, and 5 when no running chat is in the pane |
 | `chat rail add JSON\|-\|@FILE [TARGET]` | The same from panel JSON, given as text, on standard input (`-`), or in a file. `upsert` and `set` are other names for `add` |
 | `chat rail remove ID [TARGET]` | Remove a panel |
+| `chat rail prs-ready [on] [URL...] [--pane ID]` | Pin the **Get PRs ready** panel in your chat's right sidebar, and watch its pull requests: those the agent opened or pushed to, those already watched, and each `URL` (see [The Get PRs ready panel](#the-get-prs-ready-panel)) |
+| `chat rail prs-ready done\|stop [--pane ID]` | End it and stop watching its pull requests: `done` leaves a Merge button for each open one, `stop` marks the panel stopped |
 | `chat rail run [--name NAME] [--id ID] [--title TITLE] [--worktree] -- COMMAND...` | Run a test command and show it live in a right-sidebar panel (`tests` unless `--id` names another): a row per `NAME` (the command itself by default) with a progress bar while it runs, then green or red, and a row for each test that failed. Runs naming the same panel share it, side by side or in turn. Counts come from cargo test, cargo-nextest, pytest, swift test, `go test -v`, Gradle, Jest, and Vitest; any other command shows as running, then passed or failed by its exit status. Output passes through unchanged (to standard error with `--json`), and it exits with the command's own status, or 127 when the command cannot start, even when the panel cannot be shown. Stopping it (Ctrl+C, SIGTERM) stops the command and the processes it started. The command gets no terminal input. `--worktree` shares the panel with every chat tab of the worktree and works outside a chat |
 | `chat voice [on\|off\|toggle] [--pane ID]` | Open voice mode over the chat in your pane (or ID, else the focused one), or end it (default: toggle): it listens on the microphone, sends what the person says as a spoken prompt once they pause, and reads the answer aloud (see [Voice mode](rich-chat.md#voice-mode)). Needs a transcription provider in Settings > Voice; without one, voice mode opens and asks for it. Exits 5 when the pane shows no chat that takes prompts |
 | `chat show\|hide\|toggle [--pane ID]` | Show the native chat view over your pane (or ID, else the focused one), or its terminal |
@@ -1985,6 +1987,38 @@ echo '{"id":"size","title":"Bundle","body":[
   {"type":"grid","items":[{"label":"app.js","value":"412 KB","delta":"+3%","tone":"warning"}]}
 ]}' | sheprd chat rail add - --cwd .
 ```
+
+### The Get PRs ready panel
+
+An agent asked to keep pull requests going until they are ready, as the
+**Get PRs ready** text shortcut does, shows that it does with one command:
+
+```sh
+sheprd chat rail prs-ready                                   # the chat's own
+sheprd chat rail prs-ready https://github.com/OWNER/REPO/pull/7
+sheprd chat rail prs-ready done
+sheprd chat rail prs-ready stop
+```
+
+The panel lists each pull request with its CI, review, and conflicts, a
+progress bar of those ready, and **Stop**, which asks the agent to
+stop. A script that ships with Sheprd
+(`crates/sheprd-automation/src/prs_ready.luau`) lays it out, so it looks the same
+whichever agent runs it. The chat program redraws it as it watches the pull
+requests, without a turn of the agent's. A pull request the agent opens
+meanwhile joins it.
+
+A pull request counts as ready when all its checks passed, it has no conflicts,
+nobody requested changes, and a review bot that scores it gave 5/5. The score
+is the last one given, which may be for an earlier commit. One that only needs
+a person's approval counts as ready, and says so.
+
+On the desktop, the card of the branch's pull request under **Pull requests**
+starts, shows, and stops the same work, so the panel stays out of the rail
+until it is done.
+
+The static chat program that Sheprd copies to machines of another platform has
+no script engine and refuses the command.
 
 ## Recovering a kept Herdr 2 chat
 

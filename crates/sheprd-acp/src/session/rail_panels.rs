@@ -30,6 +30,10 @@ impl<R: FnMut(Update)> Session<R> {
         if !sheprd_chat_protocol::rail::valid_id(id) {
             return Err(Rejection::InvalidRailPanel);
         }
+        // Else its next change would bring the panel back.
+        if id == sheprd_chat_protocol::prs_ready::PANEL_ID {
+            self.prs_ready = None;
+        }
         if self
             .transcript
             .rail_panels

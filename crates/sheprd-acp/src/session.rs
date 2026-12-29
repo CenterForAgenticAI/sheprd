@@ -27,6 +27,7 @@ pub(crate) mod network;
 mod picks;
 mod pictures;
 mod pod;
+mod prs_ready;
 mod pull_requests;
 mod rail_panels;
 mod rail_tabs;
@@ -396,6 +397,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     components: component::Shown,
     worktree_rail: worktree_rail::Watcher,
     watches: crate::watch::Watches,
+    prs_ready: Option<prs_ready::PrsReady>,
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -588,6 +590,7 @@ impl<R: FnMut(Update)> Session<R> {
             components: component::Shown::new(),
             worktree_rail,
             watches: crate::watch::Watches::default(),
+            prs_ready: None,
         };
         session.restore_turns();
         session

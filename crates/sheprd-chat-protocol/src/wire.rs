@@ -331,6 +331,15 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
+    /// Shows the Get PRs ready panel ([`crate::prs_ready`]). Turning it on watches
+    /// the pull requests at `urls` and those the agent opened or pushed to;
+    /// ending it stops watching them. Programs before it, and static builds,
+    /// refuse it as [`Rejection::Unsupported`].
+    SetPrsReady {
+        state: crate::prs_ready::State,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        urls: Vec<String>,
+    },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with
     /// [`Rejection::PromptTooLong`] beyond [`MAX_PROMPT_SIZE`].

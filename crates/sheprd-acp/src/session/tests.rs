@@ -50,6 +50,7 @@ mod permissions;
 mod picks;
 mod pod;
 mod prompt_titles;
+mod prs_ready;
 mod pull_requests;
 mod questions;
 mod rail_tabs;

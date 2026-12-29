@@ -83,6 +83,7 @@ impl<R: FnMut(Update)> Session<R> {
         let update = self.watches.poll(now, &self.config.cwd);
         let cpu = self.watches.cpu.poll(now);
         self.show_watches();
+        self.show_prs_ready();
         if let Some(news) = cpu {
             let words = crate::watch::cpu::words(news);
             let header = Automatic::Cpu.header();

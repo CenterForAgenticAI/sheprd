@@ -8,13 +8,15 @@
 pub(crate) mod cpu;
 mod github;
 mod inert;
+mod standing;
 #[cfg(test)]
 mod tests;
 mod track;
 
+pub(crate) use standing::Standing;
 pub(crate) use track::Snapshot;
 #[cfg(test)]
-pub(crate) use track::{Check, Outcome as CheckOutcome};
+pub(crate) use track::{Check, Outcome as CheckOutcome, State as PullState};
 use track::{Event, Outcome, State};
 
 use std::{
@@ -79,6 +81,8 @@ pub(crate) struct Watches {
     muted: Vec<String>,
     sender: Sender<Answer>,
     answers: Receiver<Answer>,
+    /// Those merged or closed since [`Self::take_ended`], seen open before.
+    ended: Vec<Standing>,
     /// What waits to wake the agent, with the address of its pull request.
     pending: Vec<(String, Event)>,
     due: Option<Instant>,
@@ -138,6 +142,7 @@ impl Watches {
             muted: Vec::new(),
             sender,
             answers,
+            ended: Vec::new(),
             pending: Vec::new(),
             due: None,
             next_generation: 0,
@@ -349,6 +354,7 @@ impl Watches {
         let starting =
             snapshot.checks.is_empty() && now.saturating_duration_since(watch.armed) < STARTING;
         let ended = snapshot.state != State::Open;
+        let seen = watch.tracker.last().is_some();
         let each = watch.each;
         let events = watch.tracker.observe(snapshot);
         let running = starting
@@ -367,7 +373,10 @@ impl Watches {
                 SLOW
             };
         if ended {
-            self.entries.remove(index);
+            let watch = self.entries.remove(index);
+            if seen {
+                self.ended.push(Standing::of(&watch));
+            }
         }
         for event in events.into_iter().filter(|event| event.wakes(each)) {
             if event.urgent() {
@@ -425,6 +434,16 @@ impl Watches {
         self.pending = events;
         let retry = now + RETRY;
         self.due = Some(self.due.map_or(retry, |due| due.min(retry)));
+    }
+
+    /// Where the watched pull requests stand, in the order they were added.
+    pub(crate) fn standings(&self) -> Vec<Standing> {
+        self.entries.iter().map(Standing::of).collect()
+    }
+
+    /// The pull requests that were merged or closed since the last call.
+    pub(crate) fn take_ended(&mut self) -> Vec<Standing> {
+        std::mem::take(&mut self.ended)
     }
 
     /// The watches as the rail lists them, in the order they were added.

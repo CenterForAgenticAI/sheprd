@@ -756,6 +756,16 @@ The rail lists it under **Watching**, with a figure that changes at most every
 reaches the agent as pull requests' do, and says that other agents may have
 been woken at the same time: nothing reserves the CPU for one of them.
 
+### The Get PRs ready panel
+
+`sheprd chat rail prs-ready` (`Command::SetPrsReady`, `session/prs_ready.rs`) pins
+a panel of the pull requests the chat watches. The facts come from the watches
+(`watch/standing.rs`); `prs_ready.luau` in `sheprd-automation` lays them out,
+and runs again only when one changes. A panel an agent puts in its place is
+replaced on the next look; removing it ends the work. Restarting the chat
+program ends it, as it does the watches. Static musl builds have no Luau and
+answer `Unsupported`.
+
 ### Watched pull requests wake the agent
 
 A chat watches each pull request its agent creates or pushes to, and any it

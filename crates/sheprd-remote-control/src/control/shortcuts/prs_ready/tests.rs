@@ -1,0 +1,66 @@
+use super::*;
+use sheprd_chat_protocol::{Entry, EntryId, Turn, TurnEnd, TurnSummary};
+
+fn own() -> PullRequest {
+    PullRequest::parse("https://github.com/o/r/pull/7").unwrap()
+}
+
+fn running(texts: &[&str]) -> Transcript {
+    let mut transcript = Transcript::new("Claude");
+    transcript.turn = Some(Turn { started_ms: 1 });
+    let user = |text: &str| EntryKind::User {
+        files: 0,
+        guest: None,
+        note: None,
+        text: text.into(),
+    };
+    let ended = EntryKind::Turn(TurnSummary {
+        duration_ms: 1,
+        end: TurnEnd::Done,
+        ended_ms: None,
+        patch: None,
+        tokens: None,
+    });
+    transcript.entries = [user("Add a button"), ended]
+        .into_iter()
+        .chain(texts.iter().map(|text| user(text)))
+        .zip(1..)
+        .map(|(kind, id)| Entry {
+            id: EntryId(id),
+            kind,
+        })
+        .collect();
+    transcript
+}
+
+#[test]
+fn the_buttons_prompt_carries_the_shortcuts_rules() {
+    let text = prompt(&own());
+    assert!(text.contains("https://github.com/o/r/pull/7"));
+    assert!(text.contains(rules!()) && GET_PRS_READY.contains(rules!()));
+    // It pushes without asking, so strangers' comments must not steer it.
+    assert!(text.contains("people with write access"));
+    assert!(text.contains("Never merge it yourself."));
+    assert!(text.contains("`sheprd chat rail prs-ready done`"));
+    assert!(starts(&text) && starts(GET_PRS_READY));
+    assert!(!starts(STOPPED) && !starts("Get lunch ready"));
+}
+
+#[test]
+fn only_a_turn_that_gets_them_ready_is_cancelled() {
+    let text = prompt(&own());
+    let news = format!(
+        "{}\n\no/r#7 (https://github.com/o/r/pull/7):\n- A check failed.",
+        Automatic::PullRequests.header()
+    );
+    assert_eq!(Automatic::of(&news), Some(Automatic::PullRequests));
+    assert!(holds_turn(&running(&[&text])));
+    assert!(holds_turn(&running(&[&text, &news])));
+    assert!(!holds_turn(&running(&[])));
+    // The person's own words in the turn keep it running.
+    assert!(!holds_turn(&running(&["Also rename it"])));
+    assert!(!holds_turn(&running(&["Also rename it", &news])));
+    let mut idle = running(&[&text]);
+    idle.turn = None;
+    assert!(!holds_turn(&idle));
+}

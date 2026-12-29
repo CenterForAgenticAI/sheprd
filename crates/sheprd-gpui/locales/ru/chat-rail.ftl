@@ -135,6 +135,12 @@ chat-rail-verdict-approvals = { $count ->
    *[other] { $count } одобрений
 }
 chat-rail-verdict-no-conflicts = Конфликтов нет
+chat-rail-ready-start = Подготовить
+chat-rail-ready-hint = Агент исправляет CI, замечания ревью и конфликты, коммитит и пушит, пока запрос не будет готов. Сам он ничего не сливает.
+chat-rail-ready-running = Подготовка
+chat-rail-ready-stop = Остановить
+chat-rail-ready-score = ревью { $score }/{ $top }
+chat-rail-ready-count = Готово: { $done } из { $total }
 chat-rail-reviews = Ревью
 chat-rail-review-unresolved = { $count } не решено
 chat-rail-review-reviewing = Ревью…

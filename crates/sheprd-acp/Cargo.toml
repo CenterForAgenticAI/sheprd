@@ -56,8 +56,10 @@ nix = { features = ["signal"], workspace = true }
 rustix.workspace = true
 
 # Luau is C++, which the static builds for other machines cannot compile or
-# link (`scripts/release/build-host.sh`): `show` skips its try-out there.
+# link (`scripts/release/build-host.sh`): `show` skips its try-out there,
+# and Get PRs ready has no panel.
 [target.'cfg(not(target_env = "musl"))'.dependencies]
+sheprd-automation     = { features = ["engine"], workspace = true }
 sheprd-mods.workspace = true
 
 [target.'cfg(windows)'.dependencies]
