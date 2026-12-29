@@ -53,6 +53,7 @@ impl ServiceConfig {
 pub struct ServiceStatus {
     pub installed: bool,
     pub running: bool,
+    pub pid: Option<u32>,
     pub definition_path: PathBuf,
 }
 
@@ -221,13 +222,21 @@ pub fn status() -> Result<ServiceStatus> {
     let path = definition_path()?;
     let installed = path.is_file();
     let target = format!("{}/{MACOS_LABEL}", macos_domain());
-    let running = run_command("launchctl", &["print", &target]).is_ok_and(|output| {
-        output.status.success()
-            && String::from_utf8_lossy(&output.stdout).contains("\tstate = running")
-    });
+    let output = run_command("launchctl", &["print", &target])
+        .ok()
+        .filter(|out| out.status.success());
+    let text = output
+        .as_ref()
+        .and_then(|out| std::str::from_utf8(&out.stdout).ok())
+        .unwrap_or_default();
+    let running = text.lines().any(|line| line == "\tstate = running");
+    let pid = text
+        .lines()
+        .find_map(|line| line.strip_prefix("\tpid = ")?.parse().ok());
     Ok(ServiceStatus {
         installed,
         running,
+        pid: pid.filter(|pid| *pid > 0),
         definition_path: path,
     })
 }
@@ -274,11 +283,29 @@ pub fn uninstall() -> Result<()> {
 pub fn status() -> Result<ServiceStatus> {
     let path = definition_path()?;
     let installed = path.is_file();
-    let running = run_command("systemctl", &["--user", "is-active", LINUX_UNIT])
-        .is_ok_and(|output| output.status.success());
+    let output = run_command(
+        "systemctl",
+        &[
+            "--user",
+            "show",
+            LINUX_UNIT,
+            "--property=ActiveState,MainPID",
+        ],
+    )
+    .ok()
+    .filter(|out| out.status.success());
+    let text = output
+        .as_ref()
+        .and_then(|out| std::str::from_utf8(&out.stdout).ok())
+        .unwrap_or_default();
+    let running = text.lines().any(|line| line == "ActiveState=active");
+    let pid = text
+        .lines()
+        .find_map(|line| line.strip_prefix("MainPID=")?.parse().ok());
     Ok(ServiceStatus {
         installed,
         running,
+        pid: pid.filter(|pid| *pid > 0),
         definition_path: path,
     })
 }

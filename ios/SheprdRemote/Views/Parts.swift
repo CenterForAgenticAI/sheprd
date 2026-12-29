@@ -442,15 +442,15 @@ struct AnswerCard: View {
                 .contentShape(.rect)
             }
             .accessibilityHint("Opens the chat")
-            // Permissions fit on one row; a question's answers get a row each.
-            let compact = question.options.allSatisfy { $0.kind != .other } && question.options.count <= 4
-            if compact {
-                HStack {
+            if HomeCardLayout.compact(question) {
+                PermissionPillLayout {
                     ForEach(question.options) { option in
+                        let label = Text(option.name).lineLimit(nil).multilineTextAlignment(.center).frame(maxWidth: .infinity)
                         if option.kind == .allowOnce {
-                            Button(option.name) { answer(option) }.buttonStyle(.glassProminent).tint(Home.AgentStatus.blocked.color).lineLimit(1)
+                            Button { answer(option) } label: { label }
+                                .buttonStyle(.glassProminent).tint(Home.AgentStatus.blocked.color)
                         } else {
-                            Button(option.name) { answer(option) }.buttonStyle(.glass).lineLimit(1)
+                            Button { answer(option) } label: { label }.buttonStyle(.glass)
                         }
                     }
                 }

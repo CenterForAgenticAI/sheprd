@@ -21,8 +21,6 @@ struct ChatList: View, Equatable {
     /// itself.
     var shows: String
     var selectChat: ((PaneKey) -> Void)?
-    /// What a swipe or long press asked to close, waiting for confirmation.
-    @State private var closing: CloseTarget?
     @State private var forgetting: Computer?
     @State private var controllerBox = HomeControllerBox()
     @Environment(\.openURL) private var openURL
@@ -46,7 +44,6 @@ struct ChatList: View, Equatable {
         .ignoresSafeArea()
         .onAppear { controllerBox.controller?.setVisible(true) }
         .onDisappear { controllerBox.controller?.setVisible(false) }
-        .closeConfirmation($closing)
         .forgetConfirmation($forgetting)
     }
 
@@ -57,7 +54,6 @@ struct ChatList: View, Equatable {
             open: { model.pendingRoute = $0 },
             selectChat: selectChat,
             toggle: { key in withAnimation(.snappy) { collapsed.home.toggle(key) } },
-            close: { closing = $0 },
             forget: { forgetting = $0 },
             refresh: { model.fleet.networkChanged() },
             openURL: { [openURL] in openURL($0) }

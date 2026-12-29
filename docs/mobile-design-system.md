@@ -128,6 +128,7 @@ not use a system transition. `arrive` is a spring: on iOS
 | Switch tabs | Instant, as the system tab bar does. | Fade through over `motion.fadeThrough`, as the navigation bar does: the old tab fades out in its first third, the new one fades in after. No sliding. |
 | Open a sheet, alert, or menu | System presentation. | System `ModalBottomSheet`, dialog, and menu motion, including their predictive back. |
 | Fold or unfold a section | The chevron turns and rows insert over `motion.quick`. | The same: `animateContentSize`, or `AnimatedVisibility` with expand and shrink, over `motion.quick`. |
+| A managed agent starts or closes | Its line slides out from under the caller or back (`UITableView` `.top`), the connector drawing in over `motion.arrive`. | Its line fades and slides in, the connector drawing in over `motion.arrive`; closing fades it and the rows below move up. |
 | Rows change: arrive, move, leave | Diffable data source with animated differences. | `Modifier.animateItem()` on every `LazyColumn` item with a stable key. Rows must never jump. |
 | A status changes | The rail and glyph cross-fade over `motion.quick`; working starts the orbit. | The same. |
 | Toast or banner | Arrives from the bottom edge with the `arrive` spring and leaves with a fade over `motion.leave`. | The same. |
@@ -185,6 +186,7 @@ the same change.
 | `UnreadDot` (iOS) | Beside the unread count in the Home toolbar. |
 | `WorkingOrbit`, `StatusRail`, `WorkspaceMark` | The turning arc, the 3.5 leading rail, and the 10 mark beside a workspace. Chat and terminal agent rows show a rail only when unread. Use the status color, falling back to teal for idle or unknown. Keep the semibold unread title, spoken “Unread” and usual disclosure chevron. Working and blocked terminal agents show their status in the timestamp slot. |
 | `StatusLine`, `StatusGlyph` | A chat row’s status and clock are right-aligned in the caption footer below the preview. On iOS, wrap the full worktree label beside the PR badge and omit generated worktree names. Show the hostname opposite the status below, moving the status to its own line when space is tight. On Android, the workspace truncates before the hostname and the PR badge precedes the status. A 13 glyph leads the words for working and for how long, a question, a sign-in, a failure, work left running, finished, or idle. The rules and words are `ChatStatusLine` on iOS and `ChatRowStatus` on Android, kept in step. A row signed out or failed adds a secondary button, Sign in or Restart agent. The footer still identifies background work after the row is read. |
+| Managed agent line (`WorkerRow` on Android, a nested `HomeRowCell` on iOS) | An agent another chat's agent runs, under that chat's row: connector, title, and a short `StatusLine`, 44 pt or 48 dp tall. No rail, chevron, or unread mark. More than three fold into a last line. When one starts, the connector draws in over `motion.arrive`. See [Managed agents](rich-chat.md). |
 | `Pill` | Tinted (tone at 15%), filled (selected filters), or neutral. Tapping a label on an agent filters Home by that name across agent and shared worktree labels. Tap the same label or the filter’s × to clear it. |
 | `EditableLabelPill` | In Manage labels, tap the name to rename it or the × to remove it. Keep both actions accessible separately. Use the same case-insensitive tint as the row and the Add picker. |
 | `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's white initial on its solid. |
@@ -195,7 +197,7 @@ the same change.
 | `InboxSelectionBar` | Actions on selected Home chats with eligible counts. Snooze, Settle, Read and More on active chats, Wake or Reopen in deferred lists. |
 | `DeviceCount` | Chat toolbar icon with the number of attached simulators and emulators. |
 | `BrowserControlBar` | Names who controls the shared browser tab or managed virtual device, with Take control or Hand back and a disabled state during handover. |
-| `AnswerCard` | The needs-you card: answers a question or permission in place. |
+| `AnswerCard` | The needs-you card: answers a question or permission in place. On iOS, keep permission labels whole and in order. Use one row when they fit, then pairs or full-width buttons with wrapping text. |
 | `ReviewDestination` | GitHub account, repository, pull number and commit in a write confirmation. |
 | `ReviewThreadLabel` | Hosted file and line with the open, resolved and outdated states. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |

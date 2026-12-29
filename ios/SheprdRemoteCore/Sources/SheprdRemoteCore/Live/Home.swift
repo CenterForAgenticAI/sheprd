@@ -466,6 +466,9 @@ public struct Home: Codable, Hashable, Sendable {
         /// What the creator worked on, for when no listed chat is `creator`.
         public var creatorTitle: String? = nil
         public var coordinator: String? = nil
+        /// The agent that started this chat runs it: the person never
+        /// prompted it. Older computers leave it out.
+        public var managed: Bool? = nil
         public var pane: String
         public var tab: String
         public var title: String
@@ -488,7 +491,7 @@ public struct Home: Codable, Hashable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case labels, pane, tab, title, agent, status, favorite, unread, backend, summary, recommendations
-            case creator, coordinator
+            case creator, coordinator, managed
             case creatorTitle = "creator_title"
             case labelTarget = "label_target"
         }

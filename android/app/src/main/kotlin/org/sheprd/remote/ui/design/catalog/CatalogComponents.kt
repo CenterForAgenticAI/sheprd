@@ -141,6 +141,8 @@ import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.design.WorkspaceMark
 import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.design.settingsItemShape
+import org.sheprd.remote.ui.design.WorkerFoldRow
+import org.sheprd.remote.ui.design.WorkerRow
 import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.home.HomeIndex
 import org.sheprd.remote.ui.home.sectionHeaderKey
@@ -278,6 +280,15 @@ internal fun ListsPage() {
                 )
             }
         }
+    }
+    CatalogSection("Managed agents") {
+        val caller = rows.last()
+        val workers = remember { CatalogSamples.statusRows() }
+        Column {
+            workers.forEachIndexed { i, item -> WorkerRow(item, caller.chat.title, continues = true, onClick = {}, arrives = i == 0) }
+            WorkerFoldRow(hidden = 2, onClick = {})
+        }
+        CatalogCaption("Lines under the row of the chat whose agent runs them. The connector draws itself in when one is started.")
     }
     CatalogSection("Section headers") {
         var folded by remember { mutableStateOf(false) }

@@ -40,6 +40,10 @@ pub struct TranscriptMeta {
     pub auto_accept: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub briefs: Vec<crate::Brief>,
+    /// All prompts up to this entry were agent briefs or automatic updates.
+    /// Retained when their entries or brief marks leave the bounded history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_prompts_through: Option<EntryId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<crate::brief::DelegatedTask>,
     /// Immediate creator's opaque chat target. Remains after the initial turn.
@@ -131,6 +135,7 @@ impl Transcript {
             auth,
             auto_accept,
             briefs,
+            agent_prompts_through,
             delegation,
             creator,
             creator_thread,
@@ -170,6 +175,7 @@ impl Transcript {
             auth: auth.clone(),
             auto_accept: *auto_accept,
             briefs: briefs.clone(),
+            agent_prompts_through: *agent_prompts_through,
             delegation: delegation.clone(),
             creator: creator.clone(),
             creator_thread: creator_thread.clone(),
@@ -212,6 +218,7 @@ impl Transcript {
             auth,
             auto_accept,
             briefs,
+            agent_prompts_through,
             delegation,
             creator,
             creator_thread,
@@ -249,6 +256,7 @@ impl Transcript {
         self.auth = auth;
         self.auto_accept = auto_accept;
         self.briefs = briefs;
+        self.agent_prompts_through = agent_prompts_through;
         self.delegation = delegation;
         self.creator = creator;
         self.creator_thread = creator_thread;

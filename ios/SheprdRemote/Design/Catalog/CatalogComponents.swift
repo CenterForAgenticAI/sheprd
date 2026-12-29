@@ -79,6 +79,7 @@ struct CatalogIdentity: View {
             }
             CatalogStatusLine()
             CatalogRoles()
+            CatalogWorkers()
             CatalogSection(title: "Pills") {
                 EditableLabelPill(name: "Review", rename: {}, remove: {})
                 PillFlow {

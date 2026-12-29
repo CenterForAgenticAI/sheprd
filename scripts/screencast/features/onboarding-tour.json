@@ -11,7 +11,7 @@
     ["exec", "cd ~/.local/state/herdr/gpui && mv -f tour.json /tmp/tour.json.old 2>/dev/null; mv -f window-state.json /tmp/window-state.json.old 2>/dev/null; true"],
     ["exec", "open ~/Apps/Sheprd.app --args --classic"],
     ["wait", 10],
-    ["exec", "open ~/Apps/Sheprd.app"],
+    ["exec", "open ~/Apps/Sheprd.app --args --classic"],
     ["wait", 1],
     ["key", "ctrl+fn+f"],
     ["wait", 2],

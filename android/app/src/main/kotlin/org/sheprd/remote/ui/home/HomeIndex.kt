@@ -19,6 +19,7 @@ internal class HomeIndex(
     isFolded: (AgentSort.Section) -> Boolean,
     leading: Int,
     recap: Boolean = false,
+    entries: (AgentSort.Section) -> List<HomeEntry> = { homeEntries(it.items) },
 ) {
     val parts: List<EdgeIndex.Part>
     /** Keep Favorites and Needs you above the recap, even when folded. */
@@ -34,12 +35,14 @@ internal class HomeIndex(
             val count = section.items.size
             items[header] = item++
             labels[header] = EdgeIndexLabel(section.title, if (count == 1) "1 agent" else "$count agents", status = null)
-            val rows = if (isFolded(section)) emptyList() else section.items
+            val rows = if (isFolded(section)) emptyList() else entries(section)
             EdgeIndex.Part(
                 target = header,
                 title = section.title,
-                rows = rows.map { row ->
-                    items[row.id] = item++
+                // A caller's workers take their places but have no marks.
+                rows = rows.mapNotNull { entry ->
+                    items[entry.key] = item++
+                    val row = (entry as? HomeEntry.Row)?.takeUnless { it.ofCaller }?.row ?: return@mapNotNull null
                     labels[row.id] = EdgeIndexLabel(section.title, row.indexTitle, row.indexStatus)
                     EdgeIndex.Row(row.id, row.indexStatus)
                 },

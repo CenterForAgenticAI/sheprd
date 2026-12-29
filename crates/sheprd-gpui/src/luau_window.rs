@@ -1,6 +1,6 @@
 //! All of Sheprd in a window Moonframe lays out from `moonframe/app/main.luau`:
 //! release builds include the `moonframe` feature. A plain launch opens this
-//! window when the user opts in. See [`wanted`].
+//! window unless the user keeps the classic one. See [`wanted`].
 //! Release builds run the layout compiled into the binary; `moonframe-studio`
 //! reads it from this checkout instead, so saving a file reloads it.
 
@@ -28,14 +28,18 @@ mod layouts;
 mod material;
 mod native_region;
 mod new_worktree;
+mod switch;
 mod theme;
+
+pub(crate) use switch::{broken_layout, is_check};
 
 /// Moonframe's name for the app, which names its folders: `~/.config/sheprd`
 /// (the user's copies of the layout's files), `~/.cache/sheprd` (the layout
 /// written out to run) and `~/.local/state/sheprd` (where the window was, and
-/// each mod's state). The classic window keeps its own under `herdr`, so
-/// neither reads or writes the other's. Moonframe finds these through `HOME`
-/// or the XDG variables, which Windows does not set for apps it starts.
+/// each mod's state). The classic window's place is under `herdr`; it is copied
+/// here once ([`switch::carry_window`]) and never written back. Moonframe finds
+/// these through `HOME` or the XDG variables, which Windows does not set for
+/// apps it starts.
 const NAME: &str = "sheprd";
 /// The layout, compiled in: a release has no checkout to read it from.
 #[cfg(not(feature = "moonframe-studio"))]
@@ -420,15 +424,14 @@ pub(crate) fn wanted(args: &[std::ffi::OsString], chosen: impl FnOnce() -> bool)
         [] => chosen(),
         // A second app beside the running one opens the same window.
         [only] if only == crate::instance::NEW_INSTANCE => chosen(),
-        [first, ..] => first == "--check",
+        args => is_check(args),
     }
 }
 
 /// Whether this plain launch opens the Luau window: the `moonframe_window`
 /// setting under `[features]`, or the other window while ⌥ Option is held
 /// as the app starts, to try one without changing the setting. The setting
-/// is read as the first frame's settings are, writing nothing; a file that
-/// does not parse leaves the default, and the app reports it.
+/// is read as the first frame's settings are, writing nothing.
 pub(crate) fn chosen() -> bool {
     // Development, benchmarks and recordings can select it for a single launch.
     if std::env::var_os("SHEPRD_MOONFRAME").as_deref() == Some(std::ffi::OsStr::new("1")) {
@@ -439,16 +442,17 @@ pub(crate) fn chosen() -> bool {
     // folder's settings and miss the user's window preference. Both startups
     // adopt it again, which then finds it already set.
     crate::login_env::adopt_config_home();
-    let kept = crate::config::Config::load_startup().map_or_else(
-        |_| crate::config::Features::default().moonframe_window,
-        |config| config.features.moonframe_window,
-    );
-    choose(kept, other_window_held())
+    choose(
+        crate::config::Config::keeps_moonframe_window(),
+        crate::demo::active(),
+        other_window_held(),
+    )
 }
 
-/// The window a launch opens: the one the setting keeps, or the other.
-fn choose(kept: bool, other: bool) -> bool {
-    kept != other
+/// The window a launch opens: the one the setting keeps, or the other. The
+/// demo's is the classic one, which alone has its strip with Reset and Exit.
+fn choose(kept: bool, demo: bool, other: bool) -> bool {
+    (kept && !demo) != other
 }
 
 /// Whether ⌥ Option is down as the app starts, read from the keyboard's
@@ -465,19 +469,30 @@ fn other_window_held() -> bool {
     false
 }
 
-/// Runs the app in the Luau window until it quits. The app's private entry
-/// points (`app::run_helpers`) have already had their turn.
-pub(crate) fn run() -> ExitCode {
-    // Read before the event loop, as the app's own startup does.
-    let startup = match crate::embed::prepare() {
-        Ok(startup) => startup,
-        Err(error) => {
-            tracing::error!(%error, "Cannot acquire saved-tab ownership");
-            // i18n: data
-            eprintln!("Cannot open saved tabs: {error}");
-            return ExitCode::FAILURE;
+/// Runs the app in the Luau window until it quits, or Moonframe's `--check`
+/// of the layout when `args` ask for it. The app's private entry points
+/// (`app::run_helpers`) have already had their turn.
+pub(crate) fn run(args: &[std::ffi::OsString]) -> ExitCode {
+    // Read before the event loop, as the app's own startup does. A check opens
+    // no window, so it reads no store and takes neither the control socket nor
+    // the saved tabs from the app that starts beside it.
+    let startup = if is_check(args) {
+        None
+    } else {
+        match crate::embed::prepare() {
+            Ok(startup) => Some(startup),
+            Err(error) => {
+                tracing::error!(%error, "Cannot acquire saved-tab ownership");
+                // i18n: data
+                eprintln!("Cannot open saved tabs: {error}");
+                return ExitCode::FAILURE;
+            }
         }
     };
+    // Before Moonframe reads where its window was.
+    if let Some(startup) = &startup {
+        switch::carry_window(startup);
+    }
     let (actions, received) = bounded(ACTION_QUEUE);
     // One is enough: a wake only says to look.
     let (wake, woken) = bounded(1);
@@ -510,7 +525,7 @@ pub(crate) fn run() -> ExitCode {
         host_region: false,
         services_started: false,
         new_worktree: new_worktree::layout_draws(),
-        startup: Some(startup),
+        startup,
         wake,
         woken,
     }));
@@ -536,7 +551,7 @@ pub(crate) fn run() -> ExitCode {
         .project_dir(env!("CARGO_MANIFEST_DIR"))
         .embedded_app::<Layout>();
     let worktree_host = shared.clone();
-    moonframe
+    let code = moonframe
         .icon(crate::app_icon::PNG)
         .assets(crate::embed::assets())
         // Sheprd's own menu bar, as its window has it, with Moonframe's
@@ -559,7 +574,12 @@ pub(crate) fn run() -> ExitCode {
         .view("sheprd", move |init: &ViewInit, window, cx| {
             SheprdRegion::new(init, &shared, window, cx)
         })
-        .run()
+        .run();
+    if is_check(args) && code != ExitCode::SUCCESS {
+        // i18n: data
+        eprintln!("`sheprd --classic` opens the classic window, which reads none of these files.");
+    }
+    code
 }
 
 /// The key context of every Sheprd region, which Moonframe knows: its Escape
@@ -654,6 +674,7 @@ impl SheprdRegion {
                 if last.replace(sizes) != Some(sizes) {
                     messenger.send(Data::map([
                         ("activity_bar", f64::from(sizes.activity_bar).into()),
+                        ("agents_share", f64::from(sizes.agents_share).into()),
                         ("build", f64::from(sizes.build).into()),
                         ("devices", f64::from(sizes.devices).into()),
                         ("full_header", sizes.full_header.into()),
@@ -839,9 +860,10 @@ fn host(shared: &RefCell<Shared>, window: &mut Window, cx: &mut App) -> Host {
 /// Moonframe draws its windows inside the toolkit's `Root`, which binds Tab
 /// and Shift-Tab to move between controls. Over Sheprd's regions they reach
 /// the terminal instead, as in Sheprd's own window: its shell completes on
-/// them. Sheprd's own fields still see them as keys.
-fn terminal_keys() -> [KeyBinding; 2] {
-    ["tab", "shift-tab"].map(|key| KeyBinding::new(key, NoAction, Some(TERMINAL_CONTEXT)))
+/// them. Sheprd's own fields still see them as keys. So does Ctrl-N, which
+/// Moonframe binds to its New Window off macOS and shells and editors use.
+fn terminal_keys() -> [KeyBinding; 3] {
+    ["tab", "shift-tab", "ctrl-n"].map(|key| KeyBinding::new(key, NoAction, Some(TERMINAL_CONTEXT)))
 }
 
 impl HostView for SheprdRegion {}

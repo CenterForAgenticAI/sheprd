@@ -145,7 +145,10 @@ features! {
         "features-moonframe-layouts-description";
     moonframe_tools: MoonframeTools = false, "features-moonframe-tools",
         "features-moonframe-tools-description";
-    moonframe_window: MoonframeWindow = false, "features-moonframe-window",
+    // The classic window stays the default on Windows until Moonframe keeps its
+    // files in the user's profile there: it finds them through `HOME` or the
+    // XDG variables, which Windows sets for no app it starts.
+    moonframe_window: MoonframeWindow = !cfg!(windows), "features-moonframe-window",
         "features-moonframe-window-description";
     onboarding_tour: OnboardingTour = false, "features-onboarding-tour",
         "features-onboarding-tour-description";
@@ -172,9 +175,10 @@ features! {
     // keep-sorted end
 }
 
-/// Turns the layout switcher on with the Moonframe window it shows in, unless
-/// the file sets `moonframe_layouts` itself. The classic window has no
-/// switcher, so there the flag stays off with the work it asks for.
+/// Turns the layout switcher on for a file that asks for the Moonframe window
+/// it shows in, unless the file sets `moonframe_layouts` itself. A file that
+/// asks for neither gets the window by default, without the switcher: someone
+/// who chose nothing keeps the title bar they had.
 pub(super) fn offer_layouts_with_moonframe(value: &mut toml::Value) {
     let Some(features) = value
         .get_mut("features")
@@ -207,4 +211,45 @@ pub(super) fn rename_legacy_keys(value: &mut toml::Value) {
             features.entry(*new).or_insert(choice);
         }
     }
+}
+
+#[cfg(feature = "moonframe")]
+impl super::Config {
+    /// Whether a plain launch opens the Moonframe window, read before the
+    /// event loop as the first frame's settings are, writing nothing. The app
+    /// reports a file that does not load once it is open.
+    pub(crate) fn keeps_moonframe_window() -> bool {
+        Self::load_startup().map_or_else(
+            |_| {
+                Self::path()
+                    .and_then(|path| Self::overrides_text(&path))
+                    .ok()
+                    .and_then(|(text, _)| moonframe_window_in(&text))
+                    .unwrap_or(Features::default().moonframe_window)
+            },
+            |config| config.features.moonframe_window,
+        )
+    }
+}
+
+/// What `text` says of `moonframe_window`, line by line, for a file that does
+/// not load as a whole: a mistake elsewhere in it must not open another
+/// window than the one its owner keeps.
+#[cfg(feature = "moonframe")]
+pub(super) fn moonframe_window_in(text: &str) -> Option<bool> {
+    let key = Feature::MoonframeWindow.key();
+    text.lines()
+        .filter_map(|line| line.split('#').next())
+        // An inline table holds several settings on one line.
+        .flat_map(|line| line.split(['{', ',', '}']))
+        .filter_map(|setting| {
+            let (name, value) = setting.split_once('=')?;
+            // Keys may be quoted, and dotted with spaces around the dot.
+            let name = name.replace(['"', '\'', ' ', '\t'], "");
+            if name.strip_prefix("features.").unwrap_or(&name) != key {
+                return None;
+            }
+            value.trim().parse().ok()
+        })
+        .next_back()
 }
