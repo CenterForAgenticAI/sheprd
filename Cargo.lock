@@ -13276,6 +13276,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "ed25519-dalek 2.2.0",
  "flate2",
  "futures-lite",
  "futures-util",
@@ -13349,6 +13350,7 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]

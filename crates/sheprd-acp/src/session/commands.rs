@@ -14,6 +14,7 @@ use crate::session::{ConnId, Pending, Session, Update};
 /// A prompt ready for the agent, and what the transcript shows of it.
 #[derive(Debug)]
 pub(super) struct Outgoing {
+    pub(super) automated: bool,
     pub(super) blocks: Vec<wire::ContentBlock>,
     pub(super) files: usize,
     /// Who wrote it, when the person allowed a guest's prompt.
@@ -89,6 +90,20 @@ impl<R: FnMut(Update)> Session<R> {
             let result = self.sync_handoff(thread, locked);
             return self.ack(conn, id, result.err());
         }
+        // Said once: a chat held read-only by a move notes it for after.
+        if let Command::SpaceLeft {
+            folder,
+            open,
+            space,
+        } = &command
+        {
+            (self.briefs.children).space_left(folder, space.as_deref(), open);
+            return self.ack(conn, id, None);
+        }
+        // One refused may come back only after it was told closed.
+        if let Command::HoldStartedChat { chat } = command {
+            return self.hold_started_chat(conn, id, *chat);
+        }
         if self.transcript.read_only {
             return self.ack(conn, id, Some(Rejection::NotReady));
         }
@@ -104,6 +119,7 @@ impl<R: FnMut(Update)> Session<R> {
                 endpoint,
                 key,
                 idle_only,
+                by_hand,
                 text,
             } => {
                 // No other command can run between this check and prompt().
@@ -132,7 +148,7 @@ impl<R: FnMut(Update)> Session<R> {
                 {
                     Err(Rejection::WatchBusy)
                 } else {
-                    self.prompt(id, text, vec![], None)
+                    self.prompt(id, text, vec![], (!by_hand).then(Origin::automation))
                 }
             }
             Command::DeliverPrompt {
@@ -220,7 +236,20 @@ impl<R: FnMut(Update)> Session<R> {
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::MessageWorker { message } => self.hear_creator(id, &message),
+            Command::WatchWorktree { worktree } => self.watch_worktree(worktree),
             Command::HearMove { news } => self.hear_move(id, &news),
+            Command::AgentClosed { closed } => {
+                (self.briefs.children).closed_by_agent(&closed, std::time::Instant::now());
+                Ok(())
+            }
+            Command::MovedAway => {
+                // Asked again until then: it is closed next.
+                if self.moved_away(true) {
+                    Ok(())
+                } else {
+                    Err(Rejection::NotReady)
+                }
+            }
             command @ (Command::WatchPullRequest { .. }
             | Command::UnwatchPullRequest { .. }
             | Command::WatchCpu { .. }
@@ -250,6 +279,8 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::LoadMedia { .. }
             | Command::LoadRailTab { .. }
             | Command::LoadOutline { .. }
+            | Command::HoldStartedChat { .. }
+            | Command::SpaceLeft { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
@@ -290,6 +321,9 @@ impl<R: FnMut(Update)> Session<R> {
                 return Err(Rejection::NotReady);
             }
         }
+        if matches!(fence, Some(Fence::Moved { .. })) {
+            self.moved_away(true);
+        }
         if self.transcript.read_only != locked {
             self.transcript.read_only = locked;
             self.replace_snapshot();
@@ -329,6 +363,8 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::NotReady);
         }
         self.check_budget()?;
+        // It goes on here after all.
+        self.moved_away(false);
         self.wake();
         // The agent exited: it starts again, and the prompt waits for it.
         if matches!(self.transcript.status, Status::Exited { .. }) {
@@ -421,6 +457,9 @@ impl<R: FnMut(Update)> Session<R> {
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),
         ));
+        // An automation's prompt says nothing of where the person is.
+        let automated = origin.as_ref().is_some_and(|origin| origin.automated);
+        let origin = origin.filter(|_| !automated);
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         // An agent runs one of its slash commands only when the prompt
         // starts with it: the note and handoff wait for the next prompt.
@@ -504,6 +543,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.share_files(by_path, text);
         Some(Outgoing {
+            automated,
             blocks,
             files: attachments.len(),
             guest,
@@ -554,6 +594,7 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let Outgoing {
+            automated,
             blocks,
             files,
             guest,
@@ -563,6 +604,11 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         } = outgoing;
+        // What an automation's turn left running tells an automation.
+        let automated = automated
+            || (self.briefs.automated
+                && guest.is_none()
+                && sheprd_chat_protocol::Automatic::of(&shown).is_some());
         let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
@@ -604,6 +650,8 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(Change::Turn {
                 turn: Some(Turn {
                     started_ms: self.budget_start(),
+                    automated,
+                    answered: false,
                 }),
             });
             self.status(Status::Working);
@@ -754,6 +802,7 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::UnknownOption);
         }
         self.resolve(permission, Some(option));
+        self.person_answered();
         Ok(())
     }
 
@@ -773,7 +822,20 @@ impl<R: FnMut(Update)> Session<R> {
             .ok_or(Rejection::UnknownOption)?
             .check(&answers)?;
         self.resolve_answers(permission, answers);
+        self.person_answered();
         Ok(())
+    }
+
+    /// The person waits for the running turn now, whoever started it.
+    fn person_answered(&mut self) {
+        if let Some(turn) = self.transcript.turn.filter(|turn| !turn.answered) {
+            self.emit(Change::Turn {
+                turn: Some(Turn {
+                    answered: true,
+                    ..turn
+                }),
+            });
+        }
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {

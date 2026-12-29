@@ -654,6 +654,7 @@ what Sheprd shows or keeps.
 
 | To | Run |
 | --- | --- |
+| See which computers have the agents' own commit signing key, or offer the person its settings | `sheprd signing status`, `sheprd signing open` |
 | List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` (`--auth keys --header NAME --param NAME` for secret headers and URL parameters, `--auth bearer\|client-credentials\|none`, or `--client-id ID --scope SCOPES` for an own OAuth app) or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | Show iOS Simulators live beside the chat, one or several, when the person wants to see or try the app | On the Mac: `sheprd simulator list`, `sheprd simulator open "iPhone 17"` (`--beside` only when they ask for a split), then `sheprd simulator stop NAME` for those you opened |
@@ -780,7 +781,8 @@ Keep text brief: the banner has at most three lines including its source.
 `phone highlight TARGET --device ID` just points out a control.
 
 On desktop, `ui settings --json` opens Settings and lists its available page
-names and row IDs. Use `ui settings PAGE`, `ui highlight ROW_ID`, and
+names and row IDs. `ui settings [PAGE] --host HOST` shows the settings saved on
+that SSH or WSL host instead. Use `ui settings PAGE`, `ui highlight ROW_ID`, and
 `ui guide TEXT --highlight ROW_ID` for the same flow; repeat `ui guide TEXT`
 to update it and `ui guide --clear` when finished. Guidance belongs to the
 caller's window. These commands navigate and explain; they do not change

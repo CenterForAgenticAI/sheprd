@@ -169,6 +169,9 @@ impl SettingsWindow {
     /// Connected SSH endpoints as (label, target), one per host: sessions on
     /// one host share its config.
     fn connected_ssh_hosts(&self, cx: &Context<Self>) -> Vec<(String, String)> {
+        if self.host.is_some() {
+            return Vec::new();
+        }
         let Some(source) = self.source.upgrade() else {
             return Vec::new();
         };
@@ -265,7 +268,7 @@ impl SettingsWindow {
 
 /// The error and its causes. A wrapper that displays its source verbatim
 /// would repeat it, so a cause equal to the text before it is skipped.
-fn describe(error: &(dyn std::error::Error + 'static)) -> String {
+pub(super) fn describe(error: &(dyn std::error::Error + 'static)) -> String {
     let mut parts: Vec<String> = Vec::new();
     for cause in std::iter::successors(Some(error), |cause| cause.source()) {
         let text = cause.to_string();

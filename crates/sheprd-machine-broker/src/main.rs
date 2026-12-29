@@ -56,7 +56,7 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "-V" | "--version" => {
-            println!("sheprd-machine-broker {}", env!("CARGO_PKG_VERSION"));
+            println!("sheprd-machine-broker {}", sheprd_machine_broker::version());
             Ok(())
         }
         "serve" => cmd_serve(rest),
@@ -124,7 +124,7 @@ fn print_usage() {
   sheprd-machine-broker token list [--tokens PATH] [--json]\n\
   sheprd-machine-broker token revoke ID [--tokens PATH]\n\
   sheprd-machine-broker token revoke-all [--tokens PATH]\n\
-  sheprd-machine-broker service install|uninstall|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]"
+  sheprd-machine-broker service install|uninstall|restart|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]"
     );
 }
 
@@ -481,7 +481,7 @@ fn cmd_token(args: &[String]) -> Result<(), String> {
 
 fn cmd_service(args: &[String]) -> Result<(), String> {
     let Some(action) = args.first().map(String::as_str) else {
-        return Err("service requires a subcommand: install, uninstall, or status".into());
+        return Err("service requires a subcommand: install, uninstall, restart, or status".into());
     };
     let opts = parse_options(&args[1..])?;
     match action {
@@ -508,12 +508,18 @@ fn cmd_service(args: &[String]) -> Result<(), String> {
             println!("Uninstalled machine broker service");
             Ok(())
         }
+        "restart" => {
+            service::restart().map_err(|error| error.to_string())?;
+            println!("Restarted machine broker service");
+            Ok(())
+        }
         "status" => {
             let status = service::status().map_err(|error| error.to_string())?;
             println!(
-                "installed={} running={} path={}",
+                "installed={} running={} pid={} path={}",
                 status.installed,
                 status.running,
+                status.pid.unwrap_or_default(),
                 status.definition_path.display()
             );
             Ok(())

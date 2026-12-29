@@ -1095,6 +1095,21 @@ explicitly with `HERDR_CONFIG_PATH` when needed. These are local preferences,
 not a remote daemon's configuration: a socket does not expose the daemon's config
 path or effective settings. General displays the shared file and reload control.
 
+Settings can also edit the files saved **on another host**: choose its tab above
+the pages (hosts that do not fit are listed under **more**), or **Settings…** in
+a host header's right-click menu, or run `sheprd ui settings --host HOST`. The pages then show
+that host's own `config-gpui.local.toml` and `config.toml`, read over SSH (or `wsl`),
+and each change is written back to them. The window edits a private copy, so
+controls answer at once; the footer says when the change reached the host. A
+file someone changed on the host meanwhile is never overwritten: the window
+shows the host's version and says the change was not saved. Changing Herdr's
+file asks the host's daemon to reload it. Quitting waits for a change on its
+way; quitting again leaves at once. A theme that is a file on the host keeps its
+name but has no preview here. `--host` refuses a paused host. Nothing here changes how this app
+looks or behaves. Pages about this computer, such as Providers and Remote
+control, are left out, and hosts reached through a cloud provider are not
+offered.
+
 This follows Herdr's own client/server split, which `herdr --remote` uses too.
 Selecting a different device does not change which settings apply:
 
@@ -1120,7 +1135,8 @@ Keybindings stay local on an SSH device, as with Herdr's default
 `--remote-keybindings local`. **Use server keybindings** in a device's
 right-click menu is the equivalent of `--remote-keybindings server`: that
 device's published `[keys]` profile applies while it is selected (see
-Supported below). The GUI never reads a remote host's `config.toml`.
+Supported below). The GUI applies nothing from a remote host's `config.toml`;
+it reads the file only to show it in Settings.
 
 Shared saves preserve comments and unknown keys, reject conflicting external
 edits and unsafe paths, and run off the UI thread. A symlinked `config.toml`, or
@@ -2158,7 +2174,7 @@ Herdr 1 tabs, and nothing moves from one to the other.
 - **Look:** a split takes the style of the tab layout: Classic gives each
   pane a header row, Curved draws panes as rounded cards, Pills floats a label
   in each pane's corner, and Underline ends each pane in a status line. Cards,
-  Outline, and Compact use the closest of these.
+  Outline, Stepped, and Compact use the closest of these.
 - **Mouse:** the wheel scrolls history; a program that reads the mouse gets
   its clicks, drags, and wheel instead, unless Shift is held. Drag to select,
   double-click for a word, triple-click for a line, and Cmd-C copies.
@@ -3487,7 +3503,8 @@ the daemon exposes to clients:
   the first switch moves the sidebar to the configured rows, in your row
   style. With `[usage] inline = false` the section says the switches only
   change the terminal client and offers a switch that turns `inline` back on.
-  The switches are read-only on Windows, where shared settings are. Herdr offers clients no
+  The switches are read-only on Windows, where this computer's shared settings are; a
+  host's can be changed from there. Herdr offers clients no
   way to list, enable, or disable plugins or read their logs, and the snapshot
   does not say which plugin reported a value.
 - **Clipboard.** A plugin terminal that copies with OSC 52 reaches this machine's

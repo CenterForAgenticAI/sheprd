@@ -664,6 +664,8 @@ mod mutes;
 
 /// The curved layout's sliding body and the card it flows into.
 mod curved;
+/// The stepped layout's card, and the sidebar it slides over.
+mod stepped;
 
 /// What an unnamed tab shows with `[tab_labels] agent_title` on.
 mod agent_title;

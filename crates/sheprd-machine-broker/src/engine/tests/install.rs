@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
-use super::suite::FakeBackend;
+use crate::engine::tests::FakeBackend;
 use crate::{BrokerEngine, Error};
 use sheprd_machine_broker_client::protocol::{
     InstallInfo, InstallPhase, MachineState, Owner, OwnerKind, Reply, Request, SANDBOX_IMAGE,
@@ -82,6 +82,8 @@ fn one_install_at_a_time_and_taken_names_are_refused() {
         Err(Error::AlreadyExists(_))
     ));
     create(&engine, Some("linux")).expect("first install");
+    #[cfg(unix)]
+    assert!(matches!(engine.prepare_restart(), Err(Error::Busy(_))));
     assert!(matches!(create(&engine, None), Err(Error::Busy(_))));
 
     // A failed install no longer blocks the next one.
@@ -93,6 +95,8 @@ fn one_install_at_a_time_and_taken_names_are_refused() {
             message: "disk full".into()
         })
     );
+    #[cfg(unix)]
+    assert!(engine.prepare_restart().is_ok());
     create(&engine, Some("linux")).expect("retry after failure");
 }
 

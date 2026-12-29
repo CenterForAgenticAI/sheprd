@@ -11,6 +11,7 @@ mod proof;
 
 use crate::control::{
     self, Response,
+    commit_key::{Store, System},
     signing::{Answer, Ask, PATIENCE, Submission, object::Signable},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -38,6 +39,10 @@ pub enum Error {
     Busy,
     #[error("the signature was denied on a paired device")]
     Denied,
+    #[error(
+        "the agents' signing key cannot be used on this computer; ask the person to tag from one that has it"
+    )]
+    Elsewhere,
     #[error("nobody signed this tag in 10 minutes")]
     Expired,
     #[error("could not read or write what Git asked to have signed")]
@@ -132,6 +137,18 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
     // signs only what it can describe.
     let signable = Signable::parse(&object).ok_or(Error::Refused)?;
     let tag = matches!(signable.kind, control::signing::object::Kind::Tag { .. });
+    // Sheprd's setting covers every repository the chat enters, and Git puts
+    // it before the one a repository made for itself.
+    if !tag && own::never_asked() && own::declined() {
+        fs::write(signature_file(buffer), "")?;
+        return Ok(0);
+    }
+    // The agents' own key signs at once and asks nobody.
+    let ours = agents_key(&object);
+    if let Agents::Signed(signature) = ours {
+        fs::write(signature_file(buffer), signature)?;
+        return Ok(0);
+    }
     let submission = Submission {
         object: STANDARD.encode(&object),
         folder: std::env::current_dir()?.to_string_lossy().into_owned(),
@@ -141,6 +158,17 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
         proof: proof::collect(&signable).unwrap_or_default(),
     };
     let signature = match ask(submission)? {
+        // The person chose the agents' key, which this computer has no safe
+        // place for, over their own; a commit goes without a signature.
+        Asked::Nobody if matches!(ours, Agents::Elsewhere) => {
+            if tag {
+                return Err(Error::Elsewhere);
+            }
+            String::new()
+        }
+        // The agents' key was removed while this chat ran. Only Sheprd
+        // asked for signatures here, so the commit goes without one.
+        Asked::Nobody if !tag && own::never_asked() => String::new(),
         Asked::Nobody => return own::sign(args, buffer, &object),
         Asked::Signed(signature) => signature,
         Asked::Unsigned if tag => return Err(Error::Expired),
@@ -160,12 +188,42 @@ fn signature_file(buffer: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Where the daemon's control endpoint is.
-fn endpoint() -> Option<PathBuf> {
+/// The daemon's state directory.
+fn state_dir() -> Option<PathBuf> {
     std::env::var_os(STATE_ENV)
         .map(PathBuf::from)
         .or_else(crate::app::enroll::default_state_dir)
-        .map(|dir| control::address(&dir))
+}
+
+/// Where the daemon's control endpoint is.
+fn endpoint() -> Option<PathBuf> {
+    state_dir().map(|dir| control::address(&dir))
+}
+
+/// What the key made for agents in Settings did.
+enum Agents {
+    Signed(String),
+    /// There is one, but it is not kept here, or did not open.
+    Elsewhere,
+    Unset,
+}
+
+fn agents_key(object: &[u8]) -> Agents {
+    let Some(dir) = state_dir().map(|dir| dir.join("signing")) else {
+        return Agents::Unset;
+    };
+    let store = Store::new(dir, System::Agents);
+    if !matches!(store.held(), Ok(Some(held)) if held.public.is_some()) {
+        return Agents::Unset;
+    }
+    match store.sign(object) {
+        Ok(Some(signature)) => Agents::Signed(signature),
+        Ok(None) => Agents::Elsewhere,
+        Err(error) => {
+            eprintln!("Sheprd: {error}");
+            Agents::Elsewhere
+        }
+    }
 }
 
 fn ask(submission: Submission) -> Result<Asked, Error> {

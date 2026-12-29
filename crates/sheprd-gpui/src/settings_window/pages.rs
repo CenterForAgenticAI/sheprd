@@ -58,9 +58,14 @@ impl SettingsWindow {
         items: &[(&'static str, super::Section)],
         cx: &mut Context<Self>,
     ) -> Div {
+        let items: Vec<_> = items
+            .iter()
+            .copied()
+            .filter(|&(_, target)| self.offers(target))
+            .collect();
         let total = items.len();
         let mut card = ui::flush_card(&self.theme);
-        for (index, &(id, target)) in items.iter().enumerate() {
+        for (index, (id, target)) in items.into_iter().enumerate() {
             card = card.child(self.drill_row(id, target, None, index == 0, index + 1 == total, cx));
         }
         card
@@ -101,7 +106,7 @@ impl SettingsWindow {
 
     /// Why rows that edit Herdr's shared file are disabled, if they are.
     pub(in crate::settings_window) fn shared_gate(&self) -> Option<String> {
-        if !cfg!(unix) {
+        if !self.herdr_writable() {
             Some(fl!("settings-shared-read-only"))
         } else if self.shared.is_none() {
             Some(fl!("settings-shared-unavailable"))

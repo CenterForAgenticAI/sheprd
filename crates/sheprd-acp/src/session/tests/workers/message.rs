@@ -76,6 +76,22 @@ fn a_finished_worker_starts_again_and_reports_again() {
     assert!(due(&mut harness, MUCH_LATER).is_none(), "once");
 }
 
+/// A continued chat has no creator in its environment.
+#[test]
+fn a_continued_worker_holds_on_to_its_creator_once_it_writes() {
+    let (mut harness, creator) = started();
+    harness.session.briefs.own = Some(EndpointId::random());
+    assert!(harness.session.briefs.link.is_none());
+    let stranger = EndpointId::random();
+    assert_eq!(
+        tell(&mut harness, message(&stranger, "Hello.")),
+        Some(Rejection::NotCreator)
+    );
+    assert!(harness.session.briefs.link.is_none());
+    assert_eq!(tell(&mut harness, message(&creator, "One more.")), None);
+    assert!(harness.session.briefs.link.is_some());
+}
+
 #[test]
 fn a_working_agent_that_takes_none_mid_turn_gets_it_after() {
     let (mut harness, creator) = started();
