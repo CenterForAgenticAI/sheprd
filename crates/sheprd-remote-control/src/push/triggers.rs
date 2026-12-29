@@ -9,8 +9,8 @@ use super::{
 use crate::control::shortcuts::TextShortcuts;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Author, Change, Digest, EntryKind, NoticeLevel, Permission, Status, Transcript, TurnEnd,
-    TurnSummary, next_step, shortcut_hint,
+    Author, Automatic, Change, Digest, EntryKind, NoticeLevel, Permission, Status, Transcript,
+    TurnEnd, TurnSummary, next_step, shortcut_hint,
 };
 
 /// The most characters of chat text an excerpt shows.
@@ -347,6 +347,26 @@ pub(crate) fn decide(
     }
 }
 
+/// Whether `change` ends a turn a worker's report woke while the chat has
+/// more of them to hear from, as `working` tells: the last one's turn alerts.
+/// One where the agent buzzes the person alerts anyway.
+pub(crate) fn more_reports_come(
+    before: &Transcript,
+    change: &Change,
+    working: impl FnOnce() -> bool,
+) -> bool {
+    let done = matches!(change, Change::Push { entry }
+        if matches!(&entry.kind, EntryKind::Turn(summary) if summary.end == TurnEnd::Done));
+    let waiting = || {
+        before.queued.iter().any(|queued| {
+            !queued.held
+                && queued.guest.is_none()
+                && Automatic::of(&queued.text) == Some(Automatic::Workers)
+        })
+    };
+    done && Digest::workers_woke(before) && (waiting() || working())
+}
+
 fn turn_ended(
     chat: &Chat<'_>,
     before: &Transcript,
@@ -369,7 +389,8 @@ fn turn_ended(
         _ => None,
     });
     let wizz = this_turn.is_some_and(wizzes);
-    // Nobody waits for a turn that Sheprd or an automation started. One that
+    // Nobody waits for a turn that Sheprd or an automation started, but for
+    // a worker's report ([`more_reports_come`]). One that
     // buzzes on purpose or could not go on still alerts, as questions do.
     if summary.end == TurnEnd::Done && !wizz && Digest::nobody_asked(before) {
         return None;
@@ -449,7 +470,7 @@ impl Chat<'_> {
         let title = self.title.trim();
         if title.eq_ignore_ascii_case(self.agent)
             || sheprd_chat_protocol::naming::generated_workspace(title)
-            || sheprd_chat_protocol::Automatic::titled(title)
+            || Automatic::titled(title)
         {
             return "";
         }

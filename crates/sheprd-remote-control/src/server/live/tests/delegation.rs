@@ -44,6 +44,7 @@ fn a_child_in_another_space_updates_only_its_parent() {
     let turn = Some(Turn {
         started_ms: 1000,
         automated: false,
+        answered: false,
     });
     live.change(
         &state,
@@ -127,6 +128,7 @@ fn a_reserved_worker_and_its_native_calls_outlive_the_coordinator_turn() {
     let turn = Some(Turn {
         started_ms: 1000,
         automated: false,
+        answered: false,
     });
     live.change(&state, "parent", &root, &Change::Turn { turn });
     root.turn = turn;

@@ -151,6 +151,7 @@ fn only_subagents_from_the_delegating_turn_count() {
     transcript.turn = Some(Turn {
         started_ms: 100,
         automated: false,
+        answered: false,
     });
     let source = EndpointId::random();
     let mut group = group::seed(&source, "root", &transcript).unwrap();

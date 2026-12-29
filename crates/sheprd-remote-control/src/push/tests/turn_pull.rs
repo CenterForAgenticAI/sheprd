@@ -95,6 +95,7 @@ fn a_fresh_copy_keeps_it_only_within_the_same_turn() {
         turn: Some(Turn {
             started_ms,
             automated: false,
+            answered: false,
         }),
         ..transcript(kinds)
     };

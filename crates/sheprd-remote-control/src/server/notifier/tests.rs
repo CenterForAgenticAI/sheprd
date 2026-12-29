@@ -33,3 +33,31 @@ fn a_copy_skips_the_changes_it_already_holds() {
     };
     assert!(!unknown.includes(at(1)));
 }
+
+#[test]
+fn a_worker_works_for_its_parent_until_its_turn_ends() {
+    use sheprd_chat_protocol::{
+        Turn,
+        brief::{DelegatedTask, Delegation},
+    };
+    let parent = EndpointId::random();
+    let mut worker = Transcript::new("Codex");
+    worker.status = Status::Idle;
+    worker.turn = Some(Turn {
+        started_ms: 2,
+        automated: false,
+        answered: false,
+    });
+    assert!(!works_for(&worker, &parent), "nobody delegated it");
+    let owner = Delegation {
+        endpoint: parent.clone(),
+        started_ms: 1,
+    };
+    worker.delegation = Some(DelegatedTask::new(owner, "Fix the relay"));
+    assert!(works_for(&worker, &parent));
+    assert!(!works_for(&worker, &EndpointId::random()));
+    worker.turn = None;
+    assert!(!works_for(&worker, &parent));
+    worker.status = Status::Starting;
+    assert!(works_for(&worker, &parent));
+}

@@ -18,11 +18,11 @@ use crate::{
     hub::{Event, Layout, PushGate},
     push::{
         Chat, Delivery, Hold, Kind, Notification, Outcome, Privacy, SeenAgent, Subscription,
-        TerminalAgents, Throttle, TurnPull, decide, decide_terminal,
+        TerminalAgents, Throttle, TurnPull, decide, decide_terminal, more_reports_come,
     },
     web::{State, now_ms},
 };
-use sheprd_chat_protocol::{Cursor, Transcript};
+use sheprd_chat_protocol::{Cursor, EndpointId, Status, Transcript};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -205,7 +205,30 @@ fn notification(
         change,
         state.privacy,
     )
+    .filter(|alert| {
+        alert.wizz
+            || !more_reports_come(before, change, || {
+                workers_run(state, &layout, &row.endpoint)
+            })
+    })
     .map(|alert| alert.with_shortcuts(&state.shortcuts.current()))
+}
+
+/// Whether a chat that the one at `parent` delegated work to is at it.
+fn workers_run(state: &State, layout: &Layout, parent: &EndpointId) -> bool {
+    layout
+        .chats()
+        .filter_map(|row| state.hub.chat(&row.pane))
+        .any(|chat| chat.read(|worker| works_for(worker, parent)))
+}
+
+/// Whether `worker` is at the brief the chat at `parent` gave it.
+fn works_for(worker: &Transcript, parent: &EndpointId) -> bool {
+    (worker.turn.is_some() || worker.status == Status::Starting)
+        && worker
+            .delegation
+            .as_ref()
+            .is_some_and(|task| &task.parent.endpoint == parent)
 }
 
 /// Steps every terminal agent's status, starting, updating, or ending its

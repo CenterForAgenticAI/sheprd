@@ -14,6 +14,7 @@ fn gemini_transcript(working: bool) -> Transcript {
     transcript.turn = working.then_some(Turn {
         started_ms: 1,
         automated: false,
+        answered: false,
     });
     transcript.harnesses = Some(Harnesses {
         available: vec![Agent::Claude, Agent::Codex, Agent::Gemini],

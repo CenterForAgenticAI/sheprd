@@ -40,6 +40,7 @@ pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
             transcript.turn = Some(Turn {
                 started_ms: now_ms.saturating_sub(12_000),
                 automated: false,
+                answered: false,
             });
             transcript.permissions = vec![Permission {
                 guest: None,

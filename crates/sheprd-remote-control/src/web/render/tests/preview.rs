@@ -23,6 +23,7 @@ fn demo_transcript() -> Transcript {
     transcript.turn = Some(Turn {
         started_ms: 0,
         automated: false,
+        answered: false,
     });
     transcript.usage = Some(Usage {
         cost: None,
@@ -311,6 +312,7 @@ fn write_vm_previews(dir: &std::path::Path, workspace: &Workspace) {
     transcript.turn = Some(Turn {
         started_ms: 0,
         automated: false,
+        answered: false,
     });
     transcript.usage = Some(Usage {
         cost: None,

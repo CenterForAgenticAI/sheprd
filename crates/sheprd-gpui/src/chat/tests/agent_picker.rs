@@ -224,6 +224,7 @@ fn picking_while_working_switches_for_the_next_prompt(cx: &mut TestAppContext) {
     transcript.turn = Some(sheprd_chat_protocol::Turn {
         started_ms: 7,
         automated: false,
+        answered: false,
     });
     let working = ServerMessage::Snapshot { cursor, transcript };
     let mut stream = attach_with(&view, &program, working, cx);
@@ -270,6 +271,7 @@ fn picking_again_resends_and_a_refusal_drops_the_caption(cx: &mut TestAppContext
     transcript.turn = Some(sheprd_chat_protocol::Turn {
         started_ms: 7,
         automated: false,
+        answered: false,
     });
     let working = ServerMessage::Snapshot { cursor, transcript };
     let mut stream = attach_with(&view, &program, working, cx);

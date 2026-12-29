@@ -55,6 +55,7 @@ fn transcript() -> Transcript {
     transcript.turn = Some(Turn {
         started_ms: 1_761_670_000_000,
         automated: false,
+        answered: false,
     });
     transcript.usage = Some(Usage {
         cost: None,

@@ -105,6 +105,7 @@ impl<R: FnMut(Update)> Session<R> {
                 endpoint,
                 key,
                 idle_only,
+                by_hand,
                 text,
             } => {
                 // No other command can run between this check and prompt().
@@ -133,7 +134,7 @@ impl<R: FnMut(Update)> Session<R> {
                 {
                     Err(Rejection::WatchBusy)
                 } else {
-                    self.prompt(id, text, vec![], Some(Origin::automation()))
+                    self.prompt(id, text, vec![], (!by_hand).then(Origin::automation))
                 }
             }
             Command::DeliverPrompt {
@@ -565,6 +566,11 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         } = outgoing;
+        // What an automation's turn left running tells an automation.
+        let automated = automated
+            || (self.briefs.automated
+                && guest.is_none()
+                && sheprd_chat_protocol::Automatic::of(&shown).is_some());
         let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
@@ -607,6 +613,7 @@ impl<R: FnMut(Update)> Session<R> {
                 turn: Some(Turn {
                     started_ms: self.budget_start(),
                     automated,
+                    answered: false,
                 }),
             });
             self.status(Status::Working);
@@ -757,6 +764,7 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::UnknownOption);
         }
         self.resolve(permission, Some(option));
+        self.person_answered();
         Ok(())
     }
 
@@ -776,7 +784,20 @@ impl<R: FnMut(Update)> Session<R> {
             .ok_or(Rejection::UnknownOption)?
             .check(&answers)?;
         self.resolve_answers(permission, answers);
+        self.person_answered();
         Ok(())
+    }
+
+    /// The person waits for the running turn now, whoever started it.
+    fn person_answered(&mut self) {
+        if let Some(turn) = self.transcript.turn.filter(|turn| !turn.answered) {
+            self.emit(Change::Turn {
+                turn: Some(Turn {
+                    answered: true,
+                    ..turn
+                }),
+            });
+        }
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {

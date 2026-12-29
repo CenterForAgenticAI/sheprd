@@ -328,6 +328,7 @@ fn a_live_turn_keeps_its_prompt_across_steering_and_forgets_it_on_replacement() 
                 turn: Some(Turn {
                     started_ms: 1,
                     automated: false,
+                    answered: false,
                 }),
             },
             cursor(1, 1),

@@ -105,18 +105,46 @@ impl Digest {
         Self::woke(&entries[start..])
     }
 
-    /// Whether nothing the person wrote is in the turn `transcript` is in:
-    /// an automation's prompt or Sheprd's own updates woke it, and only
-    /// updates joined it since. Not when the turn's start was dropped from a
-    /// long transcript, as the person's prompt may have gone with it.
+    /// Whether the person neither wrote nor answered in the turn
+    /// `transcript` is in, and it is no answer to them either: an
+    /// automation's prompt or Sheprd's own updates woke it. A worker's report
+    /// is what a chat the person asked to delegate was waiting for, so its
+    /// turn counts as asked for ([`Self::workers_woke`]).
     pub fn nobody_asked(transcript: &Transcript) -> bool {
-        let starts_here = !transcript.truncated
-            || transcript
-                .entries
-                .iter()
-                .any(|entry| matches!(entry.kind, EntryKind::Turn(_)));
-        transcript.turn.is_some_and(|turn| turn.automated)
-            || (starts_here && Self::of_running_turn(transcript).is_some())
+        transcript
+            .turn
+            .is_some_and(|turn| turn.automated && !turn.answered)
+            || Self::only_updates(transcript)
+                .is_some_and(|mut kinds| !kinds.any(|kind| kind == Automatic::Workers))
+    }
+
+    /// Whether only Sheprd's updates woke the turn `transcript` is in, a
+    /// report of a worker the person's chat started among them.
+    pub fn workers_woke(transcript: &Transcript) -> bool {
+        !transcript.turn.is_some_and(|turn| turn.automated)
+            && Self::only_updates(transcript)
+                .is_some_and(|mut kinds| kinds.any(|kind| kind == Automatic::Workers))
+    }
+
+    /// The updates in the turn `transcript` is in, when nothing else is and
+    /// the person answered nothing. `None` too when the turn's start was
+    /// dropped from a long transcript, as the person's prompt may have gone
+    /// with it.
+    fn only_updates(transcript: &Transcript) -> Option<impl Iterator<Item = Automatic>> {
+        let ended = transcript
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry.kind, EntryKind::Turn(_)));
+        let answered = transcript.turn.is_some_and(|turn| turn.answered);
+        if answered || (transcript.truncated && ended.is_none()) {
+            return None;
+        }
+        Self::of_running_turn(transcript)?;
+        let turn = &transcript.entries[ended.map_or(0, |at| at + 1)..];
+        Some(turn.iter().filter_map(|entry| match &entry.kind {
+            EntryKind::User { text, .. } => Automatic::of(text),
+            _ => None,
+        }))
     }
 
     fn woke(turn: &[crate::Entry]) -> Option<Self> {

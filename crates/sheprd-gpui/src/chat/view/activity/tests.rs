@@ -179,6 +179,7 @@ fn waiting_says_where_to_answer_and_keeps_the_turns_time() {
     transcript.turn = Some(sheprd_chat_protocol::Turn {
         started_ms: 0,
         automated: false,
+        answered: false,
     });
     let working = Working::of(&transcript, 5000).unwrap();
     let answers = [

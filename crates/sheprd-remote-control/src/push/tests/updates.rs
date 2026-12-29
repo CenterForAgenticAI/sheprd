@@ -2,6 +2,7 @@
 //! prompt: quiet unless the agent wants the person or could not go on.
 
 use super::*;
+use crate::push::more_reports_come;
 use sheprd_chat_protocol::{
     Automatic, Change, Entry, EntryId, EntryKind, Transcript, Turn, TurnEnd, TurnSummary,
 };
@@ -63,6 +64,7 @@ fn alert_in(
             let turn = Some(Turn {
                 started_ms: 1,
                 automated,
+                answered: false,
             });
             before.apply(&Change::Turn { turn }).unwrap();
         }
@@ -161,4 +163,90 @@ fn a_turn_whose_opening_prompt_was_dropped_is_told_from_the_persons() {
     assert!(ended(false, vec![user("Fix the login"), update()]).is_some());
     // Nobody joined an automation's.
     assert_eq!(ended(true, vec![user("Triage"), update()]), None);
+}
+
+fn report() -> EntryKind {
+    user(&format!(
+        "{}\n\nWorker \"Fix the relay\" (pane p_7) finished. Its last reply:\n\n> Fixed.",
+        Automatic::Workers.header()
+    ))
+}
+
+#[test]
+fn a_turn_a_workers_report_woke_alerts_once_no_more_come() {
+    assert!(alert(vec![report()], "All done.", TurnEnd::Done).is_some());
+    // Beside news of a pull request too, but not in an automation's chat.
+    let both = vec![update("A check passed"), report()];
+    assert!(alert(both, "All done.", TurnEnd::Done).is_some());
+    let automated = alert_in(
+        true,
+        vec![report()],
+        0,
+        "All done.",
+        TurnEnd::Done,
+        Privacy::Excerpt,
+    );
+    assert_eq!(automated, None);
+
+    let ended = |end| Change::Push {
+        entry: Entry {
+            id: EntryId(99),
+            kind: EntryKind::Turn(TurnSummary {
+                patch: None,
+                ended_ms: None,
+                duration_ms: 1_000,
+                end,
+                tokens: None,
+            }),
+        },
+    };
+    let in_turn = |kind| {
+        let mut before = Transcript::new("Claude");
+        before.entries = vec![Entry {
+            id: EntryId(1),
+            kind,
+        }];
+        before.turn = Some(Turn {
+            started_ms: 1,
+            automated: false,
+            answered: false,
+        });
+        before
+    };
+    let mut before = in_turn(report());
+    let done = ended(TurnEnd::Done);
+    assert!(more_reports_come(&before, &done, || true));
+    assert!(!more_reports_come(&before, &done, || false));
+    assert!(!more_reports_come(&before, &ended(TurnEnd::Failed), || {
+        true
+    }));
+    // The person's own turn ends whoever still works.
+    assert!(!more_reports_come(&in_turn(user("Hi")), &done, || true));
+    before.turn.as_mut().unwrap().answered = true;
+    assert!(!more_reports_come(&before, &done, || true));
+}
+
+#[test]
+fn a_turn_the_person_answered_in_sends_its_push() {
+    for (automated, prompt) in [
+        (true, user("Triage the new issue")),
+        (false, update("A check failed")),
+    ] {
+        let mut before = Transcript::new("Claude");
+        before.entries = vec![Entry {
+            id: EntryId(1),
+            kind: prompt,
+        }];
+        for answered in [false, true] {
+            before.turn = Some(Turn {
+                started_ms: 1,
+                automated,
+                answered,
+            });
+            assert_eq!(
+                sheprd_chat_protocol::Digest::nobody_asked(&before),
+                !answered
+            );
+        }
+    }
 }

@@ -496,6 +496,7 @@ impl Chat {
             turn: Some(Turn {
                 started_ms: self.turn_started,
                 automated: false,
+                answered: false,
             }),
         });
     }

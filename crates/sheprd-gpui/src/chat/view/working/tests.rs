@@ -95,6 +95,7 @@ fn the_elapsed_time_shows_from_the_first_second() {
     transcript.turn = Some(Turn {
         started_ms: 10_000,
         automated: false,
+        answered: false,
     });
     assert_eq!(
         Working::of(&transcript, 10_500).and_then(|w| w.elapsed),

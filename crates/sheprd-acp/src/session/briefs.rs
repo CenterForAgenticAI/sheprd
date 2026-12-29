@@ -37,6 +37,9 @@ pub(super) struct Briefs {
     task: Option<String>,
     /// The queued prompt that holds this chat's own workers' reports.
     reports: Option<CommandId>,
+    /// The last turn was an automation's, with nobody in it: so is what it
+    /// delegated or watches.
+    pub(super) automated: bool,
 }
 
 impl Briefs {

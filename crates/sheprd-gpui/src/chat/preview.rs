@@ -548,6 +548,7 @@ fn install(
         transcript.turn = Some(sheprd_chat_protocol::Turn {
             started_ms: super::now_ms().saturating_sub(12_000),
             automated: false,
+            answered: false,
         });
     }
     if options.case == "tool-pane" {

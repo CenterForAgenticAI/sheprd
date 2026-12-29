@@ -84,6 +84,7 @@ fn a_row_follows_the_chat_an_app_is_attached_to() {
     working.turn = Some(Turn {
         started_ms: 9,
         automated: false,
+        answered: false,
     });
     row.follow(&working);
     assert_eq!(

@@ -9,6 +9,7 @@ fn running_transcript() -> Transcript {
         turn: Some(Turn {
             started_ms: 1_800_000_000_000,
             automated: false,
+            answered: false,
         }),
         ..Default::default()
     }

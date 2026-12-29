@@ -365,3 +365,52 @@ fn an_automations_queued_prompt_the_person_rewrote_is_theirs() {
         assert_eq!(harness.transcript().turn.unwrap().automated, !edited);
     }
 }
+
+#[test]
+fn answering_in_an_automations_turn_makes_the_person_wait_for_it() {
+    let mut harness = ready();
+    harness.command(0, from(Some(Origin::automation()), "triage"));
+    let permission = ask_permission(&mut harness, 77);
+    assert!(!harness.transcript().turn.unwrap().answered);
+    let answer = |option: &str| Command::Answer {
+        option: option.into(),
+        permission,
+    };
+    harness.command(0, answer("unknown"));
+    assert!(!harness.transcript().turn.unwrap().answered);
+    harness.command(0, answer("allow"));
+    let turn = harness.transcript().turn.unwrap();
+    assert!(turn.answered && turn.automated);
+}
+
+#[test]
+fn accepting_by_itself_is_no_answer_of_the_persons() {
+    let mut harness = ready();
+    harness.command(0, from(Some(Origin::automation()), "triage"));
+    ask_permission(&mut harness, 77);
+    harness.command(0, Command::SetAutoAccept { on: true });
+    assert!(harness.transcript().permissions.is_empty());
+    assert!(!harness.transcript().turn.unwrap().answered);
+}
+
+#[test]
+fn an_update_on_what_an_automation_left_running_is_an_automations_turn() {
+    let report = |label: &str| {
+        let text = format!(
+            "{}\n\nWorker \"{label}\" (pane p_7) finished. Its last reply:\n\n> Done.",
+            sheprd_chat_protocol::Automatic::Workers.header()
+        );
+        from(None, &text)
+    };
+    for (origin, automated) in [(Some(Origin::automation()), true), (None, false)] {
+        let mut harness = ready();
+        harness.command(0, from(origin, "delegate it"));
+        // One report after another, each its own turn.
+        for label in ["One", "Two"] {
+            let (id, _) = sent_prompt(&harness);
+            finish(&mut harness, id);
+            harness.command(0, report(label));
+            assert_eq!(harness.transcript().turn.unwrap().automated, automated);
+        }
+    }
+}

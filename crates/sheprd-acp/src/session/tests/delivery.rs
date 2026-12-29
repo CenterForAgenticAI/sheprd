@@ -205,6 +205,7 @@ fn bound(h: &Harness, idle_only: bool) -> Command {
         endpoint,
         key,
         idle_only,
+        by_hand: false,
         text: "scheduled".into(),
     }
 }

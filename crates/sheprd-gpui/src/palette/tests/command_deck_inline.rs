@@ -519,6 +519,7 @@ fn live_row_timer_ticks_on_refresh_palette(cx: &mut TestAppContext) {
                 turn: Some(Turn {
                     started_ms: crate::chat::now_ms().saturating_sub(5_000),
                     automated: false,
+                    answered: false,
                 }),
                 ..Transcript::default()
             };

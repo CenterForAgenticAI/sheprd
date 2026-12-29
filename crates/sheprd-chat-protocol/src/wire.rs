@@ -147,6 +147,10 @@ pub enum Command {
         endpoint: crate::EndpointId,
         key: String,
         idle_only: bool,
+        /// The person started the automation themselves. Older automation
+        /// daemons omit it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
         text: String,
     },
     /// Only sent to a program advertising Transcript::prompt_delivery_v1.

@@ -12,6 +12,7 @@ fn delta_snapshot_wire_round_trips_and_omits_optional_fields() {
     base.turn = Some(Turn {
         started_ms: 42_000,
         automated: false,
+        answered: false,
     });
     base.usage = Some(Usage {
         cost: None,
