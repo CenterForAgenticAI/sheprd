@@ -20,8 +20,12 @@ internal class ComputerTagSync(
     private val send: suspend (String, Home.Tags) -> Home.Tags,
 ) {
     private val writes = OrderedRequests(scope)
-    private val sending = mutableMapOf<String, Home.Tags>()
-    private val waiting = mutableMapOf<String, Computer>()
+    private class Offer(val tags: Home.Tags) {
+        var waiting: Computer? = null
+        var newestHome: Home.Tags? = null
+    }
+
+    private val sending = mutableMapOf<String, Offer>()
 
     private fun current(device: String) = state.value.machines.firstOrNull { it.computer.device == device }?.computer
 
@@ -39,6 +43,13 @@ internal class ComputerTagSync(
     fun home(device: String, remote: Home.Tags) {
         val pc = current(device) ?: return
         if (state.value.demoMode) return
+        // The daemon may clamp a fast phone clock. An apparently older home
+        // can still be newer than the corrected timestamp in the pending reply.
+        sending[device]?.let { offer ->
+            if (remote.updatedMs > (offer.newestHome?.updatedMs ?: 0L)) {
+                offer.newestHome = remote.copy(tags = ComputerTags.normalized(remote.tags))
+            }
+        }
         // Earlier Android builds stored local tags with timestamp zero. They beat
         // an untouched daemon, but any actual desktop edit takes precedence.
         when {
@@ -69,10 +80,10 @@ internal class ComputerTagSync(
         val tags = Home.Tags(pc.tags, pc.tagsUpdatedMs)
         val active = sending[pc.device]
         if (active != null) {
-            if (active != tags) waiting[pc.device] = pc
+            if (active.tags != tags) active.waiting = pc
             return
         }
-        sending[pc.device] = tags
+        sending[pc.device] = Offer(tags)
         scope.launch {
             val answer = try {
                 send(pc.device, tags)
@@ -88,8 +99,8 @@ internal class ComputerTagSync(
 
     @Synchronized
     private fun finished(sent: Computer, answer: Home.Tags?) {
-        sending.remove(sent.device)
-        val next = waiting.remove(sent.device)
+        val completed = sending.remove(sent.device) ?: return
+        val next = completed.waiting
         val pc = current(sent.device) ?: return
         if (state.value.demoMode || pc.fingerprint != sent.fingerprint) return
         // A newer edit supersedes this response. Otherwise even a lower
@@ -97,7 +108,8 @@ internal class ComputerTagSync(
         if (next != null && pc.tagsUpdatedMs == next.tagsUpdatedMs) {
             offer(next)
         } else if (answer != null && pc.tagsUpdatedMs == sent.tagsUpdatedMs) {
-            val updated = pc.adopt(answer)
+            val newest = completed.newestHome?.takeIf { it.updatedMs > answer.updatedMs } ?: answer
+            val updated = pc.adopt(newest)
             if (updated != pc) apply(updated)
         }
     }

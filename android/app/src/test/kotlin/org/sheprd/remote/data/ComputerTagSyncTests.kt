@@ -115,6 +115,32 @@ class ComputerTagSyncTests {
         assertEquals(listOf("desktop"), paired.first().tags)
     }
 
+    @Test fun correctedReplyCannotHideANewerDesktopEditAlreadySeenInHome() = runBlocking {
+        val fast = first.copy(tags = listOf("phone"), tagsUpdatedMs = 9000)
+        state.value = FleetUiState(machines = listOf(machine(fast, true), machine(second, false)))
+        val saved = mutableListOf<Computer>()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val sent = mutableListOf<Home.Tags>()
+        coroutineScope {
+            val sync = ComputerTagSync(this, state, { saved += it }) { _, tags ->
+                sent += tags
+                started.complete(Unit)
+                release.await()
+                Home.Tags(tags.tags, 1000)
+            }
+            sync.home(first.device, Home.Tags(listOf("work"), 100))
+            kotlinx.coroutines.withTimeout(2000) { started.await() }
+            sync.home(first.device, Home.Tags(listOf("desktop"), 2000))
+            sync.home(first.device, Home.Tags(listOf("phone"), 1000))
+            release.complete(Unit)
+        }
+        val expected = first.copy(tags = listOf("desktop"), tagsUpdatedMs = 2000)
+        assertEquals(listOf(expected, second), paired)
+        assertEquals(listOf(expected), saved)
+        assertEquals(listOf(Home.Tags(fast.tags, 9000)), sent)
+    }
+
     @Test fun staleResponseCannotUndoNewerEditAndRepeatedHomesDoNotDuplicateOffers() = runBlocking {
         val sent = mutableListOf<List<String>>()
         val release = CompletableDeferred<Unit>()
