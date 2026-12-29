@@ -1,6 +1,6 @@
 use sheprd_chat_protocol::{Cursor, Entry, EntryId, EntryKind, sharing::Update};
 
-use crate::sharing::{
+use crate::{
     Content, Error, Guest, History,
     tests::{Fixture, agent, snapshot},
 };
@@ -201,11 +201,8 @@ fn a_card_sees_every_shared_entry_through_the_same_filter_and_boundary() {
     for n in 0..700 {
         f.push(100 + n, agent(&format!("after {n}")));
     }
-    let view = crate::sharing::projection::shared(
-        &f.transcript,
-        Some(EntryId(14)),
-        Content { tools: false },
-    );
+    let view =
+        crate::projection::shared(&f.transcript, Some(EntryId(14)), Content { tools: false });
     assert_eq!(view.entries.len(), 700);
     assert!(view.session.is_none());
     assert!(!format!("{view:?}").contains("private"));

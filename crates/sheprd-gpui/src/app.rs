@@ -227,10 +227,10 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             let machine = cx.global::<InitialAppearance>().config.machine.clone();
             crate::machine::install_config(&machine, cx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if !demo && primary {
             let vm_menubar = cx.global::<InitialAppearance>().config.machine.vm_menubar;
-            crate::machine::broker::ensure_menubar_at_startup(vm_menubar, cx);
+            crate::machine::broker::reconcile_helpers_at_startup(vm_menubar, cx);
         }
     }
     cx.background_executor()
