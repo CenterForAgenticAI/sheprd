@@ -99,6 +99,14 @@ mod capture {
             ("machine-narrow", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Machine("checkout-7f2a".into());
             }),
+            (
+                "machine-expanded-narrow",
+                WindowAppearance::Light,
+                |view, _, cx| {
+                    view.page = Page::Machine("checkout-7f2a".into());
+                    view.toggle_expanded(cx);
+                },
+            ),
             ("images", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Images;
             }),

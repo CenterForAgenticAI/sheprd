@@ -296,7 +296,9 @@ impl AppView {
             self.expanded_for_fullscreen = false;
             cx.notify();
         }
-        self.sync_fullscreen(window, cx);
+        if self.sync_fullscreen(window) {
+            cx.notify();
+        }
 
         self.follow_live(&controller, window, cx);
         // The open page has its own live screen; the small ones rest.
@@ -944,7 +946,9 @@ pub(crate) fn title_strip(id: &'static str) -> Stateful<Div> {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_fullscreen(window, cx);
+        // Apply any native fullscreen transition before laying out this frame,
+        // without calling `cx.notify()` from inside `render`.
+        self.sync_fullscreen(window);
         let colors = self.dark.map_or_else(|| Palette::of(window), Palette::new);
         let panel = self.is_panel();
         let content = match self.page.clone() {

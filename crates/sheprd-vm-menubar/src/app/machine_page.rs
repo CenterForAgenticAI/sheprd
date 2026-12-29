@@ -86,25 +86,27 @@ impl AppView {
                 .is_some_and(|machine| machine.is_running())
     }
 
-    /// Keeps expanded layout in step with native macOS full-screen toggles
-    /// (such as the green window button or `⌃⌘F`).
-    pub(crate) fn sync_fullscreen(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Keeps expanded layout in step with native macOS full-screen transitions
+    /// (button click, `⌃⌘F`, or green window button). Returns whether layout
+    /// state changed; callers outside `Render::render` should notify.
+    pub(crate) fn sync_fullscreen(&mut self, window: &Window) -> bool {
         let now = window.is_fullscreen();
         if now == self.was_fullscreen {
-            return;
+            return false;
         }
         self.was_fullscreen = now;
         if now {
             if self.viewing_running_machine() && self.screen_layout == ScreenLayout::Normal {
                 self.screen_layout = ScreenLayout::Expanded;
                 self.expanded_for_fullscreen = true;
-                cx.notify();
+                return true;
             }
         } else if self.expanded_for_fullscreen {
             self.screen_layout = ScreenLayout::Normal;
             self.expanded_for_fullscreen = false;
-            cx.notify();
+            return true;
         }
+        false
     }
 
     /// Toggles larger screen mode when viewing a running machine.
@@ -129,24 +131,14 @@ impl AppView {
         }
     }
 
-    /// Toggles native macOS full screen, expanding a running machine's screen
-    /// on entry and restoring it on exit if full screen was what expanded it.
+    /// Toggles native macOS full screen. `sync_fullscreen` is the single source
+    /// of truth for `was_fullscreen` and layout transitions so AppKit's async
+    /// `toggleFullScreen:` never bounces layout on an intermediate frame.
     pub(crate) fn toggle_fullscreen_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.is_fullscreen() {
-            if self.expanded_for_fullscreen {
-                self.screen_layout = ScreenLayout::Normal;
-                self.expanded_for_fullscreen = false;
-            }
-            self.was_fullscreen = false;
-        } else {
-            if self.viewing_running_machine() && self.screen_layout == ScreenLayout::Normal {
-                self.screen_layout = ScreenLayout::Expanded;
-                self.expanded_for_fullscreen = true;
-            }
-            self.was_fullscreen = true;
-        }
         window.toggle_fullscreen();
-        cx.notify();
+        if self.sync_fullscreen(window) {
+            cx.notify();
+        }
     }
 
     /// Captures the running machine's full-size native screen as a lossless PNG
@@ -330,22 +322,36 @@ impl AppView {
             .border_color(colors.line)
             .child(
                 div()
-                    .flex_none()
-                    .max_w(px(240.))
-                    .truncate()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(machine.name.clone()),
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(10.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_shrink(1.)
+                            .max_w(px(240.))
+                            .truncate()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(machine.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_shrink(1.)
+                            .child(machine_chip(&machine, colors)),
+                    )
+                    .children(guest_size.map(|(w, h)| {
+                        div()
+                            .flex_none()
+                            .text_size(px(11.5))
+                            .text_color(colors.faint)
+                            .child(format!("{w}×{h}"))
+                    })),
             )
-            .child(machine_chip(&machine, colors))
-            .children(guest_size.map(|(w, h)| {
-                div()
-                    .flex_none()
-                    .text_size(px(11.5))
-                    .text_color(colors.faint)
-                    .child(format!("{w}×{h}"))
-            }))
-            .child(div().flex_1().min_w_0())
             .children(self.screen_buttons(&machine, window, colors, cx))
             .children(self.primary_button(&machine, colors, cx))
             .children(self.power_buttons(&machine, colors, cx));
@@ -398,12 +404,7 @@ impl AppView {
             .rounded(radius)
             .overflow_hidden()
             .bg(frame_bg)
-            .child(
-                div()
-                    .size_full()
-                    .bg(gpui::rgb(0x000000))
-                    .child(live.native.clone()),
-            )
+            .child(div().size_full().child(live.native.clone()))
             .children(live.status().map(|status| {
                 div()
                     .absolute()

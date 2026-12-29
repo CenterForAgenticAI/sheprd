@@ -102,6 +102,9 @@ fn fullscreen_expands_running_vm_and_restores_previous_layout(cx: &mut TestAppCo
             assert!(!window.is_fullscreen());
             assert_eq!(view.screen_layout, ScreenLayout::Normal);
             assert!(!view.expanded_for_fullscreen);
+            // Repeated sync frames without a fullscreen change are idempotent.
+            assert!(!view.sync_fullscreen(window));
+            assert_eq!(view.screen_layout, ScreenLayout::Normal);
 
             // Manually expanding before full screen preserves Expanded when exiting full screen.
             view.toggle_expanded(cx);

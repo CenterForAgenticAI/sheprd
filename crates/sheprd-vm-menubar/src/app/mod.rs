@@ -126,11 +126,10 @@ fn set_menus(cx: &mut App) {
     cx.on_action(|_: &ToggleExpanded, cx| {
         windows::with_active_main(cx, |view, _, cx| view.toggle_expanded(cx));
     });
-    cx.on_action(|_: &ExitExpanded, cx| {
-        windows::with_active_main(cx, |view, _, cx| view.exit_expanded(cx));
-    });
     cx.on_action(|_: &ToggleFullScreen, cx| {
-        with_active_window(cx, |window, _| window.toggle_fullscreen());
+        windows::with_active_main(cx, |view, window, cx| {
+            view.toggle_fullscreen_screen(window, cx);
+        });
     });
     cx.on_action(|_: &CaptureScreen, cx| {
         windows::with_active_main(cx, |view, window, cx| view.capture_screen(window, cx));

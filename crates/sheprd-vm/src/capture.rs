@@ -15,6 +15,7 @@ use objc2::{
     runtime::AnyObject,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSDictionary, NSString};
 use std::ffi::{c_int, c_void};
 
 /// Largest side accepted when capturing a frame, guarding against malformed
@@ -24,6 +25,8 @@ const MAX_SIDE: u32 = 16_384;
 /// `kIOSurfaceLockReadOnly`
 const IO_SURFACE_LOCK_READ_ONLY: u32 = 0x0000_0001;
 
+/// `kCVPixelFormatType_32ARGB` (Apple CoreVideo OSType `32`, not `'ARGB'`).
+const FMT_32_ARGB: u32 = 32;
 const FMT_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 const FMT_RGBA: u32 = u32::from_be_bytes(*b"RGBA");
 const FMT_ARGB: u32 = u32::from_be_bytes(*b"ARGB");
@@ -58,40 +61,14 @@ unsafe extern "C" {
     fn IOSurfaceGetBaseAddress(surface: *const IoSurface) -> *const u8;
     fn IOSurfaceGetBytesPerRow(surface: *const IoSurface) -> usize;
     fn IOSurfaceGetPixelFormat(surface: *const IoSurface) -> u32;
+    fn IOSurfaceGetPlaneCount(surface: *const IoSurface) -> usize;
+    fn IOSurfaceGetAllocSize(surface: *const IoSurface) -> usize;
 }
 
 #[link(name = "CoreImage", kind = "framework")]
 unsafe extern "C" {
     static kCIFormatRGBA8: c_int;
-}
-
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    static kCGColorSpaceSRGB: *const c_void;
-    fn CGColorSpaceCreateWithName(name: *const c_void) -> *mut CgColorSpace;
-    fn CGColorSpaceRelease(space: *mut CgColorSpace);
-}
-
-struct ColorSpace(*mut CgColorSpace);
-
-impl ColorSpace {
-    fn srgb() -> Option<Self> {
-        // SAFETY: `kCGColorSpaceSRGB` is a CoreGraphics constant name, and
-        // `CGColorSpaceCreateWithName` returns an owned reference or null.
-        let raw = unsafe { CGColorSpaceCreateWithName(kCGColorSpaceSRGB) };
-        (!raw.is_null()).then_some(Self(raw))
-    }
-
-    fn as_ptr(&self) -> *const CgColorSpace {
-        self.0.cast_const()
-    }
-}
-
-impl Drop for ColorSpace {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` was created by `CGColorSpaceCreateWithName`.
-        unsafe { CGColorSpaceRelease(self.0) };
-    }
+    static kCIImageColorSpace: &'static NSString;
 }
 
 struct ReadLock {
@@ -176,17 +153,27 @@ impl SurfaceFrame {
         self.render_via_core_image()
     }
 
-    /// Fast path for 32-bit 8bpc surfaces (`BGRA`, `RGBA`, `ARGB`, `ABGR`):
-    /// reads top-down linear bytes directly and ignores the alpha channel, so a
-    /// guest framebuffer that leaves alpha=0 still captures intact colors.
+    /// Fast path for 32-bit 8bpc non-planar surfaces (`BGRA`, `RGBA`, `ARGB`,
+    /// `kCVPixelFormatType_32ARGB`, `ABGR`): reads top-down linear bytes
+    /// directly and ignores the alpha channel, so a guest framebuffer that
+    /// leaves alpha=0 still captures intact colors.
     fn read_packed_32bit(&self) -> Option<CapturedFrame> {
         let surface_ptr = (&*self.surface as *const AnyObject).cast::<IoSurface>();
         // SAFETY: `self.surface` is a live `IOSurface`.
-        let format = unsafe { IOSurfaceGetPixelFormat(surface_ptr) };
+        let (format, plane_count, alloc_size) = unsafe {
+            (
+                IOSurfaceGetPixelFormat(surface_ptr),
+                IOSurfaceGetPlaneCount(surface_ptr),
+                IOSurfaceGetAllocSize(surface_ptr),
+            )
+        };
+        if plane_count != 0 {
+            return None;
+        }
         let channels: [usize; 3] = match format {
             FMT_BGRA => [2, 1, 0],
             FMT_RGBA => [0, 1, 2],
-            FMT_ARGB => [1, 2, 3],
+            FMT_ARGB | FMT_32_ARGB => [1, 2, 3],
             FMT_ABGR => [3, 2, 1],
             _ => return None,
         };
@@ -208,8 +195,11 @@ impl SurfaceFrame {
             return None;
         }
         let total_src = bytes_per_row.checked_mul(height)?;
-        // SAFETY: `base` points to `bytes_per_row * height` readable bytes while
-        // `_lock` is held.
+        if alloc_size < total_src {
+            return None;
+        }
+        // SAFETY: `base` points to at least `alloc_size >= total_src` readable
+        // bytes for a non-planar surface while `_lock` is held.
         let src = unsafe { std::slice::from_raw_parts(base, total_src) };
         let mut rgb = Vec::with_capacity(total_rgb);
         for row in src.chunks_exact(bytes_per_row).take(height) {
@@ -227,32 +217,51 @@ impl SurfaceFrame {
     }
 
     /// Fallback for non-8bpc formats (10-bit HDR, YUV, etc.) via CoreImage.
+    /// Passes `kCIImageColorSpace = NSNull` on input and `NULL` color space on
+    /// render so CoreImage does not premultiply/zero RGB when a guest
+    /// framebuffer leaves alpha unset (0), then sets alpha to 1 before reading
+    /// RGBA8.
     fn render_via_core_image(&self) -> Option<CapturedFrame> {
         let width = usize::try_from(self.width).ok()?;
         let height = usize::try_from(self.height).ok()?;
         let row_bytes = width.checked_mul(4)?;
         let total_rgba = row_bytes.checked_mul(height)?;
         let total_rgb = width.checked_mul(height)?.checked_mul(3)?;
-        let color_space = ColorSpace::srgb()?;
         let mut rgba = vec![0u8; total_rgba];
         let bounds = CGRect::new(
             CGPoint::ZERO,
             CGSize::new(f64::from(self.width), f64::from(self.height)),
         );
         let ok = autoreleasepool(|_| {
-            // SAFETY: `self.surface` is a live `IOSurface`; `CIImage` and
-            // `CIContext` are standard CoreImage classes; `rgba` has exact size
-            // `row_bytes * height` for `kCIFormatRGBA8` over `bounds`.
+            // SAFETY: `self.surface` is a live `IOSurface`; `CIImage`,
+            // `CIContext`, and `NSNull` are standard macOS classes; `rgba` has
+            // exact size `row_bytes * height` for `kCIFormatRGBA8` over `bounds`.
             unsafe {
                 let surface_ptr = (&*self.surface as *const AnyObject).cast::<IoSurface>();
-                let image: Option<Retained<AnyObject>> =
-                    msg_send![class!(CIImage), imageWithIOSurface: surface_ptr];
+                let null: Option<Retained<AnyObject>> = msg_send![class!(NSNull), null];
+                let Some(null) = null else {
+                    return false;
+                };
+                let keys = [kCIImageColorSpace];
+                let values: [&AnyObject; 1] = [&*null];
+                let options = NSDictionary::from_slices(&keys, &values);
+                let image: Option<Retained<AnyObject>> = msg_send![
+                    class!(CIImage),
+                    imageWithIOSurface: surface_ptr,
+                    options: &*options
+                ];
                 let Some(image) = image else {
                     return false;
                 };
-                let opaque: Retained<AnyObject> =
+                let opaque: Option<Retained<AnyObject>> =
                     msg_send![&*image, imageBySettingAlphaOneInExtent: bounds];
-                let context: Retained<AnyObject> = msg_send![class!(CIContext), context];
+                let Some(opaque) = opaque else {
+                    return false;
+                };
+                let context: Option<Retained<AnyObject>> = msg_send![class!(CIContext), context];
+                let Some(context) = context else {
+                    return false;
+                };
                 let () = msg_send![
                     &*context,
                     render: &*opaque,
@@ -260,7 +269,7 @@ impl SurfaceFrame {
                     rowBytes: row_bytes as isize,
                     bounds: bounds,
                     format: kCIFormatRGBA8,
-                    colorSpace: color_space.as_ptr()
+                    colorSpace: std::ptr::null::<CgColorSpace>()
                 ];
                 true
             }
