@@ -360,6 +360,16 @@ impl<B: Backend> BrokerEngine<B> {
         if self.install_info().is_some_and(|info| info.running()) {
             return Err(busy());
         }
+        // Prewarmed guests have no driver. Drain them under the restart
+        // reservation so the worker cannot refill during handoff.
+        {
+            let mut state = self.lock_state();
+            while state.retire_idle().is_some() {}
+        }
+        self.drain_pending_deletes();
+        if !self.lock_state().pending_deletes.is_empty() {
+            return Err(busy());
+        }
         // Linux owns QEMU children even after the driver's lease ends.
         // On macOS the separate VM service owns running guests.
         #[cfg(target_os = "linux")]

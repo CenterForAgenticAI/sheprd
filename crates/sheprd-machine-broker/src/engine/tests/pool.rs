@@ -492,3 +492,23 @@ fn shutdown_stops_in_flight_guest_before_deleting_disk() -> Result<()> {
     assert!(engine.backend.list_machines()?.is_empty());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn restart_drains_idle_guests_and_prevents_refill_during_handoff() -> Result<()> {
+    let engine = engine(2);
+    enable(&engine, "box:1");
+    engine.prepare_one()?;
+    assert_eq!(engine.backend.list_machines()?.len(), 1);
+    let reservation = engine.prepare_restart()?;
+    assert!(engine.backend.list_machines()?.is_empty());
+    engine.lock_state().pool.retry_at = None;
+    engine.prepare_one()?;
+    assert!(engine.backend.list_machines()?.is_empty());
+    drop(reservation);
+    engine.prepare_one()?;
+    let _active = claim(&engine, "box")?;
+    assert!(matches!(engine.prepare_restart(), Err(Error::Busy(_))));
+    assert_eq!(engine.backend.list_machines()?.len(), 1);
+    Ok(())
+}

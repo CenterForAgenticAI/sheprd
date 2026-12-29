@@ -259,6 +259,10 @@ impl<B: Backend> BrokerEngine<B> {
     }
 
     fn prepare_one(&self) -> Result<()> {
+        // A service restart reserves the broker even between leases.
+        let Ok(_operation) = self.admission.try_read() else {
+            return Ok(());
+        };
         let Some(spec) = self.lock_state().pool.spec.clone() else {
             return Ok(());
         };
