@@ -1615,6 +1615,7 @@ lists that phone's events since the start of 2026 UTC.
 
 ```sh
 sheprd signing [status]
+sheprd signing create
 sheprd signing open
 ```
 
@@ -1625,9 +1626,14 @@ sheprd signing open
   `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
   whether the private key is or may be there (`kept`), and its `protection`
   (`tpm`, `keyring`, `keychain` or null).
-- `open` opens Settings > Vault, where the person creates, replaces or removes
-  the key, on one computer or all, and adds it to GitHub. No command does that for them, and none
-  prints the private key.
+- `create` makes the key when there is none, copies it to the fleet's computers
+  that can protect it, and opens Settings > Vault, where the person adds it to
+  GitHub. With a key already, it changes nothing, says so and exits 0. Agents
+  are told to run it only once the person agreed, and MCP clients cannot.
+  Chats started afterwards sign with the key.
+- `open` opens Settings > Vault, where the person creates, copies, replaces or
+  removes the key, on one computer or all, and adds it to GitHub. No command
+  copies, replaces or removes it for them, and none prints the private key.
 
 ### Computer secrets on a headless host
 

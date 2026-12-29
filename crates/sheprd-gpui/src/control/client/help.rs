@@ -66,9 +66,14 @@ fn family(name: &str) -> &'static str {
             "sheprd signing [status]
     The public half of the key agents sign commits with, and each computer
     that has it, may still have it, or cannot protect it.
+sheprd signing create
+    Make the key when there is none, copy it to the fleet's computers that can
+    protect it, and open Settings for the Vault, where the person adds it to
+    GitHub. Never replaces a key: with one already, it changes nothing. An
+    agent runs this only once the person said yes.
 sheprd signing open
-    Open Settings for the Vault, where the person creates, replaces, or
-    removes the key, on one computer or all, and adds it to GitHub.
+    Open Settings for the Vault, where the person creates, copies, replaces,
+    or removes the key, on one computer or all, and adds it to GitHub.
 
 The private key is never printed."
         }

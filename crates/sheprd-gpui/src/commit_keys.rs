@@ -79,10 +79,23 @@ pub(crate) enum Busy {
     Removing,
 }
 
+/// Why no first key is made ([`CommitKeys::create_first`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotFirst {
+    /// There is one.
+    Exists,
+    /// It is being read, made, or removed.
+    Busy,
+    /// Whether there is one could not be read.
+    Unread,
+}
+
 pub(crate) struct CommitKeys {
     original: Option<Arc<Original>>,
     carrier: Arc<dyn Carrier>,
     held: Option<CommitKeyHeld>,
+    /// The key could not be read, so there may be one.
+    unread: bool,
     /// `None` until read: nothing is sent before.
     ledger: Option<Ledger>,
     book: Option<Arc<Book>>,
@@ -130,6 +143,7 @@ impl CommitKeys {
             original: dir.map(|dir| Arc::new(Store::new(dir, keeper))),
             carrier,
             held: None,
+            unread: false,
             ledger: None,
             book,
             saves: 0,
@@ -157,7 +171,10 @@ impl CommitKeys {
                         // A button may have been quicker.
                         Ok(held) if this.held.is_none() => this.held = held,
                         Ok(_) => {}
-                        Err(error) => this.error = Some(error.to_string()),
+                        Err(error) => {
+                            this.unread = true;
+                            this.error = Some(error.to_string());
+                        }
                     }
                     this.ledger = Some(ledger.unwrap_or_else(|error| {
                         tracing::warn!(%error, "Could not read where signing keys are");
@@ -276,6 +293,22 @@ impl CommitKeys {
         Self::change(cx, Busy::Creating, move |original, now| {
             original.create(&comment, now)
         });
+    }
+
+    /// Makes a key where there is none, as when an agent asks: one in use is
+    /// the person's to replace.
+    pub(crate) fn create_first(cx: &mut App) -> Result<(), NotFirst> {
+        let this = cx.global::<Self>();
+        if this.busy.is_some() || (this.original.is_some() && this.ledger.is_none()) {
+            return Err(NotFirst::Busy);
+        }
+        match &this.held {
+            Some(held) if held.public.is_some() => return Err(NotFirst::Exists),
+            None if this.unread || this.original.is_none() => return Err(NotFirst::Unread),
+            _ => {}
+        }
+        Self::create(cx);
+        Ok(())
     }
 
     /// Removes the key here and from every computer.

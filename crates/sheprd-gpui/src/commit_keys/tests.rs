@@ -445,3 +445,24 @@ fn the_original_leaves_this_computers_copy_its_private_folder() {
     assert_eq!(copy.take(&offer, 20).unwrap(), made);
     assert!(copy.sign(b"x").unwrap().is_some());
 }
+
+/// What cannot be read may be a key in use, which only the person replaces.
+#[gpui::test]
+fn a_first_key_waits_until_the_old_record_is_read(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    let keeper = Arc::new(Memory::default());
+    Store::new(app.clone(), keeper.clone())
+        .create("a", 10)
+        .unwrap();
+    std::fs::write(app.join(commit_key::RECORD), "not a record").unwrap();
+    cx.update(|cx| {
+        let carrier = Arc::new(Shell);
+        cx.set_global(CommitKeys::new(Some(app), keeper, carrier));
+        CommitKeys::start(cx);
+        assert_eq!(CommitKeys::create_first(cx), Err(NotFirst::Busy));
+    });
+    cx.executor().allow_parking();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(CommitKeys::create_first(cx), Err(NotFirst::Unread)));
+}

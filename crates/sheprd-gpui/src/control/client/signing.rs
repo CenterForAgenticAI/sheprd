@@ -4,8 +4,15 @@ use crate::control::protocol::{
     Request, Response,
     signing::{Protection, Reply, SigningOp, State},
 };
+use sheprd_client::commit_key;
+use std::path::Path;
 
 pub(super) fn signing(op: SigningOp, context: &Context) -> crate::Result<Output> {
+    // The app may not know of a key another computer's Sheprd put here, and
+    // a new one would take its place.
+    if op == SigningOp::Create && commit_key::dir().is_some_and(|dir| known(&dir)) {
+        return Ok(Output::message(KNOWN));
+    }
     match context.call(Request::Signing, op)? {
         Response::Done { message } => Ok(Output::message(message)),
         Response::Signing { reply } => Output::data(text(&reply), &reply),
@@ -13,9 +20,19 @@ pub(super) fn signing(op: SigningOp, context: &Context) -> crate::Result<Output>
     }
 }
 
+const KNOWN: &str = "Agents already have a signing key, so none was made. If this computer does \
+                     not sign with it, the person can copy it here in Settings > Vault.";
+
+/// Whether the computer this runs on was told of a key.
+fn known(dir: &Path) -> bool {
+    commit_key::held(dir).is_ok_and(|held| held.is_some_and(|held| held.public.is_some()))
+}
+
 fn text(reply: &Reply) -> String {
     let mut lines = vec![reply.public.clone().unwrap_or_else(|| {
-        "No signing key for agents. The person can create one in Settings > Vault.".into()
+        "No signing key for agents. The person can create one in Settings > Vault, or have an \
+         agent run `sheprd signing create`."
+            .into()
     })];
     lines.extend(reply.computers.iter().map(|computer| {
         let state = match (computer.state, computer.protection) {
@@ -46,4 +63,5 @@ fn text(reply: &Reply) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;
