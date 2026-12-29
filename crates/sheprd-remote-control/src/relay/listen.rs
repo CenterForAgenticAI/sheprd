@@ -3,6 +3,7 @@
 //! paired devices' dial keys, and hand each dial to [`super::serve`];
 //! reconnect with backoff when anything breaks.
 
+mod refused;
 mod socket;
 
 use super::{Error, Relays, Result, Served, Status, serve};
@@ -185,6 +186,13 @@ async fn quic(
     let keys = dial_keys(relays, state, hooks.as_ref());
     listener.set_dial_keys(keys.clone()).await?;
     add_pairing(relays, &mut listener).await;
+    // Only a relay that says so takes this: an older one would close the
+    // listener.
+    if info.refusal_notices
+        && let Err(error) = listener.set_refusals(true).await
+    {
+        tracing::debug!(relay = %endpoint, error = %error, "a relay would not tell of refused dials");
+    }
     if info.install_links {
         relays.set_install_keys(endpoint, keys);
     } else {
@@ -242,6 +250,9 @@ async fn quic(
                             Some(web) => crate::web_share::serve::visitor(web, visitor, served).await,
                             None => tracing::debug!("a browser came to a relay without a web share"),
                         },
+                        Ok(Arrival::Refused(refused)) => {
+                            refused::log(&served.state, &relay_endpoint, &refused);
+                        }
                         Err(error) => tracing::debug!(error = %error, "a relay dial ended before its header"),
                     }
                 });

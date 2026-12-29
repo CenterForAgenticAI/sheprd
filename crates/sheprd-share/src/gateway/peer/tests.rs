@@ -1,4 +1,4 @@
-use crate::sharing::{
+use crate::{
     Capability, Content, History, Invitation,
     gateway::{
         Offer, Route, io,
@@ -29,7 +29,7 @@ struct Session {
     route: Arc<Route>,
     connection: quinn::Connection,
     stop: watch::Sender<bool>,
-    serving: tokio::task::JoinHandle<crate::sharing::Result<()>>,
+    serving: tokio::task::JoinHandle<crate::Result<()>>,
 }
 
 impl Session {
@@ -97,7 +97,7 @@ impl Session {
                 host,
                 token.unwrap_or("").as_bytes(),
                 owner.access(share),
-                crate::sharing::gateway::Publish::default(),
+                crate::gateway::Publish::default(),
             )
             .await
             .unwrap()
@@ -163,8 +163,8 @@ async fn closed(tunnel: &mut io::Tunnel) {
 async fn native_peer_reads_a_live_filtered_session_through_a_real_relay() {
     let s = Session::new().await;
     let relay = sheprd_relay::Endpoint::parse("https://relay.example/private").unwrap();
-    let link = crate::sharing::link::encode(&relay, &s.invite, &s.offer, true).unwrap();
-    let (invite, offer) = crate::sharing::link::decode(link.expose_secret(), &relay, 0).unwrap();
+    let link = crate::link::encode(&relay, &s.invite, &s.offer, true).unwrap();
+    let (invite, offer) = crate::link::decode(link.expose_secret(), &relay, 0).unwrap();
     let mut peer = Peer::connect(
         &s.connection,
         &offer,
@@ -408,7 +408,7 @@ async fn private_relay_listener_token_is_required_but_never_needed_by_the_guest(
                 s.connection.clone(),
                 b"wrong",
                 s.owner.access(s.invite.share),
-                crate::sharing::gateway::Publish::default(),
+                crate::gateway::Publish::default(),
             )
             .await
             .is_err()
@@ -456,7 +456,7 @@ async fn cancelled_leases_release_the_bounded_worker_viewer_slots() {
     let s = Session::new().await;
     let access = s.owner.access(s.invite.share);
     let mut leases = Vec::new();
-    for _ in 0..crate::sharing::MAX_VIEWERS {
+    for _ in 0..crate::MAX_VIEWERS {
         leases.push(
             access
                 .join(
@@ -474,7 +474,7 @@ async fn cancelled_leases_release_the_bounded_worker_viewer_slots() {
                 Capability::from_bytes(*s.invite.capability.expose())
             )
             .await,
-        Err(crate::sharing::Error::Limit)
+        Err(crate::Error::Limit)
     ));
     let lease = leases.pop().unwrap();
     let mut allowed = lease.allowed.clone();
@@ -506,10 +506,7 @@ async fn cancelling_a_reference_peer_read_poisoned_the_connection_instead_of_rep
             .await
             .is_none()
     );
-    assert!(matches!(
-        peer.read(None).await,
-        Err(crate::sharing::Error::Denied)
-    ));
+    assert!(matches!(peer.read(None).await, Err(crate::Error::Denied)));
     s.finish().await;
 }
 

@@ -1,6 +1,6 @@
 //! The dial key proves possession inside the authenticated tunnel, over its
 //! fresh handshake hash. A relay's incoming-key header is never authority.
-use crate::sharing::{Capability, Error, GrantId, Result, ShareId};
+use crate::{Capability, Error, GrantId, Result, ShareId};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use serde::Deserialize;
 use sheprd_chat_protocol::sharing::admission::{self, JOIN, RESUME, message};
