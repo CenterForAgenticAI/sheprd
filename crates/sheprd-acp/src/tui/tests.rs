@@ -1,6 +1,7 @@
 use super::*;
 
 mod mouse;
+mod resting;
 
 #[test]
 fn a_terminal_read_failure_is_an_error_not_a_quit() {

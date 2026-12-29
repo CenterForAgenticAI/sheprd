@@ -6,6 +6,8 @@
 //! Sheprd is away: a report nothing keeps current is said not to be
 //! ([`Upkeep::live`]), so another computer reads the pull requests itself.
 
+mod ssh;
+
 use super::{Failure, PACE, Reader, TTL, replaces_badge};
 use crate::{
     control::pull_requests::{
@@ -37,6 +39,7 @@ const LIVE: Duration = Duration::from_secs(20 * 60);
 #[derive(Debug)]
 pub(super) struct Upkeep {
     started: Instant,
+    ssh: Mutex<ssh::Probes>,
     /// When Sheprd last published its badges.
     published: Mutex<Option<Instant>>,
     /// When the daemon last finished a lookup of its own.
@@ -47,6 +50,7 @@ impl Default for Upkeep {
     fn default() -> Self {
         Self {
             started: Instant::now(),
+            ssh: Mutex::default(),
             published: Mutex::default(),
             read: Mutex::default(),
         }
@@ -64,6 +68,10 @@ fn mark(at: &Mutex<Option<Instant>>, now: Instant) {
 }
 
 impl Upkeep {
+    fn ssh(&self) -> std::sync::MutexGuard<'_, ssh::Probes> {
+        self.ssh.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Whether Sheprd publishes no badges now. A daemon that just started
     /// gives it time to.
     fn away(&self, now: Instant) -> bool {
@@ -86,11 +94,16 @@ impl Reader {
 
     /// `badges` as told to another computer: with whether anything keeps
     /// them current.
-    pub(crate) fn report(&self, badges: &PullRequests) -> PullRequests {
-        PullRequests {
-            live: Some(self.upkeep.live(self.enabled, Instant::now())),
-            ..badges.clone()
-        }
+    pub(crate) fn report(
+        &self,
+        badges: &PullRequests,
+        layout: &crate::hub::Layout,
+    ) -> PullRequests {
+        let now = Instant::now();
+        let mut report = badges.clone();
+        report.live = Some(self.upkeep.live(self.enabled, now));
+        self.upkeep.ssh().apply(&mut report, layout, now);
+        report
     }
 
     /// Whether the daemon looks up badges itself now.
@@ -142,14 +155,22 @@ pub(crate) async fn badges(state: crate::web::Shared) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tick.tick().await;
-        if !state.github.leads() {
+        let leads = state.github.leads();
+        let upkeep = &state.github.upkeep;
+        let now = Instant::now();
+        let looking = upkeep.ssh().looking(now);
+        if !leads && !looking {
             continue;
         }
         let layout = state.hub.layout();
         let places: Vec<Place> = layout
             .workspaces
             .iter()
-            .filter(|workspace| !workspace.cwd.is_empty() && workspace.branch.is_some())
+            .filter(|workspace| {
+                !crate::hub::in_wsl(&workspace.id)
+                    && workspace.checkout_folder().is_some()
+                    && workspace.branch.is_some()
+            })
             .take(MAX_PULL_REQUESTS)
             .map(place)
             .collect();
@@ -158,14 +179,16 @@ pub(crate) async fn badges(state: crate::web::Shared) {
         }
         next_due.retain(|known, _| places.contains(known));
         let refresh = if state.github.enabled { TTL } else { REFRESH };
-        let wanted = due(&places, &next_due, Instant::now()).cloned();
-        // Sheprd marks uncommitted changes while it is here.
+        let wanted = if leads {
+            due(&places, &next_due, now).cloned()
+        } else {
+            None
+        };
+        // An SSH reader needs fresh Git state even with an inactive window.
         probe %= places.len();
-        let probed = state
-            .github
-            .upkeep
-            .away(Instant::now())
-            .then(|| places[probe].clone());
+        let candidate = &places[probe];
+        let probed = (upkeep.away(now) || (looking && upkeep.ssh().due(candidate, now)))
+            .then(|| candidate.clone());
         probe += 1;
         let found = async {
             let (id, cwd, branch) = wanted?;
@@ -177,11 +200,18 @@ pub(crate) async fn badges(state: crate::web::Shared) {
         };
         let dirty = async {
             let place = probed?;
-            let cwd = place.1.clone();
-            let dirty = tokio::task::spawn_blocking(move || uncommitted(Path::new(&cwd)))
-                .await
-                .ok()??;
-            Some((place, dirty))
+            let compare = looking && ssh::compare(&state.pull_requests.borrow(), &place);
+            tokio::task::spawn_blocking(move || {
+                let cwd = Path::new(&place.1);
+                let status = if looking {
+                    ssh::Status::read(cwd, &place.2, compare)?
+                } else {
+                    ssh::Status::dirty_only(uncommitted(cwd)?)
+                };
+                Some((place, status))
+            })
+            .await
+            .ok()?
         };
         let (found, dirty) = tokio::join!(found, dirty);
         if let Some((place, result)) = &found {
@@ -201,6 +231,21 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                 .workspace(id)
                 .is_some_and(|now| now.cwd == cwd && now.branch.as_deref() == Some(branch))
         };
+        if looking
+            && let Some((place, status)) = &dirty
+            && listed(&place.0, &place.1, &place.2)
+        {
+            upkeep.ssh().record(
+                &layout.boot,
+                &places,
+                place.clone(),
+                *status,
+                Instant::now(),
+            );
+        }
+        if !leads {
+            continue;
+        }
         state.pull_requests.send_if_modified(|shown| {
             // Sheprd may have published again while this worker read: its
             // badges stand.
@@ -228,10 +273,12 @@ pub(crate) async fn badges(state: crate::web::Shared) {
             {
                 record(&mut next, place, result);
             }
-            if let Some((place, dirty)) = &dirty
+            if let Some((place, status)) = &dirty
+                && let Some(dirty) = status.dirty
+                && state.github.upkeep.away(Instant::now())
                 && listed(&place.0, &place.1, &place.2)
             {
-                record_uncommitted(&mut next, place, *dirty);
+                record_uncommitted(&mut next, place, dirty);
             }
             if !next.valid() || shown.as_ref() == &next {
                 return false;

@@ -18,6 +18,8 @@ use std::sync::Arc;
 const REPO: &str = "acme/ledger"; // i18n: data
 /// Which of [`children`] is ready to merge.
 const READY: usize = 1;
+/// The pull request of the chat that split the work, which its Board links.
+const LEAD: u64 = 430;
 
 fn said(id: u64, user: bool, text: &str) -> Entry {
     let text = text.to_owned();
@@ -59,6 +61,9 @@ fn call(id: u64, kind: ToolKind, title: &str, status: ToolStatus) -> Entry {
 /// The chat that split the work.
 pub(super) fn apply(transcript: &mut Transcript) {
     transcript.agent = "Claude".into(); // i18n: data
+    transcript.pull_requests = PullRequest::new(REPO, LEAD, vec![PullRequestAction::Created])
+        .into_iter()
+        .collect();
     // i18n: data
     transcript.entries = vec![
         said(
@@ -269,5 +274,17 @@ fn seed_pull(view: &mut SheprdWindow) -> anyhow::Result<()> {
     view.menu
         .pr_cache
         .seed(input, pr, std::time::Instant::now());
+    let mut lead = crate::pull_request::green_fixture()?;
+    lead.number = LEAD;
+    lead.url = PullRequest::url_of(REPO, LEAD);
+    lead.title = "feat(billing): ship the billing export".into(); // i18n: data
+    let input = crate::pull_request::Input {
+        checkout: None,
+        repo_key: Some("/preview/.git".into()),
+        branch: "preview-430".into(),
+    };
+    view.menu
+        .pr_cache
+        .seed(input, lead, std::time::Instant::now());
     Ok(())
 }
