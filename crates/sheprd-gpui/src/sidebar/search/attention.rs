@@ -134,6 +134,7 @@ impl SheprdWindow {
     pub(in crate::sidebar) fn attention_filter(
         &self,
         counts: &[usize],
+        searchable: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let scope = self.sidebar_search.attention.clone().unwrap_or(Scope::All);
@@ -146,7 +147,7 @@ impl SheprdWindow {
                 .map_or(0, |i| counts[i]),
         };
         if self.sidebar_search.attention.is_none()
-            && (count == 0 || self.sidebar_search.query().is_some())
+            && (count == 0 || (searchable && self.sidebar_search.query().is_some()))
         {
             return None;
         }
@@ -158,6 +159,15 @@ impl SheprdWindow {
                 .px(px(8.))
                 .py(px(3.))
                 .overflow_hidden()
+                // Without a Spaces field the filter itself receives the
+                // result keys, so they never reach the terminal behind it.
+                .when(
+                    !searchable && self.sidebar_search.attention.is_some(),
+                    |row| {
+                        row.track_focus(&self.sidebar_search.focus(cx))
+                            .on_key_down(cx.listener(Self::sidebar_search_key))
+                    },
+                )
                 .child(pill),
         )
     }
@@ -171,10 +181,7 @@ impl SheprdWindow {
         };
         search.selected = 0;
         search.scroll.scroll_to_item(0);
-        if search.attention.is_some()
-            && self.config.show_sidebar_search
-            && self.config.layout.mode.lists_workspaces()
-        {
+        if search.attention.is_some() {
             window.focus(&search.focus(cx), cx);
         } else {
             window.focus(&self.focus, cx);

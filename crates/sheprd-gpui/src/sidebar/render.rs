@@ -975,7 +975,7 @@ impl SheprdWindow {
                 searchable,
                 tree_search,
                 hosted_header,
-                attention: self.attention_filter(&attention.counts, cx),
+                attention: self.attention_filter(&attention.counts, searchable, cx),
                 look,
             },
             spaces,

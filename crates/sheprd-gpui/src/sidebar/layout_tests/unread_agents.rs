@@ -142,4 +142,23 @@ fn attention_pills_scope_requests_and_replies_without_unfolding(cx: &mut gpui::T
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert!(cx.debug_bounds("spaces-scroll").is_some());
+
+    // The filter also owns its keys when there is no Spaces field.
+    for devices in [false, true] {
+        view.update(cx, |view, cx| {
+            view.config.show_sidebar_search = devices;
+            if devices {
+                view.config.layout.mode = crate::config::LayoutMode::Devices;
+                view.poll_devices_overview(cx);
+            }
+            cx.notify();
+        });
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+        click(cx, "filter-sidebar-attention-all");
+        assert!(cx.debug_bounds("sidebar-search-results").is_some());
+        cx.simulate_keystrokes("down escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+        assert!(cx.debug_bounds("sidebar-search-results").is_none());
+    }
 }

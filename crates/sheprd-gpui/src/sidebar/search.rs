@@ -440,7 +440,9 @@ impl SheprdWindow {
             "enter" => {
                 if let Some(hit) = hits.get(selected) {
                     self.open_search_hit(&hit.target, window, cx);
-                } else if !self.sidebar_search.traces.is_loading() {
+                } else if self.sidebar_search.attention.is_none()
+                    && !self.sidebar_search.traces.is_loading()
+                {
                     self.ask_agent_from_sidebar(window, cx);
                 }
             }
