@@ -100,3 +100,20 @@ fn progress_reads_as_the_space_then_how_far_it_has_come() {
         "herdr: failed at 42%"
     );
 }
+
+#[test]
+fn a_worktree_made_on_another_host_is_not_watched_here() {
+    let made = |host: &str| WorktreeInfo {
+        host: host.to_owned(),
+        workspace: "w1".to_owned(),
+        path: "/work/fix-relay".to_owned(),
+        branch: None,
+        linked: true,
+        shared_checkout: None,
+    };
+    // Without `--host` it is where the caller is, whatever that is called.
+    assert!(on_this_computer(&made("local"), false));
+    assert!(on_this_computer(&made("local:work"), false));
+    assert!(on_this_computer(&made("local"), true));
+    assert!(!on_this_computer(&made("ssh:build"), true));
+}

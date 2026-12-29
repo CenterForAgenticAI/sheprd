@@ -89,6 +89,20 @@ impl<R: FnMut(Update)> Session<R> {
             let result = self.sync_handoff(thread, locked);
             return self.ack(conn, id, result.err());
         }
+        // Said once: a chat held read-only by a move notes it for after.
+        if let Command::SpaceLeft {
+            folder,
+            open,
+            space,
+        } = &command
+        {
+            (self.briefs.children).space_left(folder, space.as_deref(), open);
+            return self.ack(conn, id, None);
+        }
+        // One refused may come back only after it was told closed.
+        if let Command::HoldStartedChat { chat } = command {
+            return self.hold_started_chat(conn, id, *chat);
+        }
         if self.transcript.read_only {
             return self.ack(conn, id, Some(Rejection::NotReady));
         }
@@ -220,7 +234,20 @@ impl<R: FnMut(Update)> Session<R> {
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::MessageWorker { message } => self.hear_creator(id, &message),
+            Command::WatchWorktree { worktree } => self.watch_worktree(worktree),
             Command::HearMove { news } => self.hear_move(id, &news),
+            Command::AgentClosed { closed } => {
+                (self.briefs.children).closed_by_agent(&closed, std::time::Instant::now());
+                Ok(())
+            }
+            Command::MovedAway => {
+                // Asked again until then: it is closed next.
+                if self.moved_away(true) {
+                    Ok(())
+                } else {
+                    Err(Rejection::NotReady)
+                }
+            }
             command @ (Command::WatchPullRequest { .. }
             | Command::UnwatchPullRequest { .. }
             | Command::WatchCpu { .. }
@@ -250,6 +277,8 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::LoadMedia { .. }
             | Command::LoadRailTab { .. }
             | Command::LoadOutline { .. }
+            | Command::HoldStartedChat { .. }
+            | Command::SpaceLeft { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
@@ -290,6 +319,9 @@ impl<R: FnMut(Update)> Session<R> {
                 return Err(Rejection::NotReady);
             }
         }
+        if matches!(fence, Some(Fence::Moved { .. })) {
+            self.moved_away(true);
+        }
         if self.transcript.read_only != locked {
             self.transcript.read_only = locked;
             self.replace_snapshot();
@@ -329,6 +361,8 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::NotReady);
         }
         self.check_budget()?;
+        // It goes on here after all.
+        self.moved_away(false);
         self.wake();
         // The agent exited: it starts again, and the prompt waits for it.
         if matches!(self.transcript.status, Status::Exited { .. }) {

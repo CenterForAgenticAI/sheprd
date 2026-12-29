@@ -70,7 +70,7 @@ impl SheprdWindow {
             .map(scope)
             .collect()
     }
-    pub(super) fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn forget_closed_workspaces(&mut self, cx: &mut Context<Self>) {
         let mut disappeared_endpoints = Vec::new();
         let mut archiving_reconciles = Vec::new();
         let mut first_seen_local = Vec::new();
@@ -500,6 +500,9 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut changed = false;
+        for workspace in closed {
+            self.tell_space_left(scope, workspace, cx);
+        }
         let closed_ids: Vec<String> = closed
             .iter()
             .map(|workspace| workspace.id.clone())
