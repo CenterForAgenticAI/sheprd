@@ -267,3 +267,69 @@ fn leaving_closes_the_programs_own_view_and_only_drops_clients() {
     assert!(drain(&client).is_empty());
     assert!(client.recv().is_err());
 }
+
+/// A frozen chat's conversation waits on disk, which the handover needs.
+#[test]
+fn a_chat_whose_conversation_is_away_moves_with_all_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut chat = finished(dir.path(), id);
+    sleep(&mut chat);
+    let shown = kinds(&chat);
+    chat.session.shelve_at(later(60));
+    assert!(chat.session.shelf.holds());
+    let handover = chat.session.hand_off().unwrap();
+    let mut chat = moved(chat, handover, dir.path(), id);
+    assert_eq!(kinds(&chat), shown);
+    // It leaves the new program's memory as well, and moves on from there.
+    chat.session.shelve_at(later(60));
+    assert!(chat.session.shelf.holds());
+    let handover = chat.session.hand_off().unwrap();
+    let chat = moved(chat, handover, dir.path(), id);
+    assert_eq!(kinds(&chat), shown);
+}
+
+#[test]
+fn a_moved_chat_keeps_its_idle_time_wakes_on_return_and_may_sleep_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut chat = finished(dir.path(), id);
+    chat.session.transcript.idle_sleep = Some(30);
+    chat.session.set_idle_sleep(10);
+    sleep(&mut chat);
+    let mut handover = chat.session.hand_off().unwrap();
+    let history = handover.history();
+    let ids: Vec<EntryId> = history.entries.iter().map(|entry| entry.id).collect();
+    drop(chat);
+    let mut chat = harness_with(Config {
+        history: Some(history),
+        load: Some("s1".to_owned()),
+        require_load: true,
+        ..config_in(dir.path(), id)
+    });
+    chat.session.configure_idle(30);
+    chat.session.transcript.idle_sleep = Some(30);
+    chat.session.take_over(handover, &ids);
+    assert!(chat.transcript().asleep);
+    assert_eq!(chat.transcript().idle_sleep, Some(10));
+
+    let flow = chat.input(Input::Command {
+        conn: ConnId(1),
+        id: CommandId::random(),
+        command: Command::Wake,
+    });
+    assert!(matches!(flow, Flow::Launch { load: Some(session), .. } if session == "s1"));
+    assert!(!chat.transcript().asleep);
+    let (agent, open) = start(&mut chat, 0, json!({"loadSession": true}));
+    respond_as(
+        &mut chat,
+        0,
+        open["id"].as_i64().unwrap(),
+        json!({"sessionId": "s1", "modes": {"currentModeId": "plan", "availableModes": [
+            {"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]}}),
+    );
+    assert!(requests(&agent).is_empty(), "nothing was asked of it");
+    chat.session.config.given = crate::mcp::Given::Launched { reads: true };
+    assert!(!chat.session.idle_at(later(9), |_, _| true));
+    assert!(chat.session.idle_at(later(11), |_, _| true));
+}

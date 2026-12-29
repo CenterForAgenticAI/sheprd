@@ -202,6 +202,12 @@ impl Keep {
         self.created_ms.is_some()
     }
 
+    /// Trades the entries kept for matching with those in `other`.
+    pub(super) fn swap_entries(&mut self, other: &mut super::shelf::Entries) {
+        std::mem::swap(&mut self.recovery, &mut other.recovery);
+        std::mem::swap(&mut self.recovered, &mut other.recovered);
+    }
+
     /// Reads the specific saved entries from the kept thread file when kept.
     pub(super) fn read_saved_entries(&mut self, ids: &[EntryId]) -> Option<Vec<Entry>> {
         if !self.kept() {

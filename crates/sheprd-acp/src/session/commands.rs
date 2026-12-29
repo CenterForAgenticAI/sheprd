@@ -232,6 +232,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
             Command::Restart => self.restart_stopped(),
+            command @ (Command::Wake | Command::SetIdleSleep { .. }) => self.idle_command(&command),
             Command::ShowComponent { id, source } => self.show_component(&id, &source),
             command @ (Command::WriteRailTab { .. }
             | Command::CloseRailTab { .. }
@@ -844,6 +845,10 @@ impl<R: FnMut(Update)> Session<R> {
     ) -> Result<(), Rejection> {
         if !Draft::fits(&text) {
             return Err(Rejection::PromptTooLong);
+        }
+        // Typing announces a prompt: the agent starts while it is written.
+        if !text.trim().is_empty() {
+            self.wake();
         }
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {

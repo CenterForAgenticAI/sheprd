@@ -324,6 +324,8 @@ pub fn dispatch(
         | Command::UnwatchDisk
         | Command::SetShared { .. }
         | Command::SetVirtualPods { .. }
+        | Command::Wake
+        | Command::SetIdleSleep { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }
         | Command::CloseRailTab { .. }

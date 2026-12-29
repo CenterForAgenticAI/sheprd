@@ -23,7 +23,7 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
         } else {
             &chat.agent
         },
-        chat.status,
+        if chat.asleep { "frozen" } else { &chat.status },
         if chat.attached { "" } else { " (reconnecting)" },
         if chat.shown { "chat view" } else { "terminal" },
     );

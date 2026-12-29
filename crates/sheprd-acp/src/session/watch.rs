@@ -129,6 +129,10 @@ impl<R: FnMut(Update)> Session<R> {
         let loads = Metric::ALL.map(|metric| (metric, self.watches.load(metric).poll(now)));
         let disk = self.watches.disk.poll(&self.config.cwd, now);
         self.show_watches();
+        let waited = disk.is_some() || loads.iter().any(|(_, news)| news.is_some());
+        if waited || update.is_some() {
+            self.unshelve();
+        }
         for (metric, news) in loads {
             let Some(news) = news else {
                 continue;
