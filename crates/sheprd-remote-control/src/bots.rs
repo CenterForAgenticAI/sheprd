@@ -70,6 +70,8 @@ pub enum Error {
     Clock,
     #[error(transparent)]
     Coordinator(#[from] sheprd_bots::Error),
+    #[error(transparent)]
+    Settings(#[from] sheprd_client::settings_files::SettingsError),
 }
 
 type Result<T> = std::result::Result<T, Error>;

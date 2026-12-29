@@ -24,8 +24,9 @@ use std::{
 use crossbeam_channel::{Sender, bounded};
 use sheprd_chat_protocol::{
     Agent, Change, ClientKind, ClientMessage, Command, CommandId, ENDPOINT_ENV, EndpointId,
-    EntryKind, REVISION as CHAT_REVISION, Rejection, ServerMessage, Status, ToolStatus, Transcript,
-    VERSION as CHAT_VERSION, handoff, read_frame, thread as chat_thread, write_frame,
+    EntryKind, PI_PROGRAM_ENV, PiProgram, REVISION as CHAT_REVISION, Rejection, ServerMessage,
+    Status, ToolStatus, Transcript, VERSION as CHAT_VERSION, handoff, read_frame,
+    thread as chat_thread, write_frame,
 };
 use sheprd_client::private_endpoint::{Closer, Connection, Reader, Writer};
 use sheprd_daemon::protocol::{ChatRecord, RunState, ThreadId};
@@ -53,6 +54,8 @@ pub(crate) struct SpawnChatSpec {
     pub resume_session_id: Option<String>,
     pub continue_from: Option<String>,
     pub find_file: Option<String>,
+    /// The pi-family program a Pi chat's worker starts with.
+    pub pi_program: Option<PiProgram>,
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub title: Option<String>,
 }
@@ -126,6 +129,10 @@ pub(crate) trait ChatLauncher: Send + Sync {
     fn spawn(&self, spec: &SpawnChatSpec) -> Result<AttachedChat>;
     fn probe_and_attach(&self, endpoint_id: &EndpointId) -> Result<Option<AttachedChat>>;
     fn stop_worker(&self, pid: Option<u32>, endpoint_id: &EndpointId);
+    /// The pi-family program a Pi worker spawned with `selection` runs.
+    fn pi_program(&self, selection: Option<PiProgram>) -> Option<PiProgram> {
+        selection
+    }
 }
 
 /// Production launcher that starts detached `sheprd-acp --headless` workers.
@@ -139,6 +146,15 @@ impl ProcessChatLauncher {
 }
 
 impl ChatLauncher for ProcessChatLauncher {
+    fn pi_program(&self, selection: Option<PiProgram>) -> Option<PiProgram> {
+        // The worker inherits this environment, so it searches the same path.
+        let path = crate::agents::search_path(
+            std::env::var_os("PATH").as_deref(),
+            std::env::home_dir().as_deref(),
+        );
+        crate::pi::installed(selection, Some(&path)).or(selection)
+    }
+
     fn spawn(&self, spec: &SpawnChatSpec) -> Result<AttachedChat> {
         let exe = std::env::current_exe().map_err(|source| Error::ChatLaunch { source })?;
         let mut command = sheprd_client::new_command(exe);
@@ -159,6 +175,9 @@ impl ChatLauncher for ProcessChatLauncher {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(program) = spec.pi_program {
+            command.env(PI_PROGRAM_ENV, program.name());
+        }
         if spec.adapter != 0 {
             command.arg("--acp");
         }

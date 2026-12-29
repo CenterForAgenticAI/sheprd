@@ -180,6 +180,7 @@ impl FanOut {
             prompt: record.prompt.unwrap_or_default(),
             lanes,
             base: record.commit,
+            pi_program: record.pi_program,
             error: lost_prompt.then(|| crate::i18n::fl!("fan-out-prompt-lost")),
             sender,
             events,
@@ -252,9 +253,16 @@ impl FanOut {
         };
         let lane = view.lane.clone();
         let prompt = self.prompt.clone();
+        // The build the lane was saved as, not the current setting, so a
+        // config change cannot make recovery miss the lane's own terminal.
+        let pi_program = self.pi_program;
         let report = reporter(self.journal.clone(), self.id, self.sender.clone());
         let cancelled = self.work.clone();
-        spawn(move || job::resume(from, index, &lane, &checkout, &prompt, &report, &cancelled));
+        spawn(move || {
+            job::resume(
+                from, index, &lane, &checkout, &prompt, pi_program, &report, &cancelled,
+            )
+        });
         self.error = None;
         true
     }

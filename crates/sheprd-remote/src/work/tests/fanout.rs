@@ -87,6 +87,7 @@ print(json.dumps({"id": request["id"], "result": {"address": "t9"}}))'
         name: "lane-a",
         model: None,
         prompt: None,
+        pi_program: None,
     };
     owned_agent::start(
         &fixture.host(),
@@ -103,4 +104,56 @@ print(json.dumps({"id": request["id"], "result": {"address": "t9"}}))'
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0], "connect");
     assert!(calls[1].ends_with("/.local/bin/claude"));
+}
+
+#[test]
+fn a_pi_lane_starts_the_build_the_host_choice_picks() {
+    let fixture = Fixture::new();
+    fixture.program("lane-interpreter", "exit 0");
+    crate::test_executable::write(
+        fixture.home.join(".local/bin/pi-bolt"),
+        "#!/usr/bin/env lane-interpreter\n",
+        0o755,
+    )
+    .unwrap();
+    fixture.program(
+        "herdr-core",
+        r#"[ "$1" = connect ] || exit 1
+PATH=/usr/bin:/bin exec python3 -c '
+import json, os, subprocess, sys
+request = json.load(sys.stdin)
+params = request["params"]
+assert request["method"] == "terminal.run" and params["keep"] and params["no_parent"]
+assert params["labels"]["sheprd.fanout.lane"] == "lane-a"
+assert params["argv"] == [params["labels"]["sheprd.agent.program"]]
+subprocess.run(params["argv"], env=dict(os.environ, **params["env"]), check=True)
+print(json.dumps({"id": request["id"], "result": {"address": "t9"}}))'
+"#,
+    );
+    let tree = Worktree {
+        path: "/work/lane".into(),
+        opened: Opened::Herdr2,
+    };
+    let agent = Agent {
+        kind: AgentKind::Pi,
+        name: "lane-a",
+        model: None,
+        prompt: None,
+        pi_program: Some(PiProgram::PiBolt),
+    };
+    owned_agent::start(
+        &fixture.host(),
+        &tree,
+        &agent,
+        Owner {
+            key: "sheprd.fanout.lane",
+            value: agent.name,
+        },
+        &never(),
+    )
+    .unwrap();
+    let calls = fixture.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], "connect");
+    assert!(calls[1].ends_with("/.local/bin/pi-bolt"));
 }

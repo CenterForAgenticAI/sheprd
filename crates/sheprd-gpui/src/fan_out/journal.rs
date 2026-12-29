@@ -29,6 +29,7 @@ use crate::{
 };
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
+use sheprd_chat_protocol::PiProgram;
 use sheprd_remote::work;
 use std::{
     fs,
@@ -251,6 +252,11 @@ pub(crate) struct Record {
     /// `None` when the prompt was too long to keep; it cannot be resent.
     pub(crate) prompt: Option<String>,
     pub(crate) lanes: Vec<SavedLane>,
+    /// The pi build each lane's Pi agent launched under. Saved so recovery
+    /// and removal recognize the build a lane actually started as, even after
+    /// the setting changes or the app restarts. `None` reads as the stock one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pi_program: Option<PiProgram>,
 }
 
 impl Record {
@@ -270,6 +276,7 @@ impl Record {
                     checkout: None,
                 })
                 .collect(),
+            pi_program: None,
         }
     }
 

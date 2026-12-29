@@ -249,6 +249,8 @@ impl SheprdWindow {
         else {
             return Value::Null;
         };
+        let backend = self.worktree_backend();
+        let chosen = picker.chosen_on(backend);
         let tiles = |offered: Vec<Landing>| -> Vec<Value> {
             offered
                 .into_iter()
@@ -258,14 +260,14 @@ impl SheprdWindow {
                         "key": key,
                         "label": label,
                         "icon": app_name(icon),
-                        "on": picker.chosen == landing,
+                        "on": chosen == landing,
                     })
                 })
                 .collect()
         };
         let chats = tiles(picker.offered_chats());
         json!({
-            "terminal": { "label": fl!("worktree-landing-terminal"), "tiles": tiles(picker.offered()) },
+            "terminal": { "label": fl!("worktree-landing-terminal"), "tiles": tiles(picker.offered(backend)) },
             "chat": (!chats.is_empty()).then(|| json!({
                 "label": fl!("worktree-landing-chat"),
                 "tiles": chats,
@@ -377,14 +379,15 @@ impl SheprdWindow {
                 }
             }
             NewWorktreeEdit::Landing(key) => {
+                let backend = self.worktree_backend();
                 if let Some(picker) = &mut self.menu.landing {
                     let landing = picker
-                        .offered()
+                        .offered(backend)
                         .into_iter()
                         .chain(picker.offered_chats())
                         .find(|landing| landing.face().0 == key);
                     if let Some(landing) = landing {
-                        picker.choose(landing);
+                        picker.choose(landing, backend);
                     }
                 }
             }
