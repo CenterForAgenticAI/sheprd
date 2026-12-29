@@ -7,16 +7,20 @@
 //! cleanly once no active leases or machine installs would be disrupted.
 
 use crate::machine::broker::{
-    CONNECT_READ_TIMEOUT, CONNECT_WRITE_TIMEOUT, broker_binary, run_broker_command,
-    service_definition_path, sheprd_human_owner, verify_service_started,
+    CONNECT_READ_TIMEOUT, CONNECT_WRITE_TIMEOUT, SERVICE_START_POLL, SERVICE_START_TIMEOUT,
+    broker_binary, run_broker_command, service_definition_path, sheprd_human_owner,
 };
 use sheprd_machine_broker_client::{
     Client, paths,
     protocol::{Reply, Request},
 };
-use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", test))]
 use std::time::SystemTime;
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::Instant,
+};
 
 #[cfg(target_os = "macos")]
 use crate::machine::broker::{
@@ -31,8 +35,7 @@ use objc2_app_kit::NSRunningApplication;
 #[cfg(target_os = "macos")]
 use std::{
     os::unix::fs::MetadataExt,
-    thread,
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, UNIX_EPOCH},
 };
 
 #[cfg(target_os = "macos")]
@@ -47,23 +50,15 @@ pub(super) struct RunningMenuBar {
     pub(super) launched_at: Option<SystemTime>,
 }
 
-/// Reconciles the bundled `sheprd-machine-broker` service (macOS & Linux) and
-/// `SheprdVMMenuBar.app` (macOS) off the UI thread at startup:
-///
-/// 1. If the installed background broker service points to this app's bundled
-///    `sheprd-machine-broker` and is running an older version with no active
-///    leases or installs, restarts it in place.
-/// 2. On macOS, if a stale bundled `SheprdVMMenuBar.app` from this app is
-///    already running, restarts it quietly in the menu bar (`--background`)
-///    even if `[machine] vm_menubar` is false; otherwise, when `vm_menubar` is
-///    true and none is running, launches it.
+/// Refresh the bundled menu bar first. Older clients do not know to
+/// leave the socket free while the managed broker is being replaced.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn reconcile_helpers_at_startup(vm_menubar: bool, cx: &mut gpui::App) {
     cx.background_executor()
         .spawn(async move {
-            reconcile_broker_service();
             #[cfg(target_os = "macos")]
             reconcile_menubar_at_startup(vm_menubar);
+            reconcile_broker_service();
             #[cfg(not(target_os = "macos"))]
             let _ = vm_menubar;
         })
@@ -77,9 +72,10 @@ fn reconcile_broker_service() {
         return;
     }
     let Some(bin) = broker_binary() else { return };
-    let Some(definition) =
-        service_definition_path().and_then(|path| std::fs::read_to_string(path).ok())
-    else {
+    let Some(definition_path) = service_definition_path() else {
+        return;
+    };
+    let Ok(definition) = std::fs::read_to_string(&definition_path) else {
         return;
     };
     #[cfg(target_os = "macos")]
@@ -99,6 +95,20 @@ fn reconcile_broker_service() {
     if !older_release(&version, crate::APP_VERSION) {
         return;
     }
+    #[cfg(target_os = "macos")]
+    if !menu_clients_support_handoff() {
+        tracing::info!("Deferring service restart while an unverified menu bar is running");
+        return;
+    }
+    // The plist survives replacement of the socket. The menu bar takes the
+    // same lock before binding an embedded broker, including on a cold start.
+    #[cfg(target_os = "macos")]
+    let Ok(_handoff) = std::fs::File::open(&definition_path).and_then(|file| {
+        file.try_lock()?;
+        Ok(file)
+    }) else {
+        return;
+    };
     if !reserve_restart(&mut client) {
         tracing::info!("Broker busy or missing restart support; deferring automatic restart");
         return;
@@ -109,9 +119,25 @@ fn reconcile_broker_service() {
         return;
     }
     drop(client);
-    if let Err(error) = verify_service_started(&bin, Some(&socket)) {
-        tracing::warn!(%error, "Broker did not come back after automatic restart");
+    // launchctl can return before the replacement binds. The previous
+    // process or another listener on this socket cannot confirm readiness.
+    let deadline = Instant::now() + SERVICE_START_TIMEOUT;
+    loop {
+        if let Some(new_pid) = service_pid(&bin)
+            && replacement_is_ready(&socket, pid, new_pid)
+        {
+            return;
+        }
+        if Instant::now() >= deadline {
+            tracing::warn!("Broker did not come back after automatic restart");
+            return;
+        }
+        thread::sleep(SERVICE_START_POLL);
     }
+}
+
+fn replacement_is_ready(socket: &Path, old_pid: u32, new_pid: u32) -> bool {
+    old_pid != new_pid && connect_to_process(socket, new_pid).is_some()
 }
 
 fn older_release(running: &str, expected: &str) -> bool {
@@ -381,6 +407,34 @@ fn running_menubar_instances() -> Vec<(Retained<NSRunningApplication>, RunningMe
             )
         })
         .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn menu_clients_support_handoff() -> bool {
+    let apps = running_menubar_instances();
+    if apps.is_empty() {
+        return true;
+    }
+    let Some(bundled) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(bundled_menubar_from)
+    else {
+        return false;
+    };
+    let Some(stamp) = menubar_executable_stamp(&bundled) else {
+        return false;
+    };
+    apps.iter()
+        .all(|(_, app)| current_bundled_client(app, &bundled, stamp))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn current_bundled_client(app: &RunningMenuBar, bundled: &Path, stamp: SystemTime) -> bool {
+    app.bundle_path
+        .as_deref()
+        .is_some_and(|path| paths_match(path, bundled))
+        && app.launched_at.is_some_and(|launch| launch >= stamp)
 }
 
 /// Checks running `SheprdVMMenuBar.app` instances against this app's bundled

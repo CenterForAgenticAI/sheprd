@@ -724,7 +724,7 @@ pub(crate) fn install_broker_service() -> ControlResult<()> {
         &bin,
         &["service", "install", "--mcp-http", DEFAULT_MCP_HTTP_ADDR],
     )
-    .and_then(|_| verify_service_started(&bin, paths::default_socket_path().ok().as_deref()));
+    .and_then(|_| verify_service_started(&bin));
 
     #[cfg(target_os = "macos")]
     if let Err(error) = install_result {
@@ -768,11 +768,12 @@ fn wait_for_menubar_handoff(bin: &Path) -> ControlResult<()> {
     }
 }
 
-fn verify_service_started(bin: &Path, socket: Option<&Path>) -> ControlResult<()> {
+fn verify_service_started(bin: &Path) -> ControlResult<()> {
+    let socket = paths::default_socket_path().ok();
     let deadline = Instant::now() + SERVICE_START_TIMEOUT;
     loop {
         let (installed, running) = probe_service_status(Some(bin));
-        let ready = socket.is_none_or(socket_accepting);
+        let ready = socket.as_deref().is_none_or(socket_accepting);
         if installed && running && ready {
             return Ok(());
         }

@@ -24,6 +24,7 @@ fn stale_bundled_menubar_is_detected_when_binary_is_newer_than_launch() {
         executable_path: Some(exe.clone()),
         launched_at: Some(launched),
     };
+    assert!(!current_bundled_client(&stale, &bundled, newer_stamp));
     assert!(is_stale_bundled_menubar(
         &stale,
         &bundled,
@@ -37,6 +38,7 @@ fn stale_bundled_menubar_is_detected_when_binary_is_newer_than_launch() {
         executable_path: Some(exe),
         launched_at: Some(newer_stamp + Duration::from_secs(1)),
     };
+    assert!(current_bundled_client(&fresh, &bundled, newer_stamp));
     assert!(!is_stale_bundled_menubar(
         &fresh,
         &bundled,
@@ -89,6 +91,11 @@ fn standalone_and_other_existing_app_bundles_are_never_marked_stale() {
         executable_path: Some(standalone_exe),
         launched_at: Some(launched),
     };
+    assert!(!current_bundled_client(
+        &running_standalone,
+        &dev_bundled,
+        launched
+    ));
     assert!(!is_stale_bundled_menubar(
         &running_standalone,
         &dev_bundled,
@@ -227,4 +234,16 @@ fn unreachable_embedded_broker_does_not_authorize_termination() {
     let mut client = connect_to_process(&socket, pid).unwrap();
     assert!(!reserve_restart(&mut client));
     server.join().unwrap();
+}
+
+#[test]
+fn only_a_new_service_process_can_confirm_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("service.sock");
+    let pid = std::process::id();
+    assert!(!replacement_is_ready(&socket, pid + 1, pid));
+    let _listener = UnixListener::bind(&socket).unwrap();
+    assert!(!replacement_is_ready(&socket, pid, pid));
+    assert!(!replacement_is_ready(&socket, pid, pid + 1));
+    assert!(replacement_is_ready(&socket, pid + 1, pid));
 }
