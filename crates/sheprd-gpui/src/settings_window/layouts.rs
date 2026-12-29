@@ -54,6 +54,13 @@ impl SettingsWindow {
         if self.quitting || self.closing.is_some() || self.config.layout.mode == mode {
             return;
         }
+        if self.host.is_some() {
+            if !self.busy() {
+                self.config.layout.mode = mode;
+                self.save_native(self.layout_operation(mode), cx);
+            }
+            return;
+        }
         self.layout_intent = Some(mode);
         self.config.layout.mode = mode;
         let draft = cx.default_global::<LayoutDraft>();
@@ -64,6 +71,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn broadcast_layout(&self, cx: &mut Context<Self>) {
+        if self.host.is_some() {
+            return;
+        }
         for handle in MainWindow::all(cx) {
             let _ = handle.update(cx, |view, _, cx| {
                 view.config.layout.mode = self.config.layout.mode;

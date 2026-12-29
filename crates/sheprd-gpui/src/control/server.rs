@@ -25,6 +25,7 @@ mod suggest;
 mod tabs;
 mod work;
 
+pub(crate) use hosts::named as named_host;
 pub(crate) use work::{RemoteAsking, RemoteCreation, RemoteServed};
 
 use super::{

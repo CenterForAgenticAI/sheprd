@@ -368,21 +368,8 @@ impl SheprdWindow {
     }
 
     /// Ask before forgetting a saved distribution.
-    pub(crate) fn open_remove_wsl(
-        &mut self,
-        id: &str,
-        anchor: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(distro) = id.strip_prefix(WSL_PREFIX) else {
-            return;
-        };
-        if self.menu.removing_devices.contains(id) || !self.open_menu(window, cx) {
-            return;
-        }
-        self.menu.anchor = anchor;
-        self.menu.wsl_remove = Some(distro.to_owned());
+    pub(super) fn ask_remove_wsl(&mut self, distro: String) {
+        self.menu.wsl_remove = Some(distro);
         self.menu.page = Some(Page::RemoveWsl);
     }
 

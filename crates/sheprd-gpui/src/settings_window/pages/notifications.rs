@@ -165,7 +165,9 @@ impl SettingsWindow {
     fn when_closed_status(&self, row: ui::Row, wanted: bool, cx: &Context<Self>) -> ui::Row {
         use crate::window::system_notifications::{ServiceState, service_state};
         let base = fl!("settings-notif-when-closed-description");
-        let state = wanted.then(|| service_state(cx)).flatten();
+        let state = (wanted && self.host.is_none())
+            .then(|| service_state(cx))
+            .flatten();
         let (status, color) = match state {
             None => return row.description(base),
             Some(ServiceState::Running) => (
