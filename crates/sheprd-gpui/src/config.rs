@@ -31,6 +31,7 @@ mod devices;
 mod diagnostic;
 mod edge_light;
 mod edit;
+pub(crate) mod elsewhere;
 mod error;
 pub(crate) mod favorite_themes;
 mod features;
@@ -639,7 +640,7 @@ impl Config {
     }
 
     pub fn path() -> Result<PathBuf> {
-        Ok(config_dir()?.join("config-gpui.toml"))
+        elsewhere::sheprd().map_or_else(|| Ok(config_dir()?.join("config-gpui.toml")), Ok)
     }
 
     /// Where mods live, one folder each (`docs/mods-plan.md`). Kept under
@@ -691,6 +692,9 @@ impl Config {
     }
 
     fn with_code_token(mut self) -> Self {
+        if elsewhere::active() {
+            return self;
+        }
         self.code.read_token_file(home().ok().as_deref());
         self
     }
@@ -699,6 +703,7 @@ impl Config {
     /// Tests use a temporary home to avoid picking up the host desktop.
     fn with_desktop_defaults(mut self, overrides: &str) -> Self {
         if !cfg!(test)
+            && !elsewhere::active()
             && let Ok(home) = home()
         {
             self.follow_omarchy(overrides, &home);

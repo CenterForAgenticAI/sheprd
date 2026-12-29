@@ -44,7 +44,7 @@ impl SettingsWindow {
         input.update(cx, |input, cx| {
             // i18n: data
             input.set_placeholder("GH_HOST=mycompany.ghe.com ANTHROPIC_BASE_URL=https://…", cx);
-            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            input.set_appearance(self.ui_font().clone(), self.theme.clone(), cx);
         });
     }
 

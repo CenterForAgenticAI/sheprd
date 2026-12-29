@@ -364,7 +364,8 @@ fn fail(error: &dyn std::error::Error) -> ExitCode {
 /// `call NAME`: one operation for a client's `Link`. The reply, an answer or
 /// a refusal, is always printed; only a broken pipe fails the command.
 fn call(name: &str) -> ExitCode {
-    let mut request = Vec::new();
+    // It may carry a signing key.
+    let mut request = zeroize::Zeroizing::new(Vec::with_capacity(4096));
     if std::io::stdin()
         .take(sheprd_remote_control::ops::MAX_REQUEST)
         .read_to_end(&mut request)

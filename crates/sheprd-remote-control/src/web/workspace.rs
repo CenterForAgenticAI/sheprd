@@ -185,7 +185,21 @@ pub(super) async fn remove_worktree(
     act(&state, workspace, action).await
 }
 
+/// Does `action`, then has the chats here hear of it.
 async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<Value>, ApiError> {
+    let left = state.hub.space_left(&workspace);
+    let done = perform(state, workspace, action).await?;
+    if let Some(left) = left {
+        state.hub.tell_space_left(&left);
+    }
+    Ok(done)
+}
+
+async fn perform(
+    state: &Shared,
+    workspace: String,
+    action: Action,
+) -> Result<Json<Value>, ApiError> {
     let (cwd, worktree, target, backend_tabs) = {
         let layout = state.hub.layout();
         let listed = layout.workspace(&workspace).ok_or(ApiError::NotFound)?;

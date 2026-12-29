@@ -3,7 +3,7 @@ use gpui::{Bounds, Pixels, ScaledPixels, VisualTestContext, px, size};
 
 /// The opacities of the painted layers that span all of `region`, bottom
 /// first. Smaller quads, such as rows and borders, are left out.
-fn layers(cx: &mut VisualTestContext, region: Bounds<Pixels>) -> Vec<f32> {
+pub(in crate::window) fn layers(cx: &mut VisualTestContext, region: Bounds<Pixels>) -> Vec<f32> {
     cx.update(|window, _| {
         let scale = window.scale_factor();
         let region: Bounds<ScaledPixels> = region.scale(scale);

@@ -169,17 +169,30 @@ pub fn wait_ready(endpoint: &EndpointId, until: Until<'_>) -> Result<ChatState> 
     wait_ready_at(&address, endpoint.as_str(), until)
 }
 
+/// An automation's prompt.
+#[derive(Clone, Copy, Debug)]
+pub struct Prompt<'a> {
+    pub text: &'a str,
+    /// The person started the run themselves, so they wait for the answer
+    /// as for a prompt of their own.
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "only Unix chat sockets send prompt origin")
+    )]
+    pub by_hand: bool,
+}
+
 /// Sends a prompt to a native chat, optionally checking `idle_only` and
 /// optionally waiting until the submitted prompt's own turn finishes.
 pub fn send_prompt(
     endpoint: &EndpointId,
-    text: &str,
+    prompt: Prompt<'_>,
     idle_only: bool,
     wait: bool,
     until: Until<'_>,
 ) -> Result<()> {
     let address = address_for(endpoint)?;
-    send_prompt_at(&address, endpoint.as_str(), text, idle_only, wait, until)
+    send_prompt_at(&address, endpoint.as_str(), prompt, idle_only, wait, until)
 }
 
 /// Check the approved identity on the same connection that receives the prompt.
@@ -187,12 +200,12 @@ pub fn send_prompt(
 pub(crate) fn send_bound(
     endpoint: &EndpointId,
     key: &str,
-    text: &str,
+    prompt: Prompt<'_>,
     idle: bool,
     until: Until<'_>,
 ) -> Result<()> {
     let (stream, state) = connect_and_snapshot(&address_for(endpoint)?, endpoint.as_str(), until)?;
-    send_bound_over((stream, state), endpoint, key, text, idle, until)
+    send_bound_over((stream, state), endpoint, key, prompt, idle, until)
 }
 
 #[cfg(unix)]
@@ -200,7 +213,7 @@ fn send_bound_over(
     connection: (UnixStream, ChatState),
     endpoint: &EndpointId,
     key: &str,
-    text: &str,
+    prompt: Prompt<'_>,
     idle: bool,
     until: Until<'_>,
 ) -> Result<()> {
@@ -216,7 +229,8 @@ fn send_bound_over(
         endpoint: endpoint.clone(),
         key: key.to_owned(),
         idle_only: idle,
-        text: text.to_owned(),
+        by_hand: prompt.by_hand,
+        text: prompt.text.to_owned(),
     };
     match send_command_over(
         stream,
@@ -232,7 +246,13 @@ fn send_bound_over(
     }
 }
 #[cfg(not(unix))]
-pub(crate) fn send_bound(_: &EndpointId, _: &str, _: &str, _: bool, _: Until<'_>) -> Result<()> {
+pub(crate) fn send_bound(
+    _: &EndpointId,
+    _: &str,
+    _: Prompt<'_>,
+    _: bool,
+    _: Until<'_>,
+) -> Result<()> {
     Err(Error::UnsupportedPlatform)
 }
 
@@ -291,6 +311,7 @@ pub(crate) fn handshake_stream(
             initial_tail: 0,
             lazy_media: false,
             viewed: false,
+            reports: false,
         },
     )?;
     loop {
@@ -453,13 +474,13 @@ pub(crate) fn wait_ready_at(address: &Path, endpoint: &str, until: Until<'_>) ->
 pub(crate) fn send_prompt_at(
     address: &Path,
     endpoint: &str,
-    text: &str,
+    prompt: Prompt<'_>,
     idle_only: bool,
     wait: bool,
     until: Until<'_>,
 ) -> Result<()> {
     let (stream, state) = connect_and_snapshot(address, endpoint, until)?;
-    send_prompt_over(stream, state, endpoint, text, idle_only, wait, until)
+    send_prompt_over(stream, state, endpoint, prompt, idle_only, wait, until)
 }
 
 /// Phase of a prompt submitted while waiting for its own turn to complete.
@@ -485,15 +506,15 @@ pub(crate) fn send_prompt_over(
     stream: UnixStream,
     state: ChatState,
     endpoint: &str,
-    text: &str,
+    prompt: Prompt<'_>,
     idle_only: bool,
     wait: bool,
     until: Until<'_>,
 ) -> Result<()> {
     let command = Command::Prompt {
-        text: text.to_owned(),
+        text: prompt.text.to_owned(),
         attachments: Vec::new(),
-        origin: None,
+        origin: (!prompt.by_hand).then(sheprd_chat_protocol::Origin::automation),
     };
     send_command_over(stream, state, endpoint, command, idle_only, wait, until)
 }
@@ -662,7 +683,7 @@ pub(crate) fn wait_ready_at(
 pub(crate) fn send_prompt_at(
     _address: &Path,
     _endpoint: &str,
-    _text: &str,
+    _prompt: Prompt<'_>,
     _idle_only: bool,
     _wait: bool,
     _until: Until<'_>,

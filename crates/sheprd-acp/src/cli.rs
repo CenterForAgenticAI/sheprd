@@ -281,7 +281,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("session-report" | "session-discover" | "session-convert" | "session-install") => {
             return session_helpers::parse(args);
         }
-        Some("chat-state" | "chat-export" | "chat-import" | "chat-tell") => {
+        Some("chat-state" | "chat-export" | "chat-import" | "chat-moved" | "chat-tell") => {
             let Some(args) = unless_help(args) else {
                 return Ok(Parsed::Help);
             };

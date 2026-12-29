@@ -545,7 +545,7 @@ fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Re
     Output::data(
         format!(
             "{pane} has your message. Do not wait or poll: this chat is woken when it \
-             finishes, fails, is stopped, or waits for the person"
+             finishes, fails, is stopped or closed, or waits for the person"
         ),
         &serde_json::json!({ "sent": true, "pane": pane }),
     )

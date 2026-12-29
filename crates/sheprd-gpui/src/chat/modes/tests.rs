@@ -114,7 +114,11 @@ fn a_chat_under_way_or_only_watched_is_not_fresh() {
     });
     assert!(!fresh(&prompted));
     let mut running = claude("default");
-    running.turn = Some(Turn { started_ms: 1 });
+    running.turn = Some(Turn {
+        started_ms: 1,
+        automated: false,
+        answered: false,
+    });
     assert!(!fresh(&running));
     let mut queued = claude("default");
     queued.queued.push(Queued {

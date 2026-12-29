@@ -510,13 +510,14 @@ impl Fleet {
         }
     }
 
-    /// Tells relay sharing the hosts the fleet lets this computer reach,
+    /// Tells relay and signing key sharing the hosts the fleet lets this computer reach,
     /// under the devices that stand for them.
     pub(crate) fn share_relays(cx: &mut App) {
         let Some(this) = cx.try_global::<Self>() else {
             return;
         };
         let hosts = crate::relay_sharing::fleet_hosts(this.view.as_ref(), &this.covered);
+        crate::commit_keys::CommitKeys::fleet(cx, &hosts);
         crate::relay_sharing::RelaySharing::fleet(cx, hosts);
     }
 

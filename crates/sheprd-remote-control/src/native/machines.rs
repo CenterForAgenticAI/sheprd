@@ -353,6 +353,17 @@ impl Mailbox {
     }
 }
 
+#[cfg(test)]
+impl Mailbox {
+    /// Keeps cached frames fresh however slowly the test goes on.
+    pub(crate) fn hold_cache(&self) {
+        let later = Instant::now() + Duration::from_secs(3600);
+        for cached in self.inner().cache.values_mut() {
+            cached.captured_at = later;
+        }
+    }
+}
+
 enum RequestState {
     Immediate(ResolvedFrame),
     Wait(broadcast::Receiver<ResolvedFrame>),
@@ -599,6 +610,7 @@ mod tests {
                 _ => panic!("expected image"),
             }
         }
+        mailbox.hold_cache();
         // Subsequent conditional request hits short-TTL cache with 0 captures!
         let cached = mailbox
             .request("linux-dev".into(), None, 640, 55, Some("abc123".into()))

@@ -160,3 +160,69 @@ async fn a_tag_the_persons_own_program_fails_to_sign_is_not_made() {
     assert!(!output.status.success(), "{output:?}");
     assert_eq!(computer.text(&["tag", "--list"]), "");
 }
+
+/// Where the agents' key exists but this computer cannot protect it, a
+/// commit goes unsigned rather than to the person's own program, which may
+/// wait for a hardware key; a tag is refused. Once the key is removed, so
+/// does a commit only Sheprd wanted signed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_kept_elsewhere_leaves_commits_unsigned() {
+    use sheprd_client::{commit_key, link::ops::CommitKeyHeld, private_file};
+    let computer = Computer::new();
+    settings(
+        &computer,
+        "[gpg]\n\tprogram = false\n[user]\n\tsigningKey = ABCD\n",
+    );
+    let record = computer.dir.path().join("signing").join(commit_key::RECORD);
+    private_file::prepare(&record).unwrap();
+    let ours = format!("{} 'commit.gpgSign=true'", computer.without_key());
+    let git = |args: &[&str]| {
+        computer
+            .git(args)
+            .env("SHEPRD_SIGNING_CONFIG", &ours)
+            .env("GIT_CONFIG_PARAMETERS", &ours)
+            .output()
+            .unwrap()
+    };
+    for public in [Some("ssh-ed25519 AAAA agents".to_owned()), None] {
+        let known = public.is_some();
+        let held = CommitKeyHeld {
+            updated_ms: 1,
+            public,
+            protection: None,
+        };
+        std::fs::write(&record, serde_json::to_vec(&held).unwrap()).unwrap();
+        let output = git(&["commit", "-q", "--allow-empty", "-m", "feat: one"]);
+        assert!(output.status.success(), "{output:?}");
+        let commit = computer.text(&["cat-file", "commit", "HEAD"]);
+        assert!(!commit.contains("gpgsig"), "{commit}");
+        if known {
+            let output = git(&["tag", "-s", "v1", "-m", "One"]);
+            assert!(!output.status.success(), "{output:?}");
+            assert_eq!(computer.text(&["tag", "--list"]), "");
+        }
+    }
+}
+
+/// Sheprd's wish to have every commit signed gives way to a repository that
+/// says not to, which no device is asked about either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_that_declines_signatures_gets_none() {
+    let computer = Computer::new();
+    computer.enroll().await;
+    computer.text(&["config", "commit.gpgSign", "no"]);
+    computer.text(&["config", "user.signingKey", "key::ssh-x AAAA"]);
+    let ours = format!("{} 'commit.gpgSign=true'", computer.without_key());
+    let commit = computer
+        .git(&["commit", "-q", "-m", "feat: one"])
+        .env("SHEPRD_SIGNING_CONFIG", &ours)
+        .env("GIT_CONFIG_PARAMETERS", &ours)
+        .spawn()
+        .unwrap();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(20), finish(commit))
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let commit = computer.text(&["cat-file", "commit", "HEAD"]);
+    assert!(!commit.contains("gpgsig"), "{commit}");
+}
