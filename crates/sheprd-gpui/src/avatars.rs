@@ -1,6 +1,7 @@
 use gpui::{Image, ImageFormat};
 pub(crate) use sheprd_github::github_repo;
 mod cache;
+mod downloads;
 mod links;
 mod owner;
 mod profiles;
@@ -21,7 +22,8 @@ const REMOTE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a checkout whose host could not be read, while its device stayed
 /// connected, waits before a sidebar update may ask again. A device that
-/// reconnects is asked at once instead (see `Avatars::follow`).
+/// reconnects is asked at once instead (see `Avatars::follow`). Also the first
+/// wait before a failed picture download is tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// SSH reads that may run at once. A host that stops answering holds a
@@ -130,18 +132,9 @@ impl Avatars {
         let updated = outgoing.clone();
         thread::spawn(move || {
             let agent = avatar_agent();
-            let mut owners = HashMap::new();
-            for (checkout, url) in network {
-                let image = owners
-                    .entry(url.clone())
-                    .or_insert_with(|| owner::download(&agent, &url))
-                    .clone();
-                if let Some(image) = image
-                    && updated.send((checkout, Ok(Some(image)))).is_err()
-                {
-                    break;
-                }
-            }
+            downloads::run(&network, &updated, RETRY_AFTER, |url| {
+                owner::download(&agent, url)
+            });
         });
         let offline = links::Offline::default();
         // Deliberately detach: dropping the senders ends the workers without a UI join.
