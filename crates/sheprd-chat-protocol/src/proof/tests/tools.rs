@@ -201,6 +201,8 @@ fn a_task_is_told_from_the_values_and_arguments_around_it() {
         "make -C app \"test\"",
         "make -j 4 \"test\"",
         "make -j test",
+        // Each is a target of its own.
+        "make all \"test\"",
         "just -- test",
         "npm test --no-update-notifier",
         "just -f app/justfile \"test\"",
@@ -224,6 +226,12 @@ fn a_task_is_told_from_the_values_and_arguments_around_it() {
         "pnpm --filter app run commit \"test\"",
         "just commit \"test\"",
         "make -C app \"clean\" \"-n\" test",
+        "make NAME=a-test deploy",
+        "just name=a-test deploy",
+        // Whatever the script is called.
+        "npm run 123 -- test",
+        "npm run 123 \"test\"",
+        "npm run run -- test",
     ] {
         assert!(proof(command, "").checks.is_empty(), "{command}");
     }

@@ -352,6 +352,7 @@ fn classify(words: &[&str]) -> Option<Check> {
 fn tasks<'w>(runner: &str, words: &[&'w str]) -> Vec<&'w str> {
     let scripts = !matches!(runner, "just" | "make");
     let mut names: Vec<&str> = Vec::new();
+    let mut run = false;
     let mut words = words.iter().copied();
     while let Some(word) = words.next() {
         // How many words after it are its own.
@@ -367,13 +368,18 @@ fn tasks<'w>(runner: &str, words: &[&'w str]) -> Vec<&'w str> {
             | ("yarn", "--cwd")
             | ("bun", "-F" | "--cwd" | "--filter") => 1,
             ("yarn", "workspace") if names.is_empty() => 1,
-            // `make -j 4`
-            (_, word) if word.chars().all(|c| c.is_ascii_digit()) => 0,
             (_, flag) if flag.starts_with('-') => 0,
-            (_, "run") if scripts => 0,
+            // `make NAME=value`
+            (_, word) if !scripts && assigns(word) => 0,
+            // Any after it is a script of that name.
+            (_, "run") if scripts && !run => {
+                run = true;
+                0
+            }
             (_, name) => {
-                // A quoted word after another is more often its argument.
-                if names.is_empty() || !word.starts_with(['\'', '"']) {
+                // A quoted word after another is more often its argument, but
+                // `make` takes none.
+                if names.is_empty() || runner == "make" || !word.starts_with(['\'', '"']) {
                     names.push(name);
                 }
                 0
