@@ -50,3 +50,24 @@ fn the_oldest_summaries_go_first_past_the_budget() {
     assert_eq!(turns[0].label, "a");
     assert_eq!(turns[1].summary, "12345");
 }
+
+#[test]
+fn personal_prompts_are_identified_before_truncation() {
+    let update = format!(
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
+        Automatic::PullRequests.header()
+    );
+    let mut rows = turns(&[
+        user(1, &update),
+        user(2, &format!("{update}\nMy own question")),
+        user(3, WorkerMessage::HEADER),
+    ]);
+    assert_eq!(rows[0].label, rows[1].label);
+    assert!(!rows[0].is_personal());
+    assert!(rows[1].is_personal());
+    assert!(!rows[2].is_personal());
+    for row in &mut rows {
+        row.personal = None;
+        assert!(!row.is_personal());
+    }
+}

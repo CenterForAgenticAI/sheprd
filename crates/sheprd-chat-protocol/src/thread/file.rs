@@ -366,8 +366,19 @@ impl Writer {
         before: EntryId,
         exclude: &BTreeSet<EntryId>,
     ) -> Result<(Vec<OutlineTurn>, Option<OutlineGap>), Error> {
+        self.outline_before_with_briefs(before, exclude, |_| false)
+    }
+
+    /// Like [Self::outline_before], matching saved briefs against full prompt text.
+    pub fn outline_before_with_briefs(
+        &mut self,
+        before: EntryId,
+        exclude: &BTreeSet<EntryId>,
+        is_brief: impl Fn(&str) -> bool,
+    ) -> Result<(Vec<OutlineTurn>, Option<OutlineGap>), Error> {
         let path = self.path.clone();
-        self.index()?.outline_before(&path, before, exclude)
+        self.index()?
+            .outline_before(&path, before, exclude, is_brief)
     }
 
     /// Reads only the entries named by `ids` via coalesced byte-range reads.

@@ -31,6 +31,7 @@ fn user(id: u64, text: &str) -> Entry {
 
 fn older(id: u64) -> OutlineTurn {
     OutlineTurn {
+        personal: Some(true),
         id: EntryId(id),
         label: format!("prompt {id}"),
         summary: format!("reply {id}"),
