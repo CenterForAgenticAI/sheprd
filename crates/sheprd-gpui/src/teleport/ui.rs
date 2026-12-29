@@ -536,7 +536,7 @@ impl SheprdWindow {
                 let (Some(destination), Some(source_scope)) = (destination, source_scope) else {
                     return;
                 };
-                let fits = Room::at(&destination, cx).fits(
+                let fits = Room::at(&destination, &source_scope, cx).fits(
                     &teleport.source,
                     candidate,
                     review,

@@ -271,10 +271,7 @@ fn a_record_with_no_room_is_taken_once_room_is_made() {
     laptop.settle(&mut core);
 
     // The desk has no room for another tab when it reads the laptop's.
-    let mut pages = Vec::new();
-    while desk.store.room() > 0 {
-        pages.push(desk.store.open(scope(), &api, None, None).unwrap());
-    }
+    let pages = desk.store.fill_for_test(0);
     desk.settle(&mut core);
     assert!(desk.tabs().is_empty());
     let version = core.version;

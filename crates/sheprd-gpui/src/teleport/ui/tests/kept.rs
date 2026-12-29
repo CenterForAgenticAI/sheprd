@@ -163,12 +163,7 @@ fn a_full_workspace_list_refuses_the_move_before_it_starts(cx: &mut TestAppConte
 fn a_kept_sources_idle_shell_needs_room_for_its_tab(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
-        let scope = Scope::endpoint("full");
-        Store::update(cx, |store| {
-            while store.room() > 1 {
-                store.open(scope.clone(), "w", None, None).unwrap();
-            }
-        });
+        Store::update(cx, |store| store.fill_for_test(1));
         view.update(cx, |view, cx| {
             let source = Source {
                 keeping: Keeping::App {

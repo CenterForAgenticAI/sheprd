@@ -299,7 +299,8 @@ impl SheprdWindow {
             .open_agent_tab(index, workspace, pane, &location, focus, window, cx)
             .is_none()
         {
-            self.show_flash(Flash::warning(fl!("remote-browser-too-many-tabs")), cx);
+            let scope = crate::browser::scope(&self.endpoints[index]);
+            self.flash_tabs_full(&scope, cx);
         }
     }
 
@@ -329,7 +330,8 @@ impl SheprdWindow {
             .open_agent_tab(index, workspace, pane, &location, focus, window, cx)
             .is_none()
         {
-            self.show_flash(Flash::warning(fl!("remote-browser-too-many-tabs")), cx);
+            let scope = crate::browser::scope(&self.endpoints[index]);
+            self.flash_tabs_full(&scope, cx);
         }
     }
 }

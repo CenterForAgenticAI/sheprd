@@ -3,8 +3,6 @@ use crate::{
     SheprdWindow,
     browser::{Location, Scope, Store},
     core_terminals::{Error, Host, Purpose, panes::Panes, start::Starting},
-    i18n::fl,
-    window::Flash,
 };
 use gpui::{App, Context, Window};
 
@@ -133,7 +131,7 @@ impl SheprdWindow {
                     store.open(scope.clone(), &workspace, Some(location), None)
                 }) else {
                     self.end_core_terminal(&host, terminal);
-                    self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+                    self.flash_tabs_full(&scope, cx);
                     if let Some(tx) = notify {
                         let _ = tx.send(Err("Too many open tabs".into()));
                         let purpose = Purpose::Tab {

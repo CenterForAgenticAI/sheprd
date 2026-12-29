@@ -136,6 +136,7 @@ fn saved_tabs_round_trip_and_invalid_files_are_rejected() {
         )
         .unwrap();
     let bytes = serde_json::to_vec(&Saved {
+        more_tabs: Vec::new(),
         synced: Default::default(),
         mixed: Default::default(),
         tabs: store.tabs.clone(),
@@ -276,6 +277,7 @@ fn saved_vs_code_tabs_round_trip_and_older_places_still_read() {
         )
         .unwrap();
     let bytes = serde_json::to_vec(&Saved {
+        more_tabs: Vec::new(),
         synced: Default::default(),
         mixed: Default::default(),
         tabs: store.tabs.clone(),
@@ -309,18 +311,57 @@ fn saved_vs_code_tabs_round_trip_and_older_places_still_read() {
 #[test]
 fn the_store_is_bounded() {
     let mut store = Store::default();
-    for _ in 0..MAX_TABS {
-        assert!(
-            store
-                .open(Scope::endpoint("local"), "w", url("https://a.test/"), None)
-                .is_some()
-        );
+    let (busy, other) = (Scope::endpoint("busy"), Scope::endpoint("other"));
+    let open = |store: &mut Store, scope: &Scope| {
+        store.open(scope.clone(), "w", url("https://a.test/"), None)
+    };
+    for _ in 0..MAX_HOST_TABS {
+        assert!(open(&mut store, &busy).is_some());
     }
-    assert!(
-        store
-            .open(Scope::endpoint("local"), "w", url("https://a.test/"), None)
-            .is_none()
+    assert!(open(&mut store, &busy).is_none());
+    let full = TabsFull::Host {
+        open: MAX_HOST_TABS,
+    };
+    assert_eq!(store.tabs_full(&busy), Some(full));
+    // One busy host never takes another's room.
+    let first = open(&mut store, &other).unwrap();
+
+    store.fill_for_test(0);
+    assert!(open(&mut store, &other).is_none());
+    assert_eq!(
+        store.tabs_full(&other),
+        Some(TabsFull::All { open: MAX_TABS })
     );
+    store.close(first);
+    assert!(open(&mut store, &other).is_some());
+}
+
+/// Versions that kept 256 tabs refuse a longer `tabs` and start empty, so
+/// the others are saved apart, and every reader of this version joins them.
+#[test]
+fn tabs_past_the_first_are_saved_where_older_versions_pass_over_them() {
+    let mut store = Store::default();
+    let all = store.fill_for_test(MAX_TABS - 300);
+    assert_eq!(all.len(), 300);
+    let bytes = serde_json::to_vec(&store.saved()).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(file["tabs"].as_array().unwrap().len(), 256);
+    assert_eq!(file["more_tabs"].as_array().unwrap().len(), 44);
+    let read: Vec<TabId> = (parse(&bytes).unwrap().tabs.iter())
+        .map(|tab| tab.id)
+        .collect();
+    assert_eq!(read, all);
+    assert!(sheprd_session::SavedTabs::parse(&bytes).is_ok());
+}
+
+#[test]
+fn a_file_with_too_many_tabs_keeps_the_first_ones() {
+    let mut store = Store::default();
+    store.fill_for_test(0);
+    let mut saved = store.saved();
+    saved.more_tabs.push(saved.tabs[0].clone());
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    assert_eq!(parse(&bytes).unwrap().tabs.len(), MAX_TABS);
 }
 
 /// A title differs only once cleaned as [`Store::visited`] cleans it, so a

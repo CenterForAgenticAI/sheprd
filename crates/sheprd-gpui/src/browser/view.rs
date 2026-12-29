@@ -317,9 +317,11 @@ impl SheprdWindow {
             return;
         };
         let location = url.map(|url| Location::Web { url });
-        match Store::update(cx, |store| store.open(scope, &workspace, location, None)) {
+        match Store::update(cx, |store| {
+            store.open(scope.clone(), &workspace, location, None)
+        }) {
             Some(id) => self.show_browser_tab(id, window, cx),
-            None => self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx),
+            None => self.flash_tabs_full(&scope, cx),
         }
     }
 
@@ -345,9 +347,11 @@ impl SheprdWindow {
         };
         let scope = scope(&self.endpoints[index]);
         let location = Location::Web { url };
-        let opened = Store::update(cx, |store| store.open_location(scope, workspace, location));
+        let opened = Store::update(cx, |store| {
+            store.open_location(scope.clone(), workspace, location)
+        });
         let Some(id) = opened else {
-            self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return PageOpened::Full;
         };
         if !focus {

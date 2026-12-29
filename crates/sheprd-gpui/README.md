@@ -3686,6 +3686,13 @@ own page for each one. Tabs are saved in
 `$XDG_STATE_HOME/sheprd/app/browser-tabs.json` (default `~/.local/state/`) and
 come back after a restart; closing a workspace in Herdr removes its tabs.
 
+Sheprd opens up to 256 tabs on one host and holds up to 2,048 across all of
+them. Herdr 2 terminals, pages, reviews, and files count; Herdr 1's own tabs do
+not. When a tab does not open, the message says which limit is reached and how
+many tabs are open. The file keeps the first 256 tabs in `tabs` and the rest in
+`more_tabs`, so an older version, which refuses more than 256, still restores
+the first ones.
+
 **Linux on Wayland.** Enable **Settings → General → Browser tabs on Wayland**
 or run `sheprd config set use_xwayland true`, then quit and reopen Sheprd.
 This runs all Sheprd windows through XWayland so WebKitGTK can display pages

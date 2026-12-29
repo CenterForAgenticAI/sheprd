@@ -41,14 +41,12 @@ pub enum Change<'a> {
 /// `bytes` with `change` made to `scope`'s tab `tab`.
 pub fn edit_tab(bytes: &[u8], scope: &str, tab: u64, change: Change<'_>) -> Result<Vec<u8>, Error> {
     let mut root = read(bytes)?;
-    let tabs = root
-        .get_mut("tabs")
-        .and_then(Value::as_array_mut)
-        .ok_or(Error::Tab)?;
-    let index = tabs
-        .iter()
-        .position(|saved| {
-            saved["scope"].as_str() == Some(scope) && saved["id"].as_u64() == Some(tab)
+    let (tabs, index) = lists(&mut root)
+        .find_map(|tabs| {
+            let index = tabs.iter().position(|saved| {
+                saved["scope"].as_str() == Some(scope) && saved["id"].as_u64() == Some(tab)
+            })?;
+            Some((tabs, index))
         })
         .ok_or(Error::Tab)?;
     if change == Change::Close {
@@ -126,12 +124,11 @@ pub fn remap(
     replacements: &BTreeMap<TerminalId, TerminalId>,
 ) -> Result<Vec<u8>, Error> {
     let mut root = read(bytes)?;
-    let tabs = root
-        .get_mut("tabs")
-        .and_then(Value::as_array_mut)
-        .ok_or(Error::Tab)?;
-    for tab in tabs
-        .iter_mut()
+    if !root["tabs"].is_array() {
+        return Err(Error::Tab);
+    }
+    for tab in lists(&mut root)
+        .flatten()
         .filter(|tab| tab["scope"].as_str() == Some(scope))
     {
         let Some(location) = tab
@@ -195,6 +192,16 @@ pub fn rename_workspace(bytes: &[u8], scope: &str, id: &str, name: &str) -> Resu
     workspace.insert("label".into(), name.into());
     workspace.insert("custom".into(), true.into());
     write(&root)
+}
+
+/// The lists the saved tabs are in: `tabs`, and `more_tabs` for those past
+/// [`super::MAX_FIRST_TABS`].
+fn lists(root: &mut Value) -> impl Iterator<Item = &mut Vec<Value>> {
+    root.as_object_mut()
+        .into_iter()
+        .flat_map(Map::iter_mut)
+        .filter(|(key, _)| matches!(key.as_str(), "tabs" | "more_tabs"))
+        .filter_map(|(_, tabs)| tabs.as_array_mut())
 }
 
 /// A blank or absent name removes `key`, so the program's title shows.
