@@ -338,6 +338,8 @@ pub enum Command {
         closed: crate::AgentClosed,
     },
     /// This chat goes on on another computer, and is about to be closed here.
+    /// Refused as [`Rejection::NotReady`] until the chat that started it
+    /// knows, so it is asked again before the closing.
     /// Sent only over the local attach socket; programs before it refuse it
     /// as [`Rejection::Unsupported`].
     MovedAway,

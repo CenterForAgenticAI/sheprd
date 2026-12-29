@@ -135,10 +135,8 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Has the chat that started this one know whether it goes on on another
     /// computer.
-    pub(super) fn moved_away(&self, moved: bool) {
-        if let Some(link) = &self.briefs.link {
-            link.moved(moved);
-        }
+    pub(super) fn moved_away(&self, moved: bool) -> bool {
+        (self.briefs.link.as_ref()).is_none_or(|link| link.moved(moved))
     }
 
     pub(super) fn hold_again(&mut self, held: HeldCreator) {

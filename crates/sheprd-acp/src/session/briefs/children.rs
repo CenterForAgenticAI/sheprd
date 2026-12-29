@@ -10,8 +10,8 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    Automatic, CommandId, NoticeLevel, Rejection, StartedChat, StartedWorktree, WorkerReport,
-    WorkerState, excerpt::one_line,
+    Automatic, CommandId, NoticeLevel, Rejection, ServerMessage, StartedChat, StartedWorktree,
+    WorkerReport, WorkerState, excerpt::one_line,
 };
 
 use super::super::{ConnId, Session, Subscriber, Update};
@@ -242,8 +242,8 @@ struct News {
 
 impl<R: FnMut(Update)> Session<R> {
     /// Holds on to `chat`, which this one's agent started, over the
-    /// connection it came on. That connection gets nothing more, not even an
-    /// answer, and no longer counts as a client. One too many is refused, so
+    /// connection it came on. That connection gets nothing more, an answer
+    /// only for a chat that moved, and no longer counts as a client. One too many is refused, so
     /// that it waits longer before it tries again.
     pub(in crate::session) fn hold_started_chat(
         &mut self,
@@ -258,6 +258,10 @@ impl<R: FnMut(Update)> Session<R> {
                 .any(|child| child.chat.endpoint == chat.endpoint)
         {
             return self.ack(conn, id, Some(Rejection::NotReady));
+        }
+        if chat.moved {
+            // It is closed once this is known.
+            self.send_to(conn, ServerMessage::Ack { id, rejected: None });
         }
         let at = self.subscribers.iter().position(|held| held.conn == conn);
         let Some(at) = at else {

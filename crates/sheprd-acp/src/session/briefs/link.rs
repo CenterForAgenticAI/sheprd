@@ -43,6 +43,8 @@ struct Creator {
     /// It wrote to this chat, or is to hear something else, since the thread
     /// last connected.
     news: bool,
+    /// It answered that it knows the chat moved.
+    told: bool,
     /// Ends the connection held now.
     closer: Option<Closer>,
 }
@@ -87,7 +89,8 @@ impl Link {
                 loop {
                     let (endpoint, chat) = followed.next();
                     if let Some(address) = endpoint_address(&endpoint) {
-                        match hold(&address, &chat, |closer| followed.connected(closer)) {
+                        let connected = |closer| followed.connected(closer);
+                        match hold(&address, &chat, connected, || followed.told()) {
                             Ok(Held::Lost) => wait = FIRST,
                             Ok(Held::Refused) | Err(_) => {}
                             // It may be updated in place.
@@ -109,6 +112,7 @@ impl Link {
             endpoint,
             chat,
             news: false,
+            told: false,
             closer: None,
         };
         Self(Arc::new((Mutex::new(creator), Condvar::new())))
@@ -154,14 +158,23 @@ impl Link {
         }
     }
 
-    /// Whether the chat goes on on another computer, or here after all.
-    pub(in crate::session) fn moved(&self, moved: bool) {
+    /// The creator answered that it knows the chat moved.
+    pub(in crate::session) fn told(&self) {
+        let mut creator = self.lock();
+        creator.told = creator.chat.moved;
+    }
+
+    /// Whether the chat goes on on another computer, or here after all. Says
+    /// whether the creator knows, which takes a new connection.
+    pub(in crate::session) fn moved(&self, moved: bool) -> bool {
         let mut creator = self.lock();
         if creator.chat.moved != moved {
             creator.chat.moved = moved;
+            creator.told = false;
             creator.connect_again();
             self.0.1.notify_all();
         }
+        creator.told
     }
 
     /// Connected: `closer` ends it, at once when there is news already.
@@ -191,11 +204,13 @@ pub(in crate::session) enum Held {
 }
 
 /// Tells the chat at `address` that `chat` runs, and blocks until the
-/// connection ends. `connected` gets what ends it.
+/// connection ends. `connected` gets what ends it, and `told` is called once the
+/// creator answered that it knows the chat moved.
 pub(in crate::session) fn hold(
     address: &Path,
     chat: &StartedChat,
     connected: impl FnOnce(Closer),
+    told: impl Fn(),
 ) -> std::io::Result<Held> {
     let connection = Connection::connect(address, CONNECT)?;
     let (reader, writer, closer) = connection.split()?;
@@ -226,8 +241,8 @@ pub(in crate::session) fn hold(
     connected(closer);
     loop {
         match read_frame(&mut reader) {
-            // A creator that takes the chat never answers: it sends nothing
-            // more on this connection.
+            // A creator that takes the chat answers only for one that moved,
+            // and sends nothing more on this connection.
             Ok(Some(ServerMessage::Ack {
                 id: acked,
                 rejected: Some(rejection),
@@ -237,6 +252,7 @@ pub(in crate::session) fn hold(
                     _ => Held::Refused,
                 });
             }
+            Ok(Some(ServerMessage::Ack { id: acked, .. })) if acked == id && chat.moved => told(),
             Ok(Some(_)) => {}
             Ok(None) | Err(_) => return Ok(Held::Lost),
         }

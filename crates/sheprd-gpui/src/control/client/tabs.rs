@@ -12,7 +12,7 @@ use crate::{
             Request, Response,
             tabs::{
                 AgentStatus, CloseFinishedSummary, MachineImageInfo, MachineInfo, Reply, TabInfo,
-                TabOp,
+                TabKind, TabOp,
             },
         },
     },
@@ -202,7 +202,7 @@ fn close_finished(
 
 /// Closes the tab `id`. The chat whose agent does learns which panes went,
 /// which only the list of tabs says.
-fn close(id: u64, context: &Context) -> crate::Result<Output> {
+pub(super) fn close(id: u64, context: &Context) -> crate::Result<Output> {
     let list = TabOp::List {
         pages: false,
         workspace: false,
@@ -211,15 +211,22 @@ fn close(id: u64, context: &Context) -> crate::Result<Output> {
     {
         Some(Ok(Response::Tab {
             reply: Reply::Tabs { tabs, .. },
-        })) => (tabs.into_iter().filter(|tab| tab.id == id))
-            .flat_map(|tab| tab.panes)
-            .map(|pane| pane.id)
-            .collect(),
+        })) => terminals(&tabs, id),
         _ => Vec::new(),
     };
     let output = context.act(Request::Tab, TabOp::Close { id })?;
     closed_by_agent(panes);
     Ok(output)
+}
+
+/// The terminals of the tab `id`, which a list of every tab names as what it
+/// shows.
+fn terminals(tabs: &[TabInfo], id: u64) -> Vec<String> {
+    (tabs.iter())
+        .filter(|tab| tab.id == id && tab.kind == TabKind::CoreTerminal)
+        .filter_map(|tab| tab.location.as_deref())
+        .flat_map(|terminals| terminals.split(',').map(str::to_owned))
+        .collect()
 }
 
 fn closed_by_agent(panes: impl IntoIterator<Item = String>) {

@@ -241,8 +241,12 @@ impl<R: FnMut(Update)> Session<R> {
                 Ok(())
             }
             Command::MovedAway => {
-                self.moved_away(true);
-                Ok(())
+                // Asked again until then: it is closed next.
+                if self.moved_away(true) {
+                    Ok(())
+                } else {
+                    Err(Rejection::NotReady)
+                }
             }
             Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
             Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),

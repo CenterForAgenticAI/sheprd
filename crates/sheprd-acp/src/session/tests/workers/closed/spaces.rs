@@ -73,7 +73,10 @@ fn a_chat_that_moved_to_another_computer_was_not_closed() {
     let mut chat = chat(dir.path());
     let _first = hold(&mut harness, 5, &chat);
     chat.moved = true;
-    let _second = hold(&mut harness, 6, &chat);
+    let second = hold(&mut harness, 6, &chat);
+    let answered =
+        |message: &ServerMessage| matches!(message, ServerMessage::Ack { rejected: None, .. });
+    assert!(drain(&second).iter().any(answered), "it may close now");
     harness.input(Input::Detach(ConnId(5)));
     harness.input(Input::Detach(ConnId(6)));
     poll(&mut harness, LATER);
@@ -106,6 +109,47 @@ fn a_chat_says_that_it_moved_until_it_is_written_to_again() {
     assert!(moved(&harness));
     prompt(&mut harness, 0, "go on here");
     assert!(!moved(&harness));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_moved_chat_may_close_only_once_its_creator_answered() {
+    use crate::session::briefs::{Link, hold};
+    use sheprd_chat_protocol::{ClientMessage, read_frame, write_frame};
+    use sheprd_client::private_endpoint::Listener;
+    use std::{
+        io::{BufReader, BufWriter, Write},
+        sync::mpsc,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let address = dir.path().join("creator.sock");
+    let listener = Listener::bind(&address).unwrap();
+    let link = Link::new(EndpointId::random(), chat(dir.path()));
+    assert!(!link.moved(true));
+    let (answer, may_answer) = mpsc::channel::<()>();
+    let creator = std::thread::spawn(move || {
+        let (reader, writer, _closer) = listener.accept().unwrap().split().unwrap();
+        let (mut reader, mut writer) = (BufReader::new(reader), BufWriter::new(writer));
+        let _hello: ClientMessage = read_frame(&mut reader).unwrap().unwrap();
+        let Some(ClientMessage::Command { id, .. }) = read_frame(&mut reader).unwrap() else {
+            panic!("a hold");
+        };
+        may_answer.recv().unwrap();
+        let ack = ServerMessage::Ack { id, rejected: None };
+        write_frame(&mut writer, &ack).unwrap();
+        writer.flush().unwrap();
+    });
+    let (_, told) = link.next();
+    let holding = link.clone();
+    let connected = move |_| {
+        assert!(!holding.moved(true), "connected is not heard");
+        answer.send(()).unwrap();
+    };
+    hold(&address, &told, connected, || link.told()).unwrap();
+    creator.join().unwrap();
+    assert!(link.moved(true));
+    assert!(!link.moved(false));
 }
 
 #[test]

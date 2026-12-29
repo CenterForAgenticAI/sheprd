@@ -185,8 +185,8 @@ file. `chat-import` keeps both for a chat in `FOLDER`, which then starts with
 thread that a chat there holds, and input that is not `THREAD`. A copy left
 there by an earlier move is replaced, and its transcript stays beside the new
 one as `THREAD.replaced`, then `THREAD.replaced-2` and so on. `chat-moved` has
-the chat left behind tell the one that started it that it moved, before its
-terminal is closed.
+the chat left behind tell the one that started it that it moved, and returns once
+that one answered, or after about six seconds: its terminal is closed next.
 Both refuse a thread that a [single-chat move](../../docs/chat-continuation.md)
 has fenced. The agent's own session is not included; Teleport moves it in the
 agent's storage format.

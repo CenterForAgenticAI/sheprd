@@ -342,7 +342,10 @@ fn a_hold_lasts_until_the_connection_ends_and_an_old_program_ends_it_for_good() 
                 writer.flush().unwrap();
             }
         });
-        assert_eq!(hold(&address, &sent, drop).unwrap(), ended);
+        assert_eq!(
+            hold(&address, &sent, drop, || panic!("it did not move")).unwrap(),
+            ended
+        );
         creator.join().unwrap();
     }
 }
