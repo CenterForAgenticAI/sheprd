@@ -70,3 +70,22 @@ fn showing_suggestions_round_trips_and_is_left_out_when_not() {
     let old: Origin = serde_json::from_value(json!({"device":"phone_app", "via":"lan"})).unwrap();
     assert!(!old.suggests);
 }
+
+#[test]
+fn only_an_automations_origin_says_it_is_one() {
+    let value = serde_json::to_value(Origin::automation()).unwrap();
+    assert_eq!(
+        value,
+        json!({"device": "other", "via": "local", "automated": true})
+    );
+    assert_eq!(
+        serde_json::from_value::<Origin>(value).unwrap(),
+        Origin::automation()
+    );
+    let turn: Turn = serde_json::from_value(json!({"started_ms": 1})).unwrap();
+    assert!(!turn.automated);
+    assert_eq!(
+        serde_json::to_value(turn).unwrap(),
+        json!({"started_ms": 1})
+    );
+}

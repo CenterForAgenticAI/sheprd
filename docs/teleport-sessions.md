@@ -94,7 +94,9 @@ A chat's terminal reports no agent session: `sheprd-acp` runs the agent itself.
 (Herdr 2), pane token (Herdr 1), or saved report (tmux). It moves the agent's
 session as above, for Claude, Codex, Copilot, OpenCode and Pi, and the thread
 with `sheprd-acp chat-export` and `chat-import`. The destination chat must
-report the same session and thread, idle, before the source stops.
+report the same session and thread, idle, before the source stops. The source
+chat is then told that it moved (`sheprd-acp chat-moved`), so a chat that
+started it hears that instead of a closing.
 
 - The chat's newest entry is compared after the copy, before commit, and before
   retirement, so a turn that started and ended meanwhile refuses the move.

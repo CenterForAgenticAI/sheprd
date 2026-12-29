@@ -66,6 +66,7 @@ pub(super) fn panes<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
 fn no_questions(_: &str) -> ChatFacts {
     ChatFacts {
         deferred: false,
+        nested: false,
         finish: Some(1),
         questions: 0,
     }
@@ -74,6 +75,7 @@ fn no_questions(_: &str) -> ChatFacts {
 pub(super) fn finished_at(ms: u64) -> impl Fn(&str) -> ChatFacts {
     move |_| ChatFacts {
         deferred: false,
+        nested: false,
         finish: Some(ms),
         questions: 0,
     }
@@ -97,6 +99,7 @@ fn finished_blocked_and_asking_agents_count_once_each() {
     );
     let questions = |pane: &str| ChatFacts {
         deferred: false,
+        nested: false,
         // Only chats that finished have a reply.
         finish: (pane == "done").then_some(1),
         questions: match pane {
@@ -234,9 +237,75 @@ fn inbox_defer_keeps_unread_without_badging_and_never_hides_questions() {
     assert_eq!(
         opened.needing(&home, |_| ChatFacts {
             deferred: true,
+            nested: false,
             questions: 1,
             finish: Some(1)
         }),
         panes(["p"])
     );
+}
+
+#[test]
+fn a_nested_chat_is_on_the_badge_only_while_it_needs_an_answer() {
+    let opened = Opened::default();
+    let home = layout(
+        vec![
+            chat("caller", AgentStatus::Done),
+            chat("worker", AgentStatus::Done),
+        ],
+        Vec::new(),
+    );
+    let facts = |questions| {
+        move |pane: &str| ChatFacts {
+            nested: pane == "worker",
+            questions: if pane == "worker" { questions } else { 0 },
+            ..no_questions(pane)
+        }
+    };
+    let seen = opened.seen(&home, facts(0));
+    assert_eq!(seen.badge, 1);
+    // It still counts for the alerts it closes, and shows unread.
+    assert_eq!(seen.needing, panes(["caller", "worker"]));
+    assert_eq!(seen.unread, panes(["caller", "worker"]));
+    assert_eq!(seen.into_read_reply().deferred, panes(["worker"]));
+
+    let asking = opened.seen(&home, facts(1));
+    assert_eq!(asking.badge, 2);
+    let reply = asking.into_read_reply();
+    assert_eq!(reply.requests, panes(["worker"]));
+    assert!(reply.deferred.is_empty());
+}
+
+#[test]
+fn a_chat_nests_only_under_a_caller_that_is_listed() {
+    use crate::{control::favorites::Favorites, hub::Summary, native::nesting::nested};
+    use sheprd_chat_protocol::inbox;
+    let caller = chat("caller", AgentStatus::Idle);
+    let worker = chat("worker", AgentStatus::Idle);
+    let run_by = |row: &ChatRow| Summary {
+        creator: Some(row.endpoint.chat_target()),
+        managed: true,
+        ..Summary::default()
+    };
+    let managed = ("worker".to_owned(), run_by(&caller));
+    let both = layout(vec![caller.clone(), worker.clone()], Vec::new());
+    let none = Favorites::default();
+    let list = |layout: &Layout, summaries: Vec<(String, Summary)>| {
+        nested(layout, &summaries.into_iter().collect(), &none)
+    };
+    assert_eq!(list(&both, vec![managed.clone()]), panes(["worker"]));
+    // Closed, put away, or run by its own worker: each keeps its row.
+    let alone = layout(vec![worker.clone()], Vec::new());
+    assert_eq!(list(&alone, vec![managed.clone()]), panes([]));
+    let away = Summary {
+        inbox: Some(inbox::State {
+            settled: true,
+            ..inbox::State::default()
+        }),
+        ..Summary::default()
+    };
+    let put_away = vec![managed.clone(), ("caller".to_owned(), away)];
+    assert_eq!(list(&both, put_away), panes([]));
+    let circle = vec![managed, ("caller".to_owned(), run_by(&worker))];
+    assert_eq!(list(&both, circle), panes([]));
 }

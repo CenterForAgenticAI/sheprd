@@ -222,7 +222,8 @@ impl SheprdWindow {
                 .is_some_and(|pane| pane.caught_up())
     }
 
-    pub(super) fn core_chat_route(&self, host: &crate::core_terminals::Host) -> Option<Route> {
+    /// How the chats in the herdr-core of `host` are reached.
+    pub(crate) fn core_chat_route(&self, host: &crate::core_terminals::Host) -> Option<Route> {
         match host {
             crate::core_terminals::Host::Local => Some(Route::Local),
             crate::core_terminals::Host::Remote(scope) => {

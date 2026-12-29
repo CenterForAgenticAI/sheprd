@@ -154,6 +154,24 @@ class WebsiteTests(unittest.TestCase):
         connect = re.search(r"connect-src ([^;]*)", policy).group(1).split()
         self.assertEqual(connect, ["https://api.digitalocean.com", "https://raw.githubusercontent.com", "https://*.sslip.io"])
 
+    def test_product_share_cards_use_versioned_page_artwork(self):
+        for slug in ("relay", "vm"):
+            with self.subTest(page=slug):
+                page = (WEBSITE / slug / "index.html").read_text()
+                images = re.findall(r'<meta property="og:image" content="([^"]+)"', page)
+                self.assertEqual(len(images), 1)
+                self.assertRegex(images[0], rf"^https://sheprd\.org/assets/{slug}-social\.png\?v=\d+$")
+                self.assertEqual(re.findall(r'<meta name="twitter:image" content="([^"]+)"', page), images)
+                alt = re.findall(r'<meta property="og:image:alt" content="([^"]+)"', page)
+                self.assertEqual(len(alt), 1)
+                self.assertEqual(re.findall(r'<meta name="twitter:image:alt" content="([^"]+)"', page), alt)
+                png = (WEBSITE / f"assets/{slug}-social.png").read_bytes()
+                self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+                width, height = struct.unpack(">II", png[16:24])
+                self.assertEqual((width, height), (1200, 600))
+                self.assertIn(f'<meta property="og:image:width" content="{width}">', page)
+                self.assertIn(f'<meta property="og:image:height" content="{height}">', page)
+
     def test_vm_standalone_page_is_static_and_linked_from_homepage(self):
         """sheprd.org/vm documents standalone Sheprd VM.app installs with
         no scripts or inline styles and is linked from the homepage install section."""

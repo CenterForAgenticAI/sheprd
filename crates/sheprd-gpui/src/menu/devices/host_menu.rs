@@ -1,8 +1,8 @@
 // i18n: migrated
 //! The sidebar host header's context menu. Saved SSH devices and cloud devices
 //! have this one, each with the actions its kind supports; a WSL
-//! distribution's only offers its removal (see `wsl`). Local is always
-//! present, so it offers only its grouping and mute, and an explicit socket is
+//! distribution's offers its settings, mute, and removal (see `wsl`). Local is always
+//! present, so it offers only its grouping, settings, and mute, and an explicit socket is
 //! not in the catalog.
 use super::setup;
 use crate::i18n::fl;
@@ -15,7 +15,7 @@ use crate::{
 };
 #[cfg(feature = "cloud")]
 use actions::CLOUD_ACTIONS;
-use actions::{Action, LOCAL_ACTIONS, LOCAL_ACTIONS_WITH_REMOTES, SSH_ACTIONS};
+use actions::{Action, LOCAL_ACTIONS, LOCAL_ACTIONS_WITH_REMOTES, SSH_ACTIONS, WSL_ACTIONS};
 pub(crate) use app::HostApp;
 use gpui::{prelude::*, *};
 use sheprd_client::ConnectTarget;
@@ -27,6 +27,8 @@ enum Saved {
     Local,
     /// A catalog profile, which the `herdr machine` commands name.
     Ssh { profile: String },
+    /// A distribution in the GUI's WSL list, which the device ID names.
+    Wsl,
     /// A machine in the GUI's cloud device list, keyed by its provider's ID.
     #[cfg(feature = "cloud")]
     Cloud {
@@ -90,6 +92,7 @@ impl HostMenu {
             Saved::Local if self.has_pausable_remotes => LOCAL_ACTIONS_WITH_REMOTES,
             Saved::Local => LOCAL_ACTIONS,
             Saved::Ssh { .. } => SSH_ACTIONS,
+            Saved::Wsl => WSL_ACTIONS,
             #[cfg(feature = "cloud")]
             Saved::Cloud { .. } => CLOUD_ACTIONS,
         }
@@ -97,7 +100,7 @@ impl HostMenu {
 
     /// Whether the device can be paused via the header power switch.
     pub(super) fn can_pause(&self) -> bool {
-        !matches!(self.saved, Saved::Local)
+        !matches!(self.saved, Saved::Local | Saved::Wsl)
     }
 
     fn step_focus(&mut self, forward: bool, via_tab: bool) {
@@ -138,7 +141,7 @@ impl HostMenu {
     fn profile(&self) -> Option<&str> {
         match &self.saved {
             Saved::Ssh { profile } => Some(profile),
-            Saved::Local => None,
+            Saved::Local | Saved::Wsl => None,
             #[cfg(feature = "cloud")]
             Saved::Cloud { .. } => None,
         }
@@ -159,12 +162,6 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         tracing::info!(category = "device_remove", id, "Opening host menu");
-        if id.starts_with(crate::endpoint::WSL_PREFIX) {
-            if self.device_setup_unavailable().is_none() {
-                self.open_remove_wsl(id, anchor, window, cx);
-            }
-            return;
-        }
         // A device already being removed has nothing left to offer.
         if self.menu.removing_devices.contains(id) {
             tracing::info!(
@@ -212,6 +209,12 @@ impl SheprdWindow {
                     target.as_str(),
                     session.as_str(),
                 )
+            }
+            ConnectTarget::Wsl { distro, session }
+                if endpoint.id.starts_with(crate::endpoint::WSL_PREFIX)
+                    && self.device_setup_unavailable().is_none() =>
+            {
+                (Saved::Wsl, distro.as_str(), session.as_str())
             }
             #[cfg(feature = "cloud")]
             ConnectTarget::Cloud {
@@ -350,6 +353,18 @@ impl SheprdWindow {
                 return;
             }
             Action::Theme => self.open_device_theme(window, cx),
+            Action::Settings => {
+                let place = self
+                    .menu
+                    .host
+                    .as_ref()
+                    .and_then(|host| self.settings_place(&host.id));
+                self.dismiss_menu(window, cx);
+                if let Some(place) = place {
+                    crate::settings_window::open_place(cx.entity().downgrade(), place, cx);
+                }
+                return;
+            }
             Action::Tags(mode) => self.open_device_tags(mode, window, cx),
             #[cfg(feature = "cloud")]
             Action::ProviderSettings => {
@@ -387,6 +402,11 @@ impl SheprdWindow {
                 }
                 self.menu.page = Some(Page::ForwardPort);
             }
+            Action::Remove if matches!(&self.menu.host, Some(host) if host.saved == Saved::Wsl) => {
+                if let Some(host) = self.menu.host.take() {
+                    self.ask_remove_wsl(host.target);
+                }
+            }
             Action::Remove => {
                 self.menu.page = Some(Page::RemoveDevice);
                 #[cfg(feature = "cloud")]
@@ -394,6 +414,16 @@ impl SheprdWindow {
             }
         }
         cx.notify();
+    }
+
+    /// Whose settings the endpoint `id` has: this computer's, or its host's.
+    pub(crate) fn settings_place(&self, id: &str) -> Option<crate::settings_window::Place> {
+        let endpoint = self.endpoints.iter().find(|endpoint| endpoint.id == id)?;
+        if endpoint.connection.target.is_remote() {
+            crate::settings_window::endpoint_place(endpoint)
+        } else {
+            Some(crate::settings_window::Place::Here)
+        }
     }
 
     /// Saves the other choice. The reload that follows the save applies it, in
@@ -514,8 +544,8 @@ impl SheprdWindow {
         // credential that only matters once the device is gone.
         let background = cx.background_executor().spawn(async move {
             match saved {
-                // Offers no Remove.
-                Saved::Local => Ok(Ok(())),
+                // Offers no Remove, or confirms it on a page of its own.
+                Saved::Local | Saved::Wsl => Ok(Ok(())),
                 Saved::Ssh { profile } => {
                     let _claim = setup::claim_saved(&target, &session)?;
                     setup::remove(&profile)?;
@@ -721,8 +751,8 @@ impl SheprdWindow {
 /// in the GUI's own list for a cloud device. Blocks; run on a worker.
 fn rename(saved: &Saved, label: &str) -> crate::Result<()> {
     match saved {
-        // Offers no Rename.
-        Saved::Local => Ok(()),
+        // Neither offers Rename.
+        Saved::Local | Saved::Wsl => Ok(()),
         Saved::Ssh { profile } => setup::rename(profile, label),
         #[cfg(feature = "cloud")]
         Saved::Cloud { provider, id } => Ok(crate::cloud::rename(*provider, id, label)?),
@@ -737,7 +767,8 @@ fn removal_note(host: &HostMenu) -> String {
         return note;
     }
     match host.saved {
-        Saved::Local => String::new(),
+        // A distribution has a confirmation of its own.
+        Saved::Local | Saved::Wsl => String::new(),
         Saved::Ssh { .. } => fl!(
             "host-menu-remove-ssh-note",
             device = host.label.as_str(),

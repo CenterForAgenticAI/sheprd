@@ -222,9 +222,12 @@ pub enum UiOp {
         name: String,
         action: McpAction,
     },
-    /// Settings pages and row IDs, or navigation to one page.
+    /// Settings pages and row IDs, or navigation to one page: of this
+    /// computer, or of `host`, a host's ID or label.
     Settings {
         page: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
     },
     /// Update persistent guidance; both absent clears it. A row ID opens its page.
     Guide {

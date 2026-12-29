@@ -13273,6 +13273,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "ed25519-dalek 2.2.0",
  "flate2",
  "futures-lite",
  "futures-util",
@@ -13296,7 +13297,6 @@ dependencies = [
  "qrcode",
  "quinn",
  "rcgen",
- "regex",
  "resvg 0.46.0",
  "roxmltree 0.21.2",
  "rustix",
@@ -13320,6 +13320,7 @@ dependencies = [
  "sheprd-relay",
  "sheprd-relay-agent",
  "sheprd-session",
+ "sheprd-share",
  "sheprd-share-viewer",
  "sheprd-terminal",
  "sheprd-tmux",
@@ -13346,6 +13347,7 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
@@ -13395,6 +13397,30 @@ dependencies = [
  "serde_json",
  "sheprd-backend",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sheprd-share"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "futures-lite",
+ "getrandom 0.4.3",
+ "p256 0.14.0",
+ "quinn",
+ "regex",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-chat-protocol",
+ "sheprd-client",
+ "sheprd-relay",
+ "sheprd-tunnel",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

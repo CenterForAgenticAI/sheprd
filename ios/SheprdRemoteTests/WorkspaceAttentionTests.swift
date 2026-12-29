@@ -35,7 +35,9 @@ final class WorkspaceAttentionTests: XCTestCase {
         {"id":"w","label":"app","cwd":"/tmp/app","chats":[
           {"pane":"ask","tab":"a","title":"Approve","status":"blocked","unread":true},
           {"pane":"reply","tab":"b","title":"Done","status":"done","unread":true},
-          {"pane":"read","tab":"c","title":"Seen","status":"done"}
+          {"pane":"read","tab":"c","title":"Seen","status":"done","label_target":"parent"},
+          {"pane":"worker","tab":"d","title":"Report","status":"done","managed":true,"creator":"parent","unread":true},
+          {"pane":"waiting","tab":"e","title":"Ask","status":"blocked","managed":true,"creator":"parent","unread":true}
         ],"terminals":[
           {"tab":"t","label":"Tests","zoomed":false,"panes":[{"pane":"p","focused":true}],
            "agent":{"name":"claude","status":"done","pane":"p","unread":true}}
@@ -46,7 +48,7 @@ final class WorkspaceAttentionTests: XCTestCase {
         let terminal = TerminalItem(computer: DemoData.laptop, workspace: workspace, terminal: try XCTUnwrap(workspace.terminals.first))
         let shown: Set<String> = [DemoData.studio.device, DemoData.laptop.device]
         let single = WorkspaceAttention(scope: .computer(DemoData.studio.device), shown: shown, chats: chats, agents: [terminal])
-        XCTAssertEqual(single.requests, [.chat(chats[0])])
+        XCTAssertEqual(single.requests, [.chat(chats[0]), .chat(chats[4])])
         XCTAssertEqual(single.replies, [.chat(chats[1])])
         let all = WorkspaceAttention(scope: .shown, shown: shown, chats: chats, agents: [terminal])
         XCTAssertEqual(all.replies, [.chat(chats[1]), .agent(terminal)])

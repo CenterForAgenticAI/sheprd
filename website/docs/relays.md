@@ -189,7 +189,7 @@ Building something other than Sheprd? [Start with the encrypted echo and client 
 
 ## Keeping it safe
 
-A relay is a blind pipe: it joins two encrypted streams and counts bytes. It holds no key that opens them, keeps no session state on disk, and its logs may show aggregate reasons and counts for busy dials, but no address, key, route, session id, or payload. Your computer's place on a relay is derived from a key only that computer holds, so no one else can take it over.
+A relay is a blind pipe: it joins two encrypted streams and counts bytes. It holds no key that opens them, keeps no session state on disk, and its logs may show aggregate reasons and counts for busy dials, but no address, key, route, session id, or payload. When it refuses a dial because your computer does not list the caller's key, it tells that computer alone, which logs the caller's name, or its key's fingerprint if it is unknown; the relay keeps no record of it. Your computer's place on a relay is derived from a key only that computer holds, so no one else can take it over.
 
 A relay needs no accounts and no setup to stay safe:
 

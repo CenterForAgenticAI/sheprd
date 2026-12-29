@@ -366,6 +366,30 @@ fn hidden_activity_bar_keeps_native_worktrees_toolbar() {
     );
 }
 
+/// The window says how wide its columns are only once it has drawn, and again
+/// only when that changes, so the layout starts from what it was last told.
+#[test]
+fn a_layout_starts_with_the_column_widths_it_last_had() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let sizes = Data::map([
+        ("activity_bar", 0_f64.into()),
+        ("header", 34_f64.into()),
+        ("left", 345_f64.into()),
+        ("status_bar", 24_f64.into()),
+    ]);
+    workspace.send("shell", "shell", sizes);
+    workspace.flush();
+    workspace.reload();
+    let state = workspace
+        .shell()
+        .state()
+        .and_then(Result::ok)
+        .unwrap_or_else(|| panic!("missing shell state"));
+    assert_eq!(state.get("activity_bar").and_then(Data::as_f64), Some(0.));
+    assert_eq!(state.get("left").and_then(Data::as_f64), Some(345.));
+}
+
 /// Published `sidebar_header` translations override the English fallback text
 /// in the title, popover options, and tooltips.
 #[test]

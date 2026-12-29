@@ -141,6 +141,8 @@ pub struct StepContext<'a> {
     /// The head commit of the pull request a person started the run for,
     /// as it was when the pass began; `None` when nobody picked one.
     pub picked: Option<&'a str>,
+    /// The person started the run themselves.
+    pub by_hand: bool,
     pub now: fn() -> i64,
 }
 
@@ -186,6 +188,7 @@ pub fn execute(
         reserve_agent: context.reserve_agent,
         pr: context.pr,
         picked: context.picked,
+        by_hand: context.by_hand,
         now: context.now,
     };
     let until = Until {

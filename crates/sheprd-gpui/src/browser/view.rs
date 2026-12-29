@@ -54,6 +54,9 @@ pub(crate) struct Browser {
     /// Where each group drew last frame, so a carried tab knows the group
     /// it is over.
     pub(crate) group_bounds: std::rc::Rc<std::cell::RefCell<HashMap<GroupId, Bounds<Pixels>>>>,
+    /// Where the leftmost strip drew the window's controls this frame, for
+    /// the stepped card to step around.
+    pub(crate) card_controls: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Each group's address field, and the tab whose address it last showed.
     pub(super) addresses: HashMap<GroupId, (Entity<SearchInput>, Option<TabId>)>,
     /// The group whose "+" asked for a new Herdr tab, which it picks once
@@ -134,6 +137,7 @@ impl Browser {
             closing: None,
             undo: Default::default(),
             group_bounds: Default::default(),
+            card_controls: Default::default(),
             addresses: HashMap::new(),
             new_tab_group: None,
             terminals: Default::default(),
@@ -442,6 +446,7 @@ impl SheprdWindow {
                         Store::update(cx, |store| store.visited(id, Some(location), None));
                     }
                     self.page_loaded(id);
+                    self.browser.pages.script(id, super::FORGET_SIGN_IN);
                     self.browser.pages.script(id, &super::favicon::script());
                 }
                 // A chat's page has no tab to show an icon on or notes.

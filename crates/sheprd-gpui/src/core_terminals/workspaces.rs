@@ -661,6 +661,18 @@ impl SheprdWindow {
     ) {
         self.forget_kept_removal(scope, id);
         let host = Host::of(scope);
+        let folder = cx
+            .try_global::<Store>()
+            .and_then(|store| store.kept_workspace(scope, id))
+            .map(|workspace| workspace.cwd.clone());
+        // The space is this app's own, so its host is known, also when the
+        // Herdr daemon beside it is behind a socket given by path.
+        if let Some(folder) = folder
+            && let Some(route) = self.core_chat_route(&host)
+        {
+            let open = self.open_folders(&route, id, cx);
+            self.chats.space_left(&route, &folder, Some(id), &open);
+        }
         let tabs = Store::update(cx, |store| store.forget_kept(scope, id));
         let closed: Vec<String> = tabs.iter().map(|tab| tab.id.to_string()).collect();
         crate::notification_mutes::Mutes::update(cx, |mutes| {

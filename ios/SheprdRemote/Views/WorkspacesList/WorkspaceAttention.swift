@@ -16,10 +16,11 @@ struct WorkspaceAttention {
         func includes(_ device: String) -> Bool {
             shown.contains(device) && (scope == .shown || scope == .computer(device))
         }
+        let nested = Set(chats.nested().flatMap { $0.workers.map(\.key) })
         for item in chats where includes(item.computer.device) {
             if item.needsYou {
                 requests.append(.chat(item))
-            } else if item.unread && item.inboxFolder == .active {
+            } else if item.unread && item.inboxFolder == .active && !nested.contains(item.key) {
                 replies.append(.chat(item))
             }
         }

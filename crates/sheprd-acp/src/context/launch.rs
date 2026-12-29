@@ -88,8 +88,8 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          brief, or run `{sheprd} chat push off --pane PANE` for a running chat with desktop confirmation. This also mutes \
          questions and errors, so watch for those yourself. Use `on` to restore alerts.\n\
          A chat you start on this computer with a prompt wakes this chat with one when it \
-         finishes, fails, is stopped, or waits for the person: do not poll it, end your turn \
-         when nothing else is left to do. When its report needs nothing more from you, say so \
+         finishes, fails, is stopped or closed, or waits for the person: do not poll it, end \
+         your turn when nothing else is left to do. When its report needs nothing more from you, say so \
          in a line. To correct it or give it more to do, while it works or after, run \
          `{sheprd} chat message --pane PANE --prompt TEXT` with the pane its report or `{sheprd} \
          chat` names, rather than starting another; it wakes this chat again when done.\n\

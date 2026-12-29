@@ -1095,7 +1095,8 @@ reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
 
-On iOS and Android, tap **+** to browse Commands, Shortcuts and Skills.
+On iOS and Android, tap **+** to browse Commands, Shortcuts, Skills and,
+in a chat, [Suggestions](#suggested-next-message).
 The sheet remembers the last tab. Search matches names and descriptions.
 In a chat, tap a shortcut to send it immediately when the composer is empty.
 If you already have text, photos or context, the shortcut joins the draft.
@@ -1497,6 +1498,16 @@ press Enter for the first match to put it in the composer. You can edit it
 before sending. Escape closes the picker. The [command line](cli.md) lists
 the same suggestions with `sheprd chat suggestions`.
 
+On iPhone, iPad and Android, the **+** sheet of a chat has a **Suggestions**
+tab with up to 100 suggestions from the loaded messages, also after ✕ or a
+tap put them away. **Suggested now** holds what the chat offers at the moment,
+the computer's live suggestions and any the card had no room for included.
+With an empty composer, a tap sends one, or runs its command, as a tap on the
+card does. **Earlier in this chat** lists older ones, newest reply first. A
+tap puts one in the composer to check, as it may no longer apply. With a
+draft, any of them goes on a new line after it. While a turn runs, every
+suggestion counts as earlier.
+
 A client that shows the suggestions sets `suggests` in each prompt's origin,
 and only then does the agent's note ask for the lines ([What the agent is
 told](#what-the-agent-is-told)). A finished turn's push carries this turn's
@@ -1794,6 +1805,30 @@ label names it by its first prompt and opens nothing. A link saved by an older
 version has no thread, so it cannot follow a creator resumed before the worker
 next starts.
 Sheprd never infers a parent from the brief text or the focused tab.
+
+On iOS and Android, Home lists a chat another chat's agent started with a
+brief as a line under that chat, with a connector, its title, and a short
+status. **Reported** means it finished and its caller has the answer. These
+lines have no unread mark and count for nothing in the unread badge or the
+section's count, nor on the app's badge unless they need an answer. Mark All
+Read skips nested replies. Account groups chats within each inbox folder, so
+an active worker still counts when its caller is snoozed or settled.
+Past three they fold into **2 more**. A chat at rest while
+its agents work says **Waiting on 2 agents**. An agent's question still shows
+in full under its caller, which moves to Needs you with it and stays listed
+under Unread Only. Tap a line to open that chat. On Android, long-press it
+for the chat menu, including Select and Summarize. A new line slides out
+from under its caller, and a closed one
+goes back, unless motion is reduced.
+
+A chat gets a row of its own once you or a guest prompt it, when it is
+starred, and while its caller is closed or filtered out of the list. The
+computer decides who wrote the prompts (`managed` in a chat's home row), so
+one running an older Sheprd lists every chat on its own. Sheprd remembers
+when only agents and automatic updates wrote the earlier prompts, even
+after the chat drops old messages or brief markers. If that history was
+already missing on upgrade, the chat can keep a separate row. An agent started
+with `worktree create --agent --prompt` also keeps its own row.
 
 On iOS, a chat and its delegated workers share a progress count. By default
 all concurrent work on a computer shares one Live Activity. In Settings >

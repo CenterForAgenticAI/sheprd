@@ -41,7 +41,11 @@ fn a_child_in_another_space_updates_only_its_parent() {
     let mut state = crate::web::tests::state_with(dir.path(), hub);
     Arc::get_mut(&mut state).unwrap().apns = Delivery::new(true).unwrap();
     let mut live = LiveActivities::default();
-    let turn = Some(Turn { started_ms: 1000 });
+    let turn = Some(Turn {
+        started_ms: 1000,
+        automated: false,
+        answered: false,
+    });
     live.change(
         &state,
         "parent",
@@ -121,7 +125,11 @@ fn a_reserved_worker_and_its_native_calls_outlive_the_coordinator_turn() {
 
     let mut live = LiveActivities::default();
     let mut root = Transcript::new("Codex");
-    let turn = Some(Turn { started_ms: 1000 });
+    let turn = Some(Turn {
+        started_ms: 1000,
+        automated: false,
+        answered: false,
+    });
     live.change(&state, "parent", &root, &Change::Turn { turn });
     root.turn = turn;
     let mut worker = Activity {

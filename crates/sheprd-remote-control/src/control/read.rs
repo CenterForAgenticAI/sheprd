@@ -77,7 +77,7 @@ pub struct Unread {
     /// Agents waiting for input, even when the desktop has no transcript.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub requests: BTreeSet<String>,
-    /// Unread replies omitted from the phone badge (settled or snoozed).
+    /// Unread replies omitted from the phone badge (settled, snoozed or nested).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub deferred: BTreeSet<String>,
 }

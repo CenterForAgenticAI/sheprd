@@ -8,6 +8,7 @@
 //! uses GPUI RGB colors, strict bounded reads, and targeted optimistic saves.
 // i18n: migrated
 
+mod host_file;
 #[path = "herdr_settings/palette.rs"]
 mod palette;
 #[path = "herdr_settings/persistence.rs"]
@@ -23,6 +24,7 @@ mod tests;
 
 pub(crate) use crate::config::ClipboardToastPosition as ClipboardPosition;
 use gpui::Modifiers;
+pub(crate) use host_file::HostFile;
 pub(crate) use remote::RemotePaneHistory;
 use serde::{Deserialize, Deserializer};
 use sheprd_client::protocol::AgentStatus;
@@ -64,7 +66,6 @@ pub(crate) enum Error {
     Parse(#[from] toml::de::Error),
     #[error("cannot edit shared Herdr TOML")]
     Edit(#[from] toml_edit::TomlError),
-    #[cfg(unix)]
     #[error("shared Herdr config changed; reload before saving")]
     Conflict,
     #[cfg(unix)]
@@ -89,17 +90,21 @@ pub(crate) enum Error {
     Table(&'static str),
     #[error("invalid sidebar token")]
     SidebarToken(#[from] crate::config::SidebarConfigError),
-    #[error("could not reach the host's Herdr config")]
+    #[error("could not reach the host's settings")]
     Remote(#[source] sheprd_client::Error),
-    #[error("the host's Herdr config changed; reload before saving")]
+    #[error("the host's settings changed; reload before saving")]
     RemoteConflict,
-    #[error("the host's Herdr config is not a regular file; symlink targets are refused")]
+    #[error(
+        "the host's settings file is not a regular file, or is reached through a link that cannot be followed"
+    )]
     RemoteUnsafePath,
-    #[error("the host's Herdr config exceeds the 64 KiB limit for remote edits")]
+    #[error("the host's settings file exceeds the 64 KiB limit for remote edits")]
     RemoteTooLarge,
-    #[error("the host's Herdr config is not UTF-8")]
+    #[error("the host's settings file is not UTF-8")]
     RemoteUtf8(#[source] std::string::FromUtf8Error),
-    #[error("unexpected output reading the host's Herdr config")]
+    #[error("the host's settings are from an older Sheprd; open Sheprd there once to update them")]
+    RemoteOutdated,
+    #[error("unexpected output reading the host's settings")]
     RemoteOutput,
     #[cfg(unix)]
     #[error("could not remove shared config temporary file: {cleanup}")]

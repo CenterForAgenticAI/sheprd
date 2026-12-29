@@ -150,7 +150,7 @@ impl SettingsWindow {
                                                 .border_2()
                                                 .border_color(rgb(if draft || saved { this.theme.primary() } else { this.theme.active }))
                                                 .when(this.themes.selected == Some(index), |el| el.bg(rgb(this.theme.active)))
-                                                 .when(choice.scope.editable(), |el| el.cursor_pointer())
+                                                 .when(this.can_edit(choice.scope), |el| el.cursor_pointer())
                                                 .hover(|el| el.bg(rgb(this.theme.active)))
                                                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                                                     // Leaving is handled by the grid, so moving between

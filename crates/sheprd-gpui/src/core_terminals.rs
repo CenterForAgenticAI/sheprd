@@ -55,6 +55,7 @@ mod selection;
 mod session;
 mod sheprd_hub;
 mod sidebar;
+mod space_left;
 mod spaces;
 mod split;
 mod start;

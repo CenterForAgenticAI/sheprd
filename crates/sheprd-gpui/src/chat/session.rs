@@ -563,7 +563,10 @@ impl Session {
     /// Applies one message, returning whether anything shown changed. An
     /// error ends the connection; the session keeps what it had.
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
-        let previous = self.transcript.turn;
+        // By its start: a turn the person joins or answers in changes, and
+        // is still the same one.
+        let started = |turn: Option<sheprd_chat_protocol::Turn>| turn.map(|turn| turn.started_ms);
+        let previous = started(self.transcript.turn);
         let epoch = self.cursor.map(|cursor| cursor.epoch);
         let changed = self.apply(message)?;
         if changed {
@@ -571,7 +574,7 @@ impl Session {
             // avoids attributing changes to later steering or imported history.
             if self.cursor.map(|cursor| cursor.epoch) != epoch {
                 self.turn_prompt = None;
-            } else if self.transcript.turn != previous {
+            } else if started(self.transcript.turn) != previous {
                 use sheprd_chat_protocol::EntryKind;
                 self.turn_prompt = self.transcript.turn.and_then(|_| {
                     self.transcript
