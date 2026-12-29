@@ -77,14 +77,8 @@ fn only_a_turn_that_gets_them_ready_is_cancelled() {
     assert!(!holds_turn(&idle));
 }
 
-#[test]
-fn it_was_heard_once_a_prompt_of_it_reached_the_agent() {
-    let text = prompt(&own());
-    assert!(!heard(&running(&["Also rename it"])));
-    assert!(heard(&running(&[&text, "Also rename it"])));
-    assert!(heard(&running(&[&format!("{text} Also rename it")])));
-    let mut transcript = running(&["Also rename it"]);
-    transcript.queued = vec![sheprd_chat_protocol::Queued {
+fn queued(text: String) -> sheprd_chat_protocol::Queued {
+    sheprd_chat_protocol::Queued {
         edit_token: None,
         attachments: Vec::new(),
         guest: None,
@@ -92,7 +86,29 @@ fn it_was_heard_once_a_prompt_of_it_reached_the_agent() {
         id: sheprd_chat_protocol::CommandId::random(),
         steered: false,
         text,
-    }];
+    }
+}
+
+#[test]
+fn stop_preserves_other_work_steered_into_the_turn_before_it_is_confirmed() {
+    let text = prompt(&own());
+    let mut transcript = running(&[&text]);
+    transcript.queued.push(queued("Also rename it".into()));
+    assert!(holds_turn(&transcript), "waiting for a separate turn");
+    transcript.queued[0].steered = true;
+    assert!(!holds_turn(&transcript), "already sent into this turn");
+    transcript.queued[0].text = text;
+    assert!(holds_turn(&transcript), "only PR work was sent");
+}
+
+#[test]
+fn it_was_heard_once_a_prompt_of_it_reached_the_agent() {
+    let text = prompt(&own());
+    assert!(!heard(&running(&["Also rename it"])));
+    assert!(heard(&running(&[&text, "Also rename it"])));
+    assert!(heard(&running(&[&format!("{text} Also rename it")])));
+    let mut transcript = running(&["Also rename it"]);
+    transcript.queued.push(queued(text));
     assert!(!heard(&transcript), "still queued");
     transcript.queued[0].steered = true;
     assert!(heard(&transcript));

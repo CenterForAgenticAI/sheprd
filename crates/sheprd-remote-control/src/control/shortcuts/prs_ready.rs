@@ -94,6 +94,10 @@ pub fn holds_turn(transcript: &Transcript) -> bool {
     if transcript.turn.is_none() {
         return false;
     }
+    let pr_work = |text: &str| starts(text) || only_news(text);
+    // A prompt sent into the turn stays in the queue until the agent takes
+    // it. Cancelling now would put that prompt on hold too.
+    let mut pending = transcript.queued.iter().filter(|queued| queued.steered);
     let mut asked = transcript
         .entries
         .iter()
@@ -105,7 +109,8 @@ pub fn holds_turn(transcript: &Transcript) -> bool {
         })
         .peekable();
     asked.peek().is_some()
-        && asked.all(|(text, files)| files == 0 && (starts(text) || only_news(text)))
+        && asked.all(|(text, files)| files == 0 && pr_work(text))
+        && pending.all(|queued| queued.attachments.is_empty() && pr_work(&queued.text))
 }
 
 #[cfg(test)]
