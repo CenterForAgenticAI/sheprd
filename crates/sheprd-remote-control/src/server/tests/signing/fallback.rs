@@ -203,3 +203,26 @@ async fn a_key_kept_elsewhere_leaves_commits_unsigned() {
         }
     }
 }
+
+/// Sheprd's wish to have every commit signed gives way to a repository that
+/// says not to, which no device is asked about either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_that_declines_signatures_gets_none() {
+    let computer = Computer::new();
+    computer.enroll().await;
+    computer.text(&["config", "commit.gpgSign", "no"]);
+    computer.text(&["config", "user.signingKey", "key::ssh-x AAAA"]);
+    let ours = format!("{} 'commit.gpgSign=true'", computer.without_key());
+    let commit = computer
+        .git(&["commit", "-q", "-m", "feat: one"])
+        .env("SHEPRD_SIGNING_CONFIG", &ours)
+        .env("GIT_CONFIG_PARAMETERS", &ours)
+        .spawn()
+        .unwrap();
+    let output = tokio::time::timeout(std::time::Duration::from_secs(20), finish(commit))
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let commit = computer.text(&["cat-file", "commit", "HEAD"]);
+    assert!(!commit.contains("gpgsig"), "{commit}");
+}

@@ -266,7 +266,8 @@ copy.
   without a TPM uses the desktop keyring that already holds Sheprd's sign-ins
   (Secret Service: GNOME Keyring, KWallet, KeePassXC) if it is unlocked. That
   one stays locked after a restart until the person logs in there with their
-  password, and nothing asks them for it, so commits meanwhile go unsigned. A
+  password, and nothing asks them for it, so commits meanwhile go unsigned; so
+  does a commit on a Mac whose Keychain is locked. A
   keyring with an empty password protects nothing, which Sheprd cannot tell.
   The app keeps the original, and each computer seals its own copy
   (`sheprd_remote_control::control::commit_key`). `STATE_DIR/signing/agent.json`
@@ -284,7 +285,8 @@ copy.
 - **Used** by the same helper, in its own memory, before any device is asked,
   in Sheprd's chats. On Linux the TPM takes about a second for each commit.
   Where the person's Git settings do not say whether to sign commits, the
-  chat's environment turns it on. Windows hosts do not sign.
+  chat's environment turns it on; a repository that says not to still gets
+  unsigned commits. Windows hosts do not sign.
 - **Where it cannot be kept,** such as a cloud machine with neither, an
   enrolled device is asked as before; without one the commit goes unsigned at
   once, and the chat's instructions have the agent say so and ask whether to

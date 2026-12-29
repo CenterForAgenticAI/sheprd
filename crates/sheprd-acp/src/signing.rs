@@ -106,7 +106,8 @@ impl Signing {
 
     /// Has every commit signed with the agents' key, unless the person's
     /// Git settings, as read in `cwd`, already say whether to. A new host
-    /// has none, and its commits would otherwise go unsigned.
+    /// has none, and its commits would otherwise go unsigned. In another
+    /// repository the chat enters, the helper heeds a setting against it.
     pub(crate) fn every_commit(mut self, cwd: &Path, given: Option<&str>) -> Self {
         let mut git = sheprd_client::new_command("git");
         git.args(["config", "--get", "commit.gpgSign"])

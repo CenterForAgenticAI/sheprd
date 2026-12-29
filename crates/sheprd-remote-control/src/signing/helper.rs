@@ -137,6 +137,12 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
     // signs only what it can describe.
     let signable = Signable::parse(&object).ok_or(Error::Refused)?;
     let tag = matches!(signable.kind, control::signing::object::Kind::Tag { .. });
+    // Sheprd's setting covers every repository the chat enters, and Git puts
+    // it before the one a repository made for itself.
+    if !tag && own::never_asked() && own::declined() {
+        fs::write(signature_file(buffer), "")?;
+        return Ok(0);
+    }
     // The agents' own key signs at once and asks nobody.
     let ours = agents_key(&object);
     if let Agents::Signed(signature) = ours {

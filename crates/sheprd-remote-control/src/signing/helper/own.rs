@@ -68,6 +68,12 @@ pub(super) fn never_asked() -> bool {
     std::env::var(CONFIG_ENV).is_ok_and(|ours| ours.contains("commit.gpgSign="))
 }
 
+/// Whether the person's settings for this repository say not to sign commits.
+pub(super) fn declined() -> bool {
+    let args = ["config", "--type=bool", "--get", "commit.gpgSign"];
+    output(command("git").args(args)).as_deref() == Some("false")
+}
+
 /// Signs `buffer` as Git would have without Sheprd.
 pub(super) fn sign(args: &[OsString], buffer: &Path, object: &[u8]) -> Result<u8, Error> {
     let key = config("user.signingKey");
