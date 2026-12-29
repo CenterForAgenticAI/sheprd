@@ -205,7 +205,7 @@ fn only_a_read_someone_asked_for_downloads_missing_objects() {
     let into = clone.display().to_string();
     let partial = ["clone", "--no-checkout", "--filter=blob:none", &url, &into];
     // Not through `git`, whose time limit a clone can pass on a busy machine.
-    let cloned = std::process::Command::new("git")
+    let cloned = sheprd_client::new_command("git")
         .args(partial)
         .output()
         .unwrap();
