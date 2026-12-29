@@ -190,8 +190,9 @@ pub(crate) fn read(cwd: &Path) -> Option<Checkout> {
 }
 
 /// The repository of the remote `branch` tracks. `origin` and `upstream`
-/// were read already; another remote costs one more Git call. A branch
-/// tracking a local one (`.`) tracks no repository.
+/// were read already; another remote costs one more Git call, unless it is a
+/// URL itself, as `git push -u URL` saves it. A branch tracking a local one
+/// (`.`) tracks no repository.
 fn tracked(cwd: &Path, branch: &str, checkout: &Checkout) -> Option<Repository> {
     let remote = git(
         cwd,
@@ -199,6 +200,10 @@ fn tracked(cwd: &Path, branch: &str, checkout: &Checkout) -> Option<Repository> 
     )
     .ok()?;
     let remote = remote.trim();
+    // Before the limit on names: a URL holding a token is often longer.
+    if let Some(repository) = remote::parse(remote) {
+        return Some(repository);
+    }
     match remote {
         "origin" => checkout.origin.clone(),
         "upstream" => checkout.upstream.clone(),

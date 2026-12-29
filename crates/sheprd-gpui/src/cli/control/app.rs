@@ -4,6 +4,7 @@ use sheprd_control_protocol::protocol::app::TraceFilter;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppCommand {
+    Start,
     Focus,
     Hide,
     Quit,
@@ -52,9 +53,10 @@ pub enum UiCommand {
 pub(super) fn app(args: &mut Args) -> Result<AppCommand, CliError> {
     let verb = args.verb().ok_or(CliError::MissingArgument {
         command: "app",
-        what: "focus|hide|quit",
+        what: "start|focus|hide|quit",
     })?;
     Ok(match verb.to_str() {
+        Some("start") => AppCommand::Start,
         Some("focus") => AppCommand::Focus,
         Some("hide") => AppCommand::Hide,
         Some("quit") => AppCommand::Quit,

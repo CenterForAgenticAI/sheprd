@@ -51,6 +51,25 @@ fn the_excerpt_keeps_what_was_said_oldest_first() {
 }
 
 #[test]
+fn the_excerpt_leaves_out_the_names_of_files() {
+    let mut chat = Transcript::new("Claude");
+    chat.entries = vec![
+        user(1, "\u{1f4ce} a.png"),
+        user(2, "Fix [b.png] now\n\u{1f4ce} b.png"),
+    ];
+    for entry in &mut chat.entries {
+        if let EntryKind::User { files, .. } = &mut entry.kind {
+            *files = 1;
+        }
+    }
+    chat.entries.push(user(3, "\u{1f4ce} Fix the button"));
+    assert_eq!(
+        transcript(&chat),
+        "Person: Fix now\n\nPerson: \u{1f4ce} Fix the button"
+    );
+}
+
+#[test]
 fn the_excerpt_keeps_the_end_of_a_long_chat() {
     let mut chat = Transcript::new("Claude");
     chat.entries = (1..=40)

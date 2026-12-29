@@ -229,6 +229,8 @@ impl SheprdWindow {
         for pane in self.chats.panes_mut() {
             use sheprd_client::protocol::AgentStatus;
             pane.sync_pods(self.config.features.virtual_pods);
+            let engaged = window.is_window_active() && pane.focused_handle(window, cx).is_some();
+            pane.sync_idle(self.config.chat.sleep_after, engaged);
             let status = match self.live.agent_status(&pane.target.pane_id) {
                 Some(AgentStatus::Idle | AgentStatus::Done) => Status::Idle,
                 Some(AgentStatus::Working | AgentStatus::Blocked) => Status::Working,

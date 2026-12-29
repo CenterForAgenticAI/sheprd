@@ -9,6 +9,7 @@ fn a_chat_pane_reads_as_one_line() {
         pane_id: "w1:p1".into(),
         agent: "Claude".into(),
         status: "working".into(),
+        asleep: false,
         attached: true,
         shown: true,
         permissions: 1,
@@ -22,6 +23,9 @@ fn a_chat_pane_reads_as_one_line() {
         chat::describe(&chat),
         "w1:p1  Claude  working  chat view  1 waiting for permission  2 queued"
     );
+    chat.asleep = true;
+    assert!(chat::describe(&chat).starts_with("w1:p1  Claude  frozen  chat view"));
+    chat.asleep = false;
     chat.creator_pane_id = Some("core:t7".into());
     assert!(chat::describe(&chat).ends_with("created by core:t7"));
     chat.creator_pane_id = None;

@@ -212,7 +212,8 @@ Options:
 
 Idle chats on Linux:
   SHEPRD_CHAT_HIBERNATE_MINUTES sets the idle time before a saved native
-  Claude or Codex agent sleeps (default 30, 0 disables). A prompt wakes it.
+  Claude or Codex agent sleeps (default 30, 0 disables), in place of the
+  attached app's setting. Returning to the chat or a prompt wakes it.
 
 Keys:
   Enter          Send the prompt, or queue it while the agent works

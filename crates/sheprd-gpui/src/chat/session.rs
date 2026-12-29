@@ -3,6 +3,7 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+mod idle;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -63,6 +64,8 @@ pub(crate) enum HistoryState {
 pub(crate) struct Session {
     /// Recent command acknowledgements, bounded by [`MAX_ACKS`].
     acks: VecDeque<(CommandId, Option<Rejection>)>,
+    /// Whether this connection has brought the transcript up to date.
+    pub(super) catch_up: super::catch_up::CatchUp,
     /// The agent the program greeted with, until a transcript names one.
     agent: String,
     /// An empty replay or agent restart must not turn a conversation back
@@ -91,7 +94,9 @@ pub(crate) struct Session {
     pending: Vec<Pending>,
     // Connection preferences must never enter the reconnect resend queue.
     pods: bool,
-    pod_updates: Vec<CommandId>,
+    idle: idle::Idle,
+    /// Commands sent for the app itself, whose refusal is not shown.
+    quiet: Vec<CommandId>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
@@ -123,22 +128,18 @@ impl Session {
     /// A new connection: it must greet before anything else counts.
     pub(crate) fn begin(&mut self) {
         self.welcomed = false;
+        self.catch_up = Default::default();
         self.pods = false;
-        self.pod_updates.clear();
+        self.idle.begin();
+        self.quiet.clear();
     }
 
     pub(super) fn sync_pods(&mut self, on: bool, send: impl FnOnce(ClientMessage) -> Result<()>) {
         if on == self.pods || !self.live() || self.transcript.read_only {
             return;
         }
-        let id = CommandId::random();
-        let command = Command::SetVirtualPods { on };
-        if send(ClientMessage::Command { command, id }).is_ok() {
+        if self.send_quietly(Command::SetVirtualPods { on }, send) {
             self.pods = on;
-            if self.pod_updates.len() >= MAX_PENDING {
-                self.pod_updates.remove(0);
-            }
-            self.pod_updates.push(id);
         }
     }
 
@@ -613,6 +614,7 @@ impl Session {
                 let preserved = self.preserve_loaded_history(cursor, &mut transcript);
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
+                self.catch_up = super::catch_up::CatchUp::Current;
                 self.revisions.clear();
                 self.snapshots += 1;
                 self.summary_revision += 1;
@@ -700,6 +702,7 @@ impl Session {
                     self.history_state = HistoryState::Available;
                 }
                 self.cursor = Some(delta.cursor);
+                self.catch_up = super::catch_up::CatchUp::Current;
                 Ok(true)
             }
             ServerMessage::Change { change, cursor } => {
@@ -781,10 +784,14 @@ impl Session {
             } => Ok(self.tab_sources.receive(id, tab, hash, source)),
             ServerMessage::Outline { id, turns, gap } => Ok(self.outline.receive(id, turns, gap)),
             ServerMessage::Ack { id, rejected } => {
+                if self.catch_up.answered(id) {
+                    return Ok(false);
+                }
                 // A previous-version host can decline the optional feature
                 // without showing a rejection for the user's last prompt.
-                if let Some(index) = self.pod_updates.iter().position(|pending| *pending == id) {
-                    self.pod_updates.swap_remove(index);
+                if let Some(index) = self.quiet.iter().position(|pending| *pending == id) {
+                    self.quiet.swap_remove(index);
+                    self.idle.answered(id);
                     return Ok(false);
                 }
                 if self.outline.refused(id) {

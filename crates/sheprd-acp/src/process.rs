@@ -87,6 +87,7 @@ pub(crate) fn spawn(
         // The terminal's resume token is this chat's: an agent reporting its
         // own resume would replace the chat with its terminal interface.
         .env_remove(crate::resume::TOKEN_ENV)
+        .env_remove(crate::successor::HANDOVER_ENV)
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
