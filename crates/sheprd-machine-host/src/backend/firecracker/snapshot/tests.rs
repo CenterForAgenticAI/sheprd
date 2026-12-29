@@ -109,12 +109,21 @@ fn only_a_complete_unchanged_template_matches() {
     publish(dir, &key).unwrap();
     assert!(matches_cache(dir, &key));
     assert!(!matches_cache(dir, &Sha256::new_with_prefix(b"other")));
-    fs::remove_file(dir.join("memory")).unwrap();
+    // Keep the original inode allocated. An unlink followed by a create
+    // can reuse both the inode and ctime within one filesystem clock tick.
+    let memory = dir.join("memory");
+    fs::rename(&memory, dir.join("old-memory")).unwrap();
     assert!(!matches_cache(dir, &key));
-    std::os::unix::fs::symlink(dir.join("state"), dir.join("memory")).unwrap();
+    std::os::unix::fs::symlink(dir.join("state"), &memory).unwrap();
     assert!(!matches_cache(dir, &key));
-    fs::remove_file(dir.join("memory")).unwrap();
-    fs::write(dir.join("memory"), "placeholder").unwrap();
+    fs::remove_file(&memory).unwrap();
+    fs::write(&memory, "placeholder").unwrap();
+    fs::set_permissions(&memory, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(
+        signature(dir, &key).is_err(),
+        "writable memory must be refused"
+    );
+    fs::set_permissions(&memory, fs::Permissions::from_mode(0o400)).unwrap();
     assert!(!matches_cache(dir, &key));
 }
 

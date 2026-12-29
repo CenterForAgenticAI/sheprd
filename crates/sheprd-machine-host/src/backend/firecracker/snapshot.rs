@@ -23,6 +23,7 @@ const INIT: &[u8] = include_bytes!("../../../../../linux/sheprd-machine-agent/sa
 const READY: &str = "sheprd-template-ready-v1";
 const RESTORE_PORT: u32 = 7472;
 const POLL: Duration = Duration::from_millis(5);
+const READ_ONLY: [&str; 3] = ["memory", "state", "init.tar"];
 
 pub(super) fn enabled(settings: &Settings) -> bool {
     // Bound full snapshot size, including on hosts with very large guests.
@@ -114,15 +115,20 @@ fn cache_key(
         hash.update(len.to_le_bytes());
     }
     for path in [program, blank.kernel, blank.base] {
-        fingerprint(&mut hash, path)?;
+        fingerprint(&mut hash, path, false)?;
     }
     Ok(hash)
 }
 
-fn fingerprint(hash: &mut Sha256, path: &Path) -> io::Result<()> {
+fn fingerprint(hash: &mut Sha256, path: &Path, require_read_only: bool) -> io::Result<()> {
     let file = fs::symlink_metadata(path)?;
     if !file.is_file() {
         return Err(io::Error::other("expected regular template file"));
+    }
+    // An immediate replacement may reuse both the inode and change time.
+    // Check the permissions set by publish independently of the signature.
+    if require_read_only && !file.permissions().readonly() {
+        return Err(io::Error::other("expected read-only template file"));
     }
     for value in [file.dev(), file.ino(), file.len()] {
         hash.update(value.to_le_bytes());
@@ -135,7 +141,7 @@ fn fingerprint(hash: &mut Sha256, path: &Path) -> io::Result<()> {
 fn signature(dir: &Path, key: &Sha256) -> io::Result<[u8; 32]> {
     let mut hash = key.clone();
     for file in ["init.tar", "blank.img", "state", "memory"] {
-        fingerprint(&mut hash, &dir.join(file))?;
+        fingerprint(&mut hash, &dir.join(file), READ_ONLY.contains(&file))?;
     }
     Ok(hash.finalize().into())
 }
@@ -188,7 +194,7 @@ fn placeholders(blank: &config::Disks<'_>, lengths: [u64; 2]) -> io::Result<()> 
 }
 
 fn publish(dir: &Path, key: &Sha256) -> io::Result<()> {
-    for name in ["memory", "state", "init.tar"] {
+    for name in READ_ONLY {
         fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o400))?;
     }
     let sig = signature(dir, key)?;
