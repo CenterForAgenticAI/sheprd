@@ -285,6 +285,36 @@ mod window {
         view.endpoints.push(endpoint);
     }
 
+    #[gpui::test]
+    fn a_pencil_alone_keeps_this_computers_pr_lookups(cx: &mut TestAppContext) {
+        use sheprd_remote_control::control::pull_requests::UncommittedCheckout;
+        let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                studio(view);
+                let mut shown = report("layout-test");
+                let entry = shown.entries.remove(0);
+                shown.uncommitted.push(UncommittedCheckout {
+                    workspace_id: entry.workspace_id,
+                    cwd: entry.cwd,
+                    branch: entry.branch,
+                });
+                let mut hosts = HostPullRequests::default();
+                hosts.accept(STUDIO, Ok(Some(shown)), Instant::now());
+                cx.set_global(hosts);
+                assert!(!view.apply_reported_pull_requests(cx));
+                assert!(view.reported_pr_view(1).is_none());
+                let sessions = view.sessions(1);
+                let session = sessions.merged();
+                let child = session.workspace("w4").unwrap();
+                assert_eq!(
+                    view.uncommitted_source(1, cx).unwrap().of(child),
+                    Some(true)
+                );
+            })
+        });
+    }
+
     fn entry(workspace: &str, cwd: &str, branch: &str, url: &str) -> WorkspacePullRequest {
         WorkspacePullRequest {
             workspace_id: workspace.into(),

@@ -550,13 +550,8 @@ pub(crate) fn terminal_title(transcript: &Transcript) -> Option<String> {
                 if sheprd_chat_protocol::Automatic::of(text).is_none()
                     && !text.starts_with(sheprd_chat_protocol::WorkerMessage::HEADER) =>
             {
-                let body = assist::typed(text, *files);
-                let source = if body.trim().is_empty() {
-                    text.as_str()
-                } else {
-                    body
-                };
-                crate::herdr::naming::title(source).map(|title| crate::herdr::naming::label(&title))
+                let words = sheprd_chat_protocol::naming::without_files(text, *files);
+                crate::herdr::naming::title(&words).map(|title| crate::herdr::naming::label(&title))
             }
             _ => None,
         });

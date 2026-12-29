@@ -399,6 +399,8 @@ chat-file-copy = Копировать
 chat-file-copied = Файл скопирован
 chat-file-on-host = Файл на компьютере агента
 
+chat-gif-play = Воспроизвести GIF
+chat-gif-pause = Приостановить GIF
 chat-viewer-previous = Предыдущее
 chat-viewer-next = Следующее
 chat-viewer-copy = Копировать

@@ -182,7 +182,7 @@ struct CatalogControls: View {
                     line: UpdateLine(digest: .init(kind: .workers, mark: .note, text: "“Fix the parser” finished"), to: Self.sampleTime),
                     update: nil, text: "The whole text the agent gets.", opening: .constant(.closed))
             }
-            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A terminal runs the command shown, without the agent.") {
+            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A terminal runs a command, without the agent; hold to read it.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: "Run the tests", command: "just test", runs: true, send: {}, edit: {}, dismiss: {})

@@ -64,6 +64,8 @@ pub(crate) enum HistoryState {
 pub(crate) struct Session {
     /// Recent command acknowledgements, bounded by [`MAX_ACKS`].
     acks: VecDeque<(CommandId, Option<Rejection>)>,
+    /// Whether this connection has brought the transcript up to date.
+    pub(super) catch_up: super::catch_up::CatchUp,
     /// The agent the program greeted with, until a transcript names one.
     agent: String,
     /// An empty replay or agent restart must not turn a conversation back
@@ -124,6 +126,7 @@ impl Session {
     /// A new connection: it must greet before anything else counts.
     pub(crate) fn begin(&mut self) {
         self.welcomed = false;
+        self.catch_up = Default::default();
         self.pods = false;
         self.pod_updates.clear();
     }
@@ -614,6 +617,7 @@ impl Session {
                 let preserved = self.preserve_loaded_history(cursor, &mut transcript);
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
+                self.catch_up = super::catch_up::CatchUp::Current;
                 self.revisions.clear();
                 self.snapshots += 1;
                 self.summary_revision += 1;
@@ -701,6 +705,7 @@ impl Session {
                     self.history_state = HistoryState::Available;
                 }
                 self.cursor = Some(delta.cursor);
+                self.catch_up = super::catch_up::CatchUp::Current;
                 Ok(true)
             }
             ServerMessage::Change { change, cursor } => {
@@ -783,6 +788,9 @@ impl Session {
             } => Ok(self.tab_sources.receive(id, tab, hash, source)),
             ServerMessage::Outline { id, turns, gap } => Ok(self.outline.receive(id, turns, gap)),
             ServerMessage::Ack { id, rejected } => {
+                if self.catch_up.answered(id) {
+                    return Ok(false);
+                }
                 // A previous-version host can decline the optional feature
                 // without showing a rejection for the user's last prompt.
                 if let Some(index) = self.pod_updates.iter().position(|pending| *pending == id) {

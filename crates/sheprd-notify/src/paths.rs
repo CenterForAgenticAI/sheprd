@@ -54,6 +54,14 @@ impl Paths {
         sheprd_notify::presence::path(&self.state)
     }
 
+    pub fn running_lock(&self) -> PathBuf {
+        sheprd_notify::keep::lock_path(&self.state)
+    }
+
+    pub fn quit_mark(&self) -> PathBuf {
+        sheprd_notify::keep::quit_path(&self.state)
+    }
+
     pub fn mutes(&self) -> PathBuf {
         self.state.join(sheprd_notify::mutes::FILE)
     }

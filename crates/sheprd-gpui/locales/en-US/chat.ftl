@@ -421,6 +421,8 @@ chat-file-copy = Copy
 chat-file-copied = File copied
 chat-file-on-host = File on the agent’s computer
 
+chat-gif-play = Play GIF
+chat-gif-pause = Pause GIF
 chat-viewer-previous = Previous
 chat-viewer-next = Next
 chat-viewer-copy = Copy

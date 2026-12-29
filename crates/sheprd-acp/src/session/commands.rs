@@ -561,14 +561,13 @@ impl<R: FnMut(Update)> Session<R> {
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
             // Only the session knows which text came from the composer. For
-            // an attachment alone, use its display name, never its contents.
-            let typed = sheprd_chat_protocol::assist::typed(&shown, files);
-            let words = if typed.trim().is_empty() {
-                &shown
-            } else {
-                typed
-            };
-            if let Some(title) = crate::herdr::naming::title(words) {
+            // files alone, Codex's own history gets their names, never their
+            // contents. The sidebar leaves such a title out.
+            let title = crate::herdr::naming::title(&sheprd_chat_protocol::naming::without_files(
+                &shown, files,
+            ))
+            .or_else(|| crate::herdr::naming::title(&shown));
+            if let Some(title) = title {
                 let mut meta = serde_json::Map::new();
                 meta.insert(crate::codex::PROMPT_TITLE.to_owned(), title.into());
                 request.meta = Some(meta);
@@ -586,7 +585,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && !self.runs_command(&shown);
-            self.report_prompt(shown, guest.is_some());
+            self.report_prompt(&shown, files, guest.is_some());
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();
             }

@@ -49,6 +49,17 @@ fn a_request_reaches_the_ui_and_its_answer_reaches_the_caller() {
 }
 
 #[test]
+fn a_relayed_request_is_answered_until_its_caller_gives_up() {
+    let (incoming, answer) = Incoming::relayed(open("https://a.test/"));
+    assert!(incoming.is_live() && answer.poll().is_none());
+    incoming.respond(Response::done("ok"));
+    assert_eq!(answer.poll(), Some(Response::done("ok")));
+    let (incoming, answer) = Incoming::relayed(open("https://a.test/"));
+    drop(answer);
+    assert!(!incoming.is_live());
+}
+
+#[test]
 fn malformed_and_oversized_requests_are_answered_without_the_ui() {
     let address = address();
     let server = Server::bind(&address.path).unwrap();

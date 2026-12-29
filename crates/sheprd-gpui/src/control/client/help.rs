@@ -85,7 +85,7 @@ when no entries match."
         }
         "skill" => "sheprd skill\n    Print the agent skill describing these commands.",
         "app" => {
-            "sheprd app focus|hide|quit\n    Bring the app forward, hide it, or quit it. Quitting leaves Herdr\n    and its terminals running."
+            "sheprd app start\n    Start Sheprd on this computer's desktop unless it runs, also from SSH,\n    and wait up to 20 seconds for it to answer. Exits 1 when nobody is\n    signed in to a desktop.\nsheprd app focus|hide|quit\n    Bring the app forward, hide it, or quit it. Quitting leaves Herdr\n    and its terminals running, and `keep_running` does not undo it."
         }
         "open" => {
             "sheprd open DIR\n    Open the folder as Open Project in the command palette does: focus its\n    workspace, or start one there, and bring the window forward. DIR must\n    be an existing folder. With no Sheprd running, starts it and waits up\n    to 20 seconds for its window to reach the local Herdr (exit 7 past that)."

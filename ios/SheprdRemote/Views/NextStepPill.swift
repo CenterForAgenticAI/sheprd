@@ -5,8 +5,9 @@ import SwiftUI
 /// above the composer row: tapping it or its ↑ sends it as the send button
 /// would, a long press offers it for editing first, and ✕ puts it away.
 /// One naming a text shortcut (`shortcut`) shows the shortcut's label and
-/// sends its whole text. One that runs a `command` shows it under its
-/// label, and a terminal in place of ↑ when the chat `runs` it.
+/// sends its whole text. One that runs a `command` shows only its label,
+/// and a terminal in place of ↑ when the chat `runs` it; a long press puts
+/// the command in the composer, where it reads whole.
 struct NextStepPill: View {
     let text: String
     var shortcut = false
@@ -21,7 +22,7 @@ struct NextStepPill: View {
             Button(action: send) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    SuggestionText(text: text, command: command)
+                    SuggestionText(text: text)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
@@ -107,7 +108,7 @@ struct NextStepCard: View {
         let hold = LongPressGesture().onEnded { _ in edit([text]) }
         return HStack(spacing: 8) {
             Button(action: activate) {
-                SuggestionText(text: text.label, command: text.run)
+                SuggestionText(text: text.label)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
@@ -140,26 +141,17 @@ struct NextStepCard: View {
     }
 }
 
-/// A suggestion's words, whole and never truncated: a tap sends every word,
-/// so every word shows. One naming a text shortcut shows the shortcut's
-/// label, and VoiceOver says it is a shortcut. A command shows whole too:
-/// one tap runs all of it.
+/// A suggestion's label, whole and never truncated. One naming a text
+/// shortcut shows the shortcut's label, and VoiceOver says it is a
+/// shortcut. One that runs a command shows its label alone, and VoiceOver
+/// reads the command after it.
 private struct SuggestionText: View {
     let text: String
-    var command: String?
-    @Environment(\.appFont) private var appFont
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(text).font(.subheadline)
-            if let command {
-                // The app's font design would win over the code font's own.
-                Text(verbatim: command).font(appFont.codeFont(size: 12, relativeTo: .caption))
-                    .fontDesign(nil).foregroundStyle(.secondary)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .multilineTextAlignment(.leading)
+        Text(text).font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.leading)
     }
 
     static func icon(command: String?, runs: Bool) -> String {

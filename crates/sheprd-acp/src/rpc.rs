@@ -209,6 +209,11 @@ pub(crate) fn spawn_writer(
 pub(crate) struct Outbox(pub(crate) Sender<Vec<u8>>);
 
 impl Outbox {
+    /// The outbox of a chat whose agent has not started.
+    pub(crate) fn closed() -> Self {
+        Self(bounded(0).0)
+    }
+
     /// Queues one message as a line.
     pub(crate) fn send(&self, message: &Value) -> Result<()> {
         let mut line = serde_json::to_vec(message).map_err(Error::Encode)?;

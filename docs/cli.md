@@ -77,8 +77,10 @@ sheprd COMMAND --help      # one command
 For app-kept work and tab commands from remote Herdr 2 terminals, the managed
 shim supports scoped `tab [list]` and `tab close-finished [ID...] [--dry-run]`,
 notes, mute/status, worktree dialogs/listing, `worktree create --yes`, setup/run scripts, checkpoint
-restore, Teleport, and fan-out with scoped replies and the same confirmation
-policy. See [the remote work contract](remote-core-work.md) for host/window
+restore, Teleport, `chat new`, and fan-out with scoped replies and the same confirmation
+policy. A full `sheprd` installed on that host sends the same commands the same
+way when no app there serves the caller, so `sheprd chat new` works in a chat
+whichever computer shows it. See [the remote work contract](remote-core-work.md) for host/window
 identity, bounds, cancellation, and the full-binary-only Git commands. Remote
 tab and notes listings are restricted to the caller's workspace/host.
 
