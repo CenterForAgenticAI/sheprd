@@ -89,7 +89,16 @@ extension HomeListController {
     private func confirmClose(_ target: CloseTarget, row id: String) {
         let model = model
         let dialog = UIAlertController(title: target.question, message: target.message, preferredStyle: .actionSheet)
-        dialog.addAction(UIAlertAction(title: target.button, style: .destructive) { _ in model.close(target) })
+        dialog.addAction(UIAlertAction(title: target.button, style: .destructive) { _ in
+            Task {
+                do {
+                    try await model.close(target)
+                } catch {
+                    model.noticeTitle = String(localized: "It did not close")
+                    model.notice = error.localizedDescription
+                }
+            }
+        })
         dialog.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         // The row may have moved, or left, since the swipe opened.
         dialog.popoverPresentationController?.sourceView = table

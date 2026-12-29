@@ -34,15 +34,28 @@ enum CloseTarget: Hashable, Identifiable {
 
 extension View {
     /// A red Close at the row's trailing edge. It only asks, in a dialog
-    /// that points at this row, and closes once the person confirms.
-    func closeSwipe(_ target: CloseTarget?) -> some View {
-        modifier(CloseSwipe(target: target))
+    /// that points at this row, and closes once the person confirms. Why the
+    /// computer refused goes to `problem`, which the row's screen tells
+    /// (`closeProblem`), as the row may have scrolled away by then.
+    func closeSwipe(_ target: CloseTarget?, problem: Binding<String?>) -> some View {
+        modifier(CloseSwipe(target: target, problem: problem))
+    }
+
+    /// Says why a row did not close. On the screen rather than through the
+    /// model's notice, whose alert stays behind a sheet such as the iPad's
+    /// workspace.
+    func closeProblem(_ problem: Binding<String?>) -> some View {
+        alert("It did not close", isPresented: Binding(get: { problem.wrappedValue != nil }, set: { if !$0 { problem.wrappedValue = nil } })) {
+        } message: {
+            Text(problem.wrappedValue ?? "")
+        }
     }
 }
 
 private struct CloseSwipe: ViewModifier {
     @Environment(AppModel.self) private var model
     let target: CloseTarget?
+    @Binding var problem: String?
     /// What the swipe asked to close, waiting for confirmation.
     @State private var asked: CloseTarget?
 
@@ -62,27 +75,26 @@ private struct CloseSwipe: ViewModifier {
                 titleVisibility: .visible,
                 presenting: asked
             ) { target in
-                Button(target.button, role: .destructive) { model.close(target) }
+                Button(target.button, role: .destructive) { close(target) }
             } message: { target in
                 Text(target.message)
             }
+    }
+
+    private func close(_ target: CloseTarget) {
+        Task {
+            do { try await model.close(target) } catch { problem = error.localizedDescription }
+        }
     }
 }
 
 extension AppModel {
     /// Closes what a row offered; it leaves the lists with the computer's
-    /// next home, so only a refusal is told.
-    func close(_ target: CloseTarget) {
-        Task {
-            do {
-                switch target {
-                case let .chat(key, _): try await fleet.closeChatPane(key)
-                case let .tab(key, _): try await fleet.closeTab(key)
-                }
-            } catch {
-                noticeTitle = String(localized: "It did not close")
-                notice = error.localizedDescription
-            }
+    /// next home.
+    func close(_ target: CloseTarget) async throws {
+        switch target {
+        case let .chat(key, _): try await fleet.closeChatPane(key)
+        case let .tab(key, _): try await fleet.closeTab(key)
         }
     }
 }

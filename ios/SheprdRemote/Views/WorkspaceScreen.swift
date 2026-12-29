@@ -32,6 +32,8 @@ struct WorkspaceScreen: View {
     /// The name a rename asked for, shown with a spinner until the
     /// computer's next `home` carries it, the request fails, or it times out.
     @State private var pendingName: String?
+    /// Why a row the person closed is still here.
+    @State private var closeProblem: String?
     @State private var labels: AgentLabelDraft?
     #if DEBUG
     /// `-openChanges` has opened the changes.
@@ -165,7 +167,7 @@ struct WorkspaceScreen: View {
                             ChatRowLabel(item: item, showsWorkspace: false, showsPullRequest: false)
                         }
                     }
-                    .closeSwipe(.chat(item.key, title: item.chat.title))
+                    .closeSwipe(.chat(item.key, title: item.chat.title), problem: $closeProblem)
                     .summarizeSwipe(item.key)
                 }
                 ForEach(terminals.filter { $0.agent != nil }) { item in
@@ -175,7 +177,7 @@ struct WorkspaceScreen: View {
                                 AgentTerminalRowLabel(item: item, showsWorkspace: false, showsPullRequest: false)
                             }
                         }
-                        .closeSwipe(item.closeTarget)
+                        .closeSwipe(item.closeTarget, problem: $closeProblem)
                     }
                 }
                 ForEach(terminals.filter { $0.agent == nil }) { item in
@@ -185,7 +187,7 @@ struct WorkspaceScreen: View {
                                 TerminalRowLabel(terminal: item.terminal)
                             }
                         }
-                        .closeSwipe(item.closeTarget)
+                        .closeSwipe(item.closeTarget, problem: $closeProblem)
                     }
                 }
                 ForEach(workspace.browserTabs) { browser in
@@ -335,6 +337,7 @@ struct WorkspaceScreen: View {
             let (device, id) = (key.device, key.workspace)
             changedFiles = try? await model.fleet.changes(device, workspace: id, scope: .uncommitted).total
         }
+        .closeProblem($closeProblem)
         .alert("The tab did not start", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
         } message: {
             Text(problem ?? "")
