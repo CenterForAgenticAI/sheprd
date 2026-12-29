@@ -109,18 +109,13 @@ impl SheprdWindow {
     ) -> bool {
         let local = self.core_host() == Some(index);
         let scope = crate::browser::scope(&self.endpoints[index]);
-        // The tab it types in before a read-only mirror of it.
+        // Prefer the tab it types in to a mirror. Even two local daemon
+        // sockets can have the same terminal address.
         let holder = |mirror: bool| {
             cx.try_global::<Store>().and_then(|store| {
-                store.tabs().find_map(|tab| match &tab.location {
+                store.in_scope(&scope).find_map(|tab| match &tab.location {
                     Some(Location::CoreTerminal { panes, observe, .. })
-                        if *observe == mirror
-                            && if local {
-                                tab.scope.is_local()
-                            } else {
-                                tab.scope == scope
-                            }
-                            && panes.terminals().contains(&terminal) =>
+                        if *observe == mirror && panes.contains(terminal) =>
                     {
                         Some((tab.id, tab.workspace_id.clone()))
                     }
@@ -140,12 +135,19 @@ impl SheprdWindow {
             cx.notify();
             return true;
         };
+        // Saved tabs can outlive their workspace. Never leave the current
+        // space or focus an invisible pane for one of those tabs.
+        if self.sessions(index).workspace(&workspace).is_none() {
+            return false;
+        }
         let endpoint = self.endpoints[index].id.clone();
-        self.navigate_endpoint(
+        if !self.navigate_endpoint(
             &endpoint,
             crate::NavigationTarget::Workspace(&workspace),
             cx,
-        );
+        ) {
+            return false;
+        }
         if !self.core_terminals.tabs.contains_key(&tab) {
             self.sync_core_views(cx);
         }

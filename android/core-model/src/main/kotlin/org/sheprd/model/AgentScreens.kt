@@ -154,6 +154,8 @@ sealed class AgentRoute {
             return null
         }
 
+        private val bareTerminal = Regex("t[0-9A-Za-z]+")
+
         /**
          * Whether [listed], a pane id as the phone lists it, is the pane
          * [named] an agent wrote: the same id, or, for a herdr-core terminal
@@ -164,7 +166,9 @@ sealed class AgentRoute {
         fun paneNamed(listed: String, named: String): Boolean {
             if (listed == named) return true
             val prefix = "core:"
-            if (!named.startsWith(prefix) || !listed.startsWith(prefix)) return false
+            if (!listed.startsWith(prefix)) return false
+            // Older links use a bare core terminal address (t7), not core:t7.
+            if (!named.startsWith(prefix) && !bareTerminal.matches(named)) return false
             val address = named.removePrefix(prefix)
             if (address.isEmpty() || '-' in address) return false
             val rest = listed.removePrefix(prefix)

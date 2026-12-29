@@ -103,6 +103,9 @@ class AgentScreensTests {
     fun aCorePaneIsNamedByItsDesktopAddress() {
         // "ab" is 0x61 0x62.
         assertTrue(AgentRoute.paneNamed("core:0123abcd-6162", "core:ab"))
+        assertTrue(AgentRoute.paneNamed("core:0123abcd-74313364", "t13d"))
+        assertFalse(AgentRoute.paneNamed("core:0123abcd-74313364", "t13D"))
+        assertFalse(AgentRoute.paneNamed("core:0123abcd-7031", "p1"))
         assertFalse(AgentRoute.paneNamed("core:0123abcd-6162", "core:ac"))
         assertFalse(AgentRoute.paneNamed("core:0123abc-6162", "core:ab"))
         assertFalse(AgentRoute.paneNamed("core:0123abcd-6162", "core:a-b"))

@@ -1344,6 +1344,10 @@ digits (or more) of a paired computer's certificate fingerprint. One that
 names a computer not known there opens nothing. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
+Agents should copy the full pane ID, including `core:`. Desktop, iOS and
+Android also resolve older chat and terminal links with a bare address like
+`t7` on the target host. A missing pane or workspace leaves the current space
+in front. A bare address cannot distinguish two sessions that reuse that ID.
 On an iPad, a link in a chat shown in a window of its own pushes onto that
 window's stack. It only shows a screen, as `sheprd phone open` does, without the
 banner or **Let agents open screens**, since the person tapped it. Every

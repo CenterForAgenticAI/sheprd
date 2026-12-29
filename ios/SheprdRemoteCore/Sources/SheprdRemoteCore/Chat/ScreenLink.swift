@@ -51,8 +51,17 @@ public enum ScreenLink {
     public static func pane(_ listed: String, isNamed named: String) -> Bool {
         if listed == named { return true }
         let prefix = "core:"
-        guard named.hasPrefix(prefix), listed.hasPrefix(prefix) else { return false }
-        let address = named.dropFirst(prefix.count)
+        guard listed.hasPrefix(prefix) else { return false }
+        // Older links use a bare core terminal address (t7), not core:t7.
+        let address: Substring
+        if named.hasPrefix(prefix) {
+            address = named.dropFirst(prefix.count)
+        } else {
+            guard named.first == "t", named.count > 1,
+                  named.dropFirst().allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+            else { return false }
+            address = named[...]
+        }
         guard !address.isEmpty, !address.contains("-") else { return false }
         let hex = address.utf8.map { String(format: "%02x", $0) }.joined()
         let rest = listed.dropFirst(prefix.count)
