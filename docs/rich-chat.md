@@ -1384,6 +1384,11 @@ agent's own suggestion to merge the same pull request is left out. A stacked
 pull request, one outside github.com, and a chat that runs no commands still
 prompt the agent.
 
+**Clean up worktree** does not prompt the agent either: one click runs
+`sheprd worktree delete` where the chat runs, which opens the desktop's own
+deletion dialog. Nothing is removed until you confirm there, also when the
+click came from a phone. A chat that runs no commands still prompts the agent.
+
 A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
 usual prompt. Up to three suggestions appear, with agent suggestions filling
 the remaining space. Dismissing a failure hides that occurrence. A changed

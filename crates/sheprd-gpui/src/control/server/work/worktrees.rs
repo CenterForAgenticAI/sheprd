@@ -126,10 +126,10 @@ pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Re
 }
 
 /// The host, by index, and the caller's workspace there that `dialog` may
-/// act on, refusing the request as the dialog itself would: opening or
-/// deleting from a Herdr 1 workspace, which Herdr's own command does, an
-/// invalid branch or base, a disabled backend, or a folder outside Git. Any
-/// workspace, whoever keeps it, may create. The dialog acts on the shown
+/// act on, refusing the request as the dialog itself would: opening from a
+/// Herdr 1 workspace, which Herdr's own command does, an invalid branch or
+/// base, a disabled backend, or a folder outside Git. Any workspace, whoever
+/// keeps it, may create or delete. The dialog acts on the shown
 /// host only; a creation without it (`anywhere`) acts on the caller's own,
 /// whatever the window shows.
 fn checked<'a>(
@@ -150,7 +150,7 @@ fn checked<'a>(
         }
         _ => (view.selected_endpoint, selected_workspace(view, caller)?),
     };
-    if !matches!(dialog, Dialog::Create(..)) && !view.is_kept_workspace(&id) {
+    if matches!(dialog, Dialog::Open) && !view.is_kept_workspace(&id) {
         return Err(Response::error(
             ErrorCode::Unsupported,
             "Use Herdr's worktree command for a Herdr 1 workspace",
