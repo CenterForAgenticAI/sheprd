@@ -403,6 +403,7 @@ pub(crate) fn tail_snapshot(
         auth: transcript.auth.clone(),
         auto_accept: transcript.auto_accept,
         briefs: transcript.briefs.clone(),
+        agent_prompts_through: transcript.agent_prompt_history(start),
         clients: transcript.clients,
         commands: transcript.commands.clone(),
         creator: transcript.creator.clone(),

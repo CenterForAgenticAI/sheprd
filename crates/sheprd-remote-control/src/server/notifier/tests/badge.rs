@@ -2,8 +2,12 @@
 
 use super::*;
 
-fn panes<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
-    names.into_iter().map(str::to_owned).collect()
+fn panes<const N: usize>(names: [&str; N]) -> Seen {
+    Seen {
+        needing: names.into_iter().map(str::to_owned).collect(),
+        badge: N,
+        ..Seen::default()
+    }
 }
 
 /// What each notification closes, and under which tag; each carries an
@@ -37,4 +41,22 @@ fn a_count_that_only_grew_closes_nothing_of_the_new_pane() {
 fn a_swap_sends_the_clear_alone_since_it_carries_the_count() {
     let sent = badge_changes(&panes(["a"]), &panes(["b"]));
     assert_eq!(closes(&sent), [(true, "a", "chat-a")]);
+}
+
+#[test]
+fn an_unread_worker_changing_its_question_updates_only_the_badge() {
+    let mut asking = panes(["worker"]);
+    asking.unread = asking.needing.clone();
+    let answered = Seen {
+        badge: 0,
+        ..asking.clone()
+    };
+    for (was, now) in [(&asking, &answered), (&answered, &asking)] {
+        assert_eq!(closes(&badge_changes(was, now)), [(true, "", "chat-")]);
+    }
+    assert!(badge_changes(&Seen::default(), &answered).is_empty());
+    assert_eq!(
+        closes(&badge_changes(&answered, &Seen::default())),
+        [(true, "worker", "chat-worker")]
+    );
 }

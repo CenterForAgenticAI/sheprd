@@ -72,15 +72,26 @@ struct InboxList: View {
     @State private var search = ""
 
     private var sections: [AgentSort.Section<HomeRow>] {
+        if request.folder == .active {
+            // Home's own groups, so a caller its workers lifted stays where
+            // the person sees it.
+            return HomeTab.sections(model, sort: sort, unreadOnly: unreadOnly).0
+                .filter { !model.collapsed.home.devices.contains(ChatList.key($0, sort: sort)) }
+                .compactMap { section in
+                    var section = section
+                    section.items = section.selectableChats.filter(matches).map(HomeRow.chat)
+                    return section.items.isEmpty ? nil : section
+                }
+        }
         let listed = model.agentListFilter()
         let chats = model.fleet.chatItems.filter {
-            $0.inboxFolder == request.folder && listed($0.computer, $0.workspace, $0.chat.labels)
-                && (request.folder != .active || !unreadOnly || $0.unread)
-                && (search.isEmpty || [$0.chat.title, $0.workspace.label, $0.computer.name].contains { $0.localizedCaseInsensitiveContains(search) })
+            $0.inboxFolder == request.folder && listed($0.computer, $0.workspace, $0.chat.labels) && matches($0)
         }
-        return HomeRow.sections(sort, chats: chats, agents: []).filter {
-            request.folder != .active || !model.collapsed.home.devices.contains(ChatList.key($0, sort: sort))
-        }
+        return HomeRow.sections(sort, chats: chats, agents: [])
+    }
+
+    private func matches(_ item: ChatItem) -> Bool {
+        search.isEmpty || [item.chat.title, item.workspace.label, item.computer.name].contains { $0.localizedCaseInsensitiveContains(search) }
     }
 
     var body: some View {

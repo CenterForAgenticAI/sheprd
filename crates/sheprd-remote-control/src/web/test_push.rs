@@ -76,7 +76,7 @@ pub(crate) async fn alert(state: &Shared, device: &DeviceId, id: String) -> Opti
         .get(device)
         .and_then(|record| record.apns.clone());
     let (token, key) = target(state, stored.as_ref())?;
-    let badge = u32::try_from(state.attention().len()).unwrap_or(u32::MAX);
+    let badge = state.badge();
     let tag = format!("test-{id}");
     let sealed = Sealed::test(
         id,
