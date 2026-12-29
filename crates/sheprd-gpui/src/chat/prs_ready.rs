@@ -59,7 +59,9 @@ pub(super) fn lists(part: &RailComponent, url: &str) -> bool {
 fn unsent(queued: &[Queued]) -> Vec<CommandId> {
     queued
         .iter()
-        .filter(|queued| !queued.steered && prs_ready::starts(&queued.text))
+        .filter(|queued| {
+            !queued.steered && queued.attachments.is_empty() && prs_ready::starts(&queued.text)
+        })
         .map(|queued| queued.id)
         .collect()
 }

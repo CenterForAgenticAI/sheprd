@@ -45,6 +45,10 @@ fn the_buttons_prompt_carries_the_shortcuts_rules() {
     assert!(text.contains("`sheprd chat rail prs-ready done`"));
     assert!(starts(&text) && starts(GET_PRS_READY));
     assert!(!starts(STOPPED) && !starts("Get lunch ready"));
+    for prompt in [text.as_str(), GET_PRS_READY] {
+        let more = format!("{prompt}\n\nAlso rename the button.");
+        assert!(!starts(&more), "what the person added is theirs");
+    }
 }
 
 #[test]
@@ -61,6 +65,9 @@ fn only_a_turn_that_gets_them_ready_is_cancelled() {
     // The person's own words in the turn keep it running.
     assert!(!holds_turn(&running(&["Also rename it"])));
     assert!(!holds_turn(&running(&["Also rename it", &news])));
+    assert!(!holds_turn(&running(&[&format!("{text} Also rename it")])));
+    let worker = format!("{news}\n\nWorker \"Rename it\" (w1:p2) finished.");
+    assert!(!holds_turn(&running(&[&worker])));
     let mut idle = running(&[&text]);
     idle.turn = None;
     assert!(!holds_turn(&idle));

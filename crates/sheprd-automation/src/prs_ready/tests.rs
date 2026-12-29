@@ -10,6 +10,7 @@ fn pull(number: u64, more: Json) -> Json {
         "state": "open",
         "checks": { "total": 12, "failed": 0, "pending": 0, "complete": true },
         "conflicting": false,
+        "changes_requested": false,
         "unresolved": 0,
     });
     let fields = pull.as_object_mut().unwrap();
@@ -110,7 +111,7 @@ fn only_what_the_agent_can_fix_holds_a_pull_request_back() {
     assert!(ready(json!({})));
     assert!(ready(json!({ "decision": "REVIEW_REQUIRED" })));
     for more in [
-        json!({ "decision": "CHANGES_REQUESTED" }),
+        json!({ "changes_requested": true }),
         json!({ "score": 4 }),
         json!({ "score": 5, "unresolved": 1 }),
         json!({ "conflicting": true }),

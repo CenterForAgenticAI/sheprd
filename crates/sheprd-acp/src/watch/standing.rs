@@ -19,6 +19,8 @@ pub(crate) struct Standing {
     pub checks: Option<Checks>,
     pub conflicting: bool,
     pub decision: Option<String>,
+    /// Whether GitHub's decision or any one reviewer asks for changes.
+    pub changes_requested: bool,
     /// Review conversations nobody resolved.
     pub unresolved: usize,
     /// The confidence a review bot last gave, of 5.
@@ -61,6 +63,9 @@ impl Standing {
             checks: last.map(checks),
             conflicting: last.is_some_and(|last| last.conflicting),
             decision: last.and_then(|last| last.decision.clone()),
+            changes_requested: last.is_some_and(|last| {
+                last.changes_requested || last.decision.as_deref() == Some("CHANGES_REQUESTED")
+            }),
             unresolved: last.map_or(0, |last| last.unresolved),
             score: last.and_then(score),
         }
@@ -84,9 +89,11 @@ fn checks(snapshot: &Snapshot) -> Checks {
     }
 }
 
-/// The score of the comment edited last, or of the newest when none was.
+/// The score of the comment written or edited last.
 fn score(snapshot: &Snapshot) -> Option<u8> {
     let scored = snapshot.summaries.iter().filter(|one| one.score.is_some());
     // The last of equals wins; GitHub's times sort as text.
-    scored.max_by_key(|one| one.edited.as_deref())?.score
+    scored
+        .max_by_key(|one| one.edited.as_deref().or(one.created.as_deref()))?
+        .score
 }

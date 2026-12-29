@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::*;
-use crate::watch::{Check, CheckOutcome, Snapshot, Watches};
+use crate::watch::{Check, CheckOutcome, Snapshot, Summary, Watches};
 use sheprd_chat_protocol::{
     MAX_RAIL_PANELS, PullRequest, PullRequestAction, RailPanel,
     prs_ready::{PANEL_ID, State},
@@ -295,4 +295,31 @@ fn stop_takes_queued_news_back_and_keeps_what_came_with_it() {
         set(&mut harness, State::Stopped, &[]);
         assert_eq!(harness.transcript().queued.len(), usize::from(edited));
     }
+}
+
+#[test]
+fn a_reviewers_request_and_the_newest_score_count() {
+    let mut asked = passed();
+    asked.changes_requested = true;
+    let mut harness = following(&Arc::new(Mutex::new(asked)));
+    set(&mut harness, State::On, &[URL]);
+    until(&mut harness, Instant::now(), "Changes requested");
+    assert!(text(&harness).contains("0 of 1 PRs ready"));
+
+    let summary = |created: &str, edited: Option<&str>, score| Summary {
+        id: created.to_owned(),
+        created: Some(created.to_owned()),
+        edited: edited.map(str::to_owned),
+        score: Some(score),
+    };
+    // A new comment is later than an older one's edit.
+    let mut scored = passed();
+    scored.summaries = vec![
+        summary("2026-12-01T00:00:00Z", Some("2026-12-02T00:00:00Z"), 5),
+        summary("2026-12-03T00:00:00Z", None, 3),
+    ];
+    let mut harness = following(&Arc::new(Mutex::new(scored)));
+    set(&mut harness, State::On, &[URL]);
+    until(&mut harness, Instant::now(), "3/5");
+    assert!(text(&harness).contains("0 of 1 PRs ready"));
 }

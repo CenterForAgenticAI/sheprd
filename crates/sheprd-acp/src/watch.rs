@@ -17,7 +17,7 @@ mod track;
 pub(crate) use standing::{Ended, Standing};
 pub(crate) use track::Snapshot;
 #[cfg(test)]
-pub(crate) use track::{Check, Outcome as CheckOutcome, State as PullState};
+pub(crate) use track::{Check, Outcome as CheckOutcome, State as PullState, Summary};
 use track::{Event, Outcome, State};
 
 use std::{

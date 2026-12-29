@@ -52,9 +52,22 @@ Sheprd watches it and shows its own \"Get PRs ready\" panel, which updates itsel
 /// it let it push without asking, and it would go by that later.
 pub const STOPPED: &str = "I stopped getting pull requests ready. Make no more changes to them, and ask me again before you commit or push. If you marked this space, unmark it with `sheprd space rename --remove-prefix \"auto: \"`. Do nothing else.";
 
-/// Whether `text` is a prompt that starts getting pull requests ready.
+/// Whether `text` is all a prompt that starts getting pull requests ready,
+/// with nothing the person added to it.
 pub fn starts(text: &str) -> bool {
-    text.starts_with(OPENING) || text.starts_with(GET_PRS_READY)
+    let text = text.trim();
+    let own = || {
+        let (url, _) = text.strip_prefix(OPENING)?.split_once(". ")?;
+        Some(prompt(&PullRequest::parse(url)?) == text)
+    };
+    text == GET_PRS_READY || own().unwrap_or(false)
+}
+
+/// Whether `text` is Sheprd's news about pull requests and nothing else: an
+/// update can gather a worker's report too.
+fn only_news(text: &str) -> bool {
+    Automatic::of(text) == Some(Automatic::PullRequests)
+        && Automatic::news(text).iter().all(|news| news.url.is_some())
 }
 
 /// Whether the turn running in `transcript` only gets pull requests ready,
@@ -70,12 +83,12 @@ pub fn holds_turn(transcript: &Transcript) -> bool {
         .rev()
         .take_while(|entry| !matches!(entry.kind, EntryKind::Turn(_)))
         .filter_map(|entry| match &entry.kind {
-            EntryKind::User { text, .. } => Some(text),
+            EntryKind::User { text, files, .. } => Some((text, *files)),
             _ => None,
         })
         .peekable();
     asked.peek().is_some()
-        && asked.all(|text| starts(text) || Automatic::of(text) == Some(Automatic::PullRequests))
+        && asked.all(|(text, files)| files == 0 && (starts(text) || only_news(text)))
 }
 
 #[cfg(test)]

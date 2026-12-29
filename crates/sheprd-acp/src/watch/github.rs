@@ -45,10 +45,11 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
       state headRefOid mergeable reviewDecision
       comments(last: 20) {
         totalCount pageInfo { hasPreviousPage startCursor }
-        nodes { id lastEditedAt body authorAssociation author { __typename login } }
+        nodes { id createdAt lastEditedAt body authorAssociation author { __typename login } }
       }
       reviews(last: 20) { totalCount nodes { authorAssociation author { __typename login } state } }
       reviewThreads(last: 50) { nodes { id comments(last: 10) { totalCount nodes { authorAssociation author { __typename login } } } } }
+      opinions: latestOpinionatedReviews(last: 100) { nodes { state } }
       conversations: reviewThreads(last: 100) { nodes { isResolved } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
@@ -61,7 +62,7 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
     }
   }
   known: nodes(ids: $known) {
-    ... on IssueComment { id lastEditedAt body author { __typename login } }
+    ... on IssueComment { id createdAt lastEditedAt body author { __typename login } }
   }
 }"#;
 
@@ -71,7 +72,7 @@ const OLDER: &str = r#"query($owner: String!, $name: String!, $number: Int!, $be
     pullRequest(number: $number) {
       comments(last: 100, before: $before) {
         pageInfo { hasPreviousPage startCursor }
-        nodes { id lastEditedAt body author { __typename login } }
+        nodes { id createdAt lastEditedAt body author { __typename login } }
       }
     }
   }
@@ -204,6 +205,7 @@ fn add_summaries(summaries: &mut Vec<Summary>, nodes: Option<&Value>) {
         {
             summaries.push(Summary {
                 id: id.to_owned(),
+                created: text("/createdAt").map(str::to_owned),
                 edited: text("/lastEditedAt").map(str::to_owned),
                 score: text("/body").and_then(score),
             });
@@ -314,6 +316,12 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         .flatten()
         .filter(|node| node.get("isResolved").and_then(Value::as_bool) == Some(false))
         .count();
+    let changes_requested = pull
+        .pointer("/opinions/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|node| node.get("state").and_then(Value::as_str) == Some("CHANGES_REQUESTED"));
     // Those known already come by id, however many comments follow them.
     let mut summaries = Vec::new();
     add_summaries(&mut summaries, data.get("known"));
@@ -329,6 +337,7 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         summaries,
         threads,
         unresolved,
+        changes_requested,
         checks,
         complete: true,
     })

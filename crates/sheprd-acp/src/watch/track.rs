@@ -32,6 +32,9 @@ pub(crate) struct Snapshot {
     pub threads: Vec<Thread>,
     /// How many of the last 100 review threads are not resolved.
     pub unresolved: usize,
+    /// A reviewer's latest opinion asks for changes, which `decision` leaves
+    /// out where reviews are optional.
+    pub changes_requested: bool,
     /// The checks of the head commit.
     pub checks: Vec<Check>,
     /// Whether `checks` holds every one: false when there were more pages
@@ -85,6 +88,8 @@ impl fmt::Display for Voice {
 pub(crate) struct Summary {
     /// GitHub's id for it.
     pub id: String,
+    /// When it was written, as GitHub writes it, only ever compared.
+    pub created: Option<String>,
     /// When it was last edited, as GitHub writes it, only ever compared.
     pub edited: Option<String>,
     /// The confidence it gives, out of 5.
