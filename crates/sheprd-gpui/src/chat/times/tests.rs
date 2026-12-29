@@ -80,6 +80,17 @@ fn a_prompt_that_starts_a_turn_is_dated_by_its_start() {
 }
 
 #[test]
+fn a_prompt_whose_turn_was_cut_short_keeps_its_time() {
+    let seen = seen(&[(1, 500)]);
+    let cut = [user(1), user(2), end(3, Some(90_000))];
+    assert_eq!(posted(&cut, 0, true, None, &seen), Some(500));
+    assert_eq!(
+        posted(&cut[..2], 0, true, running(89_700), &seen),
+        Some(500)
+    );
+}
+
+#[test]
 fn a_prompt_that_joined_a_turn_is_never_dated_by_its_start() {
     let none = Seen::default();
     let joined = [user(1), user(2), tool(3, Some(800)), end(4, Some(1_000))];
@@ -110,7 +121,7 @@ fn the_last_entry_is_dated_whatever_it_is() {
         },
     );
     let noticed = [ended.to_vec(), vec![notice]].concat();
-    assert_eq!(latest(&noticed, None, &none), Some(1_000));
+    assert_eq!(latest(&noticed, None, &none), None, "not the turn's end");
     assert_eq!(latest(&noticed, None, &seen(&[(4, 5_000)])), Some(5_000));
     let calling = [user(1), tool(2, Some(600))];
     assert_eq!(latest(&calling, running(500), &none), Some(600));
@@ -120,6 +131,12 @@ fn the_last_entry_is_dated_whatever_it_is() {
         latest(&writing, running(500), &seen(&[(3, 900)])),
         Some(900)
     );
+    let undated = [user(1), end(2, None)];
+    assert_eq!(latest(&undated, None, &seen(&[(2, 70)])), Some(70));
+    // The agent exited in the first turn, which so has no end.
+    let cut = [user(1), tool(2, Some(100)), user(3)];
+    assert_eq!(latest(&cut, None, &none), None);
+    assert_eq!(latest(&cut, running(9_000), &none), Some(9_000));
     let fresh = [user(1)];
     assert_eq!(latest(&fresh, running(500), &none), Some(500));
 }
@@ -142,6 +159,13 @@ fn only_live_entries_are_dated_and_dropped_ones_forgotten() {
     };
     seen.record(&append, &transcript, 30);
     assert_eq!(seen.at(EntryId(2)), Some(30), "the last word counts");
+    let replace = |entry| Change::Replace { entry };
+    seen.record(&replace(agent(2)), &transcript, 35);
+    assert_eq!(seen.at(EntryId(2)), Some(35), "a mirrored reply grew");
+    seen.record(&replace(user(1)), &transcript, 36);
+    seen.record(&replace(tool(5, None)), &transcript, 36);
+    assert_eq!(seen.at(EntryId(1)), None);
+    assert_eq!(seen.at(EntryId(5)), None);
     transcript.entries.remove(1);
     let truncate = Change::Truncate { before: EntryId(3) };
     seen.record(&truncate, &transcript, 40);

@@ -617,16 +617,10 @@ impl Session {
                 self.last_activity_ms = (transcript.status
                     == sheprd_chat_protocol::Status::Working)
                     .then(super::now_ms);
-                if self.cursor.is_some_and(|held| held.epoch != cursor.epoch) {
-                    self.seen.clear();
-                } else if self.transcript.entries.last() != transcript.entries.last()
-                    && let Some(last) = self.transcript.last_entry_id()
-                {
-                    self.seen.forget(last);
-                }
+                let same_epoch = self.cursor.is_some_and(|held| held.epoch == cursor.epoch);
                 let preserved = self.preserve_loaded_history(cursor, &mut transcript);
+                self.seen.carry(&self.transcript, &transcript, same_epoch);
                 self.transcript = *transcript;
-                self.seen.keep(&self.transcript.entries);
                 self.cursor = Some(cursor);
                 self.catch_up = super::catch_up::CatchUp::Current;
                 self.revisions.clear();

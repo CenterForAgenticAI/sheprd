@@ -23,6 +23,11 @@ impl ChatLayout for Cards {
         Some(fill(look))
     }
 
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        // The card's margin, border and padding, then the agent's icon.
+        16. + 1. + 12. + 14. + 10.
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         let theme = look.theme;
         let id = row.entry.id.0;

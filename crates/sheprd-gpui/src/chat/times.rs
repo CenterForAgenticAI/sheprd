@@ -14,15 +14,44 @@ impl Seen {
     /// Notes the entry `change` added or wrote to, once applied to
     /// `transcript`.
     pub(super) fn record(&mut self, change: &Change, transcript: &Transcript, now_ms: u64) {
-        let id = match change {
-            // An agent that starts replays its past messages.
-            _ if transcript.status == Status::Starting => return,
-            Change::Push { entry } => entry.id,
-            Change::Append { id, .. } => *id,
+        let entry = match change {
+            Change::Push { entry } => Some(entry),
+            Change::Append { id, .. } => transcript.entry(*id),
+            // A mirrored reply grows by being replaced. A tool call's new
+            // status, or a prompt's, posts nothing.
+            Change::Replace { entry }
+                if matches!(
+                    entry.kind,
+                    EntryKind::Agent { .. } | EntryKind::Thought { .. }
+                ) =>
+            {
+                Some(entry)
+            }
             Change::Truncate { .. } => return self.keep(&transcript.entries),
-            _ => return,
+            _ => None,
         };
-        self.0.insert(id, now_ms);
+        // An agent that starts replays its past messages; what the program
+        // itself says meanwhile is new.
+        if let Some(entry) = entry
+            && (transcript.status != Status::Starting
+                || matches!(entry.kind, EntryKind::Notice { .. } | EntryKind::Handoff(_)))
+        {
+            self.0.insert(entry.id, now_ms);
+        }
+    }
+
+    /// Keeps the times of what `next` holds unchanged from `held`. An agent
+    /// started again or switched sends its thread's transcript anew; one of
+    /// another conversation may reuse the ids.
+    pub(super) fn carry(&mut self, held: &Transcript, next: &Transcript, same_epoch: bool) {
+        let thread = |transcript: &Transcript| transcript.thread.as_ref().map(|thread| thread.id);
+        if !same_epoch && (thread(held).is_none() || thread(held) != thread(next)) {
+            return self.0.clear();
+        }
+        self.0.retain(|id, _| {
+            next.entry(*id)
+                .is_some_and(|entry| held.entry(*id) == Some(entry))
+        });
     }
 
     /// Forgets the entries that are gone.
@@ -34,10 +63,6 @@ impl Seen {
     /// Forgets `id`, which changed while nobody watched.
     pub(super) fn forget(&mut self, id: EntryId) {
         self.0.remove(&id);
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.0.clear();
     }
 
     pub(super) fn at(&self, id: EntryId) -> Option<u64> {
@@ -59,54 +84,58 @@ pub(super) fn posted(
         EntryKind::Turn(summary) => Some(summary),
         _ => None,
     });
+    let at = seen.at(entries.get(index)?.id);
+    if at.is_some() {
+        return at;
+    }
     if starts {
-        let started = match end {
+        return match end {
             Some(end) => end
                 .ended_ms
                 .map(|ended| ended.saturating_sub(end.duration_ms)),
             None => live.map(|turn| turn.started_ms),
         };
-        return started.or_else(|| seen.at(entries.get(index)?.id));
     }
-    // One that joined a turn is dated by when it came, else by the call the
-    // agent made next, else by when that turn ended.
-    seen.at(entries.get(index)?.id)
-        .or_else(|| {
-            after
-                .iter()
-                .take_while(|entry| {
-                    !matches!(entry.kind, EntryKind::User { .. } | EntryKind::Turn(_))
-                })
-                .find_map(started_ms)
-        })
+    // One that joined a turn is dated by the call the agent made next, else
+    // by when that turn ended.
+    after
+        .iter()
+        .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. } | EntryKind::Turn(_)))
+        .find_map(started_ms)
         .or_else(|| end?.ended_ms)
 }
 
-/// When the last entry was posted: as this window saw it, else the latest
-/// time the transcript has for its turn.
+/// When the last entry was posted: as the program or this window dated it,
+/// else the latest time known in its own turn. `None` rather than the time of
+/// something older, such as the turn before a notice.
 pub(super) fn latest(entries: &[Entry], live: Option<Turn>, seen: &Seen) -> Option<u64> {
-    let last = entries.last()?;
-    if !matches!(last.kind, EntryKind::Turn(_) | EntryKind::Tool(_))
-        && let Some(at) = seen.at(last.id)
+    let (last, before) = entries.split_last()?;
+    let own = match &last.kind {
+        EntryKind::Turn(summary) => return summary.ended_ms.or_else(|| seen.at(last.id)),
+        _ => started_ms(last).or_else(|| seen.at(last.id)),
+    };
+    if own.is_some() {
+        return own;
+    }
+    // Nothing tells how long after a turn that stopped these came.
+    if live.is_none()
+        && matches!(
+            last.kind,
+            EntryKind::User { .. } | EntryKind::Notice { .. } | EntryKind::Handoff(_)
+        )
     {
-        return Some(at);
+        return None;
     }
-    for entry in entries.iter().rev() {
-        if let EntryKind::Turn(summary) = &entry.kind {
-            return summary.ended_ms;
-        }
-        if let Some(at) = started_ms(entry).or_else(|| seen.at(entry.id)) {
-            return Some(at);
-        }
-        // Nothing since the last turn's end is dated, so what is running
-        // began at the prompt that follows it.
-        if let Some(turn) = live
-            && matches!(entry.kind, EntryKind::User { .. })
-        {
-            return Some(turn.started_ms);
-        }
-    }
-    None
+    let dated = before
+        .iter()
+        .rev()
+        .take_while(|entry| !matches!(entry.kind, EntryKind::Turn(_)))
+        // A running turn may hold several prompts, one that stopped is read
+        // back to its last.
+        .take_while(|entry| live.is_some() || !matches!(entry.kind, EntryKind::User { .. }))
+        .find_map(|entry| started_ms(entry).or_else(|| seen.at(entry.id)));
+    // A turn cut short leaves no end, so what came before may be older.
+    dated.max(live.map(|turn| turn.started_ms))
 }
 
 fn started_ms(entry: &Entry) -> Option<u64> {

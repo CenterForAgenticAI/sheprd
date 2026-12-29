@@ -361,9 +361,7 @@ pub(super) trait ChatLayout {
 
     /// How far a row's words sit from the column's edge, which the last
     /// one's time lines up with.
-    fn inset(&self, _look: &Look<'_>) -> f32 {
-        12.
-    }
+    fn inset(&self, look: &Look<'_>) -> f32;
 
     /// Whether the person's own prompts sit on the right.
     fn prompts_right(&self) -> bool {

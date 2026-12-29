@@ -15,7 +15,7 @@ impl SheprdWindow {
         let entries = &chat.session.transcript().entries;
         let entry = entries.get(index).filter(|_| index + 1 == entries.len())?;
         let told = match &entry.kind {
-            EntryKind::Turn(_) => !chat.updates.quiet(entry.id),
+            EntryKind::Turn(summary) => summary.ended_ms.is_some() && !chat.updates.quiet(entry.id),
             _ => chat
                 .updates
                 .line(entry.id)

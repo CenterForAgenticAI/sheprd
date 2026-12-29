@@ -56,7 +56,7 @@ fn block(look: &Look<'_>, bar: u32, fill: u32, body: Div) -> Div {
 
 impl ChatLayout for OpenCode {
     fn inset(&self, _look: &Look<'_>) -> f32 {
-        INSET
+        10. + INSET
     }
 
     fn ground(&self, side: Side, look: &Look<'_>) -> Option<u32> {
