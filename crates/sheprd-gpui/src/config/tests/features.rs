@@ -45,9 +45,16 @@ fn feature_preferences_write_under_the_features_table() -> anyhow::Result<()> {
 }
 
 #[test]
-fn the_moonframe_window_requires_opt_in() -> anyhow::Result<()> {
-    assert!(!Config::parse("")?.features.moonframe_window);
-    assert!(!Config::parse("[features]")?.features.moonframe_window);
+fn the_moonframe_window_is_the_default_without_its_switcher() -> anyhow::Result<()> {
+    for text in ["", "[features]", "[features]\nqa_menu = true"] {
+        let features = Config::parse(text)?.features;
+        // Windows waits for Moonframe to find its folders there.
+        assert_eq!(features.moonframe_window, !cfg!(windows), "{text:?}");
+        assert!(!features.moonframe_layouts, "{text:?}");
+    }
+    let classic = Config::parse("[features]\nmoonframe_window = false")?;
+    assert!(!classic.features.moonframe_window);
+    assert!(!classic.features.moonframe_layouts);
     let config = Config::parse("[features]\nmoonframe_window = true")?;
     assert!(config.features.moonframe_window);
     assert!(config.features.moonframe_layouts);
@@ -58,6 +65,27 @@ fn the_moonframe_window_requires_opt_in() -> anyhow::Result<()> {
     let layouts = Config::parse("[features]\nmoonframe_layouts = true")?;
     assert!(layouts.features.moonframe_layouts);
     Ok(())
+}
+
+#[cfg(feature = "moonframe")]
+#[test]
+fn a_file_that_does_not_load_still_names_the_window_its_owner_keeps() {
+    use crate::config::features::moonframe_window_in;
+    let broken = "font_size = = 3\n[features]\nmoonframe_window = false # mine\n";
+    assert!(Config::parse(broken).is_err());
+    assert_eq!(moonframe_window_in(broken), Some(false));
+    assert_eq!(
+        moonframe_window_in("features.moonframe_window=true\n["),
+        Some(true)
+    );
+    for silent in [
+        "",
+        "# moonframe_window = false",
+        "moonframe_window = maybe",
+        "moonframe_windows = false",
+    ] {
+        assert_eq!(moonframe_window_in(silent), None, "{silent:?}");
+    }
 }
 
 /// Each Cargo feature of this crate that adds something users see, the

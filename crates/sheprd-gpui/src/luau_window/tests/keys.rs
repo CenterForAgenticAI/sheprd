@@ -8,6 +8,8 @@ fn keymap() -> Keymap {
     let mut bindings = vec![
         KeyBinding::new("tab", NextControl, Some("Root")),
         KeyBinding::new("shift-tab", NextControl, Some("Root")),
+        // Moonframe's New Window, off macOS.
+        KeyBinding::new("ctrl-n", NextControl, Some("MoonframeApp")),
     ];
     bindings.extend(terminal_keys());
     Keymap::new(bindings)
@@ -28,9 +30,9 @@ fn bound(keymap: &Keymap, key: &'static str, contexts: &[&str]) -> usize {
 }
 
 #[test]
-fn tab_reaches_the_terminal_rather_than_moving_focus() {
+fn tab_and_ctrl_n_reach_the_terminal_rather_than_the_window() {
     let keymap = keymap();
-    for key in ["tab", "shift-tab"] {
+    for key in ["tab", "shift-tab", "ctrl-n"] {
         let over = ["Root", "MoonframeApp", TERMINAL_CONTEXT];
         assert_eq!(bound(&keymap, key, &over), 0, "{key}");
     }

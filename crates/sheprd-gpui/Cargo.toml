@@ -190,7 +190,7 @@ mockup = ["gpui_platform/test-support", "sheprd-github/test-support", "sheprd-vc
 # prometheus` switch, which is off until the user turns it on
 # (`docs/metrics.md`). Without this feature the switch does not exist.
 prometheus = []
-# With `moonframe_window = true` under `[features]`, a plain launch opens
+# Unless `[features]` sets `moonframe_window = false`, a plain launch opens
 # the window Moonframe lays out from the Luau in `moonframe/app`.
 # Release builds include the compiled layout, with
 # Moonframe's Developer Mode (Inspect Element, the Developer tools) and the

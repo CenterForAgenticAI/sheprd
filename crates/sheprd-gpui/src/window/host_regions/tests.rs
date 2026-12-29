@@ -17,6 +17,10 @@ fn sizes_follow_what_the_window_shows(cx: &mut TestAppContext) {
     assert!(sizes(&view, cx).status_bar > 0.);
     view.update(cx, |view, _| view.status_bar_visible = false);
     assert_eq!(sizes(&view, cx).status_bar, 0.);
+    // The classic split is the workspaces' share.
+    assert_eq!(sizes(&view, cx).agents_share, 0.5);
+    view.update(cx, |view, _| view.sidebar_split = Some(0.75));
+    assert_eq!(sizes(&view, cx).agents_share, 0.25);
 }
 
 #[gpui::test]

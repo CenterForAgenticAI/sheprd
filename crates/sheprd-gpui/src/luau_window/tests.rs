@@ -217,10 +217,16 @@ fn the_setting_chooses_only_for_a_plain_launch() {
 
 #[test]
 fn option_at_launch_opens_the_other_window() {
-    assert!(super::choose(true, false));
-    assert!(!super::choose(true, true));
-    assert!(!super::choose(false, false));
-    assert!(super::choose(false, true));
+    assert!(super::choose(true, false, false));
+    assert!(!super::choose(true, false, true));
+    assert!(!super::choose(false, false, false));
+    assert!(super::choose(false, false, true));
+}
+
+#[test]
+fn the_demo_opens_the_classic_window_whichever_one_the_user_keeps() {
+    assert!(!super::choose(true, true, false));
+    assert!(!super::choose(false, true, false));
 }
 
 #[test]
@@ -314,6 +320,7 @@ mod focus;
 mod host_scope;
 mod keys;
 mod layouts;
+mod lists_rule;
 #[cfg(feature = "moondata")]
 mod moondata;
 mod new_worktree;

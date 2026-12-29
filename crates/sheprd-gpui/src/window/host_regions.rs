@@ -74,6 +74,9 @@ impl Region {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sizes {
     pub activity_bar: f32,
+    /// The agents' share of the lists' height, as the classic sidebar's rule
+    /// between them was left: where a host's own rule starts.
+    pub agents_share: f32,
     pub build: f32,
     /// The device picker's height, or zero while it is hidden.
     pub devices: f32,
@@ -118,6 +121,7 @@ impl SheprdWindow {
             } else {
                 0.
             },
+            agents_share: 1. - self.sidebar_split.unwrap_or(0.5).clamp(0.1, 0.9),
             build: if self.zen_layout() {
                 0.
             } else if env!("HERDR_BUILD_WORKTREE") == "1" {
