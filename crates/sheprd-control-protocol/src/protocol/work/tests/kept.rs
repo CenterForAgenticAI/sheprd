@@ -11,6 +11,7 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
         WorkOp::ProjectGroupSet { group: None },
         WorkOp::KeptOpen {},
         WorkOp::KeptDelete {},
+        WorkOp::SigningOpen {},
         WorkOp::KeptCreate {
             host: None,
             agent: None,
@@ -48,6 +49,7 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
     for value in [
         r#"{"op":"kept_delete","force":true}"#,
         r#"{"op":"kept_open","host":"local"}"#,
+        r#"{"op":"signing_open","create":true}"#,
     ] {
         assert!(serde_json::from_str::<WorkOp>(value).is_err());
     }
