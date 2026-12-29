@@ -65,10 +65,13 @@ impl Render for Pair {
 }
 
 fn shown_in(selectors: &[&'static str], cx: &mut VisualTestContext) -> usize {
-    selectors
+    let Some(shown) = selectors
         .iter()
         .position(|name| cx.debug_bounds(name).is_some())
-        .unwrap()
+    else {
+        panic!("none of {selectors:?} is shown");
+    };
+    shown
 }
 
 fn shown(cx: &mut VisualTestContext) -> usize {
@@ -84,7 +87,9 @@ fn wait(ms: u64, cx: &mut VisualTestContext) {
 }
 
 fn press_selector(selector: &'static str, cx: &mut VisualTestContext) {
-    let button = cx.debug_bounds(selector).unwrap();
+    let Some(button) = cx.debug_bounds(selector) else {
+        panic!("{selector} is not shown");
+    };
     cx.simulate_click(button.center(), Modifiers::default());
     cx.run_until_parked();
 }
