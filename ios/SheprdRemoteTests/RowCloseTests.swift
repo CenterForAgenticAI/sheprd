@@ -1,0 +1,107 @@
+import SheprdRemoteCore
+import UIKit
+import XCTest
+@testable import SheprdRemote
+
+/// Closing a row: it shows it is closing, closes once, and a refusal
+/// reaches the person wherever they are by then.
+@MainActor
+final class RowCloseTests: XCTestCase {
+    private struct Refused: LocalizedError { var errorDescription: String? { "Refused" } }
+
+    private func demo() throws -> (AppModel, CloseTarget) {
+        let model = AppModel()
+        model.fleet.startDemo()
+        let chat = try XCTUnwrap(model.fleet.chatItems.first)
+        return (model, .chat(chat.key, title: chat.chat.title))
+    }
+
+    private func wait(_ what: String, until done: () -> Bool) async throws {
+        for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    func testARefusalIsToldOnTheScreenWhileItShows() async throws {
+        let (model, target) = try demo()
+        let refusals = CloseRefusals()
+        refusals.shown = true
+        model.close(target, refusals: refusals) { _ in throw Refused() }
+        XCTAssertEqual(model.closing, [target.key])
+        try await wait("closing ends") { model.closing.isEmpty }
+        XCTAssertEqual(refusals.reason, "Refused")
+        XCTAssertNil(model.notice)
+    }
+
+    func testARefusalAfterLeavingTheScreenBecomesTheNotice() async throws {
+        let (model, target) = try demo()
+        let refusals = CloseRefusals()
+        refusals.shown = true
+        model.close(target, refusals: refusals) { _ in
+            refusals.shown = false
+            throw Refused()
+        }
+        try await wait("closing ends") { model.closing.isEmpty }
+        XCTAssertNil(refusals.reason)
+        XCTAssertEqual(model.notice, "Refused")
+        XCTAssertEqual(model.noticeTitle, "It did not close")
+    }
+
+    func testARowClosesOnceAndShowsItUntilItLeavesTheLists() async throws {
+        let (model, target) = try demo()
+        var sent = 0
+        model.close(target) { _ in sent += 1 }
+        model.close(target) { _ in sent += 1 }
+        try await wait("sent") { sent > 0 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(model.closing, [target.key], "Still listed, so still closing")
+        model.fleet.updateDemo { machines in for index in machines.indices { machines[index].home = nil } }
+        try await wait("closing ends") { model.closing.isEmpty }
+        XCTAssertNil(model.notice)
+    }
+
+    func testHomeHoldsStillWhileItAsks() async throws {
+        let (model, _) = try demo()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = HomeListController(model: model, window: nil)
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        controller.isScrolling = { false }
+        // Rows of its own, so the person's sort and filters do not matter.
+        var chats = model.fleet.chatItems
+        XCTAssertGreaterThan(chats.count, 1)
+        controller.show(
+            HomeListFeed(sort: .recent) { (HomeRow.sections(.recent, chats: chats, agents: []), []) },
+            titleLines: RowLines.titleDefault, detailLines: RowLines.detailDefault
+        )
+        controller.refresh()
+        // Rows are measured again once one was laid out at its width.
+        controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
+        let order = { controller.state.sections.flatMap(\.rows) }
+        let before = order()
+        // The row above the one asked about goes, which would move it up.
+        let above = try XCTUnwrap(before.first), id = before[1]
+        let target = try XCTUnwrap(controller.state.contents[id]?.close)
+
+        controller.confirmClose(target, row: id)
+        let dialog = try XCTUnwrap(controller.presentedViewController as? UIAlertController)
+        let rect = controller.rect(ofRow: id)
+        chats.removeAll { HomeRow.chat($0).id == above }
+        controller.modelChanged()
+        // One already on its way when the dialog opened.
+        controller.refresh()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(controller.stale)
+        XCTAssertEqual(order(), before)
+        XCTAssertEqual(controller.rect(ofRow: id), rect)
+
+        dialog.dismiss(animated: false)
+        try await wait("the list catches up") { order() == Array(before.dropFirst()) }
+        XCTAssertFalse(controller.stale)
+        XCTAssertNotEqual(controller.rect(ofRow: id), rect)
+    }
+}

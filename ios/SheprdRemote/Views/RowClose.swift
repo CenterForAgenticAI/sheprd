@@ -9,6 +9,13 @@ enum CloseTarget: Hashable, Identifiable {
 
     var id: Self { self }
 
+    /// The pane it closes, or one in the tab it closes.
+    var key: PaneKey {
+        switch self {
+        case let .chat(key, _), let .tab(key, _): key
+        }
+    }
+
     private var title: String {
         switch self {
         case let .chat(_, title), let .tab(_, title): title.isEmpty ? String(localized: "this tab") : title
@@ -32,22 +39,44 @@ enum CloseTarget: Hashable, Identifiable {
     }
 }
 
+/// Why a screen's rows did not close. A close can outlive its screen, whose
+/// refusals then go to the app's notice.
+@MainActor
+@Observable
+final class CloseRefusals {
+    var reason: String?
+    @ObservationIgnored var shown = false
+}
+
+extension EnvironmentValues {
+    /// The row's close is on its way, which its label shows.
+    @Entry var rowCloses = false
+}
+
 extension View {
     /// A red Close at the row's trailing edge. It only asks, in a dialog
-    /// that points at this row, and closes once the person confirms. Why the
-    /// computer refused goes to `problem`, which the row's screen tells
-    /// (`closeProblem`), as the row may have scrolled away by then.
-    func closeSwipe(_ target: CloseTarget?, problem: Binding<String?>) -> some View {
-        modifier(CloseSwipe(target: target, problem: problem))
+    /// that points at this row, and closes once the person confirms.
+    /// `refusals` are the row's screen's (`tellsCloseRefusals`), as the row
+    /// may have scrolled away by the time its computer refuses.
+    func closeSwipe(_ target: CloseTarget?, refusals: CloseRefusals) -> some View {
+        modifier(CloseSwipe(target: target, refusals: refusals))
     }
 
-    /// Says why a row did not close. On the screen rather than through the
-    /// model's notice, whose alert stays behind a sheet such as the iPad's
-    /// workspace.
-    func closeProblem(_ problem: Binding<String?>) -> some View {
-        alert("It did not close", isPresented: Binding(get: { problem.wrappedValue != nil }, set: { if !$0 { problem.wrappedValue = nil } })) {
+    /// Says why a row did not close: over this screen, whatever sheet or
+    /// window it is in, or as the app's notice once the person left it.
+    func tellsCloseRefusals(_ refusals: CloseRefusals) -> some View {
+        modifier(CloseRefusalAlert(refusals: refusals))
+    }
+
+    /// The app's notice (`AppModel.notice`), for the window and for each
+    /// sheet that covers it; `active` on the one in front only.
+    func noticeAlert(_ model: AppModel, when active: Bool = true) -> some View {
+        alert(model.noticeTitle ?? "Not sent", isPresented: Binding(
+            get: { active && model.notice != nil },
+            set: { if !$0, active { model.notice = nil; model.noticeTitle = nil } }
+        )) {
         } message: {
-            Text(problem.wrappedValue ?? "")
+            Text(model.notice ?? "")
         }
     }
 }
@@ -55,14 +84,16 @@ extension View {
 private struct CloseSwipe: ViewModifier {
     @Environment(AppModel.self) private var model
     let target: CloseTarget?
-    @Binding var problem: String?
+    let refusals: CloseRefusals
     /// What the swipe asked to close, waiting for confirmation.
     @State private var asked: CloseTarget?
 
     func body(content: Content) -> some View {
+        let closing = target.map { model.closing.contains($0.key) } ?? false
         content
+            .environment(\.rowCloses, closing)
             .swipeActions(edge: .trailing) {
-                if let target {
+                if let target, !closing {
                     Button { asked = target } label: { Label("Close", systemImage: "xmark") }
                         .tint(.red)
                 }
@@ -75,26 +106,85 @@ private struct CloseSwipe: ViewModifier {
                 titleVisibility: .visible,
                 presenting: asked
             ) { target in
-                Button(target.button, role: .destructive) { close(target) }
+                Button(target.button, role: .destructive) { model.close(target, refusals: refusals) }
             } message: { target in
                 Text(target.message)
             }
     }
+}
 
-    private func close(_ target: CloseTarget) {
-        Task {
-            do { try await model.close(target) } catch { problem = error.localizedDescription }
-        }
+private struct CloseRefusalAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let refusals: CloseRefusals
+
+    func body(content: Content) -> some View {
+        content
+            .alert("It did not close", isPresented: Binding(get: { refusals.reason != nil }, set: { if !$0 { refusals.reason = nil } })) {
+            } message: {
+                Text(refusals.reason ?? "")
+            }
+            .onAppear { refusals.shown = true }
+            .onDisappear {
+                refusals.shown = false
+                // Refused while the screen was on its way out.
+                if let reason = refusals.reason {
+                    refusals.reason = nil
+                    model.tellNotClosed(reason)
+                }
+            }
     }
 }
 
 extension AppModel {
-    /// Closes what a row offered; it leaves the lists with the computer's
-    /// next home.
-    func close(_ target: CloseTarget) async throws {
+    /// Closes what a row offered, once however often it is asked. The row
+    /// shows it is closing until the computer's next home takes it off the
+    /// lists. A refusal is told on the screen of `refusals` while that shows,
+    /// else as the app's notice. `send` stands in for the computer in tests.
+    func close(
+        _ target: CloseTarget, refusals: CloseRefusals? = nil,
+        send: (@MainActor (CloseTarget) async throws -> Void)? = nil
+    ) {
+        guard closing.insert(target.key).inserted else { return }
+        Task {
+            defer { closing.remove(target.key) }
+            do {
+                #if DEBUG
+                // `-slowClose SECONDS` holds a close back, as a slow link does.
+                let slow = UserDefaults.standard.double(forKey: "slowClose")
+                if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
+                #endif
+                if let send { try await send(target) } else { try await sendClose(target) }
+            } catch {
+                if let refusals, refusals.shown {
+                    refusals.reason = error.localizedDescription
+                } else {
+                    tellNotClosed(error.localizedDescription)
+                }
+                return
+            }
+            // A computer that went quiet does not hold the row for good.
+            for _ in 0..<50 where lists(target) {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    fileprivate func tellNotClosed(_ reason: String) {
+        noticeTitle = String(localized: "It did not close")
+        notice = reason
+    }
+
+    private func sendClose(_ target: CloseTarget) async throws {
         switch target {
         case let .chat(key, _): try await fleet.closeChatPane(key)
         case let .tab(key, _): try await fleet.closeTab(key)
+        }
+    }
+
+    private func lists(_ target: CloseTarget) -> Bool {
+        switch target {
+        case let .chat(key, _): fleet.chatItems.contains { $0.key == key }
+        case let .tab(key, _): fleet.terminalItems.contains { $0.closeTarget?.key == key }
         }
     }
 }

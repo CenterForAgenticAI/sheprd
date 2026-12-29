@@ -37,7 +37,7 @@ extension HomeListController {
     func tableView(
         _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
-        guard let content = content(at: indexPath), let target = content.close else { return nil }
+        guard let content = content(at: indexPath), let target = content.close, !model.closing.contains(target.key) else { return nil }
         // It only asks: the chat closes once the person confirms.
         return UISwipeActionsConfiguration(actions: [
             Self.action(String(localized: "Close"), symbol: "xmark", color: .systemRed) { [weak self] in
@@ -76,7 +76,7 @@ extension HomeListController {
                 ) { _ in model.toggleFavorite(favorite) })
             }
             // Chats offer Close here too; terminal tabs only by swiping.
-            if content.summarize != nil, let target = content.close {
+            if content.summarize != nil, let target = content.close, !model.closing.contains(target.key) {
                 items.append(UIAction(
                     title: String(localized: "Close Chat"), image: UIImage(systemName: "xmark.circle"), attributes: .destructive
                 ) { [weak self] _ in self?.confirmClose(target, row: content.id) })
@@ -85,24 +85,22 @@ extension HomeListController {
         }
     }
 
-    /// Asks before closing `target`, in a dialog that points at the row `id`.
-    private func confirmClose(_ target: CloseTarget, row id: String) {
-        let model = model
+    /// Asks before closing `target`, in a dialog that points at the row
+    /// `id`. The list holds still under it, so it keeps pointing there.
+    func confirmClose(_ target: CloseTarget, row id: String) {
+        guard !model.closing.contains(target.key) else { return }
         let dialog = UIAlertController(title: target.question, message: target.message, preferredStyle: .actionSheet)
-        dialog.addAction(UIAlertAction(title: target.button, style: .destructive) { _ in
-            Task {
-                do {
-                    try await model.close(target)
-                } catch {
-                    model.noticeTitle = String(localized: "It did not close")
-                    model.notice = error.localizedDescription
-                }
-            }
+        dialog.addAction(UIAlertAction(title: target.button, style: .destructive) { [weak self, model] _ in
+            model.close(target)
+            // At once, before the list reads the model again.
+            self?.showClosing()
         })
         dialog.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         // The row may have moved, or left, since the swipe opened.
         dialog.popoverPresentationController?.sourceView = table
         dialog.popoverPresentationController?.sourceRect = rect(ofRow: id) ?? table.bounds
+        dialog.popoverPresentationController?.delegate = self
+        asks(dialog, row: id)
         present(dialog, animated: true)
     }
 
@@ -114,6 +112,17 @@ extension HomeListController {
         action.image = UIImage(systemName: symbol)
         action.backgroundColor = color
         return action
+    }
+}
+
+extension HomeListController: UIPopoverPresentationControllerDelegate {
+    /// The window turned or changed size: the row is elsewhere now.
+    func popoverPresentationController(
+        _ popover: UIPopoverPresentationController, willRepositionPopoverTo rect: UnsafeMutablePointer<CGRect>,
+        in view: AutoreleasingUnsafeMutablePointer<UIView>
+    ) {
+        guard let row = askingRow.flatMap({ self.rect(ofRow: $0) }) else { return }
+        rect.pointee = row
     }
 }
 

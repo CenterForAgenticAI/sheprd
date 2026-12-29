@@ -256,10 +256,8 @@ struct RootView: View {
                 SshInstallView().environment(model)
             }
             #endif
-            .alert(model.noticeTitle ?? "Not sent", isPresented: Binding(get: { model.notice != nil && !accountCovers }, set: { if !$0 { model.notice = nil; model.noticeTitle = nil } })) {
-            } message: {
-                Text(model.notice ?? "")
-            }
+            // A panel's sheet presents it instead, as here it would be behind it.
+            .noticeAlert(model, when: !window.panelOpen && !accountCovers)
             .alert(item: Binding(get: {
                 accountCovers || model.notice != nil || LockState.shared.hidesNames ? nil : model.unsentIssuePrompts.first
             }, set: { _ in })) { prompt in

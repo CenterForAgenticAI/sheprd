@@ -184,6 +184,9 @@ final class AppModel {
     /// Something to tell the person once, such as a first prompt that
     /// did not go; the root view shows it and clears it.
     var notice: String?
+    /// Panes of the rows the person confirmed closing, until each row leaves
+    /// the lists or its computer refuses (`close`).
+    var closing: Set<PaneKey> = []
     /// New workspaces computers are making in the background.
     var creations: [PendingCreation] = []
     var unsentIssuePrompts: [UnsentIssuePrompt] = []

@@ -63,6 +63,11 @@ final class HomeCardCell: UITableViewCell {
     private var buttons: [CardPillButton] = []
     private var options: [PermissionOption] = []
     private var layout: HomeCardLayout?
+    private lazy var closing = ClosingMark(in: self)
+    /// The card's close is on its way.
+    var closes = false {
+        didSet { if closes != oldValue { closing.show(closes) } }
+    }
 
     var open: () -> Void = {}
     /// Says the width it was laid out at (`HomeRowCell.reportsGeometry`).
