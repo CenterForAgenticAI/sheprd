@@ -82,6 +82,9 @@ jobs:
           persist-credentials: false
       - run: swift test && swift test --package-path crates/sheprd-relay/swift
       - name: Resolve the root package by revision from an external Swift application
+        # SwiftPM clones the local checkout, which has only pointers for website videos.
+        env:
+          GIT_LFS_SKIP_SMUDGE: '1'
         run: |
           mkdir -p "$RUNNER_TEMP/client/Sources"
           cd "$RUNNER_TEMP/client"
