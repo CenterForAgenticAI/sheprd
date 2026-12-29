@@ -69,7 +69,7 @@ fn a_busy_port_is_named_before_any_request_is_sent() {
             callback_url: Some(format!("http://{host}:{port}/callback")),
             ..App::default()
         };
-        let error = sign_in(&site.mcp(), &app, None).unwrap_err();
+        let error = crate::client::oauth::sign_in(&site.mcp(), &app, None).unwrap_err();
         assert!(matches!(error, Error::CallbackBusy(p) if p == port));
         assert!(error.to_string().contains(&port.to_string()));
     }

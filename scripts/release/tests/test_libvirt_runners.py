@@ -113,8 +113,8 @@ class OnceTest(unittest.TestCase):
         # Like .NET, a listener that inherits an ignored SIGINT keeps ignoring it.
         process = self.start(
             "assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN\n"
-            "print('listening', flush=True)\n"
-            "try:\n    time.sleep(20)\n"
+            # Says so only once an interrupt is caught.
+            "try:\n    print('listening', flush=True); time.sleep(20)\n"
             "except KeyboardInterrupt:\n    time.sleep(0.5); print('session deleted')\n")
         self.assertEqual(process.stdout.readline(), "listening\n")
         started = time.monotonic()

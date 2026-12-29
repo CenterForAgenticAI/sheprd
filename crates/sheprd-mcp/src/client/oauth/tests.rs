@@ -12,6 +12,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 #[derive(Clone, Debug)]
@@ -168,6 +169,20 @@ fn app(id: &str) -> App {
         client_id: Some(id.into()),
         callback_url: Some(format!("http://127.0.0.1:{port}/callback")),
         ..App::default()
+    }
+}
+
+/// Signs in as the app does. Another test may hold the port [`app`] picked for
+/// a moment; a busy port fails before any request, so trying again is safe.
+fn sign_in(endpoint: &str, app: &App, step_up: Option<&str>) -> Result<PendingOAuth> {
+    let start = Instant::now();
+    loop {
+        match super::sign_in(endpoint, app, step_up) {
+            Err(Error::CallbackBusy(_)) if start.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
     }
 }
 
