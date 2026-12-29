@@ -9,12 +9,18 @@ use sheprd_machine_broker_client::protocol::{
 use sheprd_mcp::ToolResult;
 
 impl<T: BrokerTransport> BrokerMcpHandler<T> {
-    pub(super) fn verify_claim(
+    pub(super) fn record_claim(
         &mut self,
         lease: &LeaseInfo,
         network: &NetworkPolicy,
     ) -> Result<(), String> {
         if &lease.network == network && (*network != NetworkPolicy::Offline || lease.disposable) {
+            self.leases
+                .insert(lease.machine.clone(), lease.lease_id.clone());
+            self.scales.remove(&lease.machine);
+            if *network == NetworkPolicy::Offline && self.cancellation.is_some() {
+                self.pending_offline_claim = Some(lease.machine.clone());
+            }
             return Ok(());
         }
         self.call_broker(Request::Release {
@@ -103,10 +109,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         else {
             return Err("unexpected broker reply".into());
         };
-        self.verify_claim(&lease, &network)?;
-        self.leases
-            .insert(lease.machine.clone(), lease.lease_id.clone());
-        self.scales.remove(&lease.machine);
+        self.record_claim(&lease, &network)?;
         let machine = lease.machine.clone();
         Ok(ToolResult::structured(
             format!(

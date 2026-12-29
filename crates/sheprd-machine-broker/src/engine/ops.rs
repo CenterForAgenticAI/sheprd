@@ -597,12 +597,23 @@ impl<B: Backend> BrokerEngine<B> {
         // Connecting by name can race a cold boot. Once connected, this socket
         // can only address that boot. Revalidate before writing any bytes and
         // again before returning a reply, without blocking revocation on I/O.
-        let check = || {
-            self.lock_state()
-                .find_lease_mut(lease_id)?
-                .check_guest(generation, clock.now())
+        let check = || -> Result<Duration> {
+            let mut state = self.lock_state();
+            let lease = state.find_lease_mut(lease_id)?;
+            let now = clock.now();
+            lease.check_guest(generation, now)?;
+            Ok(lease.expires_at.saturating_duration_since(now))
         };
-        check()?;
+        // A queued KVM request can have less time left than the granted TTL.
+        let remaining = check()?;
+        if let AgentRequest::Exec { timeout_ms, .. } = request
+            && Duration::from_millis(*timeout_ms) >= remaining
+        {
+            return Err(Error::InvalidRequest(format!(
+                "Command not started. The offline lease has {} ms left. Use a shorter timeout or request a longer lease with ttl_seconds.",
+                remaining.as_millis()
+            )));
+        }
         let reply = crate::guest_io::request(name, socket, request);
         check()?;
         reply
@@ -818,6 +829,42 @@ mod tests {
                 .viewer
                 .is_none()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn offline_exec_must_fit_the_remaining_lease_before_sending()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let engine = BrokerEngine::new(HostBackend::new());
+        let now = Instant::now();
+        let name = parse_name("sandbox")?;
+        let id = driver(&engine, now, OwnerKind::Agent, "driver")?;
+        // Ten seconds of the thirty-second lease passed in the serial queue.
+        let clock = Clock::Fixed(now + Duration::from_secs(10));
+        let generation = engine.lock_state().find_lease_mut(&id)?.guest.generation;
+        for timeout_ms in [360_000, 20_000, 19_000] {
+            let request = Request::Exec {
+                argv: vec!["true".into()],
+                cwd: None,
+                timeout_ms,
+            };
+            let (socket, mut peer) = UnixStream::pair()?;
+            if timeout_ms < 20_000 {
+                peer.write_all(b"\0\0\0\x02{}")?;
+            }
+            peer.shutdown(Shutdown::Write)?;
+            let result = engine.exchange_offline(&id, generation, clock, &name, socket, &request);
+            if timeout_ms < 20_000 {
+                assert_eq!(result?, serde_json::json!({}));
+                assert_eq!(
+                    sheprd_machine_protocol::read_reply(peer)?,
+                    serde_json::to_vec(&request)?
+                );
+            } else {
+                assert!(matches!(result, Err(Error::InvalidRequest(_))));
+                assert_eq!(peer.read(&mut [0])?, 0);
+            }
+        }
         Ok(())
     }
 

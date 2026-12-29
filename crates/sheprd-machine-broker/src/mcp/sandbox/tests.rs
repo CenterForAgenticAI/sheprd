@@ -9,7 +9,9 @@ use crate::{
     },
 };
 use serde_json::json;
-use sheprd_machine_broker_client::protocol::{ErrorCode, LeaseId, Owner, OwnerKind, Request};
+use sheprd_machine_broker_client::protocol::{
+    ErrorCode, LeaseId, LeaseInfo, LeaseRole, NetworkPolicy, Owner, OwnerKind, Request,
+};
 use sheprd_mcp::{Call, Handler};
 use std::{
     fs,
@@ -44,6 +46,13 @@ fn sandbox_requires_a_local_grant_and_refuses_path_and_write_overrides() {
     }
     handler.project = Some(Grant::new(fs::File::open(&root).unwrap(), root, false).unwrap());
     assert!(handler.tools().iter().any(|t| t.name == "vm_sandbox"));
+    for ttl in [15, 3601] {
+        let args = json!({"image":"linux","ttl_seconds":ttl});
+        let error = handler
+            .tool_sandbox(args.as_object().unwrap(), None)
+            .unwrap_err();
+        assert!(error.contains("ttl_seconds"), "{error}");
+    }
     for args in [
         json!({"image":"linux","path":"/"}),
         json!({"image":"linux","writable":true}),
@@ -105,11 +114,24 @@ fn cancellation_before_reply_releases_only_the_new_sandbox() {
     for (name, cancelled) in [("previous", false), ("new", true)] {
         let flag = Arc::new(AtomicBool::new(false));
         handler.begin_request(Arc::clone(&flag));
-        handler.leases.insert(name.into(), LeaseId::new(name));
-        handler.pending_sandbox = Some(name.into());
+        let lease = LeaseInfo {
+            network: NetworkPolicy::Offline,
+            lease_id: LeaseId::new(name),
+            machine: name.into(),
+            owner: handler.owner.clone(),
+            role: LeaseRole::Driver,
+            disposable: true,
+            source_image: Some("linux".into()),
+            expires_in_seconds: 300,
+            paused_for_human: None,
+        };
+        handler
+            .record_claim(&lease, &NetworkPolicy::Offline)
+            .unwrap();
+        assert_eq!(handler.pending_offline_claim.as_deref(), Some(name));
         flag.store(cancelled, Ordering::Relaxed);
         handler.end_request();
-        assert!(handler.pending_sandbox.is_none());
+        assert!(handler.pending_offline_claim.is_none());
     }
     assert!(handler.require_lease("previous").is_ok());
     assert!(handler.require_lease("new").is_err());

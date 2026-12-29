@@ -29,6 +29,7 @@ pub(super) fn sandbox() -> Tool {
         Effect::Destructive,
         json!({
             "image": name_prop("Provisioned Linux image with Sheprd Agent."),
+            "ttl_seconds": int_prop("Lease duration in seconds, subject to broker limits. Allow more than the longest command timeout.", crate::mcp::sandbox::MIN_SANDBOX_TTL, MAX_LEASE_TTL_SECONDS),
             "writable": {"type":"boolean","description":"Allow edits to the host checkout for this boot (default false)."}
         }),
         &["image"],
@@ -173,7 +174,7 @@ pub(super) fn catalog() -> Vec<Tool> {
                     "description": "Executable and arguments (not shell-expanded; use [\"/bin/sh\", \"-c\", \"...\"] for a shell).",
                 },
                 "cwd": str_prop("Optional working directory inside the guest.", MAX_ARG_LEN),
-                "timeout_seconds": int_prop("Maximum runtime in seconds (default 120).", 1, MAX_EXEC_TIMEOUT_SECS),
+                "timeout_seconds": int_prop("Maximum runtime in seconds (default 120). Must fit within the remaining offline lease.", 1, MAX_EXEC_TIMEOUT_SECS),
             }),
             &["name", "command"],
         ),

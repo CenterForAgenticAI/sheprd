@@ -191,7 +191,7 @@ pub struct BrokerMcpHandler<T: BrokerTransport> {
     reported: Option<OwnerContext>,
     project: Option<sandbox::Grant>,
     cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
-    pending_sandbox: Option<String>,
+    pending_offline_claim: Option<String>,
 }
 
 impl<T: BrokerTransport> BrokerMcpHandler<T> {
@@ -221,7 +221,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             reported: None,
             project: None,
             cancellation: None,
-            pending_sandbox: None,
+            pending_offline_claim: None,
         }
     }
 
@@ -807,13 +807,13 @@ impl<T: BrokerTransport> Handler for BrokerMcpHandler<T> {
     }
 
     fn end_request(&mut self) {
-        // A cancellation can arrive after the mount succeeds but before
+        // A cancellation can arrive after a claim succeeds but before
         // stdio commits to delivering the reply with the new machine name.
-        if let Some(name) = self.pending_sandbox.take()
+        if let Some(name) = self.pending_offline_claim.take()
             && self.cancelled()
-            && let Err(error) = self.release_sandbox(&name)
+            && let Err(error) = self.release_offline_claim(&name)
         {
-            tracing::warn!(machine = %name, %error, "Could not release cancelled sandbox");
+            tracing::warn!(machine = %name, %error, "Could not release cancelled offline claim");
         }
         self.cancellation = None;
     }

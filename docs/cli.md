@@ -848,8 +848,15 @@ to the waiting agent. The broker grants the native viewer access for this
 human lease and boot only. Handback, release, expiry or stopping the guest
 revokes the screen. Other clients cannot watch or connect to the guest agent.
 
-Offline guest requests cannot postpone lease expiry. Choose a lease long
-enough for your commands. Release, expiry and emergency disconnect can
+For long builds, request a longer lease, for example
+`vm_sandbox {"image":"ubuntu","ttl_seconds":900}` for a ten-minute command.
+Project leases accept 16–3600 seconds and default to the server's `--ttl`
+(300 seconds unless set). Check the returned `ttl_seconds` for the broker's
+actual grant. Each offline command must have a timeout shorter than the
+remaining lease when dispatched. Leave time for the reply. Running commands
+cannot postpone expiry. Cancelling a stdio `vm_claim_offline` or `vm_sandbox`
+before the server commits its reply releases the new lease once the current
+broker operation returns. Release, expiry and emergency disconnect can
 interrupt outstanding requests. The broker retries failed cleanup until
 shutdown is confirmed before deleting the clone.
 

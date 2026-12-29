@@ -6,12 +6,15 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use sheprd_machine_broker_client::protocol::{
-    ClaimTarget, ErrorCode, LeasePolicy, NetworkPolicy, ProjectShare, Reply, Request,
+    ClaimTarget, ErrorCode, LeasePolicy, MAX_LEASE_TTL_SECONDS, NetworkPolicy, ProjectShare, Reply,
+    Request,
 };
 use sheprd_machine_protocol::{Exec, Request as AgentRequest};
 use sheprd_mcp::ToolResult;
 use std::time::{Duration, Instant};
 
+const MOUNT_TIMEOUT_SECONDS: u64 = 15;
+pub(super) const MIN_SANDBOX_TTL: u64 = MOUNT_TIMEOUT_SECONDS + 1;
 const MOUNT: &str = "/mnt/project";
 
 pub(super) struct Grant {
@@ -68,11 +71,19 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         let grant = self.project.as_ref().ok_or("no local project authorized")?;
         if args
             .keys()
-            .any(|key| !matches!(key.as_str(), "image" | "writable"))
+            .any(|key| !matches!(key.as_str(), "image" | "writable" | "ttl_seconds"))
         {
-            return Err("vm_sandbox accepts only image and writable".into());
+            return Err("vm_sandbox accepts only image, writable and ttl_seconds".into());
         }
         let image = tools::req_str(args, "image", tools::MAX_NAME_LEN)?.to_owned();
+        let ttl_seconds =
+            tools::opt_u64(args, "ttl_seconds", MIN_SANDBOX_TTL, MAX_LEASE_TTL_SECONDS)?
+                .unwrap_or(self.default_ttl_seconds);
+        if ttl_seconds < MIN_SANDBOX_TTL {
+            return Err(format!(
+                "Project setup requires a lease of at least {MIN_SANDBOX_TTL} seconds"
+            ));
+        }
         let writable = tools::opt_bool(args, "writable")?.unwrap_or(false);
         if writable && !grant.share.writable {
             return Err("host writes require --allow-project-writes at stdio startup".into());
@@ -91,27 +102,31 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             },
             policy: LeasePolicy {
                 network: NetworkPolicy::Offline,
-                ..LeasePolicy::disposable(self.default_ttl_seconds)
+                ..LeasePolicy::disposable(ttl_seconds)
             },
         })?
         else {
             return Err("expected sandbox lease".into());
         };
-        self.verify_claim(&lease, &NetworkPolicy::Offline)?;
+        self.record_claim(&lease, &NetworkPolicy::Offline)?;
         let name = lease.machine;
-        self.leases.insert(name.clone(), lease.lease_id.clone());
+        let ttl_seconds = lease.expires_in_seconds;
+        if ttl_seconds < MIN_SANDBOX_TTL {
+            self.release_offline_claim(&name)
+                .map_err(|e| e.to_string())?;
+            return Err(format!(
+                "Broker limited the lease to {ttl_seconds}s. Project setup needs at least {MIN_SANDBOX_TTL}s."
+            ));
+        }
         let start = Request::StartProject {
             lease_id: lease.lease_id,
             project: share,
         };
         if let Err(error) = self.prepare_project(&name, start, writable) {
             let reason = setup_failure(&error);
-            self.release_sandbox(&name)
+            self.release_offline_claim(&name)
                 .map_err(|cleanup| format!("{reason}. Release of {name} failed: {cleanup}"))?;
             return Err(format!("Sandbox {name}: {reason}"));
-        }
-        if self.cancellation.is_some() {
-            self.pending_sandbox = Some(name.clone());
         }
         let access = if writable {
             "host writes enabled"
@@ -120,10 +135,10 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         };
         Ok(ToolResult::structured(
             format!(
-                "Offline sandbox '{name}' ready at {MOUNT} ({access}). Use vm_exec with this cwd, then vm_release."
+                "Offline sandbox '{name}' ready at {MOUNT} ({access}, {ttl_seconds}s lease). Use vm_exec with this cwd, then vm_release."
             ),
             picture::json_object(
-                json!({"machine":name, "cwd":MOUNT, "writable":writable, "network":"offline", "disposable":true}),
+                json!({"machine":name, "cwd":MOUNT, "writable":writable, "network":"offline", "disposable":true,"ttl_seconds":ttl_seconds}),
             ),
         ))
     }
@@ -145,7 +160,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         Ok(())
     }
 
-    pub(super) fn release_sandbox(&mut self, name: &str) -> Result<()> {
+    pub(super) fn release_offline_claim(&mut self, name: &str) -> Result<()> {
         // A takeover may have parked or replaced our lease.
         let Some(lease_id) = self.leases.get(name).cloned() else {
             return Ok(());
@@ -228,7 +243,7 @@ test -e .git"
             AgentRequest::Exec {
                 argv: vec!["/bin/sh".into(), "-c".into(), script],
                 cwd: None,
-                timeout_ms: 15000,
+                timeout_ms: MOUNT_TIMEOUT_SECONDS * 1000,
             },
         )?;
         check_exec(
