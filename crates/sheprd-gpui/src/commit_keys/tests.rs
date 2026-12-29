@@ -1,0 +1,259 @@
+use super::*;
+use gpui::TestAppContext;
+use secrecy::SecretString;
+use sheprd_client::link::ops::Protection;
+use sheprd_remote_control::control::commit_key::KeeperError;
+use std::{path::Path, sync::Mutex};
+
+/// Keeps seeds in memory by folder; a folder named `plain` protects none.
+#[derive(Default)]
+struct Memory(Mutex<HashMap<PathBuf, String>>);
+
+impl Keeper for Memory {
+    fn can(&self, dir: &Path) -> Option<Protection> {
+        (!dir.ends_with("me@plain")).then_some(Protection::Tpm)
+    }
+    fn save(&self, dir: &Path, seed: &SecretString) -> Result<Protection, KeeperError> {
+        let mut seeds = self.0.lock().unwrap();
+        seeds.insert(dir.to_owned(), seed.expose_secret().to_owned());
+        Ok(Protection::Tpm)
+    }
+    fn read(&self, dir: &Path) -> Result<Option<SecretString>, KeeperError> {
+        Ok(self.0.lock().unwrap().get(dir).cloned().map(Into::into))
+    }
+    fn forget(&self, dir: &Path) -> Result<(), KeeperError> {
+        self.0.lock().unwrap().remove(dir);
+        Ok(())
+    }
+}
+
+/// A folder for each computer under `root`, and every offer made.
+struct Fake {
+    root: PathBuf,
+    keeper: Arc<dyn Keeper + Send + Sync>,
+    offers: Mutex<Vec<(String, bool)>>,
+    /// Those that take an offer and never answer.
+    silent: Mutex<bool>,
+    down: Mutex<bool>,
+}
+
+impl Fake {
+    fn name(to: Option<&ConnectTarget>) -> String {
+        match to.and_then(ConnectTarget::remote_host) {
+            Some(sheprd_client::RemoteHost::Ssh(name)) => name,
+            _ => HERE.to_owned(),
+        }
+    }
+    fn store(&self, name: &str) -> Original {
+        Store::new(self.root.join(name), self.keeper.clone())
+    }
+    fn signs(&self, name: &str) -> bool {
+        self.store(name).sign(b"x").unwrap().is_some()
+    }
+    /// The offers since last asked, by computer, and whether each was private.
+    fn offered(&self) -> Vec<(String, bool)> {
+        let mut offers = std::mem::take(&mut *self.offers.lock().unwrap());
+        offers.sort();
+        offers
+    }
+}
+
+impl Carrier for Fake {
+    fn standing(&self, to: Option<&ConnectTarget>) -> Result<CommitKeyStanding, link::Error> {
+        let name = Self::name(to);
+        if name == "me@old" || (*self.down.lock().unwrap() && name != HERE) {
+            return Err(link::Error::TooOld);
+        }
+        Ok(self.store(&name).standing().unwrap())
+    }
+    fn offer(
+        &self,
+        to: Option<&ConnectTarget>,
+        offer: &CommitKeyOffer,
+    ) -> Result<CommitKeyHeld, link::Error> {
+        let name = Self::name(to);
+        let private = offer.seed.is_some();
+        self.offers.lock().unwrap().push((name.clone(), private));
+        let held = self.store(&name).take(offer, u64::MAX / 2).unwrap();
+        if *self.silent.lock().unwrap() {
+            return Err(link::Error::TooOld);
+        }
+        Ok(held)
+    }
+}
+
+/// Starts sharing with every computer kept under `root`.
+pub(crate) fn install(cx: &mut TestAppContext, root: &Path) -> Arc<impl Carrier + use<>> {
+    sharing(cx, root)
+}
+
+fn sharing(cx: &mut TestAppContext, root: &Path) -> Arc<Fake> {
+    let keeper: Arc<dyn Keeper + Send + Sync> = Arc::new(Memory::default());
+    let fake = Arc::new(Fake {
+        root: root.to_owned(),
+        keeper: keeper.clone(),
+        offers: Mutex::default(),
+        silent: Mutex::default(),
+        down: Mutex::default(),
+    });
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.set_global(CommitKeys::new(
+            Some(root.join("app")),
+            keeper,
+            fake.clone(),
+        ));
+        CommitKeys::start(cx);
+    });
+    cx.run_until_parked();
+    fake
+}
+
+fn fleet(cx: &mut TestAppContext, names: &[&str]) {
+    let hosts = FleetHosts::of(
+        "f",
+        names.iter().map(|name| {
+            let target = (*name != "withheld").then(|| ConnectTarget::Ssh {
+                target: format!("me@{name}"),
+                session: "default".into(),
+            });
+            ((*name).to_owned(), target)
+        }),
+    );
+    cx.update(|cx| CommitKeys::fleet(cx, &hosts));
+    cx.run_until_parked();
+}
+
+fn act(cx: &mut TestAppContext, act: impl FnOnce(&mut App)) {
+    cx.update(act);
+    cx.run_until_parked();
+}
+
+/// Each computer but this one, with its state and whether it is `kept`.
+fn listed(cx: &mut TestAppContext) -> Vec<(String, State, bool)> {
+    let all = cx.update(|cx| CommitKeys::computers(cx));
+    all.into_iter()
+        .filter(|computer| computer.id != HERE)
+        .map(|computer| (computer.id, computer.state, computer.kept))
+        .collect()
+}
+
+fn row(id: &str, state: State, kept: bool) -> (String, State, bool) {
+    (id.to_owned(), state, kept)
+}
+
+fn sent(name: &str, private: bool) -> (String, bool) {
+    (name.to_owned(), private)
+}
+
+#[gpui::test]
+fn each_computer_that_protects_the_key_gets_it(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one", "old", "plain", "withheld"]);
+    assert!(fake.offered().is_empty(), "nothing to offer before a key");
+    assert!(listed(cx).is_empty());
+
+    cx.update(CommitKeys::create);
+    assert_eq!(cx.update(|cx| CommitKeys::busy(cx)), Some(Busy::Creating));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| CommitKeys::busy(cx)), None);
+    let offered = [
+        sent(HERE, true),
+        sent("me@one", true),
+        sent("me@plain", false),
+    ];
+    assert_eq!(fake.offered(), offered);
+    assert!(fake.signs(HERE) && fake.signs("me@one") && !fake.signs("me@plain"));
+    assert_eq!(
+        listed(cx),
+        [
+            row("old", State::Old, false),
+            row("one", State::Holds, true),
+            row("plain", State::Unprotected, false),
+            row("withheld", State::Unreachable, false),
+        ]
+    );
+
+    // One that joins has it at once; the rest are left alone.
+    fleet(cx, &["one", "plain", "new"]);
+    assert_eq!(fake.offered(), [sent("me@new", true)]);
+    act(cx, CommitKeys::check);
+    assert!(fake.offered().is_empty());
+
+    act(cx, CommitKeys::remove);
+    assert!(!fake.signs(HERE) && !fake.signs("me@one") && !fake.signs("me@new"));
+    assert!(listed(cx).is_empty());
+    assert_eq!(cx.update(|cx| CommitKeys::public(cx)), None);
+}
+
+#[gpui::test]
+fn one_computer_loses_the_key_until_the_person_copies_it_back(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one", "two"]);
+    act(cx, CommitKeys::create);
+    act(cx, |cx| CommitKeys::remove_from(cx, "one"));
+    assert!(!fake.signs("me@one") && fake.signs("me@two"));
+    let gone = [
+        row("one", State::Removed, false),
+        row("two", State::Holds, true),
+    ];
+    assert_eq!(listed(cx), gone);
+    // Nor does a new key go there.
+    act(cx, CommitKeys::create);
+    assert_eq!(listed(cx), gone);
+    act(cx, |cx| CommitKeys::copy_to(cx, "one"));
+    assert!(fake.signs("me@one"));
+}
+
+/// Neither silence, nor distance, nor leaving the fleet hides a copy, and
+/// the next start of the app still knows of it.
+#[gpui::test]
+fn a_computer_that_may_have_the_key_stays_listed(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one", "two"]);
+    *fake.silent.lock().unwrap() = true;
+    act(cx, CommitKeys::create);
+    assert!(listed(cx).iter().all(|(_, _, kept)| *kept));
+    *fake.silent.lock().unwrap() = false;
+
+    *fake.down.lock().unwrap() = true;
+    act(cx, CommitKeys::remove);
+    assert_eq!(listed(cx).len(), 2, "not removed there yet");
+    fleet(cx, &["one"]);
+    assert_eq!(listed(cx)[1], row("two", State::Left, true));
+
+    let writer = cx.update(|cx| cx.update_global::<CommitKeys, _>(|this, _| this.writer.take()));
+    if let Some(writer) = writer {
+        writer.finish();
+    }
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one"]);
+    assert_eq!(listed(cx), [row("two", State::Left, true)]);
+    assert!(!fake.signs("me@one"));
+    act(cx, |cx| CommitKeys::forget(cx, "two"));
+    assert!(listed(cx).is_empty());
+}
+
+#[gpui::test]
+fn a_later_key_from_another_computer_stays_until_told(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    let later = crate::chat::now_ms() + 60_000;
+    fake.store("me@one").create("other", later).unwrap();
+    fleet(cx, &["one"]);
+    act(cx, CommitKeys::create);
+    assert_eq!(listed(cx), [row("one", State::Other, false)]);
+    act(cx, |cx| CommitKeys::copy_to(cx, "one"));
+    assert_eq!(listed(cx), [row("one", State::Holds, true)]);
+    // Its clock being ahead does not make the next key another's.
+    act(cx, CommitKeys::create);
+    assert_eq!(listed(cx), [row("one", State::Holds, true)]);
+
+    fake.store("me@one").create("other", later * 2).unwrap();
+    act(cx, |cx| CommitKeys::remove_from(cx, "one"));
+    assert_eq!(listed(cx), [row("one", State::Removed, false)]);
+    assert!(!fake.signs("me@one"));
+}

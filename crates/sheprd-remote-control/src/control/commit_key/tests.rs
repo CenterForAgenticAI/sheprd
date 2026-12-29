@@ -1,0 +1,184 @@
+use super::*;
+use sheprd_client::link::ops::Protection;
+use std::cell::{Cell, RefCell};
+
+/// Keeps the seed in memory; `opens` and `safe` are what the system can do.
+struct Memory {
+    seed: RefCell<Option<String>>,
+    opens: Cell<bool>,
+    locked: Cell<bool>,
+    safe: Cell<bool>,
+}
+
+impl Keeper for Memory {
+    fn can(&self, _: &std::path::Path) -> Option<Protection> {
+        self.safe.get().then_some(Protection::Tpm)
+    }
+    fn save(&self, _: &std::path::Path, seed: &SecretString) -> Result<Protection, keeper::Error> {
+        *self.seed.borrow_mut() = Some(seed.expose_secret().to_owned());
+        self.opens.set(true);
+        Ok(Protection::Tpm)
+    }
+    fn read(&self, _: &std::path::Path) -> Result<Option<SecretString>, keeper::Error> {
+        if self.locked.get() {
+            return Err(keeper::Error::Locked);
+        }
+        if !self.opens.get() {
+            return Err(keeper::Error::Sealing);
+        }
+        Ok(self.seed.borrow().clone().map(SecretString::from))
+    }
+    fn forget(&self, _: &std::path::Path) -> Result<(), keeper::Error> {
+        *self.seed.borrow_mut() = None;
+        Ok(())
+    }
+}
+
+fn store(root: &tempfile::TempDir, name: &str, safe: bool) -> Store<Memory> {
+    let keeper = Memory {
+        seed: RefCell::default(),
+        opens: Cell::new(true),
+        locked: Cell::new(false),
+        safe: Cell::new(safe),
+    };
+    Store::new(root.path().join(name), keeper)
+}
+
+fn offer(from: &Store<Memory>, with_seed: bool) -> CommitKeyOffer {
+    let held = from.held().unwrap().unwrap();
+    let seed = from.seed().unwrap().filter(|_| with_seed);
+    CommitKeyOffer {
+        updated_ms: held.updated_ms,
+        public: held.public,
+        seed: seed.map(|seed| seed.expose_secret().to_owned()),
+    }
+}
+
+/// `ssh-keygen` itself checks the signature, and no file holds the seed.
+#[test]
+fn a_copy_signs_and_leaves_no_key_on_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, host) = (store(&root, "app", true), store(&root, "host", true));
+    let made = app.create("Sheprd agents", 10).unwrap();
+    let public = made.public.clone().unwrap();
+    assert!(public.starts_with("ssh-ed25519 ") && public.ends_with(" Sheprd agents"));
+    let offered = offer(&app, true);
+    let seed = offered.seed.clone().unwrap();
+    assert!(!format!("{offered:?}").contains(&seed));
+    assert_eq!(host.take(&offered, 20).unwrap(), made);
+
+    let signed = host.sign(b"tree x\n").unwrap().unwrap();
+    let file = |name: &str, text: &str| {
+        let path = root.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let status = sheprd_client::new_command("ssh-keygen")
+        .args(["-Y", "verify", "-n", "git", "-I", "me@example.com", "-f"])
+        .arg(file("signers", &format!("me@example.com {public}\n")))
+        .arg("-s")
+        .arg(file("sig", &signed))
+        .stdin(File::open(file("object", "tree x\n")).unwrap())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for dir in ["app", "host"] {
+        for entry in std::fs::read_dir(root.path().join(dir)).unwrap() {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains(&seed));
+        }
+    }
+}
+
+#[test]
+fn a_computer_that_cannot_protect_it_keeps_only_the_public_half() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, host) = (store(&root, "app", true), store(&root, "host", false));
+    app.create("a", 10).unwrap();
+    // Even one sent by mistake is dropped.
+    let held = host.take(&offer(&app, true), 20).unwrap();
+    assert!(held.public.is_some() && held.protection.is_none());
+    assert!(host.seed().unwrap().is_none());
+    assert_eq!(host.sign(b"x").unwrap(), None);
+    // Once it can, the same key completes it.
+    host.keeper.safe.set(true);
+    let held = host.take(&offer(&app, true), 20).unwrap();
+    assert_eq!(held.protection, Some(Protection::Tpm));
+    assert!(host.sign(b"x").unwrap().is_some());
+
+    let bare = store(&root, "bare", false);
+    assert!(matches!(bare.create("a", 1), Err(Error::Unprotected)));
+}
+
+#[test]
+fn the_latest_change_wins_and_a_removal_clears_the_seed() {
+    let root = tempfile::tempdir().unwrap();
+    let [one, two, host] = ["one", "two", "host"].map(|name| store(&root, name, true));
+    one.create("one", 10).unwrap();
+    let second = two.create("two", 20).unwrap();
+    assert_eq!(host.take(&offer(&two, true), 100).unwrap(), second);
+    assert_eq!(host.take(&offer(&one, true), 100).unwrap(), second);
+    two.remove(5).unwrap();
+    let held = host.take(&offer(&two, false), 100).unwrap();
+    assert_eq!((held.public, held.protection), (None, None));
+    assert!(host.seed().unwrap().is_none());
+
+    // A clock ahead cannot outlast later changes.
+    let ahead = CommitKeyOffer {
+        updated_ms: u64::MAX,
+        ..offer(&one, true)
+    };
+    assert_eq!(host.take(&ahead, 100).unwrap().updated_ms, 100);
+}
+
+#[test]
+fn a_seed_that_no_longer_opens_is_offered_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, host) = (store(&root, "app", true), store(&root, "host", true));
+    app.create("a", 10).unwrap();
+    host.take(&offer(&app, true), 20).unwrap();
+    host.keeper.opens.set(false);
+    assert_eq!(host.standing().unwrap().held, None);
+    host.take(&offer(&app, true), 20).unwrap();
+    assert!(host.sign(b"x").unwrap().is_some());
+}
+
+/// It signs again once unlocked, with nothing sent anew.
+#[test]
+fn a_locked_keyring_still_holds_the_key() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, host) = (store(&root, "app", true), store(&root, "host", true));
+    let made = app.create("a", 10).unwrap();
+    host.take(&offer(&app, true), 20).unwrap();
+    host.keeper.locked.set(true);
+    assert_eq!(host.standing().unwrap().held, Some(made));
+    assert!(host.sign(b"x").is_err());
+    host.keeper.locked.set(false);
+    assert!(host.sign(b"x").unwrap().is_some());
+}
+
+#[test]
+fn only_a_matching_key_is_taken() {
+    let root = tempfile::tempdir().unwrap();
+    let [one, two, host] = ["one", "two", "host"].map(|name| store(&root, name, true));
+    one.create("one", 10).unwrap();
+    two.create("two", 10).unwrap();
+    let good = offer(&one, true);
+    let with = |public: Option<&str>, seed: Option<&str>| CommitKeyOffer {
+        updated_ms: 10,
+        public: public.map(str::to_owned),
+        seed: seed.map(str::to_owned),
+    };
+    let (public, seed) = (good.public.as_deref(), good.seed.as_deref());
+    for bad in [
+        with(offer(&two, false).public.as_deref(), seed),
+        with(None, seed),
+        with(public, Some("c2hvcnQ=")),
+        with(Some("ssh-ed25519 AAAA\nx"), None),
+        with(Some("ssh-rsa AAAA"), None),
+    ] {
+        assert!(matches!(host.take(&bad, 100), Err(Error::NotAKey)));
+        assert_eq!(host.held().unwrap(), None);
+    }
+}

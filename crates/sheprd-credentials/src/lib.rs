@@ -181,6 +181,19 @@ fn sealed() -> bool {
     SEALED.load(Ordering::Acquire)
 }
 
+/// Whether the keyring answers now without asking the person for its
+/// password, which on Linux it does while their desktop session has it
+/// unlocked. For callers that run with nobody there to ask.
+pub fn keyring_unlocked() -> bool {
+    if sealed() {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    return secret_service::unlocked();
+    #[cfg(not(target_os = "linux"))]
+    KEYRING
+}
+
 /// The keyring entry `account` under `service`, or `None` when nothing is
 /// saved, the platform has no keyring, or the keyring is sealed.
 pub fn keyring_read(service: &str, account: &str) -> Result<Option<SecretString>> {

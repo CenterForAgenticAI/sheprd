@@ -21,6 +21,7 @@ mod remote;
 mod secret;
 mod settings;
 mod share;
+mod signing;
 mod suggest;
 mod tabs;
 mod work;
@@ -336,6 +337,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Modal(call) => call.caller.window,
         Request::Fleet(call) => call.caller.window,
         Request::Secret(call) => call.caller.window,
+        Request::Signing(call) => call.caller.window,
         Request::Phone(call) => call.caller.window,
         Request::Demo(call) => call.caller.window,
         Request::Share(call) => call.caller.window,
@@ -419,6 +421,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Remote(call) => remote::serve(call, incoming, &mut state.watches, cx),
         Request::Fleet(call) => fleet::serve(call, incoming, &mut state.watches, cx),
         Request::Secret(call) => secret::serve(call, incoming, &mut state.watches, cx),
+        Request::Signing(call) => incoming.respond(signing::serve(call, cx)),
         Request::Phone(call) => phone::serve(call, incoming, &mut state.watches, cx),
         Request::Share(call) => share::serve(call, incoming, &mut state.watches, cx),
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),

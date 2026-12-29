@@ -120,3 +120,43 @@ settings-vault-hardware-unchecked = Look for a GPG key on a smartcard or securit
 settings-vault-hardware-card = GPG card { $serial } holds key { $key }.
 settings-vault-hardware-check = Check GPG card
 settings-vault-hardware-checking = Checking…
+
+# The commit signing card: the key agents sign Git commits with.
+settings-vault-commit = Commit signing key for agents
+settings-vault-commit-description = Lets agents sign commits without your hardware key or passphrase. The key can only sign. Sheprd copies it to the computers in your fleet that can protect it, in the Keychain on a Mac, or with a TPM or the desktop keyring on Linux, and to new ones as they join.
+settings-vault-commit-create = Create key
+settings-vault-commit-on = Agents in new chats sign commits with this key. Nobody can copy it off a disk, but anything running as you on a computer below can sign with it.
+settings-vault-commit-failed = That did not work: { $error }
+settings-vault-commit-replace = New key
+settings-vault-commit-replace-confirm = Replace everywhere
+settings-vault-commit-remove = Remove
+settings-vault-commit-remove-confirm = Remove everywhere
+settings-vault-commit-github = Add it to GitHub
+settings-vault-commit-github-description = Paste the key there and choose Signing Key as its type. Until then, GitHub shows these commits as Unverified.
+settings-vault-commit-copy = Copy key
+settings-vault-commit-copied = Copied
+settings-vault-commit-open-github = Copy and open GitHub
+settings-vault-commit-computers = Computers with this key
+settings-vault-commit-computers-count = { $count ->
+    [0] No computer has the private key.
+    [one] 1 computer has the private key, or may.
+   *[other] { $count } computers have the private key, or may.
+}
+settings-vault-commit-check = Check now
+settings-vault-commit-checking = Checking…
+settings-vault-commit-here = { $name } (this computer)
+settings-vault-commit-holds-tpm = Has the key, sealed by its TPM.
+settings-vault-commit-holds-keychain = Has the key, in its Keychain.
+settings-vault-commit-holds-keyring = Has the key, in its desktop keyring. It signs only while that is unlocked.
+settings-vault-commit-unprotected = Cannot protect the key, so it was not copied. Commits there are unsigned.
+settings-vault-commit-old = Needs a newer Sheprd.
+settings-vault-commit-other = Has a newer key from another computer.
+settings-vault-commit-removed = Does not have the key.
+settings-vault-commit-unreachable = Cannot be reached.
+settings-vault-commit-waiting = Not checked yet.
+settings-vault-commit-may-have = It may still have a key.
+settings-vault-commit-left = Left your fleet and may still have the key. To be safe, make a new key and delete the old one on GitHub.
+settings-vault-commit-copy-here = Copy here
+settings-vault-commit-use-this = Use this key
+settings-vault-commit-forget = Forget
+settings-vault-commit-forget-confirm = Forget it

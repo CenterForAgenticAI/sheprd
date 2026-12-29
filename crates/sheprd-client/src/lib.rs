@@ -9,6 +9,7 @@ pub mod agent_choice;
 pub mod agent_manage;
 mod catalog;
 pub mod clipboard;
+pub mod commit_key;
 mod compat;
 pub mod config_migration;
 mod connect;

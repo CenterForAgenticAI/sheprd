@@ -290,3 +290,72 @@ fn editing_an_entry_without_changing_scope_preserves_explicit_computers(cx: &mut
     });
     assert_eq!(saved.scope, custom_scope);
 }
+
+/// Create, then the GitHub row and this computer's; Remove asks by a second
+/// click, and one computer's does not.
+#[cfg(unix)]
+#[gpui::test]
+fn the_commit_signing_key_is_made_copied_and_removed(cx: &mut TestAppContext) {
+    use crate::commit_keys::{CommitKeys, HERE, State};
+    let dir = tempfile::tempdir().unwrap();
+    let _carrier = crate::commit_keys::tests::install(cx, &dir.path().join("signing"));
+    let (_view, cx, _vault) = page(cx);
+    let here = |cx: &mut VisualTestContext| {
+        let all = cx.update(|_, cx| CommitKeys::computers(cx));
+        let here = all.into_iter().find(|computer| computer.id == HERE);
+        here.map(|computer| computer.state)
+    };
+    assert!(cx.debug_bounds("vault-commit-computers").is_none());
+    click(cx, "vault-commit-create");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("vault-commit-computers").is_some());
+    assert_eq!(here(cx), Some(State::Holds));
+    let public = cx.update(|_, cx| CommitKeys::public(cx)).unwrap();
+    click(cx, "vault-commit-copy");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some(public.as_str()));
+
+    click(cx, "vault-commit-remove-from-here");
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(here(cx), Some(State::Removed));
+    click(cx, "vault-commit-copy-to-here");
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(here(cx), Some(State::Holds));
+
+    click(cx, "vault-commit-remove");
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| CommitKeys::public(cx)).is_some());
+    click(cx, "vault-commit-remove");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.update(|_, cx| CommitKeys::public(cx)).is_none());
+    assert!(cx.debug_bounds("vault-commit-create").is_some());
+    assert!(cx.debug_bounds("vault-commit-computers").is_none());
+}
+
+#[test]
+fn a_computers_row_says_whether_it_may_have_the_key() {
+    use crate::{
+        commit_keys::{Computer, State},
+        control::protocol::signing::Protection,
+        settings_window::pages::vault::commit_key::state_line,
+    };
+    let line = |state, kept, protection| {
+        state_line(&Computer {
+            id: "a".into(),
+            name: "a".into(),
+            state,
+            kept,
+            protection,
+        })
+    };
+    let holds = line(State::Holds, true, Some(Protection::Tpm));
+    assert_eq!(holds, "Has the key, sealed by its TPM.");
+    let gone = line(State::Unreachable, true, None);
+    assert_eq!(gone, "Cannot be reached. It may still have a key.");
+    assert_eq!(line(State::Unreachable, false, None), "Cannot be reached.");
+    assert!(line(State::Unprotected, false, None).contains("unsigned"));
+}

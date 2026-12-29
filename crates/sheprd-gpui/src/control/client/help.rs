@@ -62,6 +62,16 @@ Exit status: 0 done, 1 refused, 2 invalid arguments, 3 Sheprd not running,
 
 fn family(name: &str) -> &'static str {
     match name {
+        "signing" => {
+            "sheprd signing [status]
+    The public half of the key agents sign commits with, and each computer
+    that has it, may still have it, or cannot protect it.
+sheprd signing open
+    Open Settings for the Vault, where the person creates, replaces, or
+    removes the key, on one computer or all, and adds it to GitHub.
+
+The private key is never printed."
+        }
         "secret" => {
             "sheprd secret list [--worktree]
     Show copies held on this computer. --worktree limits the list to the

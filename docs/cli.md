@@ -1544,6 +1544,24 @@ Their JSON objects contain `held`, `entries` and `events` respectively.
 For example, `sheprd secret log --from "My phone" --since 1767225600 --json`
 lists that phone's events since the start of 2026 UTC.
 
+### Commit signing key
+
+```sh
+sheprd signing [status]
+sheprd signing open
+```
+
+- `status` prints the public half of the [key agents sign commits
+  with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
+  computer stands to it. With `--json`, `public` is null when there is no key,
+  and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
+  `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  whether the private key is or may be there (`kept`), and its `protection`
+  (`tpm`, `keyring`, `keychain` or null).
+- `open` opens Settings > Vault, where the person creates, replaces or removes
+  the key, on one computer or all, and adds it to GitHub. No command does that for them, and none
+  prints the private key.
+
 ### Computer secrets on a headless host
 
 These commands use the local remote-control daemon's state directory. Pass

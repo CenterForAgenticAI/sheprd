@@ -22,7 +22,6 @@ server = [
     "dep:axum",
     "dep:flate2",
     "dep:futures-lite",
-    "dep:getrandom",
     "dep:gix",
     "dep:hkdf",
     "dep:http-body-util",
@@ -95,6 +94,9 @@ sheprd-relay-agent.workspace   = true
 # through `sheprd-relay`.
 base64.workspace               = true
 p256.workspace                 = true
+# The agents' own signing key (`control::commit_key`).
+ed25519-dalek.workspace        = true
+zeroize.workspace              = true
 sha2.workspace                 = true
 # The pairing dialog's QR code, drawn by Sheprd.
 qrcode.workspace              = true
@@ -118,7 +120,7 @@ axum           = { optional = true, workspace = true }
 # Live socket messages to a phone that asks for them compressed.
 flate2         = { optional = true, workspace = true }
 futures-lite   = { optional = true, workspace = true }
-getrandom      = { optional = true, workspace = true }
+getrandom.workspace = true
 gix            = { optional = true, workspace = true }
 hkdf           = { optional = true, workspace = true }
 # Serving the API over a relay's end-to-end tunnel, as axum serves it over TLS.

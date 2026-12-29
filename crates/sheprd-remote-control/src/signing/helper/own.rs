@@ -63,6 +63,11 @@ pub(super) fn pass(args: &[OsString]) -> ExitCode {
     }
 }
 
+/// Whether signing every commit was Sheprd's setting, not the person's.
+pub(super) fn never_asked() -> bool {
+    std::env::var(CONFIG_ENV).is_ok_and(|ours| ours.contains("commit.gpgSign="))
+}
+
 /// Signs `buffer` as Git would have without Sheprd.
 pub(super) fn sign(args: &[OsString], buffer: &Path, object: &[u8]) -> Result<u8, Error> {
     let key = config("user.signingKey");
