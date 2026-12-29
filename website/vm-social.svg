@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="600" viewBox="0 0 1200 600">
+  <title>Sheprd VM · A virtual Mac for your agent.</title>
+  <defs>
+    <clipPath id="icon"><rect x="72" y="57" width="54" height="54" rx="13"/></clipPath>
+    <clipPath id="window"><rect width="410" height="268" rx="21"/></clipPath>
+    <linearGradient id="sky" x2=".7" y2="1">
+      <stop stop-color="#4a46c5"/>
+      <stop offset=".6" stop-color="#8cb9ff"/>
+      <stop offset="1" stop-color="#ffdebd"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".35" y2="1">
+      <stop stop-color="#76eeff"/>
+      <stop offset=".5" stop-color="#2270de"/>
+      <stop offset="1" stop-color="#242078"/>
+    </linearGradient>
+    <linearGradient id="sunset" x2=".6" y2="1">
+      <stop stop-color="#ff8059"/>
+      <stop offset=".65" stop-color="#ffd397"/>
+      <stop offset="1" stop-color="#fff3cc"/>
+    </linearGradient>
+    <linearGradient id="hills" x2=".4" y2="1">
+      <stop stop-color="#ffac5f"/>
+      <stop offset=".45" stop-color="#f05227"/>
+      <stop offset="1" stop-color="#a42449"/>
+    </linearGradient>
+    <g id="frame">
+      <path fill="#fffaf6" d="M0 0h410v40H0z"/>
+      <circle cx="22" cy="20" r="6" fill="#ff6058"/>
+      <circle cx="42" cy="20" r="6" fill="#ffbd44"/>
+      <circle cx="62" cy="20" r="6" fill="#28c940"/>
+      <rect x="1" y="1" width="408" height="266" rx="20" stroke="#fff" stroke-width="2" fill="none"/>
+    </g>
+    <path id="pointer" d="M0 0L10 43 20 27 39 24Z" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+  </defs>
+  <rect width="1200" height="600" fill="#fff8f0"/>
+  <g font-family="Helvetica Neue, Arial, sans-serif" fill="#34241c">
+    <image x="72" y="57" width="54" height="54" clip-path="url(#icon)" xlink:href="site/assets/paw.svg"/>
+    <text x="142" y="94" font-size="30" font-weight="600">Sheprd VM</text>
+    <g font-size="82" letter-spacing="-3.5" font-weight="700">
+      <text x="69" y="246">A virtual Mac</text>
+      <text x="69" y="335">for your agent.</text>
+    </g>
+    <text x="74" y="403" font-size="29" fill="#795b49">Standalone Mac app &amp; MCP server</text>
+    <text x="74" y="536" font-size="23" font-weight="600" fill="#b04518">sheprd.org/vm</text>
+    <g font-size="21" font-weight="600" text-anchor="middle">
+      <g transform="translate(727 66) rotate(5 205 134)">
+        <rect y="9" width="410" height="268" rx="21" fill="#e9d7ca"/>
+        <g clip-path="url(#window)">
+          <rect width="410" height="268" fill="url(#sky)"/>
+          <path d="M0 82C170 91 155 286 410 140V268H0Z" fill="url(#sea)"/>
+          <path d="M0 230C190 254 271 88 410 106V268H0Z" fill="url(#sea)"/>
+          <use xlink:href="#frame"/>
+          <text x="205" y="27">Mac 1</text>
+          <g transform="translate(207 73)" fill="#233c9e">
+            <use xlink:href="#pointer"/>
+            <rect x="26" y="33" width="100" height="39" rx="19"/>
+            <text x="76" y="60" fill="white">Codex</text>
+          </g>
+        </g>
+      </g>
+      <g transform="translate(651 258) rotate(-6 205 134)">
+        <rect y="10" width="410" height="268" rx="21" fill="#e9cbb6"/>
+        <g clip-path="url(#window)">
+          <rect width="410" height="268" fill="url(#sunset)"/>
+          <path d="M0 73C155 71 254 257 410 163V268H0Z" fill="url(#hills)"/>
+          <path d="M0 246C140 226 259 80 410 98V268H0Z" fill="url(#hills)"/>
+          <path d="M0 127C147 134 204 288 410 221V268H0Z" fill="url(#hills)"/>
+          <use xlink:href="#frame"/>
+          <text x="205" y="27">Mac 2</text>
+          <g transform="translate(125 102)" fill="#672339">
+            <use xlink:href="#pointer"/>
+            <rect x="26" y="33" width="160" height="39" rx="19"/>
+            <text x="106" y="60" fill="white">Claude Code</text>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
