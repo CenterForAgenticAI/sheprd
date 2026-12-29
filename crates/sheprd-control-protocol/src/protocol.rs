@@ -535,6 +535,14 @@ mod tests {
     mod via;
 
     #[test]
+    fn response_stays_small_enough_for_server_errors() {
+        // The server uses Result<T, Response> throughout. Clippy's
+        // result_large_err threshold is inclusive.
+        let bytes = size_of::<Response>();
+        assert!(bytes < 128, "Response grew to {bytes} bytes");
+    }
+
+    #[test]
     fn requests_have_a_stable_wire_form() {
         let request = Request::Open(BrowserOpen {
             page: Page::Url("http://localhost:3000/".into()),

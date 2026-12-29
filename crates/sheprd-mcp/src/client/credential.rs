@@ -43,6 +43,10 @@ pub struct Client {
     /// requests them with `scope`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step_up: Option<String>,
+    /// Where the server that issued it takes it back (RFC 7009), as that
+    /// server said when the person signed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revocation_endpoint: Option<String>,
 }
 
 /// Persisted credential payload (serialized as JSON inside `sheprd-credentials`).

@@ -5,7 +5,7 @@
 //!
 //! This app never copies a release onto the machine. It runs `sheprd update
 //! status --json` there over SSH (or the cloud provider's shell) on the
-//! background executor, at most every [`READ_EVERY`], and after the user
+//! background executor, normally every [`READ_EVERY`], and after the user
 //! confirms, `sheprd update install --confirmed --json`, which hands the
 //! update to that app's own updater: it downloads the release, checks it
 //! against the key it embeds, installs it, and restarts, as a paired phone's
@@ -17,17 +17,21 @@ mod dialog;
 mod error;
 mod fetch;
 mod password;
+mod status;
 #[cfg(test)]
 mod tests;
 mod window;
 
 pub(crate) use batch::{
     Batch, BatchItem, FleetHostStatus, FleetHostUpdateState, FleetUpdateSummary, Scope,
+    local_update_pending,
 };
+pub(crate) use dialog::batch_item_detail;
 pub use error::Error;
 /// The script that runs another machine's Sheprd command line.
 pub(crate) use fetch::script;
 pub(crate) use password::PasswordPrompt;
+pub(crate) use status::Activity;
 
 use crate::{automations::Machine, teleport::Host};
 use gpui::Task;
@@ -50,6 +54,8 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(5);
 /// `Install` (for instance, during a release check or an update started
 /// elsewhere) is re-read so it does not appear busy for [`READ_EVERY`].
 const WORKING_EVERY: Duration = Duration::from_secs(30);
+/// Keep following an update started elsewhere across a brief restart.
+const RECONNECT_FOR: Duration = Duration::from_secs(90);
 /// Downloading, installing, and restarting take longer than this only when
 /// something went wrong.
 const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -65,7 +71,7 @@ pub(crate) enum Phase {
     /// A newer release waits: to download, install, or restart into.
     Offered,
     /// Checking, downloading, installing, or restarting.
-    Working,
+    Working(Step),
     /// The package install waits for the machine's password.
     Authorizing,
     /// The password sent was not accepted; the install waits for another.
@@ -79,19 +85,33 @@ pub(crate) enum Phase {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Checking,
+    Downloading(Option<crate::control::protocol::settings::Download>),
+    Installing,
+    Upgrading,
+    Restarting,
+    Cancelling,
+}
+
 impl Phase {
     /// The updater is in the middle of something.
     fn busy(self) -> bool {
-        matches!(self, Self::Working | Self::Authorizing | Self::Rejected)
+        matches!(self, Self::Working(_) | Self::Authorizing | Self::Rejected)
     }
 
     /// The state's name as the command line prints it; an unknown name,
     /// from a newer app, is treated as nothing to show.
-    pub(crate) fn parse(state: &str) -> Self {
+    fn parse(state: &str, download: Option<crate::control::protocol::settings::Download>) -> Self {
         match state {
             "available" | "ready" | "homebrew" | "restart" => Self::Offered,
-            "checking" | "downloading" | "installing" | "upgrading" | "restarting"
-            | "cancelling" => Self::Working,
+            "checking" => Self::Working(Step::Checking),
+            "downloading" => Self::Working(Step::Downloading(download)),
+            "installing" => Self::Working(Step::Installing),
+            "upgrading" => Self::Working(Step::Upgrading),
+            "restarting" => Self::Working(Step::Restarting),
+            "cancelling" => Self::Working(Step::Cancelling),
             "authorizing" => Self::Authorizing,
             "rejected" => Self::Rejected,
             "current" => Self::Current,
@@ -224,6 +244,8 @@ pub(crate) struct HostUpdate {
     /// When the saved `read` answer actually landed (not when a refresh
     /// started, which is `last`).
     read_at: Option<Instant>,
+    /// First failed read after a busy report starts one bounded retry window.
+    reconnect_until: Option<Instant>,
     /// When the last read started, which the next one is timed from.
     last: Option<Instant>,
     task: Option<Task<()>>,
@@ -239,10 +261,15 @@ impl HostUpdate {
             host: wanted.host,
             read: None,
             read_at: None,
+            reconnect_until: None,
             last: None,
             task: None,
             install: None,
         }
+    }
+
+    pub(crate) fn refreshing(&self) -> bool {
+        self.task.is_some() || self.last.is_none()
     }
 
     /// The last good answer.
@@ -251,13 +278,9 @@ impl HostUpdate {
     }
 
     pub(crate) fn pill(&self) -> Option<Pill> {
-        let failed = self
-            .install
-            .as_ref()
-            .is_some_and(|install| install.failed.is_some());
-        if let Some(phase) = self.waits_for_password()
-            && !failed
-        {
+        // A local timeout does not cancel the remote password prompt. Keep
+        // manual entry available even when automatic prompts have stopped.
+        if let Some(phase) = self.waits_for_password() {
             return Some(Pill::Password {
                 rejected: phase == Phase::Rejected,
             });
@@ -269,6 +292,9 @@ impl HostUpdate {
             });
         }
         let remote = self.remote()?;
+        if matches!(remote.phase, Phase::Working(_)) {
+            return Some(Pill::Updating);
+        }
         (remote.phase == Phase::Offered).then(|| Pill::Offered {
             latest: remote.latest.clone(),
             current: remote.current.clone(),
@@ -290,7 +316,7 @@ impl HostUpdate {
                     Some(detail) => format!("its last update check failed: {detail}"), // i18n: data
                     None => "its last update check failed".into(),                     // i18n: data
                 }),
-                Phase::Idle | Phase::Working => Some("it has not finished checking".into()), // i18n: data
+                Phase::Idle | Phase::Working(_) => Some("it has not finished checking".into()), // i18n: data
                 Phase::Authorizing | Phase::Rejected => {
                     Some("it waits for its password to install the update".into()) // i18n: data
                 }
@@ -306,7 +332,12 @@ impl HostUpdate {
             .is_some_and(|install| install.failed.is_none())
     }
 
+    #[cfg(test)]
     fn due(&self, now: Instant) -> bool {
+        self.due_in_view(now, false)
+    }
+
+    fn due_in_view(&self, now: Instant, watching: bool) -> bool {
         if self.task.is_some()
             || self
                 .install
@@ -315,9 +346,13 @@ impl HostUpdate {
         {
             return false;
         }
-        let every = if self.following() {
+        let busy = self.remote().is_some_and(|remote| remote.phase.busy());
+        let reconnecting = self.reconnect_until.is_some_and(|until| now < until);
+        let every = if watching && (self.following() || busy || reconnecting) {
+            Duration::from_secs(2)
+        } else if self.following() {
             FOLLOW_EVERY
-        } else if self.remote().is_some_and(|remote| remote.phase.busy()) {
+        } else if busy {
             WORKING_EVERY
         } else if matches!(&self.read, Some(Err(error)) if matches!(**error, Error::Missing)) {
             MISSING_EVERY
@@ -330,6 +365,11 @@ impl HostUpdate {
     /// Keeps a read, and moves a followed update on.
     fn take(&mut self, read: Result<Remote, Error>, now: Instant) {
         self.task = None;
+        if read.is_ok() || self.install.is_some() {
+            self.reconnect_until = None;
+        } else if self.remote().is_some_and(|remote| remote.phase.busy()) {
+            self.reconnect_until = Some(now + RECONNECT_FOR);
+        }
         let read = read.map_err(Arc::new);
         if let Some(install) = self.install.as_mut() {
             match settle(install, &read, now) {

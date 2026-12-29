@@ -794,6 +794,8 @@ impl Session {
                 if let Some(index) = self.quiet.iter().position(|pending| *pending == id) {
                     self.quiet.swap_remove(index);
                     self.idle.answered(id);
+                    // Cleared as a connection begins, so this one sent it.
+                    self.catch_up.heard();
                     return Ok(false);
                 }
                 if self.outline.refused(id) {
