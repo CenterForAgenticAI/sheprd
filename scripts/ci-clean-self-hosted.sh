@@ -13,6 +13,13 @@ set -euo pipefail
 
 # Runner service updates can replace .path, hiding the toolchain installed
 # by guest-setup.sh. GITHUB_PATH applies to all later steps in this job.
+# A Mac's python3 is then Apple's 3.9, and the scripts CI runs need 3.11.
+# The last folder added is searched first, so rustup's stays ahead of Homebrew's.
+brew_bin="${HOMEBREW_PREFIX:-/opt/homebrew}/bin"
+if [[ -n "${GITHUB_PATH:-}" && -x "$brew_bin/python3" ]] &&
+  ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+  printf '%s\n' "$brew_bin" >> "$GITHUB_PATH"
+fi
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
 if [[ -n "${GITHUB_PATH:-}" && -x "$cargo_bin/rustup" ]] && ! command -v rustup >/dev/null; then
   printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"

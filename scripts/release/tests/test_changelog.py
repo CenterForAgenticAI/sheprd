@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -23,6 +24,19 @@ if "--output" in args:
 else:
     sys.stdout.write(section)
 """
+
+
+def listed_entry(message):
+    """The changelog text of a commit, or None for one cliff.toml skips."""
+    subject = message.splitlines()[0]
+    if subject.lower().startswith("merge"):
+        return None
+    kind = re.match(r"(\w+)(?:\([^)]*\))?(!?):\s*(.+)", subject)
+    breaking = (kind and kind[2]) or re.search(r"(?m)^BREAKING[ -]CHANGE:", message)
+    if kind and kind[1] in ("chore", "ci", "build", "style", "test") and not breaking:
+        return None
+    entry = (kind[3] if kind else subject).strip()
+    return entry[0].upper() + entry[1:]
 
 
 def history(work, env, *commits):
@@ -207,7 +221,38 @@ class RealChangelogTests(unittest.TestCase):
             if commit not in newest or key > newest[commit][0]:
                 newest[commit] = (key, tag)
         for _, tag in newest.values():
-            self.assertIn(f"## [{tag}]", changelog)
+            if f"## [{tag}]" in changelog:
+                continue
+            # git-cliff walks commits by date, so a branch older than the tag
+            # before its merge is listed under an earlier version. A tag left
+            # with no commit of its own has no section, but loses no entry.
+            previous = subprocess.run(
+                ["git", "-C", str(ROOT), "describe", "--tags", "--match", "v20*", "--abbrev=0", f"{tag}^"],
+                capture_output=True, text=True, check=True).stdout.strip()
+            messages = subprocess.run(
+                ["git", "-C", str(ROOT), "log", "--no-merges", "--format=%B%x00", f"{previous}..{tag}"],
+                capture_output=True, text=True, check=True).stdout.split("\0")
+            for message in filter(None, map(str.strip, messages)):
+                if entry := listed_entry(message):
+                    self.assertIn(entry, changelog, tag)
+
+    def test_listed_entries_match_what_git_cliff_renders(self):
+        messages = ("feat(chat): add a thing", "fix: mend a thing", "docs: explain a thing",
+                    "chore: hide a chore", "ci(release): hide a job", "test: hide a test",
+                    "ci!: drop a runner", "build(deps)!: drop a platform",
+                    "chore: drop a setting\n\nBREAKING CHANGE: it is gone", "tidy without a type",
+                    "Merge branch 'main' into topic")
+        for message in messages:
+            with self.subTest(message=message), tempfile.TemporaryDirectory(prefix="herdr-changelog-entry-") as temp:
+                git = ["git", "-C", temp, "-c", "user.name=t", "-c", "user.email=t@e", "-c", "commit.gpgsign=false"]
+                subprocess.run([*git, "init", "-q"], check=True)
+                subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", message], check=True)
+                rendered = subprocess.run(
+                    ["git-cliff", "--config", str(ROOT / "cliff.toml"), "--tag", "v20260920.3", "--strip", "header"],
+                    cwd=temp, capture_output=True, text=True, check=True).stdout
+                entries = [re.sub(r"^- (\*\*BREAKING:\*\* )?(\[[^]]*\] )?", "", line)
+                           for line in rendered.splitlines() if line.startswith("- ")]
+                self.assertEqual(entries, [entry] if (entry := listed_entry(message)) else [])
 
     def test_stable_notes_list_every_unpromoted_beta_change(self):
         with tempfile.TemporaryDirectory(prefix="herdr-changelog-real-") as temp:
