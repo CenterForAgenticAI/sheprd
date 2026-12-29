@@ -74,6 +74,12 @@ pub struct Change {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Unread {
     pub panes: BTreeSet<String>,
+    /// Agents waiting for input, even when the desktop has no transcript.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub requests: BTreeSet<String>,
+    /// Unread replies omitted from the phone badge (settled or snoozed).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub deferred: BTreeSet<String>,
 }
 
 /// An agent's latest reply as marks see it.

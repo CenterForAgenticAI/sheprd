@@ -54,13 +54,20 @@ struct WorkspacesTab: View {
     @State private var sharingDevice: String?
     @State private var automationDevice: String?
     @State private var forgetting: Computer?
+    @State private var attention: WorkspaceAttention.Scope?
     /// What the table shows, as the toolbar needs it: updated only when a
     /// value changes so live fleet reports never rebuild this view tree.
     @State private var summary = WorkspacesSummary()
 
     var body: some View {
         Group {
-            if query.isEmpty { list } else { SearchResults(query: query) }
+            if !query.isEmpty {
+                SearchResults(query: query)
+            } else if let attention {
+                WorkspaceAttentionList(scope: attention)
+            } else {
+                list
+            }
         }
         // The rows' pull request badges; the lists have a tab of their own.
         .gitHubRefresh(showsLists: false)
@@ -85,10 +92,22 @@ struct WorkspacesTab: View {
         .task { if UserDefaults.standard.bool(forKey: "openComputer") { details = model.computers.first?.device } }
         #endif
         .toolbar {
-            if query.isEmpty, summary.showsTagFilter {
-                ToolbarItem(placement: .topBarLeading) { TagFilterMenu() }
+            if query.isEmpty, attention != nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { attention = nil } label: {
+                        HStack {
+                            Image(systemName: "xmark.circle.fill")
+                            Text("Needs you")
+                        }
+                    }
+                    .accessibilityLabel("Clear Needs you filter")
+                }
+            } else if query.isEmpty, summary.hasMachines {
+                ToolbarItem(placement: .topBarLeading) {
+                    TagFilterMenu(showAttention: { attention = .shown })
+                }
             }
-            if query.isEmpty, summary.machineIDs.count > 1 {
+            if query.isEmpty, attention == nil, summary.machineIDs.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     let shown = summary.machineIDs
                     let folded = model.collapsed.computers.allCollapsed(shown)
@@ -121,6 +140,7 @@ struct WorkspacesTab: View {
                 openWorkspace: { key in
                     if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
                 },
+                showAttention: { attention = .computer($0) },
                 openHostSharing: { sharingDevice = $0 },
                 openAutomations: { automationDevice = $0 },
                 openDetails: { details = $0 },

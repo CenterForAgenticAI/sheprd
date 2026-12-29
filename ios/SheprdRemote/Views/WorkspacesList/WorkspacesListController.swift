@@ -24,6 +24,7 @@ private final class IndexedWorkspacesDataSource: UITableViewDiffableDataSource<S
 final class WorkspacesListController: UIViewController, UITableViewDelegate {
     struct Actions {
         var openWorkspace: (WorkspaceKey) -> Void = { _ in }
+        var showAttention: (String) -> Void = { _ in }
         var openHostSharing: (String) -> Void = { _ in }
         var openAutomations: (String) -> Void = { _ in }
         var openDetails: (String) -> Void = { _ in }
@@ -135,7 +136,6 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
         guard isViewLoaded else { return }
         let next = WorkspacesListState.build(model: model)
         let shown = model.shownComputers
-        let showsTagFilter = !ComputerTags.all(in: shown).isEmpty || shown.count > 1
         let hasMachines = !model.fleet.machines.isEmpty
         let isEmpty = shown.isEmpty && !model.serverDeploy.hasWorkspaceEntry && !model.sshInstall.hasWorkspaceEntry
 
@@ -143,7 +143,6 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
         summary?.update(
             machineIDs: next.machineIDs,
             hasMachines: hasMachines,
-            showsTagFilter: showsTagFilter,
             isEmpty: isEmpty
         )
     }
@@ -336,6 +335,7 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
                 model.collapsed.computers.toggle(data.device)
                 follower.changed()
             },
+            showAttention: { [weak self] in self?.actions.showAttention(data.device) },
             menu: { [weak self] in
                 self?.machineMenu(for: data) ?? UIMenu()
             }

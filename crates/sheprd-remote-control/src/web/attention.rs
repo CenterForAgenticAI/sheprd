@@ -66,6 +66,17 @@ pub(crate) struct ChatFacts {
 pub(crate) struct Seen {
     pub(crate) needing: BTreeSet<String>,
     pub(crate) unread: BTreeSet<String>,
+    requests: BTreeSet<String>,
+}
+
+impl Seen {
+    pub(crate) fn into_read_reply(self) -> Unread {
+        Unread {
+            deferred: self.unread.difference(&self.needing).cloned().collect(),
+            requests: self.requests,
+            panes: self.unread,
+        }
+    }
 }
 
 /// An agent as this module sees it.
@@ -241,12 +252,14 @@ impl Opened {
             .iter()
             .filter(|(_, agent)| agent.status == AgentStatus::Blocked)
             .map(|(pane, _)| *pane);
-        let needing = asking
-            .chain(blocked)
-            .map(str::to_owned)
-            .chain(unread.iter().filter(|pane| !chat(pane).deferred).cloned())
-            .collect();
-        Seen { needing, unread }
+        let requests: BTreeSet<_> = asking.chain(blocked).map(str::to_owned).collect();
+        let mut needing = requests.clone();
+        needing.extend(unread.iter().filter(|pane| !chat(pane).deferred).cloned());
+        Seen {
+            needing,
+            unread,
+            requests,
+        }
     }
 
     /// Marks `change`'s panes read or unread, those this computer has, and
@@ -276,9 +289,7 @@ impl Opened {
         if moved {
             self.moved();
         }
-        Unread {
-            panes: self.seen(layout, chat).unread,
-        }
+        self.seen(layout, chat).into_read_reply()
     }
 
     /// Follows the primary Herdr 1 session's `boot` (`Marks::follow_boot`).

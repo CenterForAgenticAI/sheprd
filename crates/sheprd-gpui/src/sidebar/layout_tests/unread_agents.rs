@@ -85,3 +85,61 @@ fn an_unread_row_keeps_its_text_clear_of_the_dot(cx: &mut gpui::TestAppContext) 
         "the status ends before the dot: {status:?} {dot:?}"
     );
 }
+
+#[gpui::test]
+fn attention_pills_scope_requests_and_replies_without_unfolding(cx: &mut gpui::TestAppContext) {
+    use crate::sidebar::search::{Kind, Target};
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        crate::bind_keys(cx);
+        let mut view = fixture_window(window, cx);
+        let mut listing = snapshot(2);
+        listing.agents[0].agent_status = AgentStatus::Idle;
+        listing.agents[1].agent_status = AgentStatus::Blocked;
+        view.live.snapshot = Some(Arc::new(listing.clone()));
+        view.live.status = ConnectionStatus::Connected;
+        view.endpoints[0].live = view.live.clone();
+        let mut remote = fixture_remote();
+        listing.agents.truncate(1);
+        remote.live.snapshot = Some(Arc::new(listing));
+        remote.live.status = ConnectionStatus::Connected;
+        remote.collapsed = true;
+        view.endpoints.push(remote);
+        view.agent_read = Arc::new(Sets::unread(&[
+            (crate::endpoint::LOCAL, &["p0", "p1"]),
+            ("ssh:test", &["p0"]),
+        ]));
+        view
+    });
+    cx.simulate_resize(size(px(800.), px(700.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let click = |cx: &mut gpui::VisualTestContext, selector| {
+        let button = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    };
+    click(cx, "sidebar-attention-ssh:test");
+    view.read_with(cx, |view, cx| {
+        assert!(view.endpoints[1].collapsed);
+        assert_eq!(view.selected_endpoint, 0);
+        let hits = view.sidebar_search_hits(cx);
+        assert!(
+            matches!(hits.as_slice(), [hit] if hit.kind == Kind::Unread &&
+            matches!(&hit.target, Target::Session { endpoint, .. } if endpoint == "ssh:test"))
+        );
+    });
+    click(cx, "filter-sidebar-attention-ssh:test");
+    click(cx, "filter-sidebar-attention-all");
+    view.read_with(cx, |view, cx| {
+        let hits = view.sidebar_search_hits(cx);
+        assert_eq!(
+            hits.iter().map(|hit| hit.kind).collect::<Vec<_>>(),
+            [Kind::Request, Kind::Unread, Kind::Unread]
+        );
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("spaces-scroll").is_some());
+}

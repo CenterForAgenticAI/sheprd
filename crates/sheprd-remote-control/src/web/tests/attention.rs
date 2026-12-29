@@ -105,6 +105,8 @@ fn finished_blocked_and_asking_agents_count_once_each() {
             _ => 0,
         },
     };
+    let reply = Opened::default().seen(&layout, questions).into_read_reply();
+    assert_eq!(reply.requests, panes(["asking", "both", "term-blocked"]));
     assert_eq!(
         Opened::default().needing(&layout, questions),
         panes(["asking", "both", "done", "term-blocked", "term-done"])
@@ -226,6 +228,9 @@ fn inbox_defer_keeps_unread_without_badging_and_never_hides_questions() {
     });
     assert_eq!(seen.unread, panes(["p"]));
     assert!(seen.needing.is_empty());
+    let answer = seen.into_read_reply();
+    assert_eq!(answer.deferred, panes(["p"]));
+    assert!(answer.requests.is_empty());
     assert_eq!(
         opened.needing(&home, |_| ChatFacts {
             deferred: true,
