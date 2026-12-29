@@ -156,9 +156,10 @@ class WebsiteTests(unittest.TestCase):
 
     def test_vm_share_card_uses_the_vm_artwork(self):
         page = (WEBSITE / "vm/index.html").read_text()
-        image = "https://sheprd.org/assets/vm-social.png"
-        for tag in ('property="og:image"', 'name="twitter:image"'):
-            self.assertEqual(re.findall(rf'<meta {tag} content="([^"]+)"', page), [image])
+        images = re.findall(r'<meta property="og:image" content="([^"]+)"', page)
+        self.assertEqual(len(images), 1)
+        self.assertRegex(images[0], r"^https://sheprd\.org/assets/vm-social\.png\?v=\d+$")
+        self.assertEqual(re.findall(r'<meta name="twitter:image" content="([^"]+)"', page), images)
         png = (WEBSITE / "assets/vm-social.png").read_bytes()
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         width, height = struct.unpack(">II", png[16:24])
