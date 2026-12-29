@@ -14,6 +14,7 @@ window-sheprd-announcement-collapse = 공지를 한 줄로 보기
 window-dismiss-announcement-failed = 공지 닫기: { $error }
 window-secondary-title = 보조
 window-secondary-notice = 다른 Sheprd가 실행 중이어서 이 Sheprd는 탭, 초안, 메모를 저장하지 않습니다. 다 쓰면 종료하세요.
+window-broken-layout-notice = { $folder }의 레이아웃을 그릴 수 없어 기존 창을 열었습니다. 그 폴더의 사본을 고치거나 삭제하세요. 문제는 sheprd --check로 확인할 수 있고, sheprd --classic을 실행하면 언제든 이 창이 열립니다.
 window-tailscale-verify = { $host }에서 본인 확인
 window-tailscale-check = Tailscale SSH에서 본인 확인을 요청했습니다. 아래 주소를 열어 인증하면 이 호스트에 연결합니다.
 window-open-browser = 브라우저에서 열기

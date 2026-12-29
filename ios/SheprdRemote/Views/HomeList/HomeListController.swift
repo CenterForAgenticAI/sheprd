@@ -32,7 +32,6 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         var open: (Route) -> Void = { _ in }
         var selectChat: ((PaneKey) -> Void)?
         var toggle: (String) -> Void = { _ in }
-        var close: (CloseTarget) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
         var refresh: () -> Void = {}
         /// Opens a web link, as the app opens others.
@@ -58,11 +57,16 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private var feed: HomeListFeed?
     private(set) var state = HomeListState()
     private var unseparated = Set<String>()
+    /// Workers just started, whose lines draw themselves in as they show.
+    private var arriving = Set<String>()
     /// The model changed while the person scrolled; read it at rest.
     private(set) var stale = false
     /// Paused while off-screen (inactive tab or pushed over) so Home does
     /// zero diffing/layout work while another tab or chat scrolls.
     private var visible = true
+    /// The dialog asking to close a row, while it is up, and that row.
+    private weak var closeDialog: UIAlertController?
+    private(set) var askingRow: String?
     /// A read of the model is on its way, so more changes add none.
     private var queued = false
     private var lines = (title: RowLines.titleDefault, detail: RowLines.detailDefault)
@@ -271,6 +275,8 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     func refresh() {
         guard visible else { return }
         queued = false
+        // A read queued before the dialog opened would move its row too.
+        guard !isAsking else { return hold() }
         stale = false
         guard let feed, isViewLoaded else { return }
         #if DEBUG
@@ -284,6 +290,8 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         let next = withObservationTracking {
             let (sections, waiting) = feed.read()
             unread = waiting
+            // Read here to follow it; `showClosing` draws it.
+            _ = model.closing
             let machines = model.fleet.machines
             hasMachines = !machines.isEmpty
             listsNothing = !machines.contains { $0.status == .revoked } && machines.allSatisfy { machine in
@@ -318,11 +326,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     /// changes is over, or once the list comes to rest.
     func modelChanged() {
         guard visible else { return }
-        if isScrolling() {
-            if !stale { settleSoon() }
-            stale = true
-            return
-        }
+        guard !scrolling else { return hold() }
         guard !queued else { return }
         queued = true
         Task { @MainActor in
@@ -331,7 +335,38 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         }
     }
 
-    private var scrolling: Bool { isScrolling() }
+    /// Leaves the rows where they are until the list comes to rest.
+    private func hold() {
+        if !stale { settleSoon() }
+        stale = true
+    }
+
+    private var scrolling: Bool { isScrolling() || isAsking }
+
+    /// A dialog points at one of the rows.
+    private var isAsking: Bool { closeDialog?.presentingViewController != nil }
+
+    /// `dialog` is about to ask about the row `id`.
+    func asks(_ dialog: UIAlertController, row id: String) {
+        closeDialog = dialog
+        askingRow = id
+    }
+
+    /// Dims the rows on screen that are closing.
+    func showClosing() {
+        for cell in table.visibleCells {
+            switch cell {
+            case let cell as HomeRowCell: cell.closes = closes(cell.content)
+            case let cell as HomeCardCell:
+                cell.closes = closes(table.indexPath(for: cell).flatMap { content(at: $0) })
+            default: break
+            }
+        }
+    }
+
+    private func closes(_ content: HomeRowContent?) -> Bool {
+        content?.close.map { model.closing.contains($0.id) } ?? false
+    }
 
     private static func usesCardCell(_ content: HomeRowContent) -> Bool {
         content.card?.question != nil
@@ -368,6 +403,16 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private func apply(_ next: HomeListState) {
         let (reconfigure, reload, heights) = changed(next)
         let rearranged = next.arrangement != state.arrangement
+        let animates = table.window != nil && !UIAccessibility.isReduceMotionEnabled
+        if rearranged {
+            // Workers slide out from under their caller and back; rows of
+            // their own fade.
+            let before = Set(state.contents.keys), after = Set(next.contents.keys)
+            let started = after.subtracting(before), ended = before.subtracting(after)
+            let onlyWorkers = started.isSubset(of: next.workers) && ended.isSubset(of: state.workers)
+            dataSource?.defaultRowAnimation = onlyWorkers ? .top : .fade
+            arriving = animates && !before.isEmpty ? started.intersection(next.workers) : []
+        }
         state = next
         unseparated = next.unseparated
         guard let dataSource else { return }
@@ -378,7 +423,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             let toReconfigure = reconfigure.filter(present.contains)
             if !toReload.isEmpty { snapshot.reloadItems(toReload) }
             if !toReconfigure.isEmpty { snapshot.reconfigureItems(toReconfigure) }
-            dataSource.apply(snapshot, animatingDifferences: table.window != nil && !UIAccessibility.isReduceMotionEnabled)
+            dataSource.apply(snapshot, animatingDifferences: animates)
         } else if !reconfigure.isEmpty || !reload.isEmpty {
             var snapshot = dataSource.snapshot()
             if !reload.isEmpty { snapshot.reloadItems(reload) }
@@ -393,13 +438,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     /// The edge index, once the list is long enough to need it.
     private func showIndex() {
-        let open = state.sections.reduce(0) { $0 + $1.rows.count }
+        let open = state.sections.reduce(0) { $0 + $1.rows.count } - state.workers.count
         strip.isHidden = open < Self.indexedFrom
         guard !strip.isHidden else { return }
         strip.show(state.sections.map { section in
             EdgeIndex.Part(
                 target: ChatList.headerID(section.key), title: section.title,
-                rows: section.rows.map { ($0, state.contents[$0]?.status ?? .unknown) }
+                rows: section.rows.filter { !state.workers.contains($0) }.map { ($0, state.contents[$0]?.status ?? .unknown) }
             )
         })
     }
@@ -443,6 +488,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
                   let section = section(at: index) else { continue }
             header.show(section, toggle: actions.toggle)
         }
+        showClosing()
     }
 
     private func restyle() {
@@ -504,6 +550,11 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         dataSource?.itemIdentifier(for: indexPath).flatMap { state.contents[$0] }
     }
 
+    /// Where the row `id` is in the table, when it still lists it.
+    func rect(ofRow id: String) -> CGRect? {
+        dataSource?.indexPath(for: id).map { table.rectForRow(at: $0) }
+    }
+
     func section(at index: Int) -> HomeListSection? {
         guard let key = dataSource?.sectionIdentifier(for: index) else { return nil }
         return state.sections.first { $0.key == key }
@@ -535,6 +586,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             card.open = { [weak self] in self?.actions.open(.chat(item.key, title: item.chat.title)) }
             card.answer = { [weak self] in self?.answer($0, to: asked, in: item, id: id) }
             card.reportsGeometry = { [weak self] in self?.reported($0) }
+            card.closes = closes(content)
             return card
         }
         let cell = table.dequeueReusableCell(withIdentifier: HomeRowCell.reuseID, for: indexPath)
@@ -543,6 +595,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         row.act = { [weak self] in self?.act($0, on: content) }
         row.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
         row.show(content, style: style, last: unseparated.contains(id), now: .now)
+        row.closes = closes(content)
         return row
     }
 
@@ -635,6 +688,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if let row = cell as? HomeRowCell, let id = row.content?.id, arriving.remove(id) != nil { row.arrive() }
         guard !(cell is HomeRowCell || cell is HomeCardCell), let id = dataSource?.itemIdentifier(for: indexPath) else { return }
         cardHeights[id] = cell.bounds.height
     }
@@ -672,7 +726,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
-        content(at: indexPath).map { $0.card == nil && $0.route != nil } ?? false
+        content(at: indexPath).map { $0.card == nil && ($0.route != nil || $0.folds != nil) } ?? false
     }
 
     func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -682,7 +736,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if let route = content(at: indexPath)?.route { actions.open(route) }
+        let content = content(at: indexPath)
+        if let caller = content?.folds {
+            builder.toggleWorkers(of: caller)
+            refresh()
+        } else if let route = content?.route {
+            actions.open(route)
+        }
     }
 
     // MARK: Jumps

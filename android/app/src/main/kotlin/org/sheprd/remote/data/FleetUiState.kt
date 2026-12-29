@@ -9,6 +9,7 @@ import org.sheprd.github.IssueLists
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.github.PullRequestLists
 import org.sheprd.model.ChatItem
+import org.sheprd.model.ChatRail
 import org.sheprd.model.ChatSnapshot
 import org.sheprd.model.Computer
 import org.sheprd.model.Cursor
@@ -51,6 +52,8 @@ data class ChatViewState(
     val cursor: Cursor? = null,
     val connected: Boolean = false,
     val problem: String? = null,
+    /** What agents show beside the chat; never cached, as the computer sends it whole. */
+    val rail: ChatRail = ChatRail(),
     internal val complete: Boolean = true,
     val stale: Boolean = transcript == null,
     internal val generation: Long = 0,
@@ -66,7 +69,7 @@ data class ChatViewState(
     internal fun withSnapshot(snapshot: ChatSnapshot, fallbackFor: Long? = null): ChatViewState {
         if (snapshot.pane != key.pane) return this
         if (fallbackFor != null && (!refreshing || generation != fallbackFor)) return this
-        return ChatViewState(key, snapshot.transcript, snapshot.cursor, snapshot.connected, generation = generation + 1)
+        return ChatViewState(key, snapshot.transcript, snapshot.cursor, snapshot.connected, rail = rail, generation = generation + 1)
     }
 
     internal fun resumed(at: Cursor, connected: Boolean): ChatViewState =

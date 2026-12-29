@@ -10,8 +10,9 @@ use std::{path::Path, time::Duration};
 
 use serde_json::Value;
 use sheprd_chat_protocol::{
-    PullAuthor, PullRequest,
+    PullAuthor, PullRequest, github_calls,
     nudge::{GREPTILE, by_greptile},
+    pull_looks,
 };
 
 use super::{
@@ -19,6 +20,8 @@ use super::{
     track::{Check, Counted, Note, Outcome, Snapshot, State, Summary, Thread},
 };
 
+/// What looks are called in the log of calls.
+const SOURCE: &str = "watch";
 /// The longest one look may take.
 const DEADLINE: Duration = Duration::from_secs(30);
 /// The most a look reads of `gh`'s answer.
@@ -101,15 +104,34 @@ type Variables<'a> = Vec<(&'a str, String)>;
 /// for each further hundred checks. `known` are the ids of Greptile's
 /// comments the last look saw, or `None` on the first, which goes through
 /// the older comments to find them.
+///
+/// An answer another chat on this computer asked for at or after `since_ms`
+/// does as well (`pull_looks`).
 pub(crate) fn fetch(
     pull: &PullRequest,
     cwd: &Path,
     known: Option<&[String]>,
+    since_ms: u64,
 ) -> Result<Snapshot, String> {
-    gather(pull, known, &|query, variables| {
-        ask(pull, cwd, query, variables)
-    })
+    let ask = |query: &str, variables: Variables<'_>| ask(pull, cwd, query, variables);
+    let Some(dir) = pull_looks::directory() else {
+        return gather(pull, known, &ask);
+    };
+    let identity = pull_looks::identity(|name| std::env::var_os(name));
+    let subject = format!("{identity} {}#{}", pull.repo, pull.number);
+    let answer = pull_looks::share(&dir, &subject, since_ms, |last| {
+        // Greptile's comments the last look found, whoever made it.
+        let shared = last.and_then(|last| read(last, &pull.repo)).map(|last| {
+            let ids = last.summaries.into_iter().map(|summary| summary.id);
+            ids.collect::<Vec<_>>()
+        });
+        look_again(pull, shared.as_deref().or(known), &ask)
+    })?;
+    read(&answer, &pull.repo).ok_or_else(|| HIDDEN.to_owned())
 }
+
+/// What a look says when GitHub answers without the pull request.
+const HIDDEN: &str = "GitHub does not show that pull request";
 
 /// [`fetch`], with `ask` answering the queries.
 pub(super) fn gather(
@@ -117,6 +139,15 @@ pub(super) fn gather(
     known: Option<&[String]>,
     ask: &dyn Fn(&str, Variables<'_>) -> Result<Value, String>,
 ) -> Result<Snapshot, String> {
+    let answer = look_again(pull, known, ask)?;
+    read(&answer, &pull.repo).ok_or_else(|| HIDDEN.to_owned())
+}
+
+fn look_again(
+    pull: &PullRequest,
+    known: Option<&[String]>,
+    ask: &dyn Fn(&str, Variables<'_>) -> Result<Value, String>,
+) -> Result<Value, String> {
     let known = known.map(|ids| &ids[..ids.len().min(MAX_KNOWN)]);
     match known {
         // GitHub fails a query that names a deleted comment: look anew. Any
@@ -129,11 +160,14 @@ pub(super) fn gather(
     }
 }
 
+/// All a look asks for, as [`read`] takes it: the first page, with the
+/// `checks` of the further ones, the `older` comments, and whether that is
+/// `complete`.
 fn look(
     pull: &PullRequest,
     known: Option<&[String]>,
     ask: &dyn Fn(&str, Variables<'_>) -> Result<Value, String>,
-) -> Result<Snapshot, String> {
+) -> Result<Value, String> {
     let mut first: Option<Value> = None;
     let mut more = Vec::new();
     let mut after: Option<String> = None;
@@ -161,12 +195,10 @@ fn look(
         }
     }
     let first = first.ok_or_else(|| "GitHub gave no answer".to_owned())?;
-    let mut snapshot = parse(&first, &pull.repo)
-        .ok_or_else(|| "GitHub does not show that pull request".to_owned())?;
-    snapshot
-        .checks
-        .extend(more.iter().filter_map(|node| check(node, &pull.repo)));
-    snapshot.complete = after.is_none();
+    if parse(&first, &pull.repo).is_none() {
+        return Err(HIDDEN.to_owned());
+    }
+    let mut comments = Vec::new();
     if known.is_none() {
         let mut before = older(&first);
         for _ in 0..MAX_COMMENT_PAGES {
@@ -174,11 +206,31 @@ fn look(
                 break;
             };
             let page = ask(OLDER, vec![("before", cursor)])?;
-            add_summaries(&mut snapshot.summaries, page.pointer(COMMENTS));
+            let nodes = page.pointer(COMMENTS).and_then(Value::as_array);
+            comments.extend(nodes.into_iter().flatten().cloned());
             before = older(&page);
         }
     }
-    Ok(snapshot)
+    Ok(serde_json::json!({
+        "first": first,
+        "checks": more,
+        "older": comments,
+        "complete": after.is_none(),
+    }))
+}
+
+/// Where a pull request of `repo` stands by what [`look`] gave.
+fn read(answer: &Value, repo: &str) -> Option<Snapshot> {
+    let mut snapshot = parse(answer.get("first")?, repo)?;
+    let more = answer.get("checks").and_then(Value::as_array);
+    snapshot.checks.extend(
+        more.into_iter()
+            .flatten()
+            .filter_map(|node| check(node, repo)),
+    );
+    add_summaries(&mut snapshot.summaries, answer.get("older"));
+    snapshot.complete = answer.get("complete").and_then(Value::as_bool) == Some(true);
+    Some(snapshot)
 }
 
 const COMMENTS: &str = "/data/repository/pullRequest/comments/nodes";
@@ -224,7 +276,7 @@ fn ask(
     let mut command = sheprd_client::new_command("gh");
     command
         .args(["api", "graphql", "-f"])
-        .arg(format!("query={query}"))
+        .arg(format!("query={}", github_calls::metered(query)))
         .args(["--jq", &filter()])
         .arg("-f")
         .arg(format!("owner={owner}"))
@@ -237,8 +289,12 @@ fn ask(
     }
     command.current_dir(cwd);
     let output = sheprd_client::gh::run(&mut command, DEADLINE, MAX_OUTPUT)
-        .map_err(|error| error.to_string())?;
-    serde_json::from_slice(&output).map_err(|_| "GitHub's answer is not JSON".to_owned())
+        .map_err(|error| error.to_string())
+        .inspect_err(|error| github_calls::record_gh_failure(SOURCE, error))?;
+    let mut answer: Value =
+        serde_json::from_slice(&output).map_err(|_| "GitHub's answer is not JSON".to_owned())?;
+    github_calls::record_gh(SOURCE, &mut answer);
+    Ok(answer)
 }
 
 fn contexts(page: &Value) -> Option<&Value> {

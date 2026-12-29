@@ -15,6 +15,7 @@ use sheprd_automation::{
     PrEvent, PrScope, Schedule, TriggerPlan,
     report::{InputKind, Reason, RunInput},
 };
+use sheprd_chat_protocol::github_calls;
 use sheprd_core_client::agent::Until;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -119,8 +120,14 @@ impl Daemon<'_> {
             Some(Err(TryRecvError::Disconnected)) => self.pr_polls.asking = None,
             None => {}
         }
+        // What GitHub refuses now is asked once the allowance refills.
+        if github_calls::pace(None).refused.is_some() {
+            return;
+        }
         if now >= self.pr_polls.next {
-            self.pr_polls.next = now + POLL_SECONDS;
+            let pace =
+                github_calls::pace(None).apply(Duration::from_secs(POLL_SECONDS.unsigned_abs()));
+            self.pr_polls.next = now + i64::try_from(pace.as_secs()).unwrap_or(POLL_SECONDS);
             self.pr_polls.nudged.clear();
             self.ask_prs(&wanted, None, now);
         } else if !self.pr_polls.nudged.is_empty() && now >= self.pr_polls.last + NUDGE_SECONDS {

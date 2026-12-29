@@ -441,7 +441,7 @@ pub(crate) struct SheprdWindow {
     /// Merges agent rail buttons ask for, and their confirmations.
     pub(crate) rail_merge: crate::chat::rail_merge::RailMerge,
     /// Pull requests chat rails name that no checkout's lookup follows.
-    pub(crate) rail_pulls: crate::chat::rail_pulls::RailPulls,
+    pub(crate) rail_pulls: crate::shared_reads::Shared<crate::chat::rail_pulls::RailPulls>,
     /// Who reviews the pull requests chat rails lead with.
     pub(crate) rail_reviewers: crate::chat::rail_reviewers::RailReviewers,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.

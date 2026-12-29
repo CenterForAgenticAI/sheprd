@@ -9,7 +9,7 @@ use crate::chat::pull_requests::{Error, Result};
 use serde::Serialize;
 use serde_json::Value;
 use sheprd_chat_protocol::{PullAuthor, PullRequest, excerpt::one_line, shows};
-use sheprd_client::gh;
+use sheprd_client::{gh, github_calls};
 use std::{fmt::Write as _, time::Duration};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -78,6 +78,9 @@ pub(super) struct Comments {
     pub truncated: bool,
 }
 
+/// What this is called in the log of calls to GitHub.
+const SOURCE: &str = "comments";
+
 /// Asks GitHub, with the `gh` the agent itself uses, what was written on the
 /// pull request at `url`: by those the project trusts, or by everyone else.
 pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> {
@@ -86,7 +89,7 @@ pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> 
     let mut command = sheprd_client::new_command("gh");
     command
         .args(["api", "graphql", "-f"])
-        .arg(format!("query={QUERY}"))
+        .arg(format!("query={}", github_calls::metered(QUERY)))
         .arg("--jq")
         .arg(filter())
         .arg("-f")
@@ -95,8 +98,11 @@ pub(super) fn read(url: &str, outside: bool) -> Result<(PullRequest, Comments)> 
         .arg(format!("name={name}"))
         .arg("-F")
         .arg(format!("number={}", pull.number));
-    let answer = gh::run(&mut command, TIMEOUT, MAX_OUTPUT).map_err(refused)?;
-    let answer = serde_json::from_slice(&answer).map_err(|_| Error::GitHubAnswer)?;
+    let answer = gh::run(&mut command, TIMEOUT, MAX_OUTPUT)
+        .inspect_err(|error| github_calls::record_gh_failure(SOURCE, &error.to_string()))
+        .map_err(refused)?;
+    let mut answer = serde_json::from_slice(&answer).map_err(|_| Error::GitHubAnswer)?;
+    github_calls::record_gh(SOURCE, &mut answer);
     let comments = parse(&answer, outside).ok_or(Error::NoPullRequest)?;
     Ok((pull, comments))
 }

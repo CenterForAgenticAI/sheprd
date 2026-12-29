@@ -57,6 +57,9 @@ impl Default for Opened {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ChatFacts {
     pub(crate) deferred: bool,
+    /// Phones list it under the chat whose agent runs it, which hears its
+    /// replies.
+    pub(crate) nested: bool,
     pub(crate) finish: Finish,
     pub(crate) questions: usize,
 }
@@ -65,6 +68,9 @@ pub(crate) struct ChatFacts {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Seen {
     pub(crate) needing: BTreeSet<String>,
+    /// How many of `needing` the app's badge counts: a nested chat only
+    /// while it needs an answer.
+    pub(crate) badge: usize,
     pub(crate) unread: BTreeSet<String>,
 }
 
@@ -241,12 +247,21 @@ impl Opened {
             .iter()
             .filter(|(_, agent)| agent.status == AgentStatus::Blocked)
             .map(|(pane, _)| *pane);
-        let needing = asking
-            .chain(blocked)
-            .map(str::to_owned)
+        let answers: BTreeSet<&str> = asking.chain(blocked).collect();
+        let needing: BTreeSet<String> = answers
+            .iter()
+            .map(|pane| (*pane).to_owned())
             .chain(unread.iter().filter(|pane| !chat(pane).deferred).cloned())
             .collect();
-        Seen { needing, unread }
+        let badge = needing
+            .iter()
+            .filter(|pane| answers.contains(pane.as_str()) || !chat(pane).nested)
+            .count();
+        Seen {
+            needing,
+            badge,
+            unread,
+        }
     }
 
     /// Marks `change`'s panes read or unread, those this computer has, and
@@ -324,6 +339,7 @@ impl State {
             ChatFacts {
                 finish: summary.last_turn_ended_ms,
                 deferred: summary.inbox.is_some_and(|s| s.deferred()),
+                nested: false,
                 questions: summary.questions,
             }
         })
@@ -336,8 +352,21 @@ impl State {
 
     /// Who wants the user now, and which of them only to be read.
     pub(crate) fn seen(&self) -> Seen {
-        self.opened
-            .seen(&self.hub.layout(), |pane| self.chat_facts(pane))
+        let layout = self.hub.layout();
+        let summaries = layout
+            .chats()
+            .filter_map(|row| Some((row.pane.clone(), self.hub.chat(&row.pane)?.summary())))
+            .collect();
+        let nested = crate::native::nesting::nested(&layout, &summaries, &self.favorites.current());
+        self.opened.seen(&layout, |pane| ChatFacts {
+            nested: nested.contains(pane),
+            ..self.chat_facts(pane)
+        })
+    }
+
+    /// The number on the app's badge.
+    pub(crate) fn badge(&self) -> u32 {
+        u32::try_from(self.seen().badge).unwrap_or(u32::MAX)
     }
 
     /// The panes that want the user now.

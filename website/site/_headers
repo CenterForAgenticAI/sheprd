@@ -43,10 +43,10 @@
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.digitalocean.com https://raw.githubusercontent.com https://*.sslip.io; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
 
-# The Sheprd VM page is purely static: no scripts, no remote calls. Its film is
-# served from this site.
+# The Sheprd VM page makes no remote calls. Its film and its one script, which
+# says that a download started, are served from this site.
 /vm/*
-  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
 
 /ios-changelog.json
