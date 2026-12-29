@@ -8209,6 +8209,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-luau"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7#09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7"
+dependencies = [
+ "mlua",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12455,12 +12464,12 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.38",
  "mlua",
+ "moonkit-luau",
  "percent-encoding",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "sheprd-chat-protocol",
- "sheprd-luau",
  "tempfile",
  "thiserror 2.0.21",
  "unicode-properties",
@@ -12893,14 +12902,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sheprd-luau"
-version = "0.1.0"
-dependencies = [
- "mlua",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "sheprd-machine-broker"
 version = "0.1.0"
 dependencies = [
@@ -13037,11 +13038,11 @@ name = "sheprd-mods"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "moonkit-luau",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "sheprd-commands",
- "sheprd-luau",
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",

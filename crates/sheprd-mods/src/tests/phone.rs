@@ -5,8 +5,8 @@
 use super::*;
 use crate::{Component, Effect};
 use mlua::{Function, Lua, Table, Value};
+use moonkit_luau::{Meter, Policy};
 use serde_json::{Value as Json, json};
-use sheprd_luau::{Meter, Policy};
 use std::{fs, path::PathBuf};
 
 mod tree;
@@ -21,16 +21,16 @@ pub(super) struct Phone {
 
 impl Phone {
     pub(super) fn load(source: &str) -> mlua::Result<Self> {
-        let limits = sheprd_luau::Limits {
+        let limits = moonkit_luau::Limits {
             interrupts: 400_000,
             memory: 4 * 1024 * 1024,
         };
         let meter = Meter::default();
-        let lua = sheprd_luau::open(limits, Policy::Interactive, &meter).unwrap();
-        let kit: Table = sheprd_luau::text(&lua, KIT, "kit.luau").eval()?;
-        sheprd_luau::seal(&lua).unwrap();
+        let lua = moonkit_luau::open(limits, Policy::Interactive, &meter).unwrap();
+        let kit: Table = moonkit_luau::text(&lua, KIT, "kit.luau").eval()?;
+        moonkit_luau::seal(&lua).unwrap();
         meter.reset();
-        sheprd_luau::text(&lua, source, "main.luau").exec()?;
+        moonkit_luau::text(&lua, source, "main.luau").exec()?;
         meter.reset();
         kit.get::<Function>("init")?.call::<()>(())?;
         Ok(Self { lua, kit, meter })

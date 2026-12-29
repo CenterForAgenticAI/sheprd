@@ -7,7 +7,7 @@ use crate::{
     Data, Effect, Error, Node, Problem, Result, Sources, State, Topic, effect, node, source,
 };
 use mlua::{Function, Lua, MultiValue, RegistryKey, Value};
-use sheprd_luau::{Meter, Policy};
+use moonkit_luau::{Meter, Policy};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -24,7 +24,7 @@ const MAX_LOG_LINE: usize = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Per call: the load, `init`, each `update`, and each `view`.
-    pub luau: sheprd_luau::Limits,
+    pub luau: moonkit_luau::Limits,
     /// Elements one view may return.
     pub nodes: usize,
 }
@@ -32,7 +32,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            luau: sheprd_luau::Limits {
+            luau: moonkit_luau::Limits {
                 interrupts: 2_000_000,
                 memory: 16 * 1024 * 1024,
             },
@@ -133,14 +133,14 @@ impl Mod {
     /// `sheprd.mod { ... }` once and do nothing else with lasting effect.
     pub fn load(sources: &Sources, limits: Limits, now: SystemTime) -> Result<Self> {
         let meter = Meter::default();
-        let lua = sheprd_luau::open(limits.luau, Policy::Interactive, &meter)?;
+        let lua = moonkit_luau::open(limits.luau, Policy::Interactive, &meter)?;
         let shared = Rc::new(Shared::default());
         shared.now.set(Some(now));
         host::install(&lua, sources, &shared)?;
-        sheprd_luau::seal(&lua)?;
+        moonkit_luau::seal(&lua)?;
         meter.reset();
         let main = sources.module("main").ok_or(Error::NoMain)?;
-        sheprd_luau::text(&lua, main, source::MAIN).exec()?;
+        moonkit_luau::text(&lua, main, source::MAIN).exec()?;
         let spec = shared.spec.borrow_mut().take().ok_or(Error::NotAMod)?;
         meter.reset();
         let state = match &spec.init {

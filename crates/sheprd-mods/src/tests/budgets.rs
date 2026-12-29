@@ -2,7 +2,7 @@ use super::*;
 
 fn tight() -> Limits {
     Limits {
-        luau: sheprd_luau::Limits {
+        luau: moonkit_luau::Limits {
             interrupts: 100_000,
             memory: 4 * 1024 * 1024,
         },
@@ -52,7 +52,7 @@ fn each_call_gets_the_whole_budget() {
 fn memory_is_bounded() {
     let main = "local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 1024) end";
     let limits = Limits {
-        luau: sheprd_luau::Limits {
+        luau: moonkit_luau::Limits {
             interrupts: u64::MAX,
             ..tight().luau
         },
