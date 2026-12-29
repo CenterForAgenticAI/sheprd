@@ -313,12 +313,18 @@ impl<R: FnMut(Update)> Session<R> {
             self.idle.switched();
         }
         self.pending_switch = None;
-        let named = self.transcript.named_model.take().filter(|_| restart);
         // An agent that never opened a session, such as one that asked to
         // sign in first, has yet to be given the model named for the chat.
-        let unopened =
-            self.acp_session.is_none() && self.config.load.is_none() && self.idle.waking.is_none();
-        self.pending_model = named.clone().filter(|_| unopened);
+        // One started again may open a session on another model, so it is
+        // given that model anew, unless the chat has since left it. A chat
+        // that wakes brings its own settings back.
+        let runs_named = self.acp_session.is_none() || self.transcript.runs_named_model().is_some();
+        let named = self
+            .transcript
+            .named_model
+            .take()
+            .filter(|_| restart && runs_named);
+        self.pending_model = named.clone().filter(|_| self.idle.waking.is_none());
         let leaving = self
             .config
             .harness

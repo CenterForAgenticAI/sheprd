@@ -519,3 +519,63 @@ fn a_named_model_outlives_a_restart_before_the_session_opened() {
     assert_eq!(request["params"]["value"], "sonnet");
     assert_eq!(harness.transcript().named_model.as_deref(), Some("sonnet"));
 }
+
+#[test]
+fn a_named_model_outlives_a_restart_unless_the_chat_left_it() {
+    for left in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let usual = picked("claude", "opus", "low");
+        crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+        let mut harness = opened(
+            root.path(),
+            Config {
+                settings: Some(Settings {
+                    options: Vec::new(),
+                    ..named("sonnet")
+                }),
+                ..config()
+            },
+        );
+        accept(&mut harness, "sonnet", "low");
+        if left {
+            harness.command(
+                0,
+                Command::SetOption {
+                    id: "model".into(),
+                    value: OptionValue::Choice { id: "opus".into() },
+                },
+            );
+            accept(&mut harness, "opus", "low");
+        }
+        // Without a prompt there is no session to continue: a new one opens,
+        // on the agent's own model.
+        harness.session.switch_after_auth(Agent::Claude);
+        harness.session.start();
+        let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+        answer(
+            &mut harness,
+            1,
+            id,
+            json!({"protocolVersion": 1, "agentCapabilities": {}}),
+        );
+        let id = harness.last_request("session/new")["id"].as_i64().unwrap();
+        answer(
+            &mut harness,
+            1,
+            id,
+            json!({"sessionId": "s2", "configOptions": options("haiku", "low")}),
+        );
+        let request = harness.last_request("session/set_config_option");
+        let model = if left { "opus" } else { "sonnet" };
+        assert_eq!(request["params"]["configId"], "model");
+        assert_eq!(request["params"]["value"], model);
+        assert_eq!(
+            harness.transcript().named_model.as_deref(),
+            (!left).then_some("sonnet")
+        );
+        assert_eq!(
+            crate::known::picked(root.path(), Agent::Claude),
+            Some(usual)
+        );
+    }
+}
