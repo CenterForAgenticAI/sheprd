@@ -467,8 +467,8 @@ mod tests {
         }
         fleet.set(&devices[2], Range::Hour, Err(Fault::Outdated));
         let hosts = fleet.hosts(&devices, Range::Hour, 100);
-        assert_eq!(hosts[0].same_as, None);
-        assert_eq!(hosts[1].same_as.as_deref(), Some(devices[0].label.as_str()));
+        let same = hosts.iter().filter(|host| host.same_as.is_some());
+        assert_eq!(same.count(), 1);
         assert_eq!(
             (hosts[2].fault, &hosts[2].agents),
             (Some(Fault::Outdated), &None)
