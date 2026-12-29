@@ -210,6 +210,13 @@ class WebsiteTests(unittest.TestCase):
         self.assertIn('<track kind="captions"', page)
         self.assertNotIn("no sound", page)
 
+    def test_website_changes_do_not_build_or_release_the_vm_app(self):
+        """The site deploys on its own; a page edit must not publish a new .dmg."""
+        workflow = (ROOT / ".github/workflows/vm-menubar.yml").read_text()
+        triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(triggers.count("paths:"), 2)
+        self.assertNotIn("website/", triggers)
+
     def test_deploy_fetches_the_videos_from_git_lfs(self):
         """Without LFS files, the site would serve a text pointer as the film."""
         self.assertIn("/assets/shots/sheprd-vm.mp4", (WEBSITE / "vm/index.html").read_text())
