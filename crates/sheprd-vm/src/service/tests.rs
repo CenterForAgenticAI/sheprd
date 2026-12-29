@@ -65,3 +65,20 @@ fn the_program_lies_in_the_apps_bundle() {
         ))
     );
 }
+
+/// Renaming or deleting the app that set the service up must not leave it
+/// taken for one that can start.
+#[test]
+fn a_service_is_usable_only_while_its_program_is_there() {
+    let home = std::env::temp_dir().join(format!("sheprd-vm-usable-{}", std::process::id()));
+    let service = Service::in_home(&home, &home.join("state"));
+    assert!(!service.is_usable());
+    let program = home.join("Sheprd & VM.app/sheprd-vm");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::create_dir_all(service.definition.parent().unwrap()).unwrap();
+    fs::write(&service.definition, service.contents(&program)).unwrap();
+    assert!(service.is_installed() && !service.is_usable());
+    fs::write(&program, b"program").unwrap();
+    assert!(service.is_usable());
+    fs::remove_dir_all(&home).unwrap();
+}

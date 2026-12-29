@@ -149,7 +149,8 @@ impl Observer {
             cwd: identity.cwd.clone(),
             title: None,
         };
-        let mirror = Mirror::new(project(&session, initial), options.pane);
+        let mut mirror = Mirror::new(project(&session, initial), options.pane);
+        mirror.set_holds_start(source.holds_start());
         Ok(Self {
             identity,
             mirror,
@@ -171,6 +172,7 @@ impl Observer {
         let next = self.source.read()?;
         self.identity.check_file()?;
         if let Some(transcript) = next {
+            self.mirror.set_holds_start(self.source.holds_start());
             self.mirror.update(project(&self.session, transcript));
         }
         Ok(true)

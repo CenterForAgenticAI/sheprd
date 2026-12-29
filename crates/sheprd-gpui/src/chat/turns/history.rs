@@ -5,7 +5,7 @@ use crate::{
     chat::{
         Surface,
         chats::ChatPane,
-        turns::{Turn, TurnsStamp, turns},
+        turns::{Turn, TurnsStamp, chat_turns},
     },
     checkpoint::{self, Checkout, Checkpoint, TurnKey},
 };
@@ -131,6 +131,7 @@ impl SheprdWindow {
             // Scrolling and resizing move the ruler without changing its rows.
             && old.stamp.pane == stamp.pane
             && old.stamp.outline == stamp.outline
+            && old.stamp.briefs == stamp.briefs
             && old.stamp.revision == stamp.revision
             && linked.values().copied().eq(old.links.values())
         {
@@ -143,12 +144,7 @@ impl SheprdWindow {
         let Some(chat) = self.chats.pane(&stamp.pane) else {
             return false;
         };
-        let entries = &chat.session.transcript().entries;
-        let (rows, total) = turns(
-            chat.session.older_prompts(),
-            entries,
-            chat.session.outline().gap(entries),
-        );
+        let (rows, total) = chat_turns(chat);
         let counted = chat.session.prompts_known()
             && rows
                 .iter()
