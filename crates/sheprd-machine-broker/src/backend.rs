@@ -92,11 +92,10 @@ pub trait Backend: Send + Sync {
         Err(crate::Error::Unsupported("offline boot unavailable".into()))
     }
 
-    fn offline_agent_request(
-        &self,
-        _name: &Name,
-        _request: &AgentRequest,
-    ) -> Result<serde_json::Value> {
+    /// Return a socket bound to one boot. Never write a request or reconnect
+    /// by name here. The engine must recheck the lease after connecting.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn connect_offline(&self, _name: &Name) -> Result<std::os::unix::net::UnixStream> {
         Err(crate::Error::Unsupported(
             "offline guest control unavailable".into(),
         ))

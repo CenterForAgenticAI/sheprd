@@ -1,7 +1,7 @@
 //! Linux QEMU/KVM runtime adapter backed by `sheprd-machine-host`.
 
-use crate::{Error, Result};
-use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState, ProjectShare};
+use crate::{Error, Result, guest_io::AGENT_SLACK};
+use sheprd_machine_broker_client::protocol::{MachineState, ProjectShare};
 use sheprd_machine_host::{
     Name,
     backend::kvm::{
@@ -24,7 +24,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const AGENT_SLACK: Duration = Duration::from_secs(20);
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -46,6 +45,13 @@ struct RunningQemu {
 
 pub(super) struct LinuxRuntime {
     running: Arc<Mutex<HashMap<String, RunningQemu>>>,
+}
+
+fn connect_serial(name: &Name, path: PathBuf) -> Result<UnixStream> {
+    UnixStream::connect(path).map_err(|error| Error::AgentUnreachable {
+        machine: name.as_str().to_owned(),
+        reason: error.to_string(),
+    })
 }
 
 impl LinuxRuntime {
@@ -183,39 +189,33 @@ impl LinuxRuntime {
         Ok(MachineState::Stopped)
     }
 
-    pub(super) fn agent_request(
-        &self,
-        name: &Name,
-        request: &AgentRequest,
-        offline: bool,
-    ) -> Result<serde_json::Value> {
-        let transport = self
-            .running
+    fn transport(&self, name: &Name, offline: bool) -> Result<ResolvedTransport> {
+        self.running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name.as_str())
             .filter(|vm| vm.offline == offline)
             .map(|vm| vm.transport.clone())
-            .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))?;
-        let extra = match request {
-            AgentRequest::Exec { timeout_ms, .. } => {
-                Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
-            }
-            other => other.posting_time(),
+            .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))
+    }
+
+    pub(super) fn connect_offline(&self, name: &Name) -> Result<UnixStream> {
+        let ResolvedTransport::VirtioSerial(path) = self.transport(name, true)? else {
+            return Err(Error::Unsupported(
+                "offline KVM requires virtio serial".into(),
+            ));
         };
-        let bytes = match transport {
-            ResolvedTransport::VirtioSerial(agent_sock) => {
-                let stream =
-                    UnixStream::connect(&agent_sock).map_err(|error| Error::AgentUnreachable {
-                        machine: name.as_str().to_owned(),
-                        reason: error.to_string(),
-                    })?;
-                crate::guest_io::exchange(stream, request, extra, AGENT_SLACK).map_err(|error| {
-                    Error::AgentUnreachable {
-                        machine: name.as_str().to_owned(),
-                        reason: error.to_string(),
-                    }
-                })?
+        connect_serial(name, path)
+    }
+
+    pub(super) fn agent_request(
+        &self,
+        name: &Name,
+        request: &AgentRequest,
+    ) -> Result<serde_json::Value> {
+        let bytes = match self.transport(name, false)? {
+            ResolvedTransport::VirtioSerial(path) => {
+                return crate::guest_io::request(name, connect_serial(name, path)?, request);
             }
             ResolvedTransport::Tcp {
                 host_port,
@@ -227,7 +227,7 @@ impl LinuxRuntime {
                         machine: name.as_str().to_owned(),
                         reason: error.to_string(),
                     })?;
-                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
+                stream.set_read_timeout(Some(crate::guest_io::allowance(request) + AGENT_SLACK))?;
                 stream.set_write_timeout(Some(AGENT_SLACK))?;
                 wire::exchange_with_auth(&stream, request, Some(&auth_token)).map_err(|error| {
                     Error::AgentUnreachable {

@@ -517,6 +517,7 @@ impl<B: Backend> BrokerEngine<B> {
             network: NetworkPolicy::HostNat,
             ttl,
             expires_at: now + ttl,
+            guest_generation: 0,
             paused_for_human: None,
         };
         let info = lease.to_info(now);

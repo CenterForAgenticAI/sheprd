@@ -179,6 +179,7 @@ impl<B: Backend> BrokerEngine<B> {
                         network,
                         ttl,
                         expires_at: tick + ttl,
+                        guest_generation: 0,
                         paused_for_human: None,
                     };
                     let info = lease.to_info(tick);
@@ -466,6 +467,7 @@ impl<B: Backend> BrokerEngine<B> {
             network,
             ttl,
             expires_at: grant_now + ttl,
+            guest_generation: 0,
             paused_for_human: None,
         };
         let info = lease.to_info(grant_now);

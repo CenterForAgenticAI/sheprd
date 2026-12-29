@@ -9,7 +9,7 @@ mod install;
 
 use crate::{Error, Result};
 use dispatch2::DispatchQueue;
-use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState, ProjectShare};
+use sheprd_machine_broker_client::protocol::{MachineState, ProjectShare};
 use sheprd_machine_host::{
     Display, Name,
     configuration::{
@@ -34,7 +34,6 @@ use std::{
 };
 
 const XPC_TIMEOUT: Duration = Duration::from_secs(30);
-const AGENT_SLACK: Duration = Duration::from_secs(20);
 
 thread_local! {
     static XPC_CLIENT: RefCell<Option<VmClient>> = const { RefCell::new(None) };
@@ -163,8 +162,15 @@ impl MacosRuntime {
         &self,
         name: &Name,
         request: &AgentRequest,
-        offline: bool,
     ) -> Result<serde_json::Value> {
+        crate::guest_io::request(name, self.connect(name, false)?, request)
+    }
+
+    pub(super) fn connect_offline(&self, name: &Name) -> Result<UnixStream> {
+        self.connect(name, true)
+    }
+
+    fn connect(&self, name: &Name, offline: bool) -> Result<UnixStream> {
         let (_, socket) = self.xpc_request(
             if offline {
                 VmRequest::ConnectOffline {
@@ -183,23 +189,7 @@ impl MacosRuntime {
             machine: name.as_str().to_owned(),
             reason: "sheprd-vm returned no vsock descriptor".into(),
         })?;
-        let stream = UnixStream::from(fd);
-        let extra = match request {
-            AgentRequest::Exec { timeout_ms, .. } => {
-                Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
-            }
-            other => other.posting_time(),
-        };
-        let bytes =
-            crate::guest_io::exchange(stream, request, extra, AGENT_SLACK).map_err(|error| {
-                Error::AgentUnreachable {
-                    machine: name.as_str().to_owned(),
-                    reason: error.to_string(),
-                }
-            })?;
-        serde_json::from_slice(&bytes).map_err(|error| Error::AgentRefused {
-            message: format!("invalid agent JSON reply: {error}"),
-        })
+        Ok(UnixStream::from(fd))
     }
 
     fn record_state(&self, name: &str, state: MachineState) {

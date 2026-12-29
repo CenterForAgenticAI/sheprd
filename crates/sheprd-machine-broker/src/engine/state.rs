@@ -27,10 +27,31 @@ pub(super) struct ActiveLease {
     pub(super) network: NetworkPolicy,
     pub(super) ttl: Duration,
     pub(super) expires_at: Instant,
+    /// A lease ID can survive both a cold boot and a human taking control.
+    pub(super) guest_generation: u64,
     pub(super) paused_for_human: Option<String>,
 }
 
 impl ActiveLease {
+    pub(super) fn invalidate_guest_requests(&mut self) {
+        self.guest_generation = self.guest_generation.wrapping_add(1);
+    }
+
+    pub(super) fn check_guest(&self, generation: u64, now: Instant) -> Result<()> {
+        if self.paused_for_human.is_some() {
+            return Err(Error::PausedOnRequest);
+        }
+        if self.expires_at <= now {
+            return Err(Error::LeaseExpired);
+        }
+        if self.guest_generation != generation {
+            return Err(Error::Busy(
+                "offline guest or driver changed during the request".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn remaining_seconds(&self, now: Instant) -> u64 {
         self.expires_at.saturating_duration_since(now).as_secs()
     }
@@ -294,6 +315,7 @@ impl LeaseState {
             return false;
         };
         lease.expires_at = now + lease.ttl;
+        lease.invalidate_guest_requests();
         lease.paused_for_human = None;
         self.audit.record(
             "resumed",
@@ -451,6 +473,7 @@ mod tests {
                 network,
                 ttl: Duration::from_secs(30),
                 expires_at: now,
+                guest_generation: 0,
                 paused_for_human: None,
             };
             state.drivers.insert(machine.clone(), lease);

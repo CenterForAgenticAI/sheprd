@@ -66,12 +66,8 @@ impl Backend for HostBackend {
         self.runtime.start(name, true, project)
     }
 
-    fn offline_agent_request(
-        &self,
-        name: &Name,
-        request: &AgentRequest,
-    ) -> Result<serde_json::Value> {
-        self.runtime.agent_request(name, request, true)
+    fn connect_offline(&self, name: &Name) -> Result<std::os::unix::net::UnixStream> {
+        self.runtime.connect_offline(name)
     }
 
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
@@ -198,7 +194,7 @@ impl Backend for HostBackend {
     }
 
     fn agent_request(&self, name: &Name, request: &AgentRequest) -> Result<serde_json::Value> {
-        self.runtime.agent_request(name, request, false)
+        self.runtime.agent_request(name, request)
     }
 
     fn begin_linux_install(&self, install: Arc<Install>) -> Result<()> {

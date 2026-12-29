@@ -185,6 +185,9 @@ impl<B: Backend> BrokerEngine<B> {
                 }
             };
             if offline {
+                self.lock_state()
+                    .find_lease_mut(lease_id)?
+                    .invalidate_guest_requests();
                 self.backend.start_offline(&name, project)?;
             } else {
                 self.backend.start(&name)?;
@@ -234,9 +237,14 @@ impl<B: Backend> BrokerEngine<B> {
         let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let name = parse_name(&machine)?;
         let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
-        let (owner, _network, _in_flight) =
+        let (owner, network, _in_flight) =
             self.verify_driver_under_gate(lease_id, name.as_str(), power, clock)?;
 
+        if network == NetworkPolicy::Offline {
+            self.lock_state()
+                .find_lease_mut(lease_id)?
+                .invalidate_guest_requests();
+        }
         self.backend.stop(&name, force)?;
         let mut state = self.lock_state();
         state.started_by_agents.remove(name.as_str());
@@ -379,6 +387,7 @@ impl<B: Backend> BrokerEngine<B> {
             network,
             ttl,
             expires_at: grant_now + ttl,
+            guest_generation: 0,
             paused_for_human: None,
         };
         let info = lease.to_info(grant_now);
@@ -458,7 +467,11 @@ impl<B: Backend> BrokerEngine<B> {
             // Watching the screen must not hold up the driver's input.
             _ => read_only,
         };
-        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
+        let (machine, generation) = {
+            let mut state = self.lock_state();
+            let machine = state.lookup_machine(lease_id, clock.now())?;
+            (machine, state.find_lease_mut(lease_id)?.guest_generation)
+        };
         let name = parse_name(&machine)?;
         let gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
 
@@ -488,8 +501,11 @@ impl<B: Backend> BrokerEngine<B> {
                         .into(),
                 ));
             }
-            lease.expires_at = lease.expires_at.max(now + lease.ttl);
             let offline = lease.network == NetworkPolicy::Offline;
+            if offline {
+                lease.check_guest(generation, now)?;
+            }
+            lease.expires_at = lease.expires_at.max(now + lease.ttl);
             let owner = lease.owner.clone();
             if matches!(request, AgentRequest::Exec { .. }) {
                 guard.may(&owner, Doing::RunCommands)?;
@@ -519,17 +535,15 @@ impl<B: Backend> BrokerEngine<B> {
 
         let op_name = agent_op_name(&request);
         let payload = if offline {
-            let reply = self.backend.offline_agent_request(&name, &request)?;
-            // A takeover or revocation may have interrupted this exchange.
-            let mut state = self.lock_state();
-            let lease = state.find_lease_mut(lease_id)?;
-            if lease.paused_for_human.is_some() {
-                return Err(Error::PausedOnRequest);
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                let socket = self.backend.connect_offline(&name)?;
+                self.exchange_offline(lease_id, generation, clock, &name, socket, &request)?
             }
-            if lease.expires_at <= clock.now() {
-                return Err(Error::LeaseExpired);
-            }
-            reply
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            return Err(Error::Unsupported(
+                "offline guest control is unavailable on this host".into(),
+            ));
         } else {
             self.backend.agent_request(&name, &request)?
         };
@@ -538,6 +552,30 @@ impl<B: Backend> BrokerEngine<B> {
             .audit
             .record(op_name, Some(name.as_str().to_owned()), Some(owner), "ok");
         Ok(Reply::Agent { payload })
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn exchange_offline(
+        &self,
+        lease_id: &LeaseId,
+        generation: u64,
+        clock: Clock,
+        name: &sheprd_machine_host::Name,
+        socket: std::os::unix::net::UnixStream,
+        request: &AgentRequest,
+    ) -> Result<serde_json::Value> {
+        // Connecting by name can race a cold boot. Once connected, this socket
+        // can only address that boot. Revalidate before writing any bytes and
+        // again before returning a reply, without blocking revocation on I/O.
+        let check = || {
+            self.lock_state()
+                .find_lease_mut(lease_id)?
+                .check_guest(generation, clock.now())
+        };
+        check()?;
+        let reply = crate::guest_io::request(name, socket, request);
+        check()?;
+        reply
     }
 
     pub(super) fn emergency_disconnect(
@@ -650,5 +688,113 @@ fn agent_op_name(request: &AgentRequest) -> &'static str {
         AgentRequest::Move { .. } => "agent:move",
         AgentRequest::Type { .. } => "agent:type",
         AgentRequest::Key { .. } => "agent:key",
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+    use crate::{
+        Error, Result,
+        backend::HostBackend,
+        engine::{
+            BrokerEngine, Clock, parse_name,
+            state::{ActiveLease, LeaseLocator},
+        },
+    };
+    use sheprd_machine_broker_client::protocol::{
+        LeaseId, LeaseRole, NetworkPolicy, Owner, OwnerKind,
+    };
+    use sheprd_machine_protocol::Request;
+    use std::{
+        io::{Read, Write},
+        net::Shutdown,
+        os::unix::net::UnixStream,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn offline_input_cannot_follow_a_reboot_or_handback()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let engine = BrokerEngine::new(HostBackend::new());
+        let name = parse_name("sandbox")?;
+        let id = LeaseId::new("driver");
+        let now = Instant::now();
+        let clock = Clock::Fixed(now);
+        let ttl = Duration::from_secs(30);
+        let machine = name.as_str().to_owned();
+        {
+            let mut state = engine.lock_state();
+            state.drivers.insert(
+                machine.clone(),
+                ActiveLease {
+                    id: id.clone(),
+                    machine: machine.clone(),
+                    owner: Owner::new("test", "Test", OwnerKind::Agent)?,
+                    role: LeaseRole::Driver,
+                    disposable: true,
+                    source_image: None,
+                    network: NetworkPolicy::Offline,
+                    ttl,
+                    expires_at: now + ttl,
+                    guest_generation: 0,
+                    paused_for_human: None,
+                },
+            );
+            state.by_id.insert(
+                id.clone(),
+                LeaseLocator {
+                    machine: machine.clone(),
+                    role: LeaseRole::Driver,
+                },
+            );
+        }
+        let input = Request::Type {
+            text: "old input".into(),
+        };
+        let send = |generation, socket| {
+            engine.exchange_offline(&id, generation, clock, &name, socket, &input)
+        };
+        let assert_discarded = |generation| -> Result<()> {
+            let (socket, mut peer) = UnixStream::pair()?;
+            peer.shutdown(Shutdown::Write)?;
+            assert!(matches!(send(generation, socket), Err(Error::Busy(_))));
+            assert_eq!(peer.read(&mut [0])?, 0);
+            Ok(())
+        };
+
+        // Both transitions keep the same lease ID. A late connection may
+        // already point at the replacement guest when the broker gets it.
+        let generation =
+            || -> Result<u64> { Ok(engine.lock_state().find_lease_mut(&id)?.guest_generation) };
+        let before_restart = generation()?;
+        engine
+            .lock_state()
+            .find_lease_mut(&id)?
+            .invalidate_guest_requests();
+        assert_discarded(before_restart)?;
+        let before_takeover = generation()?;
+        {
+            let mut state = engine.lock_state();
+            let driver = state.drivers.remove(&machine).ok_or(Error::LeaseExpired)?;
+            state.parked.insert(machine.clone(), driver);
+        }
+        let (socket, mut peer) = UnixStream::pair()?;
+        peer.shutdown(Shutdown::Write)?;
+        assert!(matches!(
+            send(before_takeover, socket),
+            Err(Error::Paused(_))
+        ));
+        assert_eq!(peer.read(&mut [0])?, 0);
+        assert!(engine.lock_state().resume_parked(&machine, now));
+        assert_discarded(before_takeover)?;
+
+        let (socket, mut peer) = UnixStream::pair()?;
+        peer.write_all(b"\0\0\0\x02{}")?;
+        assert_eq!(send(generation()?, socket)?, serde_json::json!({}));
+        assert_eq!(
+            sheprd_machine_protocol::read_reply(peer)?,
+            serde_json::to_vec(&input)?
+        );
+        Ok(())
     }
 }

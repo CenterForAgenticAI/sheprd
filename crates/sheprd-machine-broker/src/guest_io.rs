@@ -1,6 +1,9 @@
 //! One absolute deadline across the entire agent exchange. A partial frame
 //! must never buy the guest another full timeout.
+use crate::{Error, Result};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use sheprd_machine_broker_client::protocol::MAX_EXEC_TIMEOUT_MS;
+use sheprd_machine_host::Name;
 use sheprd_machine_protocol::{self as wire, Request};
 use std::{
     io::{self, Read, Write},
@@ -64,14 +67,32 @@ impl Write for Exchange {
     }
 }
 
-pub(crate) fn exchange(
+pub(crate) const AGENT_SLACK: Duration = Duration::from_secs(20);
+
+pub(crate) fn allowance(request: &Request) -> Duration {
+    match request {
+        Request::Exec { timeout_ms, .. } => {
+            Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
+        }
+        other => other.posting_time(),
+    }
+}
+
+pub(crate) fn request(
+    name: &Name,
     socket: UnixStream,
     request: &Request,
-    allowance: Duration,
-    slack: Duration,
-) -> wire::Result<Vec<u8>> {
-    let stream = Exchange::new(socket, allowance, slack).map_err(wire::Error::Io)?;
-    wire::exchange(stream, request)
+) -> Result<serde_json::Value> {
+    let bytes = Exchange::new(socket, allowance(request), AGENT_SLACK)
+        .map_err(wire::Error::Io)
+        .and_then(|stream| wire::exchange(stream, request))
+        .map_err(|error| Error::AgentUnreachable {
+            machine: name.as_str().to_owned(),
+            reason: error.to_string(),
+        })?;
+    serde_json::from_slice(&bytes).map_err(|error| Error::AgentRefused {
+        message: format!("invalid agent JSON reply: {error}"),
+    })
 }
 
 #[cfg(test)]
