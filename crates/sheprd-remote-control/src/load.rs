@@ -8,6 +8,7 @@
 //! [`history`] a phone charts.
 
 pub(crate) mod history;
+pub(crate) mod metrics;
 
 use crate::disk::{Disk, HomeDisk};
 use serde::{Deserialize, Serialize};

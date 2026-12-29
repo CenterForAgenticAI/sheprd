@@ -846,6 +846,20 @@ when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+While the branch's pull request has failed or running checks, conflicts, or
+review feedback, **Get ready** beside its status asks the agent to fix them,
+commit, and push until it is ready to merge. The agent never merges it.
+Starting it turns [Auto](#auto) off in that chat. The card then says
+**Getting ready** and follows GitHub, and lists the other pull requests the
+agent gets ready in the chat. **Stop** ends it, cancels the running turn unless
+you asked for something else in it, and tells the agent to ask before it pushes
+again. If the agent can't take that message right away, including during a
+network retry, the message stays queued so your other work can continue.
+After you stop, the panel shows how each pull request stood. With the section
+folded, **Stop** is in its header. While a chat is read-only during a move,
+you can still see progress in the panel. Phones show the same work as
+[the Get PRs ready panel](cli.md#the-get-prs-ready-panel).
+
 When you ask an agent to merge a GitHub pull request, Sheprd directs it
 to the shared `sheprd-rail` tool `request_pull_request_merge`. The agent gives
 the exact PR URL. On desktop, confirm with **Merge** in the sidebar. On iOS
@@ -1090,13 +1104,57 @@ ready to merge), and **Add defaults**
 in Settings merges any missing built-in shortcuts without changing your custom
 ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your
-edits); the default **Review agent** and **Security review** shortcuts point
-agents to those files, and Settings > Text Shortcuts lets you open the folder,
+edits); the default **Review agent** and **Security review** shortcuts start a chat
+that reads those files, and Settings > Text Shortcuts lets you open the folder,
 edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
+
+#### Shortcuts that run something
+
+A shortcut can act on its own instead of prompting the agent, which takes no
+turn and no tokens. Choose what it does under **When picked** in
+Settings > Text Shortcuts:
+
+- **Start a new chat** opens a background tab beside the chat, in its
+  workspace and folder, on whichever host that is. Name an agent and a model,
+  or leave them to start one like the chat. They are for that chat alone: the
+  agent and model your other new chats start with stay as they were.
+- **Run a command** runs one line with `sh` in the chat's folder, like a
+  [suggestion that ends in a command](#suggested-next-message), and shows its
+  output in the chat.
+
+Picking one leaves your draft alone; Cmd-click (Ctrl-click elsewhere) puts its
+text in the draft instead. It is kept as text, `$ ` and then the command, so
+a phone can write one too. **Send to chat** refuses text that starts that way:
+
+```text
+$ just test
+$ sheprd chat new claude --model sonnet --prompt 'Review the code in this worktree'
+```
+
+A suggestion that names such a shortcut has a terminal icon, and hovering it
+shows the command. If its chat cannot start, the suggestion stays.
+
+The list of shortcuts is shared by every computer you connect to, so one that
+runs something asks before its first run on this computer and shows all of its
+text. Sheprd asks again whenever that text changes. It does not ask about one
+you saved in this computer's Settings, or about a starter shortcut as it came.
+One too long for the question has to be opened and saved in Settings, and one
+with hidden characters neither runs nor reaches the agent.
+
+Sheprd starts a plain `sheprd chat new` itself. One with `--pane`,
+`--new-space`, `--prompt-file`, or anything a shell must read, such as a
+variable or `&&`, runs as a command. Phones, computers with an older Sheprd,
+and, for commands, chats on Windows send the text to the agent. Auto never
+runs one.
+
+The starter **Review agent** and **Security review** shortcuts work this way.
+If yours still have their original wording, which asked the agent to start the
+chat, Sheprd upgrades them and keeps their titles, pins, and use counts. It
+leaves one whose text you changed as it is.
 
 On iOS and Android, tap **+** to browse Commands, Shortcuts, Skills and,
 in a chat, [Suggestions](#suggested-next-message).
@@ -1366,6 +1424,12 @@ digits (or more) of a paired computer's certificate fingerprint. One that
 names a computer not known there opens nothing. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
+For tmux, the phone matches the desktop's `core:tmux-UUID` to its own
+`tmux:tmux-UUID`. Agents should copy the full pane ID, including `core:`.
+Desktop, iOS and Android also resolve older chat and terminal links with a
+bare address like `t7` on the target host. A missing pane or workspace leaves
+the current space in front. A bare address cannot distinguish two sessions
+that reuse that ID.
 On an iPad, a link in a chat shown in a window of its own pushes onto that
 window's stack. It only shows a screen, as `sheprd phone open` does, without the
 banner or **Let agents open screens**, since the person tapped it. Every

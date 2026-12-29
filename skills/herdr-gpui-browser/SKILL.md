@@ -655,6 +655,7 @@ what Sheprd shows or keeps.
 | To | Run |
 | --- | --- |
 | See which computers have the agents' own commit signing key, or offer the person its settings | `sheprd signing status`, `sheprd signing open` |
+| Make that key when there is none, once the person said yes | `sheprd signing create` |
 | List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` (`--auth keys --header NAME --param NAME` for secret headers and URL parameters, `--auth bearer\|client-credentials\|none`, or `--client-id ID --scope SCOPES` for an own OAuth app) or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | Show iOS Simulators live beside the chat, one or several, when the person wants to see or try the app | On the Mac: `sheprd simulator list`, `sheprd simulator open "iPhone 17"` (`--beside` only when they ask for a split), then `sheprd simulator stop NAME` for those you opened |
@@ -712,6 +713,7 @@ what Sheprd shows or keeps.
 | Start a chat as the only tab of a new background space | `sheprd chat new [AGENT] --new-space NAME --json` |
 | Start another agent like yourself, in a chat (see [Starting another agent](#starting-another-agent)) | `sheprd chat new --pane ID` from a chat, then `sheprd chat` for its status |
 | Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
+| Start a chat on a given model without changing the person's usual one | `sheprd chat new [AGENT] --model MODEL --pane ID` |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |
 | Tell a chat yours started something more, while it works or after | `sheprd chat message --pane ID --prompt TEXT` |
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |
@@ -722,6 +724,7 @@ what Sheprd shows or keeps.
 | Hear when a pull request's CI fails or finishes, or someone the project trusts reviews it, without polling (ones you create or push to are watched already) | `sheprd chat watch pr URL [--each]`; `sheprd chat watch` lists, `sheprd chat watch stop [URL]` stops; updates arrive as a prompt marked not the person's |
 | Hold a heavy build or test run until this computer is less busy, without polling | `sheprd chat watch cpu --below 40 [--for 30s]` returns at once: end your turn, never sleep or poll. Sheprd messages you `CPU load is now N%` when it averages below that, or after a day if it never does; check the load again before starting, as other agents may have been woken too. `sheprd chat watch stop cpu` stops. `sheprd chat watch memory --below 60` does the same for memory use, and `sheprd chat watch disk --free 50GB` for free disk space where the chat works |
 | Put a panel with progress, findings, or buttons in a chat's context pane (right sidebar), and update or remove it (see [Adding a panel to the context pane](#adding-a-panel-to-the-context-pane)) | `sheprd chat rail add ID --title TEXT --progress 3/5 --button "LABEL=send:PROMPT"`, `sheprd chat rail list`, `sheprd chat rail remove ID` |
+| Show that you keep pull requests going until they are ready, in a panel that follows their CI, review, and conflicts by itself. Never build this panel by hand | `sheprd chat rail prs-ready [URL...]`, then `sheprd chat rail prs-ready done` or `stop` |
 | Run tests or other checks so the user sees them live in the right sidebar, green or red, with the tests that failed (output and exit status pass through) | `sheprd chat rail run --name "client tests" -- cargo test -p client`; one `run` per check, all in the same panel |
 | Move a terminal agent into a native chat, keeping its conversation (an agent that is idle, in another pane) | `sheprd chat convert --pane ID`, then `sheprd chat` for its status |
 | Continue from a particular completed response on mobile | Hold the answer and choose **Fork from this response**. Check the preview before sharing text with another agent. Both chats see current files. Use Agent history for links or recovery. |

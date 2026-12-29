@@ -6,7 +6,7 @@
 // Tests answer for GitHub (`super::Watches::new`).
 #![cfg_attr(test, allow(dead_code))]
 
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use serde_json::Value;
 use sheprd_chat_protocol::{
@@ -48,10 +48,15 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
       state headRefOid mergeable reviewDecision
       comments(last: 20) {
         totalCount pageInfo { hasPreviousPage startCursor }
-        nodes { id lastEditedAt body authorAssociation author { __typename login } }
+        nodes { id createdAt lastEditedAt body authorAssociation author { __typename login } }
       }
       reviews(last: 20) { totalCount nodes { authorAssociation author { __typename login } state } }
       reviewThreads(last: 50) { nodes { id comments(last: 10) { totalCount nodes { authorAssociation author { __typename login } } } } }
+      opinions: latestOpinionatedReviews(last: 100) { nodes { state } }
+      conversations: reviewThreads(last: 100) { nodes {
+        id isResolved
+        comments(first: 1) { nodes { authorAssociation author { __typename login } } }
+      } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -63,7 +68,7 @@ const QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!, $af
     }
   }
   known: nodes(ids: $known) {
-    ... on IssueComment { id lastEditedAt body author { __typename login } }
+    ... on IssueComment { id createdAt lastEditedAt body author { __typename login } }
   }
 }"#;
 
@@ -73,7 +78,7 @@ const OLDER: &str = r#"query($owner: String!, $name: String!, $number: Int!, $be
     pullRequest(number: $number) {
       comments(last: 100, before: $before) {
         pageInfo { hasPreviousPage startCursor }
-        nodes { id lastEditedAt body author { __typename login } }
+        nodes { id createdAt lastEditedAt body author { __typename login } }
       }
     }
   }
@@ -255,6 +260,7 @@ fn add_summaries(summaries: &mut Vec<Summary>, nodes: Option<&Value>) {
         {
             summaries.push(Summary {
                 id: id.to_owned(),
+                created: text("/createdAt").map(str::to_owned),
                 edited: text("/lastEditedAt").map(str::to_owned),
                 score: text("/body").and_then(score),
             });
@@ -362,6 +368,36 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
             })
         })
         .collect();
+    // Keep the rail count independent of who can wake the agent. Only
+    // the opening comment identifies the reviewer, never a later reply.
+    let mut trusted_resolved = BTreeMap::new();
+    let mut other_open = 0;
+    for node in pull
+        .pointer("/conversations/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(resolved) = node.get("isResolved").and_then(Value::as_bool) else {
+            continue;
+        };
+        let by = node
+            .pointer("/comments/nodes/0")
+            .map(|first| note(first).by);
+        if let Some(PullAuthor::Trusted(_) | PullAuthor::Bot(_)) = by
+            && let Some(id) = text(node, "id")
+        {
+            trusted_resolved.insert(id, resolved);
+        } else if !resolved {
+            other_open += 1;
+        }
+    }
+    let changes_requested = pull
+        .pointer("/opinions/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|node| node.get("state").and_then(Value::as_str) == Some("CHANGES_REQUESTED"));
     // Those known already come by id, however many comments follow them.
     let mut summaries = Vec::new();
     add_summaries(&mut summaries, data.get("known"));
@@ -376,6 +412,9 @@ pub(crate) fn parse(value: &Value, repo: &str) -> Option<Snapshot> {
         comments,
         summaries,
         threads,
+        trusted_resolved,
+        other_open,
+        changes_requested,
         checks,
         complete: true,
     })

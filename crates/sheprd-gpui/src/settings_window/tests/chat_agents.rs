@@ -122,6 +122,7 @@ fn multi_host_settings_shows_probed_agents_models_and_saves_per_host(cx: &mut Te
             },
         ],
         picked: Some(Settings {
+            model: None,
             agent: "claude".into(),
             mode: None,
             options: vec![Setting {

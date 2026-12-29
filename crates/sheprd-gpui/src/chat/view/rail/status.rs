@@ -72,6 +72,22 @@ impl SheprdWindow {
             .child(word)
     }
 
+    /// The headline and what follows it on its line, or under it when long.
+    pub(super) fn chat_rail_status_words(
+        &self,
+        headline: impl IntoElement,
+        details: Vec<Div>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_baseline()
+            .gap_x(px(6.))
+            .text_size(self.chat_small_text() * 0.92)
+            .child(headline)
+            .children(details)
+    }
+
     pub(super) fn render_chat_rail_status(
         &self,
         chat: &ChatPane,
@@ -93,46 +109,37 @@ impl SheprdWindow {
         // One quiet line, so the pull request's title above it stays the lead.
         // A long detail wraps under the verdict.
         let headline = div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(px(6.))
-            .text_size(small * 0.92)
-            .child(
-                div()
-                    .debug_selector(|| "chat-rail-verdict".into())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(verdict.headline()),
-            )
-            .when(pr.has_details(), |headline| {
-                headline.child(
+            .debug_selector(|| "chat-rail-verdict".into())
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(verdict.headline());
+        let lines = pr.has_details().then(|| {
+            div()
+                .debug_selector(|| "chat-rail-pr-lines".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
                     div()
-                        .debug_selector(|| "chat-rail-pr-lines".into())
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .text_color(rgb(theme.ink(theme.palette[2])))
-                                .child(format!("+{}", crate::sidebar::compact(pr.additions))),
-                        )
-                        .child(
-                            div()
-                                .text_color(rgb(theme.ink(theme.palette[1])))
-                                .child(format!("-{}", crate::sidebar::compact(pr.deletions))),
-                        ),
+                        .text_color(rgb(theme.ink(theme.palette[2])))
+                        .child(format!("+{}", crate::sidebar::compact(pr.additions))),
                 )
-            })
-            .children(detail(pr, verdict, reviewers).map(|detail| {
-                div()
-                    .min_w_0()
-                    .text_color(rgb(theme.subtext()))
-                    .child(detail)
-            }));
+                .child(
+                    div()
+                        .text_color(rgb(theme.ink(theme.palette[1])))
+                        .child(format!("-{}", crate::sidebar::compact(pr.deletions))),
+                )
+        });
+        let detail = detail(pr, verdict, reviewers).map(|detail| {
+            div()
+                .min_w_0()
+                .text_color(rgb(theme.subtext()))
+                .child(detail)
+        });
+        let details: Vec<_> = lines.into_iter().chain(detail).collect();
         let status = div().flex().flex_col().gap(px(8.)).text_size(small);
         // A merged or closed one's checks and reviews are history.
         if !open {
-            return status.child(headline);
+            return status.child(self.chat_rail_status_words(headline, details));
         }
         let list = div()
             .flex()
@@ -142,18 +149,16 @@ impl SheprdWindow {
             .children(self.render_chat_rail_base(chat, pr, cx))
             .children(self.render_chat_rail_running_checks(chat, pr, row, cx))
             .children(self.render_chat_rail_awaited(reviewers));
+        let bar = (checks.total() > 0).then(|| {
+            marks::checks_bar(
+                (checks.failed, checks.passed, checks.running),
+                ("chat-rail-checks-bar", row),
+                theme,
+            )
+            .debug_selector(|| "chat-rail-checks-bar".into())
+        });
         status
-            .child(headline)
-            .when(checks.total() > 0, |status| {
-                status.child(
-                    marks::checks_bar(
-                        (checks.failed, checks.passed, checks.running),
-                        ("chat-rail-checks-bar", row),
-                        theme,
-                    )
-                    .debug_selector(|| "chat-rail-checks-bar".into()),
-                )
-            })
+            .children(self.render_prs_ready(chat, pr, verdict, (headline, details), bar, cx))
             .child(list)
             .children(self.render_chat_rail_ticks(pr, verdict, checks, reviewers))
             .children(self.render_chat_rail_merge_now(chat, pr, cx))

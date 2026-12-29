@@ -233,3 +233,31 @@ fn a_bad_panel_is_refused_before_anything_is_reached() {
         CliError::RailPanel(RailError::InvalidPullRequest)
     );
 }
+
+#[test]
+fn prs_ready_turns_on_with_addresses_and_ends_without() {
+    use sheprd_chat_protocol::prs_ready::State;
+    let prs_ready = |state, urls: &[&str], pane: Option<&str>| ChatRailCommand::PrsReady {
+        state,
+        urls: urls.iter().map(|&url| url.to_owned()).collect(),
+        pane: pane.map(Into::into),
+    };
+    assert_eq!(
+        parse(&["prs-ready"]).unwrap(),
+        prs_ready(State::On, &[], None)
+    );
+    for args in [&["prs-ready", PR][..], &["prs-ready", "on", PR]] {
+        assert_eq!(parse(args).unwrap(), prs_ready(State::On, &[PR], None));
+    }
+    assert_eq!(
+        parse(&["prs-ready", "done", "--pane", "w1:p2"]).unwrap(),
+        prs_ready(State::Done, &[], Some("w1:p2"))
+    );
+    assert_eq!(
+        parse(&["prs-ready", "stop"]).unwrap(),
+        prs_ready(State::Stopped, &[], None)
+    );
+    assert!(parse(&["prs-ready", "stop", PR]).is_err());
+    assert!(parse(&["prs-ready", "--worktree"]).is_err());
+    assert!(parse(&["prs-ready", "--title", "Mine"]).is_err());
+}

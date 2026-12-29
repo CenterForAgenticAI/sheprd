@@ -16,6 +16,7 @@ fn chat_new_takes_a_brief_as_text_a_file_or_standard_input() {
     assert_eq!(
         new(&["chat", "new", "codex", "--prompt", "Fix the relay"]).unwrap(),
         ChatCommand::New {
+            model: None,
             no_push: false,
             agent: Some(sheprd_chat_protocol::Agent::Codex),
             pane: None,
@@ -33,6 +34,7 @@ fn chat_new_takes_a_brief_as_text_a_file_or_standard_input() {
         ])
         .unwrap(),
         ChatCommand::New {
+            model: None,
             no_push: false,
             agent: None,
             pane: Some("w1:p2".into()),
@@ -42,6 +44,7 @@ fn chat_new_takes_a_brief_as_text_a_file_or_standard_input() {
     assert_eq!(
         new(&["chat", "new", "--prompt-file", "-"]).unwrap(),
         ChatCommand::New {
+            model: None,
             no_push: false,
             agent: None,
             pane: None,
@@ -88,6 +91,7 @@ fn a_brief_file_path_need_not_be_utf8() {
     assert_eq!(
         invocation.command,
         ControlCommand::Chat(ChatCommand::New {
+            model: None,
             no_push: false,
             agent: None,
             pane: None,
@@ -109,6 +113,7 @@ fn new_space_takes_a_name_and_brief_instead_of_a_pane() {
         ])
         .unwrap(),
         ChatCommand::NewSpace {
+            model: None,
             host: None,
             no_push: false,
             agent: None,
@@ -180,4 +185,20 @@ fn chat_message_needs_a_pane_and_words() {
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn chat_new_takes_a_model_here_or_in_a_new_space() {
+    assert!(matches!(
+        new(&["chat", "new", "claude", "--model", "sonnet"]).unwrap(),
+        ChatCommand::New { model: Some(model), .. } if model == "sonnet"
+    ));
+    assert!(matches!(
+        new(&["chat", "new", "--new-space", "Review", "--model", "Sonnet 5.6"]).unwrap(),
+        ChatCommand::NewSpace { model: Some(model), .. } if model == "Sonnet 5.6"
+    ));
+    assert!(matches!(
+        new(&["chat", "new", "--model"]),
+        Err(CliError::MissingValue("--model"))
+    ));
 }

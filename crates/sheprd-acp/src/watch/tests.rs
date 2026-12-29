@@ -79,6 +79,31 @@ fn the_first_look_only_learns() {
 }
 
 #[test]
+fn resolving_the_last_conversation_wakes_once_even_without_a_reply() {
+    let mut tracker = Tracker::default();
+    let mut pull = snapshot("a", vec![check("1", Outcome::Passed)]);
+    pull.trusted_resolved.insert("first".into(), false);
+    pull.trusted_resolved.insert("last".into(), false);
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.trusted_resolved.insert("first".into(), true);
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.trusted_resolved.insert("last".into(), true);
+    assert_eq!(
+        tracker.observe(pull.clone()),
+        [Event::ConversationsResolved]
+    );
+    assert!(Event::ConversationsResolved.wakes(false));
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.trusted_resolved.insert("deleted".into(), false);
+    assert!(tracker.observe(pull.clone()).is_empty());
+    pull.trusted_resolved.remove("deleted");
+    assert!(
+        tracker.observe(pull).is_empty(),
+        "deletion is not resolution"
+    );
+}
+
+#[test]
 fn a_failing_check_is_told_once_and_the_end_once_it_settles() {
     let mut tracker = Tracker::default();
     tracker.observe(snapshot("a", vec![]));
@@ -197,7 +222,7 @@ fn an_edit_of_greptiles_comment_is_told_once_each_time() {
             .map(|(id, edited)| Summary {
                 id: (*id).to_owned(),
                 edited: edited.map(str::to_owned),
-                score: None,
+                ..Summary::default()
             })
             .collect(),
         ..Snapshot::default()
@@ -230,6 +255,7 @@ fn greptiles_confidence_is_told_when_it_comes_and_when_it_changes() {
         id: id.to_owned(),
         edited: edited.map(str::to_owned),
         score,
+        ..Summary::default()
     };
     let mut tracker = Tracker::default();
     tracker.observe(with(vec![]));
@@ -293,6 +319,7 @@ fn a_push_or_comment_is_followed_closely_for_a_review() {
 fn only_greptiles_own_comments_are_followed_for_edits() {
     let comment = |id: &str, kind: &str, login: &str| {
         json!({"id": id, "lastEditedAt": "2026-12-26T22:52:23Z",
+               "createdAt": "2026-12-25T22:52:23Z",
                "author": {"__typename": kind, "login": login}})
     };
     let greptile = comment("early", "Bot", "greptile-apps");
@@ -367,6 +394,10 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
                  "state": "WHATEVER you like"}]},
             "reviewThreads": {"nodes": [{"id": "t1", "comments": {
                 "totalCount": 2, "nodes": [{"author": {"__typename": "User", "login": "me"}}]}}]},
+            "opinions": {"nodes": [{"state": "APPROVED"}, {"state": "CHANGES_REQUESTED"}]},
+            "conversations": {"nodes": [
+                {"id": "t1", "isResolved": false}, {"id": "t2", "isResolved": true},
+                {"id": "t3", "isResolved": false}, null]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
                 "pageInfo": {"hasNextPage": false},
                 "nodes": [
@@ -394,6 +425,8 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
         comments: notes(2, &[PullAuthor::Own]),
     };
     assert_eq!(snapshot.threads, [thread]);
+    assert_eq!(snapshot.unresolved(), 2);
+    assert!(snapshot.changes_requested && snapshot.decision.is_none());
     let ids: Vec<_> = snapshot.checks.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["run:7", "run:8", "status:deploy"]);
     assert_eq!(snapshot.checks[0].outcome, Outcome::Failed("failed"));

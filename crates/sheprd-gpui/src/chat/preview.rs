@@ -142,6 +142,8 @@ impl Options {
                 | "pull-requests-ci"
                 | "pull-requests-ready"
                 | "pull-requests-auto"
+                | "pull-requests-getting-ready"
+                | "pull-requests-getting-ready-folded"
                 | "rail-panels"
                 | "rail-panels-checks"
                 | "rail-panels-checks-running"

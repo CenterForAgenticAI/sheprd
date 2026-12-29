@@ -4,8 +4,9 @@
 use super::{FleetRole, HostNode, NetworkSnapshot, NodeKey, Palette, RelayStanding, pill_badge};
 use crate::{
     SheprdWindow,
-    browser::{Slot, TabId},
+    browser::Slot,
     config::corners,
+    devices_overview::Place,
     devices_overview::{Link, Look},
     i18n::fl,
     settings_window::{FleetPending, open_fleet, open_remote},
@@ -21,7 +22,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         key: &NodeKey,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let theme = look.theme;
@@ -97,7 +98,8 @@ impl SheprdWindow {
                         slot.selector("devices-net-insp-open-host"),
                         fl!("devices-overview-net-action-open-host"),
                         true,
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, window, cx| {
+                            this.leave_devices_section(place, window, cx);
                             this.select_endpoint(&endpoint_id, cx);
                         }),
                     ));
@@ -155,7 +157,7 @@ impl SheprdWindow {
                     .text_color(rgb(theme.subtext())),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = this.devices_overview.pages.get_mut(&tab_id) {
+                if let Some(page) = this.devices_overview.page_mut(place) {
                     page.network.selected = None;
                     cx.notify();
                 }
