@@ -1,28 +1,63 @@
 # Sheprd on Moonframe
 
-Sheprd opens the classic window by default on every platform. Releases include
-the [Moonframe](https://moonframe.dev) beta. To try it, turn on **Settings >
-General > Moonframe window (beta)** and restart Sheprd, or set
-`moonframe_window = true` under `[features]` in your configuration.
+On macOS and Linux Sheprd opens in a window laid out by
+[Moonframe](https://moonframe.dev). On Windows it opens the classic window,
+until Moonframe keeps its files in the user's profile there (see
+[Windows](#windows)).
 
 ## Choosing a window
 
-A plain launch follows your setting. For a single launch, use
-`SHEPRD_MOONFRAME=1 sheprd` for Moonframe or `sheprd --classic` for the classic
-window. On macOS, holding ⌥ Option during a normal launch opens the other
-window once. Commands and launches with `--socket` or `--session` keep their
-usual behavior.
+A plain launch follows **Settings > Labs > Moonframe window**
+(`moonframe_window` under `[features]` in your configuration), read as Sheprd
+starts. To keep the classic window, turn it off or set
+`moonframe_window = false`.
 
-On Windows, Moonframe needs `HOME` or the XDG variables to persist its files
-and window placement across launches.
+For a single launch, use `sheprd --classic` for the classic window or
+`SHEPRD_MOONFRAME=1 sheprd` for Moonframe. On macOS, holding ⌥ Option during a
+normal launch opens the other window once. Launches with `--socket` or
+`--session`, and the demo, always open the classic window. On Linux and Windows, a link that
+starts Sheprd opens the window you keep.
 
-The two windows keep their window state apart while sharing Sheprd's settings
-in `~/.config/sheprd` (migrated automatically from `~/.config/herdr`). The
-classic window's log and saved tabs stay under `herdr`; Moonframe keeps its
-copies of the layout's files in `~/.config/sheprd`, `~/.cache/sheprd` (the
-layout written out to run), and `~/.local/state/sheprd` (where the window was,
-and each mod's state). Both read the same settings file and talk to the same
-daemon.
+## Coming from the classic window
+
+Both windows read the same settings file (`~/.config/sheprd`, migrated
+automatically from `~/.config/herdr`), talk to the same daemon, and share
+Sheprd's own state: saved tabs and drafts, the sidebar's width, the device order,
+groups and what is folded. Three things are the Moonframe window's own:
+
+| What | On the first launch |
+| --- | --- |
+| Where the window is, in `~/.local/state/sheprd/window.json` | It opens where the classic window was. After that each window keeps its own place |
+| The rule between the workspaces and the agents | It starts where the classic window had it, until you drag it here. A double click shares the height evenly |
+| Windows opened with New Window | They come back beside the main one, as classic windows. The classic window's place stays first in its own file |
+
+Moonframe also keeps your copies of the layout's files in `~/.config/sheprd`,
+the layout written out to run in `~/.cache/sheprd`, and each mod's state in
+`~/.local/state/sheprd`.
+
+## When a copy of the layout is broken
+
+- A copy that does not load is left out: the window shows the shipped file and
+  names the problem in its corner.
+- A mod that fails shows its problem in its own place, and the rest works.
+- A `main.luau` or component of yours that keeps the whole window from being
+  drawn opens the classic window instead, which says so. Sheprd checks this
+  before the window opens, only when you have such a copy, with
+  `sheprd --check`; that takes about half a second.
+
+`sheprd --classic` opens a window that reads none of these files, whatever
+state they are in.
+
+## Windows
+
+Moonframe finds its folders through `HOME` or the XDG variables, which Windows
+does not set for the apps it starts. Without them it uses a new temporary folder
+each time, so your copies are not read, and the window's place and mods' state
+are lost when Sheprd quits. Setting the variables from Sheprd is no way around
+it: every terminal and tool it starts would inherit them and look for its own
+files elsewhere. Moonframe has to take the folders from the app. Until then
+`moonframe_window` is off by default on Windows, and turning it on works with
+those limits.
 
 ## Builds
 
@@ -36,8 +71,10 @@ adds the layout editor button, worktree details toggle, and chat turn timeline
 to the Moonframe window (`moonframe_tools = true` under `[features]`).
 **Settings > Labs > Moonframe layouts** shows the top-right layout switcher and
 allows custom split-tree layouts and merged cross-host spaces
-(`moonframe_layouts` under `[features]`; it follows `moonframe_window` unless
-set). Hosts stay separate until `[sidebar] merge_hosts` or **Host grouping**, in
+(`moonframe_layouts` under `[features]`). It is off by default, so the window
+looks as the classic one does, and on in a configuration that sets
+`moonframe_window = true` without it.
+Hosts stay separate until `[sidebar] merge_hosts` or **Host grouping**, in
 the menu under the left pane's **Workspaces** title, joins them. The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
