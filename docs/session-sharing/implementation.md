@@ -16,10 +16,11 @@ owner confirmation in the dialog. A relay with the browser viewer enabled serves
 
 ## Host boundary
 
-`sheprd_remote_control::sharing::Store` is a blocking, single-writer component
-for the daemon worker, behind its existing `server` feature. It adds no dependency,
-service, runtime, or fleet access. Its owner operations create shares, mint view
-invitations, preview, revoke individual grants, and stop one or all shares.
+[`sheprd_share::Store`](../../crates/sheprd-share/src/lib.rs) is a blocking,
+single-writer component owned by the sharing worker. The daemon re-exports it
+as `sheprd_remote_control::sharing::Store` behind the `server` feature. Its
+owner operations create shares, mint view invitations, preview, revoke
+individual grants, and stop one or all shares.
 
 A grant has a random 256-bit capability returned once. Only a domain-separated
 SHA-256 verifier reaches the private state file. Admission is scoped to the
@@ -108,13 +109,13 @@ guest watches; a page joined, paged back, or reconnected shows them at rest,
 and reduced motion stops them. A guest only watches, so suggestions and a
 question's choices are not actions, and a button shows its label and host and
 copies its link rather than opening it; one past its expiry draws muted and
-does nothing. Sign-in, one-time code, and secret
-cards keep their title and prose but never carry their link, code, key, or
-destination to the page: the host takes a sign-in or 2FA block's `url:` and
-`code:` lines and a secret block's `key:` and `dest:` lines out of an agent's
-reply before any guest copy of it is built (`sharing/redact.rs`), wherever in
-the block they sit, so live and static shares, history pages, link cards, and
-the reply text a guest copies never hold them.
+does nothing.
+
+Sign-in, one-time code, and secret cards keep their title and prose. The
+[host filter](../../crates/sheprd-share/src/redact.rs) removes `url:` and
+`code:` lines anywhere in a sign-in or 2FA block and `key:` and `dest:`
+lines anywhere in a secret block. This applies to live and static shares,
+history pages, link cards, and the reply text a guest copies.
 
 Tool calls gather in the same [tool activity pane](../rich-chat.md#tool-calls)
 as the desktop chat (`tools.js`): above the footer while the agent works, then
@@ -151,47 +152,29 @@ matrix remain open. The host and relay keep the existing quotas and expiry
 checks; there is no offline archive. See [gateway v0](gateway.md) for browser
 failure semantics, packaging and operator instructions.
 
-## Historical host-only verification
+## Sharing verification
 
-- `cargo test --locked -p sheprd-remote-control --lib sharing::tests`: 24 passed.
-  These exercise the real store, private files, capability checks and projection
-  reducer with explicit clock values, without mock authorization or network peers.
-- `just format` and scoped `cargo fmt ... -- --check`: passed.
-- Scoped Clippy for both changed crates, all targets and features: passed.
-- `cargo check --locked -p sheprd-remote-control --lib --no-default-features`: passed.
-- `just check-file-size`, `just check-sorted`, and `git diff --check`: passed.
-  New untracked Rust files were also checked directly because repository scanners
-  only enumerate tracked files.
-- Retained HTML relative links and the source ZIP's integrity: checked.
+Run both suites from the workspace root.
 
-At that stage the native application and browser adapters had not been tested. Subsequent native gateway tests exercise real relay
-admission as recorded below; Phase 0 browser evidence remains separate.
+- `cargo test --locked -p sheprd-share` covers the store, private files,
+  capability checks, live and static projections, card filtering, invitation
+  codec, worker and encrypted gateway.
+- `cargo test --locked -p sheprd-remote-control --features server --lib sharing::`
+  covers daemon integration, including owner previews, shortcut titles, card
+  rendering and static publication.
 
 ## Relay gateway verification
 
-The next implementation adds `sharing::worker`, `sharing::gateway`, and the
-native `gateway::peer` reference client. See [the draft profile](gateway.md).
-
-- `cargo test --locked -p sheprd-remote-control --lib sharing:: --no-fail-fast`:
-  38 tests pass, including 14 new worker/transport cases. Real loopback QUIC relays
-  exercise public and private admission, live filtered updates, wrong capability,
-  wrong pinned host, bootstrap/resume proof replay, tunnel identity substitution,
-  grant-specific bootstrap removal, malformed owner requests, oversize frames,
-  idle expiry, source replacement, partial-read revocation, cancellation cleanup
-  and route shutdown. Source transcripts are synthetic fixtures, not real agents.
-- `cargo clippy --locked -p sheprd-remote-control -p sheprd-chat-protocol
-  --all-targets --all-features -- -D warnings`: passed.
-- `cargo check --locked -p sheprd-remote-control --lib --no-default-features`: passed.
-- Workspace formatting, size/sorted checks, direct added-file checks and
-  `git diff --check`: passed.
-
-Those checks covered the native gateway.
+The [native peer tests](../../crates/sheprd-share/src/gateway/peer/tests.rs)
+use synthetic transcripts and real loopback QUIC relays. They exercise public
+and private admission, live filtered updates, wrong capabilities and host pins,
+proof replay, tunnel identity substitution, grant-specific bootstrap removal,
+malformed requests, oversize frames, idle expiry, source replacement, partial-read
+revocation, cancellation cleanup and route shutdown.
 
 ## Invitation verification
 
-The v0 single-relay invitation codec and gateway tests pass together with
-`cargo test --locked -p sheprd-remote-control --features server --lib sharing::`
-(40 tests). The native relay test reads through a decoded invitation and observes
+The native relay test reads through a decoded invitation and observes
 revocation. Codec tests cover the exact landing path, private relay prefixes,
 relay substitution, expiry equality, the URL size limit, malformed keys and
 unknown fields and versions. The loopback test supplies an existing trusted

@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sheprd_client::private_file;
 
-use crate::sharing::{
+use crate::{
     Error, Result,
     model::{MAX_GRANTS, MAX_LIFETIME, MAX_SHARES, Share},
 };

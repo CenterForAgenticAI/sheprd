@@ -460,6 +460,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_false")]
         knows_paused: bool,
     },
+    /// On a dedicated local connection, exclude new work until disconnect or
+    /// the restart handoff deadline. Refused while the broker has active work.
+    PrepareRestart,
     /// Combined snapshot of machines, images, and capacity.
     Status,
     /// Installed machines and their current leases.
@@ -660,6 +663,7 @@ fn is_false(value: &bool) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    RestartReady,
     Hello {
         protocol: u32,
         broker_version: String,

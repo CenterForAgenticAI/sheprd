@@ -157,7 +157,7 @@ fn unknown_kinds_are_refused() {
     for kind in [0x00, 0x05, 0x10, 0xff] {
         assert_eq!(Request::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
-    for kind in [0x01, 0x02, 0x26] {
+    for kind in [0x01, 0x02, 0x27] {
         assert_eq!(Message::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
 }
@@ -283,4 +283,43 @@ fn static_publish_and_delete_requests_round_trip_and_enforce_bounds() {
     assert!(bytes.len() <= MAX_REQUEST);
     assert_eq!(Request::parse(&bytes[..10]), Ok(Parse::Need(50)));
     assert_eq!(Request::parse(&bytes), Ok(Parse::Done(delete, bytes.len())));
+}
+
+#[test]
+fn refusal_notices_round_trip_and_reject_other_flags() {
+    for on in [false, true] {
+        let bytes = Message::Refusals(on).encode().unwrap();
+        assert_eq!(bytes, [0x26, u8::from(on)]);
+        assert_eq!(
+            Message::parse(&bytes).unwrap(),
+            Parse::Done(Message::Refusals(on), 2)
+        );
+    }
+    assert_eq!(Message::parse(&[0x26]).unwrap(), Parse::Need(2));
+    assert_eq!(Message::parse(&[0x26, 2]), Err(Malformed::Web));
+}
+
+#[test]
+fn a_refused_notice_is_its_kind_key_and_count() {
+    let refused = crate::wire::Refused {
+        key: public(&signing_key(9)),
+        count: 0x0102_0304,
+    };
+    let bytes = refused.encode();
+    assert_eq!(bytes[0], crate::wire::REFUSED);
+    assert_eq!(&bytes[bytes.len() - 4..], [1, 2, 3, 4]);
+    let rest: [u8; crate::wire::REFUSED_LEN] = bytes[1..].try_into().unwrap();
+    assert_eq!(crate::wire::Refused::decode(&rest), refused);
+}
+
+#[test]
+fn a_key_fingerprint_is_eight_stable_characters() {
+    let key = public(&signing_key(9));
+    let fingerprint = crate::wire::key_fingerprint(&key);
+    assert_eq!(fingerprint.len(), 8);
+    assert_eq!(fingerprint, crate::wire::key_fingerprint(&key));
+    assert_ne!(
+        fingerprint,
+        crate::wire::key_fingerprint(&public(&signing_key(10)))
+    );
 }

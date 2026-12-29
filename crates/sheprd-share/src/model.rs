@@ -2,10 +2,11 @@ use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretBox};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sheprd_chat_protocol::{Cursor, EndpointId, EntryId, Transcript};
 use uuid::Uuid;
 
-use crate::sharing::{Error, Result};
+use crate::{Error, Result};
 
 pub const MAX_SHARES: usize = 8;
 pub const MAX_GRANTS: usize = 16;
@@ -108,7 +109,11 @@ impl Capability {
     }
 
     pub(crate) fn digest(&self) -> [u8; 32] {
-        crate::auth::sha256(&[b"sheprd-share-capability-v0\0", self.expose()])
+        Sha256::new()
+            .chain_update(b"sheprd-share-capability-v0\0")
+            .chain_update(self.expose())
+            .finalize()
+            .into()
     }
 }
 
