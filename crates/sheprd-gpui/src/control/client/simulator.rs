@@ -35,6 +35,32 @@ pub(super) fn run(command: SimulatorCommand, context: &Context) -> crate::Result
     ))
 }
 
+/// `failed`, also naming the devices `opened` before it, whose live views stay
+/// open: opening those again is not needed.
+#[cfg(unix)]
+fn after<'a>(
+    opened: impl Iterator<Item = &'a devices::Device>,
+    failed: crate::Error,
+) -> crate::Error {
+    let opened: Vec<_> = opened
+        .map(|device| format!("{} ({})", device.name, device.udid))
+        .collect();
+    if opened.is_empty() {
+        return failed;
+    }
+    let opened = format!("Already open: {}", opened.join(", "));
+    match failed {
+        crate::Error::Control(crate::control::Error::Rejected { code, message }) => {
+            error(code, format!("{message}. {opened}"))
+        }
+        // Any other error keeps its type, which its exit status comes from.
+        failed => {
+            eprintln!("{opened}");
+            failed
+        }
+    }
+}
+
 #[cfg(unix)]
 fn on_mac(
     command: SimulatorCommand,
@@ -51,18 +77,19 @@ fn on_mac(
         } => {
             // Every name is settled before anything starts.
             let chosen = devices::choose(&known, &devices)?;
-            let mut opened = Vec::new();
+            let mut opened: Vec<(&devices::Device, u16, bool, Output)> = Vec::new();
             for device in chosen {
-                if !context.json {
-                    eprintln!("Starting the live view of {}…", device.name);
-                }
-                let (served, fresh, answer) = host.show(device, |port, token| {
+                // Progress, on stderr so that JSON on stdout stays whole.
+                eprintln!("Starting the live view of {}…", device.name);
+                let shown = host.show(device, |port, token| {
                     // The page trades the token for a cookie. A fragment is
                     // never sent to a server, and Sheprd never shows this one.
                     let shown = server::address(port);
                     let page = Page::Url(WebUrl::signing_in(&shown, &format!("token={token}")));
                     super::browser::open_page(page, &shown, None, focus, placement, context)
-                })?;
+                });
+                let (served, fresh, answer) = shown
+                    .map_err(|error| after(opened.iter().map(|(device, ..)| *device), error))?;
                 opened.push((device, served.port, fresh, answer));
             }
             let text = opened

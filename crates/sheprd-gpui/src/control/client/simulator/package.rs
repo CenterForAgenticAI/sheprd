@@ -35,6 +35,7 @@ pub(super) fn install(npm: &Path, dir: &Path, limit: Duration) -> crate::Result<
     if current && script(&folder).is_file() {
         return Ok(script(&folder));
     }
+    eprintln!("Downloading serve-sim {VERSION} from npm, the first time only…");
     // Moved into place only when whole: a folder with that name is complete.
     let fresh = tempfile::Builder::new()
         .prefix("installing-")

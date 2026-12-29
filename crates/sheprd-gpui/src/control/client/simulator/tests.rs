@@ -78,7 +78,7 @@ while True:
         status = b"200 OK" if known else b"401 Unauthorized"
         client.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\n\r\n")
     client.close()
-' "$4" "$6""#;
+' "$6" "$8""#;
 
 #[test]
 fn listing_keeps_ios_devices_and_puts_running_ones_first() {
@@ -124,6 +124,29 @@ fn a_device_is_never_guessed_among_several() {
 }
 
 #[test]
+fn a_failure_names_the_devices_opened_before_it() {
+    use super::super::{ErrorCode, code};
+    let io = || crate::Error::from(std::io::Error::other("no pipe"));
+    let failed = || super::error(ErrorCode::Timeout, "Too slow");
+    let (one, two) = (device(A, "One", "Booted"), device(B, "Two", "Booted"));
+    assert_eq!(
+        super::after([].into_iter(), failed()).to_string(),
+        failed().to_string()
+    );
+    let error = super::after([&one, &two].into_iter(), failed());
+    assert_eq!(code(&error), "timeout");
+    let message = error.to_string();
+    assert!(message.starts_with(&failed().to_string()), "{message}");
+    assert!(
+        message.ends_with(&format!("Already open: One ({A}), Two ({B})")),
+        "{message}"
+    );
+    // One without a code keeps its type.
+    let error = super::after([&one].into_iter(), io());
+    assert_eq!(error.to_string(), io().to_string());
+}
+
+#[test]
 fn two_simulators_are_served_reused_and_stopped_apart() {
     let dir = tempfile::tempdir().unwrap();
     let host = host(dir.path(), SERVES);
@@ -142,6 +165,7 @@ fn two_simulators_are_served_reused_and_stopped_apart() {
     assert!(calls.lines().all(|call| call.contains("serve-sim.js")
         && call.contains("--host 127.0.0.1")
         && call.contains("--public-origin=http://127.0.0.1:")
+        && call.starts_with("--require ")
         && !call.contains("--allow-exec")
         && !call.contains(&token)));
     // Nowhere another user could answer instead.
@@ -295,6 +319,97 @@ fn one_private_token_signs_in_to_every_view() {
     let folder = std::fs::metadata(&host.dir).unwrap();
     assert_eq!(folder.permissions().mode() & 0o777, 0o700);
     assert!(host.stop(A).unwrap() && host.stop(B).unwrap());
+}
+
+#[test]
+fn the_token_lasts_as_long_as_some_view_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = host(dir.path(), SERVES);
+    let (a, b) = (device(A, "One", "Booted"), device(B, "Two", "Booted"));
+    let token = |device| {
+        host.show(device, |_, token| Ok(token.to_owned()))
+            .unwrap()
+            .2
+    };
+    let first = token(&a);
+    assert_eq!(first, token(&b));
+    // The other still runs with it.
+    assert!(host.stop(A).unwrap());
+    assert_eq!(first, token(&a));
+    assert!(host.stop(A).unwrap() && host.stop(B).unwrap());
+    assert!(!host.dir.join("token").exists());
+
+    // One that is only starting keeps it too.
+    let second = host.show(&a, |_, _| Ok(())).map(|_| ()).and_then(|()| {
+        let starting = super::server::lock(&host.dir.join(format!("{B}.lock")))?;
+        host.stop(A)?;
+        assert!(host.dir.join("token").exists());
+        drop(starting);
+        Ok(std::fs::read_to_string(host.dir.join("token"))?)
+    });
+    // A server that ended by itself, as with its simulator, retires it when
+    // the next one starts.
+    let third = token(&a);
+    assert_ne!(first, third);
+    assert_ne!(second.unwrap(), third);
+    assert!(host.stop(A).unwrap());
+}
+
+/// Needs a real Node, which CI's computers have; without one it says so.
+#[test]
+fn serve_sim_can_listen_on_its_own_port_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = dir.path().join("guard.cjs");
+    std::fs::write(&guard, include_str!("one-port.cjs")).unwrap();
+    let script = dir.path().join("listens.cjs");
+    std::fs::write(
+        &script,
+        r#"const net = require("node:net"), http = require("node:http");
+const own = Number(process.argv.at(-1));
+const tries = [
+  ["own", net, [own, "127.0.0.1"]],
+  ["own options", http, [{ port: own, host: "127.0.0.1" }]],
+  ["any", http, [0, "127.0.0.1"]],
+  ["other", net, [{ port: own - 1, host: "127.0.0.1" }]],
+  ["none", net, []],
+];
+(async () => {
+  for (const [name, kind, args] of tries) {
+    const server = kind.createServer();
+    const result = await new Promise((done) => {
+      server.once("error", (error) => done(error.code));
+      server.once("listening", () => server.close(() => done("listens")));
+      server.listen(...args);
+    });
+    console.log(name + ": " + result);
+  }
+})();"#,
+    )
+    .unwrap();
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let output = match sheprd_client::new_command("node")
+        .arg("--require")
+        .args([&guard, &script])
+        .args(["--port", &port.to_string()])
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipped: no node");
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "own: listens\nown options: listens\nany: EACCES\nother: EACCES\nnone: EACCES\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
