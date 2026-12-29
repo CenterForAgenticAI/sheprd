@@ -16,7 +16,7 @@ use sheprd_machine_broker_client::protocol::{
 };
 use sheprd_machine_host::{Display, Limits};
 use sheprd_vm_menubar::{
-    model::{MenuAction, THIS_COMPUTER, format_bytes},
+    model::{MenuAction, PUT_AWAY, THIS_COMPUTER, format_bytes},
     prefs::Pref,
 };
 use std::sync::LazyLock;
@@ -199,7 +199,7 @@ impl AppView {
                     "on-quit",
                     &[
                         (OnQuit::LeaveRunning, "Leave running"),
-                        (OnQuit::Suspend, "Suspend"),
+                        (OnQuit::Suspend, PUT_AWAY),
                         (OnQuit::Ask, "Ask me"),
                     ],
                     settings.on_quit,

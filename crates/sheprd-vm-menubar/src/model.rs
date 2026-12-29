@@ -20,6 +20,10 @@ use std::collections::BTreeSet;
 /// Whether a machine can be suspended here. QEMU's cannot yet.
 pub const CAN_SUSPEND: bool = cfg!(target_os = "macos");
 
+/// What quitting does with machines it does not leave running, which the
+/// settings keep as [`OnQuit::Suspend`] on every system.
+pub const PUT_AWAY: &str = if CAN_SUSPEND { "Suspend" } else { "Shut down" };
+
 /// This computer, in the middle of a sentence.
 pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
     "this Mac"
@@ -129,7 +133,8 @@ pub enum MenuAction {
     RestartBroker,
     /// Quit, doing with running machines what the settings say.
     Quit,
-    /// Quit, suspending the machines nobody else uses, or not.
+    /// Quit, suspending the machines nobody else uses, or not. Without
+    /// [`CAN_SUSPEND`] they shut down.
     QuitWith {
         suspend: bool,
     },

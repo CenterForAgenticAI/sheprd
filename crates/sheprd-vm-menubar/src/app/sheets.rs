@@ -16,7 +16,7 @@ use gpui_kit::component::{
     switch::Switch,
 };
 use sheprd_vm_menubar::{
-    model::{MenuAction, format_bytes},
+    model::{CAN_SUSPEND, MenuAction, format_bytes},
     names,
 };
 
@@ -469,7 +469,7 @@ impl AppView {
             Sheet::Confirm { title, button, .. } => (title.clone(), *button, Weight::Danger, false),
             Sheet::Quit { .. } => (
                 "Quit Sheprd VM?".to_owned(),
-                if ends {
+                if ends || !CAN_SUSPEND {
                     "Shut down and quit"
                 } else {
                     "Suspend and quit"
@@ -491,7 +491,7 @@ impl AppView {
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
             Sheet::Quit { machines } => {
-                vec![words(names::running(machines, ends), colors).into_any_element()]
+                vec![words(names::running(machines, ends, CAN_SUSPEND), colors).into_any_element()]
             }
         };
         let sheet = div()

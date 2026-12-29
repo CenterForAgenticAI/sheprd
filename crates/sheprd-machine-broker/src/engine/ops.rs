@@ -23,6 +23,9 @@ fn power(lease: &ActiveLease) -> Option<Doing> {
     })
 }
 
+/// Why nothing starts in a broker that is ending.
+const ENDING: &str = "the broker is shutting its machines down";
+
 fn making(_: &ActiveLease) -> Option<Doing> {
     Some(Doing::MakeMachines)
 }
@@ -52,7 +55,6 @@ impl<B: Backend> Drop for InFlightGuard<'_, B> {
 struct StartSlotGuard<'a, B: Backend> {
     engine: &'a BrokerEngine<B>,
     machine: String,
-    succeeded: bool,
 }
 
 impl<B: Backend> Drop for StartSlotGuard<'_, B> {
@@ -64,13 +66,31 @@ impl<B: Backend> Drop for StartSlotGuard<'_, B> {
                 .starting_machines
                 .remove(&self.machine);
         }
-        if !self.succeeded {
-            self.engine.notify.notify_all();
-        }
+        self.engine.notify.notify_all();
     }
 }
 
 impl<B: Backend> BrokerEngine<B> {
+    /// Refuses every start from now on, whoever asks, for a broker whose
+    /// machines end with it. True while one accepted before is still under
+    /// way: [`Self::wait_for_starts`] sees it end.
+    pub fn refuse_starts(&self) -> bool {
+        let mut state = self.lock_state();
+        state.refuses_starts = true;
+        !state.starting_machines.is_empty()
+    }
+
+    /// Blocks until no machine is starting, so that a list of what runs is
+    /// complete after [`Self::refuse_starts`].
+    pub fn wait_for_starts(&self) {
+        let _none = self
+            .notify
+            .wait_while(self.lock_state(), |state| {
+                !state.starting_machines.is_empty()
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+
     fn verify_driver_under_gate<'a>(
         &'a self,
         lease_id: &LeaseId,
@@ -123,11 +143,14 @@ impl<B: Backend> BrokerEngine<B> {
         let current = self.find_machine(name.as_str())?;
         if !current.state.is_live() {
             // Serialize capacity check + slot reservation across concurrent starts.
-            let mut slot_guard = {
+            let _slot = {
                 let _cap_guard = self.lock_capacity();
                 let cap = self.backend.capacity()?;
                 let machines = self.backend.list_machines()?;
                 let mut state = self.lock_state();
+                if state.refuses_starts {
+                    return Err(Error::Busy(ENDING.into()));
+                }
                 if state.kept_for_person(owner.kind, Some(&machine), &cap, &machines) {
                     return Err(Error::CapacityFull(KEPT_SLOT.into()));
                 }
@@ -148,11 +171,9 @@ impl<B: Backend> BrokerEngine<B> {
                 StartSlotGuard {
                     engine: self,
                     machine: machine.clone(),
-                    succeeded: false,
                 }
             };
             self.backend.start(&name)?;
-            slot_guard.succeeded = true;
         }
         self.lock_state()
             .audit

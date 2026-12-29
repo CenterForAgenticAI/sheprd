@@ -1,5 +1,7 @@
 //! Names for machines and images, checked as the person types them.
 
+use crate::model::THIS_COMPUTER;
+
 /// The longest name the broker takes.
 const MAX_BYTES: usize = 64;
 
@@ -50,8 +52,9 @@ pub fn free(base: &str, taken: &[&str]) -> String {
 }
 
 /// What quitting asks about: the machines called `names`, which run, and
-/// which it always shuts down if they `end` with the app.
-pub fn running(names: &[String], end: bool) -> String {
+/// which it always shuts down if they `end` with the app, and otherwise puts
+/// away or leaves running. `suspends` is whether putting away suspends them.
+pub fn running(names: &[String], end: bool, suspends: bool) -> String {
     let (which, are) = match names {
         [only] => (only.clone(), "is"),
         [first, second] => (format!("{first} and {second}"), "are"),
@@ -61,8 +64,13 @@ pub fn running(names: &[String], end: bool) -> String {
         let them = if names.len() == 1 { "it" } else { "them" };
         return format!("{which} {are} running. Quitting shuts {them} down first.");
     }
+    if !suspends {
+        return format!(
+            "{which} {are} running. Machines left running keep using {THIS_COMPUTER}’s memory."
+        );
+    }
     format!(
-        "{which} {are} running. Suspended machines carry on where they were once you resume them. Machines left running keep using this Mac’s memory."
+        "{which} {are} running. Suspended machines carry on where they were once you resume them. Machines left running keep using {THIS_COMPUTER}’s memory."
     )
 }
 
@@ -91,15 +99,18 @@ mod tests {
             running(
                 &names.iter().map(|n| (*n).into()).collect::<Vec<_>>(),
                 false,
+                true,
             )
         };
         assert!(names(&["dev"]).starts_with("dev is running."));
         assert!(names(&["dev", "qa"]).starts_with("dev and qa are running."));
         assert!(names(&["a", "b", "c"]).starts_with("3 machines are running."));
         assert_eq!(
-            running(&["dev".to_owned()], true),
+            running(&["dev".to_owned()], true, false),
             "dev is running. Quitting shuts it down first."
         );
+        let left = running(&["dev".to_owned()], false, false);
+        assert!(!left.contains("uspend") && left.contains("left running"));
     }
 
     #[test]

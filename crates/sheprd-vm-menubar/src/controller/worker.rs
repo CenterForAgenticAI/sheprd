@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     clock::now_ms,
-    model::{BrokerSnapshot, MenuAction, http_mcp_config, stdio_mcp_config},
+    model::{BrokerSnapshot, CAN_SUSPEND, MenuAction, http_mcp_config, stdio_mcp_config},
     prefs::{LoginItem, PREFS_NAME, Pref, Prefs},
     viewer::HumanLeases,
 };
@@ -561,9 +561,26 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
-    /// Suspends what quitting should, all at once, and waits for it. A machine
-    /// that cannot be suspended keeps running. Machines that would lose their
-    /// power with this process are shut down instead, whatever was `asked`.
+    /// Where the machines end with this process, lets none start any more and
+    /// sees those that are starting up, so that all are shut down. Agents may
+    /// start them, and reach the broker until it ends.
+    fn settle_starts(&self, shared: &Mutex<SharedState>) {
+        if !self.config.machines_end_with_app {
+            return;
+        }
+        let Some(engine) = &self.embedded_engine else {
+            return;
+        };
+        if engine.refuse_starts() {
+            lock(shared).finishing = true;
+            engine.wait_for_starts();
+        }
+    }
+
+    /// Suspends what quitting should, all at once, and waits for it, or shuts
+    /// it down where nothing suspends. A machine that refuses keeps running.
+    /// Machines that would lose their power with this process are shut down
+    /// whatever was `asked`.
     fn end_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
         let (machines, shut_down) = {
             let mut shared = lock(shared);
@@ -578,7 +595,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 return;
             }
             shared.finishing = true;
-            (machines, shut_down)
+            (machines, shut_down || !CAN_SUSPEND)
         };
         thread::scope(|scope| {
             for name in machines {
@@ -804,6 +821,7 @@ pub(super) fn run_worker<B: Backend + 'static>(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    runtime.settle_starts(shared);
     // As it is now, which decides what is suspended.
     runtime.refresh(shared);
 

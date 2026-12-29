@@ -106,6 +106,8 @@ pub(super) struct LeaseState {
     /// Machines currently starting so concurrent starts never oversubscribe
     /// host VM capacity.
     pub(super) starting_machines: BTreeSet<String>,
+    /// The broker is ending, so nothing starts any more.
+    pub(super) refuses_starts: bool,
     /// Disposable machines awaiting stop + disk deletion. Kept blocked from
     /// new claims/take_over/watch until deletion succeeds.
     pub(super) pending_deletes: BTreeSet<String>,

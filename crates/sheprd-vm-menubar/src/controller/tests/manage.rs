@@ -2,14 +2,22 @@
 //! embedded broker over machines in memory.
 
 use super::*;
-use crate::prefs::Pref;
-use sheprd_machine_broker_client::protocol::{OnQuit, SettingsChange};
-use std::collections::BTreeMap;
+use crate::{model::CAN_SUSPEND, prefs::Pref};
+use sheprd_machine_broker_client::{
+    Client,
+    protocol::{ClaimTarget, LeaseId, LeasePolicy, OnQuit, Owner, OwnerKind, SettingsChange},
+};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Default)]
 struct Disks {
     machines: BTreeMap<String, MachineState>,
     images: Vec<String>,
+    /// Machines that may run besides the first.
+    more_slots: u32,
 }
 
 #[derive(Clone, Default)]
@@ -17,6 +25,10 @@ struct Shelf {
     disks: Arc<Mutex<Disks>>,
     /// Holds up every start until the test drops its guard.
     starting: Arc<Mutex<()>>,
+    /// Whether a start got that far.
+    waiting: Arc<AtomicBool>,
+    /// The same for every stop.
+    stopping: Arc<Mutex<()>>,
 }
 
 impl Shelf {
@@ -64,13 +76,13 @@ impl Backend for Shelf {
     }
 
     fn capacity(&self) -> Result<CapacityInfo> {
-        let live = self
-            .disks()
+        let disks = self.disks();
+        let live = disks
             .machines
             .values()
             .filter(|state| state.is_live())
             .count();
-        Ok(CapacityInfo::new(live as u32, 0, 1))
+        Ok(CapacityInfo::new(live as u32, 0, 1 + disks.more_slots))
     }
 
     fn create_from_image(&self, name: &Name, _image: &Name) -> Result<()> {
@@ -106,15 +118,20 @@ impl Backend for Shelf {
     }
 
     fn start(&self, name: &Name) -> Result<MachineState> {
+        self.waiting.store(true, Ordering::SeqCst);
         let _held = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         self.set(name, MachineState::Running)
     }
 
     fn suspend(&self, name: &Name) -> Result<MachineState> {
+        if !CAN_SUSPEND {
+            return Err(unsupported());
+        }
         self.set(name, MachineState::Stopped)
     }
 
     fn stop(&self, name: &Name, _force: bool) -> Result<MachineState> {
+        let _held = self.stopping.lock().unwrap_or_else(PoisonError::into_inner);
         self.set(name, MachineState::Stopped)
     }
 
@@ -325,7 +342,7 @@ fn settings_and_choices_are_kept_for_the_next_run() {
 }
 
 #[test]
-fn quitting_suspends_running_machines_when_told_to() {
+fn quitting_puts_running_machines_away_when_told_to() {
     let bench = Bench::new();
     bench.create("dev", true);
     let ticket = bench
@@ -356,6 +373,72 @@ fn quitting_shuts_down_machines_that_would_end_with_the_app() {
     let shelf = bench.shelf.clone();
     bench.controller.shutdown();
     assert_eq!(shelf.disks().machines["dev"], MachineState::Stopped);
+}
+
+/// Claims stopped machine `name` as an agent does, over the socket.
+fn agent_on(bench: &Bench, name: &str) -> (Client, LeaseId) {
+    bench.shelf.disks().more_slots = 1;
+    bench
+        .shelf
+        .disks()
+        .machines
+        .insert(name.into(), MachineState::Stopped);
+    let mut client = Client::connect(bench.controller.socket_path()).unwrap();
+    let lease = client
+        .claim(
+            ClaimTarget::Machine { name: name.into() },
+            Owner::new("codex", "Codex", OwnerKind::Agent).unwrap(),
+            LeasePolicy::default(),
+        )
+        .unwrap();
+    (client, lease.lease_id)
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// It would lose its power when the app ends right after.
+#[test]
+fn an_agent_starts_nothing_while_quitting_shuts_machines_down() {
+    let bench = Bench::ending_with_app();
+    bench.create("dev", true);
+    let (mut agent, lease) = agent_on(&bench, "other");
+    let gate = Arc::clone(&bench.shelf.stopping);
+    let held = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    bench.controller.dispatch(MenuAction::Quit);
+    wait_until("quitting never began", || bench.controller.is_finishing());
+    let refused = agent.start(&lease).unwrap_err();
+    assert!(refused.to_string().contains("shutting"), "{refused}");
+    drop(held);
+    let shelf = bench.shelf.clone();
+    bench.controller.shutdown();
+    let states: Vec<_> = shelf.disks().machines.values().cloned().collect();
+    assert_eq!(states, [MachineState::Stopped, MachineState::Stopped]);
+}
+
+#[test]
+fn quitting_shuts_down_a_machine_an_agent_was_starting() {
+    let bench = Bench::ending_with_app();
+    let (mut agent, lease) = agent_on(&bench, "other");
+    let gate = Arc::clone(&bench.shelf.starting);
+    let held = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    let starting = thread::spawn(move || agent.start(&lease).map(|_| ()));
+    // The start took the machine's slot once it reaches the held gate.
+    let waiting = Arc::clone(&bench.shelf.waiting);
+    wait_until("nothing starts", || waiting.load(Ordering::SeqCst));
+    bench.controller.dispatch(MenuAction::Quit);
+    wait_until("quitting never waited", || bench.controller.is_finishing());
+    assert!(!bench.controller.is_finished());
+    drop(held);
+    let shelf = bench.shelf.clone();
+    bench.controller.shutdown();
+    let _ = starting.join().unwrap();
+    assert_eq!(shelf.disks().machines["other"], MachineState::Stopped);
 }
 
 /// A start still under way when the person quits ends first, so the machine it
@@ -414,10 +497,6 @@ fn quitting_leaves_machines_running_unless_told_otherwise() {
 #[test]
 fn input_stops_as_soon_as_someone_else_takes_over() {
     use crate::viewer::gate::{Answer, checker};
-    use sheprd_machine_broker_client::{
-        Client,
-        protocol::{Owner, OwnerKind},
-    };
 
     let bench = Bench::new();
     bench.create("dev", true);
