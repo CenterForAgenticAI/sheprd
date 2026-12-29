@@ -18,6 +18,8 @@ fn oxlint_and_tsrs_are_checks() {
             "tsrs --noEmit --incremental --tsBuildInfoFile /tmp/a.info",
             Check::Build,
         ),
+        // Without `-b`, this is `--declaration`.
+        ("tsrs -d --outDir /tmp/a", Check::Build),
     ] {
         let proof = proof(command, "");
         assert_eq!(proof.checks, [(check, Outcome::Passed)], "{command}");
@@ -42,6 +44,9 @@ fn a_linter_that_rewrites_or_only_prints_is_no_check() {
         "tsrs --showconfig",
         "tsc --listFilesOnly",
         "tsc --build --clean",
+        "tsc -b --dry",
+        "tsrs --build --Dry",
+        "tsrs -b -d",
     ] {
         assert!(proof(command, "").checks.is_empty(), "{command}");
         assert!(!kept_after(command), "{command}");
@@ -96,4 +101,87 @@ B=$(mktemp); ./node_modules/.bin/tsrs --noEmit --incremental --tsBuildInfoFile $
         ]
     );
     assert_eq!(proof.verdict(), Verdict::Unproven);
+}
+
+/// The count may be of the run the others hide, and the one seen may have
+/// printed nothing.
+#[test]
+fn a_count_is_of_no_run_when_another_command_hides_one() {
+    let passed = "      Tests  214 passed (214)";
+    for hides in [
+        "(cd a && cargo test 2>&1 | tail -3)",
+        "for p in a b; do cargo test -p $p | tail -3; done",
+        "if cargo test | tail -3; then echo a; fi",
+        "X=$(cargo test 2>&1 | tail -3); echo \"$X\"",
+        "ls | xargs cargo test | tail -3",
+    ] {
+        for then in ["", "; oxlint src"] {
+            let command = format!("{hides}; vitest run 2>&1 | tail -3{then}");
+            assert_eq!(
+                proof(&command, passed).verdict(),
+                Verdict::Unproven,
+                "{command}"
+            );
+        }
+        // Its own exit status still says how it ended.
+        let command = format!("{hides}; vitest run");
+        assert_eq!(proof(&command, "").verdict(), Verdict::Proven, "{command}");
+        let failed = verdict(vec![edit("a.ts"), run(&command, FAILED)]);
+        assert_eq!(failed, Verdict::Failed, "{command}");
+    }
+    // This one never prints a count.
+    let command = "if oxlint a.ts; then echo a; fi; vitest run | tail -3";
+    assert_eq!(proof(command, passed).verdict(), Verdict::Proven);
+}
+
+#[test]
+fn a_linter_that_cannot_start_is_no_failed_test() {
+    let command = "vitest run | tail; oxlint src | tail";
+    let broke = "Failed to parse oxlint configuration file.";
+    let output = format!("Tests  214 passed (214)\n{broke}");
+    assert_eq!(proof(command, &output).verdict(), Verdict::Unproven);
+    // Alone, it can only be of the check itself.
+    assert_eq!(proof("oxlint src | tail", broke).verdict(), Verdict::Failed);
+    assert_eq!(
+        proof(
+            "pytest | tail; oxlint src",
+            "FAILED tests/a.py::b\n3 passed"
+        )
+        .verdict(),
+        Verdict::Failed
+    );
+}
+
+#[test]
+fn a_tasks_argument_is_no_task() {
+    for command in [
+        "just commit \"check\"",
+        "just commit 'a:lint:b'",
+        "npm run commit -- -m \"test\"",
+        "npm run commit -- test",
+    ] {
+        assert!(proof(command, "").checks.is_empty(), "{command}");
+        assert!(!kept_after(command), "{command}");
+    }
+    for command in [
+        "just \"test\"",
+        "npm run \"test:unit\" -- a",
+        "pnpm --filter \"app\" test",
+        "T=test; npm run \"$T\"",
+        "T=test; cargo \"$T\"",
+        "go 'test' ./...",
+    ] {
+        assert_eq!(
+            proof(command, "").checks,
+            [(Check::Tests, Outcome::Passed)],
+            "{command}"
+        );
+    }
+    // Quoted or not, it is the same check.
+    let tools = vec![
+        edit("a.ts"),
+        run("vitest run \"a.test.ts\"", FAILED),
+        run("vitest run a.test.ts", OK),
+    ];
+    assert_eq!(verdict(tools), Verdict::Proven);
 }

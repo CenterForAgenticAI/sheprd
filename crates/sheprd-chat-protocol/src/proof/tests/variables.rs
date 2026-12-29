@@ -69,6 +69,11 @@ fn a_variable_whose_value_is_not_certain_is_not_followed() {
         "S=cargo; . ./env.sh; $S test",
         "S=cargo; if true; then . ./env.sh; fi; $S test",
         "S=cargo; source env.sh; $S test",
+        // Past an alias of that name.
+        "S=cargo; \\eval \"$X\"; $S test",
+        "S=cargo; \\. ./env.sh; $S test",
+        "S=cargo; \\source env.sh; $S test",
+        "S=cargo; [ -s a ] && \\. ./env.sh; $S test",
         "S=cargo; IFS=a; $S test",
         // Maybe never given, or given to another shell.
         "true && S=cargo; $S test",

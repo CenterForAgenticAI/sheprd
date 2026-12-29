@@ -119,6 +119,7 @@ impl Proof {
                         changed = true;
                     }
                     Step::Unknown => changed = true,
+                    Step::Hidden => {}
                     Step::Move(folder) => events.push(Event::Move(folder)),
                     Step::Check(_) if changed => proof.earlier = true,
                     Step::Check(found) => events.push(Event::Run(Run {
@@ -264,6 +265,8 @@ enum Beside {
     /// Only ones that never print how many tests passed, beside one run of
     /// tests: such a count is of those.
     Countless,
+    /// Only ones within other commands, whose output may be among its own.
+    Hidden,
     Others,
 }
 
@@ -272,11 +275,15 @@ impl Beside {
         let checks = || {
             steps.iter().filter_map(|step| match step {
                 Step::Check(found) => Some(found),
-                Step::Edit | Step::Move(_) | Step::Unknown => None,
+                Step::Edit | Step::Hidden | Step::Move(_) | Step::Unknown => None,
             })
         };
+        let hidden = steps.contains(&Step::Hidden);
         if checks().count() == 1 {
-            return Self::None;
+            return if hidden { Self::Hidden } else { Self::None };
+        }
+        if hidden {
+            return Self::Others;
         }
         let mut counting = checks().filter(|found| !found.countless);
         match (counting.next(), counting.next()) {
@@ -295,7 +302,7 @@ fn ended(tool: &Tool, found: &Found, beside: Beside) -> Outcome {
         _ if in_background(tool) => Outcome::Unknown,
         ToolStatus::Completed if found.decides => Outcome::Passed,
         // One of several failed, or what followed the check did.
-        ToolStatus::Failed if alone && found.last => Outcome::Failed,
+        ToolStatus::Failed if (alone || beside == Beside::Hidden) && found.last => Outcome::Failed,
         ToolStatus::Completed | ToolStatus::Failed if alone => printed(tool, true),
         ToolStatus::Completed if beside == Beside::Countless && found.check == Check::Tests => {
             printed(tool, false)
@@ -355,14 +362,17 @@ fn said(output: &str) -> Option<Said> {
     let mut passed = false;
     for line in output.lines().rev().take(200) {
         let line = line.trim().to_ascii_lowercase();
+        // A linter that cannot start says "Failed to parse", say, while
+        // pytest names each test that failed: "FAILED tests/a.py".
+        let broke = line.starts_with("failed to ");
         let failed = line.starts_with("test result: failed")
-            || line.starts_with("failed ")
+            || (line.starts_with("failed ") && !broke)
             || count_before(&line, "failed").is_some_and(|count| count > 0)
             || count_before(&line, "failing").is_some_and(|count| count > 0);
         if failed {
             return Some(Said::Failed);
         }
-        error |= line.starts_with("error:") || line.starts_with("error[");
+        error |= broke || line.starts_with("error:") || line.starts_with("error[");
         passed |= line.starts_with("test result: ok")
             || count_before(&line, "passed").is_some_and(|count| count > 0)
             || count_before(&line, "passing").is_some_and(|count| count > 0);

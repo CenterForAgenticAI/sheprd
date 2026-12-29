@@ -147,7 +147,7 @@ fn commands_name_what_they_check() {
             .into_iter()
             .filter_map(|step| match step {
                 Step::Check(found) => Some(found.check),
-                Step::Edit | Step::Move(_) | Step::Unknown => None,
+                Step::Edit | Step::Hidden | Step::Move(_) | Step::Unknown => None,
             })
             .collect::<Vec<_>>()
     };

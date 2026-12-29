@@ -22,6 +22,9 @@ pub(super) enum Step {
     Check(Found),
     /// It changed code.
     Edit,
+    /// A check ran within another command, such as a loop or a subshell. How
+    /// it ended is not followed, but it may print how many tests passed.
+    Hidden,
     /// What follows runs in this folder, when it says which.
     Move(Option<String>),
     /// It may have changed code.
@@ -78,7 +81,11 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
                 decides,
                 last: !cut && index + 1 == parts.len(),
                 countless: countless(&words, check),
-                words: words.join(" "),
+                words: words
+                    .iter()
+                    .map(|word| bare(word))
+                    .collect::<Vec<_>>()
+                    .join(" "),
             }));
             // Its output lands there once it looked at the code.
             steps.extend(
@@ -149,8 +156,18 @@ pub(super) fn words(part: &Part) -> Vec<&str> {
         .collect()
 }
 
-/// `word` without quotes around it that change nothing, as in `"--fix"`.
+/// `word` without quotes around it that change nothing, as in `"--fix"`. They
+/// stay on what may name a task, as `just commit "check"` runs no `check`.
 fn plain(word: &str) -> &str {
+    let inner = bare(word);
+    if !inner.starts_with('-') && task(inner).is_some() {
+        return word;
+    }
+    inner
+}
+
+/// `word` without quotes around it that the shell reads the same without.
+fn bare(word: &str) -> &str {
     ['\'', '"']
         .into_iter()
         .find_map(|quote| word.strip_prefix(quote)?.strip_suffix(quote))
@@ -182,8 +199,8 @@ fn changes(part: &Part) -> Vec<Step> {
         steps.push(Step::Unknown);
     }
     let words = words(part);
-    if !words.is_empty() && classify(&words).is_none() {
-        steps.extend(change(&words));
+    if !words.is_empty() {
+        steps.extend(change_or_check(&words));
     }
     steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     steps
@@ -252,7 +269,7 @@ fn classify(words: &[&str]) -> Option<Check> {
                 Some((toolchain, rest)) if toolchain.starts_with('+') => rest,
                 _ => rest,
             };
-            match *rest.first()? {
+            match unquoted(rest.first()?) {
                 "nextest" if rest.get(1) != Some(&"run") => None,
                 // Compiles the tests without running them.
                 "test" | "nextest" | "t" if rest.contains(&"--no-run") => Some(Check::Build),
@@ -269,20 +286,25 @@ fn classify(words: &[&str]) -> Option<Check> {
             }
             let names = || {
                 rest.iter()
-                    .filter(|word| !word.starts_with('-') && **word != "run")
+                    .filter(|word| **word == "--" || !word.starts_with('-') && **word != "run")
             };
-            if names().any(|word| rewrites(word)) {
+            if names().any(|word| rewrites(unquoted(word))) {
                 return None;
             }
-            names().find_map(|word| task(word))
+            // What follows `--` is the task's own, and so may be a quoted
+            // word that another one comes before.
+            names()
+                .take_while(|word| **word != "--")
+                .enumerate()
+                .filter(|(at, word)| *at == 0 || !word.starts_with(['\'', '"']))
+                .find_map(|(_, word)| task(unquoted(word)))
         }
         "gradle" | "gradlew" => gradle(rest),
         "go" | "swift" | "deno" | "dotnet" | "mix" | "mvn" => {
             if rest.get(1) == Some(&"list") {
                 return None;
             }
-            let task = rest.first()?;
-            match *task {
+            match unquoted(rest.first()?) {
                 // `go test -c` only compiles them.
                 "test" if program == "go" && rest.contains(&"-c") => Some(Check::Build),
                 "test" => Some(Check::Tests),
@@ -317,11 +339,16 @@ fn classify(words: &[&str]) -> Option<Check> {
         }
         // They read their flags in any case.
         "tsc" | "tsrs" => {
-            let other = rest.iter().any(|word| {
-                ["--clean", "--listFilesOnly", "--showConfig", "-v"]
-                    .iter()
-                    .any(|flag| unquoted(word).eq_ignore_ascii_case(flag))
-            });
+            let any = |flags: &[&str]| {
+                rest.iter().any(|word| {
+                    flags
+                        .iter()
+                        .any(|flag| unquoted(word).eq_ignore_ascii_case(flag))
+                })
+            };
+            let other = any(&["--clean", "--dry", "--listFilesOnly", "--showConfig", "-v"])
+                // Elsewhere it is `--declaration`.
+                || any(&["-b", "--build"]) && any(&["-d"]);
             (!other).then_some(Check::Build)
         }
         "mypy" | "pyright" => Some(Check::Build),
@@ -561,12 +588,13 @@ fn unsure(_: Step) -> Step {
     Step::Unknown
 }
 
-/// What a wrapped command changes; a check changes nothing.
+/// What a wrapped command changes. A check changes nothing, but one that may
+/// print how many tests passed is told of.
 fn change_or_check(words: &[&str]) -> Option<Step> {
-    if classify(words).is_some() {
-        return None;
+    match classify(words) {
+        Some(check) => (!countless(words, check)).then_some(Step::Hidden),
+        None => change(words),
     }
-    change(words)
 }
 
 /// Whether `sed` or `perl` was told to edit its files.

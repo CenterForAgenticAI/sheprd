@@ -236,7 +236,11 @@ fn touch<'a>(part: &'a Part, touched: &mut HashMap<&'a str, usize>) {
 /// read in the same shell, or names what it sets by what another one holds.
 /// So does changing how the shell splits what a variable holds.
 fn evaluates(part: &Part) -> bool {
-    let words = words(part);
+    // `\eval` and `\.` only pass over an alias of that name.
+    let words: Vec<_> = words(part)
+        .into_iter()
+        .map(|word| word.strip_prefix('\\').unwrap_or(word))
+        .collect();
     let sets = words.iter().any(|word| {
         matches!(
             *word,
