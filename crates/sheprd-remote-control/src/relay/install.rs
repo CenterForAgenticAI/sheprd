@@ -335,14 +335,15 @@ impl Relays {
         // moment before settling for the open one.
         let prefer_private_until = start + wait.min(PRIVATE_GRACE);
         let relay = loop {
+            // Read once a turn: with both deadlines the same, a pause between
+            // two readings would refuse a link the open relay serves.
+            let now = Instant::now();
             if let Some((relay, private)) = self.install_relay_for(&dial)
-                && (private
-                    || Instant::now() >= prefer_private_until
-                    || !self.private_install_relay_serves())
+                && (private || now >= prefer_private_until || !self.private_install_relay_serves())
             {
                 break relay;
             }
-            if Instant::now() >= until {
+            if now >= until {
                 self.close_install(key);
                 return Err(Refusal::NoRelay);
             }
