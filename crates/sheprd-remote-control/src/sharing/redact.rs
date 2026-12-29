@@ -551,8 +551,10 @@ mod secret_tests {
 
     #[test]
     fn nested_unfinished_quotes_are_masked_in_bounded_work() {
-        // Every key opens a value reaching the end of the text.
-        let line = r#"a_pass=\""#.repeat(40_000) + "hunter2secret";
+        // Every key opens a value reaching the end of the text. Enough of them
+        // that unbounded work takes minutes, and few enough that bounded work
+        // is far from the limit on a slow, busy computer.
+        let line = r#"a_pass=\""#.repeat(10_000) + "hunter2secret";
         let started = std::time::Instant::now();
         let out = secrets(&line);
         assert!(!out.contains("hunter2secret"));

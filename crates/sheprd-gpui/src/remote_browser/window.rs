@@ -171,8 +171,15 @@ impl SheprdWindow {
             .port_forwards
             .for_host(&target)
             .find(|forward| forward.remote_port() == port)
-            .is_some_and(|forward| !matches!(forward.state(), State::Ended(_)));
-        if !running && let Err(error) = self.port_forwards.start(&target, port) {
+            .is_some_and(|forward| {
+                !matches!(forward.state(), State::Ended(_)) && (forward.exact() || !url.signs_in())
+            });
+        let started = match (running, url.signs_in()) {
+            (true, _) => Ok(()),
+            (false, true) => self.port_forwards.start_exact(&target, port),
+            (false, false) => self.port_forwards.start(&target, port),
+        };
+        if let Err(error) = started {
             self.show_flash(Flash::warning(error.localize()), cx);
             return;
         }
@@ -216,6 +223,8 @@ impl SheprdWindow {
                 .port_forwards
                 .for_host(&page.target)
                 .find(|forward| forward.remote_port() == page.port)
+                // Someone may have started another since.
+                .filter(|forward| forward.exact() || !page.url.signs_in())
                 .map(|forward| forward.state().clone());
             match state {
                 Some(State::Listening { local_port }) => {
@@ -305,6 +314,12 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if url.signs_in() && !crate::browser::embedded() {
+            // The command that opens the system browser would show the secret
+            // in the address to every user of this computer.
+            self.show_flash(Flash::warning(fl!("browser-unsupported")), cx);
+            return;
+        }
         if focus && !crate::browser::embedded() {
             cx.open_url(url.as_str());
             return;

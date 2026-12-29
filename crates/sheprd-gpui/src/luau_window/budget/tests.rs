@@ -286,3 +286,37 @@ fn trimmed_chat_turns_keep_the_first_and_count_the_rest_in_a_marker() {
     let next: usize = entries[2]["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(entries[1]["id"], (next - 1).to_string());
 }
+
+#[test]
+fn clearing_one_search_list_stops_at_the_exact_node_limit() {
+    let mut payload = json!({
+        "devices": [
+            {"selected": true, "search": ["focused"]},
+            {"selected": false, "search": ["keep"]},
+            {"selected": false, "search": [{"nested": [1, null], "strip": null}]},
+        ],
+        "padding": [],
+    });
+    // The last search list contains four retained nodes, excluding the
+    // array itself. Padding must not cost an earlier device its list.
+    let count = strip_nulls(&mut payload);
+    assert_eq!(count, count_values(&payload));
+    payload["padding"] = Value::Array(vec![Value::Null; MAX_ENTRIES + 4 - count]);
+    fit(&mut payload);
+    assert_eq!(count_values(&payload), MAX_ENTRIES);
+    assert_eq!(payload["devices"][2]["search"], json!([]));
+    assert_eq!(payload["devices"][1]["search"], json!(["keep"]));
+    assert_eq!(payload["devices"][0]["search"], json!(["focused"]));
+}
+
+#[test]
+fn small_node_count_still_enforces_the_byte_limit() {
+    let mut payload = json!({"devices": [
+        {"selected": true, "search": ["keep"]},
+        {"selected": false, "search": ["x".repeat(MAX_JSON)]},
+    ]});
+    fit(&mut payload);
+    assert!(within_limits(&payload));
+    assert_eq!(payload["devices"][0]["search"], json!(["keep"]));
+    assert_eq!(payload["devices"][1]["search"], json!([]));
+}
