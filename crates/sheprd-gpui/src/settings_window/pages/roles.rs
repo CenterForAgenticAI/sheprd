@@ -22,6 +22,7 @@ const CHOICE: f32 = 24.;
 #[derive(Default)]
 pub(in crate::settings_window) struct RolesPage {
     editing: Option<Editing>,
+    saving: bool,
     /// Why the last change was not kept.
     failed: Option<String>,
     /// Redraws the page when the files changed.
@@ -38,7 +39,7 @@ struct Editing {
     instructions: Entity<MultilineInput>,
     model: Entity<SearchInput>,
     modes: Entity<SearchInput>,
-    _typing: [Subscription; 2],
+    _typing: [Subscription; 4],
 }
 
 impl Editing {
@@ -90,7 +91,9 @@ impl SettingsWindow {
         if self.roles.watch.is_none() {
             self.roles.watch = Some(cx.observe_global::<Store>(|_, cx| cx.notify()));
         }
-        Store::reload(cx);
+        if !self.roles.saving {
+            Store::reload(cx);
+        }
     }
 
     /// The role page's fields, for tests to type in.
@@ -102,8 +105,17 @@ impl SettingsWindow {
         Some((editing.name.clone(), editing.instructions.clone()))
     }
 
+    #[cfg(test)]
+    pub(in crate::settings_window) fn role_options(&self) -> Option<[Entity<SearchInput>; 2]> {
+        let editing = self.roles.editing.as_ref()?;
+        Some([editing.model.clone(), editing.modes.clone()])
+    }
+
     /// Starts writing `brief`, as a new role unless it has an id.
     fn edit_role(&mut self, brief: RoleBrief, window: &mut Window, cx: &mut Context<Self>) {
+        if self.roles.saving {
+            return;
+        }
         let (font, theme) = (self.config.ui.clone(), self.theme.clone());
         let mut line = |text: &str, placeholder: fn() -> String| {
             cx.new(|cx| {
@@ -132,6 +144,8 @@ impl SettingsWindow {
         // Typing redraws the page, which enables Save once the role is whole.
         let typing = [
             cx.observe(&name, |_, _, cx| cx.notify()),
+            cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&modes, |_, _, cx| cx.notify()),
             cx.observe(&instructions, |_, _, cx| cx.notify()),
         ];
         self.roles.failed = None;
@@ -149,7 +163,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn save_role(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::settings_window) fn save_role(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editing) = &self.roles.editing else {
             return;
         };
@@ -168,6 +186,9 @@ impl SettingsWindow {
 
     /// Deletes a role of the person's own, or brings a built-in one back.
     fn remove_role(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.roles.saving {
+            return;
+        }
         let shipped = roles::builtins()
             .into_iter()
             .find(|kept| kept.brief.role.id == id)
@@ -184,25 +205,33 @@ impl SettingsWindow {
         now: Option<RoleBrief>,
         cx: &mut Context<Self>,
     ) {
+        // Take the form out of the UI until its write completes. Retain the
+        // singleton so reopening Settings cannot start a competing save.
+        let editing = self.roles.editing.take();
+        self.roles.saving = true;
         self.roles.failed = None;
         cx.notify();
-        let source = self.source.clone();
-        cx.spawn(async move |this, cx| {
+        let this = cx.entity();
+        cx.spawn(async move |_, cx| {
             let result = change.await;
             let kept = result.is_ok();
-            let _ = this.update(cx, |view, cx| {
-                match result {
-                    Ok(()) => view.roles.editing = None,
-                    Err(error) => {
-                        tracing::warn!(%error, "Could not change a role");
-                        let error = error.localize();
-                        view.roles.failed = Some(fl!("settings-roles-failed", error = error));
-                    }
+            this.update(cx, |view, cx| {
+                view.roles.saving = false;
+                if let Err(error) = result {
+                    tracing::warn!(%error, "Could not change a role");
+                    let error = error.localize();
+                    view.roles.editing = editing;
+                    view.roles.failed = Some(fl!("settings-roles-failed", error = error));
                 }
                 cx.notify();
             });
             if let Some(brief) = now.filter(|_| kept) {
-                let _ = source.update(cx, |window, cx| window.chat_role_edited(&brief, cx));
+                for handle in cx.update(|cx| crate::window::main_window::MainWindow::all(cx)) {
+                    let _ = handle.update(cx, |window, _, cx| {
+                        window.chats.role_edited(&brief);
+                        cx.notify();
+                    });
+                }
             }
         })
         .detach();
@@ -229,7 +258,8 @@ impl SettingsWindow {
         let theme = &self.theme;
         let known = Store::current(cx);
         let editing = self.roles.editing.as_ref();
-        let can_add = editing.is_none() && known.roles.len() < MAX_ROLES;
+        let enabled = editing.is_none() && !self.roles.saving;
+        let can_add = enabled && known.roles.len() < MAX_ROLES;
         let add = ui::row(theme, "roles-add", fl!("settings-roles-add"))
             .description(fl!("settings-roles-add-description"))
             .control(
@@ -264,9 +294,7 @@ impl SettingsWindow {
                 let id = Some(&kept.brief.role.id);
                 match editing.filter(|editing| editing.id.as_ref() == id) {
                     Some(editing) => self.role_form(editing, cx).into_any_element(),
-                    None => self
-                        .role_row(kept, editing.is_none(), can_add, cx)
-                        .into_any_element(),
+                    None => self.role_row(kept, enabled, can_add, cx).into_any_element(),
                 }
             })
             .collect();
@@ -318,6 +346,13 @@ impl SettingsWindow {
             .min_w_0()
             .child(switch)
             .child(add)
+            .when(self.roles.saving, |page| {
+                page.child(
+                    div()
+                        .debug_selector(|| "role-saving".into())
+                        .child(fl!("settings-roles-saving")),
+                )
+            })
             .children(failed)
             .children(new)
             .child(ui::section(theme, &fl!("settings-roles-list"), None))

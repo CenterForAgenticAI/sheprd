@@ -106,7 +106,7 @@ fn a_continued_conversation_knows_its_roles_and_does_not_repeat_them() {
         user(4, format!("{second}\nthanks")),
     ];
     let told = hide(&mut transcript);
-    let roles = roles(&transcript.entries);
+    let (roles, _) = roles(&transcript.entries);
     assert_eq!(
         roles.at(EntryId(1)).map(|role| role.name.as_str()),
         Some("Reviewer")
@@ -115,5 +115,17 @@ fn a_continued_conversation_knows_its_roles_and_does_not_repeat_them() {
     assert_eq!(roles.current(), None);
 
     let mut context = Context::new(Prompts::default(), Facts::default(), told);
+    assert_eq!(context.before(None), None);
+}
+
+#[test]
+fn compaction_keeps_a_pending_role_clear() {
+    let mut context = Context::default();
+    context.act_as(Some(&brief("Reviewer", "Find bugs.")));
+    context.before(None).unwrap();
+    context.act_as(None);
+    context.compacted();
+    assert!(context.before(None).unwrap().contains("ended your role"));
+    context.compacted();
     assert_eq!(context.before(None), None);
 }

@@ -31,3 +31,4 @@ settings-roles-invalid = A role needs a name of at most 40 characters without qu
 settings-roles-failed = Could not save the role: { $error }
 settings-roles-cancel = Cancel
 settings-roles-save = Save
+settings-roles-saving = Saving role…

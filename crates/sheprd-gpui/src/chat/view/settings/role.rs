@@ -191,20 +191,4 @@ impl SheprdWindow {
         }));
         rows
     }
-
-    /// The person changed `brief` in Settings: the chats of this window that
-    /// act in it are told the new version with their next prompt.
-    pub(crate) fn chat_role_edited(&mut self, brief: &RoleBrief, cx: &mut Context<Self>) {
-        let panes: Vec<String> = self
-            .chats
-            .panes()
-            .filter(|chat| chat.attached())
-            .filter(|chat| chat.role().is_some_and(|role| role.id == brief.role.id))
-            .map(|chat| chat.target.pane_id.clone())
-            .collect();
-        for pane in panes {
-            let role = Some(Box::new(brief.clone()));
-            self.chat_send(&pane, Command::SetRole { role }, cx);
-        }
-    }
 }

@@ -10,7 +10,9 @@
 
 use std::path::PathBuf;
 
-use sheprd_chat_protocol::{Change, OptionCategory, OptionKind, OptionValue, Setting, Settings};
+use sheprd_chat_protocol::{
+    Change, OptionCategory, OptionKind, OptionValue, Rejection, Setting, Settings,
+};
 
 use super::{Session, Update};
 
@@ -36,6 +38,21 @@ pub(super) struct Picks {
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// An explicit choice replaces a temporary role choice, even when the
+    /// person returns to the same model later.
+    pub(super) fn pick_option(&mut self, id: String, value: &OptionValue) -> Result<(), Rejection> {
+        let explicit_model = self
+            .picks
+            .role_model
+            .as_ref()
+            .is_some_and(|model| model.id == id);
+        self.set_option(id, value)?;
+        if explicit_model {
+            self.picks.role_model = None;
+        }
+        Ok(())
+    }
+
     /// Keeps the person's picks in `dir`, and applies those of the agent
     /// the chat starts with, unless the chat continues a session or was
     /// given settings of its own.
@@ -50,6 +67,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// switch so a pick made in another chat since counts, and shows them
     /// while it starts.
     pub(super) fn recall_picks(&mut self) {
+        self.picks.role_model = None;
         self.picks.pending = None;
         let (Some(dir), Some(agent)) = (&self.picks.dir, self.config.harness) else {
             return;

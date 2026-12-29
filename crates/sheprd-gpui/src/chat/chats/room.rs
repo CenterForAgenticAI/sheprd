@@ -76,6 +76,10 @@ impl Resting {
         self.panes.iter().map(|(pane, _)| pane)
     }
 
+    pub(super) fn panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+        self.panes.iter_mut().map(|(pane, _)| pane)
+    }
+
     /// Renames the targets `moves` picks, as when their host's route changed.
     pub(super) fn reroute(
         &mut self,

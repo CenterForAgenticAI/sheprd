@@ -727,6 +727,16 @@ impl Chat {
                 );
                 self.apply(Change::AutoAccept { on });
             }
+            Command::UpdateRole { role } => {
+                if let Some(mut roles) = self.transcript.roles.clone()
+                    && roles
+                        .current()
+                        .is_some_and(|current| current.id == role.role.id)
+                {
+                    roles.switch(Some(role.role), self.transcript.last_entry_id());
+                    self.apply(Change::Roles { roles });
+                }
+            }
             Command::SetRole { role } => {
                 let role = role.map(|brief| brief.role);
                 let name = role.as_ref().map_or("no role", |role| &role.name);

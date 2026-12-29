@@ -136,7 +136,7 @@ impl<R: FnMut(Update)> Session<R> {
                     .map(|choice| (option.id.clone(), choice.id.clone()))
             })
         {
-            return self.set_option(option_id, &OptionValue::Choice { id: choice_id });
+            return self.pick_option(option_id, &OptionValue::Choice { id: choice_id });
         }
         if !self.ready
             && self.transcript.status == Status::Starting

@@ -108,3 +108,42 @@ fn the_page_offers_to_turn_roles_on_and_lists_them_while_off(cx: &mut TestAppCon
     );
     assert!(cx.debug_bounds("role-edit-reviewer").is_some());
 }
+
+#[gpui::test]
+fn invalid_role_options_redraw_the_form_until_corrected(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = page(cx, dir.path());
+    click(cx, "role-edit-reviewer");
+    let [model, modes] = view.read_with(cx, |view, _| view.role_options()).unwrap();
+    for (field, invalid) in [
+        (model, "m".repeat(201)),
+        (modes, "a,b,c,d,e,f,g,h,i".into()),
+    ] {
+        for (text, error) in [(invalid.as_str(), true), ("", false)] {
+            field.update(cx, |input, cx| input.set_text_at(text, text.len(), cx));
+            cx.run_until_parked();
+            draw(cx);
+            assert_eq!(cx.debug_bounds("role-invalid").is_some(), error);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_role_save_takes_the_editor_until_the_write_finishes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = page(cx, dir.path());
+    click(cx, "role-edit-reviewer");
+    write(&view, cx, "Reviewer", "Review the diff.");
+    view.update_in(cx, |view, window, cx| {
+        view.save_role(window, cx);
+        assert!(view.role_fields().is_none());
+        // A second event from the old frame has no form left to save.
+        view.save_role(window, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("role-saving").is_none());
+    assert!(cx.debug_bounds("role-edit-reviewer").is_some());
+    click(cx, "role-edit-reviewer");
+    assert!(cx.debug_bounds("role-form").is_some());
+}

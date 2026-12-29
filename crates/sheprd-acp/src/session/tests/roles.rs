@@ -114,6 +114,25 @@ fn a_roles_model_is_not_the_persons_pick_for_their_next_chat() {
         json!({"configOptions": options("f52")}),
     );
     assert_eq!(crate::known::picked(root.path(), Agent::Claude), Some(own));
+    for model in ["opus", "f52"] {
+        harness.command(
+            0,
+            Command::SetOption {
+                id: "model".into(),
+                value: OptionValue::Choice { id: model.into() },
+            },
+        );
+        let request = harness.last_request("session/set_config_option");
+        harness.respond(
+            request["id"].as_i64().unwrap(),
+            json!({"configOptions": options(model)}),
+        );
+        let picked = crate::known::picked(root.path(), Agent::Claude).unwrap();
+        assert_eq!(
+            picked.options[0].value,
+            OptionValue::Choice { id: model.into() }
+        );
+    }
 }
 
 #[test]
@@ -128,4 +147,153 @@ fn a_continued_chat_shows_the_role_its_notes_tell_of() {
         ..config()
     });
     assert_eq!(current(&harness), Some("Auditor"));
+}
+
+#[test]
+fn a_role_restored_only_from_a_checkpoint_survives_compaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = checkpoint::started(dir.path(), false);
+    let id = first.last_request("session/new")["id"].as_i64().unwrap();
+    first.respond(id, json!({"sessionId":"s1"}));
+    set(&mut first, Some(auditor()));
+    let turn = prompt(&mut first, 0, "before reboot");
+    first.agent_says("saved answer");
+    first.respond(turn, json!({"stopReason":"end_turn"}));
+    drop(first);
+
+    let mut resumed = checkpoint::started(dir.path(), true);
+    let id = resumed.last_request("session/load")["id"].as_i64().unwrap();
+    resumed.respond(id, json!({}));
+    assert_eq!(current(&resumed), Some("Auditor"));
+    resumed.session.context.compacted();
+    prompt(&mut resumed, 0, "after compaction");
+    assert!(last_note(&resumed).contains("Look for holes."));
+}
+
+#[test]
+fn a_resumed_threads_role_boundaries_use_the_reassigned_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = sheprd_chat_protocol::thread::ThreadId::random();
+    let mut first = kept::kept_with(dir.path(), id, None, None);
+    let turn = prompt(&mut first, 1, "first");
+    first.agent_says("first answer");
+    first.respond(turn, json!({"stopReason":"end_turn"}));
+    set(&mut first, Some(auditor()));
+    let turn = prompt(&mut first, 1, "second");
+    first.respond(turn, json!({"stopReason":"end_turn"}));
+    let history = first.transcript().clone();
+    let last = history.last_entry_id();
+    drop(first);
+    let resumed = harness_with(Config {
+        history: Some(history),
+        thread: Some(kept::reopen(dir.path(), id)),
+        load: Some("s1".into()),
+        cwd: kept::work(),
+        ..config()
+    });
+    let t = resumed.transcript();
+    let roles = t.roles.as_ref().unwrap();
+    let mut prompts = t
+        .entries
+        .iter()
+        .filter(|e| matches!(e.kind, EntryKind::User { .. }));
+    let first = prompts.next().unwrap().id;
+    assert!(Some(first) > last);
+    assert_eq!(roles.at(first), None);
+    assert_eq!(roles.at(prompts.next().unwrap().id), Some(&auditor().role));
+}
+
+#[test]
+fn a_guest_prompt_does_not_start_a_pending_role() {
+    let mut h = ready();
+    set(&mut h, Some(auditor()));
+    let _owner = h.subscribe(0, false, None);
+    let _relay = h.subscribe(1, false, None);
+    h.command(
+        1,
+        Command::GuestPrompt {
+            guest: sheprd_chat_protocol::Guest::new("Bob", "tma"),
+            text: "guest".into(),
+        },
+    );
+    let permission = h.transcript().permissions.last().unwrap().id;
+    h.command(
+        0,
+        Command::Answer {
+            permission,
+            option: sheprd_chat_protocol::GUEST_ALLOW.to_owned(),
+        },
+    );
+    let guest = h.transcript().last_entry_id().unwrap();
+    assert_eq!(current(&h), Some("Auditor"));
+    assert!(!last_note(&h).contains("Look for holes."));
+    let turn = h.last_request("session/prompt")["id"].as_i64().unwrap();
+    h.agent_says("guest reply");
+    h.respond(turn, json!({"stopReason":"end_turn"}));
+    prompt(&mut h, 0, "owner");
+    let t = h.transcript();
+    let roles = t.roles.as_ref().unwrap();
+    assert_eq!(roles.at(guest), None);
+    assert_eq!(roles.at(t.last_entry_id().unwrap()), Some(&auditor().role));
+    assert!(last_note(&h).contains("Look for holes."));
+}
+
+#[test]
+fn a_delayed_role_edit_cannot_reactivate_a_role_ended_elsewhere() {
+    let mut h = ready();
+    set(&mut h, Some(auditor()));
+    let mut edited = auditor();
+    edited.instructions = "New instructions".into();
+    let update = Command::UpdateRole {
+        role: Box::new(edited),
+    };
+    h.command(0, update.clone());
+    prompt(&mut h, 0, "owner");
+    assert!(last_note(&h).contains("New instructions"));
+    set(&mut h, None);
+    h.command(0, update);
+    assert_eq!(current(&h), None);
+}
+
+#[test]
+fn a_role_picked_before_startup_applies_before_the_first_prompt() {
+    let mut h = harness_with(config());
+    h.session.start();
+    let mut role = auditor();
+    role.model = Some("sonnet".into());
+    role.modes = vec!["missing".into(), "plan".into()];
+    set(&mut h, Some(role));
+    h.command(
+        0,
+        Command::Prompt {
+            text: "review".into(),
+            attachments: vec![],
+            origin: None,
+        },
+    );
+    let initialize = h.last_request("initialize");
+    h.respond(
+        initialize["id"].as_i64().unwrap(),
+        json!({"protocolVersion":1, "agentCapabilities":{}}),
+    );
+    let new = h.last_request("session/new");
+    let options = |current: &str| {
+        json!([{"id":"model","name":"Model","category":"model","type":"select",
+        "currentValue":current,"options":[{"value":"opus","name":"Opus"},{"value":"s","name":"Sonnet"}]}])
+    };
+    h.respond(new["id"].as_i64().unwrap(), json!({"sessionId":"s1","configOptions": options("opus"),
+        "modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]}}));
+    let model = h.last_request("session/set_config_option");
+    assert_eq!(model["params"]["value"], "s");
+    assert_eq!(h.transcript().queued.len(), 1);
+    h.respond(
+        model["id"].as_i64().unwrap(),
+        json!({"configOptions":options("s")}),
+    );
+    let mode = h.last_request("session/set_mode");
+    assert_eq!(mode["params"]["modeId"], "plan");
+    assert_eq!(h.transcript().queued.len(), 1);
+    h.respond(mode["id"].as_i64().unwrap(), json!({}));
+    assert!(h.transcript().queued.is_empty());
+    assert!(last_note(&h).contains("Look for holes."));
 }

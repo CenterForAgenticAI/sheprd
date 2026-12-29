@@ -31,14 +31,14 @@ const MAX_FILE: u64 = MAX_ROLE_INSTRUCTIONS as u64 + 4096;
 
 /// Sheprd's own roles by id, in the order shown.
 const BUILTINS: &[(&str, &str)] = &[
-    ("builder", include_str!("../roles/builder.md")),
-    ("reviewer", include_str!("../roles/reviewer.md")),
+    ("builder", include_str!("../prompts/roles/builder.md")),
+    ("reviewer", include_str!("../prompts/roles/reviewer.md")),
     (
         "security-auditor",
-        include_str!("../roles/security-auditor.md"),
+        include_str!("../prompts/roles/security-auditor.md"),
     ),
-    ("planner", include_str!("../roles/planner.md")),
-    ("debugger", include_str!("../roles/debugger.md")),
+    ("planner", include_str!("../prompts/roles/planner.md")),
+    ("debugger", include_str!("../prompts/roles/debugger.md")),
 ];
 
 #[derive(Debug, thiserror::Error)]

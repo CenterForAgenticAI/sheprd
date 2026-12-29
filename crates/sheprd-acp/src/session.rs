@@ -467,7 +467,6 @@ impl<R: FnMut(Update)> Session<R> {
         {
             thread.arrive(job, context.text);
         }
-        role::seed(&mut transcript);
         let opened = config
             .thread
             .take()
@@ -481,6 +480,7 @@ impl<R: FnMut(Update)> Session<R> {
                     config.cwd.clone(),
                 )
             });
+        role::seed(&mut transcript, &mut told);
         let mut last = transcript.last_entry_id();
         let (keep, thread_lock) = opened
             .map(|opened| {

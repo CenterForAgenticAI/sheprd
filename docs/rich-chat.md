@@ -223,10 +223,14 @@ You are the release manager. Check the changelog before anything else.
   back.
 
 The instructions go with your next prompt, inside the note Sheprd adds ahead of
-it, and not with every prompt. They go again when you switch roles, when you
-edit the role in Settings, when another agent takes over the chat, and after
-Claude or Pi summarizes the conversation. Sheprd does not notice when Codex does. The
-role travels with the chat to SSH hosts, whose `sheprd-acp` must be recent
+it. Guest prompts and agent slash commands leave a pending switch for your
+next ordinary prompt. Sheprd sends the instructions again when you switch
+roles, edit the role in Settings, change agents, or when Claude or Pi
+summarizes the conversation. Sheprd does not notice when Codex does.
+
+Saving a role in Settings updates chats using it across desktop windows.
+A disconnected chat gets the edit when it reconnects if it still has that
+role. The role travels with the chat to SSH hosts, whose `sheprd-acp` must be recent
 enough; the button is missing otherwise.
 
 Instructions guide an agent and do not restrict it. What it may do is up to its

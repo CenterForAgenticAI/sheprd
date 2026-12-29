@@ -43,7 +43,7 @@ pub const VERSION: u32 = 1;
 /// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
 /// `Command::Wake`, and `Command::SetIdleSleep`.
 /// Revision 21 adds roles: `Transcript::roles`, `Change::Roles`, and
-/// `Command::SetRole`.
+/// `Command::SetRole` and `Command::UpdateRole`.
 pub const REVISION: u32 = 21;
 
 /// The longest prompt a client may send, in bytes.
@@ -212,6 +212,11 @@ pub enum Command {
     SetRole {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<Box<crate::RoleBrief>>,
+    },
+    /// Refresh an edited role only if the chat still uses its id. A queued
+    /// edit can reach a reconnecting chat after a pick on a different device.
+    UpdateRole {
+        role: Box<crate::RoleBrief>,
     },
     /// Changes a setting, such as the model or the thinking level.
     SetOption {

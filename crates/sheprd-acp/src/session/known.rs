@@ -14,7 +14,14 @@ use crate::known::{self, Known};
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Deferred {
     Mode(String),
-    Option { id: String, value: OptionValue },
+    Role {
+        model: Option<String>,
+        modes: Vec<String>,
+    },
+    Option {
+        id: String,
+        value: OptionValue,
+    },
 }
 
 /// Fills `transcript` with what `agent` offered last, when known.
@@ -128,18 +135,30 @@ impl<R: FnMut(Update)> Session<R> {
         if self.deferred.is_empty() {
             return;
         }
-        let carried = self.config.settings.get_or_insert_with(|| Settings {
+        let mut carried = self.config.settings.take().unwrap_or_else(|| Settings {
             agent: agent.name().to_owned(),
             ..Settings::default()
         });
         for deferred in std::mem::take(&mut self.deferred) {
             match deferred {
+                Deferred::Role { model, modes } => {
+                    self.apply_role_choices(model.as_deref(), &modes, Some(&mut carried));
+                }
                 Deferred::Mode(mode) => carried.mode = Some(mode),
                 Deferred::Option { id, value } => {
+                    if self
+                        .picks
+                        .role_model
+                        .as_ref()
+                        .is_some_and(|picked| picked.id == id)
+                    {
+                        self.picks.role_model = None;
+                    }
                     carried.options.retain(|setting| setting.id != id);
                     carried.options.push(Setting { id, value });
                 }
             }
         }
+        self.config.settings = Some(carried);
     }
 }

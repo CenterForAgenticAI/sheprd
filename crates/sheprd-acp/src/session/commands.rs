@@ -187,7 +187,7 @@ impl<R: FnMut(Update)> Session<R> {
                 permission,
             } => self.answer_question(permission, answers),
             Command::SetMode { id } => self.set_mode(id),
-            Command::SetOption { id, value } => self.set_option(id, &value),
+            Command::SetOption { id, value } => self.pick_option(id, &value),
             Command::EditQueued {
                 id: target,
                 edit_token,
@@ -205,6 +205,19 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SendNow { id: target } => self.send_now(id, target),
             Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
             Command::SetRole { role } => self.set_role(role.map(|role| *role)),
+            Command::UpdateRole { role } => {
+                if self
+                    .transcript
+                    .roles
+                    .as_ref()
+                    .and_then(|roles| roles.current())
+                    .is_some_and(|current| current.id == role.role.id)
+                {
+                    self.set_role(Some(*role))
+                } else {
+                    Ok(())
+                }
+            }
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
                 self.set_auto_accept(on);
@@ -628,10 +641,14 @@ impl<R: FnMut(Update)> Session<R> {
         guest: Option<sheprd_chat_protocol::Guest>,
     ) {
         self.end_agent_text();
+        let sent_no_note = sent.is_none();
         let mut prompt = self.projector.prompt(shown, files, sent);
         if let Change::Push { entry } = &mut prompt
             && let sheprd_chat_protocol::EntryKind::User { guest: by, .. } = &mut entry.kind
         {
+            if guest.is_some() || (sent_no_note && self.runs_command(shown)) {
+                self.defer_role(entry.id);
+            }
             *by = guest;
         }
         self.emit(prompt);

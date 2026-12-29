@@ -219,22 +219,24 @@ fn role_in(block: &str) -> Option<Role> {
 }
 
 /// The roles the notes in `entries` tell of: a conversation read back shows
-/// each reply under the role it was written in.
-pub(crate) fn roles(entries: &[Entry]) -> Roles {
+/// each reply under the role it was written in. Keep the last block for resends.
+pub(crate) fn roles(entries: &[Entry]) -> (Roles, Option<&str>) {
+    let mut latest = None;
     let mut roles = Roles::default();
     let mut previous = None;
     for entry in entries {
         if let EntryKind::User {
             note: Some(note), ..
         } = &entry.kind
-            && split(note).is_some()
-            && let Some(block) = role_of(note)
+            && let Some((heard, _)) = split(note)
+            && let Some(block) = role_of(heard)
         {
+            latest = Some(block);
             roles.switch(role_in(block), previous);
         }
         previous = Some(entry.id);
     }
-    roles
+    (roles, latest)
 }
 
 /// Whether `note` tells the agent of its role.

@@ -352,6 +352,14 @@ impl Context {
         self.role_picked = true;
     }
 
+    /// Checkpoint entries can restore a role without replaying ACP messages.
+    pub(crate) fn restore_role(&mut self, block: &str) {
+        if !self.role_picked {
+            self.told.role = Some(block.to_owned());
+            self.role.clone_from(&self.told.role);
+        }
+    }
+
     /// Whether the person picked the role since this chat program started.
     pub(crate) fn role_picked(&self) -> bool {
         self.role_picked
@@ -373,7 +381,13 @@ impl Context {
     /// The agent summarized its conversation, which may have dropped its
     /// role: the next prompt tells it again.
     pub(crate) fn compacted(&mut self) {
-        self.told.role = None;
+        // None means the agent never had a role. An earlier role may
+        // survive in the summary, so its pending end must still go out.
+        if let Some(heard) = &mut self.told.role
+            && *heard != note::role(None)
+        {
+            heard.clear();
+        }
     }
 
     /// The sharing block, when the agent has not heard how things stand. An
