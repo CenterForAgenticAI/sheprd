@@ -220,9 +220,15 @@ impl CommitKeys {
             out.push(computer(id, name.clone(), state));
         }
         for (id, entry) in ledger {
-            let listed = id == HERE || this.hosts.as_ref().is_none_or(|all| all.contains_key(id));
-            if !listed && entry.kept() {
-                out.push(computer(id, entry.name.clone(), State::Left));
+            let state = match &this.hosts {
+                _ if id == HERE => continue,
+                Some(all) if all.contains_key(id) => continue,
+                Some(_) => State::Left,
+                // Whether it left is not known before the fleet is.
+                None => State::Waiting,
+            };
+            if entry.kept() {
+                out.push(computer(id, entry.name.clone(), state));
             }
         }
         let made = this.held.as_ref().is_some_and(|held| held.public.is_some());
@@ -393,7 +399,9 @@ impl CommitKeys {
             return crate::remote::nearby::host_name();
         }
         let host = self.hosts.as_ref().and_then(|hosts| hosts.get(id));
-        host.map_or_else(|| id.to_owned(), |(name, _)| name.clone())
+        let known = || Some(&self.ledger.as_ref()?.get(id)?.name);
+        let name = host.map(|(name, _)| name).or_else(known);
+        name.map_or_else(|| id.to_owned(), Clone::clone)
     }
 
     /// The computers that may be asked.
@@ -448,9 +456,12 @@ impl CommitKeys {
                 }
             };
             let can = standing.can;
-            // The fleet may have withdrawn it, or it moved, while it answered.
+            // While it answered, the fleet may have withdrawn it, it may have
+            // moved, or a button may have removed or replaced the key.
             let gone = |cx: &mut App| {
-                let still = cx.global::<Self>().reachable().get(&id) == Some(&*target);
+                let this = cx.global::<Self>();
+                let changed = this.busy.is_some() || this.links.get(&id).is_none_or(|l| l.due);
+                let still = !changed && this.reachable().get(&id) == Some(&*target);
                 if !still {
                     Self::settle(cx, &id, State::Unreachable);
                 }

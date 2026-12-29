@@ -88,7 +88,15 @@ pub(crate) fn install(cx: &mut TestAppContext, root: &Path) -> Arc<impl Carrier 
 }
 
 fn sharing(cx: &mut TestAppContext, root: &Path) -> Arc<Fake> {
-    let keeper: Arc<dyn Keeper + Send + Sync> = Arc::new(Memory::default());
+    started(cx, root, Arc::new(Memory::default()))
+}
+
+/// The app started over what `keeper` and `root` already keep.
+fn started(
+    cx: &mut TestAppContext,
+    root: &Path,
+    keeper: Arc<dyn Keeper + Send + Sync>,
+) -> Arc<Fake> {
     let fake = Arc::new(Fake {
         root: root.to_owned(),
         keeper: keeper.clone(),
@@ -228,7 +236,10 @@ fn a_computer_that_may_have_the_key_stays_listed(cx: &mut TestAppContext) {
     fleet(cx, &["one"]);
     assert_eq!(listed(cx)[1], row("two", State::Left, true));
 
-    let fake = sharing(cx, root.path());
+    let fake = started(cx, root.path(), fake.keeper.clone());
+    // Before the fleet answers, which it may never do.
+    let waiting = ["one", "two"].map(|id| row(id, State::Waiting, true));
+    assert_eq!(listed(cx), waiting);
     fleet(cx, &["one"]);
     assert_eq!(listed(cx), [row("two", State::Left, true)]);
     assert!(!fake.signs("me@one"));
@@ -285,6 +296,38 @@ fn a_computer_withdrawn_while_asked_is_sent_nothing(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(fake.offered(), [sent("me@moved", true)]);
+}
+
+/// Removed there, or replaced everywhere, once all that is left is to send it.
+#[gpui::test]
+fn a_change_as_the_key_is_about_to_go_stops_it(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    act(cx, CommitKeys::create);
+    fake.offered();
+    let about_to_send = |cx: &mut TestAppContext, name: &str| {
+        cx.update(|cx| CommitKeys::fleet(cx, &hosts(&[name])));
+        let unsure = |cx: &mut App| {
+            let ledger = cx.global::<CommitKeys>().ledger.as_ref();
+            ledger
+                .and_then(|all| all.get(name))
+                .is_some_and(|it| it.unsure)
+        };
+        while !cx.update(|cx| unsure(cx)) {
+            assert!(cx.executor().tick(), "never about to send");
+        }
+        assert!(fake.offered().is_empty());
+    };
+    about_to_send(cx, "one");
+    act(cx, |cx| CommitKeys::remove_from(cx, "one"));
+    assert!(fake.offered().is_empty() && !fake.signs("me@one"));
+    assert_eq!(listed(cx), [row("one", State::Removed, false)]);
+
+    about_to_send(cx, "two");
+    act(cx, CommitKeys::create);
+    // The new key only, once.
+    assert_eq!(fake.offered(), [sent(HERE, true), sent("me@two", true)]);
+    assert_eq!(listed(cx), [row("two", State::Holds, true)]);
 }
 
 /// The note of where a copy goes is on disk first, or it does not go.
