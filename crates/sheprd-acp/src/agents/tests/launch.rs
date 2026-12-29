@@ -126,7 +126,9 @@ fn the_standalone_antigravity_cli_beats_an_ide_launcher_on_path() {
     let path = search_path(Some(ide.path().as_os_str()), Some(home.path()));
 
     assert_eq!(
-        antigravity_program(Some(path.as_os_str()), Some(home.path())),
+        environment(Some(path.as_os_str()), Some(home.path()), None)
+            .exact(Policy::SheprdAcp)
+            .resolve("agy"),
         Some(local_bin.join("agy"))
     );
 }

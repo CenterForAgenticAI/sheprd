@@ -15,9 +15,6 @@ use std::ffi::OsString;
 
 use crate::harness::{Reach, Translated};
 
-/// The program this module starts.
-pub(crate) const PROGRAM: &str = "codex";
-
 /// ACP prompt metadata carrying a sidebar title without notes or handoffs.
 pub(crate) const PROMPT_TITLE: &str = "sheprd.promptTitle";
 

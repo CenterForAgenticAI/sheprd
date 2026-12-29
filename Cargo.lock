@@ -8209,6 +8209,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-agents"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-host"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-machine"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-voice"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12346,6 +12381,8 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "image",
+ "moonkit-agents",
+ "moonkit-host",
  "nix 0.32.0",
  "nucleo-matcher",
  "percent-encoding",
@@ -12498,6 +12535,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
+ "moonkit-agents",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -12516,6 +12554,8 @@ dependencies = [
  "interprocess",
  "libc",
  "libproc",
+ "moonkit-agents",
+ "moonkit-host",
  "nix 0.32.0",
  "process-wrap",
  "rustix",
@@ -12749,6 +12789,7 @@ dependencies = [
  "mdns-sd",
  "moonframe",
  "moonframe-diagram",
+ "moonkit-voice",
  "nix 0.32.0",
  "nucleo-matcher",
  "objc",
@@ -12978,9 +13019,9 @@ name = "sheprd-machine-protocol"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "moonkit-machine",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -13234,6 +13275,7 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "httparse",
+ "moonkit-agents",
  "nix 0.32.0",
  "percent-encoding",
  "rustix",
@@ -13449,6 +13491,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek 2.2.0",
  "getrandom 0.4.3",
+ "moonkit-agents",
  "russh",
  "serde",
  "serde_json",

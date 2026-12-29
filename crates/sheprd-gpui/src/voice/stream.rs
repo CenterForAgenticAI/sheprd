@@ -135,7 +135,7 @@ fn decode_from(
         return Err(Error::NoAudio);
     }
     if wav::is_wav(&head) {
-        return decode_wav(reader, input, enqueue);
+        return decode_wav(head, reader, input, enqueue);
     }
     let reader = io::Cursor::new(head).chain(reader);
     let failed = Arc::new(Mutex::new(None));
@@ -163,13 +163,14 @@ fn decode_from(
 
 /// Queues WAV samples a block at a time as they arrive, as MP3 is.
 fn decode_wav(
+    head: Vec<u8>,
     mut reader: impl Read,
     input: Input,
     mut enqueue: impl FnMut(SamplesBuffer) -> bool,
 ) -> Result<(), Error> {
-    let (format, bytes) = wav::read_header(&mut reader)?;
+    let format = wav::read_header(head, &mut reader)?;
     let mut reader = reader.take(match input {
-        Input::File => bytes,
+        Input::File => u64::from(format.data_bytes),
         Input::Stream => u64::MAX,
     });
     let (Some(channels), Some(rate)) = (

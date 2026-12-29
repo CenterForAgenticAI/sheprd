@@ -178,6 +178,10 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # pane rearrangement from PR #362).
 moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "86b5087e5febcaf08d3cae5201828e53275ad053" }
 moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "86b5087e5febcaf08d3cae5201828e53275ad053" }
+moonkit-agents       = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-host         = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-machine      = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-voice        = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
