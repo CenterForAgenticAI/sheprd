@@ -762,7 +762,9 @@ impl Session {
                 }
                 self.cursor = Some(cursor);
                 self.record_activity(&change);
-                self.seen.record(&change, &self.transcript, super::now_ms());
+                let current = self.catch_up.current();
+                self.seen
+                    .record(&change, &self.transcript, current, super::now_ms());
                 self.touch(&change, origin);
                 Ok(true)
             }

@@ -456,3 +456,29 @@ fn times_outlast_an_agents_restart_but_not_the_conversation() {
     send(&mut session, cursor(3, 0), grown, ThreadId::random());
     assert_eq!(session.seen.at(EntryId(1)), None, "another thread");
 }
+
+#[test]
+fn entries_missed_while_away_do_not_take_the_time_they_came() {
+    let mut session = live(cursor(1, 0), vec![agent(1, "Hel")]);
+    session
+        .receive(change(append(1, "l"), cursor(1, 1)))
+        .unwrap();
+    assert!(session.seen.at(EntryId(1)).is_some());
+    session.begin();
+    session.receive(welcome()).unwrap();
+    let Some(ClientMessage::Command { id, .. }) = session.catch_up.ask() else {
+        panic!("a resumed connection asks when it is current");
+    };
+    let push = |id| Change::Push { entry: notice(id) };
+    session
+        .receive(change(append(1, "o"), cursor(1, 2)))
+        .unwrap();
+    session.receive(change(push(2), cursor(1, 3))).unwrap();
+    assert_eq!(session.seen.at(EntryId(1)), None);
+    assert_eq!(session.seen.at(EntryId(2)), None);
+    session
+        .receive(ServerMessage::Ack { id, rejected: None })
+        .unwrap();
+    session.receive(change(push(3), cursor(1, 4))).unwrap();
+    assert!(session.seen.at(EntryId(3)).is_some());
+}

@@ -12,8 +12,16 @@ pub(crate) struct Seen(HashMap<EntryId, u64>);
 
 impl Seen {
     /// Notes the entry `change` added or wrote to, once applied to
-    /// `transcript`.
-    pub(super) fn record(&mut self, change: &Change, transcript: &Transcript, now_ms: u64) {
+    /// `transcript`. One that is not `current` was missed while the
+    /// connection was down, so when it came says nothing of when it was
+    /// posted.
+    pub(super) fn record(
+        &mut self,
+        change: &Change,
+        transcript: &Transcript,
+        current: bool,
+        now_ms: u64,
+    ) {
         let entry = match change {
             Change::Push { entry } => Some(entry),
             Change::Append { id, .. } => transcript.entry(*id),
@@ -36,7 +44,11 @@ impl Seen {
             && (transcript.status != Status::Starting
                 || matches!(entry.kind, EntryKind::Notice { .. } | EntryKind::Handoff(_)))
         {
-            self.0.insert(entry.id, now_ms);
+            if current {
+                self.0.insert(entry.id, now_ms);
+            } else {
+                self.forget(entry.id);
+            }
         }
     }
 

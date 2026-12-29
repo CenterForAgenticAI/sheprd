@@ -148,26 +148,29 @@ fn only_live_entries_are_dated_and_dropped_ones_forgotten() {
     transcript.status = Status::Starting;
     transcript.entries = vec![user(1)];
     let push = |entry| Change::Push { entry };
-    seen.record(&push(user(1)), &transcript, 10);
+    seen.record(&push(user(1)), &transcript, true, 10);
     assert_eq!(seen.at(EntryId(1)), None, "a replayed message");
     transcript.status = Status::Working;
     transcript.entries.push(agent(2));
-    seen.record(&push(agent(2)), &transcript, 20);
+    seen.record(&push(agent(2)), &transcript, true, 20);
     let append = Change::Append {
         id: EntryId(2),
         text: "!".into(),
     };
-    seen.record(&append, &transcript, 30);
+    seen.record(&append, &transcript, true, 30);
     assert_eq!(seen.at(EntryId(2)), Some(30), "the last word counts");
     let replace = |entry| Change::Replace { entry };
-    seen.record(&replace(agent(2)), &transcript, 35);
+    seen.record(&replace(agent(2)), &transcript, true, 35);
     assert_eq!(seen.at(EntryId(2)), Some(35), "a mirrored reply grew");
-    seen.record(&replace(user(1)), &transcript, 36);
-    seen.record(&replace(tool(5, None)), &transcript, 36);
+    seen.record(&replace(user(1)), &transcript, true, 36);
+    seen.record(&replace(tool(5, None)), &transcript, true, 36);
     assert_eq!(seen.at(EntryId(1)), None);
     assert_eq!(seen.at(EntryId(5)), None);
+    seen.record(&append, &transcript, false, 38);
+    assert_eq!(seen.at(EntryId(2)), None, "grew while nobody watched");
+    seen.record(&append, &transcript, true, 39);
     transcript.entries.remove(1);
     let truncate = Change::Truncate { before: EntryId(3) };
-    seen.record(&truncate, &transcript, 40);
+    seen.record(&truncate, &transcript, true, 40);
     assert_eq!(seen.at(EntryId(2)), None);
 }

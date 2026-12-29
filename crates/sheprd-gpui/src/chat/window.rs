@@ -231,6 +231,8 @@ impl SheprdWindow {
             pane.sync_pods(self.config.features.virtual_pods);
             let engaged = window.is_window_active() && pane.focused_handle(window, cx).is_some();
             pane.sync_idle(self.config.chat.sleep_after, engaged);
+            // Entries are dated only once what was missed has come.
+            pane.caught_up();
             let status = match self.live.agent_status(&pane.target.pane_id) {
                 Some(AgentStatus::Idle | AgentStatus::Done) => Status::Idle,
                 Some(AgentStatus::Working | AgentStatus::Blocked) => Status::Working,
