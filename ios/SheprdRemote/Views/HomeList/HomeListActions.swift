@@ -37,11 +37,12 @@ extension HomeListController {
     func tableView(
         _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
-        guard let target = content(at: indexPath)?.close else { return nil }
-        let close = self.actions.close
-        // It only asks: the list closes once the person confirms.
+        guard let content = content(at: indexPath), let target = content.close else { return nil }
+        // It only asks: the chat closes once the person confirms.
         return UISwipeActionsConfiguration(actions: [
-            Self.action(String(localized: "Close"), symbol: "xmark", color: .systemRed) { close(target) },
+            Self.action(String(localized: "Close"), symbol: "xmark", color: .systemRed) { [weak self] in
+                self?.confirmClose(target, row: content.id)
+            },
         ])
     }
 
@@ -50,7 +51,6 @@ extension HomeListController {
     ) -> UIContextMenuConfiguration? {
         guard let content = content(at: indexPath) else { return nil }
         let model = model
-        let close = actions.close
         let select = actions.selectChat
         return UIContextMenuConfiguration(identifier: content.id as NSString, previewProvider: nil) { [weak self] _ in
             var items: [UIMenuElement] = []
@@ -79,10 +79,22 @@ extension HomeListController {
             if content.summarize != nil, let target = content.close {
                 items.append(UIAction(
                     title: String(localized: "Close Chat"), image: UIImage(systemName: "xmark.circle"), attributes: .destructive
-                ) { _ in close(target) })
+                ) { [weak self] _ in self?.confirmClose(target, row: content.id) })
             }
             return UIMenu(children: items)
         }
+    }
+
+    /// Asks before closing `target`, in a dialog that points at the row `id`.
+    private func confirmClose(_ target: CloseTarget, row id: String) {
+        let model = model
+        let dialog = UIAlertController(title: target.question, message: target.message, preferredStyle: .actionSheet)
+        dialog.addAction(UIAlertAction(title: target.button, style: .destructive) { _ in model.close(target) })
+        dialog.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        // The row may have moved, or left, since the swipe opened.
+        dialog.popoverPresentationController?.sourceView = table
+        dialog.popoverPresentationController?.sourceRect = rect(ofRow: id) ?? table.bounds
+        present(dialog, animated: true)
     }
 
     private static func action(_ title: String, symbol: String, color: UIColor, run: @escaping @MainActor () -> Void) -> UIContextualAction {

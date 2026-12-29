@@ -32,7 +32,6 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         var open: (Route) -> Void = { _ in }
         var selectChat: ((PaneKey) -> Void)?
         var toggle: (String) -> Void = { _ in }
-        var close: (CloseTarget) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
         var refresh: () -> Void = {}
         /// Opens a web link, as the app opens others.
@@ -502,6 +501,11 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     func content(at indexPath: IndexPath) -> HomeRowContent? {
         dataSource?.itemIdentifier(for: indexPath).flatMap { state.contents[$0] }
+    }
+
+    /// Where the row `id` is in the table, when it still lists it.
+    func rect(ofRow id: String) -> CGRect? {
+        dataSource?.indexPath(for: id).map { table.rectForRow(at: $0) }
     }
 
     func section(at index: Int) -> HomeListSection? {
