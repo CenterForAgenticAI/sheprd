@@ -1,16 +1,22 @@
-//! Linux QEMU/KVM runtime adapter backed by `sheprd-machine-host`.
+//! Linux runtime adapter backed by `sheprd-machine-host`: desktop machines in
+//! QEMU/KVM, and sandboxes in Firecracker.
+
+mod sandbox;
 
 use crate::{Error, Result};
 use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
 use sheprd_machine_host::{
     Name,
-    backend::kvm::{
-        HostCapabilities, args, custom,
-        process::{QemuProcess, prepare_runtime},
-        qmp::QmpClient,
+    backend::{
+        firecracker::{Sandbox, vsock},
+        kvm::{
+            HostCapabilities, args, custom,
+            process::{QemuProcess, prepare_runtime},
+            qmp::QmpClient,
+        },
     },
     configuration,
-    metadata::AgentTransport,
+    metadata::{self, AgentTransport, BootMetadata},
     store,
 };
 use sheprd_machine_protocol::{self as wire, Request as AgentRequest};
@@ -33,8 +39,13 @@ const STOP_POLL: Duration = Duration::from_millis(100);
 enum ResolvedTransport {
     None,
     VirtioSerial(PathBuf),
-    Tcp { host_port: u16, auth_token: String },
+    Tcp {
+        host_port: u16,
+        auth_token: String,
+    },
     Vsock,
+    /// Firecracker's socket in front of the guest's vsock.
+    Sandbox(PathBuf),
 }
 
 struct RunningQemu {
@@ -43,8 +54,29 @@ struct RunningQemu {
     transport: ResolvedTransport,
 }
 
+enum Running {
+    Qemu(RunningQemu),
+    Sandbox(Sandbox),
+}
+
+impl Running {
+    fn is_live(&self) -> bool {
+        match self {
+            Self::Qemu(vm) => vm.process.try_exit_status().is_none(),
+            Self::Sandbox(sandbox) => sandbox.is_running(),
+        }
+    }
+
+    fn transport(&self) -> ResolvedTransport {
+        match self {
+            Self::Qemu(vm) => vm.transport.clone(),
+            Self::Sandbox(sandbox) => ResolvedTransport::Sandbox(sandbox.agent().clone()),
+        }
+    }
+}
+
 pub(super) struct LinuxRuntime {
-    running: Arc<Mutex<HashMap<String, RunningQemu>>>,
+    running: Arc<Mutex<HashMap<String, Running>>>,
 }
 
 impl LinuxRuntime {
@@ -59,7 +91,7 @@ impl LinuxRuntime {
             .running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.retain(|_, vm| vm.process.try_exit_status().is_none());
+        guard.retain(|_, vm| vm.is_live());
         guard
             .keys()
             .map(|name| (name.clone(), MachineState::Running))
@@ -75,6 +107,14 @@ impl LinuxRuntime {
             return Ok(MachineState::Running);
         }
         let folder = store::folder(name)?;
+        if metadata::read_in(&folder)?.boot == BootMetadata::LinuxFirecracker {
+            let sandbox = Sandbox::start(name)?;
+            self.running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(name.as_str().to_owned(), Running::Sandbox(sandbox));
+            return Ok(MachineState::Running);
+        }
         let bundle = configuration::Bundle::read(name)?;
         let host = HostCapabilities::probe();
         let runtime = prepare_runtime(name, &folder)?;
@@ -84,7 +124,7 @@ impl LinuxRuntime {
         let running = Arc::clone(&self.running);
         let machine_name = name.as_str().to_owned();
         let qmp = QmpClient::connect(runtime.qmp_sock.clone(), move |_| {
-            if let Some(vm) = running
+            if let Some(Running::Qemu(vm)) = running
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&machine_name)
@@ -115,11 +155,11 @@ impl LinuxRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(
                 name.as_str().to_owned(),
-                RunningQemu {
+                Running::Qemu(RunningQemu {
                     process,
                     qmp,
                     transport,
-                },
+                }),
             );
         Ok(MachineState::Running)
     }
@@ -137,8 +177,13 @@ impl LinuxRuntime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(name.as_str());
-        let Some(vm) = vm else {
-            return Ok(MachineState::Stopped);
+        let vm = match vm {
+            None => return Ok(MachineState::Stopped),
+            Some(Running::Sandbox(sandbox)) => {
+                sandbox::stop(name, sandbox, force, GRACEFUL_STOP_TIMEOUT);
+                return Ok(MachineState::Stopped);
+            }
+            Some(Running::Qemu(vm)) => vm,
         };
         if force {
             let _ = vm.qmp.quit();
@@ -174,7 +219,7 @@ impl LinuxRuntime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name.as_str())
-            .map(|vm| vm.transport.clone())
+            .map(Running::transport)
             .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))?;
         let extra = match request {
             AgentRequest::Exec { timeout_ms, .. } => {
@@ -182,19 +227,17 @@ impl LinuxRuntime {
             }
             other => other.posting_time(),
         };
+        let limit = extra + AGENT_SLACK;
         let bytes = match transport {
             ResolvedTransport::VirtioSerial(agent_sock) => {
                 let stream =
-                    UnixStream::connect(&agent_sock).map_err(|error| Error::AgentUnreachable {
-                        machine: name.as_str().to_owned(),
-                        reason: error.to_string(),
-                    })?;
-                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
-                stream.set_write_timeout(Some(AGENT_SLACK))?;
-                wire::exchange(&stream, request).map_err(|error| Error::AgentUnreachable {
-                    machine: name.as_str().to_owned(),
-                    reason: error.to_string(),
-                })?
+                    UnixStream::connect(&agent_sock).map_err(|error| unreachable(name, error))?;
+                exchange(name, &stream, request, limit)?
+            }
+            ResolvedTransport::Sandbox(agent_sock) => {
+                let stream =
+                    vsock::connect(&agent_sock).map_err(|error| unreachable(name, error))?;
+                exchange(name, &stream, request, limit)?
             }
             ResolvedTransport::Tcp {
                 host_port,
@@ -202,18 +245,11 @@ impl LinuxRuntime {
             } => {
                 let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, host_port);
                 let stream = TcpStream::connect_timeout(&addr.into(), TCP_CONNECT_TIMEOUT)
-                    .map_err(|error| Error::AgentUnreachable {
-                        machine: name.as_str().to_owned(),
-                        reason: error.to_string(),
-                    })?;
-                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
+                    .map_err(|error| unreachable(name, error))?;
+                stream.set_read_timeout(Some(limit))?;
                 stream.set_write_timeout(Some(AGENT_SLACK))?;
-                wire::exchange_with_auth(&stream, request, Some(&auth_token)).map_err(|error| {
-                    Error::AgentUnreachable {
-                        machine: name.as_str().to_owned(),
-                        reason: error.to_string(),
-                    }
-                })?
+                wire::exchange_with_auth(&stream, request, Some(&auth_token))
+                    .map_err(|error| unreachable(name, error))?
             }
             ResolvedTransport::None => {
                 return Err(Error::Unsupported(format!(
@@ -231,5 +267,23 @@ impl LinuxRuntime {
         serde_json::from_slice(&bytes).map_err(|error| Error::AgentRefused {
             message: format!("invalid agent JSON reply: {error}"),
         })
+    }
+}
+
+fn exchange(
+    name: &Name,
+    stream: &UnixStream,
+    request: &AgentRequest,
+    limit: Duration,
+) -> Result<Vec<u8>> {
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(AGENT_SLACK))?;
+    wire::exchange(stream, request).map_err(|error| unreachable(name, error))
+}
+
+fn unreachable(name: &Name, error: impl std::fmt::Display) -> Error {
+    Error::AgentUnreachable {
+        machine: name.as_str().to_owned(),
+        reason: error.to_string(),
     }
 }

@@ -166,12 +166,7 @@ impl Backend for HostBackend {
         std::thread::Builder::new()
             .name("broker-linux-install".into())
             .spawn(move || {
-                let made = sheprd_machine_host::install::linux::provision(
-                    install.machine(),
-                    install.image(),
-                    &install.counter,
-                    |stage| install.set_stage(stage),
-                );
+                let made = provision_linux(&install);
                 if let Err(error) = &made {
                     tracing::warn!(machine = %install.machine(), %error, "Cannot make a Linux machine");
                 }
@@ -210,6 +205,22 @@ impl Backend for HostBackend {
             })?;
         Ok(())
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn provision_linux(install: &Install) -> sheprd_machine_host::Result<std::path::PathBuf> {
+    use sheprd_machine_host::install;
+    let on_stage = |stage| install.set_stage(stage);
+    #[cfg(target_os = "linux")]
+    if install.image() == install::sandbox::IMAGE_ID {
+        return install::sandbox::provision(install.machine(), &install.counter, on_stage);
+    }
+    install::linux::provision(
+        install.machine(),
+        install.image(),
+        &install.counter,
+        on_stage,
+    )
 }
 
 /// Gives a machine just installed what the person wants new ones to have, as
@@ -369,7 +380,12 @@ fn is_vm_process_name(name: &std::ffi::OsStr) -> bool {
 
 #[cfg(target_os = "linux")]
 fn is_vm_process_name(name: &std::ffi::OsStr) -> bool {
-    ["qemu-system-x86_64", "qemu-system-aarch64", "qemu-kvm"]
-        .iter()
-        .any(|candidate| name == std::ffi::OsStr::new(candidate))
+    [
+        "firecracker",
+        "qemu-kvm",
+        "qemu-system-aarch64",
+        "qemu-system-x86_64",
+    ]
+    .iter()
+    .any(|candidate| name == std::ffi::OsStr::new(candidate))
 }

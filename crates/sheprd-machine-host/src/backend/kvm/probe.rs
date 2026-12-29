@@ -45,7 +45,7 @@ impl HostCapabilities {
         });
         Self {
             arch,
-            kvm_readable_writable: device_rw(Path::new("/dev/kvm")),
+            kvm_readable_writable: kvm_usable(),
             qemu,
             ovmf,
             ovmf_secboot: find_ovmf(arch, true),
@@ -125,6 +125,11 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Whether this user may run virtual machines with KVM.
+pub fn kvm_usable() -> bool {
+    device_rw(Path::new("/dev/kvm"))
 }
 
 fn device_rw(path: &Path) -> bool {

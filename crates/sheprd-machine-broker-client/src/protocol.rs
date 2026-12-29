@@ -11,7 +11,7 @@ mod settings;
 
 pub use context::OwnerContext;
 pub use history::{History, MAX_HISTORY_LIMIT, Turn, TurnEnd};
-pub use install::{DEFAULT_LINUX_IMAGE, InstallInfo, InstallPhase, MACOS_INSTALL};
+pub use install::{DEFAULT_LINUX_IMAGE, InstallInfo, InstallPhase, MACOS_INSTALL, SANDBOX_IMAGE};
 pub use settings::{
     AgentRules, BrokerSettings, MIN_AGENT_LEASE_SECONDS, NewMachineDefaults, OnQuit, SettingsChange,
 };
@@ -567,12 +567,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    /// Start making a Linux desktop machine from a pinned catalog image
+    /// Start making a Linux machine from a pinned catalog image, a desktop
+    /// unless it is [`SANDBOX_IMAGE`]
     /// (human callers only). One install runs at a time; progress shows in
     /// [`Reply::Status`] and [`Reply::Install`].
     CreateLinux {
         owner: Owner,
-        /// Machine name; the broker picks a free `ubuntu`, `ubuntu-2`, … when absent.
+        /// Machine name; the broker picks a free `ubuntu` or `sandbox`, or one
+        /// numbered from `-2`, when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         /// Catalog image id; [`DEFAULT_LINUX_IMAGE`] when absent.

@@ -742,6 +742,31 @@ Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
 
+### Sandboxes on Linux
+
+On a Linux computer with KVM, the broker also runs headless sandboxes in
+[Firecracker](https://firecracker-microvm.github.io) microVMs. One boots to
+its first command in one to two seconds. It has a root shell on Ubuntu 24.04
+and a disk of its own, and **no network and no screen**: put files in with
+`vm_file_write`. Screenshots, pointer, keyboard, clipboard and suspend are
+refused.
+
+| Command | What it does |
+| --- | --- |
+| `sheprd-machine-broker sandbox new [NAME] [--json]` | Make a sandbox, called `sandbox` or a numbered name when none is given. The first one downloads about 650 MB and prepares a base of about 2 GB that all sandboxes share. Later ones take a moment |
+| `sheprd-machine-broker sandbox run NAME -- COMMAND [ARG...]` | Run a command as root, booting the sandbox if needed, and exit with its status (124 when a signal or the 10 minute limit ended it). The sandbox keeps running |
+| `sheprd-machine-broker sandbox stop NAME` | Shut it down. Its disk is kept |
+| `sheprd-machine-broker sandbox delete NAME` | Delete a stopped sandbox and its disk |
+
+Each takes `--socket PATH` before the `--`. The broker must be running
+(`sheprd-machine-broker service install`).
+
+Agents use the tools above. To give each a sandbox of its own, set one up,
+stop it, and keep it as an image with `vm_snapshot`. Then
+`vm_claim {"image":"IMAGE","disposable":true}` clones it, and `vm_release`
+deletes the clone. Sheprd itself does not open sandboxes. They end with the
+broker, and what was written to their disks stays.
+
 ### Share this Mac over MCP
 
 Host sharing is off by default. The optional **Sheprd Host Sharing** app

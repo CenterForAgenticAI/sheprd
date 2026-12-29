@@ -1,29 +1,43 @@
 //! QEMU and optional `swtpm` process supervision and private `0700` runtime
 //! socket directory management on Linux.
-#![allow(unsafe_code)]
 
 use super::{
     args::{LaunchSpec, RuntimePaths},
     swtpm::SwtpmProcess,
 };
-use crate::{Error, Name, Result};
+use crate::{
+    Error, Name, Result,
+    backend::child::{end_with_parent, keep_tail},
+};
 use std::{
     fs,
-    io::Read as _,
-    os::unix::{fs::PermissionsExt as _, process::CommandExt as _},
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
 };
 
-/// Creates a private `0700` runtime directory for `name`'s Unix sockets.
-pub fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
+const DISPLAY_SOCKET: &str = "display.sock";
+
+/// Where the sockets of `name`, whose files are in `folder`, are.
+fn runtime_dir(name: &Name, folder: &Path) -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
         .map(|runtime| runtime.join("sheprd").join("machines").join(name.as_str()))
-        .unwrap_or_else(|| folder.join("run"));
+        .unwrap_or_else(|| folder.join("run"))
+}
+
+/// The screen of `name` while it runs, over RFB, for another process of this
+/// person's to show.
+pub fn display_socket(name: &Name, folder: &Path) -> PathBuf {
+    runtime_dir(name, folder).join(DISPLAY_SOCKET)
+}
+
+/// Creates a private `0700` runtime directory for `name`'s Unix sockets.
+pub fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
+    let base = runtime_dir(name, folder);
 
     fs::create_dir_all(&base).map_err(|source| Error::Write {
         path: base.clone(),
@@ -37,7 +51,7 @@ pub fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
     })?;
 
     let qmp_sock = base.join("qmp.sock");
-    let display_sock = base.join("display.sock");
+    let display_sock = base.join(DISPLAY_SOCKET);
     let agent_sock = base.join("agent.sock");
     let swtpm_sock = base.join("swtpm.sock");
     for stale in [&qmp_sock, &display_sock, &agent_sock, &swtpm_sock] {
@@ -109,17 +123,7 @@ impl QemuProcess {
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped());
-                // SAFETY: `set_parent_process_death_signal` calls `prctl(PR_SET_PDEATHSIG, SIGTERM)`,
-                // which is async-signal-safe and ensures QEMU exits if this supervisor thread
-                // (or the Sheprd process) dies unexpectedly.
-                unsafe {
-                    cmd.pre_exec(|| {
-                        let _ = rustix::process::set_parent_process_death_signal(Some(
-                            rustix::process::Signal::TERM,
-                        ));
-                        Ok(())
-                    });
-                }
+                end_with_parent(&mut cmd);
                 let mut child = match cmd.spawn() {
                     Ok(child) => child,
                     Err(source) => {
@@ -136,24 +140,8 @@ impl QemuProcess {
                     return;
                 }
 
-                if let Some(mut stderr) = stderr {
-                    let mut buf = [0u8; 4096];
-                    while let Ok(n) = stderr.read(&mut buf) {
-                        if n == 0 {
-                            break;
-                        }
-                        let chunk = String::from_utf8_lossy(&buf[..n]);
-                        if let Ok(mut guard) = tail.lock() {
-                            guard.push_str(&chunk);
-                            if guard.len() > 8192 {
-                                let trim = guard.len() - 8192;
-                                let at = (trim..guard.len())
-                                    .find(|&idx| guard.is_char_boundary(idx))
-                                    .unwrap_or(guard.len());
-                                guard.drain(..at);
-                            }
-                        }
-                    }
+                if let Some(stderr) = stderr {
+                    keep_tail(stderr, &tail);
                 }
             })
             .map_err(|source| {

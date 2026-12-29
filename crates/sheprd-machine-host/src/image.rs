@@ -195,7 +195,8 @@ fn clone_as(
         BootMetadata::LinuxKvm {
             profile: KvmProfile::Custom,
             ..
-        } => &[DISK],
+        }
+        | BootMetadata::LinuxFirecracker => &[DISK],
         BootMetadata::LinuxKvm { .. } => &[DISK, EFI_VARS],
     };
     for file in required {
@@ -343,30 +344,38 @@ fn try_reflink_linux(from: &Path, to: &Path) -> Result<bool> {
     }
 }
 
+/// Copies what `from` holds, asking the filesystem where that is rather than
+/// reading its holes: a disk of many gigabytes may hold a few megabytes.
 #[cfg(target_os = "linux")]
 fn copy_sparse_linux(from: &Path, to: &Path, len: u64) -> Result<()> {
-    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
-    let mut src = fs::File::open(from).map_err(|source| store::read_error(from, source))?;
-    let mut dst = fs::File::create(to).map_err(|source| store::write_error(to, source))?;
-    dst.set_len(len)
-        .map_err(|source| store::write_error(to, source))?;
+    use rustix::fs::{SeekFrom as Find, seek};
+    use std::os::unix::fs::FileExt as _;
+    let read_error = |source| store::read_error(from, source);
+    let write_error = |source| store::write_error(to, source);
+    let src = fs::File::open(from).map_err(read_error)?;
+    let dst = fs::File::create(to).map_err(write_error)?;
+    dst.set_len(len).map_err(write_error)?;
     let mut buf = vec![0u8; 256 * 1024];
     let mut offset: u64 = 0;
-    loop {
-        let n = src
-            .read(&mut buf)
-            .map_err(|source| store::read_error(from, source))?;
-        if n == 0 {
-            break;
+    while offset < len {
+        // A filesystem that keeps no holes calls the whole file data.
+        offset = match seek(&src, Find::Data(offset)) {
+            Ok(start) => start,
+            Err(rustix::io::Errno::NXIO) => break,
+            Err(errno) => return Err(read_error(errno.into())),
+        };
+        let end = seek(&src, Find::Hole(offset)).map_err(|errno| read_error(errno.into()))?;
+        while offset < end {
+            let want = usize::try_from(end - offset).map_or(buf.len(), |left| left.min(buf.len()));
+            let n = src.read_at(&mut buf[..want], offset).map_err(read_error)?;
+            if n == 0 {
+                return Ok(());
+            }
+            if buf[..n].iter().any(|&b| b != 0) {
+                dst.write_all_at(&buf[..n], offset).map_err(write_error)?;
+            }
+            offset += n as u64;
         }
-        let chunk = &buf[..n];
-        if chunk.iter().any(|&b| b != 0) {
-            dst.seek(SeekFrom::Start(offset))
-                .map_err(|source| store::write_error(to, source))?;
-            dst.write_all(chunk)
-                .map_err(|source| store::write_error(to, source))?;
-        }
-        offset = offset.saturating_add(n as u64);
     }
     Ok(())
 }

@@ -20,6 +20,7 @@ use std::{
 
 #[cfg(target_os = "macos")]
 mod phone;
+mod sandbox;
 mod signals;
 
 fn main() -> ExitCode {
@@ -29,8 +30,13 @@ fn main() -> ExitCode {
         .init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
-        Ok(()) => ExitCode::SUCCESS,
+    let done = match args.split_first() {
+        // It ends as the command it ran in the sandbox did.
+        Some((command, rest)) if command == "sandbox" => sandbox::run(rest),
+        _ => run(&args).map(|()| ExitCode::SUCCESS),
+    };
+    match done {
+        Ok(code) => code,
         Err(message) => {
             eprintln!("sheprd-machine-broker: {message}");
             ExitCode::FAILURE
@@ -96,6 +102,10 @@ fn print_usage() {
   sheprd-machine-broker status [--socket PATH] [--json]\n\
   sheprd-machine-broker audit [--socket PATH] [--since N] [--limit N] [--json]\n\
   sheprd-machine-broker disconnect [--socket PATH] [--tokens PATH] [--reason TEXT]\n\
+  sheprd-machine-broker sandbox new [NAME] [--socket PATH] [--json]\n\
+  sheprd-machine-broker sandbox run NAME [--socket PATH] -- COMMAND [ARG...]\n\
+  sheprd-machine-broker sandbox stop|delete NAME [--socket PATH]\n\
+    Linux only: a headless Firecracker microVM with no network.\n\
   sheprd-machine-broker token create --label LABEL [--kind agent|automation] [--tokens PATH]\n\
   sheprd-machine-broker token list [--tokens PATH] [--json]\n\
   sheprd-machine-broker token revoke ID [--tokens PATH]\n\

@@ -209,6 +209,12 @@ impl Bundle {
                     None,
                 )
             }
+            BootMetadata::LinuxFirecracker => {
+                return Err(Error::Framework(
+                    "this is a sandbox without a screen: the VM broker runs it, and agents use it over MCP"
+                        .to_owned(),
+                ));
+            }
             BootMetadata::LinuxKvm { serial_console, .. } => {
                 require_regular_non_symlink(&disk, &folder)?;
                 let identity_path = folder.join(IDENTITY);

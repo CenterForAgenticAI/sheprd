@@ -22,11 +22,11 @@ pub fn new_identity(boot: &BootMetadata) -> Vec<u8> {
     unsafe {
         match boot {
             BootMetadata::AppleMacos => VZMacMachineIdentifier::new().dataRepresentation().to_vec(),
-            BootMetadata::AppleLinuxEfi { .. } | BootMetadata::LinuxKvm { .. } => {
-                VZGenericMachineIdentifier::new()
-                    .dataRepresentation()
-                    .to_vec()
-            }
+            BootMetadata::AppleLinuxEfi { .. }
+            | BootMetadata::LinuxKvm { .. }
+            | BootMetadata::LinuxFirecracker => VZGenericMachineIdentifier::new()
+                .dataRepresentation()
+                .to_vec(),
         }
     }
 }

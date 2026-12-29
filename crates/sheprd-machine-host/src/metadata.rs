@@ -118,6 +118,9 @@ pub enum BootMetadata {
         #[serde(default)]
         agent_transport: AgentTransport,
     },
+    /// A headless sandbox in a Firecracker microVM on Linux. Its writable disk
+    /// is layered over the shared base its image identity names.
+    LinuxFirecracker,
 }
 
 /// Guest OS, architecture, image provenance, and backend boot metadata for a
@@ -184,6 +187,19 @@ impl GuestMetadata {
         }
     }
 
+    /// Metadata for a headless Linux sandbox in a Firecracker microVM, layered
+    /// over the shared base `image` names.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn linux_sandbox(arch: GuestArch, image: ImageIdentity) -> Self {
+        Self {
+            version: METADATA_VERSION,
+            os: GuestOs::Linux,
+            arch,
+            image: Some(image),
+            boot: BootMetadata::LinuxFirecracker,
+        }
+    }
+
     /// Metadata for a Windows 11 guest on Linux QEMU/KVM (Secure Boot + TPM 2.0).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn windows_kvm(arch: GuestArch, image: Option<ImageIdentity>) -> Self {
@@ -230,6 +246,7 @@ impl GuestMetadata {
                 KvmProfile::Windows => MachineCapabilities::windows_kvm(),
                 KvmProfile::Custom => MachineCapabilities::custom_kvm(),
             },
+            BootMetadata::LinuxFirecracker => MachineCapabilities::linux_kvm(),
         }
     }
 
@@ -248,7 +265,10 @@ impl GuestMetadata {
         let consistent = matches!(
             (&self.os, &self.boot),
             (GuestOs::Macos, BootMetadata::AppleMacos)
-                | (GuestOs::Linux, BootMetadata::AppleLinuxEfi { .. })
+                | (
+                    GuestOs::Linux,
+                    BootMetadata::AppleLinuxEfi { .. } | BootMetadata::LinuxFirecracker
+                )
                 | (
                     GuestOs::Linux,
                     BootMetadata::LinuxKvm {
