@@ -149,6 +149,7 @@ impl Render for SettingsWindow {
                 .and_then(|guide| crate::agent_guidance::banner(guide, &self.theme, window, cx)),
         );
         let root = root.children(self.voice_sheet(window, cx));
+        let root = root.children(self.webhooks_how_dialog(window, cx));
         let border = self.theme.active;
         crate::titlebar::frame(window, border, false, root)
     }

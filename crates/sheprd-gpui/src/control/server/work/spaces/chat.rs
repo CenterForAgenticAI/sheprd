@@ -20,11 +20,17 @@ impl ChatSpace {
         let on_callers_host = target.caller_ws.is_some();
         // An app-kept space can launch ACP directly on Herdr 2 or tmux.
         // Herdr 1 creates a shell with every workspace.
-        let backend = caller
+        let terminal = caller
             .terminal_id
             .as_deref()
-            .filter(|_| on_callers_host || host.is_none())
             .and_then(|id| sheprd_backend::TerminalId::new(id).ok())
+            .or_else(|| {
+                // A caller on another host is named by its terminal's key.
+                crate::chat::core_pane::parse_key(caller.pane_id.as_deref()?)
+                    .map(|(_, terminal)| terminal)
+            });
+        let backend = terminal
+            .filter(|_| on_callers_host || host.is_none())
             .map(|id| TerminalBackend::owner(&id))
             .unwrap_or(match view.config.terminal_backend {
                 TerminalBackend::Tmux => TerminalBackend::Tmux,

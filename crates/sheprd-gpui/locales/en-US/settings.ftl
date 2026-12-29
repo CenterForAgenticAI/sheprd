@@ -56,6 +56,7 @@ settings-number-range = { $min } to { $max }
 # Units after a number field's value.
 settings-unit-percent = %
 settings-unit-pixels = px
+settings-unit-minutes = min
 settings-unit-seconds = s
 # A host with no colour of its own, in place of a colour's hex code.
 settings-swatch-none = none
@@ -266,6 +267,8 @@ settings-general-browser-skill = Teach local agents to use browser tabs
 settings-general-browser-skill-description = Installed in ~/.claude and ~/.agents, kept up to date.
 settings-general-launch-at-login = Launch at login
 settings-general-launch-at-login-description = Open Sheprd when you sign in.
+settings-general-keep-running = Keep Sheprd running
+settings-general-keep-running-description = Starts Sheprd again if it crashes, is killed, or did not open at login. It stays closed when you quit it yourself.
 settings-general-auto-update = Automatically install updates
 settings-general-auto-update-description = Downloads, installs, and restarts Sheprd when a new release is available. Terminals and agents keep running.
 settings-general-auto-update-clis = Automatically update agent CLIs
@@ -365,6 +368,8 @@ settings-chat-auto-rename-spaces = Automatically rename spaces
 settings-chat-auto-rename-spaces-description = Rename an unnamed space, or one named from its first prompt, in the background after an agent turn when there is enough context (waiting up to 3 round trips if not), without sending anything to your chat. Customize the prompt in ~/.config/sheprd/chat-prompts/space-name.md.
 settings-chat-message-effects = Message effects
 settings-chat-message-effects-description = Play bubble and screen effects in agent replies. Turn off to show invisible ink as ordinary text and hide replay links.
+settings-chat-sleep-after = Freeze idle agents after
+settings-chat-sleep-after-description = Minutes without activity from you or the agent before its process stops to free memory. Opening the chat starts it again where it left off. 0 never freezes. Works for Claude and Codex chats running on Linux.
 settings-chat-wizz-shake = Wizz shake
 settings-chat-wizz-shake-description = How far a chat shakes when an agent's reply asks for your attention with ::wizz. At 0 the chat stays still and only dims briefly.
 settings-chat-agent-modals = Persistent window modals

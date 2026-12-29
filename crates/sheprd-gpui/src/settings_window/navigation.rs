@@ -619,6 +619,9 @@ impl SettingsWindow {
         if self.section == Section::Voice {
             self.dismiss_voice_sheet(cx);
         }
+        if self.section == Section::RemoteControl {
+            self.close_webhooks_how(cx);
+        }
         self.section = section;
         #[cfg(feature = "mcp")]
         self.close_gateway_server(cx);

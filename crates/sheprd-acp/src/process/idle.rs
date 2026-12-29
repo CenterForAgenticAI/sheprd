@@ -46,7 +46,9 @@ fn only_helpers(pid: u32, root: &Path) -> Option<bool> {
                     .read_to_end(&mut args)
                     .ok()?;
                 let arg = args.split(|b| *b == 0).nth(1)?;
-                let helper = match exe.file_name()?.to_str()? {
+                // An app update replaces the file under a running helper.
+                let name = exe.file_name()?.to_str()?;
+                let helper = match name.strip_suffix(" (deleted)").unwrap_or(name) {
                     "sheprd-acp" => matches!(
                         std::str::from_utf8(arg).ok()?,
                         crate::thread_mcp::COMMAND | crate::rail_mcp::COMMAND

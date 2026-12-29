@@ -796,7 +796,27 @@ fn standalone_codex_commands_keep_drafts_and_attachments(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn busy_commands_wait_and_escape_keeps_the_turn_and_draft(cx: &mut TestAppContext) {
+fn a_command_picked_while_the_agent_works_is_sent_to_wait_its_turn(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut snapshot = with_skills();
+    if let ServerMessage::Snapshot { transcript, .. } = &mut snapshot {
+        transcript.status = Status::Working;
+    }
+    let mut stream = attach_with(&view, &program, snapshot, cx);
+    cx.simulate_input("/rev");
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert_eq!(draft(&view, cx), "/review ");
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert_eq!(draft(&view, cx), "");
+    assert_eq!(next_command(&mut stream), prompt("/review "));
+}
+
+#[gpui::test]
+fn escape_closes_the_choices_and_keeps_a_busy_chats_draft(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut snapshot = with_skills();
@@ -806,8 +826,7 @@ fn busy_commands_wait_and_escape_keeps_the_turn_and_draft(cx: &mut TestAppContex
     let _stream = attach_with(&view, &program, snapshot, cx);
     cx.simulate_input("/rev");
     poll(&view, &program, cx);
-    click(cx, "chat-completion-0");
-    cx.simulate_keystrokes("enter escape");
+    cx.simulate_keystrokes("escape");
     poll(&view, &program, cx);
     assert_eq!(draft(&view, cx), "/rev");
     assert!(cx.debug_bounds("chat-completions").is_none());

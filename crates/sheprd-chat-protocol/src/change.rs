@@ -135,6 +135,14 @@ pub enum Change {
     RailTabsOn {
         on: bool,
     },
+    /// The idle agent went to sleep, or is starting again (revision 20).
+    Asleep {
+        on: bool,
+    },
+    /// A client changed the idle minutes before the agent sleeps (revision 20).
+    IdleSleep {
+        minutes: u32,
+    },
 }
 
 impl Transcript {
@@ -248,6 +256,8 @@ impl Transcript {
             Change::RailTabClose { id } => self.rail_tabs.close(id),
             Change::RailTabReopen { id } => self.rail_tabs.reopen(id)?,
             Change::RailTabsOn { on } => self.rail_tabs.on = *on,
+            Change::Asleep { on } => self.asleep = *on,
+            Change::IdleSleep { minutes } => self.idle_sleep = Some(*minutes),
         }
         Ok(())
     }

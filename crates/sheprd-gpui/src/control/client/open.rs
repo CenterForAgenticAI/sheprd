@@ -38,6 +38,31 @@ pub(super) fn open(path: &Path, context: &Context) -> crate::Result<Output> {
     }
 }
 
+/// `app start`: starts the app on this computer's desktop unless it runs.
+pub(super) fn start() -> crate::Result<Output> {
+    #[cfg(not(windows))]
+    {
+        use sheprd_client::{ScriptHost, app_host};
+        let app = std::env::current_exe()?;
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        match app_host::start(ScriptHost::Local, Some(&app), &stop)? {
+            app_host::AppState::Running => Ok(Output::message("Sheprd is running")),
+            app_host::AppState::NoDesktop
+            | app_host::AppState::Missing
+            | app_host::AppState::Stopped => Err(crate::control::Error::Rejected {
+                code: ErrorCode::Failed,
+                message: "Nobody is signed in to a desktop Sheprd could open in".into(),
+            }
+            .into()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        start_app()?;
+        Ok(Output::message("Started Sheprd"))
+    }
+}
+
 /// Starts the app with no arguments, as a plain `herdr-gpui` would, and
 /// returns once it has started. On Windows `new_command` gives it a console
 /// with no window, so `open` run from the launcher, as Explorer's entry

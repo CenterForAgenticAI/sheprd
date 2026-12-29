@@ -26,6 +26,18 @@ pub(crate) enum Source<'a> {
 }
 
 impl Source<'_> {
+    /// SSH hosts also know which branches have commits beyond the default
+    /// branch and a completed lookup that found no PR. A missing number
+    /// alone is not evidence of either.
+    pub(crate) fn reported_unopened(&self, workspace: &Workspace) -> bool {
+        let Self::Reported(Some(report)) = self else {
+            return false;
+        };
+        report.unopened.iter().any(|mark| {
+            mark.cwd == workspace.cwd && workspace.branch.as_deref() == Some(mark.branch.as_str())
+        })
+    }
+
     /// Whether `workspace`'s checkout has uncommitted changes, `None` when
     /// nothing says yet, so no surface calls an unprobed tree clean.
     pub(crate) fn of(&self, workspace: &Workspace) -> Option<bool> {
