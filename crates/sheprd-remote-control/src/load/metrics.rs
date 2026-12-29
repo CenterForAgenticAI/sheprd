@@ -183,7 +183,9 @@ impl History {
             return false;
         }
         self.minutes.truncate(self.minutes.len() - ahead);
-        while self.halves.back().is_some_and(|half| half.at > now / HALF) {
+        // The half hour of `now` was filed too early, when the clock jumped:
+        // its minutes are all kept, and file it again once it ends.
+        while self.halves.back().is_some_and(|half| half.at >= now / HALF) {
             self.halves.pop_back();
         }
         true

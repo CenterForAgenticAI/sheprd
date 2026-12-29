@@ -207,6 +207,26 @@ fn a_clock_briefly_ahead_does_not_stop_the_recording() {
 }
 
 #[test]
+fn a_half_hour_cut_short_by_a_clock_ahead_counts_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::open(dir.path());
+    let start = START / HALF * HALF;
+    run(&mut recorder, start, start + 5, sample(10, 1, 0));
+    let ahead = start + 40 * 24 * 60;
+    run(&mut recorder, ahead, ahead + 10, sample(10, 9, 0));
+    run(&mut recorder, start + 10, start + 35, sample(10, 1, 0));
+    drop(recorder);
+    let read = History::read(dir.path());
+    let kept: Vec<_> = read.halves.iter().map(|half| half.at).collect();
+    assert_eq!(kept, [start / HALF]);
+    let half = read.halves[0].agents;
+    let minutes = read.minutes.iter().filter(|m| m.at < start + HALF);
+    let seconds: u32 = minutes.map(|m| m.agents.working_seconds).sum();
+    assert_eq!((half.working, half.working_seconds), (1, seconds));
+    assert!(seconds > 20 * 60, "{seconds}");
+}
+
+#[test]
 fn a_clock_not_yet_set_keeps_the_history() {
     let dir = tempfile::tempdir().unwrap();
     let mut recorder = Recorder::open(dir.path());
