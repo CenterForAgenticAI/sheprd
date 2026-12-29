@@ -152,7 +152,7 @@ impl SheprdWindow {
                     });
                 },
             ))
-            .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
                 let mapped = {
                     let displays = cx.default_global::<LocalMachineDisplays>();
                     let Some(entry) = displays.tabs.get_mut(&id) else {
@@ -164,7 +164,7 @@ impl SheprdWindow {
                     }
                     sync_modifiers(
                         &mut entry.modifiers,
-                        event.keystroke.modifiers,
+                        down_with(&event.keystroke, window.modifiers()),
                         &mut |input| s_keydown.send_input(input),
                     );
                     let mapped = map_keystroke(&event.keystroke);
@@ -495,6 +495,15 @@ fn is_host_app_shortcut(key: &Keystroke) -> bool {
     // Keep Sheprd's Ctrl+Shift+* tab/window shortcuts on the host unless
     // the user toggles "Capture keys".
     key.modifiers.control && key.modifiers.shift
+}
+
+/// The modifiers down with a key. GPUI says that Shift is up for a key it took
+/// part in, as in `|`, but the guest makes that out of the two again.
+fn down_with(key: &Keystroke, window: Modifiers) -> Modifiers {
+    Modifiers {
+        shift: key.modifiers.shift || window.shift,
+        ..key.modifiers
+    }
 }
 
 /// Diffs modifier state and emits RFB key press/release events for Control,
