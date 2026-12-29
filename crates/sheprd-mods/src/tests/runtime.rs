@@ -36,6 +36,18 @@ fn agents() -> State {
 }
 
 #[test]
+fn main_rejects_compiled_bytecode_as_invalid_text() {
+    // Use an intact chunk that passes the source file's UTF-8 check.
+    let bytes = mlua::chunk::Compiler::new().compile("return").unwrap();
+    let source = std::str::from_utf8(&bytes).unwrap();
+    let error = load(source).unwrap_err();
+    assert!(
+        matches!(error, Error::Lua(mlua::Error::SyntaxError { .. })),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn messages_update_the_state_views_read() {
     let mut demo = load(COUNTER).unwrap();
     assert_eq!(demo.topics(), [Topic::Agents]);
