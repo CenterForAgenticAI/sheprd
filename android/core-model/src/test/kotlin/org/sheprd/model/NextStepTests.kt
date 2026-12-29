@@ -25,6 +25,17 @@ class NextStepTests {
         assertEquals("Test\nReview\nCommit\nPush", NextStep.Draft(7).add(rows).text)
     }
 
+    @Test
+    fun theQuickScanAgreesWithTheParserAroundBubbles() {
+        for ((text, steps) in listOf(
+            ":::slam ```text\n::next Example\n```\n:::\n::next Real" to listOf("Real"),
+            ":::slam Done\n::next Inside\n:::\n::next After" to listOf("Inside", "After"),
+        )) {
+            assertEquals(steps, AgentMessage.parse(text).nextSteps)
+            assertEquals(steps, NextStep.steps(text))
+        }
+    }
+
     private fun visibleText(message: AgentMessage): String = message.parts.joinToString("\n") { part ->
         when (part) {
             is AgentMessage.Part.Markdown -> part.blocks.joinToString("\n") { it.toString() }

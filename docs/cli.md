@@ -827,7 +827,8 @@ open "$HOME/Applications/Sheprd Host Sharing.app"
    do not give it a key. When upgrading from a plain HTTP preview, remove the
    old URL and revoke its keys before creating replacements.
 2. Name each agent locally and create a separate key for it (up to eight).
-   **Ask every session** and **View main display** are the defaults.
+   **Ask every session** and **View main display** are the defaults. The
+   helper keeps the access you chose last until you close it.
    **Trust for one hour** allows reconnections without approval for an hour
    after starting sharing. Both modes use temporary keys.
    **Until revoked** saves that agent’s access across launches. For example,
@@ -889,7 +890,9 @@ After `host_request` it has three tools:
 **Stop sharing** disconnects everyone and discards all temporary keys.
 Use the red menu bar control or the selected iPhone. Detected local input
 during an active session that views or controls the display also stops
-sharing, as do locking the Mac, sleep and closing the window. The VM broker is independent. Relaunching the helper
+sharing, as do locking the Mac, sleep and closing the window. When you
+allow a session that only views on this Mac, moving the pointer does not
+count for the first five seconds. The VM broker is independent. Relaunching the helper
 leaves sharing off until you confirm **Start sharing** on the Mac. That
 enables all listed keys again, including saved agents.
 

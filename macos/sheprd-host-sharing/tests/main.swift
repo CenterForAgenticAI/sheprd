@@ -105,21 +105,37 @@ windows.add(Grant(id: trusted.token, label: "Operator", approval: .hour, access:
 windows.add(Grant(id: observer.token, label: "Observer", approval: .permanent, access: .view))
 precondition(Set(windows.grants.values.map(\.bridgeScope)) == ["temporary-apps:reader", "temporary-control:trusted", "view:observer"])
 windows.begin(now: 0)
-precondition(!windows.endsOnLocalInput)
+precondition(!windows.endsOnLocalInput(moved: false, now: 0))
 precondition(windows.request(reader, now: 1) == .active)
 let told = windows.phoneSession(now: 2)
 precondition(told?["access"] as? String == "apps" && told?["control"] == nil)
-precondition(windows.authorize(reader, for: .apps, now: 2) && !windows.endsOnLocalInput)
+precondition(windows.authorize(reader, for: .apps, now: 2) && !windows.endsOnLocalInput(moved: false, now: 2))
 precondition(!windows.authorize(reader, for: .view, now: 3) && !windows.authorize(reader, for: .control, now: 3))
 windows.release(reader)
 for who in [trusted, observer] {
     precondition(windows.request(who, now: 4) == .active)
     let told = windows.phoneSession(now: 5)
     precondition(told?["control"] as? Bool == (who == trusted) && told?["access"] == nil)
-    precondition(!windows.authorize(who, for: .apps, now: 5) && windows.endsOnLocalInput)
+    precondition(!windows.authorize(who, for: .apps, now: 5) && windows.endsOnLocalInput(moved: true, now: 5))
     windows.release(who)
 }
 print("App window keys see no display and send no input, and survive local typing.")
+
+for (access, stays) in [(Grant.Access.view, true), (.control, false)] {
+    var allowed = SharingPolicy()
+    allowed.add(Grant(id: ask.token, label: "Reviewer", approval: .ask, access: access))
+    allowed.begin(now: 0)
+    precondition(allowed.request(ask, now: 1) == .pending)
+    allowed.decide(ask, allow: true, here: true, now: 2)
+    precondition(allowed.endsOnLocalInput(moved: true, now: 6) != stays)
+    precondition(allowed.endsOnLocalInput(moved: false, now: 6) && allowed.endsOnLocalInput(moved: true, now: 7))
+    // Allowed from the phone, whoever moves the pointer here did not allow it.
+    allowed.release(ask)
+    precondition(allowed.request(ask, now: 3) == .pending)
+    precondition(allowed.review(allowed.requestID, allow: true, now: 3) == ask)
+    precondition(allowed.endsOnLocalInput(moved: true, now: 4))
+}
+print("Moving off the Allow button keeps a viewer, and nothing else does.")
 
 precondition(AppRules.shown("  \n", limit: 5) == nil && AppRules.shown(nil, limit: 5) == nil)
 precondition(AppRules.shown(" abc ", limit: 3) == "abc" && AppRules.shown("abcdef", limit: 3) == "abc…")
