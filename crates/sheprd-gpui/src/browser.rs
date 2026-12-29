@@ -195,6 +195,7 @@ impl WebUrl {
     pub(crate) fn sign_in_script(&self) -> String {
         let address = serde_json::Value::from(self.as_str());
         format!(
+            // i18n: data
             "((to) => {{ const same = location.href.split('#')[0] === to.split('#')[0]; \
              location.replace(to); if (same) location.reload(); }})({address});"
         )
