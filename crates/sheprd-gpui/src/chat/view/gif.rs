@@ -208,5 +208,4 @@ impl RenderOnce for Gif {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests;
