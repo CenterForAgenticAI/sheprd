@@ -25,7 +25,6 @@ use super::{
         ChatEvent, ChatWorkerHandle, REBOOT_CONTINUE_MARKER, SESSION_OPEN_TIMEOUT,
         SessionOpenOutcome, SpawnChatSpec, build_handoff_fallback,
     },
-    pty::HolderEvent,
     recovery_queue,
     server::{SharedDaemon, ShutdownSignal, now_unix_ms},
 };
@@ -161,12 +160,11 @@ pub(crate) fn build_reboot_continue_prompt(
 pub(crate) fn run_startup_revival(
     daemon: Arc<SharedDaemon>,
     config: RevivalConfig,
-    previous_shutdown_kind: ShutdownKind,
-    holder_events: Sender<HolderEvent>,
-    chat_events: Sender<ChatEvent>,
+    same_boot_chats: Vec<ChatRecord>,
+    other_boot_chats: Vec<ChatRecord>,
 ) {
     let current_boot = daemon.boot_id.clone();
-    let (same_boot_terms, other_boot_terms, same_boot_chats, other_boot_chats) = {
+    let (same_boot_terms, other_boot_terms) = {
         let state = daemon.lock_state();
         let same_t = state
             .store
@@ -176,22 +174,22 @@ pub(crate) fn run_startup_revival(
             .store
             .terminals_from_other_boot(&current_boot)
             .unwrap_or_default();
-        let same_c = state.store.chats_on_boot(&current_boot).unwrap_or_default();
-        let other_c = state
-            .store
-            .chats_from_other_boot(&current_boot)
-            .unwrap_or_default();
-        (same_t, other_t, same_c, other_c)
+        (same_t, other_t)
     };
 
     // Phase 1: Same-boot reattachment (synchronous, fast, zero disruption).
-    reattach_same_boot_terminals(&daemon, &same_boot_terms, &current_boot, &holder_events);
+    reattach_same_boot_terminals(
+        &daemon,
+        &same_boot_terms,
+        &current_boot,
+        &daemon.holder_events_tx,
+    );
     reattach_same_boot_chats(
         &daemon,
         &same_boot_chats,
         &config,
-        previous_shutdown_kind,
-        &chat_events,
+        daemon.previous_shutdown_kind,
+        &daemon.chat_events_tx,
     );
 
     // Phase 2: Different-boot eager revival.
@@ -221,7 +219,7 @@ pub(crate) fn run_startup_revival(
         other_boot_terms,
         &current_boot,
         config.max_concurrent_spawns.max(1),
-        &holder_events,
+        &daemon.holder_events_tx,
         &progress,
     );
 
@@ -230,8 +228,8 @@ pub(crate) fn run_startup_revival(
         other_boot_chats,
         &current_boot,
         &config,
-        previous_shutdown_kind,
-        &chat_events,
+        daemon.previous_shutdown_kind,
+        &daemon.chat_events_tx,
         &progress,
     );
 }
