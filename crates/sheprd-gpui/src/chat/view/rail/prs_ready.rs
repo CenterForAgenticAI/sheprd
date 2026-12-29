@@ -43,7 +43,8 @@ impl SheprdWindow {
     /// shows the agent getting it ready.
     pub(super) fn prs_ready_runs(&self, chat: &ChatPane, pr: &PullRequest) -> bool {
         let now = Instant::now();
-        pr.state == State::Open
+        !chat.session.transcript().read_only
+            && pr.state == State::Open
             && chat.prs_ready(now) == Some(Ready::On)
             && chat.prs_ready_covers(&pr.url, now)
     }
@@ -57,6 +58,7 @@ impl SheprdWindow {
         let on = chat.prs_ready(now) == Some(Ready::On)
             || Ready::of(&chat.session.transcript().rail_panels) == Some(Ready::On);
         id == PANEL_ID
+            && !chat.session.transcript().read_only
             && on
             && !super::is_hidden(
                 &self.chat_rail_hidden,

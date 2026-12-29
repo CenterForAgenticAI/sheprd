@@ -148,8 +148,8 @@ impl SheprdWindow {
         let transcript = pane.session.transcript();
         let unsent = unsent(&transcript.queued);
         let cancels = prs_ready::holds_turn(transcript);
-        // The turn goes on with what else the person asked for, so it hears
-        // now. Without steering this would stop it, so it hears after it.
+        // Only the session knows whether this turn can still take a steer.
+        // The stop notice must wait if doing so would interrupt other work.
         let steers = !cancels
             && transcript.turn.is_some()
             && transcript
@@ -168,7 +168,7 @@ impl SheprdWindow {
             && let Some(id) = self.send_rail_prompt(pane_id, prs_ready::STOPPED, cx)
             && steers
         {
-            self.chat_send(pane_id, Command::SendNow { id }, cx);
+            self.chat_send(pane_id, Command::SteerIfReady { id }, cx);
         }
     }
 }

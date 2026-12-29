@@ -44,13 +44,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.answer_creator(message);
         // One that cannot go into the turn stays queued behind it: another
         // agent's words never stop what the person may be waiting for.
-        if self.steers_now()
-            && !self.waits_for_plan()
-            && !self.transcript.is_blocked()
-            && self.transcript.queued.iter().any(|row| row.id == id)
-        {
-            let _ = self.send_now(CommandId::random(), id);
-        }
+        let _ = self.steer_if_ready(CommandId::random(), id);
         Ok(())
     }
 

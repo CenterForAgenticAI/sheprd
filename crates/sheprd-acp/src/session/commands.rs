@@ -219,6 +219,7 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id: target } => self.unqueue(id, target),
             Command::SendNow { id: target } => self.send_now(id, target),
+            Command::SteerIfReady { id: target } => self.steer_if_ready(id, target),
             Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {

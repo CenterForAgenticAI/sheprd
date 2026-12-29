@@ -90,6 +90,16 @@ fn show(
     stream
 }
 
+fn toggle_pull_requests(
+    view: &Entity<SheprdWindow>,
+    program: &Program,
+    cx: &mut VisualTestContext,
+) {
+    let index = RailSection::PullRequests.index();
+    let header = Box::leak(format!("chat-rail-section-{index}").into_boxed_str());
+    click(view, program, header, cx);
+}
+
 fn click(
     view: &Entity<SheprdWindow>,
     program: &Program,
@@ -116,6 +126,7 @@ fn sent(stream: &mut Peer, count: usize) -> Vec<(CommandId, Command)> {
                     | Command::Cancel
                     | Command::Unqueue { .. }
                     | Command::SendNow { .. }
+                    | Command::SteerIfReady { .. }
             )
         })
         .take(count)
@@ -197,9 +208,7 @@ fn the_card_replaces_the_panel_and_stop_works_folded(cx: &mut TestAppContext) {
         assert!(!view.prs_ready_card_shows(chat, "tests"));
     });
 
-    let index = RailSection::PullRequests.index();
-    let header: &'static str = Box::leak(format!("chat-rail-section-{index}").into_boxed_str());
-    click(&view, &program, header, cx);
+    toggle_pull_requests(&view, &program, cx);
     wait_until(|| {
         poll(&view, &program, cx);
         cx.debug_bounds(STOP).is_none()
@@ -332,7 +341,7 @@ fn stop_reaches_an_agent_busy_with_other_work_at_once(cx: &mut TestAppContext) {
     let [
         _,
         (told, Command::Prompt { text, .. }),
-        (_, Command::SendNow { id }),
+        (_, Command::SteerIfReady { id }),
     ] = &commands[..]
     else {
         panic!("{commands:?}");
@@ -370,7 +379,7 @@ fn withdrawing_a_queued_start_still_stops_an_agent_told_before(cx: &mut TestAppC
             _,
             (_, Command::Unqueue { id }),
             (_, Command::Prompt { text, .. }),
-            (_, Command::SendNow { .. }),
+            (_, Command::SteerIfReady { .. }),
         ] if *id == queued.id && text == STOPPED),
         "{commands:?}"
     );
@@ -394,6 +403,22 @@ fn a_start_that_never_reached_the_agent_is_only_withdrawn(cx: &mut TestAppContex
         matches!(&commands[..], [_, (_, Command::Unqueue { .. })]),
         "{commands:?}"
     );
+}
+
+#[gpui::test]
+fn a_read_only_chat_keeps_the_live_panel_during_a_move(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let other = "https://github.com/sheprd-labs/herdr-gpui/pull/9";
+    let mut transcript = chat(vec![panel(State::On, &[OWN, other])]);
+    transcript.read_only = true;
+    let pr = crate::pull_request::ci_fixture().unwrap();
+    let _stream = show(&view, &program, transcript, pr, cx);
+    assert!(cx.debug_bounds(CARD).is_none());
+    assert!(cx.debug_bounds("chat-rail-panel-prs-ready").is_some());
+    toggle_pull_requests(&view, &program, cx);
+    assert!(cx.debug_bounds(STOP_FOLDED).is_none());
+    assert!(cx.debug_bounds("chat-rail-panel-prs-ready").is_some());
 }
 
 #[gpui::test]

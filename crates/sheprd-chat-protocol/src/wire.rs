@@ -246,6 +246,12 @@ pub enum Command {
     SendNow {
         id: CommandId,
     },
+    /// Try to steer a queued prompt into the current turn. Leave it queued
+    /// if that is not possible. A distinct command keeps older programs
+    /// from falling back to the interrupting behavior of `SendNow`.
+    SteerIfReady {
+        id: CommandId,
+    },
     /// Answers permission requests with their allow option from now on,
     /// including those waiting, or goes back to asking.
     SetAutoAccept {
