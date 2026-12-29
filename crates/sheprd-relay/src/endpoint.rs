@@ -354,6 +354,11 @@ pub struct Info {
     /// them on the way ([`crate::hooks`]).
     #[serde(default)]
     pub webhooks: bool,
+    /// This relay tells a listener that asks of dials it refused for keys
+    /// the listener did not name ([`crate::wire::Message::Refusals`]), over
+    /// QUIC. A relay without it closes a listener that asks.
+    #[serde(default)]
+    pub refusal_notices: bool,
     /// Where this relay's web shares are reached, when it offers them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<WebInfo>,

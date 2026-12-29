@@ -139,6 +139,7 @@ pub fn apply(hub: &Arc<Hub>, registration: &Registration, message: Message) -> S
             }
         }
         Message::Web(on) => registration.set_web(on),
+        Message::Refusals(on) => registration.set_refusals(on),
         Message::AcmeTxt(value) => registration.set_acme(value),
     }
 }
