@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatLink
+import org.sheprd.model.Computer
 import org.sheprd.model.LiveActivityStyle
 import org.sheprd.model.NextStep
 import org.sheprd.model.PermissionKind
@@ -117,15 +118,10 @@ object SheprdNotifications {
                 ?: "${focus.workspace.cwd} (${focus.workspace.branch ?: "detached"}) · ${lastText.orEmpty()}"
         }
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse(ChatLink(focus.computer.fingerprint.hex.take(16), focus.computer.name, focus.chat.pane).toUriString())
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
         val openPending = PendingIntent.getActivity(
             context,
             focus.key.hashCode(),
-            openIntent,
+            openAlertIntent(context, ChatLink.forChat(focus.computer, focus.chat.pane)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -177,13 +173,7 @@ object SheprdNotifications {
                 .filter { it.kind != PermissionKind.ALLOW_ALWAYS }
                 .take(3)
                 .forEachIndexed { idx, opt ->
-                    val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-                        action = ACTION_ANSWER
-                        putExtra(EXTRA_DEVICE, focus.computer.device)
-                        putExtra(EXTRA_PANE, focus.chat.pane)
-                        putExtra(EXTRA_PERMISSION_ID, question.id)
-                        putExtra(EXTRA_OPTION_ID, opt.id)
-                    }
+                    val actionIntent = answerIntent(context, focus.computer.device, focus.chat.pane, question.id, opt.id)
                     val pi = PendingIntent.getBroadcast(
                         context,
                         (focus.key.hashCode() * 31) + idx,
@@ -197,6 +187,7 @@ object SheprdNotifications {
             val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY).setLabel("Reply to $agentName").build()
             val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = ACTION_REPLY
+                data = actionUri("reply", focus.computer.device, focus.chat.pane)
                 putExtra(EXTRA_DEVICE, focus.computer.device)
                 putExtra(EXTRA_PANE, focus.chat.pane)
             }
@@ -256,12 +247,12 @@ object SheprdNotifications {
     /** Shows a decrypted sealed alert arriving via FCM + push relay. */
     fun postSealedAlert(
         context: Context,
-        deviceId: String,
-        computerName: String,
-        computerFingerprintShort: String,
+        computer: Computer,
         alert: SealedAlert,
         liveStyle: LiveActivityStyle,
     ) {
+        val deviceId = computer.device
+        val computerName = computer.name
         if (!hasPermission(context)) return
         createChannels(context)
         val isPrivate = liveStyle == LiveActivityStyle.PRIVATE
@@ -293,18 +284,12 @@ object SheprdNotifications {
         }
         val shownBody = NextStep.notificationBody(body, suggestions)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            if (kind != SealedAlert.Kind.TEST) {
-                data = Uri.parse(ChatLink(computerFingerprintShort, computerName, alert.pane).toUriString())
-            }
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val link = if (kind == SealedAlert.Kind.TEST) null else ChatLink.forChat(computer, alert.pane)
         val notifId = alertNotificationId(deviceId, alert.pane)
         val openPending = PendingIntent.getActivity(
             context,
             notifId,
-            openIntent,
+            openAlertIntent(context, link),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -330,13 +315,7 @@ object SheprdNotifications {
                 .filter { it.kind != PermissionKind.ALLOW_ALWAYS && it.kind != PermissionKind.REJECT_ALWAYS }
                 .take(3)
                 .forEachIndexed { idx, opt ->
-                    val actionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
-                        action = ACTION_ANSWER
-                        putExtra(EXTRA_DEVICE, deviceId)
-                        putExtra(EXTRA_PANE, alert.pane)
-                        putExtra(EXTRA_PERMISSION_ID, perm.id)
-                        putExtra(EXTRA_OPTION_ID, opt.id)
-                    }
+                    val actionIntent = answerIntent(context, deviceId, alert.pane, perm.id, opt.id)
                     val pi = PendingIntent.getBroadcast(
                         context,
                         (notifId * 31) + idx,
@@ -350,6 +329,7 @@ object SheprdNotifications {
             val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY).setLabel("Next prompt").build()
             val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = ACTION_REPLY
+                data = actionUri("reply", deviceId, alert.pane)
                 putExtra(EXTRA_DEVICE, deviceId)
                 putExtra(EXTRA_PANE, alert.pane)
             }
@@ -380,7 +360,8 @@ object SheprdNotifications {
         }
 
         try {
-            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+            NotificationManagerCompat.from(context).notify(actionUri("chat", deviceId, alert.pane).toString(), notifId, builder.build())
+            if (link != null) cancelLegacyAlert(context, computer, alert.pane, notifId)
         } catch (_: SecurityException) {
         }
     }
@@ -399,7 +380,7 @@ object SheprdNotifications {
             // Android tells PendingIntents apart by request code, action, and data, never
             // extras: naming the chat and suggestion here keeps one chat's button from
             // being re-pointed at another's when their request codes meet.
-            data = nextActionUri(deviceId, pane, index)
+            data = actionUri("next", deviceId, pane, index)
             putExtra(EXTRA_DEVICE, deviceId)
             putExtra(EXTRA_PANE, pane)
             putExtra(EXTRA_NEXT_TEXT, text)
@@ -410,7 +391,8 @@ object SheprdNotifications {
             context,
             requestCode,
             nextIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            // A replacement turn may offer different text in the same slot.
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Action.Builder(0, NextStep.actionTitle(text, index), nextPi)
             .setAuthenticationRequired(true)
@@ -434,16 +416,51 @@ object SheprdNotifications {
         }
     }
 
-    /** Clears notifications for a chat when a sealed `clear` push arrives. */
-    fun cancelChatAlert(context: Context, deviceId: String, pane: String) {
-        NotificationManagerCompat.from(context).cancel(alertNotificationId(deviceId, pane))
+    private fun openAlertIntent(context: Context, link: ChatLink?) =
+        Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            if (link != null) data = Uri.parse(link.toUriString())
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+    fun cancelChatAlert(context: Context, computer: Computer, pane: String) {
+        val id = alertNotificationId(computer.device, pane)
+        NotificationManagerCompat.from(context).cancel(actionUri("chat", computer.device, pane).toString(), id)
+        cancelLegacyAlert(context, computer, pane, id)
     }
 
-    /** The identity of chat [pane]'s suggestion [index] button, unique per device and pane. */
-    internal fun nextActionUri(deviceId: String, pane: String, index: Int): Uri =
+    // Before tagged notifications, two chats could share a numeric ID. Only retire
+    // the old alert if its actual tap intent matches the pre-upgrade chat link.
+    private fun cancelLegacyAlert(context: Context, computer: Computer, pane: String, id: Int) {
+        val link = ChatLink(computer.fingerprint.hex.take(16), computer.name, pane)
+        val tap = PendingIntent.getActivity(
+            context, id, openAlertIntent(context, link),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        ) ?: return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.activeNotifications.any { it.tag == null && it.id == id && it.notification.contentIntent == tap }) {
+            manager.cancel(id)
+        }
+    }
+
+    /** A replacement question can put a different decision in the same button slot.
+     * Keep already displayed buttons bound to their original permission and option. */
+    private fun answerIntent(context: Context, device: String, pane: String, permission: Long, option: String) =
+        Intent(context, NotificationActionReceiver::class.java).apply {
+            action = ACTION_ANSWER
+            data = actionUri("answer", device, pane).buildUpon()
+                .appendPath(permission.toString()).appendPath(option).build()
+            putExtra(EXTRA_DEVICE, device)
+            putExtra(EXTRA_PANE, pane)
+            putExtra(EXTRA_PERMISSION_ID, permission)
+            putExtra(EXTRA_OPTION_ID, option)
+        }
+
+    /** Extras alone cannot distinguish PendingIntents when request codes collide. */
+    private fun actionUri(action: String, deviceId: String, pane: String, index: Int = 0): Uri =
         Uri.Builder()
             .scheme("sheprd-action")
-            .authority("next")
+            .authority(action)
             .appendPath(deviceId)
             .appendPath(pane)
             .appendPath(index.toString())
