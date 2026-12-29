@@ -42,3 +42,38 @@ fn tab_and_ctrl_n_reach_the_terminal_rather_than_the_window() {
 fn tab_still_moves_focus_outside_sheprds_regions() {
     assert_eq!(bound(&keymap(), "tab", &["Root", "MoonframeApp"]), 1);
 }
+
+#[gpui::test]
+#[allow(clippy::unwrap_used)]
+fn a_saved_ctrl_n_command_wins_over_the_terminal_fallback(cx: &mut gpui::TestAppContext) {
+    use crate::{Command, actions::RunCommand, app::InitialAppearance, keymap::Binding};
+
+    cx.update(|cx| {
+        let mut appearance = InitialAppearance::default();
+        appearance.config.keybindings = crate::keymap::Keymap::with_overrides(
+            &[("new_tab".into(), Binding::One("ctrl-n".into()))].into(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        cx.set_global(appearance);
+        // Moonframe installs New Window, then host() adds its fallback
+        // before Host::new installs Sheprd's configured commands.
+        cx.bind_keys([KeyBinding::new("ctrl-n", NextControl, Some("MoonframeApp"))]);
+        cx.bind_keys(terminal_keys());
+        crate::bind_keys(cx);
+
+        let stack = ["Root", "MoonframeApp", TERMINAL_CONTEXT]
+            .map(|context| KeyContext::parse(context).unwrap());
+        let input = [Keystroke::parse("ctrl-n").unwrap()];
+        let (bindings, pending) = cx
+            .key_bindings()
+            .borrow()
+            .bindings_for_input(&input, &stack);
+        assert!(!pending);
+        assert_eq!(bindings.len(), 1);
+        assert!(bindings[0].action().partial_eq(&RunCommand {
+            command: Command::Tab
+        }));
+    });
+}
