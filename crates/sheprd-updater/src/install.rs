@@ -122,8 +122,12 @@ pub(super) fn output(command: &mut Command, cancel: &AtomicBool) -> Result<Strin
         let sender = sender.clone();
         thread::spawn(move || {
             let mut bytes = Vec::new();
-            let result = pipe.take(65537).read_to_end(&mut bytes).map(|_| bytes);
+            let mut pipe = pipe.take(65537);
+            let result = pipe.read_to_end(&mut bytes).map(|_| bytes);
+            // Sent before the pipe closes, which can end the program: its exit
+            // is then never seen without the output that led to it.
             let _ = sender.send(result);
+            drop(pipe);
         });
     }
     drop(sender);
@@ -136,6 +140,8 @@ pub(super) fn output(command: &mut Command, cancel: &AtomicBool) -> Result<Strin
             if start.elapsed() > Duration::from_secs(30) {
                 break Err(Error::ValidationTimeout);
             }
+            // Before the output, for the same reason.
+            let exited = child.try_wait().map_err(io)?;
             while let Ok(result) = receiver.try_recv() {
                 let part = result.map_err(io)?;
                 if bytes.len() + part.len() > 65536 {
@@ -144,7 +150,7 @@ pub(super) fn output(command: &mut Command, cancel: &AtomicBool) -> Result<Strin
                 bytes.extend_from_slice(&part);
                 received += 1;
             }
-            match child.try_wait().map_err(io)? {
+            match exited {
                 Some(status) if !status.success() => {
                     break Err(Error::ValidationFailed(status));
                 }
