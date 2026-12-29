@@ -50,6 +50,7 @@ fn unrelated_program_in_the_owned_checkout_prevents_any_kill() {
         name: "a",
         model: None,
         prompt: None,
+        pi_program: None,
     };
     assert!(matches!(
         owned_agent::end(
@@ -84,6 +85,7 @@ fn absence_finishes_known_terminals_but_never_guesses_an_unacknowledged_launch()
         name: "a",
         model: None,
         prompt: None,
+        pi_program: None,
     };
     let owner = Owner {
         key: "sheprd.fanout.lane",

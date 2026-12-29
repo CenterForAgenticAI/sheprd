@@ -38,10 +38,15 @@ impl SheprdWindow {
         if matches!(self.worktree_destination(), Some(Destination::Sandbox(_))) {
             return Some(fl!("worktree-prompt-elsewhere"));
         }
-        if !matches!(self.worktree_backend(), Backend::HERDR | Backend::CORE) {
+        let backend = self.worktree_backend();
+        if !matches!(backend, Backend::HERDR | Backend::CORE) {
             return Some(fl!("worktree-prompt-backend"));
         }
-        match self.menu.worktree_agent().map(|picker| picker.chosen) {
+        match self
+            .menu
+            .worktree_agent()
+            .map(|picker| picker.chosen_on(backend))
+        {
             None => Some(fl!("worktree-prompt-no-agent")),
             Some(Landing::Terminal) => Some(fl!("worktree-prompt-shell")),
             Some(Landing::Agent(_) | Landing::Chat(_)) => None,

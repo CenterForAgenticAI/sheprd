@@ -91,10 +91,13 @@ impl SheprdWindow {
         backend: Option<Backend>,
         host: &Host,
     ) -> crate::Result<Option<Launch>> {
-        if !matches!(backend, Some(Backend::Terminal(_))) {
+        let Some(backend @ Backend::Terminal(_)) = backend else {
             return Ok(None);
-        }
-        let launch = self.menu.worktree_agent().map(Launch::new);
+        };
+        let launch = self
+            .menu
+            .worktree_agent()
+            .map(|picker| Launch::new(picker, backend));
         if launch.as_ref().is_some_and(|launch| &launch.host != host) {
             return Err(crate::Error::StaleWorkspace);
         }

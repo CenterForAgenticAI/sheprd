@@ -48,6 +48,17 @@ pub(crate) fn programs(selection: Option<PiProgram>) -> Vec<&'static str> {
     programs
 }
 
+/// The program of [`programs`] that starts: the first one on `path`.
+pub(crate) fn installed(
+    selection: Option<PiProgram>,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<PiProgram> {
+    programs(selection)
+        .into_iter()
+        .find(|program| crate::agents::find_program(program, path).is_some())
+        .and_then(PiProgram::from_name)
+}
+
 /// Writes the extension Sheprd's chats load into pi, returning its path.
 pub(crate) fn extension() -> Option<std::path::PathBuf> {
     extension::install()
