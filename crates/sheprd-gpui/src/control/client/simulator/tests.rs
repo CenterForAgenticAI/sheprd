@@ -44,9 +44,19 @@ fn serve(host: &Host, device: &Device) -> crate::Result<(Served, bool)> {
         .map(|(served, fresh, ())| (served, fresh))
 }
 
-/// Serves a page as serve-sim does, on the port it was given.
+/// Serves a page as serve-sim does, on the port it was given. Not Python's
+/// own `http.server`, which looks up this computer's name as it starts: that
+/// can take longer than a test may on a Mac.
 const SERVES: &str = r#"echo "$@" >> "$(dirname "$0")/calls"
-cd "$(dirname "$0")" && python3 -m http.server "$7" --bind "$5""#;
+python3 -c '
+import socket, sys
+server = socket.create_server((sys.argv[1], int(sys.argv[2])))
+while True:
+    client, _ = server.accept()
+    if client.recv(4096):
+        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+    client.close()
+' "$5" "$7""#;
 
 #[test]
 fn listing_keeps_ios_devices_and_puts_running_ones_first() {
