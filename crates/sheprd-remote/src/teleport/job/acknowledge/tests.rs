@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_client::herdr::Program;
 
 #[test]
 fn an_agent_process_or_a_different_conversation_is_not_arrival() {
@@ -8,7 +9,13 @@ fn an_agent_process_or_a_different_conversation_is_not_arrival() {
         } else {
             "session-1"
         };
-        let expected = Resume::new(agent, reference.into());
+        let expected = Resume::new(
+            AgentRun {
+                agent,
+                program: Program::Other(agent.binary()),
+            },
+            reference.into(),
+        );
         assert!(!expected.matches(None));
         let session = AgentSession {
             agent: agent.name().into(),

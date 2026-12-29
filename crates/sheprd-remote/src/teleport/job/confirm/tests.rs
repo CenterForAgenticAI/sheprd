@@ -1,6 +1,6 @@
 use super::*;
 use crate::teleport::{
-    launch::AgentKind,
+    launch::{AgentKind, AgentRun, Program},
     snapshot::{AgentSession, SessionKind},
 };
 
@@ -11,7 +11,10 @@ fn reviewed_session_flags_directory_and_provenance_must_still_match() {
             binding: None,
             pane_id: "pane".into(),
             cwd: Some("/checkout".into()),
-            action: Action::Resume(agent),
+            action: Action::Resume(AgentRun {
+                agent,
+                program: Program::Other(agent.binary()),
+            }),
             work: Work::Session {
                 agent,
                 session: AgentSession {
@@ -21,6 +24,7 @@ fn reviewed_session_flags_directory_and_provenance_must_still_match() {
                     value: "session-1".into(),
                 },
                 flags: vec!["--model=selected".into()],
+                program: Program::Other(agent.binary()),
             },
         };
         assert!(unchanged(&expected, &expected.work, Some("/checkout")).is_ok());
@@ -32,6 +36,7 @@ fn reviewed_session_flags_directory_and_provenance_must_still_match() {
             agent,
             session,
             flags,
+            program,
         } = &expected.work
         else {
             unreachable!()
@@ -44,11 +49,13 @@ fn reviewed_session_flags_directory_and_provenance_must_still_match() {
                 agent: *agent,
                 session: changed,
                 flags: flags.clone(),
+                program: *program,
             },
             Work::Session {
                 agent: *agent,
                 session: session.clone(),
                 flags: Vec::new(),
+                program: *program,
             },
         ] {
             assert!(matches!(

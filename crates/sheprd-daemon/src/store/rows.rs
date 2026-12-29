@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::Row;
 use sheprd_backend::{ResumeCommand, TerminalId};
-use sheprd_chat_protocol::{Agent, EndpointId, thread::ThreadId};
+use sheprd_chat_protocol::{Agent, EndpointId, PiProgram, thread::ThreadId};
 
 use crate::{
     Error, Result,
@@ -19,7 +19,7 @@ pub(super) const TERMINAL_COLUMNS: &str = "id, workspace_id, label, cwd, argv_js
 pub(super) const CHAT_COLUMNS: &str = "thread_id, endpoint_id, workspace_id, cwd, agent, \
     adapter, session_id, title, run_state, blocked_reason, last_tool, auto_continue, \
     auto_resume_turn_id, auto_resume_count, queued_prompts_json, last_boot_id, worker_pid, \
-    archived, updated_at";
+    archived, updated_at, pi_program";
 
 pub(super) struct RawTerminalRow {
     id: String,
@@ -151,6 +151,7 @@ pub(super) struct RawChatRow {
     worker_pid: Option<i64>,
     archived: i64,
     updated_at: i64,
+    pi_program: Option<String>,
 }
 
 impl RawChatRow {
@@ -175,6 +176,7 @@ impl RawChatRow {
             worker_pid: row.get(16)?,
             archived: row.get(17)?,
             updated_at: row.get(18)?,
+            pi_program: row.get(19)?,
         })
     }
 
@@ -216,6 +218,7 @@ impl RawChatRow {
             workspace_id: self.workspace_id,
             cwd: self.cwd,
             agent,
+            pi_program: self.pi_program.as_deref().and_then(PiProgram::from_name),
             adapter,
             session_id: self.session_id,
             title: self.title,

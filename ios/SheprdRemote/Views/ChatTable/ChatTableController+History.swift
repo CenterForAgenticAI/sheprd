@@ -2,6 +2,20 @@ import SheprdRemoteCore
 import SwiftUI
 
 extension ChatTableController {
+    /// Tells the title what the chat was started with. `transcript` is the
+    /// one shown, with any earlier messages loaded.
+    func updateFirstPrompt(in transcript: Transcript, resolve: (String, Bool) -> (pinned: String, full: String)) {
+        guard let first = store.firstPrompt else {
+            chrome?.updateFirst(prompt: nil, loaded: false)
+            return
+        }
+        let text = resolve(first.text, transcript.brief(first.id) != nil)
+        chrome?.updateFirst(
+            prompt: ChatTitle.Prompt(id: first.id, line: text.pinned, full: text.full),
+            loaded: transcript.entries.contains { $0.id == first.id }
+        )
+    }
+
     @ViewBuilder
     func historyButton(promptsOnly: Bool) -> some View {
         let state = promptsOnly ? store.history.promptState : store.history.state

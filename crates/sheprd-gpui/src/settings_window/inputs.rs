@@ -24,6 +24,7 @@ pub(in crate::settings_window) enum NumberField {
     LongPasteLines,
     LongMessageChars,
     LongMessageLines,
+    SleepAfter,
     WizzShake,
     EdgeLightWidth,
     EdgeLightTrail,
@@ -44,6 +45,7 @@ impl NumberField {
             Self::LongPasteLines => "chat-long-paste-lines-control",
             Self::LongMessageChars => "chat-long-message-chars-control",
             Self::LongMessageLines => "chat-long-message-lines-control",
+            Self::SleepAfter => "chat-sleep-after-control",
             Self::WizzShake => "chat-wizz-shake-control",
             Self::EdgeLightWidth => "edge-light-width-control",
             Self::EdgeLightTrail => "edge-light-trail-control",
@@ -72,6 +74,7 @@ impl NumberField {
                 let range = crate::config::chat::LONG_TEXT_LINES;
                 *range.start() as f32..=*range.end() as f32
             }
+            Self::SleepAfter => 0.0..=crate::config::chat::MAX_SLEEP_AFTER as f32,
             Self::WizzShake => 0.0..=f32::from(crate::config::chat::MAX_WIZZ_SHAKE),
             Self::EdgeLightWidth | Self::EdgeLightTrail => {
                 let range = if self == Self::EdgeLightWidth {
@@ -484,6 +487,9 @@ impl SettingsWindow {
                 }
                 NumberField::LongMessageLines => {
                     self.save_preference(Preference::ChatLongMessageLines(value as u32), cx)
+                }
+                NumberField::SleepAfter => {
+                    self.save_preference(Preference::ChatSleepAfter(value as u32), cx)
                 }
                 NumberField::WizzShake => {
                     self.save_preference(Preference::ChatWizzShake(value as u8), cx)

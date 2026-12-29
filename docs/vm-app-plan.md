@@ -2,7 +2,7 @@
 
 **Status:** all nine steps are built.
 
-Turn `SheprdVMMenuBar.app` into an app with a window and settings, so a person
+Turn `SheprdVMMenuBar.app`, since renamed `Sheprd VM.app`, into an app with a window and settings, so a person
 can see who is using their virtual machines and manage them. The menu bar item
 stays, as a small panel. The app keeps working without Sheprd installed.
 

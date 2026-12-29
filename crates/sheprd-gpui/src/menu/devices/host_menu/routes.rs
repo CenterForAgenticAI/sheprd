@@ -291,6 +291,7 @@ impl SheprdWindow {
             let ping_text = match entry.probe {
                 RouteProbe::Reachable { rtt_ms } => fl!("host-menu-route-ping", ms = rtt_ms),
                 RouteProbe::Probing => fl!("host-menu-route-probing"),
+                RouteProbe::Busy => fl!("host-menu-route-busy"),
                 RouteProbe::Unreachable => fl!("host-menu-route-offline"),
                 RouteProbe::Unknown => fl!("host-menu-route-unknown"),
             };

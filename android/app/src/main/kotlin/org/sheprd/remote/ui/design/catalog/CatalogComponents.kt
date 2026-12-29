@@ -579,16 +579,18 @@ internal fun SurfacesPage() {
             onReveal = {},
         )
         PromptTitle(
-            "Fix the widget refresh and open a pull request once…",
+            "The weather widget shows yesterday's forecast after a night in the background",
             open,
             onToggle = { open = !open },
-            subtitle = "Claude · Opus 5.5 · Default",
+            subtitle = "First prompt · Claude · Opus 5.5 · Default",
         )
         if (open) {
             PromptPanel(
                 prompt = "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
                 session = "Claude · Opus 5.5 · Default",
                 favorite = favorite,
+                first = "The weather widget shows yesterday's forecast after a night in the background. Find out why.",
+                onRevealFirst = { open = false },
                 onReveal = { open = false },
                 onSession = {},
                 onFavorite = { favorite = !favorite },

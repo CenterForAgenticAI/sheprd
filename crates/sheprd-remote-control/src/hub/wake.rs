@@ -159,36 +159,13 @@ pub(super) fn settings_path() -> Option<PathBuf> {
     Some(dir.join("config-gpui.toml"))
 }
 
-fn read_settings(path: &std::path::Path) -> (Option<toml::Table>, Option<toml::Table>) {
-    fn read(path: &std::path::Path) -> Option<toml::Table> {
-        sheprd_client::settings_files::read(path)
-            .ok()??
-            .parse()
-            .ok()
-    }
-    let overrides_path = sheprd_client::settings_files::overrides_path(path);
-    let new_exists = std::fs::symlink_metadata(&overrides_path).is_ok()
-        || std::fs::symlink_metadata(path).is_ok();
-    if !new_exists
-        && let Some(legacy_dir) = path
-            .parent()
-            .and_then(sheprd_client::local_path::legacy_config_dir_for)
-    {
-        let legacy = legacy_dir.join("config-gpui.toml");
-        return (
-            read(&sheprd_client::settings_files::overrides_path(&legacy)),
-            read(&legacy),
-        );
-    }
-    (read(&overrides_path), read(path))
-}
-
 /// The backend the settings at `path` choose for new terminals: the user's
 /// overrides first, then the file itself, Herdr 2 when neither says or the
 /// choice is Herdr 1 from before Herdr 2 was the default.
 pub(super) fn chosen(path: &std::path::Path) -> sheprd_backend::TerminalBackend {
     use sheprd_backend::{SavedBackend, TerminalBackend};
-    let (overrides, settings) = read_settings(path);
+    // A file that cannot be read says nothing; the other still counts.
+    let (overrides, settings) = sheprd_client::settings_files::readable_tables(path);
     let backend = overrides
         .as_ref()
         .and_then(|table| table.get("terminal_backend"))
@@ -206,7 +183,8 @@ pub(super) fn chosen(path: &std::path::Path) -> sheprd_backend::TerminalBackend 
 /// clamped to the desktop's bounds or defaulting to [`DEFAULT_SCROLLBACK`].
 #[cfg(feature = "tmux")]
 pub(super) fn scrollback(path: &std::path::Path) -> usize {
-    let (overrides, settings) = read_settings(path);
+    // A file that cannot be read says nothing; the other still counts.
+    let (overrides, settings) = sheprd_client::settings_files::readable_tables(path);
     let value = overrides
         .as_ref()
         .and_then(|table| table.get("herdr_2_scrollback"))

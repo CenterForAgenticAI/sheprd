@@ -64,13 +64,13 @@ impl Environment {
 
     pub(in crate::teleport) fn resume(
         &self,
-        agent: AgentKind,
+        run: AgentRun,
         reference: &str,
         flags: &[String],
         from: &str,
         to: &str,
     ) -> Vec<String> {
-        let argv = crate::teleport::launch::resume_command_with(agent, reference, flags, |path| {
+        let argv = crate::teleport::launch::resume_command_with(run, reference, flags, |path| {
             crate::teleport::launch::remap(path, from, to).or_else(|| {
                 self.source
                     .iter()

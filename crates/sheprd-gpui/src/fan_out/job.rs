@@ -11,7 +11,9 @@ use super::{
     plan::{DiffStat, Lane, parse_stats, stats_script},
 };
 use crate::teleport::{self, AgentKind, FreshOrigin, Host, HostRepositories, Prepared};
+use sheprd_chat_protocol::PiProgram;
 use sheprd_remote::work;
+use sheprd_session::Keeper;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a fan-out launches.
@@ -26,6 +28,9 @@ pub(crate) struct Request {
     pub(crate) base: String,
     pub(crate) prompt: String,
     pub(crate) lanes: Vec<Lane>,
+    /// The host's `[chat] pi_program` choice, which each lane's Pi agent's
+    /// launch runs under its own name.
+    pub(crate) pi_program: Option<PiProgram>,
     /// Where each lane runs, in lane order: `None` on the origin, else the
     /// other host, which is set up once before its first lane.
     pub(crate) hosts: Vec<Option<HostRepositories>>,
@@ -158,7 +163,7 @@ fn sites(
             continue;
         }
         let _ = report(Report::Lane(index, Progress::SettingUp));
-        let result = match set_up_host(origin, destination, commit, cancelled) {
+        let result = match set_up_host(origin, destination, commit, request.pi_program, cancelled) {
             Ok(result) => Some(result),
             Err(error) => {
                 let _ = report(Report::Lane(index, Progress::Failed(error)));
@@ -180,10 +185,11 @@ fn set_up_host(
     origin: &FreshOrigin,
     destination: &HostRepositories,
     commit: &str,
+    pi_program: Option<PiProgram>,
     cancelled: &AtomicBool,
 ) -> Result<(Site, Prepared)> {
     let host = &destination.place.host;
-    let agents = installed(host, cancelled)?;
+    let agents = installed(host, destination.lands_in, pi_program, cancelled)?;
     let prepared = teleport::prepare(origin, destination, commit, &mut |_| {}, cancelled)
         .map_err(Error::Dispatch)?;
     let site = Site {
@@ -270,7 +276,15 @@ pub(crate) fn launch(
     std::thread::scope(|scope| {
         for (index, lane, checkout) in &created {
             let run = move || {
-                let started = start(*index, lane, checkout, &request.prompt, report, cancelled);
+                let started = start(
+                    *index,
+                    lane,
+                    checkout,
+                    &request.prompt,
+                    request.pi_program,
+                    report,
+                    cancelled,
+                );
                 let progress = match started {
                     Ok(()) => Progress::Running,
                     Err(error) => Progress::Failed(error),
@@ -354,6 +368,7 @@ fn start(
     lane: &Lane,
     checkout: &Checkout,
     prompt: &str,
+    pi_program: Option<PiProgram>,
     report: &impl Fn(Report) -> Result<()>,
     cancelled: &AtomicBool,
 ) -> Result<()> {
@@ -374,6 +389,7 @@ fn start(
         name: &lane.agent,
         model: None,
         prompt: None,
+        pi_program,
     };
     let owner = work::owned_agent::Owner {
         key: "sheprd.fanout.lane",
@@ -421,12 +437,14 @@ fn send_prompt(
 
 /// Finish lane `index` of an interrupted fan-out, which the user asked for:
 /// start its agent first when `from` says so, then send the prompt.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resume(
     from: Resume,
     index: usize,
     lane: &Lane,
     checkout: &Checkout,
     prompt: &str,
+    pi_program: Option<PiProgram>,
     report: &impl Fn(Report) -> Result<()>,
     cancelled: &AtomicBool,
 ) {
@@ -444,6 +462,7 @@ pub(crate) fn resume(
                     name: &lane.agent,
                     model: None,
                     prompt: None,
+                    pi_program,
                 },
                 checkout.terminal.as_deref(),
                 cancelled,
@@ -477,13 +496,13 @@ pub(crate) fn resume(
                 Progress::Created(Box::new(checkout.clone())),
             ))
         })
-        .and_then(|()| start(index, lane, checkout, prompt, report, cancelled)),
+        .and_then(|()| start(index, lane, checkout, prompt, pi_program, report, cancelled)),
         (Resume::Prompt, Some(started)) => {
             send_prompt(index, checkout, &started, prompt, report, cancelled)
         }
         // Missing persistence is not evidence that the agent never ran.
         (Resume::Prompt, None) => Err(Error::AgentUncertain),
-        (Resume::Start, _) => start(index, lane, checkout, prompt, report, cancelled),
+        (Resume::Start, _) => start(index, lane, checkout, prompt, pi_program, report, cancelled),
     };
     let progress = match result {
         Ok(()) => Progress::Running,
@@ -499,16 +518,29 @@ fn fanout_failed(error: work::fanout::Error) -> Error {
     }
 }
 
-/// The agent kinds installed on `host`, in [`AgentKind::ALL`] order.
-pub(crate) fn installed(host: &Host, cancelled: &AtomicBool) -> Result<Vec<AgentKind>> {
-    let binaries = AgentKind::ALL.map(AgentKind::binary);
+/// The Pi build a lane starts where `keeper` opens its worktree: Herdr 1
+/// always starts the stock one, herdr-core the one `pi_program` picks.
+fn lane_pi(keeper: Keeper, pi_program: Option<PiProgram>) -> Option<PiProgram> {
+    match keeper {
+        Keeper::Herdr1 => None,
+        Keeper::App => pi_program,
+    }
+}
+
+/// The agent kinds installed on `host`, in [`AgentKind::ALL`] order, Pi as
+/// the build its lanes start there.
+pub(crate) fn installed(
+    host: &Host,
+    keeper: Keeper,
+    pi_program: Option<PiProgram>,
+    cancelled: &AtomicBool,
+) -> Result<Vec<AgentKind>> {
+    let pi_program = lane_pi(keeper, pi_program);
+    let binaries = AgentKind::ALL.map(|kind| kind.start_program(pi_program));
     let found = host
         .installed_programs(&binaries, cancelled)
         .map_err(script(Step::Detect))?;
-    Ok(AgentKind::ALL
-        .into_iter()
-        .filter(|kind| found.iter().any(|binary| binary == kind.binary()))
-        .collect())
+    Ok(AgentKind::startable(&found, pi_program))
 }
 
 /// One host's part of a comparison: the lanes on it, and their changes
@@ -556,6 +588,7 @@ pub(crate) fn stats(
 /// Remove a lane's worktree, and Herdr 1's workspace with it, discarding
 /// uncommitted changes. The branch stays, so committed work stays
 /// reachable; the app closes a Herdr 2 lane's kept workspace itself.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn remove(
     host: &Host,
     worktree: &work::Worktree,
@@ -563,6 +596,7 @@ pub(crate) fn remove(
     branch: &str,
     owner: Option<&str>,
     agent: Option<(AgentKind, Option<&str>)>,
+    pi_program: Option<PiProgram>,
     cancelled: &AtomicBool,
 ) -> Result<()> {
     if matches!(worktree.opened, work::Opened::Herdr2) {
@@ -582,6 +616,7 @@ pub(crate) fn remove(
                         name: owner,
                         model: None,
                         prompt: None,
+                        pi_program,
                     },
                     terminal,
                     cancelled,
