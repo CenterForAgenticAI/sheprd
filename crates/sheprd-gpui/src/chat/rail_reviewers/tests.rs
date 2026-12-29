@@ -17,14 +17,14 @@ fn reviewer(login: &str, verdict: Verdict) -> Reviewer {
 #[test]
 fn a_failed_read_keeps_the_names_and_waits_longer() {
     let start = Instant::now();
-    let mut reviewers = RailReviewers::default();
+    let mut reviewers = Reads::default();
     assert!(reviewers.due(URL, start));
     let maya = vec![reviewer("maya", Verdict::Approved)];
     reviewers.finish(URL, Some(maya.clone()), start);
     assert!(!reviewers.due(URL, start));
     assert!(reviewers.due(&URL.to_uppercase(), start + EVERY));
     reviewers.finish(URL, None, start + EVERY);
-    assert_eq!(reviewers.get(URL), maya);
+    assert_eq!(*reviewers.get(URL), *maya);
     assert!(!reviewers.due(URL, start + EVERY * 2));
     assert!(reviewers.due(URL, start + EVERY + RETRY));
 }
@@ -32,7 +32,7 @@ fn a_failed_read_keeps_the_names_and_waits_longer() {
 #[test]
 fn the_oldest_read_makes_room() {
     let start = Instant::now();
-    let mut reviewers = RailReviewers::default();
+    let mut reviewers = Reads::default();
     for index in 0..=MAX_KEPT {
         let at = start + Duration::from_secs(index as u64);
         reviewers.finish(
@@ -50,7 +50,7 @@ fn only_a_known_person_can_be_asked() {
     let mut reviewers = RailReviewers::default();
     let mut app = reviewer("greptile-apps", Verdict::Commented);
     app.id = None;
-    reviewers.finish(
+    reviewers.shared.borrow_mut().finish(
         URL,
         Some(vec![app, reviewer("maya", Verdict::ChangesRequested)]),
         Instant::now(),
@@ -74,7 +74,7 @@ fn only_a_known_person_can_be_asked() {
 #[test]
 fn a_read_from_before_the_request_does_not_undo_it() {
     let now = Instant::now();
-    let mut reviewers = RailReviewers::default();
+    let mut reviewers = Reads::default();
     let before = || Some(vec![reviewer("maya", Verdict::ChangesRequested)]);
     reviewers.finish(URL, before(), now);
     reviewers.in_flight.insert(key(URL));
@@ -92,4 +92,26 @@ fn a_read_from_before_the_request_does_not_undo_it() {
         reviewers.asked("https://example.com", "maya".into()),
         "maya"
     );
+}
+
+#[test]
+fn webhooks_replace_the_timer_and_a_review_is_read_at_once() {
+    use sheprd_chat_protocol::nudge::{Kind, Target};
+    let pull = sheprd_chat_protocol::PullRequest::parse(URL).unwrap();
+    let mut reviewers = Reads::default();
+    let now = Instant::now();
+    reviewers.finish(URL, Some(Vec::new()), now);
+    reviewers.cover(
+        &BTreeSet::from([pull.repo.to_ascii_lowercase()]),
+        Pace::default(),
+    );
+    assert!(!reviewers.due(URL, now + EVERY));
+    assert!(reviewers.due(URL, now + COVERED));
+    let review = Nudge::new(&pull.repo, Kind::Review, Target::Pull(pull.number)).unwrap();
+    reviewers.nudge(1, &review);
+    assert!(!reviewers.due(URL, now));
+    assert!(reviewers.due(URL, now + nudge::FLOOR));
+    reviewers.start(URL);
+    reviewers.finish(URL, Some(Vec::new()), now);
+    assert!(!reviewers.due(URL, now + EVERY), "read once for it");
 }

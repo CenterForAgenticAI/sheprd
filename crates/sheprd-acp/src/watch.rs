@@ -27,7 +27,7 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    PullRequest, Rejection, nudge,
+    PullRequest, Rejection, github_calls, nudge,
     watch::{FOOTER, Listed, MAX_WATCHES},
 };
 
@@ -35,6 +35,11 @@ use sheprd_chat_protocol::{
 const FAST: Duration = Duration::from_secs(20);
 /// How often one whose checks are all done is, for reviews and comments.
 const SLOW: Duration = Duration::from_secs(120);
+/// [`FAST`] while nudges say when a check ends or a review comes.
+const COVERED_FAST: Duration = Duration::from_secs(3 * 60);
+/// [`SLOW`] while nudges say what changes. A new conflict with the base,
+/// which no nudge names a pull request for, waits this long.
+const COVERED_SLOW: Duration = Duration::from_secs(10 * 60);
 /// How long after a push checks may take to show up before it slows down.
 const STARTING: Duration = Duration::from_secs(15 * 60);
 /// How long after a push or a comment of the agent's, which may ask for a
@@ -58,9 +63,11 @@ const CHECK: Duration = Duration::from_millis(500);
 const MAX_MUTED: usize = 64;
 
 pub(crate) const HEADER: &str = sheprd_chat_protocol::Automatic::PullRequests.header();
-/// How a look is made: [`github::fetch`] outside tests.
-pub(crate) type Fetch =
-    Arc<dyn Fn(&PullRequest, &Path, Option<&[String]>) -> Result<Snapshot, String> + Send + Sync>;
+/// How a look is made: [`github::fetch`] outside tests. The last is since
+/// when, in Unix milliseconds, an answer is new enough.
+pub(crate) type Fetch = Arc<
+    dyn Fn(&PullRequest, &Path, Option<&[String]>, u64) -> Result<Snapshot, String> + Send + Sync,
+>;
 
 type Answer = (String, u64, Result<Snapshot, String>);
 
@@ -96,6 +103,13 @@ struct Watch {
     next: Instant,
     /// When the last look ended.
     looked: Option<Instant>,
+    /// How long it waits for its next look, unless something makes it due.
+    wait: Duration,
+    /// When it last changed, in Unix milliseconds, as a push or a nudge
+    /// said: the next look must have begun after.
+    changed_ms: Option<u64>,
+    /// Its next look waits longer, as nudges say when it changes.
+    covered: bool,
     /// A nudge came during a look, whose answer may be from before it.
     again: bool,
     /// When a look under way is checked on next.
@@ -124,7 +138,9 @@ impl Default for Watches {
         // Tests never reach GitHub unless they say how.
         #[cfg(test)]
         let fetch: Fetch =
-            Arc::new(|_: &PullRequest, _: &Path, _: Option<&[String]>| Err("offline".to_owned()));
+            Arc::new(
+                |_: &PullRequest, _: &Path, _: Option<&[String]>, _| Err("offline".to_owned()),
+            );
         Self::new(fetch)
     }
 }
@@ -157,12 +173,25 @@ impl Watches {
         if self.entries.is_empty() {
             return;
         }
-        for sent in self.nudges.poll(now) {
+        let sent = self.nudges.poll(now);
+        // Webhooks stopped reporting: timers go back to their own pace.
+        for watch in &mut self.entries {
+            if watch.covered && !self.nudges.covers(&watch.pull.repo) {
+                watch.covered = false;
+                // After a failed look its own wait stands.
+                if watch.failures == 0 {
+                    watch.next = watch.next.min(now);
+                }
+            }
+        }
+        for sent in sent {
             for watch in &mut self.entries {
                 let head = watch.tracker.last().map_or("", |last| last.head.as_str());
                 if watch.failures > 0 || !sent.nudge.about_pull(&watch.pull.url, head) {
                     continue;
                 }
+                // Nudges are numbered by when they were sent.
+                watch.changed_ms = Some(sent.seq.min(github_calls::now_ms()));
                 if watch.asking.is_some() {
                     watch.again = true;
                     continue;
@@ -196,13 +225,16 @@ impl Watches {
         if self.muted.contains(&pull.url) {
             return;
         }
-        if let Some(watch) = self.find(&pull.url) {
+        if self.find(&pull.url).is_none() {
+            let _ = self.add(pull, false, now);
+        } else if let Some(watch) = self.find(&pull.url) {
             watch.armed = now;
             watch.reviewing = now + REVIEWING;
             watch.next = watch.next.min(now + CHECK);
-            return;
         }
-        let _ = self.add(pull, false, now);
+        if let Some(watch) = self.find(&pull.url) {
+            watch.changed_ms = Some(github_calls::now_ms());
+        }
     }
 
     /// Looks more often for a while at `pull`, if it is watched: the agent
@@ -274,6 +306,9 @@ impl Watches {
             tracker: track::Tracker::default(),
             next: now,
             looked: None,
+            wait: FAST,
+            changed_ms: None,
+            covered: false,
             again: false,
             asking: None,
             armed: now,
@@ -324,13 +359,26 @@ impl Watches {
         self.take_nudges(now);
         self.entries
             .retain(|watch| now.saturating_duration_since(watch.armed) < LIFETIME);
+        // The allowance is every program's: none asks while GitHub refuses.
+        let refused = github_calls::pace(None).refused;
         for watch in &mut self.entries {
+            if let Some(wait) = refused
+                && watch.asking.is_none()
+                && watch.looked.is_some()
+            {
+                watch.next = watch.next.max(now + wait);
+            }
             match watch.asking {
                 Some(at) if now >= at => watch.asking = Some(now + CHECK),
                 Some(_) => {}
                 None if now >= watch.next => {
                     watch.asking = Some(now + CHECK);
-                    look(&self.fetch, &self.sender, watch, cwd.to_path_buf());
+                    // Another chat's answer from the later half of the
+                    // wait is as good as one of its own.
+                    let half = u64::try_from(watch.wait.as_millis() / 2).unwrap_or(u64::MAX);
+                    let recent = github_calls::now_ms().saturating_sub(half);
+                    let since = watch.changed_ms.take().map_or(recent, |at| at.max(recent));
+                    look(&self.fetch, &self.sender, watch, cwd.to_path_buf(), since);
                 }
                 None => {}
             }
@@ -367,21 +415,24 @@ impl Watches {
         let ended = snapshot.state != State::Open;
         let each = watch.each;
         let events = watch.tracker.observe(snapshot);
+        // Its checks just ended: the look that sums them up is not waited for.
+        let settling = watch.tracker.settling();
+        watch.covered = !settling && self.nudges.covers(&watch.pull.repo);
         let running = starting
             || now < watch.reviewing
-            || watch.tracker.settling()
+            || settling
             || watch
                 .tracker
                 .last()
                 .is_some_and(|last| last.checks.iter().any(|c| c.outcome == Outcome::Pending));
-        watch.next = now
-            + if again {
-                nudge::FLOOR
-            } else if running {
-                FAST
-            } else {
-                SLOW
-            };
+        let wait = match (running, watch.covered) {
+            (true, false) => FAST,
+            (true, true) => COVERED_FAST,
+            (false, false) => SLOW,
+            (false, true) => COVERED_SLOW,
+        };
+        watch.wait = github_calls::pace(None).apply(wait);
+        watch.next = now + if again { nudge::FLOOR } else { watch.wait };
         if ended {
             self.entries.remove(index);
         }
@@ -468,7 +519,7 @@ impl Watches {
 }
 
 /// Asks about `watch`'s pull request on a thread of its own.
-fn look(fetch: &Fetch, sender: &Sender<Answer>, watch: &Watch, cwd: PathBuf) {
+fn look(fetch: &Fetch, sender: &Sender<Answer>, watch: &Watch, cwd: PathBuf, since_ms: u64) {
     let fetch = Arc::clone(fetch);
     let tx = sender.clone();
     let pull = watch.pull.clone();
@@ -480,7 +531,7 @@ fn look(fetch: &Fetch, sender: &Sender<Answer>, watch: &Watch, cwd: PathBuf) {
     let spawned = std::thread::Builder::new()
         .name("sheprd-watch".into())
         .spawn(move || {
-            let answer = fetch(&pull, &cwd, known.as_deref());
+            let answer = fetch(&pull, &cwd, known.as_deref(), since_ms);
             // A chat that ended has nobody to tell.
             let _ = tx.send((pull.url, generation, answer));
         });

@@ -4,21 +4,29 @@
 //! sees whether `main` is green without opening GitHub. Read in the
 //! background, per checkout, more often while checks still run.
 
-use crate::{SheprdWindow, i18n::fl, notifications::safe_text};
+use crate::{SheprdWindow, i18n::fl, notifications::safe_text, shared_reads::Shared};
 use gpui::Context;
-use sheprd_chat_protocol::nudge::{self, Kind, Nudge, Target};
+use sheprd_chat_protocol::{
+    github_calls::Pace,
+    nudge::{self, Kind, Nudge, Target},
+};
 use sheprd_github::pull_request::{BranchChecks, Outcome};
 use sheprd_mods::{ChatMainCi, ChatMainCiCheck};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 /// How often a settled run is read again.
 const SETTLED: Duration = Duration::from_secs(60);
+/// The same while nudges say when the branch or its checks change.
+const COVERED_SETTLED: Duration = Duration::from_secs(5 * 60);
 /// How often a run with checks still going is read again.
 const RUNNING: Duration = Duration::from_secs(15);
+/// The same while nudges say when a check ends.
+const COVERED_RUNNING: Duration = Duration::from_secs(2 * 60);
 /// How long a failed read waits before the next.
 const FAILED: Duration = Duration::from_secs(120);
 /// Checkouts remembered at once; the least recently read goes first.
@@ -27,7 +35,7 @@ const LIMIT: usize = 16;
 #[derive(Default)]
 struct Entry {
     /// The last answer: `None` when the checkout is on another branch.
-    checks: Option<BranchChecks>,
+    checks: Option<Rc<BranchChecks>>,
     /// When the last read finished, or `None` before the first.
     read: Option<Instant>,
     in_flight: bool,
@@ -40,30 +48,59 @@ struct Entry {
 }
 
 impl Entry {
-    fn due(&self, now: Instant) -> bool {
-        if self.in_flight || self.cooldown.is_some_and(|until| now < until) {
+    fn due(&self, covered: &BTreeSet<String>, pace: Pace, now: Instant) -> bool {
+        if self.in_flight
+            || pace.refused.is_some()
+            || self.cooldown.is_some_and(|until| now < until)
+        {
             return false;
         }
         let Some(read) = self.read else {
             return true;
         };
+        let running = self.checks.as_ref().is_some_and(|checks| checks.running());
+        let covered = self.checks.as_ref().is_some_and(|checks| {
+            covered
+                .iter()
+                .any(|repo| of_repository(&checks.runs_url, repo))
+        });
         let wait = if self.failed {
             FAILED
         } else if self.nudged {
             nudge::FLOOR
-        } else if self.checks.as_ref().is_some_and(BranchChecks::running) {
-            RUNNING
         } else {
-            SETTLED
+            let wait = match (running, covered) {
+                (true, false) => RUNNING,
+                (true, true) => COVERED_RUNNING,
+                (false, false) => SETTLED,
+                (false, true) => COVERED_SETTLED,
+            };
+            wait.mul_f32(pace.stretch)
         };
         now.duration_since(read) >= wait
     }
 }
 
+/// The checkouts read, for every window.
+#[derive(Default)]
+pub(crate) struct Reads {
+    entries: HashMap<String, Entry>,
+    /// Repositories nudges report on now.
+    covered: BTreeSet<String>,
+    /// How fast the account's allowance lets the timer go.
+    pace: Pace,
+    /// The last nudge taken, as every window passes on each.
+    nudged: u64,
+    /// Counts the answers, so each window draws those another one read.
+    revision: u64,
+}
+
 /// What the window knows of each chat checkout's default-branch CI.
 #[derive(Default)]
 pub(crate) struct MainCi {
-    entries: HashMap<String, Entry>,
+    pub(crate) shared: Shared<Reads>,
+    /// The shared reads' revision this window last showed.
+    seen: u64,
     /// The focused worktree's folder the Moonframe Details pane last asked
     /// about while drawing, read by the next poll.
     wanted: RefCell<Option<String>>,
@@ -169,14 +206,27 @@ fn of_repository(url: &str, repo: &str) -> bool {
 impl MainCi {
     /// The default branch's checks for the checkout at `cwd`, when it has
     /// that branch out.
-    pub(crate) fn get(&self, cwd: &str) -> Option<&BranchChecks> {
-        self.entries.get(cwd)?.checks.as_ref()
+    pub(crate) fn get(&self, cwd: &str) -> Option<Rc<BranchChecks>> {
+        self.shared.borrow().get(cwd)
+    }
+
+    pub(crate) fn new(shared: Shared<Reads>) -> Self {
+        Self {
+            shared,
+            ..Self::default()
+        }
+    }
+
+    /// Whether some window's read changed what shows since the last look.
+    pub(crate) fn changed(&mut self) -> bool {
+        let revision = self.shared.borrow().revision;
+        std::mem::replace(&mut self.seen, revision) != revision
     }
 
     /// The checks for the Moonframe Details pane's folder, remembering it
     /// so the next poll reads it; `None` when Details needs none, which
     /// stops those reads.
-    pub(crate) fn want(&self, cwd: Option<&str>) -> Option<&BranchChecks> {
+    pub(crate) fn want(&self, cwd: Option<&str>) -> Option<Rc<BranchChecks>> {
         if self.wanted.borrow().as_deref() != cwd {
             *self.wanted.borrow_mut() = cwd.map(str::to_owned);
         }
@@ -187,7 +237,7 @@ impl MainCi {
     /// listed check, in [`mod_view`]'s order.
     pub(crate) fn wanted_url(&self, check: Option<usize>) -> Option<String> {
         let wanted = self.wanted.borrow();
-        let view = mod_view(self.get(wanted.as_deref()?)?);
+        let view = mod_view(&*self.get(wanted.as_deref()?)?);
         match check {
             None => Some(view.url),
             Some(index) => view.checks.into_iter().nth(index)?.url,
@@ -197,14 +247,34 @@ impl MainCi {
     /// Keeps `checks` for `cwd` as a fresh read, for previews.
     #[cfg(any(test, feature = "mockup"))]
     pub(crate) fn seed(&mut self, cwd: &str, checks: BranchChecks) {
-        let entry = self.entries.entry(cwd.to_owned()).or_default();
-        entry.checks = Some(checks);
+        let mut shared = self.shared.borrow_mut();
+        let entry = shared.entries.entry(cwd.to_owned()).or_default();
+        entry.checks = Some(Rc::new(checks));
         entry.read = Some(Instant::now());
+    }
+}
+
+impl Reads {
+    fn get(&self, cwd: &str) -> Option<Rc<BranchChecks>> {
+        self.entries.get(cwd)?.checks.clone()
+    }
+
+    /// Sets the repositories (`owner/name`, lowercase) nudges report on now,
+    /// and how fast the timer may go for the others.
+    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>, pace: Pace) {
+        if self.covered != *repos {
+            self.covered.clone_from(repos);
+        }
+        self.pace = pace;
     }
 
     /// Whether `cwd` is due a read.
     fn due(&self, cwd: &str, now: Instant) -> bool {
-        self.entries.get(cwd).is_none_or(|entry| entry.due(now))
+        self.entries
+            .get(cwd)
+            .map_or(self.pace.refused.is_none(), |entry| {
+                entry.due(&self.covered, self.pace, now)
+            })
     }
 
     /// Marks `cwd` as being read when it is due; whether it was.
@@ -232,9 +302,13 @@ impl MainCi {
         true
     }
 
-    /// Reads soon again the checkouts whose default branch `nudge` is about:
-    /// a push to it, or a check on its newest commit.
-    pub(crate) fn nudge(&mut self, nudge: &Nudge) {
+    /// Reads soon again the checkouts whose default branch nudge number
+    /// `seq` is about: a push to it, or a check on its newest commit.
+    pub(crate) fn nudge(&mut self, seq: u64, nudge: &Nudge) {
+        if seq <= self.nudged {
+            return;
+        }
+        self.nudged = seq;
         for entry in self.entries.values_mut() {
             entry.nudged |= entry.checks.as_ref().is_some_and(|checks| {
                 of_repository(&checks.runs_url, nudge.repo())
@@ -264,7 +338,8 @@ impl MainCi {
         match result {
             Ok(checks) => {
                 entry.failed = false;
-                entry.checks = checks;
+                entry.checks = checks.map(Rc::new);
+                self.revision = self.revision.wrapping_add(1);
             }
             Err(error) => {
                 // What showed stays until a read succeeds again.
@@ -280,7 +355,7 @@ impl MainCi {
 impl SheprdWindow {
     /// The default branch's CI for `chat`, when it runs locally in a
     /// checkout that has that branch out.
-    pub(crate) fn chat_main_ci(&self, chat: &super::chats::ChatPane) -> Option<&BranchChecks> {
+    pub(crate) fn chat_main_ci(&self, chat: &super::chats::ChatPane) -> Option<Rc<BranchChecks>> {
         if !chat.target.is_local() {
             return None;
         }
@@ -298,7 +373,7 @@ impl SheprdWindow {
         let Some(cwd) = super::view::chat_cwd(chat) else {
             return;
         };
-        if self.main_ci.due(cwd, Instant::now()) {
+        if self.main_ci.shared.borrow().due(cwd, Instant::now()) {
             let cwd = cwd.to_owned();
             self.poll_main_ci_at(cwd, cx);
         }
@@ -318,7 +393,7 @@ impl SheprdWindow {
             .wanted
             .borrow()
             .as_deref()
-            .filter(|cwd| self.main_ci.due(cwd, Instant::now()))
+            .filter(|cwd| self.main_ci.shared.borrow().due(cwd, Instant::now()))
             .map(str::to_owned);
         if let Some(cwd) = wanted {
             self.poll_main_ci_at(cwd, cx);
@@ -334,7 +409,8 @@ impl SheprdWindow {
         let Some(tokens) = self.main_tokens() else {
             return;
         };
-        if !self.main_ci.start(&cwd, Instant::now()) {
+        let reads = self.main_ci.shared.clone();
+        if !reads.borrow_mut().start(&cwd, Instant::now()) {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -353,11 +429,13 @@ impl SheprdWindow {
                 })
                 .await;
             let (result, cooldown) = result;
-            let _ = this.update(cx, |this, cx| {
-                if this.main_ci.finish(&key, result, cooldown, Instant::now()) {
-                    cx.notify();
-                }
-            });
+            // Also when its window closed: the others wait for it.
+            let changed = reads
+                .borrow_mut()
+                .finish(&key, result, cooldown, Instant::now());
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
         })
         .detach();
     }

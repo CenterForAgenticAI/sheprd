@@ -234,9 +234,9 @@ signed-in `gh`, as `sheprd.on_pr` uses it:
 ## Nudges: webhooks as wake-ups
 
 Most of the time a webhook saves is not in starting agents but in what
-Sheprd already polls. The pull request cache refreshes an active PR every
-90 s, a quiet one every 5 minutes, and a settled one every 30 minutes
-(`sheprd-github`, `pull_request/cache.rs`); `sheprd.on_pr` asks every
+Sheprd already polls. Without a webhook, the pull request cache refreshes an
+active PR every 90 s, a quiet one every 5 minutes, and a settled one every 30
+minutes (`sheprd-github`, `pull_request/cache.rs`); `sheprd.on_pr` asks every
 minute. A Greptile review edited on a quiet PR can take minutes to show.
 
 A **nudge** is what a signed delivery becomes when no script claims it:
@@ -292,6 +292,46 @@ app and the chats look at the file's time once a second and read it when it
 changed. A process that starts later skips what is already there. The
 daemon's own `on_pr` is told directly. `sheprd-remote-control` keeps no pull
 request timer of its own; phones get what the desktop app reports.
+
+**Coverage: fewer timed reads.** A nudge alone only adds reads, so the
+daemon also says which repositories need fewer. Every minute it can receive
+deliveries, it writes `nudges/coverage.json`: the repositories whose own
+webhook GitHub knows at its present URL and that had a signed delivery in the
+days the log is kept (`sheprd_chat_protocol::nudge::coverage`). A script's
+webhook does not count, as it reports only what its script filters for. The
+file holds for three minutes, so when the daemon, the relay, or this
+computer stops, readers return to their usual pace by themselves.
+
+| Reader | Usual | Covered |
+| --- | --- | --- |
+| Pull request cache | 90 s, 5 min, or 30 min | three times that |
+| Chats watching a PR | 20 s or 2 min | 3 min or 10 min |
+| PR rail | 1 min | 4 min |
+| Reviewers | 1 min | 5 min |
+| Default branch CI | 15 s running, 1 min settled | 2 min or 5 min |
+| Greptile's threads on GitHub | 5 min, 1 h once merged | 15 min |
+| Orchestrator, on screen | 1 min | 5 min |
+| Orchestrator, hidden | 20 min | 60 min, 10 min after a nudge |
+
+GitHub sends nothing when a change on the base branch makes a pull request
+conflict, so a covered watch can learn of a conflict up to 10 minutes late. A
+pull request whose merge state GitHub is still working out keeps the usual
+pace, and so does a read that failed. No nudge reports a new issue, so a
+covered Orchestrator shows one at its next timed read or when refreshed.
+
+**One read for everyone.** Pull requests, their reviewers, the default
+branch's CI, and Greptile's threads are each kept once for all windows, so a
+second window or chat asks nothing. Chats are processes of their own: those
+watching one pull request share each look through `pull-looks/`, beside
+`nudges/` (`sheprd_chat_protocol::pull_looks`).
+
+**The hourly allowance.** GitHub counts GraphQL calls per user, over every
+program signed in as them. Sheprd's programs log each call, never its
+content, to `github-calls/calls.jsonl` (`sheprd_chat_protocol::github_calls`),
+which `sheprd pr calls` adds up by program and reason. From what GitHub says
+is left, timers slow by up to eight times once half is spent and the rest
+would not last until the reset, and they stop while GitHub refuses. A nudge
+or a person asking is not slowed, but waits out a refusal.
 
 **Bounds.** The daemon sends the first nudge for a target at once and holds
 equal ones for 20 s, sending one more if any came, and sends at most 30 a

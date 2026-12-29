@@ -12,16 +12,17 @@ use crate::{
     SheprdWindow,
     chat::chats::ChatPane,
     github::{Server, ServerToken},
-    pull_request::{PullRequest, State},
+    pull_request::{MergeState, PullRequest, State},
 };
 use gpui::Context;
 use sheprd_chat_protocol::{
     RailAction, RailComponent, RailPanel,
+    github_calls::Pace,
     nudge::{self, Nudge},
 };
 use std::{
     cell::Ref,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -31,6 +32,9 @@ mod tests;
 
 /// How often a shown pull request is read again.
 const EVERY: Duration = Duration::from_secs(60);
+/// The same while nudges say when it changes. Shorter than the shared store
+/// lets another device's report, which carries no checks, replace a read.
+const COVERED: Duration = Duration::from_secs(4 * 60);
 /// How often a merged or closed one, which rarely changes again, is read.
 const SETTLED: Duration = Duration::from_secs(15 * 60);
 /// How soon one the shared store dropped is read again: soon enough to
@@ -39,7 +43,7 @@ const SETTLED: Duration = Duration::from_secs(15 * 60);
 const DROPPED: Duration = Duration::from_secs(15);
 /// How long one that could not be read waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(120);
-/// Reads at once, across every chat.
+/// Reads at once, across every chat and window.
 const MAX_IN_FLIGHT: usize = 2;
 /// Addresses whose last read is remembered; the oldest read goes first.
 const MAX_KEPT: usize = 64;
@@ -48,10 +52,17 @@ const MAX_PER_CHAT: usize = 16;
 /// The chat's pull requests, newest first, whose CI the rail shows.
 pub(crate) const CI_PULL_REQUESTS: usize = 4;
 
+/// When each was read, for every window.
 #[derive(Default)]
 pub(crate) struct RailPulls {
     read: HashMap<String, Read>,
     in_flight: HashSet<String>,
+    /// Repositories nudges report on now.
+    covered: BTreeSet<String>,
+    /// How fast the account's allowance lets the timer go.
+    pace: Pace,
+    /// The last nudge taken, as every window passes on each.
+    nudged: u64,
 }
 
 struct Read {
@@ -64,15 +75,30 @@ struct Read {
     at: Instant,
     /// A nudge says it changed since the last read began.
     nudged: bool,
+    /// GitHub had yet to work out whether it can merge, which no nudge
+    /// reports.
+    undecided: bool,
 }
 
 impl RailPulls {
+    /// Sets the repositories (`owner/name`, lowercase) nudges report on now,
+    /// and how fast the timer may go for the others.
+    pub(crate) fn cover(&mut self, repos: &BTreeSet<String>, pace: Pace) {
+        if self.covered != *repos {
+            self.covered.clone_from(repos);
+        }
+        self.pace = pace;
+    }
+
     /// Whether `url` should be read at `now`. One a read found but the
     /// shared store no longer `answered` for, as after a sign-out or an
     /// eviction, is read again after [`DROPPED`] rather than its timer.
     fn due(&self, url: &str, answered: bool, now: Instant) -> bool {
         let key = key(url);
-        if self.in_flight.contains(&key) || self.in_flight.len() >= MAX_IN_FLIGHT {
+        if self.in_flight.contains(&key)
+            || self.in_flight.len() >= MAX_IN_FLIGHT
+            || self.pace.refused.is_some()
+        {
             return false;
         }
         self.read.get(&key).is_none_or(|read| {
@@ -80,8 +106,9 @@ impl RailPulls {
                 Some(_) if !answered => DROPPED,
                 None => RETRY,
                 Some(_) if read.nudged => nudge::FLOOR,
-                Some(true) => SETTLED,
-                Some(false) => EVERY,
+                Some(true) => SETTLED.mul_f32(self.pace.stretch),
+                Some(false) if !read.undecided && nudge::covers_pull(&self.covered, url) => COVERED,
+                Some(false) => EVERY.mul_f32(self.pace.stretch).min(COVERED),
             };
             now.saturating_duration_since(read.at) >= wait
         })
@@ -95,8 +122,12 @@ impl RailPulls {
         self.in_flight.insert(key);
     }
 
-    /// Reads the pull request `nudge` is about again soon.
-    pub(crate) fn nudge(&mut self, nudge: &Nudge) {
+    /// Reads the pull request nudge number `seq` is about again soon.
+    pub(crate) fn nudge(&mut self, seq: u64, nudge: &Nudge) {
+        if seq <= self.nudged {
+            return;
+        }
+        self.nudged = seq;
         for (url, read) in &mut self.read {
             read.nudged |= nudge.about_pull(url, &read.head);
         }
@@ -105,8 +136,9 @@ impl RailPulls {
     /// Notes that a read of `url` ended and what it `found`, which the
     /// caller keeps in the shared store. A failed read leaves what an
     /// earlier one found there, so it does not blink out.
-    fn finish(&mut self, url: &str, found: Option<&PullRequest>, now: Instant) {
+    pub(crate) fn finish(&mut self, url: &str, found: Option<&PullRequest>, now: Instant) {
         let head = found.map(|pr| pr.head_ref_oid.clone());
+        let undecided = found.is_some_and(|pr| pr.merge_state_status == MergeState::Unknown);
         let found = found.map(|pr| matches!(pr.state, State::Merged | State::Closed));
         let key = key(url);
         self.in_flight.remove(&key);
@@ -125,11 +157,13 @@ impl RailPulls {
             head: String::new(),
             at: now,
             nudged: false,
+            undecided,
         });
         read.at = now;
         // A failed read waits to retry, so a dropped answer it cannot
         // restore is not asked for on every tick.
         read.found = found;
+        read.undecided = undecided;
         if let Some(head) = head {
             read.head = head;
         }
@@ -228,7 +262,9 @@ impl SheprdWindow {
     /// store.
     pub(crate) fn finish_rail_read(&mut self, url: &str, found: Option<PullRequest>) {
         let now = Instant::now();
-        self.rail_pulls.finish(url, found.as_ref(), now);
+        self.rail_pulls
+            .borrow_mut()
+            .finish(url, found.as_ref(), now);
         if let Some(pr) = found {
             self.menu.pr_cache.record_read(pr, now);
         }
@@ -248,13 +284,16 @@ impl SheprdWindow {
         let now = Instant::now();
         for url in chat_urls(chat) {
             let answered = self.menu.pr_cache.by_url(&url).is_some();
-            if self.menu.pr_cache.has_live(&url) || !self.rail_pulls.due(&url, answered, now) {
+            if self.menu.pr_cache.has_live(&url)
+                || !self.rail_pulls.borrow().due(&url, answered, now)
+            {
                 continue;
             }
             let Some(token) = parts(&url).and_then(|(owner, ..)| self.rail_token(&owner)) else {
                 continue;
             };
-            self.rail_pulls.start(&url);
+            let reads = self.rail_pulls.clone();
+            reads.borrow_mut().start(&url);
             cx.spawn(async move |this, cx| {
                 let asked = url.clone();
                 let result = cx
@@ -265,6 +304,13 @@ impl SheprdWindow {
                     .map_err(|error| tracing::debug!(%error, "Cannot read a rail pull request"))
                     .ok()
                     .flatten();
+                if this.upgrade().is_none() {
+                    // Its window closed: another may read it.
+                    reads
+                        .borrow_mut()
+                        .finish(&url, found.as_ref(), Instant::now());
+                    return;
+                }
                 let _ = this.update(cx, |this, cx| {
                     this.finish_rail_read(&url, found);
                     cx.notify();

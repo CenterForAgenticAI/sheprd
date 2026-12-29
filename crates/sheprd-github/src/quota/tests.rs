@@ -60,21 +60,51 @@ fn exhausted_quota_waits_only_until_its_reported_reset() {
         remaining: 0,
         reset: Some(reset),
     };
-    let now = reset - chrono::TimeDelta::minutes(29);
+    let now = reset - TimeDelta::minutes(29);
     assert_eq!(
         quota.retry_after(now),
         Some(std::time::Duration::from_secs(1740))
     );
     assert_eq!(quota.retry_after(reset), None);
-    assert_eq!(
-        quota.retry_after(reset + chrono::TimeDelta::seconds(1)),
-        None
-    );
+    assert_eq!(quota.retry_after(reset + TimeDelta::seconds(1)), None);
     quota.remaining = 1;
     assert_eq!(quota.retry_after(now), None);
     quota.remaining = 0;
     quota.reset = None;
     assert_eq!(quota.retry_after(now), None);
+}
+
+/// Seen on one account: requests kept answering from a second allowance
+/// while GitHub refused others for the first.
+#[test]
+fn of_two_allowances_the_one_running_out_is_told() {
+    let _serial = SERIAL.lock().unwrap();
+    let token = SecretString::from("quota-two-counters");
+    let mut spent = headers();
+    spent.insert("x-ratelimit-remaining", "0".parse().unwrap());
+    record(&token, &spent);
+    let mut other = headers();
+    other.insert("x-ratelimit-remaining", "3178".parse().unwrap());
+    other.insert("x-ratelimit-reset", "2000000233".parse().unwrap());
+    record(&token, &other);
+    assert_eq!(known(&token).unwrap().remaining, 0);
+    // Its refill, reported under a later reset, takes its place once due.
+    let mut known = Known {
+        key: key(&token),
+        login: None,
+        quotas: Vec::new(),
+    };
+    let at = |minutes: i64| DateTime::from_timestamp(2_000_000_000 + minutes * 60, 0).unwrap();
+    let quota = |remaining, minutes: i64| Quota {
+        limit: 5000,
+        used: 5000 - remaining,
+        remaining,
+        reset: Some(at(minutes)),
+    };
+    known.take(quota(0, 0), at(-20));
+    known.take(quota(4999, 60), at(1));
+    assert_eq!(known.tightest(at(1)).unwrap().remaining, 4999);
+    assert_eq!(known.quotas.len(), 1);
 }
 
 #[test]

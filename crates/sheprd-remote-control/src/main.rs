@@ -26,6 +26,7 @@ const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 fn main() -> ExitCode {
     // Before anything opens a file in the state directory.
     let migration = sheprd_client::state_migration::migrate_state();
+    sheprd_client::github_calls::install("phone");
     let options = match server::parse(std::env::args_os()) {
         Ok(Invocation::Serve(options)) => *options,
         Ok(Invocation::Secret(command)) => return command.run(),

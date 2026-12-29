@@ -434,7 +434,7 @@ fn scripted(answers: Vec<Snapshot>) -> (Watches, Arc<Mutex<usize>>) {
     let asked = Arc::new(Mutex::new(0));
     let counter = Arc::clone(&asked);
     let watches = Watches::new(Arc::new(
-        move |_: &PullRequest, _: &Path, _: Option<&[String]>| {
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
             *counter.lock().unwrap() += 1;
             let next = answers.lock().unwrap().next();
             next.ok_or_else(|| "no more".to_owned())
@@ -523,7 +523,7 @@ fn a_big_wave_of_news_goes_in_updates_that_fit() {
     let failing = Arc::new(AtomicBool::new(false));
     let fail = Arc::clone(&failing);
     let mut watches = Watches::new(Arc::new(
-        move |_: &PullRequest, _: &Path, _: Option<&[String]>| {
+        move |_: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
             let outcome = if fail.load(Ordering::SeqCst) {
                 FAILED
             } else {
@@ -592,7 +592,7 @@ fn a_merge_ends_the_watch_and_a_day_without_pushes_does_too() {
     let counter = Arc::clone(&looks);
     // The first pull request is merged from its second look on.
     let mut watches = Watches::new(Arc::new(
-        move |pull: &PullRequest, _: &Path, _: Option<&[String]>| {
+        move |pull: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
             let mut looks = counter.lock().unwrap();
             *looks += 1;
             let merged = pull.number == 1 && *looks > 2;
@@ -663,6 +663,42 @@ fn a_nudge_looks_sooner_but_never_past_a_failures_wait() {
     assert_eq!(*asked.lock().unwrap(), 3);
     send(Target::Pull(1));
     let now = now + nudge::FLOOR;
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 3);
+}
+
+#[test]
+fn a_watch_webhooks_report_on_waits_for_them_and_not_its_timer() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = folder.path().join("nudges");
+    let clock = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        u64::try_from(now.unwrap().as_millis()).unwrap()
+    };
+    nudge::coverage::publish(&dir, ["o/r".to_owned()], clock()).unwrap();
+    let head = "a".repeat(40);
+    let running = snapshot(&head, vec![check("1", Outcome::Pending)]);
+    let (mut watches, asked) = scripted(vec![running; 4]);
+    watches.follow_nudges(&dir);
+    let start = Instant::now();
+    watches.arm(&pull(1), start);
+    settle(&mut watches, start);
+    let now = start + Duration::from_secs(60);
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 1, "not on the timer");
+
+    let ended = Nudge::new("o/r", Kind::Checks, Target::Head(head)).unwrap();
+    nudge::publish(&dir, [ended], 1).unwrap();
+    let now = now + nudge::LOOK_EVERY;
+    settle(&mut watches, now);
+    settle(&mut watches, now);
+    assert_eq!(*asked.lock().unwrap(), 2, "but when a check ended");
+
+    // Webhooks stopped: the timer is back at once.
+    nudge::coverage::publish(&dir, [], clock()).unwrap();
+    let now = now + Duration::from_secs(21);
     settle(&mut watches, now);
     settle(&mut watches, now);
     assert_eq!(*asked.lock().unwrap(), 3);

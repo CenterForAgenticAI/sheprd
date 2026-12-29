@@ -3,8 +3,12 @@
 //! flight. Two windows showing the same checkouts then ask GitHub once, and a
 //! rate limit one window hit pauses the others. Bounded like a single cache.
 
-use crate::pull_request::{Input, Origin, PullRequest, State};
-use std::time::{Duration, Instant};
+use crate::pull_request::{Input, MergeState, Origin, PullRequest, State};
+use sheprd_client::github_calls::Pace;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 pub(super) const CACHE_LIMIT: usize = 128;
 /// Pull requests kept after no checkout points to them any more.
@@ -139,8 +143,14 @@ pub struct Store {
     /// Those of `asking` a nudge came for meanwhile: their answer may be
     /// from before the change, so they are asked once more.
     again: Vec<(View, Input)>,
+    /// Repositories (`owner/name`, lowercase) whose changes nudges report
+    /// now, so their lookups wait longer.
+    covered: BTreeSet<String>,
     /// The last nudge taken, as every window passes on each.
     nudged: u64,
+    /// How many times longer lookups wait as an account's hourly allowance
+    /// runs short; 0 before anyone said.
+    stretch: f32,
     /// Counts every change a window could show, so each window redraws
     /// when another one records an answer, a pause, or a lookup.
     pub(super) revision: u64,
@@ -212,6 +222,49 @@ impl Store {
             entry.due = entry.due.min(now.max(entry.checked + NUDGE_FLOOR));
             entry.urgent = true;
         }
+    }
+
+    /// Sets the repositories (`owner/name`, lowercase) nudges report on now.
+    pub(super) fn cover(&mut self, repos: &BTreeSet<String>) {
+        if self.covered != *repos {
+            self.covered.clone_from(repos);
+        }
+    }
+
+    /// Whether nudges say when `entry` changes. Not while GitHub had yet to
+    /// work out whether its pull request can merge, which no delivery
+    /// reports, nor after a failure, whose own wait stands.
+    pub(super) fn covers(&self, entry: &Entry) -> bool {
+        entry.message.is_none()
+            && entry
+                .repository
+                .as_ref()
+                .is_some_and(|repo| self.covered.contains(&repo.to_ascii_lowercase()))
+            && self
+                .value(entry)
+                .is_none_or(|pr| pr.merge_state_status != MergeState::Unknown)
+    }
+
+    /// Follows how fast each account's allowance lets timers go: they slow
+    /// with the shortest one, and an account GitHub refused another program
+    /// here is paused as if it had refused this one.
+    pub(super) fn keep_pace(&mut self, paces: &[(String, Pace)], now: Instant) {
+        self.stretch = paces
+            .iter()
+            .map(|(_, pace)| pace.stretch)
+            .fold(1., f32::max);
+        for (login, pace) in paces {
+            if let Some(refused) = pace.refused
+                && self.pause(login, now).is_none()
+            {
+                let error = crate::Error::RateLimit { reset: None };
+                self.set_pause(login, now + refused, Some(&error));
+            }
+        }
+    }
+
+    pub(super) fn stretch(&self) -> f32 {
+        self.stretch.max(1.)
     }
 
     pub fn merge_revision(&self) -> u64 {

@@ -296,13 +296,22 @@ struct RawStack {
     number: u64,
     base_ref_name: String,
     size: u64,
+    /// Left out by a batch, which reads them after (see `batch`).
+    #[serde(default)]
     entries: Nodes<RawEntry>,
 }
 
 #[derive(Deserialize)]
+#[serde(bound = "T: Deserialize<'de>")]
 struct Nodes<T> {
     #[serde(default = "Vec::new")]
     nodes: Vec<Option<T>>,
+}
+
+impl<T> Default for Nodes<T> {
+    fn default() -> Self {
+        Self { nodes: Vec::new() }
+    }
 }
 
 #[derive(Deserialize)]

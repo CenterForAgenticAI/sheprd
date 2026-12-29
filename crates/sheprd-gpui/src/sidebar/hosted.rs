@@ -767,7 +767,7 @@ impl SheprdWindow {
         let main_ci = self
             .main_ci
             .want(folder)
-            .map(crate::chat::main_ci::json_view);
+            .map(|checks| crate::chat::main_ci::json_view(&checks));
         let theme = &self.theme;
         let mut main = json!({
                 "agents": agents,

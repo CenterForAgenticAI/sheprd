@@ -89,9 +89,9 @@ fn a_nudge_reads_sooner_but_not_after_a_failure() {
         |number| Nudge::new("example/project", Kind::PullRequest, Target::Pull(number)).unwrap();
     pulls.finish(URL, Some(&fixture().unwrap()), now);
     let soon = now + nudge::FLOOR;
-    pulls.nudge(&nudge(9));
+    pulls.nudge(1, &nudge(9));
     assert!(!pulls.due(URL, true, soon));
-    pulls.nudge(&nudge(8));
+    pulls.nudge(2, &nudge(8));
     assert!(
         !pulls.due(URL, true, now),
         "a little time between two reads"
@@ -100,12 +100,12 @@ fn a_nudge_reads_sooner_but_not_after_a_failure() {
 
     // One that comes during a read asks once more.
     pulls.start(URL);
-    pulls.nudge(&nudge(8));
+    pulls.nudge(3, &nudge(8));
     pulls.finish(URL, Some(&fixture().unwrap()), soon);
     assert!(pulls.due(URL, true, soon + nudge::FLOOR));
     pulls.start(URL);
     pulls.finish(URL, None, soon);
-    pulls.nudge(&nudge(8));
+    pulls.nudge(4, &nudge(8));
     assert!(!pulls.due(URL, true, soon + nudge::FLOOR));
 }
 
@@ -135,4 +135,62 @@ fn a_found_pull_request_the_store_dropped_is_read_again_soon() {
     let gone = "https://github.com/example/project/pull/9";
     pulls.finish(gone, None, now);
     assert!(!pulls.due(gone, false, now), "never found: waits to retry");
+}
+
+#[test]
+fn a_pull_request_webhooks_report_on_is_read_less_often() {
+    let covered = BTreeSet::from(["example/project".to_owned()]);
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let mut open = fixture().unwrap();
+    open.merge_state_status = MergeState::Clean;
+    pulls.finish(URL, Some(&open), now);
+    pulls.cover(&covered, Pace::default());
+    assert!(!pulls.due(URL, true, now + EVERY));
+    assert!(pulls.due(URL, true, now + COVERED), "should one get lost");
+    // No webhook says when GitHub worked out whether it can merge.
+    open.merge_state_status = MergeState::Unknown;
+    pulls.finish(URL, Some(&open), now);
+    assert!(pulls.due(URL, true, now + EVERY));
+    // They stopped: back to the timer.
+    open.merge_state_status = MergeState::Clean;
+    pulls.finish(URL, Some(&open), now);
+    pulls.cover(&BTreeSet::new(), Pace::default());
+    assert!(pulls.due(URL, true, now + EVERY));
+}
+
+#[test]
+fn a_short_allowance_slows_the_timer_and_a_refusal_stops_it() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let mut open = fixture().unwrap();
+    open.merge_state_status = MergeState::Clean;
+    pulls.finish(URL, Some(&open), now);
+    let mut pace = Pace {
+        stretch: 2.,
+        refused: None,
+    };
+    pulls.cover(&BTreeSet::new(), pace);
+    assert!(!pulls.due(URL, true, now + EVERY));
+    assert!(pulls.due(URL, true, now + EVERY * 2));
+    pace.refused = Some(Duration::from_secs(60));
+    pulls.cover(&BTreeSet::new(), pace);
+    assert!(!pulls.due(URL, true, now + SETTLED));
+    assert!(!pulls.due("https://github.com/o/r/pull/1", false, now));
+}
+
+#[test]
+fn a_nudge_every_window_passes_on_counts_once() {
+    use sheprd_chat_protocol::nudge::{Kind, Target};
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    let mut open = fixture().unwrap();
+    open.merge_state_status = MergeState::Clean;
+    pulls.finish(URL, Some(&open), now);
+    let nudge = Nudge::new("example/project", Kind::PullRequest, Target::Pull(8)).unwrap();
+    pulls.nudge(1, &nudge);
+    pulls.start(URL);
+    pulls.nudge(1, &nudge);
+    pulls.finish(URL, Some(&open), now);
+    assert!(!pulls.due(URL, true, now + nudge::FLOOR));
 }

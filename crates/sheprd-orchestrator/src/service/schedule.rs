@@ -29,6 +29,25 @@ pub(super) fn period(sync: Duration, visible: bool) -> Duration {
     if visible { sync } else { sync.max(HIDDEN_SYNC) }
 }
 
+/// How long after its last read a GitHub source is read again on a timer,
+/// for whether the view is shown, whether webhooks report on the repository
+/// (`covered`), and whether one did since (`nudged`). `sync` is the visible
+/// period. A nudge never reads sooner than the timer did without webhooks, so
+/// a busy repository costs no more than before; one that says nothing is
+/// read only in case a delivery was lost, and for new issues, which no nudge
+/// reports.
+pub(super) fn github_wait(sync: Duration, visible: bool, covered: bool, nudged: bool) -> Duration {
+    let usual = period(sync, visible);
+    match (visible, covered && !nudged) {
+        (true, false) => usual,
+        (true, true) => usual * 5,
+        // Counts nobody looks at now: showing the view reads at once.
+        (false, false) if !covered => usual * 2,
+        (false, false) => usual,
+        (false, true) => usual * 6,
+    }
+}
+
 /// `wait` doubled for each failure in a row after the first, up to
 /// [`MAX_BACKOFF`]; never shorter than `wait`, which may carry GitHub's own
 /// retry time. A source GitHub keeps failing, such as one whose pages time

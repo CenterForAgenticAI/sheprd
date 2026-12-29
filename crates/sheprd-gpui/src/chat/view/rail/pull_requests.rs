@@ -214,7 +214,7 @@ impl SheprdWindow {
             })
             .map(|pr| {
                 let reviewers = self.rail_reviewers.get(&pr.url);
-                super::verdict::Verdict::of(pr, reviewers).headline()
+                super::verdict::Verdict::of(pr, &reviewers).headline()
             });
         if count == 0 {
             return None;

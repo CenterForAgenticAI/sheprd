@@ -522,17 +522,17 @@ fn a_greptile_nudge_reads_its_findings_sooner() {
         };
         nudge
     };
-    store.nudge(&nudge(Kind::Greptile, 18));
-    store.nudge(&nudge(Kind::Review, 17));
+    store.nudge(1, &nudge(Kind::Greptile, 18));
+    store.nudge(2, &nudge(Kind::Review, 17));
     let soon = Instant::now() + FLOOR;
     assert!(!seeded_greptile(&mut store).needs_fetch(&key(), soon));
-    store.nudge(&nudge(Kind::Greptile, 17));
+    store.nudge(3, &nudge(Kind::Greptile, 17));
     let state = seeded_greptile(&mut store);
     assert!(state.needs_fetch(&key(), soon));
 
     // One that comes during a read asks once more; a failure keeps its wait.
     state.in_flight.insert(key());
-    store.nudge(&nudge(Kind::Greptile, 17));
+    store.nudge(4, &nudge(Kind::Greptile, 17));
     let state = seeded_greptile(&mut store);
     let answer = (insights(vec![], Some(5)), Capabilities::assumed());
     assert!(state.finish_fetch(key(), Ok(answer)));
@@ -540,6 +540,6 @@ fn a_greptile_nudge_reads_its_findings_sooner() {
     assert!(state.needs_fetch(&key(), soon));
     state.in_flight.insert(key());
     assert!(state.finish_fetch(key(), Err(sheprd_review::Error::Status(503))));
-    store.nudge(&nudge(Kind::Greptile, 17));
+    store.nudge(5, &nudge(Kind::Greptile, 17));
     assert!(!seeded_greptile(&mut store).needs_fetch(&key(), Instant::now() + FLOOR));
 }

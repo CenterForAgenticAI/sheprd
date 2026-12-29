@@ -1,10 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
-use super::{FAILED, LIMIT, MainCi, RUNNING, SETTLED, summary};
+use super::{
+    COVERED_RUNNING, COVERED_SETTLED, FAILED, LIMIT, MainCi, RUNNING, Reads, SETTLED, summary,
+};
+use sheprd_chat_protocol::github_calls::Pace;
 use sheprd_github::pull_request::{Outcome, branch_fixture};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-fn read(ci: &mut MainCi, cwd: &str, outcome: Outcome, now: Instant) {
+fn read(ci: &mut Reads, cwd: &str, outcome: Outcome, now: Instant) {
     assert!(ci.start(cwd, now));
     let checks = branch_fixture("main", &[("build", outcome)]);
     assert!(ci.finish(cwd, Ok(Some(checks)), None, now));
@@ -13,7 +17,7 @@ fn read(ci: &mut MainCi, cwd: &str, outcome: Outcome, now: Instant) {
 #[test]
 fn running_checks_are_read_sooner_than_settled_ones() {
     let now = Instant::now();
-    let mut ci = MainCi::default();
+    let mut ci = Reads::default();
     read(&mut ci, "/running", Outcome::Pending, now);
     read(&mut ci, "/green", Outcome::Passed, now);
     let soon = now + RUNNING;
@@ -25,7 +29,7 @@ fn running_checks_are_read_sooner_than_settled_ones() {
 #[test]
 fn one_read_at_a_time_and_failures_keep_the_last_answer() {
     let now = Instant::now();
-    let mut ci = MainCi::default();
+    let mut ci = Reads::default();
     read(&mut ci, "/repo", Outcome::Failed, now);
     let later = now + SETTLED;
     assert!(ci.start("/repo", later));
@@ -43,7 +47,7 @@ fn one_read_at_a_time_and_failures_keep_the_last_answer() {
 #[test]
 fn another_branch_shows_nothing() {
     let now = Instant::now();
-    let mut ci = MainCi::default();
+    let mut ci = Reads::default();
     read(&mut ci, "/repo", Outcome::Passed, now);
     assert!(ci.start("/repo", now + SETTLED));
     assert!(ci.finish("/repo", Ok(None), None, now + SETTLED));
@@ -53,7 +57,7 @@ fn another_branch_shows_nothing() {
 #[test]
 fn remembers_a_bounded_number_of_checkouts() {
     let now = Instant::now();
-    let mut ci = MainCi::default();
+    let mut ci = Reads::default();
     for index in 0..=LIMIT {
         read(
             &mut ci,
@@ -70,7 +74,7 @@ fn remembers_a_bounded_number_of_checkouts() {
 #[test]
 fn a_failure_beside_a_running_check_is_read_soon() {
     let now = Instant::now();
-    let mut ci = MainCi::default();
+    let mut ci = Reads::default();
     assert!(ci.start("/repo", now));
     let checks = branch_fixture(
         "main",
@@ -83,7 +87,7 @@ fn a_failure_beside_a_running_check_is_read_soon() {
 #[test]
 fn github_s_cooldown_outlasts_the_retry_delay() {
     let now = Instant::now();
-    let mut ci = MainCi::default();
+    let mut ci = Reads::default();
     assert!(ci.start("/repo", now));
     let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
     let wait = Duration::from_secs(600);
@@ -117,7 +121,7 @@ fn details_no_longer_wanting_ci_stops_its_reads() {
 fn a_nudge_about_the_branch_reads_sooner_but_not_after_a_failure() {
     use sheprd_chat_protocol::nudge::{FLOOR, Kind, Nudge, Target};
     let now = Instant::now();
-    let mut ci = MainCi::default();
+    let mut ci = Reads::default();
     read(&mut ci, "/repo", Outcome::Passed, now);
     let (repo, oid) = {
         let checks = ci.get("/repo").unwrap();
@@ -129,22 +133,57 @@ fn a_nudge_about_the_branch_reads_sooner_but_not_after_a_failure() {
         Nudge::new(repo, Kind::Base, Target::Branch(branch.to_owned())).unwrap()
     };
     let soon = now + FLOOR;
-    ci.nudge(&push(&repo, "other"));
-    ci.nudge(&push("someone/else", "main"));
+    ci.nudge(1, &push(&repo, "other"));
+    ci.nudge(2, &push("someone/else", "main"));
     assert!(!ci.due("/repo", soon));
-    ci.nudge(&push(&repo, "main"));
+    ci.nudge(3, &push(&repo, "main"));
     assert!(!ci.due("/repo", now));
     read(&mut ci, "/repo", Outcome::Passed, soon);
     let later = soon + FLOOR;
     assert!(!ci.due("/repo", later));
     if let Some(check) = Nudge::new(&repo, Kind::Checks, Target::Head(oid)) {
-        ci.nudge(&check);
+        ci.nudge(4, &check);
         assert!(ci.due("/repo", later));
     }
-    ci.nudge(&push(&repo, "main"));
+    ci.nudge(5, &push(&repo, "main"));
     assert!(ci.start("/repo", later));
     let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
     ci.finish("/repo", Err(error), None, later);
-    ci.nudge(&push(&repo, "main"));
+    ci.nudge(6, &push(&repo, "main"));
     assert!(!ci.due("/repo", later + FLOOR));
+}
+
+#[test]
+fn a_branch_webhooks_report_on_is_read_less_often() {
+    let now = Instant::now();
+    let mut ci = Reads::default();
+    read(&mut ci, "/green", Outcome::Passed, now);
+    read(&mut ci, "/running", Outcome::Pending, now);
+    let url = &ci.get("/green").unwrap().runs_url;
+    let path = url.strip_prefix("https://github.com/").unwrap();
+    let repo = path.split_once("/actions").unwrap().0.to_ascii_lowercase();
+    ci.cover(&BTreeSet::from([repo]), Pace::default());
+    assert!(!ci.due("/running", now + RUNNING));
+    assert!(ci.due("/running", now + COVERED_RUNNING));
+    assert!(!ci.due("/green", now + SETTLED));
+    assert!(ci.due("/green", now + COVERED_SETTLED));
+    ci.cover(&BTreeSet::new(), Pace::default());
+    assert!(ci.due("/running", now + RUNNING));
+}
+
+#[test]
+fn every_window_draws_what_one_of_them_read() {
+    let shared = crate::shared_reads::Shared::default();
+    let mut windows = [MainCi::new(shared.clone()), MainCi::new(shared.clone())];
+    read(
+        &mut shared.borrow_mut(),
+        "/repo",
+        Outcome::Passed,
+        Instant::now(),
+    );
+    for window in &mut windows {
+        assert!(window.changed());
+        assert!(!window.changed());
+        assert!(window.get("/repo").is_some());
+    }
 }

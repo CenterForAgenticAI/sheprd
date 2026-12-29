@@ -197,6 +197,7 @@ mod settings_window;
 #[cfg(unix)]
 mod setup_relay;
 mod shared_checkout;
+mod shared_reads;
 mod sidebar;
 mod smooth_scroll;
 mod sound;

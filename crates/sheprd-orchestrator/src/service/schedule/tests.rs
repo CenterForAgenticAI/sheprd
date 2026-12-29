@@ -218,3 +218,18 @@ fn a_capped_listing_stays_capped_until_a_full_listing() {
     assert!(!complete(false, true, None));
     assert!(!complete(false, false, Some(true)));
 }
+
+#[test]
+fn webhooks_only_ever_make_github_reads_rarer() {
+    let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
+    let wait = |visible, covered, nudged| github_wait(minutes(1), visible, covered, nudged);
+    assert_eq!(wait(true, false, false), minutes(1));
+    assert_eq!(wait(true, true, false), minutes(5));
+    assert_eq!(wait(true, true, true), minutes(1));
+    assert_eq!(wait(false, false, false), minutes(20));
+    assert_eq!(wait(false, true, false), minutes(60));
+    assert_eq!(wait(false, true, true), minutes(10));
+    // A nudge read before its webhook stopped does not speed anything up.
+    assert_eq!(wait(true, false, true), minutes(1));
+    assert_eq!(wait(false, false, true), minutes(20));
+}

@@ -20,6 +20,7 @@ use super::{
     store::{Entry, Store, View},
 };
 use chrono::{DateTime, DurationRound as _, Local, TimeDelta};
+use sheprd_client::github_calls;
 use std::{
     cell::{Ref, RefCell},
     rc::Rc,
@@ -37,6 +38,10 @@ pub(super) const ERROR_BACKOFF: Duration = Duration::from_secs(300);
 /// App, a new token), and opening the Git menu asks sooner.
 pub(super) const HIDDEN_BACKOFF: Duration = Duration::from_secs(1800);
 pub(super) const IDLE_STRETCH: u32 = 5;
+/// How much longer a lookup waits while nudges say when its pull request
+/// changes: its timer only makes up for a delivery that never came. No more
+/// than [`IDLE_STRETCH`], within which an answer still counts as live.
+pub(super) const COVERED_STRETCH: u32 = 3;
 /// How long a device's reported answers stand before another report
 /// replaces them; only bounds which entries the cache evicts first.
 const REPORTED_DUE: Duration = Duration::from_secs(600);
@@ -83,13 +88,24 @@ impl Drop for Cache {
     }
 }
 
-/// When an entry is next due: its own time, stretched for an idle window
-/// unless someone asked for it.
-fn due(entry: &Entry, idle: bool) -> Instant {
-    if !idle || entry.urgent {
-        return entry.due;
+/// When an entry is next due: its own time, stretched for an idle window or
+/// a repository webhooks report on, and as the hourly allowance runs short,
+/// unless someone asked for it. Never more than [`IDLE_STRETCH`], within
+/// which an answer still counts as live.
+fn due(store: &Store, entry: &Entry, idle: bool) -> Instant {
+    let wait = entry.due.saturating_duration_since(entry.checked);
+    if entry.urgent {
+        return entry.checked + wait;
     }
-    entry.checked + entry.due.saturating_duration_since(entry.checked) * IDLE_STRETCH
+    let stretch = if idle {
+        IDLE_STRETCH
+    } else if store.covers(entry) {
+        COVERED_STRETCH
+    } else {
+        1
+    };
+    let stretch = (stretch as f32 * store.stretch()).min(IDLE_STRETCH as f32);
+    entry.checked + wait.mul_f32(stretch)
 }
 
 /// How long an answer stays fresh: the less a pull request can still change,
@@ -348,6 +364,29 @@ impl Cache {
         }
     }
 
+    /// Lets lookups in `repos` (`owner/name`, lowercase) wait longer, as
+    /// nudges report what changes there; the others keep their own pace.
+    pub fn cover(&self, repos: &std::collections::BTreeSet<String>) {
+        if let Ok(mut store) = self.store.try_borrow_mut() {
+            store.cover(repos);
+        }
+    }
+
+    /// Slows lookups as the hourly allowance of this window's accounts runs
+    /// short, which every program here spends, and stops while it is spent.
+    pub fn keep_pace(&self, now: Instant) {
+        let Some(token) = &self.token else {
+            return;
+        };
+        let paces: Vec<_> = token
+            .logins()
+            .map(|login| (login.to_owned(), github_calls::pace(Some(login))))
+            .collect();
+        if let Ok(mut store) = self.store.try_borrow_mut() {
+            store.keep_pace(&paces, now);
+        }
+    }
+
     /// Asks sooner about the checkouts nudge number `seq` `concerns`, given
     /// each one's repository (`owner/name`, once a lookup identified it) and
     /// pull request as last read; see [`Store::nudge`].
@@ -403,7 +442,7 @@ impl Cache {
                 && !self.queue.contains(&input)
                 && store
                     .entry(&self.view, &input)
-                    .is_none_or(|entry| now >= due(entry, self.idle))
+                    .is_none_or(|entry| now >= due(&store, entry, self.idle))
             {
                 self.queue.push_back(input);
             }
@@ -476,7 +515,7 @@ impl Cache {
                 continue;
             }
             let existing = store.entry(&self.view, &input);
-            if existing.is_some_and(|entry| now < due(entry, self.idle))
+            if existing.is_some_and(|entry| now < due(&store, entry, self.idle))
                 || (existing.is_none()
                     && store.entries.len() == CACHE_LIMIT
                     && store.entries.iter().all(|entry| now < entry.due))
