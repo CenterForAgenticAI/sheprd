@@ -317,6 +317,15 @@ class ReleaseTargets(unittest.TestCase):
         self.assertNotIn("check-ci.py", (ROOT / "scripts/release/dispatch.sh").read_text())
         self.assertIn("    needs: [validate, ci-gate, nix, macos-build, linux, windows, windows-sign]\n", jobs["sign"])
         self.assertIn("needs.ci-gate.result == 'success'", jobs["sign"])
+        # A merge's beta that fails the gate ends at once, so its builds do not
+        # hold up newer betas. Only that job may cancel, and it runs no checkout.
+        stop = jobs["stop-failed-beta"]
+        self.assertIn("    needs: ci-gate\n", stop)
+        self.assertIn("!cancelled() && needs.ci-gate.result == 'failure' &&", stop)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' &&", stop)
+        self.assertIn('actions/runs/$GITHUB_RUN_ID/cancel"', stop)
+        self.assertEqual([name for name, job in jobs.items() if "actions: write # cancel" in job],
+                         ["stop-failed-beta"])
         # The Nix flake builds this commit before anything is signed.
         self.assertIn("needs.nix.result == 'success'", jobs["sign"])
         self.assertIn("    uses: ./.github/workflows/nix.yml", jobs["nix"])
@@ -359,8 +368,8 @@ class ReleaseTargets(unittest.TestCase):
             self.assertNotIn("secrets.", jobs[name])
             self.assertNotIn("environment:", jobs[name])
         for name, job in jobs.items():
-            if name == "website":
-                # Only dispatches site.yml on main; no checkout or secrets.
+            if name in ("website", "stop-failed-beta"):
+                # Only dispatch site.yml on main, or cancel this run; no checkout or secrets.
                 self.assertNotIn("actions/checkout", job)
                 self.assertNotIn("secrets.", job)
                 continue
