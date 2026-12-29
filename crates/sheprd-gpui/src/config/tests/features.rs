@@ -78,6 +78,15 @@ fn a_file_that_does_not_load_still_names_the_window_its_owner_keeps() {
         moonframe_window_in("features.moonframe_window=true\n["),
         Some(true)
     );
+    for classic in [
+        "features = { moonframe_window = false }",
+        "features = { qa_menu = true, \"moonframe_window\" = false } # mine",
+        "[features]\n\"moonframe_window\" = false",
+        "[features]\n'moonframe_window'=false",
+        "\"features\" . moonframe_window = false",
+    ] {
+        assert_eq!(moonframe_window_in(classic), Some(false), "{classic:?}");
+    }
     for silent in [
         "",
         "# moonframe_window = false",

@@ -235,13 +235,17 @@ impl super::Config {
 pub(super) fn moonframe_window_in(text: &str) -> Option<bool> {
     let key = Feature::MoonframeWindow.key();
     text.lines()
-        .filter_map(|line| {
-            let (name, value) = line.split_once('=')?;
-            let name = name.trim();
-            if name.strip_prefix("features.").unwrap_or(name) != key {
+        .filter_map(|line| line.split('#').next())
+        // An inline table holds several settings on one line.
+        .flat_map(|line| line.split(['{', ',', '}']))
+        .filter_map(|setting| {
+            let (name, value) = setting.split_once('=')?;
+            // Keys may be quoted, and dotted with spaces around the dot.
+            let name = name.replace(['"', '\'', ' ', '\t'], "");
+            if name.strip_prefix("features.").unwrap_or(&name) != key {
                 return None;
             }
-            value.split('#').next()?.trim().parse().ok()
+            value.trim().parse().ok()
         })
         .next_back()
 }
