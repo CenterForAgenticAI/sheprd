@@ -78,9 +78,21 @@ class NixWorkflowTests(unittest.TestCase):
         flake = (ROOT / "flake.nix").read_text()
         embedded = re.findall(r'include_(?:bytes|str)!\("[^"]*(linux/sheprd-machine-agent/[^"]+)"\)', seed)
         self.assertTrue(embedded)
+        tools = (ROOT / "crates/sheprd-machine-host/src/backend/firecracker/tools.rs").read_text()
+        sandbox = re.findall(r'agent_file!\("([^"]+)"\)', tools)
+        self.assertIn("sandbox/init", sandbox)
+        embedded += [f"linux/sheprd-machine-agent/{path}" for path in sandbox]
         for path in embedded:
             with self.subTest(path=path):
-                self.assertIn(f"./{path}", flake)
+                self.assertRegex(flake, rf"(?m)^\s*\./{re.escape(path)}$")
+
+    def test_flake_fileset_includes_the_release_files_it_installs(self):
+        flake = (ROOT / "flake.nix").read_text()
+        installed = set(re.findall(r"(?<!\./)\bscripts/release/[\w.-]+", flake))
+        self.assertIn("scripts/release/org.sheprd.SheprdVM.desktop", installed)
+        for path in sorted(installed):
+            with self.subTest(path=path):
+                self.assertRegex(flake, rf"(?m)^\s*\./{re.escape(path)}$")
 
     def test_flake_output_hashes_match_cargo_lock_git_dependencies(self):
         lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
