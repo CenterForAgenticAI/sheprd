@@ -157,3 +157,19 @@ fn translucent_card_has_no_rectangular_fill_under_its_top_inset(cx: &mut TestApp
         });
     }
 }
+
+#[gpui::test]
+fn starting_a_slide_does_not_darken_the_translucent_sidebar(cx: &mut TestAppContext) {
+    let (view, cx) = layouts::strip(cx, TabLayoutMode::Stepped);
+    view.update(cx, |view, cx| {
+        view.config.backdrop.opacity = 0.5;
+        cx.notify();
+    });
+    for shown in [None, Some(1.)] {
+        let cover = hold(&view, shown, cx);
+        assert_eq!(cover.is_some(), shown.is_some());
+        let sidebar = cx.debug_bounds("sidebar").unwrap();
+        let layers = crate::window::tests::backdrop::layers(cx, sidebar);
+        assert_eq!(layers, [0.5], "{shown:?}");
+    }
+}

@@ -149,7 +149,11 @@ impl SheprdWindow {
         sidebar
             .w(px(cover.edge))
             .overflow_hidden()
-            .bg(self.fill().panel(self.theme.sidebar_background()))
+            // Keep an opaque backing as the panel fades. With a backdrop
+            // the sidebar and rail already supply their own translucent fill.
+            .when(!self.fill().translucent(), |sidebar| {
+                sidebar.bg(self.fill().panel(self.theme.sidebar_background()))
+            })
             // With the activity bar, only the panel beside it fades.
             .when(!self.activity_bar_leads(), |sidebar| {
                 sidebar.opacity(cover.opacity())
