@@ -14,7 +14,9 @@ pub const MAX_OUTLINE_TURNS: usize = 5_000;
 pub const MAX_OUTLINE_SUMMARIES: usize = 2 * 1024 * 1024;
 
 /// Characters of a prompt and of its reply.
-const LABEL: usize = 80;
+const LABEL: usize = 240;
+/// Characters of a prompt in outlines of programs that do not say who sent it.
+const OLD_LABEL: usize = 80;
 const SUMMARY: usize = 240;
 /// Bytes of a text read for its line, so a long paste costs no more than a
 /// short one.
@@ -39,7 +41,7 @@ impl OutlineTurn {
     /// Fall back to the truncated headers for older outlines.
     pub fn is_personal(&self) -> bool {
         self.personal.unwrap_or_else(|| {
-            self.label.len() != LABEL
+            self.label.len() != OLD_LABEL
                 || ![
                     Automatic::PullRequests.header(),
                     Automatic::Workers.header(),

@@ -75,15 +75,15 @@ fn a_hosted_chat_reports_its_gutter_and_turns(cx: &mut TestAppContext) {
         .iter()
         .map(|entry| entry["label"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        labels,
-        [
-            "1/3 · Why does it flicker?",
-            "2/3 · Fix it",
-            "3/3 · Ship it"
-        ]
-    );
-    assert_eq!(turns["entries"][1]["summary"], "Reply 1: the start of it.");
+    assert_eq!(labels, ["1/3", "2/3", "3/3"]);
+    // What was typed, never the reply.
+    let prompts: Vec<&str> = turns["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["summary"].as_str().unwrap())
+        .collect();
+    assert_eq!(prompts, ["Why does it flicker?", "Fix it", "Ship it"]);
     // At the end and following: the last turn is the one read.
     assert_eq!(turns["selected"], "41");
     // The gutter left of the 400-pixel column, inside the chat.
@@ -95,8 +95,10 @@ fn a_hosted_chat_reports_its_gutter_and_turns(cx: &mut TestAppContext) {
     assert!(left >= f32::from(chat.origin.x) - 1., "{left} in {chat:?}");
     // Three ticks, stacked tightly in the middle of the entries, which
     // leave the header above and the composer below.
-    assert_eq!(turns["height"], 96.);
-    let top = turns["top"].as_f64().unwrap() as f32;
+    assert_eq!(turns["height"], 178.);
+    assert_eq!(turns["inset"], 61.);
+    // The box's room for the card starts above them.
+    let top = turns["top"].as_f64().unwrap() as f32 + 41.;
     assert!(top > f32::from(chat.origin.y) + 100., "{top} in {chat:?}");
     assert!(
         top + 96. < f32::from(chat.bottom()) - 100.,
@@ -233,8 +235,8 @@ fn a_chat_reports_its_timeline_once_a_prompt_is_sent(cx: &mut TestAppContext) {
     assert_eq!(reported["pane"], PANE);
     assert_eq!(reported["selected"], "1");
     assert_eq!(reported["entries"].as_array().unwrap().len(), 1);
-    assert_eq!(reported["entries"][0]["label"], "First prompt");
-    assert_eq!(reported["entries"][0]["summary"], Value::Null);
+    assert_eq!(reported["entries"][0]["label"], "You");
+    assert_eq!(reported["entries"][0]["summary"], "First prompt");
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
