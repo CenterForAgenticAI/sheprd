@@ -3,7 +3,10 @@
 //! says what a command closed: by the time a closing is told, the agent may
 //! have had other prompts since.
 
-use std::{path::Path, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use sheprd_chat_protocol::{AgentClosed, EntryKind, StartedChat, Tool, ToolStatus};
 
@@ -12,6 +15,8 @@ use super::{
     children::{Child, Children, SAME, missing},
 };
 
+/// Shells within shells whose scripts are read for what they close.
+const NESTED: usize = 2;
 /// Calls still running that are looked at, the newest first.
 const MAX_RUNNING: usize = 64;
 
@@ -83,13 +88,11 @@ impl Children {
     }
 
     fn space_closed_by_agent(&mut self, path: &Path, now: Instant) {
-        // If the app spoke first, take() will no longer see this close
-        // to retire the ID. A space reopened later gets a new one.
-        if let Some(at) = self.left.iter().position(|left| left == path) {
-            self.left.swap_remove(at);
-            if let Some(tree) = self.worktrees.iter_mut().find(|tree| tree.path == path) {
-                tree.space = None;
-            }
+        self.left.retain(|left| left != path);
+        // A space opened there later has another ID, and no app may be
+        // connected to say that this one closed.
+        if let Some(tree) = self.worktrees.iter_mut().find(|tree| tree.path == path) {
+            tree.space = None;
         }
         self.told.retain(|(told, _)| told != path);
         self.told.push((path.to_owned(), now));
@@ -153,53 +156,68 @@ impl Targets {
     fn of(command: &str) -> Self {
         let mut targets = Self::default();
         let programs = ["sheprd", "herdr", "git", "rm", "rmdir"];
-        crate::pull_requests::visit_commands(command, &programs, |program, mut args| {
-            if args.contains(&"--dry-run") {
-                return;
-            }
-            if program == "git" {
-                while let ["-C" | "-c", _, rest @ ..] = args {
-                    args = rest;
-                }
-            }
-            let (out, operands) = match (program, args) {
-                ("sheprd", ["space", "close", rest @ ..])
-                | ("herdr", ["workspace", "close", rest @ ..]) => (&mut targets.spaces, rest),
-                ("herdr", ["pane", "close", rest @ ..]) => (&mut targets.panes, rest),
-                ("herdr", ["worktree", "remove", rest @ ..]) => {
-                    for (i, arg) in rest.iter().enumerate() {
-                        if let Some(id) = arg.strip_prefix("--workspace=") {
-                            targets.removed_spaces.push(id.to_owned());
-                        } else if *arg == "--workspace"
-                            && let Some(id) = rest.get(i + 1)
-                        {
-                            targets.removed_spaces.push((*id).to_owned());
-                        }
-                    }
+        crate::pull_requests::visit_commands(
+            command,
+            &programs,
+            NESTED,
+            &mut |program, mut args| {
+                if args.contains(&"--dry-run") {
                     return;
                 }
-                ("git", ["worktree", "remove", rest @ ..]) => (&mut targets.paths, rest),
-                ("rm" | "rmdir", rest) => (&mut targets.paths, rest),
-                _ => return,
-            };
-            out.extend(
-                operands
-                    .iter()
-                    .take_while(|arg| !arg.starts_with('#'))
-                    .filter(|arg| !arg.starts_with('-'))
-                    .map(|arg| (*arg).to_owned()),
-            );
-        });
+                if program == "git" {
+                    while let ["-C" | "-c", _, rest @ ..] = args {
+                        args = rest;
+                    }
+                }
+                let (out, operands) = match (program, args) {
+                    ("sheprd", ["space", "close", rest @ ..])
+                    | ("herdr", ["workspace", "close", rest @ ..]) => (&mut targets.spaces, rest),
+                    ("herdr", ["pane", "close", rest @ ..]) => (&mut targets.panes, rest),
+                    ("herdr", ["worktree", "remove", rest @ ..]) => {
+                        for (i, arg) in rest.iter().enumerate() {
+                            if let Some(id) = arg.strip_prefix("--workspace=") {
+                                targets.removed_spaces.push(id.to_owned());
+                            } else if *arg == "--workspace"
+                                && let Some(id) = rest.get(i + 1)
+                            {
+                                targets.removed_spaces.push((*id).to_owned());
+                            }
+                        }
+                        return;
+                    }
+                    ("git", ["worktree", "remove", rest @ ..]) => (&mut targets.paths, rest),
+                    ("rm" | "rmdir", rest) => (&mut targets.paths, rest),
+                    _ => return,
+                };
+                out.extend(
+                    operands
+                        .iter()
+                        .take_while(|arg| !arg.starts_with('#'))
+                        .filter(|arg| !arg.starts_with('-'))
+                        .map(|arg| (*arg).to_owned()),
+                );
+            },
+        );
         targets
     }
 
     fn removes(&self, path: &Path) -> bool {
         self.paths.iter().any(|arg| {
             let named = Path::new(arg);
-            named == path
-                || path
-                    .file_name()
-                    .is_some_and(|name| named == Path::new(name))
+            if named.has_root() {
+                return named == path;
+            }
+            // Relative to a folder not known here, or to the home folder or
+            // a variable: what follows says enough of a folder that is gone.
+            let mut parts = named.components().peekable();
+            while parts
+                .next_if(|part| {
+                    let part = part.as_os_str().to_string_lossy();
+                    part == "." || part == ".." || part.starts_with(['~', '$'])
+                })
+                .is_some()
+            {}
+            parts.peek().is_some() && path.ends_with(parts.collect::<PathBuf>())
         })
     }
 

@@ -911,15 +911,23 @@ fn messages(text: &str) -> impl Iterator<Item = PullRequest> + '_ {
     })
 }
 
-/// Visit local invocations of the named programs separately, keeping quoted
+/// Visits local invocations of the named programs separately, keeping quoted
 /// arguments together and skipping here-document bodies and remote commands.
+/// What a shell runs, as in `bash -lc 'SCRIPT'`, is read `nested` deep.
 pub(crate) fn visit_commands(
     command: &str,
     programs: &[&str],
-    mut visit: impl FnMut(&str, &[&str]),
+    nested: usize,
+    visit: &mut dyn FnMut(&str, &[&str]),
 ) {
     let tokens = words(without_here_documents(command));
     for run in commands(&tokens) {
+        if let Some(script) = script(&run.words) {
+            if nested > 0 {
+                visit_commands(script, programs, nested - 1, visit);
+            }
+            continue;
+        }
         for (i, word) in run.words.iter().enumerate() {
             if let Some(program) = programs.iter().find(|program| runs(word, program)) {
                 if runs_here(&run.words, program) {
@@ -929,6 +937,20 @@ pub(crate) fn visit_commands(
             }
         }
     }
+}
+
+/// The script a shell runs here for `command`, unless its words are not kept
+/// together: an adapter may join them without quotes.
+fn script<'a>(command: &[&'a str]) -> Option<&'a str> {
+    let shells = ["bash", "sh", "zsh"];
+    let shell = shells
+        .iter()
+        .find(|shell| command.iter().any(|word| runs(word, shell)) && runs_here(command, shell))?;
+    let mut rest = command.iter().skip_while(|word| !runs(word, shell)).skip(1);
+    rest.find(|word| word.starts_with('-') && !word.starts_with("--") && word.ends_with('c'))?;
+    rest.next()
+        .copied()
+        .filter(|script| script.contains(char::is_whitespace))
 }
 
 /// A direct commit in this tool's original folder, including shell argument

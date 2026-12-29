@@ -220,3 +220,70 @@ fn an_agent_close_in_either_order_does_not_hide_a_later_reopened_space() {
         assert_eq!(woken(&harness).len(), 1, "app_first={app_first}");
     }
 }
+
+#[test]
+fn a_worktree_it_removed_by_a_relative_path_or_in_a_shell_is_no_news() {
+    for command in [
+        "git worktree remove ../fix-relay",
+        "cd /w && rm -rf ./trees/fix-relay/",
+        "git worktree remove \"$TREES/fix-relay\"",
+        "rm -rf ~/trees/fix-relay",
+        "bash -lc 'git status; git worktree remove ../fix-relay'",
+        "bash -lc git worktree remove ../fix-relay",
+        "/bin/zsh -l -c \"sh -c 'rm -rf ../fix-relay'\"",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut harness, _) = working();
+        let trees = dir.path().join("trees");
+        std::fs::create_dir(&trees).unwrap();
+        let path = worktree(&trees, "fix-relay");
+        watch(&mut harness, &path);
+        runs(&mut harness, command, || {
+            std::fs::remove_dir_all(&path).unwrap();
+        });
+        left(&mut harness, &path);
+        poll(&mut harness, Duration::from_secs(7));
+        assert_eq!(woken(&harness), [""; 0], "{command}");
+    }
+}
+
+#[test]
+fn a_removal_of_something_else_hides_no_deletion() {
+    for command in [
+        "git worktree remove ../fix-relay-2",
+        "rm -rf ../other/fix-relay",
+        "rm -rf ..",
+        "rm -rf \"$TREE\"",
+        "ssh box bash -lc 'git worktree remove ../fix-relay'",
+        "bash -lc 'echo git worktree remove ../fix-relay'",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut harness, _) = working();
+        let path = worktree(dir.path(), "fix-relay");
+        watch(&mut harness, &path);
+        runs(&mut harness, command, || {
+            std::fs::remove_dir_all(&path).unwrap();
+        });
+        left(&mut harness, &path);
+        poll(&mut harness, Duration::from_secs(7));
+        assert_eq!(woken(&harness).len(), 1, "{command}");
+    }
+}
+
+#[test]
+fn a_space_reopened_after_a_close_no_app_told_of_is_news() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut harness, _) = working();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    runs(&mut harness, "herdr workspace close w3", || {});
+    // The person closes the space opened there since.
+    let command = Command::SpaceLeft {
+        folder: path.clone(),
+        space: Some("w4".into()),
+        open: Vec::new(),
+    };
+    harness.command(9, command);
+    poll(&mut harness, Duration::from_secs(70));
+    assert_eq!(woken(&harness).len(), 1);
+}
