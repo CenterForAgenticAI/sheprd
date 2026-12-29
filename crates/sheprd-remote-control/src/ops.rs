@@ -5,6 +5,7 @@
 //! is written once, here, as Rust on the host.
 
 pub(crate) mod checkpoints;
+mod metrics;
 
 use serde::Serialize;
 #[cfg(test)]
@@ -22,12 +23,15 @@ const NAMES: &[&str] = &[
     sheprd_client::link::ops::CheckpointList::NAME,
     sheprd_client::link::ops::CheckpointRestore::NAME,
     sheprd_client::link::ops::CheckpointTake::NAME,
+    sheprd_client::link::ops::MetricsHistory::NAME,
 ];
 
 /// Runs the operation `name` with the JSON `request` and answers the reply
 /// envelope's JSON: always an answer or a refusal, never nothing. Blocking.
 pub fn call(name: &str, request: &[u8]) -> Vec<u8> {
-    use sheprd_client::link::ops::{CheckpointList, CheckpointRestore, CheckpointTake};
+    use sheprd_client::link::ops::{
+        CheckpointList, CheckpointRestore, CheckpointTake, MetricsHistory,
+    };
     match name {
         Capabilities::NAME => run(request, |_: Capabilities| {
             Ok(Known {
@@ -43,6 +47,7 @@ pub fn call(name: &str, request: &[u8]) -> Vec<u8> {
         CheckpointRestore::NAME => run(request, |op: CheckpointRestore| {
             checkpoints::restore(|| checkpoints::find(&op.checkout), &op.id)
         }),
+        MetricsHistory::NAME => run(request, |op: MetricsHistory| metrics::history(op.range)),
         _ => {
             // Never echo a name that is not one: it reached us from a client.
             let shown = if valid_name(name) { name } else { "that" };

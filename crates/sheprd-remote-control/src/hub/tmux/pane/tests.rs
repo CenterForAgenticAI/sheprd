@@ -19,6 +19,7 @@ fn layout() -> Layout {
         connected: true,
         boot: "tmux".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![Workspace {
             id: "kept".into(),
             label: "Builds".into(),

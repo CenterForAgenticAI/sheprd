@@ -11,6 +11,7 @@
 //! runs from midnight UTC, whatever the phone's time zone.
 
 use serde::{Deserialize, Serialize};
+use sheprd_client::link::ops::{Metrics, MetricsRange};
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
@@ -283,14 +284,37 @@ impl Store {
     }
 }
 
-fn minute(now: SystemTime) -> u32 {
+impl Store {
+    /// Puts the busy peaks kept here into `metrics`, whose own minutes go
+    /// back a day only. Ranges under a day are finer than a bucket.
+    pub(crate) fn fill(&self, range: MetricsRange, now: SystemTime, metrics: &mut Metrics) {
+        let range = match range {
+            MetricsRange::Hour | MetricsRange::SixHours => return,
+            MetricsRange::Day => Range::Day,
+            MetricsRange::Week => Range::Week,
+            MetricsRange::Month => Range::Month,
+            MetricsRange::Quarter => Range::Quarter,
+        };
+        let view = self.view(range, now);
+        for (own, kept) in [
+            (&mut metrics.cpu, view.cpu),
+            (&mut metrics.memory, view.memory),
+        ] {
+            for (own, kept) in own.iter_mut().zip(kept) {
+                *own = (*own).max(kept);
+            }
+        }
+    }
+}
+
+pub(super) fn minute(now: SystemTime) -> u32 {
     let seconds = now
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     u32::try_from(seconds / 60).unwrap_or(u32::MAX)
 }
 
-fn save(path: &Path, saved: &Saved) -> std::io::Result<()> {
+pub(super) fn save(path: &Path, saved: &impl Serialize) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(saved).map_err(std::io::Error::other)?;
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(dir)?;

@@ -2,10 +2,14 @@
 # last 24 hours to 90 days, and whether it needs replacing. A "busy
 # peak" is the level a half hour stayed under but for its briefest spikes.
 
+# Over each device's agents, CPU and memory, below the devices.
+usage-machines-history = Each machine over time
 usage-machines-layout-table = Table
 usage-machines-layout-lines = Lines
 usage-machines-layout-heatmap = Heatmap
 # The range picker: the last 24 hours, 7 days, 30 days and 90 days.
+usage-machines-range-hour = 1h
+usage-machines-range-six-hours = 6h
 usage-machines-range-day = 24h
 usage-machines-range-week = 7d
 usage-machines-range-month = 30d
@@ -22,12 +26,33 @@ usage-machines-step = { $unit ->
            *[other] Each step is { $count } days · busy peak
         }
     }
+usage-machines-step-minute = Each step is a minute · busy peak
 usage-machines-cpu = CPU
 usage-machines-memory = Memory
 # Short labels before a heatmap's CPU and memory strips.
 usage-machines-cpu-short = CPU
 usage-machines-memory-short = MEM
+# Every device's agents, over the range picked.
+usage-machines-fleet = Agents on every machine
+# $working and $waiting are times such as "12.5 h", added up over agents.
+usage-machines-fleet-summary = { $working } worked · { $waiting } waiting for you · { $machines ->
+        [one] { $machines } machine
+       *[other] { $machines } machines
+    }
+# The step under the pointer. $when is a time or a day.
+usage-machines-fleet-step = { $when } · { $working } working · { $waiting } waiting for you
+usage-machines-fleet-step-none = { $when } · nothing recorded
+usage-machines-waiting = Waiting for you
+usage-machines-spent-minutes = { $count } min
+usage-machines-spent-hours = { $hours } h
+# A device's own agents, and why it has none to show.
+usage-machines-agents = Agents
+usage-machines-agents-peak = Agents · up to { $peak } at once
+usage-machines-agents-outdated = Update Sheprd here to see its agents
+usage-machines-agents-failed = Its agent history could not be read
 # The left end of the time axis; the right end says "now".
+usage-machines-axis-hour = 1 hour ago
+usage-machines-axis-six-hours = 6 hours ago
 usage-machines-axis-start = { $range ->
         [day] 24 hours ago
         [week] 7 days ago

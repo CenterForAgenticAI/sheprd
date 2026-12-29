@@ -41,6 +41,7 @@ fn with_checkouts(dir: &std::path::Path, checkout: &std::path::Path) -> Shared {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![
             workspace("main", "/code/app", Some(false)),
             workspace("linked", &checkout, Some(true)),
@@ -197,6 +198,7 @@ async fn phone_close_notifies_open_desktop_before_calling_herdr() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![workspace("w2", "/code/app", None)],
     };
     let state = state_with(dir.path(), Hub::offline_with_api(layout, client_socket));
@@ -287,6 +289,7 @@ async fn phone_refused_worktree_remove_cancels_desktop_close_mark() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![workspace(
             "linked",
             &checkout.path().to_string_lossy(),
@@ -407,6 +410,7 @@ async fn closing_a_herdr_2_only_workspace_never_asks_herdr_1() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![core_only],
     };
     let state = state_with(dir.path(), Hub::offline(layout));
@@ -430,6 +434,7 @@ async fn a_herdr_app_space_is_left_to_the_herdr_app() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![space],
     };
     let state = state_with(dir.path(), Hub::offline(layout));

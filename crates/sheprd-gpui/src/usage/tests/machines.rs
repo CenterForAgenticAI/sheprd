@@ -8,6 +8,7 @@ use crate::{
     },
 };
 use gpui::{AppContext as _, Entity, Modifiers, VisualTestContext, px, size};
+use sheprd_client::link::ops::{Metrics, MetricsRange};
 
 const NOW: u64 = 1_000_000;
 
@@ -87,7 +88,7 @@ fn machines_is_a_page_of_the_usage_section(cx: &mut gpui::TestAppContext) {
     let page = cx.debug_bounds("usage-machines").unwrap();
     assert!(section.contains(&page.origin));
     assert!(cx.debug_bounds("usage-section-host-0").is_none());
-    assert!(cx.debug_bounds("usage-section-refresh").is_none());
+    assert!(cx.debug_bounds("usage-section-refresh").is_some());
     // Nothing recorded: the page says so and draws no rows.
     let empty = page.size.height;
 
@@ -130,4 +131,166 @@ fn the_switches_change_the_layout_and_range(cx: &mut gpui::TestAppContext) {
     let shown = view.read_with(cx, |view, _| view.machines.view);
     assert_eq!(shown.range, Range::Week);
     assert_eq!(shown.page, Page::Machines);
+
+    // The short ranges leave the saved one, which older apps read.
+    click(cx, "usage-machines-range-1h");
+    let shown = view.read_with(cx, |view, _| view.machines.view);
+    assert_eq!(shown.shown(), MetricsRange::Hour);
+    assert_eq!(shown.range, Range::Week);
+    click(cx, "usage-machines-range-30d");
+    let shown = view.read_with(cx, |view, _| view.machines.view);
+    assert_eq!((shown.range, shown.recent), (Range::Month, None));
+}
+
+/// The Devices overview's command, with the activity bar on.
+fn devices(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.command(crate::controls::Command::DevicesOverview, window, cx);
+        })
+    });
+    draw(cx);
+}
+
+fn overview_tabs(cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| {
+        cx.try_global::<crate::browser::Store>()
+            .map_or(0, |store| store.tabs().count())
+    })
+}
+
+#[gpui::test]
+fn the_devices_overview_opens_on_the_machines_page(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = usage(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.show_activity_panel(ActivityPanel::Workspaces, window, cx)
+        });
+    });
+    draw(cx);
+    assert!(!view.read_with(cx, |view, _| view.devices_overview_open()));
+
+    devices(&view, cx);
+    assert_eq!(overview_tabs(cx), 0, "no tab opens");
+    let section = cx.debug_bounds("usage-section").unwrap();
+    let table = cx.debug_bounds("devices-table").unwrap();
+    let history = cx.debug_bounds("usage-machines").unwrap();
+    assert!(section.contains(&table.origin));
+    assert!(table.bottom() <= history.top(), "the history follows");
+    assert!(view.read_with(cx, |view, _| view.devices_overview_open()));
+
+    // Its other sections open in place, without the history.
+    click(cx, "devices-section-network");
+    assert!(cx.debug_bounds("devices-network").is_some());
+    assert!(cx.debug_bounds("usage-machines").is_none());
+
+    // Another page samples no device for this one, and comes back to it.
+    click(cx, "usage-section-plans");
+    assert!(!view.read_with(cx, |view, _| view.devices_overview_open()));
+    devices(&view, cx);
+    assert!(cx.debug_bounds("devices-network").is_some());
+}
+
+#[gpui::test]
+fn an_agent_on_the_machines_page_opens_its_terminal(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = usage(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let mut shown = crate::sidebar::layout_tests::snapshot(40);
+            shown.focused_workspace_id = Some("w0".into());
+            shown.focused_tab_id = Some("t0".into());
+            view.live.snapshot = Some(std::sync::Arc::new(shown));
+            view.live.status = crate::state::ConnectionStatus::Connected;
+        })
+    });
+    devices(&view, cx);
+    click(cx, "devices-row-local");
+    click(cx, "devices-agent-local-p0");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.activity_section(), None, "the terminals show");
+        assert_eq!(view.activity.return_to, Some(ActivityPanel::Usage));
+    });
+    assert!(cx.debug_bounds("usage-section").is_none());
+}
+
+/// Has this computer's service answer with two agents at work, one waiting.
+fn answer(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let devices = view.overview_devices();
+            let shown = view.machines.view;
+            let (range, last) = (shown.shown(), 1000);
+            let steps = range.steps();
+            view.devices_overview.fleet.set(
+                &devices[0],
+                range,
+                Ok(Metrics {
+                    machine: "a".into(),
+                    last_step: last,
+                    cpu: vec![Some(12); steps],
+                    memory: vec![Some(34); steps],
+                    working: vec![Some(2); steps],
+                    waiting: vec![Some(1); steps],
+                    working_seconds: 7200,
+                    waiting_seconds: 60,
+                }),
+            );
+            let fleet = &view.devices_overview.fleet;
+            let (rows, totals, last) =
+                super::super::machines::gather(&history(), fleet, &devices, shown, NOW, last);
+            view.machines.rows = rows;
+            view.machines.totals = totals;
+            view.machines.last = last;
+        })
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_hosts_own_history_replaces_the_apps_samples(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = usage(cx);
+    devices(&view, cx);
+    fill(&view, cx);
+    assert!(cx.debug_bounds("usage-fleet").is_none(), "nobody answered");
+    let row = view.read_with(cx, |view, _| view.machines.rows[0].clone());
+    assert!(row.agents.is_none());
+
+    answer(&view, cx);
+    let chart = cx.debug_bounds("usage-fleet").unwrap();
+    assert!(chart.bottom() <= cx.debug_bounds("devices-table").unwrap().top());
+    let row = view.read_with(cx, |view, _| view.machines.rows[0].clone());
+    assert_eq!(row.series.cpu, vec![Some(12); 30]);
+    assert_eq!(row.agents.unwrap().peak(), 2);
+    // The verdict still reads the app's 90 days.
+    assert_eq!(row.judgement.verdict, Verdict::Upgrade);
+
+    // An hour has no app samples to fall back on.
+    click(cx, "usage-machines-range-1h");
+    fill(&view, cx);
+    answer(&view, cx);
+    let row = view.read_with(cx, |view, _| view.machines.rows[0].clone());
+    assert_eq!(row.series.memory, vec![Some(34); 60]);
+}
+
+#[gpui::test]
+fn a_machine_opens_its_full_charts(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = usage(cx);
+    devices(&view, cx);
+    answer(&view, cx);
+    cx.simulate_resize(size(px(1200.), px(1600.)));
+    draw(cx);
+    assert!(cx.debug_bounds("usage-machines-charts-local").is_none());
+    click(cx, "usage-machines-row-local");
+    assert!(cx.debug_bounds("usage-machines-charts-local").is_some());
+    click(cx, "usage-machines-row-local");
+    assert!(cx.debug_bounds("usage-machines-charts-local").is_none());
+}
+
+#[gpui::test]
+fn the_range_leaves_the_header_with_the_overview(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = usage(cx);
+    devices(&view, cx);
+    assert!(cx.debug_bounds("usage-machines-range-1h").is_some());
+    click(cx, "devices-section-network");
+    assert!(cx.debug_bounds("usage-machines-range-1h").is_none());
 }

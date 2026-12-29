@@ -306,7 +306,7 @@ Send a message with `to = "provider:sheprd"`:
 | `{ device_line = ordinal, key = key, how = "choose" }` | Picks a picker line: a device (with Cmd, Ctrl elsewhere, listed too or no longer, the sheet left open), a session, or Add Device. `how = "sessions"` unfolds a device's sessions or folds them, `how = "delete"` asks to delete a session. A line whose `key` no longer matches its `ordinal` is left alone |
 | `{ chat_turn = pane, revision = id }` | Scrolls the chat in `pane` back to the prompt `id`, as the revision timeline sends it with `select = { chat_turn = pane }`. One not loaded yet is paged back to, unless the user scrolls away meanwhile. A prompt the chat no longer has is left alone |
 | `{ device_key = key }` | A key the open picker took (`up`, `down`, `left`, `right`, `enter`, `backspace`, `delete`, `escape`), as Sheprd's own picker reads it |
-| `{ devices_overview = true }` | Opens the Devices overview, as the picker's activity card does |
+| `{ devices_overview = true }` | Opens the Devices overview in Usage > Machines, as the picker's activity card does |
 | `{ new_worktree = what, ... }` | Edits the open New worktree window using `name`, `branch` and `prompt` with the text as `value`; `host` with its `id`; `sandbox` and `base` with a row's `index`; `backend` and `landing` with a `key` from the state; `tab` with a tab's `key` (sending the current tab from a review returns to its results); `more_hosts`, `base_list`, `submit` and `cancel` alone |
 | `{ usage = id }`, `{ usage_refresh = true }` | Opens a usage provider's panel above the status bar, or reads usage again |
 

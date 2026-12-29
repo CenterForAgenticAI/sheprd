@@ -166,6 +166,7 @@ async fn chat_with_endpoint_resolves_desktop_core_pane_alias() {
         boot: format!("core:{boot}"),
         connected: true,
         working: 0,
+        waiting: 0,
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "Home".into(),

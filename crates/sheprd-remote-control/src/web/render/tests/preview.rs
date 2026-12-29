@@ -173,6 +173,7 @@ fn write_preview_pages() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![first, other],
     };
     let summaries = HashMap::from([

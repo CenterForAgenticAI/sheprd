@@ -22,6 +22,7 @@ async fn a_paired_phone_must_hold_the_current_checkout_to_read_or_save() {
         connected: true,
         boot: "current".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![Workspace {
             id: "topic".into(),
             label: "test".into(),

@@ -243,6 +243,7 @@ fn open_checkout() -> (tempfile::TempDir, Status, Layout) {
         connected: true,
         boot: "boot1".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![hub::Workspace {
             id: "w1".into(),
             label: "Lumen".into(),

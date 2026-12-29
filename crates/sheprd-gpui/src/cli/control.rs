@@ -162,6 +162,10 @@ pub enum ControlCommand {
     Capacity {
         range: Option<crate::control::protocol::hosts::CapacityRange>,
     },
+    /// Every host's agents and load over a range, and the fleet's sums.
+    Metrics {
+        range: Option<crate::control::protocol::hosts::MetricsRange>,
+    },
     Security(SecurityCommand),
     Automation(AutomationCommand),
     Remote(RemoteCommand),
@@ -345,6 +349,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "capacity",
         "Each host's CPU and memory over days, and when to replace it",
     ),
+    ("metrics", "Agents and load over time, on every host"),
     (
         "security",
         "Vulnerability reports and Dependabot alerts of your repositories",
@@ -574,6 +579,15 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
                 .map(|text| {
                     crate::control::protocol::hosts::CapacityRange::parse(&text)
                         .ok_or(CliError::InvalidValue("24h|7d|30d|90d"))
+                })
+                .transpose()?,
+        },
+        "metrics" => ControlCommand::Metrics {
+            range: args
+                .text_option("--range")?
+                .map(|text| {
+                    crate::control::protocol::hosts::MetricsRange::parse(&text)
+                        .ok_or(CliError::InvalidValue("1h|6h|24h|7d|30d|90d"))
                 })
                 .transpose()?,
         },

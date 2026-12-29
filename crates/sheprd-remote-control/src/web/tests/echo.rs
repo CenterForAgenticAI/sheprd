@@ -30,6 +30,7 @@ fn with_api(dir: &std::path::Path) -> Shared {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "app".into(),
@@ -70,6 +71,7 @@ async fn keys_herdr_never_took_leave_the_timer_alone() {
             connected: true,
             boot: "b".into(),
             working: 0,
+            waiting: 0,
             workspaces: vec![Workspace {
                 id: "w1".into(),
                 label: "app".into(),

@@ -6,6 +6,7 @@ mod calls;
 mod capacity;
 mod gpu;
 mod local_ports;
+mod metrics;
 mod pr_create;
 mod quota;
 mod rank;

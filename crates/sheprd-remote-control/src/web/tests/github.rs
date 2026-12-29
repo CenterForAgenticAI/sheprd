@@ -51,6 +51,7 @@ async fn saved_and_daemon_owned_workspaces_answer_without_desktop_or_herdr_one()
         connected: true,
         boot: "core-only".into(),
         working: 0,
+        waiting: 0,
         workspaces,
     });
     let mut state = state_with(dir.path(), hub);

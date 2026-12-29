@@ -21,6 +21,8 @@ pub(crate) struct Layout {
     /// Agents working now, in chats and terminals alike. A terminal tab
     /// lists only its most pressing agent, so this counts every one.
     pub(crate) working: usize,
+    /// Agents waiting for the person now, counted the same way.
+    pub(crate) waiting: usize,
     pub(crate) workspaces: Vec<Workspace>,
 }
 
@@ -366,13 +368,18 @@ pub(crate) fn project_with(snapshot: &ClientShellSnapshot, listed: Chats) -> Lay
     Layout {
         connected: true,
         boot: snapshot.boot_id.clone(),
-        working: snapshot
-            .agents
-            .iter()
-            .filter(|agent| agent.agent_status == AgentStatus::Working)
-            .count(),
+        working: count(snapshot, AgentStatus::Working),
+        waiting: count(snapshot, AgentStatus::Blocked),
         workspaces,
     }
+}
+
+fn count(snapshot: &ClientShellSnapshot, status: AgentStatus) -> usize {
+    snapshot
+        .agents
+        .iter()
+        .filter(|agent| agent.agent_status == status)
+        .count()
 }
 
 fn tab_label(snapshot: &ClientShellSnapshot, tab: &str) -> String {

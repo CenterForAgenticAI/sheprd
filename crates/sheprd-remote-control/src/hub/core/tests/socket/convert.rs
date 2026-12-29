@@ -140,6 +140,7 @@ fn hub_on(stand: &Stand, home: Option<PathBuf>) -> Arc<Hub> {
         boot: "core:fake-core".into(),
         connected: true,
         working: 0,
+        waiting: 0,
         workspaces: vec![Workspace {
             branch: None,
             chats: Vec::new(),

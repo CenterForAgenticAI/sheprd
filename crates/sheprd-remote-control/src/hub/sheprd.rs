@@ -213,14 +213,17 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
     let boot = snapshot.boot_id.as_str().to_owned();
     let mut endpoints: HashSet<EndpointId> = HashSet::new();
     let mut working = 0usize;
+    let mut waiting = 0usize;
 
     for chat in snapshot.chats.iter().filter(|c| !c.archived) {
         if endpoints.len() >= MAX_CHATS || !endpoints.insert(chat.endpoint_id.clone()) {
             continue;
         }
         let status = chat_run_state_to_agent_status(chat.run_state);
-        if status == AgentStatus::Working {
-            working += 1;
+        match status {
+            AgentStatus::Working => working += 1,
+            AgentStatus::Blocked => waiting += 1,
+            _ => {}
         }
         let idx = ensure_workspace(
             &mut workspaces,
@@ -265,8 +268,10 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
             if endpoints.len() >= MAX_CHATS || !endpoints.insert(endpoint.clone()) {
                 continue;
             }
-            if info.agent == AgentStatus::Working {
-                working += 1;
+            match info.agent {
+                AgentStatus::Working => working += 1,
+                AgentStatus::Blocked => waiting += 1,
+                _ => {}
             }
             let placed = tab_placements.get(&rec.id).copied();
             let ws_id = placed.map(|(ws, _)| ws).or(rec.workspace_id.as_deref());
@@ -292,8 +297,10 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
             });
             continue;
         }
-        if info.agent == AgentStatus::Working {
-            working += 1;
+        match info.agent {
+            AgentStatus::Working => working += 1,
+            AgentStatus::Blocked => waiting += 1,
+            _ => {}
         }
         shell_terms.insert(&rec.id, (rec, info));
     }
@@ -411,6 +418,7 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
         connected: true,
         boot,
         working,
+        waiting,
         workspaces,
     }
 }

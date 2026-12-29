@@ -49,6 +49,7 @@ impl Computer {
             connected: true,
             boot: "b".into(),
             working: 0,
+            waiting: 0,
             workspaces: vec![Workspace {
                 id: "w1".into(),
                 label: "Work".into(),

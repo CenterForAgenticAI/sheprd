@@ -424,6 +424,7 @@ pub(super) fn merge(base: &Layout, sessions: &[(String, Arc<Layout>)]) -> Layout
         }
         merged.connected |= layout.connected;
         merged.working += layout.working;
+        merged.waiting += layout.waiting;
         merged.workspaces.append(&mut layout.workspaces);
     }
     merged
