@@ -712,7 +712,7 @@ sheprd simulator stop --all
 ```
 
 Run it on the Mac that has the simulators, in a terminal or chat there. It
-needs Xcode and Node.js 20 or newer. Each simulator gets its own tab, opened
+needs Xcode and Node.js 20 or newer, with npm. Each simulator gets its own tab, opened
 in the background, where you can tap, swipe, and type. `--beside` splits the
 view next to your terminal. When the window is on another computer, the page
 goes through Sheprd's port forward, in a plain tab, as for `browser open`.
@@ -722,12 +722,16 @@ goes through Sheprd's port forward, in a plain tab, as for `browser open`.
   Without a name it takes the only running simulator, and never picks among
   several. A named device that is shut down is started.
 - **What runs.** [serve-sim](https://github.com/EvanBacon/serve-sim), a
-  third-party tool (Apache-2.0), at a version Sheprd pins. `npx` downloads it
-  from npm on first use. It reads the simulator's picture directly, so
-  neither Simulator.app nor Device Hub has to be open.
-- **Access.** It listens on `127.0.0.1` only, with its host shell off. It has
-  no password there, so any program on that Mac can see and drive the
-  simulator while it is shown.
+  third-party tool (Apache-2.0). On first use `npm ci` installs it into
+  Sheprd's state directory from a lockfile built into Sheprd, which pins it
+  and every package it brings by hash. Install scripts do not run. It reads
+  the simulator's picture directly, so neither Simulator.app nor Device Hub
+  has to be open.
+- **Access.** It listens on `127.0.0.1` only, with its host shell off, and
+  asks for a token on every request there too, so no other user of that Mac
+  can see or drive the simulator. The page Sheprd opens signs itself in. The
+  token is random, one per user, and kept in a file only you can read; it is
+  never printed or passed as an argument. Your own programs can read it.
 - **Sharing.** Opening a device again, from any chat, reuses its server.
 - **Ending.** `stop` ends the live view and leaves the simulator running. It
   also ends by itself when the simulator shuts down. Closing the tab does not
@@ -738,7 +742,7 @@ goes through Sheprd's port forward, in a plain tab, as for `browser open`.
 
 Exits 4 when there is nothing to list or stop, 5 for an unknown device, 7 when
 the page did not answer within three minutes, and 8 off a Mac or without
-Xcode or `npx`. This is separate from
+Xcode, `node`, or `npm`. This is separate from
 [watching a simulator from a phone](mobile-devices.md).
 
 ### Standalone VM broker over MCP

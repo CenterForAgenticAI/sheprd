@@ -3,9 +3,13 @@
 //! opens as any other, through a forward when the window is elsewhere.
 use super::{Context, Output};
 use crate::cli::control::SimulatorCommand;
+#[cfg(unix)]
+use crate::control::protocol::Page;
 
 #[cfg(unix)]
 mod devices;
+#[cfg(unix)]
+mod package;
 #[cfg(unix)]
 mod server;
 #[cfg(all(test, unix))]
@@ -52,9 +56,12 @@ fn on_mac(
                 if !context.json {
                     eprintln!("Starting the live view of {}…", device.name);
                 }
-                let (served, fresh, answer) = host.show(device, |port| {
-                    let url = format!("http://localhost:{port}/");
-                    super::browser::open(&url, None, focus, placement, context)
+                let (served, fresh, answer) = host.show(device, |port, token| {
+                    // The page trades the token for a cookie and drops it from
+                    // its address. A fragment is never sent to a server.
+                    let shown = format!("http://localhost:{port}/");
+                    let page = Page::Url(format!("{shown}#token={token}"));
+                    super::browser::open_page(page, &shown, None, focus, placement, context)
                 })?;
                 opened.push((device, served.port, fresh, answer));
             }

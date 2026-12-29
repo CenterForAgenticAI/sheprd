@@ -32,7 +32,7 @@ fn page(target: &str) -> crate::Result<(Page, String)> {
     Ok((Page::Url(url.as_str().to_owned()), url.as_str().to_owned()))
 }
 
-pub(super) fn open(
+fn open(
     target: &str,
     workspace: Option<String>,
     focus: bool,
@@ -40,6 +40,19 @@ pub(super) fn open(
     context: &Context,
 ) -> crate::Result<Output> {
     let (page, shown) = page(target)?;
+    open_page(page, &shown, workspace, focus, placement, context)
+}
+
+/// Opens `page`, calling it `shown` in the answer, which may leave out a
+/// secret its address carries.
+pub(super) fn open_page(
+    page: Page,
+    shown: &str,
+    workspace: Option<String>,
+    focus: bool,
+    placement: Placement,
+    context: &Context,
+) -> crate::Result<Output> {
     let caller = Caller {
         window: context.window,
         ..caller(workspace)?
