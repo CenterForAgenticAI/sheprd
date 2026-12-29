@@ -1,6 +1,7 @@
 //! The rail's Board tab: the chats this one started, along a line of time.
 //! What was merged joins the line above Now; what is open branches off it,
 //! a lane each; what the plan still holds waits on the dotted line below.
+//! Over it all, the pull request the chat itself is on.
 // i18n: migrated
 
 use crate::{
@@ -8,12 +9,13 @@ use crate::{
     chat::{
         chats::ChatPane,
         rail_tabs::Front,
-        team::{Member, Standing},
+        team::{Member, Standing, worked_on},
         view::team::color,
     },
     config::corners,
     i18n::fl,
     notifications::safe_text,
+    pull_request::tone_color,
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::PlanStatus;
@@ -224,8 +226,7 @@ impl SheprdWindow {
         .flatten()
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
-        div()
-            .pb(px(6.))
+        let title_line = div()
             .flex()
             .flex_wrap()
             .items_baseline()
@@ -237,7 +238,72 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title)
             }))
-            .child(div().text_color(rgb(theme.muted)).child(counts))
+            .child(div().text_color(rgb(theme.muted)).child(counts));
+        div()
+            .pb(px(6.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .children(self.board_pull(chat, cx))
+            .child(title_line)
+    }
+
+    /// A link to the pull request `chat` is on, its checkout's or else the
+    /// last one it worked on, to tell one Board from another.
+    fn board_pull(&self, chat: &ChatPane, cx: &App) -> Option<Stateful<Div>> {
+        let pull = self
+            .chat_own_pull_request(chat)
+            // A transcript may come from another computer: open only an
+            // address that is the pull request it names.
+            .or_else(|| {
+                worked_on(chat.session.transcript())
+                    .filter(|pull| pull.fits())
+                    .cloned()
+            })?;
+        let known = self.chat_pull_request_known(&pull, cx);
+        let theme = &self.theme;
+        let ink = known
+            .tone
+            .map_or(theme.foreground, |tone| tone_color(tone, theme));
+        let title = safe_text(known.title.as_deref().unwrap_or(&pull.repo), 200);
+        let number = format!("#{}", pull.number);
+        let hover = theme.active;
+        Some(
+            div()
+                .id("chat-board-pull")
+                .debug_selector(|| "chat-board-pull".into())
+                .role(Role::Link)
+                .aria_label(format!("{number} {title}"))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .mx(px(-4.))
+                .px(px(4.))
+                .py(px(2.))
+                .rounded(px(corners::SMALL))
+                .cursor_pointer()
+                .hover(move |link| link.bg(rgb(hover)))
+                .child(
+                    svg()
+                        .flex_none()
+                        .path("icons/pull-request.svg")
+                        .size(px(11.))
+                        .text_color(rgb(ink)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(ink))
+                        .child(number),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(title))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&pull.url);
+                }),
+        )
     }
 
     fn board_now(&self) -> Div {

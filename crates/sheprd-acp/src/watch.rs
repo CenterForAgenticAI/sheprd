@@ -261,6 +261,13 @@ impl Watches {
         }
     }
 
+    /// When a wait for the computer has something to do next; `None` when
+    /// the chat has none and all it had to tell was taken.
+    fn loads_deadline(&self) -> Option<Instant> {
+        let loads = self.loads.iter().filter_map(load::LoadWatch::deadline);
+        loads.chain(self.disk.deadline()).min()
+    }
+
     /// Stops waiting for the computer; whether the chat was.
     pub(crate) fn stop_loads(&mut self) -> bool {
         self.loads
@@ -307,6 +314,22 @@ impl Watches {
         Ok(())
     }
 
+    /// Whether nothing is watched or waits to be told.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.pending.is_empty() && self.loads_deadline().is_none()
+    }
+
+    /// The pull requests stopped, which a push does not watch again.
+    pub(crate) fn muted(&self) -> &[String] {
+        &self.muted
+    }
+
+    /// Goes on not watching `muted`.
+    pub(crate) fn mute(&mut self, mut muted: Vec<String>) {
+        muted.truncate(MAX_MUTED);
+        self.muted = muted;
+    }
+
     /// When [`Self::poll`] has something to do next.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         let looks = self
@@ -317,8 +340,7 @@ impl Watches {
         looks
             .chain(self.due)
             .chain(nudges)
-            .chain(self.loads.iter().filter_map(load::LoadWatch::deadline))
-            .chain(self.disk.deadline())
+            .chain(self.loads_deadline())
             .min()
     }
 

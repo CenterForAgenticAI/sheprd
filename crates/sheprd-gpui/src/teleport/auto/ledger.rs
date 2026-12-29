@@ -76,6 +76,9 @@ pub(super) struct Arrived {
     pub(super) chat: EndpointId,
     #[serde(default)]
     pub(super) left: Vec<String>,
+    /// How many small ignored files went along.
+    #[serde(default)]
+    pub(super) files: usize,
     /// Whether the chat there may go on: the source was stopped, or at rest
     /// when stopping it failed. Not known yet when the move commits.
     pub(super) cleared: bool,
@@ -138,6 +141,7 @@ impl Arrived {
                 .take(MAX_LEFT)
                 .cloned()
                 .collect(),
+            files: outcome.ignored_files,
             cleared: false,
         })
     }
@@ -148,6 +152,7 @@ impl Arrived {
             host: self.host.clone(),
             from: from.to_owned(),
             left: self.left.clone(),
+            files: self.files > 0,
         }
     }
 }

@@ -227,6 +227,13 @@ fn gateway_context_is_bounded_and_reserved() {
 }
 
 #[test]
+fn a_chat_can_leave_out_the_servers_set_up_in_sheprd() {
+    assert!(run(&["codex"]).gateway);
+    assert!(!run(&["--no-gateway", "codex"]).gateway);
+    assert!(HELP.contains("--no-gateway"));
+}
+
+#[test]
 fn continuation_is_exclusive_to_fresh_chats() {
     let id = sheprd_chat_protocol::thread::ThreadId::random();
     let ticket = id.to_string();

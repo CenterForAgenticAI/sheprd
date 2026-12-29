@@ -49,9 +49,12 @@ remote-pair-nearby-mac = Или откройте Sheprd на iPhone поблиз
 remote-pair-nearby = Или откройте Sheprd на iPhone поблизости: он найдёт этот компьютер по Bluetooth.
 remote-pair-nearby-allow-mac = Чтобы сопрячься поблизости по Bluetooth, разрешите Sheprd в «Системные настройки > Конфиденциальность и безопасность > Bluetooth».
 remote-pair-nearby-allow = Чтобы сопрячься поблизости по Bluetooth, разрешите Sheprd использовать Bluetooth в настройках системы.
-# Ссылка на страницу с актуальным приглашением в бета-версию для iPhone и iPad.
-# Enter тоже её открывает, поэтому имя ключа сохранено.
-remote-pair-get-app = Получить приложение для iPhone (Enter)
+# Кнопки страниц с мобильными приложениями; под каждой — клавиша, которая
+# тоже её открывает: имена клавиш не переводятся.
+remote-pair-get-app = Приложение для iPhone
+remote-pair-get-app-key = Нажмите Enter
+remote-pair-get-android-app = Приложение для Android
+remote-pair-get-android-app-key = Нажмите A
 
 ## Копировать ссылку: ссылка для сопряжения с другим компьютером, где запущен
 ## Sheprd в любой сети; вставляется там в «Добавить устройство > Sheprd поблизости».

@@ -4,7 +4,9 @@ mod credential;
 mod destination;
 pub mod http;
 pub mod oauth;
+mod owner;
 pub use credential::{Client, ClientAuth, SavedCredential, Source};
+pub use owner::{Owner, SHEPRD};
 use url::{Host, Url};
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, thiserror::Error)]

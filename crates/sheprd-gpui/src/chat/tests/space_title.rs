@@ -118,6 +118,26 @@ fn first_prompt_label_strips_attachments_and_uses_first_prompt() {
     );
 }
 
+#[test]
+fn a_prompt_of_files_alone_leaves_the_name_to_the_next() {
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries.push(Entry {
+        id: EntryId(1),
+        kind: EntryKind::User {
+            text: format!("[a.png]\n{}a.png", sheprd_chat_protocol::ATTACHED),
+            files: 1,
+            note: None,
+            guest: None,
+        },
+    });
+    assert_eq!(first_prompt_label(&transcript), None);
+    transcript.entries.push(user_entry(2, "fix the tabs"));
+    assert_eq!(
+        first_prompt_label(&transcript).as_deref(),
+        Some("fix the tabs")
+    );
+}
+
 #[gpui::test]
 fn generated_linked_worktree_uses_first_prompt_from_attached_transcript(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);

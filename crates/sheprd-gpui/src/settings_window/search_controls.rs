@@ -117,6 +117,7 @@ impl SettingsWindow {
             "general-language" => c.language != d.language,
             "browser-open-links" => c.open_links_in != d.open_links_in,
             "general-ports" => c.show_listening_ports != d.show_listening_ports,
+            "general-keep-running" => c.keep_running != d.keep_running,
             "general-checkpoints" => c.agent_checkpoints != d.agent_checkpoints,
             "general-smooth-scroll" => c.smooth_scroll != d.smooth_scroll,
             "general-copy-on-select" => shared.is_some_and(|s| !s.copy_on_select),
@@ -125,7 +126,10 @@ impl SettingsWindow {
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
             "general-auto-pull" => c.auto_pull != d.auto_pull,
             "general-auto-moves" => c.teleport.auto_moves != d.teleport.auto_moves,
-            "general-auto-move-hosts" => c.teleport.auto_move_hosts != d.teleport.auto_move_hosts,
+            "general-auto-move-hosts" => {
+                c.teleport.auto_move_allowed_hosts != d.teleport.auto_move_allowed_hosts
+                    || c.teleport.auto_move_refused_hosts != d.teleport.auto_move_refused_hosts
+            }
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-auto-update-clis" => c.updates.auto_update_clis != d.updates.auto_update_clis,
             "general-update-beta" => c.updates.channel != d.updates.channel,
@@ -256,6 +260,9 @@ impl SettingsWindow {
                         c.show_listening_ports,
                         Preference::ShowListeningPorts(!c.show_listening_ports),
                     ),
+                    "general-keep-running" => {
+                        (c.keep_running, Preference::KeepRunning(!c.keep_running))
+                    }
                     "general-checkpoints" => (
                         c.agent_checkpoints,
                         Preference::AgentCheckpoints(!c.agent_checkpoints),

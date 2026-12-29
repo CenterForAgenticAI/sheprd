@@ -293,7 +293,10 @@ async fn card(
         StatusCode::OK,
         [
             ("content-type", "image/png"),
-            ("cache-control", "public, max-age=300"),
+            // No shared or CDN caching: a card renders real (filtered)
+            // conversation text, so a copy must not outlive the share in a
+            // proxy or a link unfurler's cache.
+            ("cache-control", "no-store"),
             ("x-content-type-options", "nosniff"),
             ("content-security-policy", "default-src 'none'"),
         ],

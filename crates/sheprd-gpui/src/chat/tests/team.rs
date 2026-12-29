@@ -275,6 +275,41 @@ fn only_the_pull_request_of_its_own_checkout_can_be_merged(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn the_board_links_the_pull_request_its_chat_is_on(cx: &mut TestAppContext) {
+    const URL: &str = "https://github.com/acme/ledger/pull/418";
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| view.show_chat_board(PARENT, cx));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("chat-board-pull").is_none(),
+        "no pull request"
+    );
+
+    view.update(cx, |view, cx| {
+        let mut lead = tested(String::new(), URL);
+        lead.creator = None;
+        hold(view, PARENT, lead);
+        cx.notify();
+    });
+    draw(cx);
+    click(cx, "chat-board-pull");
+    assert_eq!(cx.opened_url().as_deref(), Some(URL));
+
+    view.update(cx, |view, cx| {
+        let mut lead = tested(String::new(), URL);
+        lead.creator = None;
+        lead.pull_requests[0].url = "https://example.com/elsewhere".into();
+        hold(view, PARENT, lead);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("chat-board-pull").is_none(),
+        "not the address of the pull request it names"
+    );
+}
+
+#[gpui::test]
 fn a_chat_that_is_not_ready_is_sent_back_once_with_what_is_missing(cx: &mut TestAppContext) {
     let (view, _peer, cx) = family(cx);
     view.update(cx, |view, cx| {

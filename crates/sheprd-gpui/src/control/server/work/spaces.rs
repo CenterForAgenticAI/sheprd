@@ -33,7 +33,13 @@ use std::{
 };
 
 mod chat;
+mod target;
 pub(in crate::control::server) use chat::ChatSpace;
+#[cfg(all(test, feature = "tmux"))]
+use target::prepare;
+use target::{
+    CapturedTarget, capture_target, create_on_target, prepare_for_target, prepare_or_probe,
+};
 
 const MAX_ID: usize = 512;
 const MAX_LABEL: usize = 256;
@@ -98,12 +104,15 @@ pub(in crate::control::server) struct KeptWait {
 }
 
 enum CreateStep {
+    AwaitingCore(CapturedTarget, CreateArgs),
     Done(Response),
     WaitingHerdr(HerdrWait),
     WaitingKept(KeptWait),
 }
 
 enum PrepareResult {
+    /// The host is still being asked whether it has herdr-core.
+    AwaitCore(CapturedTarget),
     Ready {
         plan: Plan,
         check_local_dir: Option<String>,
@@ -117,6 +126,7 @@ enum PrepareResult {
 }
 
 enum Park {
+    AwaitingCore(CapturedTarget, CreateArgs),
     Probing {
         rx: Receiver<Result<(Option<String>, bool), Response>>,
         host: Host,
@@ -129,6 +139,18 @@ enum Park {
     },
     WaitingHerdr(HerdrWait),
     WaitingKept(KeptWait),
+}
+
+impl CreateStep {
+    /// What the request waits on next, or its answer.
+    fn park(self) -> Result<Park, Response> {
+        match self {
+            Self::AwaitingCore(target, args) => Ok(Park::AwaitingCore(target, args)),
+            Self::Done(response) => Err(response),
+            Self::WaitingHerdr(wait) => Ok(Park::WaitingHerdr(wait)),
+            Self::WaitingKept(wait) => Ok(Park::WaitingKept(wait)),
+        }
+    }
 }
 
 pub(super) fn create(
@@ -165,6 +187,7 @@ pub(super) fn create(
         }
     };
     let initial = match prepared {
+        PrepareResult::AwaitCore(target) => Park::AwaitingCore(target, args),
         PrepareResult::NeedTmuxProbe {
             host,
             target,
@@ -230,13 +253,14 @@ pub(super) fn create(
         PrepareResult::Ready {
             plan,
             check_local_dir: None,
-        } => match handle.update(cx, |view, window, cx| start_create(view, plan, window, cx)) {
-            Ok(CreateStep::Done(response)) => {
+        } => match handle.update(cx, |view, window, cx| {
+            start_create(view, plan, window, cx).park()
+        }) {
+            Ok(Ok(park)) => park,
+            Ok(Err(response)) => {
                 incoming.respond(response);
                 return;
             }
-            Ok(CreateStep::WaitingHerdr(wait)) => Park::WaitingHerdr(wait),
-            Ok(CreateStep::WaitingKept(wait)) => Park::WaitingKept(wait),
             Err(_) => {
                 incoming.respond(Response::error(ErrorCode::NoWindow, "The window closed"));
                 return;
@@ -250,6 +274,18 @@ pub(super) fn create(
         move |cx| {
             let current = state.take()?;
             match current {
+                Park::AwaitingCore(target, args) => {
+                    match handle.update(cx, |view, window, cx| {
+                        create_on_target(view, target, args, window, cx).park()
+                    }) {
+                        Ok(Err(response)) => Some(response),
+                        Ok(Ok(park)) => {
+                            state = Some(park);
+                            None
+                        }
+                        Err(_) => Some(Response::error(ErrorCode::NoWindow, "The window closed")),
+                    }
+                }
                 Park::Probing {
                     rx,
                     host,
@@ -278,19 +314,11 @@ pub(super) fn create(
                         }
                         match handle.update(cx, |view, window, cx| {
                             view.core_terminals.record_tmux_state(&host, tmux_ok);
-                            let (plan, _) = match prepare_for_target(view, target, args, cx) {
-                                Ok(prepared) => prepared,
-                                Err(response) => return CreateStep::Done(response),
-                            };
-                            start_create(view, plan, window, cx)
+                            create_on_target(view, target, args, window, cx).park()
                         }) {
-                            Ok(CreateStep::Done(response)) => Some(response),
-                            Ok(CreateStep::WaitingHerdr(wait)) => {
-                                state = Some(Park::WaitingHerdr(wait));
-                                None
-                            }
-                            Ok(CreateStep::WaitingKept(wait)) => {
-                                state = Some(Park::WaitingKept(wait));
+                            Ok(Err(response)) => Some(response),
+                            Ok(Ok(park)) => {
+                                state = Some(park);
                                 None
                             }
                             Err(_) => {
@@ -312,16 +340,12 @@ pub(super) fn create(
                     Ok(Ok(canonical)) => {
                         let mut plan = plan.take()?;
                         plan.cwd = Some(canonical);
-                        match handle
-                            .update(cx, |view, window, cx| start_create(view, plan, window, cx))
-                        {
-                            Ok(CreateStep::Done(response)) => Some(response),
-                            Ok(CreateStep::WaitingHerdr(wait)) => {
-                                state = Some(Park::WaitingHerdr(wait));
-                                None
-                            }
-                            Ok(CreateStep::WaitingKept(wait)) => {
-                                state = Some(Park::WaitingKept(wait));
+                        match handle.update(cx, |view, window, cx| {
+                            start_create(view, plan, window, cx).park()
+                        }) {
+                            Ok(Err(response)) => Some(response),
+                            Ok(Ok(park)) => {
+                                state = Some(park);
                                 None
                             }
                             Err(_) => {
@@ -390,195 +414,6 @@ fn check_local_directory(dir: &str) -> Result<String, Response> {
         }
         other => Response::error(ErrorCode::Failed, other.to_string()),
     })
-}
-
-/// Target host and default folder captured when `space create` begins, so a
-/// host switch while probing tmux cannot redirect creation to another computer.
-struct CapturedTarget {
-    endpoint_id: String,
-    caller_ws: Option<(Keeper, String)>,
-    default_cwd: Option<String>,
-}
-
-/// The host and default folder of a new space: the caller's own host and
-/// workspace folder, else the window's selected host and front workspace.
-/// A named `host` other than the caller's takes the space there instead,
-/// starting in `--cwd` or the host's default folder.
-fn capture_target(
-    view: &SheprdWindow,
-    caller: &Caller,
-    host: Option<&str>,
-) -> Result<(usize, CapturedTarget), Response> {
-    if let Some(host) = host {
-        let index = super::host_index(view, host)?;
-        let own = find(view, caller).is_ok_and(|found| found.index == index);
-        if !own {
-            return Ok((
-                index,
-                CapturedTarget {
-                    endpoint_id: view.endpoints[index].id.clone(),
-                    caller_ws: None,
-                    default_cwd: None,
-                },
-            ));
-        }
-    }
-    let caller_addressed = caller.workspace_id.is_some()
-        || caller.terminal_id.is_some()
-        || caller.pane_id.is_some()
-        || caller.daemon_socket.is_some();
-    if caller_addressed {
-        let found = find(view, caller)?;
-        let keeper = if found.herdr.is_some() {
-            Keeper::Herdr1
-        } else {
-            Keeper::App
-        };
-        let default_cwd = (!found.workspace.cwd.is_empty()).then_some(found.workspace.cwd);
-        let endpoint_id = view.endpoints[found.index].id.clone();
-        Ok((
-            found.index,
-            CapturedTarget {
-                endpoint_id,
-                caller_ws: Some((keeper, found.workspace.id)),
-                default_cwd,
-            },
-        ))
-    } else {
-        let Some(endpoint) = view.endpoints.get(view.selected_endpoint) else {
-            return Err(not_found("The window has no host"));
-        };
-        let default_cwd = view
-            .front_workspace_cwd()
-            .map(|path| path.to_string_lossy().into_owned());
-        Ok((
-            view.selected_endpoint,
-            CapturedTarget {
-                endpoint_id: endpoint.id.clone(),
-                caller_ws: None,
-                default_cwd,
-            },
-        ))
-    }
-}
-
-fn prepare_or_probe(
-    view: &mut SheprdWindow,
-    caller: &Caller,
-    args: &CreateArgs,
-    cx: &App,
-) -> Result<PrepareResult, Response> {
-    let (index, target) = capture_target(view, caller, args.host.as_deref())?;
-    let caller_ref = target
-        .caller_ws
-        .as_ref()
-        .map(|(keeper, id)| (*keeper, id.as_str()));
-    if view.space_needs_tmux_probe(index, args.backend, caller_ref, cx) {
-        let endpoint = &view.endpoints[index];
-        let check_local_dir = (!endpoint.connection.target.is_remote())
-            .then(|| args.cwd.clone())
-            .flatten();
-        let host = Host::of(&crate::browser::scope(endpoint));
-        if let Some(probe) = view.probe_tmux_provider(&host) {
-            return Ok(PrepareResult::NeedTmuxProbe {
-                host,
-                target,
-                probe,
-                check_local_dir,
-            });
-        }
-        view.core_terminals.record_tmux_state(&host, false);
-    }
-    let (plan, check_local_dir) = prepare_for_target(view, target, args.clone(), cx)?;
-    Ok(PrepareResult::Ready {
-        plan,
-        check_local_dir,
-    })
-}
-
-fn prepare_for_target(
-    view: &SheprdWindow,
-    target: CapturedTarget,
-    args: CreateArgs,
-    cx: &App,
-) -> Result<(Plan, Option<String>), Response> {
-    let Some(index) = view
-        .endpoints
-        .iter()
-        .position(|endpoint| endpoint.id == target.endpoint_id)
-    else {
-        return Err(not_found("The host is no longer in the window"));
-    };
-    let caller_ref = target
-        .caller_ws
-        .as_ref()
-        .map(|(keeper, id)| (*keeper, id.as_str()));
-    let backend = match view.space_backend_for(index, args.backend, caller_ref, cx) {
-        Some(backend) => backend,
-        None => return Err(unavailable_error(view, index, args.backend)),
-    };
-    let endpoint = &view.endpoints[index];
-    let check_local_dir = (!endpoint.connection.target.is_remote())
-        .then(|| args.cwd.clone())
-        .flatten();
-    let plan = Plan {
-        endpoint_id: target.endpoint_id,
-        backend,
-        explicit: args.backend.is_some(),
-        cwd: args.cwd.or(target.default_cwd),
-        label: args.label,
-        focus: args.focus,
-    };
-    Ok((plan, check_local_dir))
-}
-
-#[cfg(all(test, feature = "tmux"))]
-fn prepare(
-    view: &SheprdWindow,
-    caller: &Caller,
-    args: CreateArgs,
-    cx: &App,
-) -> Result<(Plan, Option<String>), Response> {
-    let (_, target) = capture_target(view, caller, args.host.as_deref())?;
-    prepare_for_target(view, target, args, cx)
-}
-
-fn unavailable_error(
-    view: &SheprdWindow,
-    index: usize,
-    requested: Option<TerminalBackend>,
-) -> Response {
-    match requested {
-        Some(TerminalBackend::Tmux) if !cfg!(feature = "tmux") => Response::error(
-            ErrorCode::Unsupported,
-            "This build does not include tmux support",
-        ),
-        Some(TerminalBackend::Tmux) => {
-            Response::error(ErrorCode::Unsupported, "tmux is not available on this host")
-        }
-        Some(TerminalBackend::Core) => Response::error(
-            ErrorCode::Unsupported,
-            "Herdr 2 (herdr-core) is not available on this host",
-        ),
-        Some(TerminalBackend::Sheprd) => Response::error(
-            ErrorCode::Unsupported,
-            "Sheprd daemon is not available on this host",
-        ),
-        Some(TerminalBackend::Herdr) => {
-            if view.live_at(index).herdr_1_unavailable() {
-                Response::error(
-                    ErrorCode::Unsupported,
-                    "Herdr 1 is not available on this host",
-                )
-            } else {
-                Response::error(ErrorCode::Busy, "Herdr 1 is not connected on this host")
-            }
-        }
-        None => Response::error(
-            ErrorCode::Failed,
-            "No terminal backend (Herdr 1, Herdr 2, tmux, or Sheprd) is available on this host",
-        ),
-    }
 }
 
 fn start_create(

@@ -10,7 +10,7 @@ use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// The file only ever holds one short agent name, a flag, and a backend name.
+/// The file only ever holds one short agent name, two flags, and two backend names.
 const MAX_FILE_BYTES: u64 = 256;
 const FILE: &str = "worktree-landing.json";
 
@@ -32,6 +32,11 @@ pub(super) struct Saved {
     /// to `backend` when it names a terminal backend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     space_backend: Option<String>,
+    /// Whether the file is from after Herdr 2 became the default. Before,
+    /// `herdr` was mostly recorded for users who never chose it, so an older
+    /// file's is forgotten once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    herdr_2_default: bool,
 }
 
 impl From<Landing> for Saved {
@@ -46,6 +51,7 @@ impl From<Landing> for Saved {
             chat,
             backend: None,
             space_backend: None,
+            herdr_2_default: true,
         }
     }
 }
@@ -60,11 +66,17 @@ pub(super) fn parse(bytes: &[u8]) -> crate::Result<Landing> {
 /// so the dialog offers its own default.
 fn parse_saved(bytes: &[u8]) -> crate::Result<(Landing, Option<Backend>, Option<TerminalBackend>)> {
     let saved: Saved = serde_json::from_slice(bytes)?;
-    let backend = saved.backend.as_deref().and_then(Backend::parse);
+    let kept = |terminal| saved.herdr_2_default || terminal != TerminalBackend::Herdr;
+    let backend = saved
+        .backend
+        .as_deref()
+        .and_then(Backend::parse)
+        .filter(|backend| !matches!(backend, Backend::Terminal(terminal) if !kept(*terminal)));
     let space_backend = saved
         .space_backend
         .as_deref()
         .and_then(TerminalBackend::parse)
+        .filter(|terminal| kept(*terminal))
         .or(match backend {
             Some(Backend::Terminal(terminal)) => Some(terminal),
             _ => None,

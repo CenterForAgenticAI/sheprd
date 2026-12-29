@@ -6,9 +6,10 @@ use crate::{
         Endpoint,
         routes::{ProbeResult, RouteProbe, RouteSource},
     },
+    menu::devices::HostApp,
     state::ConnectionStatus,
 };
-use sheprd_client::{ConnectTarget, RouteKind};
+use sheprd_client::{ConnectTarget, RouteKind, app_host::AppState};
 
 const HOST_A: &str = "ssh:0123456789abcdef0123456789abcdef";
 const HOST_B: &str = "ssh:1123456789abcdef0123456789abcdef";
@@ -97,11 +98,22 @@ pub(super) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -
     for (theme, label) in [("Catppuccin Mocha", "dark"), ("Catppuccin Latte", "light")] {
         // `blocked`: Local stopped answering and Auto fell back to the
         // relay; `refused`: the check found macOS refusing the local network.
-        for (mode, open_picker, blocked, refused) in [
-            ("host-menu", false, false, false),
-            ("route-picker", true, false, false),
-            ("route-picker-local-offline", true, true, false),
-            ("route-picker-local-network", true, true, true),
+        // `app`: what the device said of its own Sheprd app.
+        let running = HostApp::Known(AppState::Running);
+        let stopped = HostApp::Known(AppState::Stopped);
+        for (mode, open_picker, blocked, refused, app) in [
+            ("host-menu", false, false, false, running),
+            ("host-menu-app-stopped", false, false, false, stopped),
+            (
+                "host-menu-app-starting",
+                false,
+                false,
+                false,
+                HostApp::Starting,
+            ),
+            ("route-picker", true, false, false, running),
+            ("route-picker-local-offline", true, true, false, running),
+            ("route-picker-local-network", true, true, true, running),
         ] {
             handle.update(cx, |view, window, cx| -> Result<()> {
                 view.config.theme = theme.into();
@@ -134,7 +146,11 @@ pub(super) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -
                 }
                 window.resize(size(px(760.), px(560.)));
                 view.menu.reset();
+                // A check already under way keeps the menu from asking the
+                // made-up device over SSH.
+                view.menu.host_apps.insert(HOST_A.into(), HostApp::Checking);
                 view.open_host_menu(HOST_A, point(px(210.), px(120.)), window, cx);
+                view.menu.host_apps.insert(HOST_A.into(), app);
                 if open_picker {
                     view.open_device_routes(cx);
                 }

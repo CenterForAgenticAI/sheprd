@@ -19,8 +19,12 @@ pub(crate) struct Server {
 }
 
 const GATEWAY: &str = "sheprd-gateway";
+/// `servers`, and Sheprd's own list behind its gateway when `wanted`.
 /// Re-evaluate at each launch, including switches and restores.
-pub(crate) fn with_gateway(servers: &[Server], agent: &str) -> Vec<Server> {
+pub(crate) fn with_gateway(wanted: bool, servers: &[Server], agent: &str) -> Vec<Server> {
+    if !wanted {
+        return servers.to_vec();
+    }
     // Tests never read the MCP servers of whoever runs them.
     let settings = if cfg!(test) {
         sheprd_mcp::gateway::Settings::default()

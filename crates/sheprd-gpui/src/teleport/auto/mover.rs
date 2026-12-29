@@ -10,6 +10,7 @@ use super::{
 use crate::teleport::{
     Step, Warning,
     error::{Error, Result},
+    ignored::Files,
     job::{self, Candidate, HostRepositories, Outcome, Place, Review, Source},
     ui::{Handover, Leftover, Room, Unclaimed, persist_with},
     unattended::{self, Standing},
@@ -91,8 +92,10 @@ impl Mover for Hosts {
     ) -> Result<(Candidate, Review)> {
         unattended::tells(&host.place, cancelled)?;
         let candidate = unattended::sole(job::destinations(source, host, cancelled)?)?;
-        let review = job::review(source, &candidate, cancelled)?;
+        let mut review = job::review(source, &candidate, cancelled)?;
         unattended::check(&candidate, &review, asker)?;
+        // Part of what the person allowed for this host.
+        review.ignored = Files::small();
         Ok((candidate, review))
     }
 
@@ -164,6 +167,8 @@ pub(super) struct Moved {
     pub(super) host: String,
     /// Known once a window has opened its tabs.
     pub(super) workspace: Option<String>,
+    /// How many ignored files went along.
+    pub(super) files: usize,
     /// What did not carry over.
     pub(super) warnings: Vec<Warning>,
     /// The chat there was not told, and why: it waits for the person.
@@ -323,6 +328,7 @@ fn carry_out(
     }
     let held = held_back(outcome.source_retired, &warnings);
     let endpoint_id = outcome.endpoint_id.clone();
+    let files = outcome.ignored_files;
     // Confirmed there by the move, which carried this chat or was refused.
     let arrived = match &note.entry.stage {
         Stage::Arrived(arrived) => Some(Arrived {
@@ -354,6 +360,7 @@ fn carry_out(
         endpoint_id,
         host: candidate.place.label,
         workspace: None,
+        files,
         warnings,
         untold,
     })

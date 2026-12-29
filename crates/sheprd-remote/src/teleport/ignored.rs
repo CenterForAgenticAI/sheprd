@@ -1,5 +1,6 @@
-//! Optional, individually approved files. Their contents never enter Git,
-//! script arguments, the review model, or a temporary transfer file.
+//! Ignored files that go along: those a person ticked, or, when nobody reads
+//! the review, every small one. Their contents never enter Git, script
+//! arguments, the review model, or a temporary transfer file.
 use super::{
     error::{Error, Result, Step, decode},
     host::Host,
@@ -10,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 use zeroize::Zeroizing;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_FILES: usize = 64;
+const MAX_FILE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct File {
@@ -38,6 +41,18 @@ impl File {
 pub struct Files {
     files: Vec<File>,
     truncated: bool,
+    /// Take every small file there is when the move captures them.
+    #[serde(skip)]
+    small: bool,
+}
+
+fn listed(files: &[File]) -> bool {
+    files.len() <= MAX_FILES
+        && files.iter().all(|file| {
+            file.size <= MAX_FILE_BYTES
+                && file.path.len() <= 1024
+                && !file.path.chars().any(char::is_control)
+        })
 }
 
 fn script(mode: &str, checkout: &str) -> String {
@@ -49,6 +64,20 @@ fn script(mode: &str, checkout: &str) -> String {
 }
 
 impl Files {
+    /// Every small file, for a move whose person allowed that beforehand.
+    /// They are listed when they are copied, and one that changes meanwhile,
+    /// or that the destination has already, is left out.
+    pub fn small() -> Self {
+        Self {
+            small: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn takes_small(&self) -> bool {
+        self.small
+    }
+
     pub fn scan(from: &Host, checkout: &str, to: &Host, cancelled: &AtomicBool) -> Result<Self> {
         to.query(
             Step::Review,
@@ -58,11 +87,7 @@ impl Files {
         )?;
         let output = from.query(Step::Review, &script("scan", checkout), &[], cancelled)?;
         let files: Self = serde_json::from_slice(&output).map_err(decode(Step::Review))?;
-        if files.files.len() > 64
-            || files.files.iter().any(|f| {
-                f.size > 1024 * 1024 || f.path.len() > 1024 || f.path.chars().any(char::is_control)
-            })
-        {
+        if !listed(&files.files) {
             return Err(Error::IgnoredFiles);
         }
         Ok(files)
@@ -100,6 +125,9 @@ impl Files {
         checkout: &str,
         cancelled: &AtomicBool,
     ) -> Result<Option<Transfer>> {
+        if self.small {
+            return gather(host, checkout, cancelled);
+        }
         let selected: Vec<_> = self.files.iter().filter(|f| f.selected).collect();
         if selected.is_empty() {
             return Ok(None);
@@ -118,30 +146,77 @@ impl Files {
         if data.len() != self.selected_bytes() {
             return Err(Error::IgnoredFiles);
         }
-        Ok(Some(Transfer { header, data }))
+        Ok(Some(Transfer {
+            header,
+            data,
+            files: selected.len(),
+            fill: false,
+        }))
     }
+}
+
+/// Reads every small file at once: a header that lists them, then their
+/// contents.
+fn gather(host: &Host, checkout: &str, cancelled: &AtomicBool) -> Result<Option<Transfer>> {
+    let mut data =
+        Zeroizing::new(host.query(Step::Capture, &script("gather", checkout), &[], cancelled)?);
+    let end = data
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .ok_or(Error::IgnoredFiles)?;
+    let header: Vec<u8> = data.drain(..=end).collect();
+    let files: Vec<File> = serde_json::from_slice(&header).map_err(decode(Step::Capture))?;
+    // Listed first, which bounds the sum.
+    let whole = listed(&files) && files.iter().map(|file| file.size).sum::<usize>() == data.len();
+    if !whole || data.len() > MAX_BYTES {
+        return Err(Error::IgnoredFiles);
+    }
+    Ok((!files.is_empty()).then_some(Transfer {
+        header,
+        data,
+        files: files.len(),
+        fill: true,
+    }))
 }
 
 pub(super) struct Transfer {
     header: Vec<u8>,
     data: Zeroizing<Vec<u8>>,
+    files: usize,
+    /// Leave out what cannot be added, rather than fail.
+    fill: bool,
 }
 
 impl Transfer {
-    pub(super) fn install(self, host: &Host, checkout: &str, cancelled: &AtomicBool) -> Result<()> {
+    pub(super) fn fills(&self) -> bool {
+        self.fill
+    }
+
+    /// How many files it added.
+    pub(super) fn install(
+        self,
+        host: &Host,
+        checkout: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<usize> {
         use std::io::Read;
+        let mut added = Vec::new();
         host.run(
             Step::Restore,
-            &script("install", checkout),
+            &script(if self.fill { "fill" } else { "install" }, checkout),
             self.header.as_slice().chain(self.data.as_slice()),
-            std::io::sink(),
+            &mut added,
             sheprd_client::ScriptLimits {
-                output: 0,
+                output: if self.fill { 16 } else { 0 },
                 idle: Host::QUERY_IDLE,
             },
             cancelled,
         )?;
-        Ok(())
+        if !self.fill {
+            return Ok(self.files);
+        }
+        let added: usize = serde_json::from_slice(&added).map_err(decode(Step::Restore))?;
+        Ok(added.min(self.files))
     }
 }
 
@@ -151,6 +226,97 @@ mod tests {
     use super::*;
     use sheprd_client::ConnectTarget;
     use std::{fs, os::unix::fs::symlink};
+
+    /// Nobody chose them, so whatever cannot go is left out and the rest goes.
+    #[test]
+    fn small_files_fill_in_what_is_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let (from, to) = (temp.path().join("from"), temp.path().join("to"));
+        for (root, rules) in [
+            (
+                &from,
+                ".env*\n*.key\nlinked/a.key\nlocal.toml\nbuild/\nbig.bin\n",
+            ),
+            (&to, ".env*\n*.key\n"),
+        ] {
+            assert!(
+                sheprd_client::new_command("git")
+                    .args(["init", "-q"])
+                    .arg(root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            fs::write(root.join(".gitignore"), rules).unwrap();
+        }
+        fs::create_dir(from.join("linked")).unwrap();
+        fs::write(from.join("linked/tracked"), "").unwrap();
+        fs::write(from.join("linked/a.key"), "never outside").unwrap();
+        fs::write(from.join(".env"), b"A=1\n\0\xff").unwrap();
+        fs::write(from.join(".env.local"), "").unwrap();
+        fs::write(from.join("there.key"), "new").unwrap();
+        fs::write(from.join("local.toml"), "Git there would stage it").unwrap();
+        fs::write(from.join("big.bin"), vec![0; MAX_FILE_BYTES + 1]).unwrap();
+        fs::create_dir(from.join("build")).unwrap();
+        fs::write(from.join("build/out"), "cache").unwrap();
+        fs::write(to.join("there.key"), "keep").unwrap();
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, to.join("linked")).unwrap();
+
+        let mut host = Host::new(&ConnectTarget::Local).unwrap();
+        host.env
+            .push(("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()));
+        let cancelled = AtomicBool::new(false);
+        let copy = || {
+            Files::small()
+                .capture(&host, from.to_str().unwrap(), &cancelled)
+                .unwrap()
+                .unwrap()
+                .install(&host, to.to_str().unwrap(), &cancelled)
+                .unwrap()
+        };
+        assert_eq!(copy(), 2);
+        assert_eq!(fs::read(to.join(".env")).unwrap(), b"A=1\n\0\xff");
+        assert_eq!(fs::read(to.join(".env.local")).unwrap(), b"");
+        assert_eq!(fs::read(to.join("there.key")).unwrap(), b"keep");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        for left in ["local.toml", "big.bin", "build"] {
+            assert!(!to.join(left).exists(), "{left}");
+        }
+        assert_eq!(copy(), 0, "none is replaced");
+    }
+
+    #[test]
+    fn small_files_stop_at_the_limit_of_a_move() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(
+            sheprd_client::new_command("git")
+                .args(["init", "-q"])
+                .arg(temp.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let host = Host::new(&ConnectTarget::Local).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let capture = || {
+            Files::small()
+                .capture(&host, temp.path().to_str().unwrap(), &cancelled)
+                .unwrap()
+        };
+        assert!(capture().is_none(), "there is nothing to take");
+        fs::write(temp.path().join(".gitignore"), "*.dat\n").unwrap();
+        for index in 0..10 {
+            fs::write(
+                temp.path().join(format!("{index}.dat")),
+                vec![0; MAX_FILE_BYTES],
+            )
+            .unwrap();
+        }
+        let taken = capture().unwrap();
+        assert_eq!((taken.files, taken.data.len()), (8, MAX_BYTES));
+    }
 
     #[test]
     fn selected_files_cannot_overwrite_escape_or_go_stale() {

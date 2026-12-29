@@ -1,6 +1,6 @@
 //! General > Automatic moves: whether agents may move their worktree to a less
-//! busy computer, and to which ones. This page is how the person grants it;
-//! no command does.
+//! busy computer, and to which ones. The person grants a computer here, or
+//! when a card asks about it; no command does.
 // i18n: migrated
 use super::{SettingsWindow, ui};
 use crate::{config::preferences::Preference, i18n::fl};
@@ -39,11 +39,18 @@ impl SettingsWindow {
             .children(hosts.into_iter().enumerate().map(|(index, (id, label))| {
                 let allowed = settings.allows(&id);
                 ui::row(theme, format!("general-auto-move-host-{id}"), label)
+                    .when(!settings.answered(&id), |row| {
+                        row.description(fl!("settings-general-auto-move-asks"))
+                    })
                     .when(index + 1 == count, ui::Row::last)
                     .switch(self.preference_toggle(
                         format!("general-auto-move-host-{id}-toggle"),
                         allowed,
-                        Preference::TeleportAutoMoveHosts(settings.hosts_with(&id, !allowed)),
+                        Preference::TeleportAutoMoveHost {
+                            id,
+                            allowed: !allowed,
+                            known: settings.clone(),
+                        },
                         cx,
                     ))
             }));
@@ -72,7 +79,7 @@ impl SettingsWindow {
                 }
             }
         }
-        for id in &settings.auto_move_hosts {
+        for id in &settings.auto_move_allowed_hosts {
             if !hosts.iter().any(|(known, _)| known == id) {
                 hosts.push((
                     id.clone(),
