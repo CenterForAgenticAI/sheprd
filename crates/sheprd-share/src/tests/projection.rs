@@ -4,7 +4,7 @@ use sheprd_chat_protocol::{
     sharing::{MAX_RESPONSE_BYTES, Update},
 };
 
-use crate::sharing::{
+use crate::{
     Content, History, Source,
     projection::FIRST_ID,
     tests::{Fixture, agent, clock, snapshot},
@@ -291,4 +291,21 @@ fn malformed_attachment_metadata_is_not_projected() {
             .entries
             .is_empty()
     );
+}
+
+#[test]
+fn owner_preview_matches_the_first_guest_page_for_each_history_policy() {
+    let mut f = Fixture::new();
+    f.push(1, agent("earlier reply"));
+    f.push(2, tool("owner only"));
+    let boundary = f.transcript.last_entry_id();
+    let content = Content::default();
+    let (_, recent) = f.share(History::FromNow, content);
+    let (_, all) = f.share(History::All, content);
+    f.push(3, agent("new reply"));
+    for (guest, after) in [(recent, boundary), (all, None)] {
+        let preview = crate::projection::preview(&f.transcript, after, content).unwrap();
+        let (_, first_page) = snapshot(f.read(&guest, None, 0).unwrap());
+        assert_eq!(preview, first_page);
+    }
 }
