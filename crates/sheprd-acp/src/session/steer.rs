@@ -14,10 +14,19 @@ use sheprd_chat_protocol::{
 };
 
 use crate::harness::steer;
-use crate::session::{Pending, Session, SteerLease, Update};
+use crate::session::{Pending, Session, Update};
 
 /// JSON framing overhead of `{"type":"steer_pop","messages":[]}` in bytes.
 const POP_REPLY_BASE_BYTES: usize = 34;
+
+/// Pending hook-steered prompts leased to one `steer-pop` socket exchange
+/// until delivery is confirmed.
+#[derive(Debug, Default)]
+pub(crate) struct SteerLease {
+    pub epoch: u64,
+    pub ids: Vec<CommandId>,
+    pub messages: Vec<String>,
+}
 
 /// Hook-based steering state for ACP agents without native `herdr/steer`.
 #[derive(Debug, Default)]

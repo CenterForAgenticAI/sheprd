@@ -51,6 +51,7 @@ pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
 pub(crate) use outbox::Outbox;
 pub(crate) use pull_requests::ask;
+pub(crate) use steer::SteerLease;
 pub(crate) use totals::keep_from;
 
 use std::{
@@ -146,15 +147,6 @@ pub(crate) enum Input {
         conn: ConnId,
         id: CommandId,
     },
-}
-
-/// Pending hook-steered prompts leased to one `steer-pop` socket exchange
-/// until delivery is confirmed.
-#[derive(Debug, Default)]
-pub(crate) struct SteerLease {
-    pub epoch: u64,
-    pub ids: Vec<CommandId>,
-    pub messages: Vec<String>,
 }
 
 #[derive(Debug)]
