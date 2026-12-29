@@ -28,6 +28,7 @@ class ScreenLinkTests {
     fun anyOtherLinkNamesNoScreen() {
         for (url in listOf(
             "https://chat/wF9", "sheprd://chat", "sheprd://chat/", "sheprd://chat/a/b", "sheprd://settings/a",
+            "sheprd://chat/t7?on=aaaaaaaaaaaaaaaa&on=bbbbbbbbbbbbbbbb",
             "sheprd://chat?pane=p1", "sheprd://chat/a b", "sheprd://file/0123abcd-0123-4567-89ab-0123456789ab-app.apk",
         )) {
             assertNull(url, ScreenLink.parse(url))

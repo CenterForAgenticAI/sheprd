@@ -164,33 +164,50 @@ impl SheprdWindow {
             .collect()
     }
 
-    /// Shows the workspace or pane a finder's link names on the host it
-    /// names, whichever is in front.
+    /// Resolve a link on its named host, or the chat's current host. Only
+    /// explicit finder links can also reopen a closed project.
     pub(crate) fn open_place(
         &mut self,
-        host: &str,
+        named: Option<&str>,
         place: &OwnedNavigationTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let current = self.endpoints[self.selected_endpoint].id.clone();
+        let host = named.unwrap_or(&current);
         let index = self
             .endpoints
             .iter()
             .position(|endpoint| endpoint.id == host && endpoint.enabled);
         let shown = index.is_some_and(|index| match place {
             NavigationTarget::Workspace(id) => {
-                self.activate_sidebar_workspace(host, id, window, cx)
+                if named.is_some() && self.is_closed_project_row(host, id, cx) {
+                    self.activate_sidebar_workspace(host, id, window, cx)
+                } else {
+                    self.sessions(index).workspace(id).is_some()
+                        && self.navigate_endpoint(host, place.as_deref(), cx)
+                }
             }
-            NavigationTarget::Pane(pane) => match crate::chat::core_pane::terminal_of(pane) {
-                Some(terminal) => self.show_core_terminal_on(index, &terminal, window, cx),
-                None => {
+            NavigationTarget::Pane(pane) => {
+                // Agents also link bare core terminal IDs (t7). Only ask Herdr 1
+                // for panes it lists: even a rejected focus leaves the kept space.
+                if let Some(terminal) = crate::chat::core_pane::terminal_of(pane) {
+                    self.show_core_terminal_on(index, &terminal, window, cx)
+                } else if self
+                    .endpoint_snapshot(index)
+                    .is_some_and(|snapshot| snapshot.panes.iter().any(|p| p.pane_id == *pane))
+                {
                     let shown = self.navigate_endpoint(host, place.as_deref(), cx);
                     if shown {
                         self.reveal_herdr_pane(pane);
                     }
                     shown
+                } else {
+                    sheprd_backend::TerminalId::new(pane.as_str()).is_ok_and(|terminal| {
+                        self.show_core_terminal_on(index, &terminal, window, cx)
+                    })
                 }
-            },
+            }
             NavigationTarget::Tab(_) => false,
         });
         if !shown {
