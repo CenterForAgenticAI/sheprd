@@ -21,12 +21,17 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Agent, MAX_BRIEFS, MAX_PROMPT_SIZE, restore,
+    Agent, MAX_BRIEFS, MAX_PROMPT_SIZE, StartedWorktree, restore,
     thread::{self, CreatorThread, ThreadId},
 };
 
-/// The most a session's file may hold: [`MAX_BRIEFS`] short records.
-const MAX_FILE: u64 = 4 * 1024;
+/// The most a session's file may hold: [`MAX_BRIEFS`] short records and
+/// [`MAX_WORKTREES`] paths.
+const MAX_FILE: u64 = 32 * 1024;
+/// Worktrees kept for a session.
+pub(crate) const MAX_WORKTREES: usize = 32;
+/// The longest path of one, in bytes.
+pub(crate) const MAX_WORKTREE_PATH: usize = 512;
 /// Session files kept; saving past it removes the oldest.
 const MAX_FILES: usize = 512;
 /// Directory entries looked at when pruning.
@@ -72,6 +77,9 @@ pub(crate) struct File {
     /// knows it by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
+    /// The worktrees its agent made, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<StartedWorktree>,
 }
 
 /// The checksum a brief is known by: of its text as a client shows it,
@@ -136,6 +144,7 @@ pub(crate) fn load(dir: &Path, session: &str) -> File {
     }
     let mut file = serde_json::from_slice::<File>(&bytes).unwrap_or_default();
     file.briefs.truncate(MAX_BRIEFS);
+    file.worktrees.truncate(MAX_WORKTREES);
     file
 }
 
@@ -157,6 +166,20 @@ pub(crate) fn save_creator(
     file.creator = Some(creator.to_owned());
     file.creator_thread = thread;
     file.task = task.map(str::to_owned);
+    write(dir, session, &file)
+}
+
+/// Keeps the worktrees the agent of `session` made and that still stand.
+pub(crate) fn save_worktrees(
+    dir: &Path,
+    session: &str,
+    worktrees: &[StartedWorktree],
+) -> Result<(), Error> {
+    let mut file = load(dir, session);
+    if file.worktrees == worktrees {
+        return Ok(());
+    }
+    file.worktrees = worktrees.to_vec();
     write(dir, session, &file)
 }
 

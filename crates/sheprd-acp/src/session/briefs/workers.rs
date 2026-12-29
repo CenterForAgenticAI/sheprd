@@ -291,6 +291,7 @@ impl<R: FnMut(Update)> Session<R> {
         id: CommandId,
         report: &WorkerReport,
     ) -> Result<(), Rejection> {
+        self.briefs.children.reported(report);
         self.wake_with(id, HEADER, &words(report), report.agent)
     }
 

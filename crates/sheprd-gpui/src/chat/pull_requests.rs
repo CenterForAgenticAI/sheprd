@@ -110,6 +110,13 @@ pub(crate) fn watch_cpu(chat: &Path, below: u8, seconds: u32) -> Result<()> {
     send(chat, Command::WatchCpu { below, seconds })
 }
 
+/// Has the chat tell its agent when the worktree at `path`, which the agent
+/// made, is deleted.
+pub(crate) fn watch_worktree(chat: &Path, path: PathBuf, branch: Option<String>) -> Result<()> {
+    let worktree = sheprd_chat_protocol::StartedWorktree { branch, path };
+    send(chat, Command::WatchWorktree { worktree })
+}
+
 /// Has the chat stop waiting for the CPU.
 pub(crate) fn unwatch_cpu(chat: &Path) -> Result<()> {
     send(chat, Command::UnwatchCpu)

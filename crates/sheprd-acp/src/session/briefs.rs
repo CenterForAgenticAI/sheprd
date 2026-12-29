@@ -2,9 +2,13 @@
 //! chat was started with, and on a continued session the replayed prompts
 //! whose text matches one kept for it.
 
+mod children;
+mod link;
 mod message;
 mod workers;
 
+#[cfg(test)]
+pub(super) use link::{Held, hold};
 #[cfg(test)]
 pub(super) use workers::deliver;
 
@@ -32,6 +36,10 @@ pub(super) struct Briefs {
     /// Tells the chat that started this one with a brief when it finishes,
     /// asks, or fails.
     reporter: Option<workers::Reporter>,
+    /// Shows the chat that started this one that it still runs.
+    link: Option<link::Link>,
+    /// The chats and worktrees this chat's agent started.
+    pub(super) children: children::Children,
     /// The first line of what it was started with, which its creator knows
     /// it by.
     task: Option<String>,
@@ -59,6 +67,20 @@ impl<R: FnMut(Update)> Session<R> {
                 .ok()
                 .and_then(|id| id.parse().ok())
                 .map(|id| CreatorThread { id, title: None });
+        }
+    }
+
+    /// Has the chat that started this one, at `own`, hear when it is closed.
+    /// Called once its task is known.
+    pub(crate) fn hold_creator(&mut self, own: &sheprd_chat_protocol::EndpointId) {
+        if let Some(creator) = creator() {
+            let chat = sheprd_chat_protocol::StartedChat {
+                endpoint: own.clone(),
+                folder: self.config.cwd.clone(),
+                pane: self.config.pane.clone(),
+                task: self.briefs.task.clone(),
+            };
+            self.briefs.link = Some(link::Link::start(creator, chat));
         }
     }
 
@@ -122,6 +144,7 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(session) = &self.config.load {
             let file = briefs::load(&dir, session);
             self.briefs.known = file.briefs;
+            self.briefs.children.restore(file.worktrees);
             self.briefs.task = self.briefs.task.take().or(file.task);
             if self.transcript.creator.is_none() {
                 self.transcript.creator = file.creator;

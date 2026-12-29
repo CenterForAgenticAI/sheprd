@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+import uuid
 
 MAX_REQUEST = 4096
 MAX_REPLY = 16384
@@ -483,6 +484,29 @@ def output(response, as_json):
     return 4 if nothing else 0
 
 
+def watch_worktrees(response):
+    """Has the chat this runs in tell its agent when a worktree it made here is
+    deleted, as the full CLI does. The worktree stands whether or not it can."""
+    chat = os.environ.get("SHEPRD_CHAT_ENDPOINT", "")
+    if len(chat) != 32 or any(char not in "0123456789abcdef" for char in chat):
+        return
+    try:
+        if response["status"] != "work" or response["reply"]["kind"] != "worktrees":
+            return
+        frames = [{"type": "hello", "client": "cli", "version": 1, "revision": 1, "initial_tail": 1}]
+        for tree in response["reply"]["worktrees"]:
+            frames.append({"type": "command", "id": str(uuid.uuid4()), "command": {
+                "command": "watch_worktree",
+                "worktree": {"path": tree["path"], "branch": tree.get("branch")}}})
+        data = b"".join(len(frame).to_bytes(4, "little") + frame
+                        for frame in (json.dumps(frame).encode() for frame in frames))
+        acp = shutil.which("sheprd-acp") or os.path.expanduser("~/.herdr/bin/sheprd-acp")
+        subprocess.run([acp, "connect", chat], input=data, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5, check=False)
+    except (OSError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+
+
 def wait_seconds(operation):
     if operation["op"] == "teleport_auto":
         return DECIDE_WAIT
@@ -576,7 +600,10 @@ Checkpoint reads/diffs and scripts list need the full CLI on this host.""")
                 text = labels[reply]
                 if not isinstance(text, str) or len(text.encode()) > MAX_REPLY:
                     raise ValueError("Remote work reply exceeds its limit")
-                return output(json.loads(text), as_json)
+                response = json.loads(text)
+                if json.loads(request)["operation"].get("yes"):
+                    watch_worktrees(response)
+                return output(response, as_json)
             if key not in labels or record.get("state") == "finished":
                 raise ValueError("Request cancelled or terminal ended; do not retry ambiguous work")
             time.sleep(0.2)

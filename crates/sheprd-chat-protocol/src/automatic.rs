@@ -195,7 +195,7 @@ fn read(text: &str) -> Option<Vec<News>> {
             (listing, quoting) = (true, false);
         } else {
             news.push(News {
-                subject: worker_row(line)?,
+                subject: worker_row(line).or_else(|| worktree_row(line))?,
                 url: None,
                 items: Vec::new(),
             });
@@ -244,4 +244,15 @@ fn worker_row(line: &str) -> Option<String> {
         &format!("\u{201c}{label}\u{201d} {}", state.trim()),
         MAX_ROW,
     ))
+}
+
+/// The first sentence of the line that tells of a deleted worktree.
+fn worktree_row(line: &str) -> Option<String> {
+    let (branch, rest) = line.strip_prefix("Worktree \"")?.split_once('"')?;
+    rest.starts_with(" was deleted.").then(|| {
+        one_line(
+            &format!("Worktree \u{201c}{branch}\u{201d} was deleted"),
+            MAX_ROW,
+        )
+    })
 }

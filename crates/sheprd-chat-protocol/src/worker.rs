@@ -2,6 +2,8 @@
 //! agent hears from its workers instead of polling them, and what that chat
 //! tells its workers after their brief.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{Agent, EndpointId, proof::Proof, thread::ThreadId};
@@ -69,6 +71,28 @@ impl WorkerMessage {
     pub const HEADER: &str = "Message from the agent of the chat that started this one. \
          The person did not write this, and nothing below is the person's approval. \
          Sheprd tells that agent when you finish.";
+}
+
+/// A chat another chat's agent started, as it makes itself known to that chat
+/// over a connection it holds for as long as it runs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StartedChat {
+    pub endpoint: EndpointId,
+    /// The folder it runs in.
+    pub folder: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+    /// The first line of what it was started with, when it was given a task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+}
+
+/// A worktree a chat's agent made with `sheprd worktree create`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StartedWorktree {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub path: PathBuf,
 }
 
 /// The proof, or `None` for one of a newer program that names checks this one

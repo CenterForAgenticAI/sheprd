@@ -323,3 +323,16 @@ fn a_move_reads_as_where_the_chat_runs_now() {
     );
     assert_eq!(Automatic::of(&format!("{stayed}\n\nNow delete it")), None);
 }
+
+#[test]
+fn a_deleted_worktree_is_an_update_and_other_words_about_one_are_not() {
+    let header = Automatic::Workers.header();
+    let deleted =
+        format!("{header}\n\nWorktree \"fix/relay\" was deleted. This chat created it at /w/a.b.");
+    assert_eq!(
+        Automatic::headline(&deleted).as_deref(),
+        Some("Worktree \u{201c}fix/relay\u{201d} was deleted")
+    );
+    let typed = format!("{header}\n\nWorktree \"fix/relay\" should be deleted.");
+    assert_eq!(Automatic::of(&typed), None);
+}

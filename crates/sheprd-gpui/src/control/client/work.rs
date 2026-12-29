@@ -180,16 +180,19 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             cwd,
             host,
             yes: true,
-        } => WorkOp::KeptCreate {
-            agent,
-            prompt,
-            branch,
-            backend,
-            base,
-            cwd,
-            host,
-            yes: true,
-        },
+        } => {
+            let op = WorkOp::KeptCreate {
+                agent,
+                prompt,
+                branch,
+                backend,
+                base,
+                cwd,
+                host,
+                yes: true,
+            };
+            return created(context.call(Request::Work, op)?);
+        }
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),
         WorktreeCommand::Delete => return context.act(Request::Work, WorkOp::KeptDelete {}),
         WorktreeCommand::Status => WorkOp::MuteStatus,
@@ -210,6 +213,44 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                 .join("\n");
             Output::data(text, &serde_json::json!({"groups":groups}))
         }
+        response @ Response::Work {
+            reply: Reply::Worktrees { .. },
+        } => worktrees(response),
+        Response::Work {
+            reply: Reply::Mute { mute },
+        } => Output::data(describe_mute(&mute), &mute),
+        Response::Work {
+            reply: Reply::Protect { protect },
+        } => Output::data(describe_protect(&protect), &protect),
+        response => Err(unexpected(response)),
+    }
+}
+
+/// A created worktree. The chat whose agent asked for it is told where it
+/// is, to hear when it is deleted.
+fn created(response: Response) -> crate::Result<Output> {
+    if let Response::Work {
+        reply: Reply::Worktrees { worktrees },
+    } = &response
+        && let Ok(chat) = crate::chat::pull_requests::address(
+            std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV).as_deref(),
+        )
+    {
+        for tree in worktrees {
+            // The worktree stands either way, and an older chat program does
+            // not know the command.
+            let _ = crate::chat::pull_requests::watch_worktree(
+                &chat,
+                tree.path.clone().into(),
+                tree.branch.clone(),
+            );
+        }
+    }
+    worktrees(response)
+}
+
+fn worktrees(response: Response) -> crate::Result<Output> {
+    match response {
         Response::Work {
             reply: Reply::Worktrees { worktrees },
         } => {
@@ -234,12 +275,6 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                 .join("\n");
             Output::data(text, &serde_json::json!({"worktrees": worktrees}))
         }
-        Response::Work {
-            reply: Reply::Mute { mute },
-        } => Output::data(describe_mute(&mute), &mute),
-        Response::Work {
-            reply: Reply::Protect { protect },
-        } => Output::data(describe_protect(&protect), &protect),
         response => Err(unexpected(response)),
     }
 }

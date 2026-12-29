@@ -67,6 +67,11 @@ impl Commands {
         });
     }
 
+    /// The whole command call `call_id` ran, if it is still kept.
+    pub(super) fn command(&self, call_id: &str) -> Option<&str> {
+        self.get(call_id).map(|kept| kept.command.as_str())
+    }
+
     fn get(&self, call_id: &str) -> Option<&Kept> {
         self.0.iter().find(|kept| kept.call == call_id)
     }

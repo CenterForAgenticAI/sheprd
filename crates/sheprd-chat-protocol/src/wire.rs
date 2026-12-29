@@ -299,6 +299,20 @@ pub enum Command {
     MessageWorker {
         message: Box<crate::WorkerMessage>,
     },
+    /// This chat's agent started the sender, which holds the connection for as
+    /// long as it runs: when it ends, the agent is told the chat was closed.
+    /// The connection gets nothing more, and an answer only when refused.
+    /// Sent only over the local attach socket; programs before it refuse it
+    /// as [`Rejection::Unsupported`].
+    HoldStartedChat {
+        chat: Box<crate::StartedChat>,
+    },
+    /// This chat's agent made a worktree on this computer: tells the agent
+    /// when it is deleted. Sent only over the local attach socket; programs
+    /// before it refuse it as [`Rejection::Unsupported`].
+    WatchWorktree {
+        worktree: crate::StartedWorktree,
+    },
     /// How the automatic move this chat's agent asked for ended: wakes the
     /// agent to go on. Sent only over the local attach socket; programs
     /// before it refuse it as [`Rejection::Unsupported`].

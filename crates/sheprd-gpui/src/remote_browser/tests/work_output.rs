@@ -386,3 +386,51 @@ fn remote_teleport_replies_read_as_in_the_full_cli() {
     let (status, _) = printed(Reply::TeleportMove { moving: None });
     assert_eq!(status, 4);
 }
+
+/// The chat an agent runs in hears of the worktrees it made, over the
+/// program that relays to its socket.
+#[cfg(unix)]
+#[test]
+fn a_created_worktree_is_named_to_the_callers_chat() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let relay = dir.path().join("sheprd-acp");
+    std::fs::write(
+        &relay,
+        "#!/bin/sh\necho \"$@\" > \"$OUT.args\"\ncat > \"$OUT\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&relay, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let response = r#"{"status":"work","reply":{"kind":"worktrees","worktrees":[{"host":"box","workspace":"w","path":"/w/fix","branch":"fix","linked":true}]}}"#;
+    let program = format!(
+        "{}\nwatch_worktrees(json.loads({response:?}))\n",
+        include_str!("../../remote_work/shim.py")
+            .replace("if __name__ == \"__main__\":", "if False:")
+    );
+    let out = dir.path().join("sent");
+    let chat = "0123456789abcdef0123456789abcdef";
+    let status = Command::new("python3")
+        .args(["-I", "-c", &program])
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+        .env("SHEPRD_CHAT_ENDPOINT", chat)
+        .env("OUT", &out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let args = std::fs::read_to_string(dir.path().join("sent.args")).unwrap();
+    assert_eq!(args.trim(), format!("connect {chat}"));
+
+    use sheprd_chat_protocol::{ClientMessage, Command as Sent, StartedWorktree, read_frame};
+    let sent = std::fs::read(&out).unwrap();
+    let mut sent = sent.as_slice();
+    let hello = read_frame::<_, ClientMessage>(&mut sent).unwrap();
+    assert!(matches!(hello, Some(ClientMessage::Hello { .. })));
+    let Some(ClientMessage::Command { command, .. }) = read_frame(&mut sent).unwrap() else {
+        panic!("a command");
+    };
+    let worktree = StartedWorktree {
+        branch: Some("fix".to_owned()),
+        path: "/w/fix".into(),
+    };
+    assert_eq!(command, Sent::WatchWorktree { worktree });
+}

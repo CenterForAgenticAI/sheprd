@@ -96,6 +96,9 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
+        if let Command::HoldStartedChat { chat } = command {
+            return self.hold_started_chat(conn, *chat);
+        }
         let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {
             Command::BoundPrompt {
@@ -218,6 +221,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::MessageWorker { message } => self.hear_creator(id, &message),
+            Command::WatchWorktree { worktree } => self.watch_worktree(worktree),
             Command::HearMove { news } => self.hear_move(id, &news),
             Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
             Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
@@ -243,6 +247,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::LoadMedia { .. }
             | Command::LoadRailTab { .. }
             | Command::LoadOutline { .. }
+            | Command::HoldStartedChat { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();

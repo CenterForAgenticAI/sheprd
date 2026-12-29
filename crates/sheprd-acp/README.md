@@ -737,8 +737,25 @@ after it, never stopping it. The worker then reports again when it is done, to
 where the parent runs now. A worker the person stopped refuses it until they
 write there themselves. The phone API and T3 do not relay it.
 
+The parent also hears when a chat its agent started is closed, with or without
+a brief, working or done, from whatever app, phone, or command closed it. A
+closed pane kills the program before it can report, so each started chat holds a
+connection to the parent's socket for as long as it runs
+(`session/briefs/link.rs`, `Command::HoldStartedChat`), and the parent notices
+that it ended (`session/briefs/children.rs`). One that is back within six
+seconds was not closed. The update says whether the task was reported finished
+and whether the folder was deleted too.
+
+A worktree the agent makes with `sheprd worktree create --yes` is watched as
+well (`Command::WatchWorktree`), with or without a chat in it: the parent looks
+every five seconds whether its folder is still there, also after it was
+continued. What is closed or deleted together makes one update, and what the
+agent removed itself in the same turn makes none. Closing a worktree's space
+while keeping its folder is told only through the chats that ran in it.
+
 Reports go over the parent's local socket, so a worker on another host does not
-send any, and neither does one whose pane is closed while it works.
+send any. A parent that was closed and continued has another socket, which its
+earlier workers do not find until it messages them.
 
 ### Waiting for a less busy computer
 

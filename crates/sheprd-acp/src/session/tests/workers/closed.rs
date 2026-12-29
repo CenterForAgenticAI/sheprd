@@ -1,0 +1,245 @@
+//! Hearing that a started chat was closed, or a made worktree deleted.
+
+use std::path::{Path, PathBuf};
+
+use super::*;
+use sheprd_chat_protocol::{Automatic, StartedChat, StartedWorktree};
+
+fn chat(folder: &Path) -> StartedChat {
+    StartedChat {
+        endpoint: EndpointId::random(),
+        folder: folder.to_owned(),
+        pane: Some("p_7".to_owned()),
+        task: Some("Fix the relay".to_owned()),
+    }
+}
+
+/// `chat` connects as client `conn` and holds on.
+fn hold(harness: &mut Harness, conn: u64, chat: &StartedChat) -> Receiver<ServerMessage> {
+    let held = harness.subscribe(conn, false, None);
+    harness.command(
+        conn,
+        Command::HoldStartedChat {
+            chat: Box::new(chat.clone()),
+        },
+    );
+    held
+}
+
+fn poll(harness: &mut Harness, after: Duration) {
+    harness.session.tick(Instant::now() + after);
+}
+
+fn worktree(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join(".git"), "gitdir: elsewhere").unwrap();
+    path
+}
+
+fn watch(harness: &mut Harness, path: &Path) {
+    let worktree = StartedWorktree {
+        branch: Some("fix/relay".to_owned()),
+        path: path.to_owned(),
+    };
+    harness.session.watch_worktree(worktree).unwrap();
+}
+
+/// The updates the chat was woken with.
+fn woken(harness: &Harness) -> Vec<String> {
+    let shown = harness.transcript().entries.iter().filter_map(|entry| {
+        let EntryKind::User { text, .. } = &entry.kind else {
+            return None;
+        };
+        Some(text.clone())
+    });
+    let queued = harness.transcript().queued.iter().map(|q| q.text.clone());
+    shown
+        .chain(queued)
+        .filter(|text| Automatic::of(text) == Some(Automatic::Workers))
+        .collect()
+}
+
+#[test]
+fn a_closed_chat_wakes_the_one_that_started_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let held = hold(&mut harness, 5, &chat(dir.path()));
+    drain(&held);
+    harness.agent_says("hello");
+    assert!(drain(&held).is_empty(), "nothing streams to it");
+    assert_eq!(harness.session.remote_clients(), 0);
+    poll(&mut harness, LATER);
+    assert!(woken(&harness).is_empty(), "it still runs");
+
+    harness.input(Input::Detach(ConnId(5)));
+    assert!(harness.session.next_tick().is_some());
+    poll(&mut harness, Duration::ZERO);
+    assert!(woken(&harness).is_empty(), "it may come back");
+    poll(&mut harness, LATER);
+    let told = woken(&harness);
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("\"Fix the relay\" (pane p_7) was closed."));
+    assert!(told[0].contains("had not reported its task finished"));
+    assert_eq!(
+        Automatic::headline(&told[0]).unwrap(),
+        "\u{201c}Fix the relay\u{201d} was closed"
+    );
+    poll(&mut harness, MUCH_LATER);
+    assert_eq!(woken(&harness).len(), 1, "told once");
+}
+
+#[test]
+fn a_chat_that_connects_again_was_not_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let chat = chat(dir.path());
+    let _first = hold(&mut harness, 5, &chat);
+    harness.input(Input::Detach(ConnId(5)));
+    let _second = hold(&mut harness, 6, &chat);
+    poll(&mut harness, LATER);
+    assert!(woken(&harness).is_empty());
+}
+
+#[test]
+fn a_closed_chat_that_had_finished_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let _held = hold(&mut harness, 5, &chat(dir.path()));
+    assert_eq!(hear(&mut harness, report("Fix the relay", "Done.")), None);
+    harness.input(Input::Detach(ConnId(5)));
+    poll(&mut harness, LATER);
+    let told = woken(&harness).join("\n");
+    assert!(
+        told.contains("It had reported its task finished."),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_deleted_worktree_and_its_chat_make_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    let _held = hold(&mut harness, 5, &chat(&path));
+    std::fs::remove_dir_all(&path).unwrap();
+    poll(&mut harness, Duration::from_secs(5));
+    harness.input(Input::Detach(ConnId(5)));
+    poll(&mut harness, LATER);
+    let told = woken(&harness);
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        Automatic::headline(&told[0]).unwrap(),
+        "\u{201c}Fix the relay\u{201d} was closed and its folder deleted"
+    );
+}
+
+#[test]
+fn a_deleted_worktree_without_a_chat_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    poll(&mut harness, LATER);
+    poll(&mut harness, MUCH_LATER);
+    assert!(woken(&harness).is_empty(), "it stands");
+    std::fs::remove_dir_all(&path).unwrap();
+    poll(&mut harness, MUCH_LATER + LATER);
+    poll(&mut harness, MUCH_LATER + LATER * 2);
+    let told = woken(&harness);
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        Automatic::headline(&told[0]).unwrap(),
+        "Worktree \u{201c}fix/relay\u{201d} was deleted"
+    );
+}
+
+#[test]
+fn a_worktree_the_agent_removed_itself_is_no_news() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = worktree(dir.path(), "fix-relay");
+    watch(&mut harness, &path);
+    prompt(&mut harness, 0, "clean up");
+    harness.update(json!({
+        "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "git",
+        "kind": "execute", "status": "completed",
+        "rawInput": {"command": format!("git worktree remove {}", path.display())},
+    }));
+    std::fs::remove_dir_all(&path).unwrap();
+    poll(&mut harness, LATER);
+    poll(&mut harness, LATER * 2);
+    assert!(woken(&harness).is_empty());
+}
+
+#[test]
+fn only_a_worktree_on_this_computer_is_watched() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let refused = harness.session.watch_worktree(StartedWorktree {
+        branch: None,
+        path: dir.path().join("elsewhere"),
+    });
+    assert_eq!(refused, Err(Rejection::Other));
+}
+
+#[test]
+fn worktrees_are_kept_with_the_session_until_they_are_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let briefs = dir.path().join("briefs");
+    let mut harness = ready();
+    harness.session.keep_briefs(briefs.clone());
+    let (stays, goes) = (worktree(dir.path(), "a"), worktree(dir.path(), "b"));
+    watch(&mut harness, &stays);
+    watch(&mut harness, &goes);
+    std::fs::remove_dir_all(&goes).unwrap();
+
+    let mut config = config();
+    config.load = Some("s1".to_owned());
+    let mut continued = harness_with(config);
+    continued.session.keep_briefs(briefs);
+    let kept = continued.session.briefs.children.worktrees();
+    assert_eq!(kept.len(), 1, "removed while it was away");
+    assert_eq!(kept[0].path, stays);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hold_lasts_until_the_connection_ends_and_an_old_program_ends_it_for_good() {
+    use crate::session::briefs::{Held, hold};
+    use sheprd_chat_protocol::{ClientMessage, read_frame, write_frame};
+    use sheprd_client::private_endpoint::Listener;
+    use std::io::{BufReader, BufWriter, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    for (rejected, ended) in [
+        (None, Held::Lost),
+        (Some(Rejection::Unsupported), Held::Unsupported),
+        (Some(Rejection::NotReady), Held::Refused),
+    ] {
+        let address = dir.path().join(format!("{ended:?}.sock"));
+        let listener = Listener::bind(&address).unwrap();
+        let expected = chat(dir.path());
+        let sent = expected.clone();
+        let creator = std::thread::spawn(move || {
+            let (reader, writer, _closer) = listener.accept().unwrap().split().unwrap();
+            let (mut reader, mut writer) = (BufReader::new(reader), BufWriter::new(writer));
+            let _hello: ClientMessage = read_frame(&mut reader).unwrap().unwrap();
+            let Some(ClientMessage::Command {
+                command: Command::HoldStartedChat { chat },
+                id,
+            }) = read_frame(&mut reader).unwrap()
+            else {
+                panic!("a hold");
+            };
+            assert_eq!(*chat, expected);
+            if rejected.is_some() {
+                write_frame(&mut writer, &ServerMessage::Ack { id, rejected }).unwrap();
+                writer.flush().unwrap();
+            }
+        });
+        assert_eq!(hold(&address, &sent).unwrap(), ended);
+        creator.join().unwrap();
+    }
+}

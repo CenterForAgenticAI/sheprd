@@ -66,6 +66,9 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Has the sender hear how it went, under the name it knows this chat by.
     fn answer_creator(&mut self, message: &WorkerMessage) {
+        if let Some(link) = &self.briefs.link {
+            link.address(message.from.clone());
+        }
         if let Some(reporter) = &mut self.briefs.reporter {
             return reporter.address(message.from.clone());
         }
