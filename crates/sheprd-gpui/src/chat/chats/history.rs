@@ -87,6 +87,13 @@ impl ChatPane {
         {
             self.session.cancel_outline_request();
         }
+        // The outline's answer names the first prompt; the next poll asks
+        // for the rest of it.
+        if let Some(message) = self.session.request_first_prompt()
+            && link.send(message).is_err()
+        {
+            self.session.cancel_outline_request();
+        }
     }
 
     /// Whether this connection's transcript is current, asking the program

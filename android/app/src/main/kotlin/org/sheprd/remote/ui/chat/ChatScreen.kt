@@ -450,11 +450,12 @@ fun ChatScreen(
         listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
     }
     // Read from the transcript, not the rows still being laid out, so the bar opens settled.
-    val lastPromptText = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
-    val titlePrompt = remember(title, lastPromptText) { lastPromptText?.takeIf { ChatTitle.repeats(title, it) } }
+    val latestPrompt = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
+    val firstPrompt = rememberFirstPrompt(key, chatState.cursor?.epoch, transcript, historyEnabled) { fleet.firstPrompt(key, it) }
+    val promptRibbon = remember(title, firstPrompt, latestPrompt) { ChatTitle.ribbon(title, firstPrompt, latestPrompt) }
     var showPromptPanel by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(titlePrompt == null, hideSessionRibbon) {
-        if (titlePrompt == null || hideSessionRibbon) showPromptPanel = false
+    LaunchedEffect(promptRibbon == null, hideSessionRibbon) {
+        if (promptRibbon == null || hideSessionRibbon) showPromptPanel = false
     }
     var topBarHeight by remember { mutableIntStateOf(0) }
     val reduceMotion = rememberReduceMotion()
@@ -465,13 +466,17 @@ fun ChatScreen(
         }
     }
     fun revealLatestPrompt() = revealPrompt(latestPromptIndex)
+    // Offered only while its row is loaded; the panel has its words either way.
+    val firstPromptIndex = remember(flatItems, promptRibbon) {
+        promptRibbon?.first?.let { first -> flatItems.indexOfFirst { it is ChatListItem.Prompt && it.turnId == first.id } } ?: -1
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             val hasActivityPanel = transcript?.hasActivityPanel == true
             ChatTopBar(
-                title = title,
-                promptOpen = showPromptPanel.takeIf { titlePrompt != null },
+                title = promptRibbon?.title ?: title,
+                promptOpen = showPromptPanel.takeIf { promptRibbon != null },
                 onTogglePrompt = {
                     keyboard?.hide()
                     showPromptPanel = !showPromptPanel
@@ -485,7 +490,10 @@ fun ChatScreen(
                 },
                 onBack = onBack.takeIf { showBack },
                 modifier = Modifier.onSizeChanged { topBarHeight = it.height },
-                subtitle = ribbonLine.orEmpty(),
+                subtitle = listOfNotNull(
+                    "First prompt".takeIf { promptRibbon?.namesFirst == true },
+                    ribbonLine?.ifEmpty { null },
+                ).joinToString(" · "),
                 showTitleRibbon = !hideSessionRibbon && !typing,
                 onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
                 isFavorite = isFavorite,
@@ -919,12 +927,17 @@ fun ChatScreen(
         }
 
         PromptPanelOverlay(
-            open = showPromptPanel && titlePrompt != null,
+            open = showPromptPanel && promptRibbon != null,
             onClose = { showPromptPanel = false },
             modifier = Modifier.padding(top = with(LocalDensity.current) { topBarHeight.toDp() }),
         ) {
             PromptPanel(
-                prompt = titlePrompt.orEmpty(),
+                prompt = promptRibbon?.latest?.text.orEmpty(),
+                first = promptRibbon?.first?.text,
+                onRevealFirst = {
+                    showPromptPanel = false
+                    revealPrompt(firstPromptIndex)
+                }.takeIf { firstPromptIndex >= 0 },
                 session = ribbonLine.orEmpty(),
                 favorite = isFavorite,
                 onReveal = {
