@@ -357,7 +357,8 @@ pub struct RouteCandidateInfo {
     pub kind: String,
     pub target: String,
     pub active: bool,
-    /// `"reachable"`, `"unreachable"`, `"probing"`, or `"unknown"`.
+    /// `"reachable"`, `"busy"` (there, but not answering yet),
+    /// `"unreachable"`, `"probing"`, or `"unknown"`.
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtt_ms: Option<u32>,

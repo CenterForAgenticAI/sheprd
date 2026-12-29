@@ -132,6 +132,7 @@ host-menu-route-using = Using { $route }
 host-menu-route-active = Active
 host-menu-route-recheck = Re-check
 host-menu-route-probing = Probing…
+host-menu-route-busy = Busy
 host-menu-route-offline = Offline
 host-menu-route-unknown = —
 host-menu-route-local-network-refused = macOS is blocking Sheprd from your local network, so the Local route cannot be used. Turn on Sheprd in Local Network settings; if it is already on, quit and reopen Sheprd.
