@@ -40,6 +40,14 @@ pub struct Startup {
     stores: Stores,
 }
 
+#[cfg(feature = "moonframe")]
+impl Startup {
+    /// Hands the classic main window's place to the host's own `file`, once.
+    pub(crate) fn carry_window(&self, file: &std::path::Path) -> crate::Result<bool> {
+        self.stores.carry_window(file)
+    }
+}
+
 /// Runs the app's private entry points when this process was started as one:
 /// the app starts its own executable to read the clipboard, apply an update,
 /// or relay a command, and waits for the answer. Call it first in `main`,
@@ -186,6 +194,14 @@ impl Host {
         // A secondary app leaves updating to the primary (`instance.rs`).
         let updater = startup.map(|startup| {
             install(startup, cx);
+            // The windows New Window opened beside the main one come back
+            // with it, as in the classic app, once this one is built.
+            let others = crate::window_state::WindowState::host_main(window, cx);
+            cx.defer(move |cx| {
+                for _ in 0..others {
+                    crate::app::open_additional_window(ConnectTarget::Local, cx);
+                }
+            });
             if crate::instance::is_secondary() {
                 return crate::updater::Updater::default();
             }

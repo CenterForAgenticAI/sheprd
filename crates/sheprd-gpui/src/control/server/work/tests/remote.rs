@@ -241,6 +241,7 @@ fn a_remote_caller_starts_a_chat_on_its_own_host(cx: &mut gpui::TestAppContext) 
         operation: WorkOp::Chat {
             chat: Box::new(match label {
                 Some(label) => ChatOp::NewSpace {
+                    model: None,
                     label: label.into(),
                     agent: Some("codex".into()),
                     prompt: None,
@@ -248,6 +249,7 @@ fn a_remote_caller_starts_a_chat_on_its_own_host(cx: &mut gpui::TestAppContext) 
                     host: None,
                 },
                 None => ChatOp::New {
+                    model: None,
                     agent: Some("codex".into()),
                     pane: pane.map(str::to_owned),
                     prompt: None,

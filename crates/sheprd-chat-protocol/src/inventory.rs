@@ -293,6 +293,7 @@ mod tests {
             }),
             options: vec![model_option("sonnet")],
             picked: Some(Settings {
+                model: None,
                 agent: "claude".to_owned(),
                 mode: None,
                 options: vec![Setting {

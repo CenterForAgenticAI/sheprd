@@ -15,6 +15,8 @@ struct ChatItem: Identifiable, Hashable {
     var lastAnswer: Date?
     /// The composer holds something not sent yet.
     var drafted = false
+    /// The agents this chat's agent runs, listed under its row (`nested`).
+    var workers: [ChatItem] = []
 
     var id: String { "\(computer.device)/\(chat.pane)" }
     var key: PaneKey { PaneKey(device: computer.device, pane: chat.pane) }
@@ -29,9 +31,48 @@ struct ChatItem: Identifiable, Hashable {
     }
     /// It replied since anyone last read it, on any device.
     var unread: Bool { chat.unread == true }
+    /// Whether Unread Only lists it: unread itself, or leading to a worker
+    /// that waits on the person.
+    var listsAsUnread: Bool { unread || workers.contains(where: \.needsYou) }
     /// What its row says of where it stands.
     var statusLine: ChatStatusLine {
+        waitsOn > 0 ? .waiting(on: waitsOn) : ownLine
+    }
+    private var ownLine: ChatStatusLine {
         .of(chat, answered: answered, restarting: restarting, lastAnswer: lastAnswer)
+    }
+    /// How many of its workers still work while it is at rest itself.
+    var waitsOn: Int {
+        guard !workers.isEmpty, chat.summary?.stillRunning != true, [.idle, .finished].contains(ownLine.glyph) else { return 0 }
+        return workers.count(where: \.working)
+    }
+}
+
+extension [ChatItem] {
+    /// These with every managed agent among its caller's `workers` instead
+    /// of on its own: the ones waiting on the person and the busy first, those
+    /// with a question last, where it shows in full.
+    func nested() -> [ChatItem] {
+        guard contains(where: { $0.chat.managed == true }) else { return self }
+        var callers: [PaneKey: PaneKey] = [:]
+        // Account sees every folder. A caller put away in another folder
+        // cannot stand in for a visible worker.
+        for (device, chats) in Dictionary(grouping: self, by: \.computer.device) {
+            for items in Dictionary(grouping: chats, by: \.inboxFolder).values {
+                for (pane, caller) in AgentNesting.callers(of: items.map(\.chat)) {
+                    callers[PaneKey(device: device, pane: pane)] = PaneKey(device: device, pane: caller)
+                }
+            }
+        }
+        let workers = Dictionary(grouping: filter { callers[$0.key] != nil }, by: { callers[$0.key] })
+        return compactMap { item in
+            guard callers[item.key] == nil else { return nil }
+            guard let mine = workers[item.key] else { return item }
+            var item = item
+            item.workers = mine.filter { $0.needsYou && $0.question == nil } + mine.filter(\.working)
+                + mine.filter { !$0.needsYou && !$0.working } + mine.filter { $0.question != nil }
+            return item
+        }
     }
 }
 
@@ -61,7 +102,7 @@ struct TerminalItem: Identifiable, Hashable {
     var title: String { agent?.title ?? terminal.label }
     /// What closing its row closes: the whole tab.
     var closeTarget: CloseTarget? {
-        terminal.firstPane.map { .tab(PaneKey(device: computer.device, pane: $0.pane), title: terminal.label) }
+        terminal.firstPane.map { .tab(id: id, pane: PaneKey(device: computer.device, pane: $0.pane), title: terminal.label) }
     }
     var needsYou: Bool { agent?.status == .blocked }
     /// When the computer saw its agent last change state.

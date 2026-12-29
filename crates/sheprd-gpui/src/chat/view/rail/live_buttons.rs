@@ -45,7 +45,7 @@ impl SheprdWindow {
     /// chat's reviews: the lowest any enabled review service gave, so a
     /// button waiting for a better score shows while one still scores low.
     #[cfg(feature = "reviews")]
-    fn greptile_score(&self, chat: &ChatPane, url: &str) -> Option<u8> {
+    pub(super) fn greptile_score(&self, chat: &ChatPane, url: &str) -> Option<u8> {
         let (owner, repo, number) = crate::chat::rail_pulls::parts(url)?;
         let (reviews, _, _) = self.chat_reviews(chat)?;
         let repo = format!("{owner}/{repo}");
@@ -58,7 +58,7 @@ impl SheprdWindow {
     }
 
     #[cfg(not(feature = "reviews"))]
-    fn greptile_score(&self, _: &ChatPane, _: &str) -> Option<u8> {
+    pub(super) fn greptile_score(&self, _: &ChatPane, _: &str) -> Option<u8> {
         None
     }
 

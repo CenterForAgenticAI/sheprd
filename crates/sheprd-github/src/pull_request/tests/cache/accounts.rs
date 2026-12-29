@@ -164,3 +164,56 @@ fn signing_out_forgets_every_accounts_pause() {
     peer.cache.clear();
     assert!(peer.cache.store.borrow().pauses.is_empty());
 }
+
+#[test]
+fn each_checkout_follows_its_reader_even_when_another_window_updates() {
+    use crate::pull_request::batch::Route;
+    use sheprd_client::github_calls::Pace;
+
+    let mut first = peer(&[]);
+    let mut other = Peer::new();
+    other.cache.store = first.cache.store.clone();
+    let start = Instant::now();
+    // A lookup that found no PR still has a known reader.
+    for account in ["emu", "fixture"] {
+        let checkout = input(account);
+        first.cache.schedule([checkout.clone()], start);
+        first.cache.poll(start);
+        let (generation, inputs, _, _, _) = first.incoming.try_recv().unwrap();
+        assert_eq!(inputs, std::slice::from_ref(&checkout));
+        let mut batch = answered(checkout.clone(), Ok(None));
+        batch.routes.push((
+            checkout,
+            Route {
+                repository: Some(format!("{account}/project")),
+                account: account.into(),
+            },
+        ));
+        first.outgoing.send((generation, batch)).unwrap();
+        first.cache.poll(start);
+    }
+    first.cache.apply_paces(
+        vec![
+            (
+                "emu".into(),
+                Pace {
+                    stretch: 2.,
+                    refused: None,
+                },
+            ),
+            ("fixture".into(), Pace::default()),
+        ],
+        start,
+    );
+    let both = [input("emu"), input("fixture")];
+    let now = start + QUIET_REFRESH;
+    first.cache.schedule(both.clone(), now);
+    assert_eq!(first.cache.queue, [input("fixture")]);
+    other.cache.keep_pace(now);
+    first.cache.schedule(both.clone(), now);
+    assert_eq!(first.cache.queue, [input("fixture")]);
+    first
+        .cache
+        .schedule(both.clone(), start + QUIET_REFRESH * 2);
+    assert_eq!(first.cache.queue, both);
+}

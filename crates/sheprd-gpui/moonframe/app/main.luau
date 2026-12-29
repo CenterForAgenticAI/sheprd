@@ -427,7 +427,9 @@ end
 
 local function agents_height(state: any): number
 	local room = lists_height(state)
-	local height = state.agents or room / 2
+	-- Until the rule is dragged here, where the classic window had it.
+	local share = if state.agents_even then 0.5 else state.agents_share or 0.5
+	local height = state.agents or room * share
 	return math.max(AGENTS_LEAST, math.min(height, room - WORKTREES_LEAST))
 end
 
@@ -507,6 +509,8 @@ return mod {
 			acked_created_seq = 0,
 			activity_bar = previous and previous.activity_bar or 48,
 			agents = previous and previous.agents,
+			agents_even = previous and previous.agents_even or false,
+			agents_share = previous and previous.agents_share or 0.5,
 			devices = 0,
 			draft_activity_bar = true,
 			draft_bottom = "none",
@@ -574,6 +578,7 @@ return mod {
 			return state, { { to = "dashboard", msg = { visible = state.dashboard } } }
 		elseif msg.left then
 			state.activity_bar = msg.activity_bar
+			state.agents_share = msg.agents_share or 0.5
 			state.build = msg.build
 			state.devices = msg.devices or 0
 			state.header = msg.header
@@ -811,6 +816,7 @@ return mod {
 			if msg.phase == "down" then
 				if msg.clicks == 2 then
 					state.agents = nil
+					state.agents_even = true
 					state.dragging = nil
 				else
 					state.dragging = agents_height(state)

@@ -31,7 +31,7 @@ pub(in crate::control::client) fn capacity(
 /// dot.
 const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-fn sparkline(values: &[Option<u8>]) -> String {
+pub(super) fn sparkline(values: &[Option<u8>]) -> String {
     values
         .iter()
         .map(|value| match value {
@@ -41,8 +41,9 @@ fn sparkline(values: &[Option<u8>]) -> String {
         .collect()
 }
 
-fn step(seconds: u64) -> String {
+pub(super) fn step(seconds: u64) -> String {
     match seconds / 60 {
+        1 => "minute".to_owned(),
         minutes if minutes < 60 => format!("{minutes} minutes"),
         60 => "an hour".to_owned(),
         minutes if minutes < 1440 => format!("{} hours", minutes / 60),
@@ -83,7 +84,7 @@ fn verdict(host: &CapacityHost) -> String {
     format!("{verdict}: {reason}")
 }
 
-fn peak(value: Option<u8>) -> String {
+pub(super) fn peak(value: Option<u8>) -> String {
     value.map_or_else(|| "–".to_owned(), |value| format!("{value}%"))
 }
 

@@ -86,6 +86,9 @@ them: on `main` they would hold the account-wide macOS runners this workflow's
 own macOS builds wait for. `just release` dispatches without waiting, so the
 release builds overlap CI; `sign`, `windows-sign`, and everything after them
 wait behind `ci-gate`, so nothing is signed or published before CI passes.
+When the gate fails for a merge's beta, `stop-failed-beta` cancels the run, so
+its remaining builds do not hold up the next beta. A dispatched release keeps
+its builds, so its failed gate can be rerun once CI passes.
 
 A release runs from its own branch. `dispatch.sh` creates `release/<sha>` on
 GitHub at the main commit it releases, starts a full manual CI run there, and

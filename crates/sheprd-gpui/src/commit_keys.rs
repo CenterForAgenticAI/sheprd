@@ -20,7 +20,7 @@ mod plan;
 pub(crate) use crate::control::protocol::signing::{Computer, State};
 
 use crate::relay_sharing::FleetHosts;
-use gpui::{App, BorrowAppContext, Global};
+use gpui::{App, BorrowAppContext, Global, Task};
 use ledger::{Book, Ledger};
 use plan::{Entry, Force, Next};
 use secrecy::ExposeSecret as _;
@@ -79,10 +79,26 @@ pub(crate) enum Busy {
     Removing,
 }
 
+/// Why no first key is made ([`CommitKeys::create_first`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotFirst {
+    /// There is one.
+    Exists,
+    /// It is being read, made, or removed.
+    Busy,
+    /// Whether there is one could not be read.
+    Unread,
+}
+
 pub(crate) struct CommitKeys {
     original: Option<Arc<Original>>,
+    /// The folder of this computer's copy, which another computer's Sheprd
+    /// may have sent.
+    agents: Option<PathBuf>,
     carrier: Arc<dyn Carrier>,
     held: Option<CommitKeyHeld>,
+    /// The key could not be read, so there may be one.
+    unread: bool,
     /// `None` until read: nothing is sent before.
     ledger: Option<Ledger>,
     book: Option<Arc<Book>>,
@@ -106,8 +122,14 @@ fn original_dir(agents: &Path) -> PathBuf {
 
 impl CommitKeys {
     pub(crate) fn install(cx: &mut App) {
-        let dir = commit_key::dir().map(|dir| original_dir(&dir));
-        cx.set_global(Self::new(dir, Arc::new(System::App), Arc::new(Shell)));
+        let agents = commit_key::dir();
+        let dir = agents.as_deref().map(original_dir);
+        cx.set_global(Self::new(
+            dir,
+            agents,
+            Arc::new(System::App),
+            Arc::new(Shell),
+        ));
         Self::start(cx);
         cx.spawn(async move |cx| {
             loop {
@@ -120,6 +142,7 @@ impl CommitKeys {
 
     fn new(
         dir: Option<PathBuf>,
+        agents: Option<PathBuf>,
         keeper: Arc<dyn Keeper + Send + Sync>,
         carrier: Arc<dyn Carrier>,
     ) -> Self {
@@ -128,8 +151,10 @@ impl CommitKeys {
             .map(|dir| Arc::new(Book::new(dir.join(LEDGER))));
         Self {
             original: dir.map(|dir| Arc::new(Store::new(dir, keeper))),
+            agents,
             carrier,
             held: None,
+            unread: false,
             ledger: None,
             book,
             saves: 0,
@@ -157,7 +182,10 @@ impl CommitKeys {
                         // A button may have been quicker.
                         Ok(held) if this.held.is_none() => this.held = held,
                         Ok(_) => {}
-                        Err(error) => this.error = Some(error.to_string()),
+                        Err(error) => {
+                            this.unread = true;
+                            this.error = Some(error.to_string());
+                        }
                     }
                     this.ledger = Some(ledger.unwrap_or_else(|error| {
                         tracing::warn!(%error, "Could not read where signing keys are");
@@ -195,6 +223,15 @@ impl CommitKeys {
         cx.try_global::<Self>()
             .and_then(|this| this.links.get(id))
             .is_some_and(|link| link.running)
+    }
+
+    /// How this computer stands to the key, `None` until it answered.
+    pub(crate) fn here(cx: &App) -> Option<State> {
+        if !SIGNS_HERE {
+            return Some(State::Unprotected);
+        }
+        let link = cx.try_global::<Self>()?.links.get(HERE)?;
+        link.state.filter(|_| !link.running && !link.due)
     }
 
     /// Every computer the key concerns: this one, the fleet's, then those
@@ -276,6 +313,43 @@ impl CommitKeys {
         Self::change(cx, Busy::Creating, move |original, now| {
             original.create(&comment, now)
         });
+    }
+
+    /// Makes a key where there is none, as when an agent asks: one in use is
+    /// the person's to replace, also one this app did not make. Ends once the
+    /// making started.
+    pub(crate) fn create_first(cx: &mut App) -> Task<Result<(), NotFirst>> {
+        let agents = cx.global::<Self>().agents.clone();
+        let copy = cx.background_executor().spawn(async move {
+            match agents.map_or(Ok(None), |dir| commit_key::held(&dir)) {
+                Ok(held) if held.as_ref().is_some_and(|held| held.public.is_some()) => {
+                    Err(NotFirst::Exists)
+                }
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not read this computer's signing key");
+                    Err(NotFirst::Unread)
+                }
+            }
+        });
+        cx.spawn(async move |cx| {
+            let copy = copy.await;
+            cx.update(|cx| copy.and_then(|()| Self::create_unless_made(cx)))
+        })
+    }
+
+    fn create_unless_made(cx: &mut App) -> Result<(), NotFirst> {
+        let this = cx.global::<Self>();
+        if this.busy.is_some() || (this.original.is_some() && this.ledger.is_none()) {
+            return Err(NotFirst::Busy);
+        }
+        match &this.held {
+            Some(held) if held.public.is_some() => return Err(NotFirst::Exists),
+            None if this.unread || this.original.is_none() => return Err(NotFirst::Unread),
+            _ => {}
+        }
+        Self::create(cx);
+        Ok(())
     }
 
     /// Removes the key here and from every computer.

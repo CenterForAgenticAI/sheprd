@@ -7,6 +7,7 @@ use super::{env_id, local::processes::core_endpoint};
 use crate::control::protocol::{
     ErrorCode, Request, Response,
     chat::ChatOp,
+    signing::SigningOp,
     work::{
         WorkOp,
         remote::{self, CLAIM_PREFIX, MAX_REPLY, MAX_REQUEST, REPLY_PREFIX, REQUEST_PREFIX},
@@ -83,6 +84,10 @@ fn relayed(request: &Request) -> Option<remote::Request> {
                 chat: Box::new(call.op.clone()),
             },
         ),
+        // The person makes the key there: see [`WorkOp::SigningOpen`].
+        Request::Signing(call) if matches!(call.op, SigningOp::Create | SigningOp::Open) => {
+            (call.caller.window, WorkOp::SigningOpen {})
+        }
         _ => return None,
     };
     Some(remote::Request {

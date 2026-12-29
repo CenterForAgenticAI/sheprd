@@ -6,11 +6,15 @@
 //!
 //! Only model and thinking settings are kept. The mode and auto-accepting
 //! decide what an agent may do unasked, so they follow a chat only when
-//! `sheprd chat new` copies them, never from another chat's choice.
+//! `sheprd chat new` copies them, never from another chat's choice. A model
+//! named for one chat (`sheprd chat new --model`) is not a pick: while the
+//! chat runs it, nothing is kept.
 
 use std::path::PathBuf;
 
-use sheprd_chat_protocol::{Change, OptionCategory, OptionKind, OptionValue, Setting, Settings};
+use sheprd_chat_protocol::{
+    Change, ConfigOption, OptionCategory, OptionKind, OptionValue, Setting, Settings, Transcript,
+};
 
 use super::{Session, Update};
 
@@ -30,6 +34,45 @@ pub(super) struct Picks {
     dir: Option<PathBuf>,
     /// The picks applied once the agent starting now opens its session.
     pending: Option<Settings>,
+}
+
+/// The model named for the chat `config` starts, taken out of its settings
+/// to be resolved once the agent's session says which models it offers.
+pub(super) fn take_named(config: &mut super::Config) -> Option<String> {
+    let agent = config.harness?;
+    let settings = config
+        .settings
+        .as_mut()
+        .filter(|settings| settings.is_for(agent))?;
+    let named = settings.model.take()?;
+    // Settings that only name a model leave the rest to the person's picks.
+    if settings.options.is_empty() && settings.mode.is_none() && !settings.auto_accept {
+        config.settings = None;
+    }
+    Some(named)
+}
+
+/// Shows the model named for the chat while its agent starts, when it is
+/// among those the agent offered last.
+pub(super) fn show_named(transcript: &mut Transcript) {
+    let Some(named) = transcript.named_model.clone() else {
+        return;
+    };
+    show_model(&mut transcript.options, &named);
+}
+
+/// Shows `requested`, an id or display name, as the model `options` runs.
+pub(super) fn show_model(options: &mut [ConfigOption], requested: &str) {
+    if let Some(option) = options
+        .iter_mut()
+        .find(|option| option.category == OptionCategory::Model)
+        && let Some(id) = option
+            .find_choice(requested)
+            .map(|choice| choice.id.clone())
+        && let OptionKind::Select { current, .. } = &mut option.kind
+    {
+        *current = id;
+    }
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -77,6 +120,9 @@ impl<R: FnMut(Update)> Session<R> {
                 }
                 _ => {}
             }
+        }
+        if let Some(named) = &self.transcript.named_model {
+            show_model(&mut options, named);
         }
         if options != self.transcript.options {
             self.emit(Change::Options { options });
@@ -126,6 +172,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// The agent took a setting: what it runs with now is the agent's
     /// picks for the next chat, kept when they changed.
     pub(super) fn remember_picks(&mut self) {
+        if self.transcript.runs_named_model().is_some() {
+            return;
+        }
         let (Some(dir), Some(agent)) = (&self.picks.dir, self.config.harness) else {
             return;
         };
