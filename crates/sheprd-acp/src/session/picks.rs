@@ -112,7 +112,6 @@ impl<R: FnMut(Update)> Session<R> {
     /// switch so a pick made in another chat since counts, and shows them
     /// while it starts.
     pub(super) fn recall_picks(&mut self) {
-        self.picks.role_model = None;
         self.picks.pending = None;
         let (Some(dir), Some(agent)) = (&self.picks.dir, self.config.harness) else {
             return;

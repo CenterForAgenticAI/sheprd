@@ -436,9 +436,11 @@ impl<R: FnMut(Update)> Session<R> {
         super::picks::show_named(&mut transcript);
         self.transcript = transcript;
         self.projector = self.projector.restart();
-        // Settings carried into the chat were for the agent it started with.
+        // A restart can resume on the role's temporary model. Only a
+        // different agent should forget which model the role chose.
         if !restart {
             self.config.settings = None;
+            self.picks.role_model = None;
         }
 
         self.replace_snapshot();

@@ -4,7 +4,7 @@ use sheprd_chat_protocol::{OptionValue, Role, RoleBrief, RoleColor, RoleIcon, Se
 
 use super::*;
 
-fn auditor() -> RoleBrief {
+pub(super) fn auditor() -> RoleBrief {
     RoleBrief {
         role: Role {
             id: "auditor".into(),
