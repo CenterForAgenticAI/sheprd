@@ -6,7 +6,7 @@ use crate::{config::Theme, icons::AgentIcon};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Role, RoleBrief, RoleColor, RoleIcon};
 use sheprd_client::roles::{self, Roles};
-use std::{path::PathBuf, sync::Arc};
+use std::{cell::Cell, path::PathBuf, sync::Arc};
 
 /// What a badge's mark is drawn in: every fill is dark enough for it.
 const INK: u32 = 0xff_ffff;
@@ -143,6 +143,8 @@ pub(crate) struct Store {
     /// `None` where the configuration directory is unknown, and in tests:
     /// only the built-in roles show then, and none can be written.
     dir: Option<PathBuf>,
+    /// Closed once the last requested change has published its snapshot.
+    pending: Cell<Option<async_channel::Receiver<()>>>,
     roles: Arc<Roles>,
 }
 
@@ -158,6 +160,7 @@ impl Store {
     fn at(dir: Option<PathBuf>) -> Self {
         Self {
             dir,
+            pending: Cell::new(None),
             roles: Arc::new(Roles {
                 roles: roles::builtins(),
                 broken: Vec::new(),
@@ -196,7 +199,14 @@ impl Store {
         let Some(dir) = Self::dir(cx) else {
             return Task::ready(Ok(()));
         };
+        // Serialize disk work through publication. A reload queued during a
+        // save must read the new file, and an older read cannot land last.
+        let (done, waiting) = async_channel::bounded(1);
+        let previous = cx.global::<Self>().pending.replace(Some(waiting));
         let work = cx.background_executor().spawn(async move {
+            if let Some(previous) = previous {
+                let _ = previous.recv().await;
+            }
             let result = change(&dir);
             (result, roles::list(&dir))
         });
@@ -207,6 +217,7 @@ impl Store {
                     cx.global_mut::<Self>().roles = Arc::new(roles);
                 }
             });
+            drop(done);
             result
         })
     }
@@ -217,6 +228,34 @@ impl Store {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[gpui::test]
+    fn refreshes_and_saves_publish_in_request_order(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (release, waiting) = async_channel::bounded(1);
+        cx.update(|cx| {
+            Store::install_at(dir.path().to_owned(), cx);
+            // Hold the first read open while the person saves and reopens the menu.
+            cx.global::<Store>().pending.set(Some(waiting));
+            Store::reload(cx);
+            for instructions in ["First edit.", "Second edit."] {
+                let mut brief = Store::current(cx).get("reviewer").unwrap().brief.clone();
+                brief.instructions = instructions.into();
+                Store::change(move |dir| roles::save(dir, &brief), cx).detach();
+                Store::reload(cx);
+            }
+        });
+        cx.run_until_parked();
+        assert!(!dir.path().join("reviewer.md").exists());
+        drop(release);
+        cx.run_until_parked();
+        let shown = cx.update(|cx| Store::current(cx));
+        assert_eq!(
+            shown.get("reviewer").unwrap().brief.instructions,
+            "Second edit."
+        );
+        assert_eq!(*shown, roles::list(dir.path()));
+    }
 
     #[test]
     fn every_badge_keeps_its_mark_readable() {
