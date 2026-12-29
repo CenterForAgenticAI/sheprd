@@ -154,6 +154,18 @@ class WebsiteTests(unittest.TestCase):
         connect = re.search(r"connect-src ([^;]*)", policy).group(1).split()
         self.assertEqual(connect, ["https://api.digitalocean.com", "https://raw.githubusercontent.com", "https://*.sslip.io"])
 
+    def test_vm_share_card_uses_the_vm_artwork(self):
+        page = (WEBSITE / "vm/index.html").read_text()
+        image = "https://sheprd.org/assets/vm-social.png"
+        for tag in ('property="og:image"', 'name="twitter:image"'):
+            self.assertEqual(re.findall(rf'<meta {tag} content="([^"]+)"', page), [image])
+        png = (WEBSITE / "assets/vm-social.png").read_bytes()
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        width, height = struct.unpack(">II", png[16:24])
+        self.assertEqual((width, height), (1200, 600))
+        self.assertIn(f'<meta property="og:image:width" content="{width}">', page)
+        self.assertIn(f'<meta property="og:image:height" content="{height}">', page)
+
     def test_vm_standalone_page_is_static_and_linked_from_homepage(self):
         """sheprd.org/vm documents standalone Sheprd VM.app installs with
         no scripts or inline styles and is linked from the homepage install section."""
