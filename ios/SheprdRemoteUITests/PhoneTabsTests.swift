@@ -156,6 +156,21 @@ final class PhoneTabsTests: XCTestCase {
         assertFieldAway(app, "after a search and a chat")
     }
 
+    /// A pull request's number finds the chats and workspace on its branch.
+    @MainActor
+    func testSearchFindsAPullRequestByNumber() throws {
+        let app = try launchHome()
+        search(app, "412")
+        attach(app, "1 Search for 412")
+        XCTAssertTrue(app.staticTexts["Ship the widget fix"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Show the chart legend"].firstMatch.exists)
+        let field = app.searchFields.firstMatch
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "#412")
+        XCTAssertTrue(app.staticTexts["Ship the widget fix"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "#412")
+        attach(app, "2 Search for #412")
+    }
+
     @MainActor
     private func launchHome() throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
