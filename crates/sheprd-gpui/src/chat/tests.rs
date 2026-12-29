@@ -350,6 +350,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         initial_tail: super::link::INITIAL_TAIL,
         lazy_media: true,
         viewed: false,
+        reports: false,
     }
 }
 

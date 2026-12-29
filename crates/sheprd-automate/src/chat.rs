@@ -307,6 +307,7 @@ pub(crate) fn handshake_stream(
             initial_tail: 0,
             lazy_media: false,
             viewed: false,
+            reports: false,
         },
     )?;
     loop {

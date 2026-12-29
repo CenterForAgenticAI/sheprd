@@ -65,7 +65,7 @@ fn an_older_client_gets_the_client_count_it_holds_at_the_same_cursor() {
 }
 
 #[test]
-fn a_client_before_awaited_reports_keeps_its_place() {
+fn a_client_before_awaited_reports_keeps_its_place_unless_it_asks() {
     let epoch = Cursor::new_epoch();
     let awaited = Change::ReportsTo {
         target: Some("parent".to_owned()),
@@ -73,9 +73,15 @@ fn a_client_before_awaited_reports_keeps_its_place() {
     let mut downgrade = Downgrade::new(REPORTS_TO - 1, false, false, false);
     assert!(downgrade.message(snapshot(2, epoch)).is_some());
     assert_eq!(
-        downgrade.message(change(awaited, 1, epoch)),
+        downgrade.message(change(awaited.clone(), 1, epoch)),
         Some(change(Change::Clients { count: 2 }, 1, epoch))
     );
+    // The remote control daemon reads revision 8 for its phones.
+    let mut asked = Downgrade::new(8, false, false, false);
+    asked.reports = true;
+    assert!(asked.message(snapshot(2, epoch)).is_some());
+    let sent = change(awaited, 1, epoch);
+    assert_eq!(asked.message(sent.clone()), Some(sent));
 }
 
 #[test]

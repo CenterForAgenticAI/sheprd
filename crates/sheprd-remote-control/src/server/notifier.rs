@@ -220,7 +220,7 @@ fn workers_run(state: &State, layout: &Layout, parent: &EndpointId) -> bool {
     layout
         .chats()
         .filter_map(|row| state.hub.chat(&row.pane))
-        .any(|chat| chat.read(|worker| worker.reports_to.as_ref() == Some(&target)))
+        .any(|chat| chat.reports_to(&target))
 }
 
 /// Steps every terminal agent's status, starting, updating, or ending its

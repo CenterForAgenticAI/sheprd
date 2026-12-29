@@ -67,6 +67,7 @@ fn greet(writer: &mut Writer, version: u32, revision: u32, since: Option<Cursor>
             initial_tail: 0,
             lazy_media: false,
             viewed: false,
+            reports: false,
         },
     )
     .unwrap();
@@ -117,6 +118,40 @@ fn a_client_attaches_sends_commands_and_detaches() {
         fixture.inputs.recv_timeout(WAIT).unwrap(),
         Input::Detach(conn) if conn == attach.conn
     ));
+}
+
+#[test]
+fn the_phone_daemon_hears_that_a_report_was_sent() {
+    let fixture = server();
+    let (mut reader, mut writer) = connect(&fixture);
+    write_frame(
+        &mut writer,
+        &ClientMessage::Hello {
+            client: ClientKind::RemoteInbox,
+            revision: 8,
+            since: None,
+            version: VERSION,
+            drafts: true,
+            auth: true,
+            initial_tail: 0,
+            lazy_media: false,
+            viewed: true,
+            reports: true,
+        },
+    )
+    .unwrap();
+    let Input::Attach(attach) = fixture.inputs.recv_timeout(WAIT).unwrap() else {
+        panic!("expected attach");
+    };
+    let sent = ServerMessage::Change {
+        change: sheprd_chat_protocol::Change::ReportsTo { target: None },
+        cursor: Cursor::new_epoch(),
+    };
+    attach.outbox.try_send(sent.clone()).unwrap();
+    assert_eq!(
+        read_frame::<_, ServerMessage>(&mut reader).unwrap(),
+        Some(sent)
+    );
 }
 
 #[test]

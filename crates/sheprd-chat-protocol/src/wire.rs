@@ -43,7 +43,8 @@ pub const VERSION: u32 = 1;
 /// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
 /// `Command::Wake`, and `Command::SetIdleSleep`.
 /// Revision 21 adds the chat a worker still owes a report:
-/// `Transcript::reports_to` and `Change::ReportsTo`.
+/// `Transcript::reports_to` and `Change::ReportsTo`, which an earlier client
+/// may ask for with `reports`.
 pub const REVISION: u32 = 21;
 
 /// The longest prompt a client may send, in bytes.
@@ -123,6 +124,11 @@ pub enum ClientMessage {
         /// its revision: the remote control daemon shows them on phones.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         viewed: bool,
+        /// Changes to [`Transcript::reports_to`] are sent to this client
+        /// whatever its revision: the remote control daemon reads them to
+        /// send one finished push once every worker has reported.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reports: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.

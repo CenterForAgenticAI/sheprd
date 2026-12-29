@@ -612,6 +612,7 @@ fn serve(
         initial_tail: INITIAL_TAIL,
         lazy_media: true,
         viewed: false,
+        reports: false,
     };
     let writer_queued = Arc::clone(queued);
     if let Err(error) = thread::Builder::new()
