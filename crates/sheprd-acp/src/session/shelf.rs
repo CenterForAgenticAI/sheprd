@@ -85,6 +85,9 @@ impl<R: FnMut(Update)> Session<R> {
         if !self.rests() || self.shelf.holds() {
             return;
         }
+        self.release_images();
+        // Only written entries can be paged back in should the read fail.
+        self.keep_entries();
         // The thread's own folder is private and on disk, where the system's
         // temporary one may itself be memory.
         let Some(keep) = self.keep.as_mut() else {
