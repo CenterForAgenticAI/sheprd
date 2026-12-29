@@ -67,6 +67,9 @@ fn host(text: &mut String, host: &HostMetrics) {
     match (host.fault, &host.agents) {
         (Some(MetricsFault::Outdated), _) => about
             .push("no history: install or update Sheprd's remote control service there".to_owned()),
+        (Some(MetricsFault::Unrecorded), _) => {
+            about.push("no history: turn on remote control there".to_owned());
+        }
         (Some(MetricsFault::Failed), None) => about.push("could not be read".to_owned()),
         (Some(MetricsFault::Failed), Some(_)) => {
             about.push("could not be read again; this is its last answer".to_owned());
@@ -77,7 +80,7 @@ fn host(text: &mut String, host: &HostMetrics) {
     let about = about.join("; ");
     let gap = if about.is_empty() { "" } else { "  " };
     let _ = writeln!(text, "\n{}{gap}{about}", host.host);
-    // Its history is under the name it was listed by first.
+    // Its history is under the other name.
     if host.same_as.is_some() {
         return;
     }

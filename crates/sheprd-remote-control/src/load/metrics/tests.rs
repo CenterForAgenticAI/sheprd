@@ -25,6 +25,26 @@ fn run(recorder: &mut Recorder, from: u32, to: u32, reading: Sample) {
     }
 }
 
+fn spent(steps: &[Option<u32>]) -> u32 {
+    steps.iter().flatten().sum()
+}
+
+#[test]
+fn time_between_samples_is_not_rounded_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::open(dir.path());
+    // 5.01 seconds apart for just over half an hour.
+    for index in 0..=360u32 {
+        let now = at(START, 0) + Duration::from_millis(5_010) * index;
+        recorder.record(now, sample(10, 1, 2));
+    }
+    recorder.record(at(START + 31, 0), sample(10, 0, 0));
+    let view = recorder.history.view(MetricsRange::Hour, at(START + 31, 0));
+    let real = 5_010 * 360 / 1000;
+    assert!(spent(&view.working_seconds).abs_diff(real) <= 1);
+    assert!(spent(&view.waiting_seconds).abs_diff(2 * real) <= 2);
+}
+
 #[test]
 fn an_hour_shows_each_minutes_agents_and_load() {
     let dir = tempfile::tempdir().unwrap();
@@ -44,8 +64,8 @@ fn an_hour_shows_each_minutes_agents_and_load() {
     assert_eq!(view.waiting[55..59], [Some(0), Some(0), Some(3), Some(3)]);
     assert_eq!(view.cpu[55..59], [Some(10), Some(10), Some(70), Some(70)]);
     // The first sample has nothing before it to count from.
-    assert_eq!(view.working_seconds, 2 * 115 + 120);
-    assert_eq!(view.waiting_seconds, 3 * 120);
+    assert_eq!(spent(&view.working_seconds), 2 * 115 + 120);
+    assert_eq!(spent(&view.waiting_seconds), 3 * 120);
 }
 
 #[test]
@@ -57,7 +77,7 @@ fn a_sleeping_computer_leaves_a_gap_and_counts_no_time() {
     recorder.record(at(START + 41, 0), sample(10, 1, 0));
     let view = recorder.history.view(MetricsRange::Hour, at(START + 41, 0));
     assert_eq!(view.working.iter().flatten().count(), 2);
-    assert_eq!(view.working_seconds, 2 * 55);
+    assert_eq!(spent(&view.working_seconds), 2 * 55);
 }
 
 #[test]
@@ -84,7 +104,7 @@ fn long_ranges_read_half_hours_and_survive_a_restart() {
     let week = read.view(MetricsRange::Week, at(START + 61, 0));
     assert_eq!(week.working.len(), 42);
     assert_eq!(week.working[40..], [None, Some(6)]);
-    assert_eq!(week.working_seconds, day.working_seconds);
+    assert_eq!(spent(&week.working_seconds), spent(&day.working_seconds));
 }
 
 #[test]

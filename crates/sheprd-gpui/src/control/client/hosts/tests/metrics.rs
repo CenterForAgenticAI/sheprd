@@ -41,6 +41,10 @@ fn metrics_read_as_a_total_then_each_host() {
                 ..host("old", None)
             },
             HostMetrics {
+                fault: Some(MetricsFault::Unrecorded),
+                ..host("off", None)
+            },
+            HostMetrics {
                 online: false,
                 ..host("away", None)
             },
@@ -60,6 +64,7 @@ fn metrics_read_as_a_total_then_each_host() {
            Memory        50%  ·▄\n\n\
          studio.local  the same machine as studio, counted once\n\n\
          old  no history: install or update Sheprd's remote control service there\n\n\
+         off  no history: turn on remote control there\n\n\
          away  offline\n\n\
          slow  did not answer in time"
     );

@@ -112,7 +112,7 @@ pub struct MetricsHistory {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Metrics {
     /// Random, made once per host, so one reached two ways counts once.
-    /// Empty before the service recorded anything.
+    /// Empty when the service never recorded, and then so are its agents.
     pub machine: String,
     /// The last step, in steps since the Unix epoch.
     pub last_step: u32,
@@ -122,9 +122,9 @@ pub struct Metrics {
     pub working: Vec<Option<u16>>,
     /// Agents that waited for the person.
     pub waiting: Vec<Option<u16>>,
-    /// Time agents spent in each over the range, summed over agents.
-    pub working_seconds: u64,
-    pub waiting_seconds: u64,
+    /// Time agents spent in each during the step, summed over agents.
+    pub working_seconds: Vec<Option<u32>>,
+    pub waiting_seconds: Vec<Option<u32>>,
 }
 
 impl Operation for MetricsHistory {

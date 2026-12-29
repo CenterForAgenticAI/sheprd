@@ -211,14 +211,19 @@ impl History {
             memory: vec![None; steps],
             working: vec![None; steps],
             waiting: vec![None; steps],
-            ..Metrics::default()
+            working_seconds: vec![None; steps],
+            waiting_seconds: vec![None; steps],
         };
         let mut add = |slot: usize, agents: Agents| {
             let (working, waiting) = (&mut metrics.working[slot], &mut metrics.waiting[slot]);
             *working = (*working).max(Some(agents.working));
             *waiting = (*waiting).max(Some(agents.waiting));
-            metrics.working_seconds += u64::from(agents.working_seconds);
-            metrics.waiting_seconds += u64::from(agents.waiting_seconds);
+            for (total, seconds) in [
+                (&mut metrics.working_seconds[slot], agents.working_seconds),
+                (&mut metrics.waiting_seconds[slot], agents.waiting_seconds),
+            ] {
+                *total = Some(total.unwrap_or(0).saturating_add(seconds));
+            }
         };
         if step < HALF {
             for minute in &self.minutes {
@@ -249,6 +254,8 @@ struct Recorder {
     history: History,
     open: Option<Minute>,
     sampled: Option<SystemTime>,
+    /// Time between samples not yet a whole second, for the next one.
+    carried: Duration,
     lines: usize,
 }
 
@@ -263,6 +270,7 @@ impl Recorder {
             history,
             open: None,
             sampled: None,
+            carried: Duration::ZERO,
             // Starts the file over, dropping what `read` left out.
             lines: MOST_LINES,
         };
@@ -275,8 +283,12 @@ impl Recorder {
             .sampled
             .replace(now)
             .and_then(|last| now.duration_since(last).ok())
-            .filter(|since| *since <= LONGEST)
-            .map_or(0, |since| since.as_millis().div_ceil(1000) as u32);
+            .filter(|since| *since <= LONGEST);
+        // Samples are a little over five seconds apart; rounding each would
+        // add up over a day.
+        let elapsed = since.map_or(Duration::ZERO, |since| since + self.carried);
+        self.carried = Duration::from_nanos(elapsed.subsec_nanos().into());
+        let since = u32::try_from(elapsed.as_secs()).unwrap_or(0);
         let at = minute(now);
         if self.open.is_some_and(|open| open.at != at)
             && let Some(closed) = self.open.take()

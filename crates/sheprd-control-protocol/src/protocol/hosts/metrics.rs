@@ -8,8 +8,10 @@ pub use sheprd_client::link::ops::MetricsRange;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MetricsFault {
-    /// Its Sheprd is older than this, or it has no remote control service.
+    /// Its Sheprd is older than this, or it has no such service.
     Outdated,
+    /// Its remote control service never ran.
+    Unrecorded,
     Failed,
 }
 
@@ -49,8 +51,8 @@ pub struct HostMetrics {
     pub id: String,
     pub host: String,
     pub online: bool,
-    /// The host listed before this one that is the same machine, so the
-    /// sums count it once.
+    /// The host the sums count instead: the same machine, with a newer
+    /// answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -144,6 +144,7 @@ fn agents_cell(look: &Look, row: &Row, peak: u32) -> Div {
 fn fault_text(fault: Fault) -> String {
     match fault {
         Fault::Outdated => fl!("usage-machines-agents-outdated"),
+        Fault::Unrecorded => fl!("usage-machines-agents-unrecorded"),
         Fault::Failed => fl!("usage-machines-agents-failed"),
     }
 }

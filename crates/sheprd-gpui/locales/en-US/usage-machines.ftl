@@ -49,6 +49,7 @@ usage-machines-spent-hours = { $hours } h
 usage-machines-agents = Agents
 usage-machines-agents-peak = Agents · up to { $peak } at once
 usage-machines-agents-outdated = Update Sheprd here to see its agents
+usage-machines-agents-unrecorded = Turn on remote control here to record its agents
 usage-machines-agents-failed = Its agent history could not be read
 # The left end of the time axis; the right end says "now".
 usage-machines-axis-hour = 1 hour ago

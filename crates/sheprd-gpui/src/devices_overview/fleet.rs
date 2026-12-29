@@ -19,7 +19,7 @@ use sheprd_client::{
     },
 };
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -33,6 +33,8 @@ struct Read {
     /// The last answer, kept while a later one fails or is awaited.
     metrics: Option<Arc<Metrics>>,
     fault: Option<Fault>,
+    /// When `metrics` came.
+    answered: Option<Instant>,
     ended: Option<Instant>,
     task: Option<Task<()>>,
 }
@@ -79,26 +81,32 @@ fn agents(metrics: &Metrics, last: u32) -> Agents {
             .map(|value| value.map(u32::from))
             .collect()
     };
+    // An old answer's time leaves the range with its steps.
+    let seconds = |values: &[Option<u32>]| {
+        let steps = aligned(values, metrics.last_step, last);
+        steps.into_iter().flatten().map(u64::from).sum()
+    };
     Agents {
         working: row(&metrics.working),
         waiting: row(&metrics.waiting),
-        working_seconds: metrics.working_seconds,
-        waiting_seconds: metrics.waiting_seconds,
+        working_seconds: seconds(&metrics.working_seconds),
+        waiting_seconds: seconds(&metrics.waiting_seconds),
     }
 }
 
-/// Sums `machines`, leaving out one already counted under another name.
+/// Sums `machines`, each listed once.
 fn sum<'a>(range: Range, last: u32, machines: impl Iterator<Item = &'a Metrics>) -> Totals {
     let mut totals = Totals {
         agents: Agents::empty(range.steps()),
         machines: 0,
     };
-    let mut seen = HashSet::new();
     for metrics in machines {
-        if metrics.machine.is_empty() || !seen.insert(metrics.machine.as_str()) {
+        let own = agents(metrics, last);
+        if !own.recorded() {
             continue;
         }
-        let own = agents(metrics, last);
+        totals.agents.working_seconds += own.working_seconds;
+        totals.agents.waiting_seconds += own.waiting_seconds;
         for (total, own) in [
             (&mut totals.agents.working, own.working),
             (&mut totals.agents.waiting, own.waiting),
@@ -109,8 +117,6 @@ fn sum<'a>(range: Range, last: u32, machines: impl Iterator<Item = &'a Metrics>)
                 }
             }
         }
-        totals.agents.working_seconds += metrics.working_seconds;
-        totals.agents.waiting_seconds += metrics.waiting_seconds;
         totals.machines += 1;
     }
     totals
@@ -151,12 +157,16 @@ fn ask(link: &ShellLink, range: Range) -> Result<Metrics, Fault> {
     let whole = metrics.cpu.len() == steps
         && metrics.memory.len() == steps
         && metrics.working.len() == steps
-        && metrics.waiting.len() == steps;
-    if whole {
-        Ok(metrics)
-    } else {
-        Err(Fault::Failed)
+        && metrics.waiting.len() == steps
+        && metrics.working_seconds.len() == steps
+        && metrics.waiting_seconds.len() == steps;
+    if !whole {
+        return Err(Fault::Failed);
     }
+    if metrics.machine.is_empty() {
+        return Err(Fault::Unrecorded);
+    }
+    Ok(metrics)
 }
 
 /// Made-up history for the demo, the same each time for a device.
@@ -183,8 +193,8 @@ fn demo(id: &str, range: Range, now: SystemTime) -> Metrics {
             .collect()
     };
     let seconds = |values: &[Option<u16>]| {
-        let agents: u64 = values.iter().flatten().map(|value| u64::from(*value)).sum();
-        agents * u64::from(range.step()) * 40
+        let spent = |value: u16| u32::from(value) * range.step() * 40;
+        values.iter().map(|value| value.map(spent)).collect()
     };
     Metrics {
         machine: id.to_owned(),
@@ -224,30 +234,53 @@ impl Fleet {
     }
 
     pub(crate) fn totals(&self, devices: &[Device], range: Range, last: u32) -> Totals {
-        let machines = devices
-            .iter()
-            .filter_map(|device| self.metrics(device, range));
-        sum(range, last, machines)
+        let counted = self.counted(devices, range);
+        sum(range, last, counted.values().map(|(_, metrics)| *metrics))
+    }
+
+    /// Each machine once, under the device with the newest answer: one it is
+    /// no longer reached by must not hide what it does now.
+    fn counted<'a>(
+        &'a self,
+        devices: &'a [Device],
+        range: Range,
+    ) -> HashMap<&'a str, (&'a Device, &'a Metrics)> {
+        let mut newest: HashMap<&str, (Option<Instant>, &Device, &Metrics)> = HashMap::new();
+        for device in devices {
+            let Some(read) = self.read(device, range) else {
+                continue;
+            };
+            let Some(metrics) = read.metrics.as_deref() else {
+                continue;
+            };
+            let own = (read.answered, device, metrics);
+            newest
+                .entry(metrics.machine.as_str())
+                .and_modify(|held| {
+                    if own.0 > held.0 {
+                        *held = own;
+                    }
+                })
+                .or_insert(own);
+        }
+        newest
+            .into_iter()
+            .map(|(machine, (_, device, metrics))| (machine, (device, metrics)))
+            .collect()
     }
 
     /// Every device with a host, for `sheprd metrics`.
     pub(crate) fn hosts(&self, devices: &[Device], range: Range, last: u32) -> Vec<HostMetrics> {
-        let mut seen: HashMap<&str, &str> = HashMap::new();
+        let counted = self.counted(devices, range);
         devices
             .iter()
             .filter(|device| device.host.is_some())
             .map(|device| {
                 let metrics = self.metrics(device, range);
-                let machine = metrics.map(|metrics| metrics.machine.as_str());
-                let same_as = machine
-                    .filter(|machine| !machine.is_empty())
-                    .and_then(|machine| match seen.entry(machine) {
-                        Entry::Occupied(first) => Some((*first.get()).to_owned()),
-                        Entry::Vacant(first) => {
-                            first.insert(&device.label);
-                            None
-                        }
-                    });
+                let same_as = metrics
+                    .and_then(|metrics| counted.get(metrics.machine.as_str()))
+                    .filter(|(other, _)| other.id != device.id)
+                    .map(|(other, _)| other.label.clone());
                 let load = |values: fn(&Metrics) -> &Vec<Option<u8>>| {
                     metrics.map_or_else(Vec::new, |metrics| {
                         aligned(values(metrics), metrics.last_step, last)
@@ -280,6 +313,7 @@ impl Fleet {
         match answer {
             Ok(metrics) => {
                 read.metrics = Some(Arc::new(metrics));
+                read.answered = read.ended;
                 read.fault = None;
             }
             Err(fault) => read.fault = Some(fault),
@@ -364,11 +398,12 @@ mod tests {
             memory: vec![None; steps],
             working: vec![None; steps],
             waiting: vec![None; steps],
-            working_seconds: 60,
-            waiting_seconds: 30,
+            working_seconds: vec![None; steps],
+            waiting_seconds: vec![None; steps],
         };
         for (from_end, count) in working {
             metrics.working[steps - 1 - from_end] = Some(*count);
+            metrics.working_seconds[steps - 1 - from_end] = Some(60 * u32::from(*count));
         }
         metrics
     }
@@ -384,16 +419,37 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_reached_two_ways_counts_once() {
+    fn machines_add_up_step_by_step() {
         let studio = metrics("a", 100, &[(0, 2), (1, 5)]);
         let laptop = metrics("b", 99, &[(0, 3)]);
-        let nameless = metrics("", 100, &[(0, 9)]);
-        let machines = [&studio, &laptop, &studio, &nameless];
-        let totals = sum(Range::Hour, 100, machines.into_iter());
+        let totals = sum(Range::Hour, 100, [&studio, &laptop].into_iter());
         assert_eq!(totals.machines, 2);
-        assert_eq!(totals.agents.working_seconds, 120);
+        assert_eq!(totals.agents.working_seconds, 600);
         assert_eq!(totals.agents.working[57..], [None, Some(8), Some(2)]);
         assert_eq!(totals.agents.peak(), 8);
+    }
+
+    #[test]
+    fn an_old_answers_time_leaves_with_its_steps() {
+        let old = metrics("a", 100, &[(0, 2), (59, 5)]);
+        let later = sum(Range::Hour, 101, [&old].into_iter());
+        assert_eq!(later.agents.working_seconds, 120);
+        let gone = sum(Range::Hour, 160, [&old].into_iter());
+        assert_eq!((gone.machines, gone.agents.working_seconds), (0, 0));
+    }
+
+    #[test]
+    fn the_newest_answer_counts_for_a_machine_with_two_names() {
+        let mut fleet = Fleet::default();
+        let devices = ["m4max", "m5max.local"].map(device);
+        fleet.set(&devices[0], Range::Hour, Ok(metrics("a", 100, &[(0, 2)])));
+        std::thread::sleep(Duration::from_millis(2));
+        fleet.set(&devices[1], Range::Hour, Ok(metrics("a", 170, &[(0, 7)])));
+        let totals = fleet.totals(&devices, Range::Hour, 170);
+        assert_eq!((totals.machines, totals.agents.peak()), (1, 7));
+        let hosts = fleet.hosts(&devices, Range::Hour, 170);
+        assert_eq!(hosts[0].same_as.as_deref(), Some(devices[1].label.as_str()));
+        assert_eq!(hosts[1].same_as, None);
     }
 
     fn device(name: &str) -> Device {

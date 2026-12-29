@@ -32,7 +32,7 @@ seconds, also while the app is closed. It keeps each minute for a day in
 `metrics-history.json`, in its state directory. They hold counts and a random
 ID for the computer, no name, path or command. The app reads them over the
 connection it already has, once a minute while the page shows. A computer whose
-Sheprd is older, or that has no remote control service, says so in its row.
+Sheprd is older, or whose remote control service never ran, says so in its row.
 
 ## Turning it on
 

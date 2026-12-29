@@ -42,8 +42,8 @@ fn metrics_sum_what_the_hosts_answered(cx: &mut TestAppContext) {
                 memory: vec![Some(40); steps],
                 working: vec![Some(2); steps],
                 waiting: vec![Some(1); steps],
-                working_seconds: 7200,
-                waiting_seconds: 3600,
+                working_seconds: vec![Some(120); steps],
+                waiting_seconds: vec![Some(60); steps],
             };
             let fleet = &mut view.devices_overview.fleet;
             fleet.set(&device, range, Ok(answer));

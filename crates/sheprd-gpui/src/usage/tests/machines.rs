@@ -231,8 +231,8 @@ fn answer(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
                     memory: vec![Some(34); steps],
                     working: vec![Some(2); steps],
                     waiting: vec![Some(1); steps],
-                    working_seconds: 7200,
-                    waiting_seconds: 60,
+                    working_seconds: vec![Some(120); steps],
+                    waiting_seconds: vec![Some(60); steps],
                 }),
             );
             let fleet = &view.devices_overview.fleet;
