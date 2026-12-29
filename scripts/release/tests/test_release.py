@@ -335,6 +335,7 @@ class ReleaseTests(unittest.TestCase):
             (folder / "sheprd-machine-broker").write_bytes(b"vm mcp broker")
             (folder / "sheprd-vm").write_bytes(b"virtual machine service")
             (folder / "sheprd-vm-menubar").write_bytes(b"vm menu bar app")
+            (folder / "SheprdHostSharing").write_bytes(b"host sharing app")
             (folder / "herdr-core").write_bytes(b"herdr-core daemon")
             (folder / "herdr-core-licenses.txt").write_bytes(b"herdr-core notices")
             binaries.append(folder / "herdr-gpui")
@@ -356,6 +357,9 @@ class ReleaseTests(unittest.TestCase):
             "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS/sheprd-vm-menubar",
             "Contents/Helpers/SheprdVMMenuBar.app/Contents/Info.plist",
             "Contents/Helpers/SheprdVMMenuBar.app/Contents/Resources/Sheprd.icns",
+            "Contents/Helpers/SheprdHostSharing.app/Contents/MacOS/SheprdHostSharing",
+            "Contents/Helpers/SheprdHostSharing.app/Contents/Info.plist",
+            "Contents/Helpers/SheprdHostSharing.app/Contents/Resources/AppIcon.icns",
             "Contents/Info.plist", "Contents/Resources/Sheprd.icns",
             "Contents/Resources/Assets.car",
             "Contents/Resources/LICENSE-APACHE", "Contents/Resources/NOTICE.md",
@@ -386,7 +390,7 @@ class ReleaseTests(unittest.TestCase):
     def test_assembly_requires_each_companion_beside_each_binary(self):
         self.mock_tools()
         for companion in ("sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-notify", "sheprd-nearby",
-                          "sheprd-machine-broker", "herdr-core", "sheprd-vm", "sheprd-vm-menubar"):
+                          "sheprd-machine-broker", "herdr-core", "sheprd-vm", "sheprd-vm-menubar", "SheprdHostSharing"):
             with self.subTest(companion=companion):
                 arm, intel = self.macos_builds()
                 (intel.parent / companion).unlink()
@@ -414,6 +418,7 @@ class ReleaseTests(unittest.TestCase):
                      "scripts/release/package-linux.sh", "scripts/release/build-icon.py",
                      "scripts/release/org.sheprd.Sheprd.desktop", "assets/macos/Info.plist",
                      "assets/macos/SheprdVM-Info.plist", "assets/macos/SheprdVMMenuBar-Info.plist",
+                     "macos/sheprd-host-sharing/Info.plist",
                       "LICENSE", "NOTICE", "assets/icons/LICENSE-octicons",
                       "crates/sheprd-gpui/SOUND-NOTICE.md",
                      "crates/sheprd-protocol/LICENSE-APACHE", "crates/sheprd-protocol/NOTICE.md"]:
@@ -453,6 +458,8 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").write_text("never run")
         (app / "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS").mkdir(parents=True)
         (app / "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS/sheprd-vm-menubar").write_text("never run")
+        (app / "Contents/Helpers/SheprdHostSharing.app/Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/Helpers/SheprdHostSharing.app/Contents/MacOS/SheprdHostSharing").write_text("never run")
         (app / "Contents/MacOS/sheprd-acp").write_text("never run")
         (app / "Contents/MacOS/sheprd-remote-control").write_text("never run")
         (app / "Contents/MacOS/sheprd-automate").write_text("never run")
@@ -532,6 +539,8 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").write_text("never run")
         (app / "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS").mkdir(parents=True)
         (app / "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS/sheprd-vm-menubar").write_text("never run")
+        (app / "Contents/Helpers/SheprdHostSharing.app/Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/Helpers/SheprdHostSharing.app/Contents/MacOS/SheprdHostSharing").write_text("never run")
         (app / "Contents/MacOS/sheprd-acp").write_text("never run")
         (app / "Contents/MacOS/sheprd-remote-control").write_text("never run")
         (app / "Contents/MacOS/sheprd-automate").write_text("never run")
@@ -665,6 +674,8 @@ class ReleaseTests(unittest.TestCase):
         # The menu bar helper carries no entitlements (zero host permissions).
         self.assertLess(targets.index("SheprdVMMenuBar.app"), targets.index("Sheprd.app"))
         self.assertFalse(any("--entitlements" in c for c in signs if c[-1].endswith("/SheprdVMMenuBar.app")))
+        self.assertLess(targets.index("SheprdHostSharing.app"), targets.index("Sheprd.app"))
+        self.assertFalse(any("--entitlements" in c for c in signs if c[-1].endswith("/SheprdHostSharing.app")))
         self.assertTrue(all("--timestamp" in c for c in signs))
         self.assertTrue(all("runtime" in c for c in signs if not c[-1].endswith(".dmg")))
         del self.env["APPLE_API_PRIVATE_KEY"]

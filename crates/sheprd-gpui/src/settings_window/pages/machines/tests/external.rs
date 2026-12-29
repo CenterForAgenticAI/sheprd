@@ -39,6 +39,7 @@ fn external_mcp_section_renders_controls_and_copies_stdio_config_immediately(
     {
         assert!(cx.debug_bounds("machine-external-menubar").is_some());
         assert!(cx.debug_bounds("machine-external-menubar-toggle").is_some());
+        assert!(cx.debug_bounds("machine-host-sharing-open").is_some());
     }
 
     // Clicking "Copy stdio config" gives immediate feedback on the next frame.

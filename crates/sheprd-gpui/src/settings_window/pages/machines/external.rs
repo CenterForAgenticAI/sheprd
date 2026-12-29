@@ -492,7 +492,7 @@ impl SettingsWindow {
             .dot(menubar_dot)
             .description(menubar_desc)
             .switch(menubar_toggle);
-            card = card.child(menubar_row);
+            card = card.child(menubar_row).child(self.render_host_sharing(cx));
         }
 
         card = card.child(broker_row).child(config_row).child(tokens_row);

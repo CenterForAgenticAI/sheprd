@@ -812,7 +812,10 @@ Host sharing is off by default. The optional **Sheprd Host Sharing** app
 owns a separate loopback HTTPS endpoint, permission prompts and agent keys.
 Starting the VM broker never enables it. VM tokens have no host access.
 
-Build on Apple silicon with macOS 14 or later and choose a new output path.
+It comes with Sheprd: choose **Open…** beside **Share this Mac** in Settings >
+Virtual machines. Opening it shares nothing yet.
+
+To build it on its own, use Apple silicon with macOS 14 or later and choose a new output path.
 The development build is ad hoc signed. macOS may require fresh permissions
 after a rebuild.
 
@@ -945,7 +948,7 @@ Mac is locked or the terminal lacks the two permissions.
 ```sh
 python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-broker
 testdir=$(mktemp -d)
-xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,tests/main}.swift -o "$testdir/policy"
+xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,Bundled,tests/main}.swift -o "$testdir/policy"
 "$testdir/policy"
 xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{AppRules,AppWindows,tests/ReadWindow}.swift -o "$testdir/read-window"
 "$testdir/read-window"

@@ -44,7 +44,7 @@ final class Issuer {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var store: String { root.appendingPathComponent("grants.json").path }
     func process(_ arguments: [String]) throws -> Process {
-        guard let executable = Bundle.main.url(forAuxiliaryExecutable: "sheprd-machine-broker") else {
+        guard let executable = Bundled.broker(for: Bundle.main.bundleURL) else {
             throw Refusal.failed("Missing bundled broker")
         }
         let process = Process()
