@@ -22,6 +22,8 @@ use std::{
 const START_LIMIT: Duration = Duration::from_secs(180);
 const STOP_LIMIT: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(100);
+/// Keeps serve-sim from starting servers that ask for no token.
+const ONE_PORT: &str = include_str!("one-port.cjs");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Served {
@@ -110,6 +112,7 @@ impl Host {
         open: impl FnOnce(u16, &str) -> crate::Result<T>,
     ) -> crate::Result<(Served, bool, T)> {
         let _lock = self.lock(&device.udid)?;
+        self.retire_token(&device.udid)?;
         let token = package::token(&self.dir)?;
         let (served, fresh) = self.serve(device, &token)?;
         match open(served.port, &token) {
@@ -137,8 +140,12 @@ impl Host {
         let log_path = self.file(udid, "log");
         let log = File::create(&log_path)?;
         let port = free_port()?;
+        let one_port = self.dir.join(format!("{udid}.cjs"));
+        std::fs::write(&one_port, ONE_PORT)?;
         let mut command = sheprd_client::new_command(&self.node);
         command
+            .arg("--require")
+            .arg(one_port)
             .arg(script)
             .args([udid, "--host", "127.0.0.1", "--port"])
             .arg(port.to_string())
@@ -215,6 +222,39 @@ impl Host {
         }
     }
 
+    /// Forgets the token once no server uses it, so that a sign-in some other
+    /// page on this computer was sent is worth nothing later. The caller holds
+    /// the lock of `udid`.
+    fn retire_token(&self, udid: &str) -> crate::Result<()> {
+        let _lock = lock(&self.dir.join("token.lock"))?;
+        if self.running(udid)?.is_some() {
+            return Ok(());
+        }
+        for entry in std::fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            let Some(other) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .filter(|stem| *stem != udid && uuid::Uuid::parse_str(stem).is_ok())
+                .filter(|_| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "lock")
+                })
+            else {
+                continue;
+            };
+            // Whoever holds it may have read the token for a server that is
+            // not on file yet.
+            if File::open(&path)?.try_lock().is_err() || self.running(other)?.is_some() {
+                return Ok(());
+            }
+        }
+        match std::fs::remove_file(self.dir.join("token")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
     /// Stops showing `udid`, leaving the simulator itself running. Whether
     /// anything ran.
     pub(super) fn stop(&self, udid: &str) -> crate::Result<bool> {
@@ -232,6 +272,7 @@ impl Host {
             end_group(served.pid, udid)?;
         }
         let _ = std::fs::remove_file(self.file(udid, "json"));
+        self.retire_token(udid)?;
         Ok(running.is_some())
     }
 }

@@ -314,6 +314,12 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if url.signs_in() && !crate::browser::embedded() {
+            // The command that opens the system browser would show the secret
+            // in the address to every user of this computer.
+            self.show_flash(Flash::warning(fl!("browser-unsupported")), cx);
+            return;
+        }
         if focus && !crate::browser::embedded() {
             cx.open_url(url.as_str());
             return;

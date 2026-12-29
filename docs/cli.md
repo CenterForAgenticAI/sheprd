@@ -733,14 +733,15 @@ goes through Sheprd's port forward, in a plain tab, as for `browser open`.
   is random, one per user, and kept in a file only you can read; it is never
   passed as an argument, and left out of what Sheprd prints, lists, shows and
   saves as the tab's address. Your own programs can read it. The browser's
-  sign-in also goes to any other page you open on `127.0.0.1`, and lasts
-  until you delete `simulators/token` in Sheprd's state directory and open
-  the simulators again.
-- **DevTools are not covered.** Opening DevTools in the page makes serve-sim
-  start a second server, from `127.0.0.1:9222` up, which asks for no token.
-  Until the live view ends, any user of that Mac can use it to inspect the web
-  views apps in the running simulators allow debugging of, and run scripts in
-  them. Leave DevTools closed on a Mac you share.
+  sign-in also goes to any other page you open on `127.0.0.1`, and works only
+  until the last live view ends: the next one gets a new token.
+- **No DevTools.** DevTools in the page do not work. serve-sim would start a
+  second server for them that asks for no token, where any user of that Mac
+  could run scripts in the simulators' web views, so Sheprd keeps it to its
+  one port. Safari's Develop menu inspects the same web views.
+- **Where it shows.** Only in Sheprd's own browser tabs, never the system
+  browser: opening that would show the token to other users of the computer.
+  On Linux without X11 the command is refused.
 - **Sharing.** Opening a device again, from any chat, reuses its server, and
   its tab when you opened it from the same terminal or chat. That also signs
   the tab in again, as it may need after Sheprd restarts.

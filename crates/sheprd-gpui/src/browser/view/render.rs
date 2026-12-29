@@ -370,7 +370,7 @@ impl SheprdWindow {
                         return;
                     }
                     if let Some(url) = &external {
-                        cx.open_url(url.as_str());
+                        cx.open_url(url.shown());
                         return;
                     }
                     #[cfg(not(any(target_os = "macos", windows)))]
