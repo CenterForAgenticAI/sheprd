@@ -289,7 +289,7 @@ impl Upstream {
             "initialize",
             json!({
             "protocolVersion":crate::PROTOCOL_VERSIONS[0],
-            "clientInfo":{"name":"sheprd","version":env!("CARGO_PKG_VERSION")},"capabilities":{}
+            "clientInfo":{"name":config.owner.client,"version":env!("CARGO_PKG_VERSION")},"capabilities":{}
             }),
             STDIO_INIT_TIMEOUT,
         )?;

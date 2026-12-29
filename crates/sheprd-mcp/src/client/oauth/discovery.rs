@@ -37,6 +37,22 @@ impl Found {
         }
     }
 
+    /// Where the server that issues tokens at `token_endpoint` takes them
+    /// back. Only on that same origin: discovery is the MCP server's word, so
+    /// it must not say where else a token goes.
+    pub(super) fn revocation_endpoint(&self, token_endpoint: &str) -> Result<Option<String>> {
+        let Server::Described(document) = &self.server else {
+            return Ok(None);
+        };
+        let Some(url) = document["revocation_endpoint"].as_str() else {
+            return Ok(None);
+        };
+        if self.token_endpoint()? != token_endpoint || origin(url)? != origin(token_endpoint)? {
+            return Ok(None);
+        }
+        self.destination.endpoint(url).map(Some)
+    }
+
     pub(super) fn metadata(&self) -> Result<OAuthMetadata> {
         match &self.server {
             Server::Described(document) => {
@@ -65,11 +81,12 @@ pub(super) fn resource(endpoint: &str) -> Result<String> {
         .to_owned())
 }
 
-pub(super) fn find(endpoint: &str) -> Result<Found> {
+/// Asks as the app `client`.
+pub(super) fn find(client: &str, endpoint: &str) -> Result<Found> {
     let resource = resource(endpoint)?;
     let destination = Destination::new(Some(&resource))?;
     let agent = agent(Some(&resource), true)?;
-    let challenge = probe(&agent, &resource)?;
+    let challenge = probe(client, &agent, &resource)?;
     let root = origin(&resource)?;
     let root_document = well_known(&root, RESOURCE)?;
 
@@ -154,7 +171,7 @@ pub(super) fn known_server(
 
 /// Asks without a token. Many servers answer GET with 405, so also try the
 /// first message of a session.
-fn probe(agent: &ureq::Agent, resource: &str) -> Result<Bearer> {
+fn probe(client: &str, agent: &ureq::Agent, resource: &str) -> Result<Bearer> {
     let reply = agent
         .get(resource)
         .header("Accept", "text/event-stream")
@@ -170,7 +187,7 @@ fn probe(agent: &ureq::Agent, resource: &str) -> Result<Bearer> {
         "params": {
             "protocolVersion": crate::PROTOCOL_VERSIONS[0],
             "capabilities": {},
-            "clientInfo": { "name": "sheprd", "version": sheprd_updater::APP_VERSION },
+            "clientInfo": { "name": client, "version": sheprd_updater::APP_VERSION },
         },
     });
     let reply = http::post(agent, resource, None, &[], &initialize)?;

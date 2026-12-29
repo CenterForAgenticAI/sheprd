@@ -45,4 +45,22 @@ pub enum Error {
     #[error(transparent)]
     Server(#[from] crate::Error),
 }
+impl Error {
+    /// The same for the people and agents of `owner`, whose settings are not
+    /// Sheprd's, nor its other ways to keep a secret.
+    pub fn told(&self, owner: &crate::client::Owner) -> String {
+        if owner == &crate::client::SHEPRD {
+            return self.to_string();
+        }
+        match self {
+            Self::Store(_) => format!(
+                "{} cannot use the place its sign-ins are kept: unlock the system's keyring, then try again",
+                owner.name
+            ),
+            error => error
+                .to_string()
+                .replace(crate::client::SHEPRD.settings, owner.settings),
+        }
+    }
+}
 pub type Result<T> = std::result::Result<T, Error>;

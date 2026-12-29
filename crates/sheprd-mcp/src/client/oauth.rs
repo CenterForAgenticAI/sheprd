@@ -116,7 +116,7 @@ pub struct SecretAddress {
 impl SecretAddress {
     /// Asks the MCP server at `endpoint`. Sends no client ID or secret.
     pub fn find(endpoint: &str, browser: bool) -> Result<Self> {
-        let found = discovery::find(endpoint)?;
+        let found = discovery::find(SHEPRD.client, endpoint)?;
         Ok(Self {
             token_endpoint: found.token_endpoint()?,
             authorization_endpoint: browser
@@ -163,7 +163,7 @@ pub fn sign_in_for(
                 String::new(),
             )
         }
-        (None, None) => discovery::find(endpoint)?.metadata()?,
+        (None, None) => discovery::find(owner.client, endpoint)?.metadata()?,
         // Half of one server and half of another would share the code.
         _ => {
             return Err(Error::OAuth(
@@ -201,7 +201,7 @@ pub fn client_credentials(endpoint: &str, app: &App) -> Result<SavedCredential> 
             String::new(),
         ),
         None => {
-            let found = discovery::find(endpoint)?;
+            let found = discovery::find(SHEPRD.client, endpoint)?;
             (found.token_endpoint()?, found.scope)
         }
     };
@@ -542,6 +542,45 @@ pub fn refresh(
         new_api_url.clone_from(api_url);
     }
     Ok(fresh)
+}
+
+/// Tells the server that issued `credential` for the MCP server at `endpoint`
+/// to stop taking it (RFC 7009). `false` if it has no way to be told.
+pub fn revoke(owner: &Owner, endpoint: &str, credential: &SavedCredential) -> Result<bool> {
+    let SavedCredential::OAuth {
+        access_token,
+        refresh_token,
+        client_id: Some(client_id),
+        token_endpoint: Some(token_endpoint),
+        client: saved,
+        ..
+    } = credential
+    else {
+        return Ok(false);
+    };
+    let found = discovery::find(owner.client, endpoint)?;
+    let Some(url) = found.revocation_endpoint(token_endpoint)? else {
+        return Ok(false);
+    };
+    let client = Identity::new(client_id, saved.auth, saved.secret.clone())?;
+    let resource = discovery::resource(endpoint)?;
+    // The refresh token first: it outlives the other.
+    let refresh = refresh_token.iter().map(|token| (token, "refresh_token"));
+    for (token, kind) in refresh.chain([(access_token, "access_token")]) {
+        let response = Endpoint {
+            resource: Some(&resource),
+            custom_server: true,
+            url: &url,
+        }
+        .request(
+            &client,
+            &[("token", token.expose_secret()), ("token_type_hint", kind)],
+        )?;
+        if !response.status().is_success() {
+            return Err(Error::Status(response.status().as_u16()));
+        }
+    }
+    Ok(true)
 }
 
 pub fn fetch_json(agent: &ureq::Agent, url: &str) -> Result<Value> {

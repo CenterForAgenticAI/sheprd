@@ -4,7 +4,7 @@ use crate::client::{Owner, SavedCredential, oauth};
 use chrono::Utc;
 use secrecy::{ExposeSecret, SecretString};
 use sheprd_credentials::{Entry, Store};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub struct PendingSignIn {
@@ -58,6 +58,37 @@ pub(super) fn check(token: &str) -> Result<()> {
     }
     Ok(())
 }
+/// A sign-in on its way out.
+pub struct SignedIn {
+    owner: &'static Owner,
+    endpoint: String,
+    credential: SavedCredential,
+}
+impl SignedIn {
+    /// Has the service end it, so that no copy of its tokens works. Asks over
+    /// the network. `false` if the service has no way to be told.
+    pub fn revoke(self) -> Result<bool> {
+        Ok(oauth::revoke(self.owner, &self.endpoint, &self.credential)?)
+    }
+}
+
+fn has_sign_in(settings: &Settings, vault: &Vault, r: &Record) -> Result<bool> {
+    if r.shared && r.server.auth == Auth::Oauth && r.home != settings.member {
+        let key = format!("{}-{}-{}", r.key()?, settings.fleet, r.home);
+        return Ok(
+            matches!(vault.get(&key),Some(SavedCredential::OAuth{expires_at:Some(exp),..}) if *exp>Utc::now()),
+        );
+    }
+    if r.server.auth == Auth::ClientCredentials {
+        return Ok(app::client_secret(vault, r)?.is_some() && !app::unconfirmed(vault, r)?);
+    }
+    Ok(vault.get(&r.key()?).is_some_and(|saved| {
+        // The server asked for more access than this sign-in has.
+        app::step_up(saved).is_none()
+            && (r.server.auth != Auth::Oauth || app::check_sign_in(vault, r, saved).is_ok())
+    }))
+}
+
 impl Config {
     pub(super) fn vault(&self) -> Result<(Store, Vault)> {
         let store = Store::for_owner(self.read()?.allow_plaintext, self.owner.signed);
@@ -308,22 +339,41 @@ impl Config {
         if !r.server.requires_secret() {
             return Ok(true);
         }
+        has_sign_in(&self.read()?, &self.vault()?.1, r)
+    }
+    /// The servers in use that [`Self::signed_in`] holds for, with the
+    /// credential store read once for all of them.
+    pub fn all_signed_in(&self) -> Result<BTreeSet<Uuid>> {
         let settings = self.read()?;
-        let vault = self.vault()?.1;
-        if r.shared && r.server.auth == Auth::Oauth && r.home != settings.member {
-            let key = format!("{}-{}-{}", r.key()?, settings.fleet, r.home);
-            return Ok(
-                matches!(vault.get(&key),Some(SavedCredential::OAuth{expires_at:Some(exp),..}) if *exp>Utc::now()),
-            );
+        let vault = if settings.active().any(|r| r.server.requires_secret()) {
+            self.vault()?.1
+        } else {
+            Vault::new()
+        };
+        let mut found = BTreeSet::new();
+        for r in settings.active() {
+            if !r.server.requires_secret() || has_sign_in(&settings, &vault, r)? {
+                found.insert(r.id);
+            }
         }
-        if r.server.auth == Auth::ClientCredentials {
-            return Ok(app::client_secret(&vault, r)?.is_some() && !app::unconfirmed(&vault, r)?);
+        Ok(found)
+    }
+    /// The browser sign-in `r` has now, to [`SignedIn::revoke`] once it is
+    /// forgotten here. `None` for one kept on another computer.
+    pub fn sign_in_of(&self, r: &Record) -> Result<Option<SignedIn>> {
+        if r.server.auth != Auth::Oauth || (r.shared && r.home != self.read()?.member) {
+            return Ok(None);
         }
-        Ok(vault.get(&r.key()?).is_some_and(|saved| {
-            // The server asked for more access than this sign-in has.
-            app::step_up(saved).is_none()
-                && (r.server.auth != Auth::Oauth || app::check_sign_in(&vault, r, saved).is_ok())
-        }))
+        let credential = self.vault()?.1.remove(&r.key()?);
+        Ok(credential
+            .zip(r.server.url.clone())
+            // One saved for another address is not sent to this one.
+            .filter(|(credential, url)| credential.api_url() == Some(url.as_str()))
+            .map(|(credential, endpoint)| SignedIn {
+                owner: self.owner,
+                endpoint,
+                credential,
+            }))
     }
     pub(super) fn credential(
         &self,
