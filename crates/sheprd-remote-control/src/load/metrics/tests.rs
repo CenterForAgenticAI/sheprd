@@ -114,8 +114,11 @@ fn a_damaged_line_loses_that_minute_alone() {
     run(&mut recorder, START, START + 3, sample(10, 1, 0));
     let path = dir.path().join(MINUTES_FILE);
     let mut text = std::fs::read_to_string(&path).unwrap();
-    text.insert_str(text.find('\n').unwrap() + 1, "{\"m\":12\n");
-    std::fs::write(&path, text).unwrap();
+    let after = text.find('\n').unwrap() + 1;
+    text.insert_str(after, "{\"m\":12\n");
+    let mut bytes = text.into_bytes();
+    bytes.splice(after..after, *b"\xff\xfe\n");
+    std::fs::write(&path, bytes).unwrap();
     assert_eq!(History::read(dir.path()).minutes.len(), 2);
 }
 
@@ -161,6 +164,67 @@ fn older_load_peaks_fill_what_the_minutes_do_not_reach() {
     store.fill(MetricsRange::Day, now, &mut metrics);
     assert_eq!(metrics.cpu[46], Some(80));
     assert_eq!(metrics.memory[46], Some(60));
+}
+
+#[test]
+fn a_spike_reads_the_same_before_and_after_its_minutes_are_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = super::super::history::Store::open(dir.path());
+    let mut recorder = Recorder::open(dir.path());
+    for index in 0..=360u32 {
+        let now = at(START, 0) + Duration::from_secs(5) * index;
+        let cpu = if index == 100 { 100 } else { 10 };
+        store.record(now, cpu, 50);
+        recorder.record(now, sample(cpu, 0, 0));
+    }
+    let now = at(START + 30, 0);
+    let read = |history: &History, range| {
+        let mut metrics = history.view(range, now);
+        store.fill(range, now, &mut metrics);
+        metrics.cpu
+    };
+    let (kept, gone) = (&recorder.history, History::default());
+    assert_eq!(read(kept, MetricsRange::Day)[46], Some(10));
+    assert_eq!(read(&gone, MetricsRange::Day)[46], Some(10));
+    // A minute's own peak still shows.
+    assert!(read(kept, MetricsRange::Hour).contains(&Some(100)));
+}
+
+#[test]
+fn a_clock_briefly_ahead_does_not_stop_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::open(dir.path());
+    run(&mut recorder, START, START + 5, sample(10, 1, 0));
+    let ahead = START + 40 * 24 * 60;
+    run(&mut recorder, ahead, ahead + 35, sample(10, 9, 0));
+    run(&mut recorder, START + 45, START + 50, sample(10, 2, 0));
+    drop(recorder);
+    let read = History::read(dir.path());
+    assert!(read.minutes.iter().all(|minute| minute.at < ahead));
+    assert!(read.halves.iter().all(|half| half.at < ahead / HALF));
+    assert_eq!(read.minutes.back().unwrap().agents.working, 2);
+    assert_eq!(read.minutes.front().unwrap().at, START);
+}
+
+#[test]
+fn a_clock_not_yet_set_keeps_the_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::open(dir.path());
+    run(&mut recorder, START, START + 10, sample(10, 1, 0));
+    run(&mut recorder, 5, 10, sample(10, 1, 0));
+    // The tenth was open, and closes when the clock changes.
+    let kept: Vec<_> = recorder.history.minutes.iter().map(|m| m.at).collect();
+    assert_eq!(kept, (START..START + 10).collect::<Vec<_>>());
+}
+
+#[test]
+fn deleting_the_minutes_file_does_not_stop_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut recorder = Recorder::open(dir.path());
+    run(&mut recorder, START, START + 3, sample(10, 1, 0));
+    std::fs::remove_file(dir.path().join(MINUTES_FILE)).unwrap();
+    run(&mut recorder, START + 3, START + 5, sample(10, 1, 0));
+    assert_eq!(History::read(dir.path()).minutes.len(), 4);
 }
 
 #[test]

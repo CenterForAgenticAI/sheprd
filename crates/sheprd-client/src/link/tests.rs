@@ -138,10 +138,11 @@ fn a_call_that_failed_on_the_host_is_never_unsupported() {
 
 /// A provider's command that lands on this machine, with `path` as its PATH.
 fn provider(path: String) -> impl Link {
-    CommandLink::new("azure:lab/vm".into(), move || {
+    CommandLink::new("azure:lab/vm".into(), move |run| {
         let mut command = crate::new_command("/bin/sh");
         command.arg("-c").env("PATH", &path).env("HOME", "/nowhere");
-        Ok(command)
+        run(command);
+        Ok(())
     })
 }
 
@@ -165,14 +166,15 @@ fn a_providers_command_carries_the_same_call() {
 
 #[test]
 fn a_provider_that_cannot_connect_is_not_a_missing_remote_control() {
-    let refused = CommandLink::new("azure:lab/vm".into(), || {
+    let refused = CommandLink::new("azure:lab/vm".into(), |_| {
         Err(std::io::Error::from(std::io::ErrorKind::NotFound))
     });
     let error = refused.call(&Capabilities {}).unwrap_err();
     assert!(!error.unsupported(), "{error:?}");
     // Nor is a provider's tool that this computer lacks.
-    let absent = CommandLink::new("azure:lab/vm".into(), || {
-        Ok(crate::new_command("/nowhere/provider"))
+    let absent = CommandLink::new("azure:lab/vm".into(), |run| {
+        run(crate::new_command("/nowhere/provider"));
+        Ok(())
     });
     let error = absent.call(&Capabilities {}).unwrap_err();
     assert!(!error.unsupported(), "{error:?}");

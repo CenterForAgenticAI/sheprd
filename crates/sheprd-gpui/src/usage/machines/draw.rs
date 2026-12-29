@@ -301,13 +301,13 @@ pub(super) fn table(
                     .flex_col()
                     .items_start()
                     .gap(px(2.))
-                    .child(chip(look, row.judgement.verdict))
-                    .child(
+                    .children(row.judgement.map(|judgement| chip(look, judgement.verdict)))
+                    .children(row.judgement.map(|judgement| {
                         div()
                             .text_size(tiny(look))
                             .text_color(rgb(theme.subtext()))
-                            .child(reason_text(row.judgement.reason)),
-                    ),
+                            .child(reason_text(judgement.reason))
+                    })),
             );
         let selector = format!("usage-machines-charts-{}", row.id);
         div()
@@ -434,7 +434,10 @@ pub(super) fn lines(look: &Look, rows: &[&Row], range: MetricsRange) -> AnyEleme
             .child(axis(look, range))
     };
     let legend = rows.iter().enumerate().map(|(index, row)| {
-        let verdict = row.judgement.verdict;
+        let warned = row
+            .judgement
+            .map(|judgement| judgement.verdict)
+            .filter(|verdict| matches!(verdict, Verdict::Tight | Verdict::Upgrade));
         div()
             .flex()
             .items_center()
@@ -447,13 +450,11 @@ pub(super) fn lines(look: &Look, rows: &[&Row], range: MetricsRange) -> AnyEleme
                     .bg(rgb(line_color(theme, index))),
             )
             .child(row.label.clone())
-            .when(matches!(verdict, Verdict::Tight | Verdict::Upgrade), |el| {
-                el.child(
-                    div()
-                        .text_color(rgb(verdict_color(look, verdict)))
-                        .child(format!("● {}", verdict_label(verdict))),
-                )
-            })
+            .children(warned.map(|verdict| {
+                div()
+                    .text_color(rgb(verdict_color(look, verdict)))
+                    .child(format!("● {}", verdict_label(verdict)))
+            }))
     });
     div()
         .flex()
@@ -528,7 +529,6 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: MetricsRange) -> AnyEle
             .child(label)
     };
     let lines = rows.iter().map(|row| {
-        let verdict = row.judgement.verdict;
         div()
             .flex()
             .items_center()
@@ -572,19 +572,19 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: MetricsRange) -> AnyEle
                     .items_center()
                     .gap_1()
                     .text_size(look.small())
-                    .child(
+                    .children(row.judgement.map(|judgement| {
                         div()
                             .flex_none()
                             .size(px(7.))
                             .rounded_full()
-                            .bg(rgb(verdict_color(look, verdict))),
-                    )
-                    .child(
+                            .bg(rgb(verdict_color(look, judgement.verdict)))
+                    }))
+                    .children(row.judgement.map(|judgement| {
                         div()
                             .truncate()
                             .text_color(rgb(theme.subtext()))
-                            .child(reason_text(row.judgement.reason)),
-                    ),
+                            .child(reason_text(judgement.reason))
+                    })),
             )
     });
     let key = |color: u32, label: String| {

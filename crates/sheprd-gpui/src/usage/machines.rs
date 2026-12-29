@@ -27,7 +27,8 @@ pub(crate) struct Row {
     pub label: String,
     pub address: String,
     pub series: Series,
-    pub judgement: Judgement,
+    /// None for a cloud machine, whose load this app does not sample.
+    pub judgement: Option<Judgement>,
     /// Its own agents, once its service answered.
     pub agents: Option<Agents>,
     pub fault: Option<Fault>,
@@ -46,21 +47,25 @@ pub(crate) struct Prepared {
     devices: usize,
 }
 
-/// The rows of every device with a host to sample, at `now` (a half-hour
+/// The rows of every device with a machine to ask, at `now` (a half-hour
 /// slot).
 pub(crate) fn prepare(capacity: &Capacity, devices: &[Device], range: Range, now: u64) -> Vec<Row> {
     devices
         .iter()
         .filter_map(|device| {
-            let key = capacity::key(device.host.as_ref()?);
+            let sampled = device.host.as_ref().map(capacity::key);
+            if sampled.is_none() {
+                fleet::key(device)?;
+            }
             let empty = capacity::Track::default();
-            let track = capacity.track(&key).unwrap_or(&empty);
+            let track = sampled.as_ref().and_then(|key| capacity.track(key));
+            let track = track.unwrap_or(&empty);
             Some(Row {
                 id: device.id.clone(),
                 label: device.label.clone(),
                 address: device.address.clone(),
                 series: Series::of(track, now, range.step(), range.steps()),
-                judgement: capacity::judge(track, now),
+                judgement: sampled.map(|_| capacity::judge(track, now)),
                 agents: None,
                 fault: None,
             })
@@ -80,13 +85,28 @@ pub(super) fn gather(
 ) -> (Vec<Row>, Totals, u32) {
     let range = view.shown();
     let mut rows = prepare(capacity, devices, view.range, slot);
-    overlay(&mut rows, fleet, devices, range, last);
+    overlay(
+        &mut rows,
+        capacity,
+        fleet,
+        devices,
+        (view.range, range),
+        last,
+    );
     (rows, fleet.totals(devices, range, last), last)
 }
 
 /// Puts what the devices' own services recorded into `rows`. Theirs has no
-/// gap while this app was closed, so it takes the place of its samples.
-fn overlay(rows: &mut [Row], fleet: &Fleet, devices: &[Device], range: MetricsRange, last: u32) {
+/// gap while this app was closed, so it goes before this app's samples, which
+/// stay for the steps from before a service first ran.
+fn overlay(
+    rows: &mut [Row],
+    capacity: &Capacity,
+    fleet: &Fleet,
+    devices: &[Device],
+    (kept, range): (Range, MetricsRange),
+    last: u32,
+) {
     // This app keeps half hours, too coarse for the short ranges.
     let short = matches!(range, MetricsRange::Hour | MetricsRange::SixHours);
     for row in rows {
@@ -104,10 +124,29 @@ fn overlay(rows: &mut [Row], fleet: &Fleet, devices: &[Device], range: MetricsRa
         if let Some(metrics) = fleet.metrics(device, range)
             && metrics.cpu.iter().any(Option::is_some)
         {
-            row.series = Series {
+            let mut own = Series {
                 cpu: aligned(&metrics.cpu, metrics.last_step, last),
                 memory: aligned(&metrics.memory, metrics.last_step, last),
             };
+            let track = device
+                .host
+                .as_ref()
+                .and_then(|host| capacity.track(&capacity::key(host)))
+                .filter(|_| !short);
+            if let Some(track) = track {
+                // This app's steps end now; a service's at a whole step.
+                let end = (u64::from(last) + 1) * kept.step() - 1;
+                let sampled = Series::of(track, end, kept.step(), kept.steps());
+                for (own, sampled) in [
+                    (&mut own.cpu, sampled.cpu),
+                    (&mut own.memory, sampled.memory),
+                ] {
+                    for (own, sampled) in own.iter_mut().zip(sampled) {
+                        *own = own.or(sampled);
+                    }
+                }
+            }
+            row.series = own;
         }
     }
 }
@@ -262,7 +301,12 @@ impl SheprdWindow {
             look,
             &self.machines,
             charted,
-            self.config.record_capacity,
+            (
+                self.config.record_capacity,
+                self.devices_overview
+                    .fleet
+                    .reading(self.machines.view.shown()),
+            ),
             cx,
         )
     }
@@ -273,7 +317,7 @@ fn body(
     look: &Look,
     prepared: &Prepared,
     charted: &HashSet<String>,
-    recording: bool,
+    (recording, reading): (bool, bool),
     cx: &mut Context<SheprdWindow>,
 ) -> Div {
     let theme = look.theme;
@@ -290,6 +334,8 @@ fn body(
     let own = rows.iter().any(|row| row.agents.is_some());
     let note = if own {
         None
+    } else if reading && !recorded {
+        Some(fl!("usage-machines-reading"))
     } else if !recording {
         Some(fl!("usage-machines-off"))
     } else if !recorded {

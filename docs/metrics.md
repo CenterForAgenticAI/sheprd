@@ -34,6 +34,9 @@ seconds, also while the app is closed. It keeps each minute for a day in
 ID for the computer, no name, path or command. The app reads them over the
 connection it already has, once a minute while the page shows. A computer whose
 Sheprd is older, or whose remote control service never ran, says so in its row.
+A cloud machine is asked through its provider's command, every five
+minutes while it is connected and the page shows. From 24 hours up, CPU and
+memory are each half hour's busy peak, without its briefest 5%.
 A device reached by a socket path (`--socket`) has no history: the socket may
 lead to any computer.
 

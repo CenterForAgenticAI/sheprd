@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sheprd_client::link::ops::{Metrics, MetricsRange};
 use std::{
     collections::VecDeque,
-    io::{BufRead as _, Read as _, Write as _},
+    io::{Read as _, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Weak},
     thread,
@@ -37,6 +37,8 @@ const KEPT_HALVES: usize = 92 * 48;
 const MOST_LINES: usize = 2 * KEPT_MINUTES;
 /// Far over [`MOST_LINES`] of the longest line, and 90 days of half hours.
 const MAX_FILE: u64 = 1024 * 1024;
+/// The most minutes ahead of a new one that are taken for a wrong clock's.
+const MOST_AHEAD: usize = 4 * 60;
 const INTERVAL: Duration = Duration::from_secs(5);
 /// Agents are taken to have kept their state between two samples no further
 /// apart than this; a longer gap is a sleeping computer.
@@ -144,8 +146,8 @@ impl History {
                 history.halves.push_back(half);
             }
         }
-        for line in bytes(MINUTES_FILE).lines().map_while(Result::ok) {
-            if let Ok(minute) = serde_json::from_str::<Minute>(&line) {
+        for line in bytes(MINUTES_FILE).split(|byte| *byte == b'\n') {
+            if let Ok(minute) = serde_json::from_slice::<Minute>(line) {
                 history.push(minute);
             }
         }
@@ -161,6 +163,28 @@ impl History {
         self.minutes.push_back(minute);
         while self.minutes.len() > KEPT_MINUTES {
             self.minutes.pop_front();
+        }
+        true
+    }
+
+    /// Drops what a clock that was briefly ahead recorded after `now`, which
+    /// would keep out every minute until then. A clock that is itself behind,
+    /// as one before its first sync, finds most of the history ahead, or all
+    /// of it, and leaves it. True when it dropped any.
+    fn drop_ahead(&mut self, now: u32) -> bool {
+        let ahead = self.minutes.iter().rev();
+        let ahead = ahead.take_while(|minute| minute.at > now).count();
+        // One set back a little only waits.
+        let little = self
+            .minutes
+            .back()
+            .is_none_or(|last| last.at <= now.saturating_add(NEWER_MINUTES));
+        if little || ahead > MOST_AHEAD || ahead == self.minutes.len() {
+            return false;
+        }
+        self.minutes.truncate(self.minutes.len() - ahead);
+        while self.halves.back().is_some_and(|half| half.at > now / HALF) {
+            self.halves.pop_back();
         }
         true
     }
@@ -355,6 +379,11 @@ impl Recorder {
     }
 
     fn close(&mut self, closed: Minute, now: u32) {
+        if self.history.drop_ahead(closed.at) {
+            tracing::warn!("Dropped metrics recorded by a clock that was ahead");
+            self.lines = MOST_LINES;
+            self.save();
+        }
         if !self.history.push(closed) {
             return;
         }
@@ -368,7 +397,7 @@ impl Recorder {
 
     fn append(&mut self, minute: Minute) -> std::io::Result<()> {
         let path = self.dir.join(MINUTES_FILE);
-        if self.lines >= MOST_LINES {
+        if self.lines >= MOST_LINES || !path.exists() {
             let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
             let mut lines = Vec::new();
             for minute in &self.history.minutes {

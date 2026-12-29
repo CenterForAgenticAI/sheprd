@@ -8,7 +8,7 @@ use crate::devices_overview::{
     fleet::{Agents, Totals},
 };
 use crate::i18n::fl;
-use chrono::{Local, TimeZone as _};
+use chrono::{Local, TimeZone as _, Utc};
 use gpui::{prelude::*, *};
 use sheprd_client::{link::ops::MetricsRange, protocol::AgentStatus};
 
@@ -88,13 +88,17 @@ fn spent(seconds: u64) -> String {
 /// When step `at` began, on this computer's clock.
 fn when(range: MetricsRange, at: u32) -> String {
     let seconds = i64::from(at) * i64::from(range.step()) * 60;
-    let Some(time) = Local.timestamp_opt(seconds, 0).single() else {
+    let Some(time) = Utc.timestamp_opt(seconds, 0).single() else {
         return String::new();
     };
+    // Steps of days start at midnight UTC: here, that may be the day before.
+    if matches!(range, MetricsRange::Month | MetricsRange::Quarter) {
+        return time.format("%b %-d").to_string();
+    }
+    let time = time.with_timezone(&Local);
     let format = match range {
         MetricsRange::Hour | MetricsRange::SixHours | MetricsRange::Day => "%H:%M",
-        MetricsRange::Week => "%b %-d, %H:%M",
-        MetricsRange::Month | MetricsRange::Quarter => "%b %-d",
+        _ => "%b %-d, %H:%M",
     };
     time.format(format).to_string()
 }
@@ -227,5 +231,17 @@ impl SheprdWindow {
                 .child(div().flex().child(scale).child(chart))
                 .child(div().pl(px(SCALE_WIDTH)).child(axis(look, range))),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MetricsRange, when};
+
+    #[test]
+    fn a_step_of_days_is_named_for_the_day_it_covers() {
+        // 1 March 2026 in UTC, wherever this runs.
+        assert_eq!(when(MetricsRange::Month, 20_513), "Mar 1");
+        assert_eq!(when(MetricsRange::Quarter, 20_514 / 2), "Mar 2");
     }
 }

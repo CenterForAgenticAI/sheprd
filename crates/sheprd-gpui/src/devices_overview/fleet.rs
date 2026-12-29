@@ -11,10 +11,13 @@ use crate::control::protocol::hosts::HostMetrics;
 pub(crate) use crate::control::protocol::hosts::{AgentHistory as Agents, MetricsFault as Fault};
 use crate::{SheprdWindow, usage::Host};
 use gpui::{Context, Task};
-#[cfg(all(feature = "azure", unix))]
-use sheprd_client::link::CommandLink;
+#[cfg(feature = "cloud")]
 use sheprd_client::{
-    RemoteHost,
+    CloudProvider,
+    link::{CommandLink, Run},
+};
+use sheprd_client::{
+    ConnectTarget, RemoteHost,
     link::{
         Link as HostLink, LinkExt as _, ShellLink,
         ops::{Metrics, MetricsHistory, MetricsRange as Range},
@@ -25,9 +28,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(feature = "cloud")]
+use std::{io, sync::atomic::AtomicBool};
 
 /// How often a device on show is asked again.
 const REFRESH: Duration = Duration::from_secs(60);
+/// A cloud machine is asked less: each time may take the provider a sign-in.
+const CLOUD_REFRESH: Duration = Duration::from_secs(5 * 60);
 
 /// One device over one range.
 #[derive(Default)]
@@ -126,42 +133,83 @@ fn sum<'a>(range: Range, last: u32, machines: impl Iterator<Item = &'a Metrics>)
 
 /// What names a device's machine among the reads: its host, which sessions
 /// on it share. Demo hosts are all one host, so they go by device, as does a
-/// socket path, whose computer is unknown.
-fn key(device: &Device) -> Option<String> {
-    match device.host.as_ref()? {
-        _ if device.socket => Some(format!("socket:{}", device.id)),
-        Host::Demo => Some(format!("demo:{}", device.id)),
-        host => Some(crate::capacity::key(host)),
+/// socket path, which may forward any computer's daemon. None for a device
+/// with no machine to ask.
+pub(crate) fn key(device: &Device) -> Option<String> {
+    match (&device.target, device.host.as_ref()) {
+        (ConnectTarget::Socket(_), _) => Some(format!("socket:{}", device.id)),
+        #[cfg(feature = "cloud")]
+        (
+            ConnectTarget::Cloud {
+                provider,
+                account,
+                id,
+                ..
+            },
+            _,
+        ) => Some(format!("{}:{account}/{id}", provider.key())),
+        (_, Some(Host::Demo)) => Some(format!("demo:{}", device.id)),
+        (_, host) => host.map(crate::capacity::key),
     }
+}
+
+fn refresh(device: &Device) -> Duration {
+    match device.target {
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud { .. } => CLOUD_REFRESH,
+        _ => REFRESH,
+    }
+}
+
+/// Hands `run` the command that reaches a cloud machine. Azure's leaves a
+/// machine that stopped as it is and does not hold off its auto-stop; the
+/// others are the ones their connections use.
+#[cfg(feature = "cloud")]
+fn cloud_command(
+    provider: CloudProvider,
+    account: &str,
+    id: &str,
+    run: &mut Run<'_>,
+) -> io::Result<()> {
+    #[cfg(feature = "azure")]
+    if provider == CloudProvider::Azure {
+        #[cfg(unix)]
+        {
+            run(crate::azure::monitor_command(account, id).map_err(io::Error::other)?);
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    sheprd_remote::cloud::with_command(provider, account, id, &AtomicBool::new(false), run)
 }
 
 /// How `device` is asked, or why it cannot be.
 fn link(device: &Device) -> Result<Box<dyn HostLink>, Fault> {
-    // This computer's history must not show under another one's name.
-    if device.socket {
-        return Err(Fault::Unidentified);
+    match &device.target {
+        // This computer's history must not show under another one's name.
+        ConnectTarget::Socket(_) => return Err(Fault::Unidentified),
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud {
+            provider,
+            account,
+            id,
+            ..
+        } => {
+            let (provider, account, id) = (*provider, account.clone(), id.clone());
+            let name = key(device).unwrap_or_default();
+            return Ok(Box::new(CommandLink::new(name, move |run| {
+                cloud_command(provider, &account, &id, run)
+            })));
+        }
+        _ => {}
     }
-    Ok(Box::new(
-        match device.host.as_ref().ok_or(Fault::Failed)? {
-            Host::Local => ShellLink::local(),
-            Host::Ssh(target) => ShellLink::remote(RemoteHost::Ssh(target.clone())),
-            Host::Wsl(distro) => ShellLink::remote(RemoteHost::Wsl(distro.clone())),
-            // As its load is sampled: one that is stopped stays so.
-            #[cfg(all(feature = "azure", unix))]
-            host @ Host::Azure { account, id } => {
-                let (account, id) = (account.clone(), id.clone());
-                let open = move || {
-                    crate::azure::monitor_command(&account, &id).map_err(std::io::Error::other)
-                };
-                let name = crate::capacity::key(host);
-                return Ok(Box::new(CommandLink::new(name, open)));
-            }
-            // A cloud machine's shell needs a Unix client.
-            #[cfg(all(feature = "azure", not(unix)))]
-            Host::Azure { .. } => return Err(Fault::Failed),
-            Host::Demo => return Err(Fault::Failed),
-        },
-    ))
+    Ok(Box::new(match &device.host {
+        Some(Host::Local) => ShellLink::local(),
+        Some(Host::Ssh(target)) => ShellLink::remote(RemoteHost::Ssh(target.clone())),
+        Some(Host::Wsl(distro)) => ShellLink::remote(RemoteHost::Wsl(distro.clone())),
+        _ => return Err(Fault::Failed),
+    }))
 }
 
 fn ask(link: &dyn HostLink, range: Range) -> Result<Metrics, Fault> {
@@ -290,12 +338,12 @@ impl Fleet {
             .collect()
     }
 
-    /// Every device with a host, for `sheprd metrics`.
+    /// Every device with a machine, for `sheprd metrics`.
     pub(crate) fn hosts(&self, devices: &[Device], range: Range, last: u32) -> Vec<HostMetrics> {
         let counted = self.counted(devices, range);
         devices
             .iter()
-            .filter(|device| device.host.is_some())
+            .filter(|device| key(device).is_some())
             .map(|device| {
                 let metrics = self.metrics(device, range);
                 let same_as = metrics
@@ -343,7 +391,7 @@ impl Fleet {
 }
 
 impl SheprdWindow {
-    /// Asks every connected device not asked within the minute, or each one
+    /// Asks every connected device not asked lately, or each one
     /// when `force`d. One already being asked is left to answer.
     pub(crate) fn read_fleet_metrics(&mut self, range: Range, force: bool, cx: &mut Context<Self>) {
         // Fixtures install no capacity store, and ask no machine either.
@@ -360,9 +408,17 @@ impl SheprdWindow {
             let Some(key) = key(device) else {
                 continue;
             };
+            // Asking a container just suspended would start it again.
+            let endpoint = self.endpoints.get(device.index);
+            if endpoint.is_some_and(|endpoint| endpoint.suspended()) {
+                continue;
+            }
             let slot = (key, range);
             let read = fleet.reads.entry(slot.clone()).or_default();
-            let due = force || read.ended.is_none_or(|ended| ended.elapsed() >= REFRESH);
+            let due = force
+                || read
+                    .ended
+                    .is_none_or(|ended| ended.elapsed() >= refresh(device));
             if read.task.is_some() || !due {
                 continue;
             }
@@ -507,7 +563,7 @@ mod tests {
         for device in &mut devices {
             device.host = Some(Host::Local);
         }
-        devices[1].socket = true;
+        devices[1].target = ConnectTarget::Socket("/tmp/forwarded.sock".into());
         assert!(link(&devices[0]).is_ok());
         assert_eq!(link(&devices[1]).err(), Some(Fault::Unidentified));
         fleet.set(&devices[0], Range::Hour, Ok(metrics("a", 100, &[(0, 2)])));
@@ -516,19 +572,30 @@ mod tests {
         assert_eq!((&hosts[1].agents, &hosts[1].same_as), (&None, &None));
     }
 
-    #[cfg(all(feature = "azure", unix))]
+    #[cfg(feature = "cloud")]
     #[test]
-    fn an_azure_machine_is_asked_through_its_own_command() {
-        let mut device = device("vm");
-        device.host = Some(Host::Azure {
-            account: "lab".into(),
-            id: "vm".into(),
-        });
-        let link = link(&device).ok().unwrap();
-        assert_eq!(
-            link.via(),
-            sheprd_client::link::Via::Cloud("azure:lab/vm".into())
-        );
+    fn every_clouds_machine_is_asked_through_its_providers_command() {
+        let mut fleet = Fleet::default();
+        for &provider in CloudProvider::ALL {
+            let mut device = device("vm");
+            device.target = ConnectTarget::Cloud {
+                provider,
+                account: "lab".into(),
+                id: "vm".into(),
+                machine: "vm".into(),
+                session: "default".into(),
+            };
+            // Only Azure's load is sampled, and so has a host.
+            device.host = None;
+            let name = format!("{}:lab/vm", provider.key());
+            let link = link(&device).ok().unwrap();
+            assert_eq!(link.via(), sheprd_client::link::Via::Cloud(name));
+            fleet.set(&device, Range::Hour, Ok(metrics("a", 100, &[(0, 2)])));
+            let hosts = fleet.hosts(std::slice::from_ref(&device), Range::Hour, 100);
+            assert!(hosts[0].agents.is_some());
+            assert_eq!(refresh(&device), CLOUD_REFRESH);
+            assert_eq!(fleet.totals(&[device], Range::Hour, 100).machines, 1);
+        }
     }
 
     #[test]

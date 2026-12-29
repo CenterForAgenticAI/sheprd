@@ -40,7 +40,7 @@ usage-machines-fleet-summary = { $working } worked · { $waiting } waiting for y
        *[other] { $machines } machines
     }
 # The step under the pointer. $when is a time or a day.
-usage-machines-fleet-step = { $when } · { $working } working · { $waiting } waiting for you
+usage-machines-fleet-step = { $when } · up to { $working } working · up to { $waiting } waiting for you
 usage-machines-fleet-step-none = { $when } · nothing recorded
 usage-machines-waiting = Waiting for you
 usage-machines-spent-minutes = { $count } min
@@ -51,7 +51,7 @@ usage-machines-agents = Agents
 usage-machines-agents-stale = Agents · not updated
 usage-machines-agents-peak = Agents · up to { $peak } at once
 usage-machines-agents-outdated = Update Sheprd here to see its agents
-usage-machines-agents-unrecorded = Turn on remote control here to record its agents
+usage-machines-agents-unrecorded = Turn on or restart remote control here to record its agents
 # The device was added by the path of a socket, so its computer is unknown.
 usage-machines-agents-unidentified = No agent history for a device reached by a socket path
 usage-machines-agents-failed = Its agent history could not be read
@@ -101,5 +101,6 @@ usage-machines-legend-low = Under 65%
 usage-machines-legend-mid = 65–85%
 usage-machines-legend-high = Over 85%
 usage-machines-legend-none = Not recorded
+usage-machines-reading = Asking each machine for its history…
 usage-machines-empty = No device has CPU and memory recorded yet. Sheprd records them while it runs.
 usage-machines-off = Recording is off (record_capacity = false). The panel shows what was saved.

@@ -14,7 +14,7 @@ mod error;
 pub mod ops;
 mod shell;
 
-pub use command::CommandLink;
+pub use command::{CommandLink, Run};
 pub use error::{Error, Refusal, RefusalKind};
 pub use shell::ShellLink;
 

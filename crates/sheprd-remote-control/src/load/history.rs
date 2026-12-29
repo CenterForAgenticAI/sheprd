@@ -285,8 +285,10 @@ impl Store {
 }
 
 impl Store {
-    /// Puts the busy peaks kept here into `metrics`, whose own minutes go
-    /// back a day only. Ranges under a day are finer than a bucket.
+    /// Puts the busy peaks kept here into `metrics`, over its own minutes'
+    /// peaks: those go back a day only, and a chart must not read a brief
+    /// spike one way today and another tomorrow. The half hour still open has
+    /// only minutes. Ranges under a day are finer than a bucket.
     pub(crate) fn fill(&self, range: MetricsRange, now: SystemTime, metrics: &mut Metrics) {
         let range = match range {
             MetricsRange::Hour | MetricsRange::SixHours => return,
@@ -301,7 +303,7 @@ impl Store {
             (&mut metrics.memory, view.memory),
         ] {
             for (own, kept) in own.iter_mut().zip(kept) {
-                *own = (*own).max(kept);
+                *own = kept.or(*own);
             }
         }
     }

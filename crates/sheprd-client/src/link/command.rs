@@ -9,14 +9,17 @@ use super::{
 use crate::{ScriptLimits, run_script_command, shell_quote};
 use std::{io, process::Command, sync::atomic::AtomicBool};
 
-/// A Unix host behind the command `open` makes, which runs the one argument
-/// appended to it in a shell there, as `ssh HOST` does.
+/// A Unix host behind the command `open` hands over, which runs the one
+/// argument appended to it in a shell there, as `ssh HOST` does.
 pub struct CommandLink<F> {
     name: String,
     open: F,
 }
 
-impl<F: Fn() -> io::Result<Command> + Send + Sync> CommandLink<F> {
+/// Takes the command, once. What it signs in with must last until it returns.
+pub type Run<'a> = dyn FnMut(Command) + 'a;
+
+impl<F: Fn(&mut Run<'_>) -> io::Result<()> + Send + Sync> CommandLink<F> {
     /// `open` runs for each call, on the thread that makes it, and may block.
     /// `name` tells the host apart in logs.
     pub fn new(name: String, open: F) -> Self {
@@ -24,7 +27,7 @@ impl<F: Fn() -> io::Result<Command> + Send + Sync> CommandLink<F> {
     }
 }
 
-impl<F: Fn() -> io::Result<Command> + Send + Sync> Link for CommandLink<F> {
+impl<F: Fn(&mut Run<'_>) -> io::Result<()> + Send + Sync> Link for CommandLink<F> {
     fn via(&self) -> Via {
         Via::Cloud(self.name.clone())
     }
@@ -33,20 +36,21 @@ impl<F: Fn() -> io::Result<Command> + Send + Sync> Link for CommandLink<F> {
         if !valid_name(name) {
             return Err(Error::Name);
         }
-        let mut command = (self.open)().map_err(crate::Error::ScriptSpawn)?;
         let script = call_script(crate::find_remote_control!(), name);
-        command.arg(format!("/bin/sh -c {}", shell_quote(&script)));
+        let limits = ScriptLimits {
+            output: limits.output,
+            idle: limits.idle,
+        };
         let mut reply = Vec::new();
-        let ran = run_script_command(
-            command,
-            request,
-            &mut reply,
-            ScriptLimits {
-                output: limits.output,
-                idle: limits.idle,
-            },
-            &AtomicBool::new(false),
-        );
+        let mut ran = Err(crate::Error::ScriptSpawn(
+            io::ErrorKind::NotConnected.into(),
+        ));
+        (self.open)(&mut |mut command| {
+            command.arg(format!("/bin/sh -c {}", shell_quote(&script)));
+            let cancelled = AtomicBool::new(false);
+            ran = run_script_command(command, request, &mut reply, limits, &cancelled);
+        })
+        .map_err(crate::Error::ScriptSpawn)?;
         outcome(ran, reply)
     }
 }

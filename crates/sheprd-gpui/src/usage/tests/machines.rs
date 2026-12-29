@@ -97,7 +97,7 @@ fn machines_is_a_page_of_the_usage_section(cx: &mut gpui::TestAppContext) {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, "local");
     assert_eq!(rows[0].series.cpu.len(), 30);
-    assert_eq!(rows[0].judgement.verdict, Verdict::Upgrade);
+    assert_eq!(rows[0].judgement.unwrap().verdict, Verdict::Upgrade);
     let filled = cx.debug_bounds("usage-machines").unwrap();
     assert!(filled.size.height > empty, "the rows take room");
 
@@ -262,7 +262,7 @@ fn the_hosts_own_history_replaces_the_apps_samples(cx: &mut gpui::TestAppContext
     assert_eq!(row.series.cpu, vec![Some(12); 30]);
     assert_eq!(row.agents.unwrap().peak(), 2);
     // The verdict still reads the app's 90 days.
-    assert_eq!(row.judgement.verdict, Verdict::Upgrade);
+    assert_eq!(row.judgement.unwrap().verdict, Verdict::Upgrade);
 
     // An hour has no app samples to fall back on.
     click(cx, "usage-machines-range-1h");
@@ -293,4 +293,83 @@ fn the_range_leaves_the_header_with_the_overview(cx: &mut gpui::TestAppContext) 
     assert!(cx.debug_bounds("usage-machines-range-1h").is_some());
     click(cx, "devices-section-network");
     assert!(cx.debug_bounds("usage-machines-range-1h").is_none());
+}
+
+/// This app samples no load there, but its own service has a history.
+#[cfg(feature = "sprites")]
+#[gpui::test]
+fn a_cloud_machine_has_a_row_without_a_verdict(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = usage(cx);
+    devices(&view, cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let mut device = view.overview_devices().remove(0);
+            device.id = "sprite".into();
+            device.host = None;
+            device.target = sheprd_client::ConnectTarget::Cloud {
+                provider: sheprd_client::CloudProvider::Sprites,
+                account: "lab".into(),
+                id: "sprite".into(),
+                machine: "sprite".into(),
+                session: "default".into(),
+            };
+            let range = view.machines.view.range;
+            view.machines.rows = super::super::machines::prepare(&history(), &[device], range, NOW);
+            assert_eq!(view.machines.rows.len(), 1);
+            assert!(view.machines.rows[0].judgement.is_none());
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("usage-machines-row-sprite").is_some());
+    for layout in ["usage-machines-lines", "usage-machines-heatmap"] {
+        click(cx, layout);
+    }
+}
+
+/// A service first run lately must not blank what this app sampled before.
+#[gpui::test]
+fn this_apps_samples_stay_from_before_a_service_first_ran(cx: &mut gpui::TestAppContext) {
+    for range in [Range::Day, Range::Week, Range::Month, Range::Quarter] {
+        let shown = crate::capacity::View {
+            range,
+            recent: None,
+            ..Default::default()
+        }
+        .shown();
+        assert_eq!(range.step() * 30, u64::from(shown.step()));
+        assert_eq!(range.steps(), shown.steps() as u64);
+    }
+
+    let (view, cx) = usage(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let devices = view.overview_devices();
+            let shown = crate::capacity::View {
+                range: Range::Month,
+                recent: None,
+                ..view.machines.view
+            };
+            let (range, last) = (shown.shown(), (NOW / Range::Month.step()) as u32);
+            let steps = range.steps();
+            let mut cpu = vec![None; steps];
+            cpu[steps - 1] = Some(12);
+            let own = Metrics {
+                machine: "a".into(),
+                last_step: last,
+                memory: cpu.clone(),
+                cpu,
+                working: vec![None; steps],
+                waiting: vec![None; steps],
+                working_seconds: vec![None; steps],
+                waiting_seconds: vec![None; steps],
+            };
+            let fleet = &mut view.devices_overview.fleet;
+            fleet.set(&devices[0], range, Ok(own));
+            let (rows, ..) =
+                super::super::machines::gather(&history(), fleet, &devices, shown, NOW, last);
+            assert_eq!(rows[0].series.cpu[steps - 1], Some(12), "its own first");
+            assert_eq!(rows[0].series.cpu[steps - 2], Some(40));
+            assert_eq!(rows[0].series.memory[steps - 2], Some(98));
+        })
+    });
 }

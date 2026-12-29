@@ -68,7 +68,7 @@ fn host(text: &mut String, host: &HostMetrics) {
         (Some(MetricsFault::Outdated), _) => about
             .push("no history: install or update Sheprd's remote control service there".to_owned()),
         (Some(MetricsFault::Unrecorded), _) => {
-            about.push("no history: turn on remote control there".to_owned());
+            about.push("no history: turn on or restart remote control there".to_owned());
         }
         (Some(MetricsFault::Unidentified), _) => about
             .push("no history: a socket path does not tell which computer it leads to".to_owned()),
@@ -101,15 +101,18 @@ pub(in crate::control::client) fn text(metrics: &FleetMetrics) -> String {
         step(metrics.step_seconds)
     );
     if metrics.machines > 0 {
-        let machines = match metrics.machines {
-            1 => "1 machine".to_owned(),
-            many => format!("{many} machines"),
+        let peak = metrics.total.peak();
+        // Machines may peak at different times within a step.
+        let _ = match metrics.machines {
+            1 => writeln!(
+                text,
+                "\nEvery machine  1 machine, up to {peak} agents at once"
+            ),
+            many => writeln!(
+                text,
+                "\nEvery machine  {many} machines, their peaks adding up to {peak} agents"
+            ),
         };
-        let _ = writeln!(
-            text,
-            "\nEvery machine  {machines}, up to {} agents at once",
-            metrics.total.peak()
-        );
         agents(&mut text, &metrics.total);
     }
     for one in &metrics.hosts {
