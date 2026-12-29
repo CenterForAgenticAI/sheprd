@@ -84,7 +84,7 @@ pub(super) fn request_local_when_idle(cx: &mut App) {
 
 /// Whether a confirmed batch update is currently waiting for in-flight remote
 /// install requests to finish before starting this computer's update.
-pub(super) fn local_update_pending(cx: &App) -> bool {
+pub(crate) fn local_update_pending(cx: &App) -> bool {
     cx.try_global::<InFlightRemoteUpdates>()
         .is_some_and(|state| state.local_requested)
 }
@@ -223,7 +223,7 @@ fn remote_host_status(host: &HostUpdate) -> Option<FleetHostStatus> {
     let remote = remote?;
     let state = match remote.phase {
         Phase::Offered => FleetHostUpdateState::UpdateAvailable,
-        Phase::Working | Phase::Authorizing | Phase::Rejected => FleetHostUpdateState::Updating,
+        Phase::Working(_) | Phase::Authorizing | Phase::Rejected => FleetHostUpdateState::Updating,
         Phase::Current => FleetHostUpdateState::UpToDate,
         Phase::Failed => FleetHostUpdateState::Failed,
         Phase::Off | Phase::Idle => FleetHostUpdateState::Unknown,
@@ -278,8 +278,8 @@ enum RemoteVerdict {
 }
 
 fn classify_remote(host: &HostUpdate, include_missing: bool) -> RemoteVerdict {
-    if let Some(install) = &host.install {
-        if install.failed.is_none() {
+    if host.install.is_some() {
+        if !host.startable() {
             return RemoteVerdict::Skipped("already updating".into()); // i18n: data
         }
         let remote = host.remote();
@@ -316,7 +316,7 @@ fn classify_remote(host: &HostUpdate, include_missing: bool) -> RemoteVerdict {
                 latest: None,
                 offered: false,
             }),
-            Phase::Working | Phase::Authorizing | Phase::Rejected => {
+            Phase::Working(_) | Phase::Authorizing | Phase::Rejected => {
                 RemoteVerdict::Skipped("already updating".into()) // i18n: data
             }
             Phase::Off => RemoteVerdict::Skipped(
@@ -419,7 +419,7 @@ fn prefer_candidate(candidate: &HostUpdate, prev: &HostUpdate) -> bool {
     }
     if !cand_active
         && let (Some(Ok(c)), Some(Ok(p))) = (&candidate.read, &prev.read)
-        && (c.phase == Phase::Working) != (p.phase == Phase::Working)
+        && matches!(c.phase, Phase::Working(_)) != matches!(p.phase, Phase::Working(_))
         && let (Some(c_at), Some(p_at)) = (candidate.read_at, prev.read_at)
         && c_at != p_at
     {
@@ -435,7 +435,7 @@ fn prefer_candidate(candidate: &HostUpdate, prev: &HostUpdate) -> bool {
 impl SheprdWindow {
     /// Reads the active updater's state: this window's own unless it is a
     /// secondary window, in which case the primary updater window is read.
-    fn local_update_state(&self, cx: &App) -> (State, Option<String>) {
+    pub(crate) fn local_update_state(&self, cx: &App) -> (State, Option<String>) {
         if !matches!(self.updater.state(), State::Disabled(Disabled::Secondary)) {
             return (
                 self.updater.state().clone(),
@@ -445,6 +445,9 @@ impl SheprdWindow {
         let mut windows = crate::window::main_window::MainWindow::all(cx);
         windows.sort_by_key(|handle| handle.window_id().as_u64());
         for handle in windows {
+            if self.update_window.belongs_to(handle.window_id()) {
+                continue;
+            }
             if let Ok(found) = handle.read_with(cx, |view, _| {
                 (!matches!(view.updater.state(), State::Disabled(Disabled::Secondary))).then(|| {
                     (
@@ -535,6 +538,27 @@ impl SheprdWindow {
         None
     }
 
+    /// Direct SSH and a relay can both reach the same updater. Use only
+    /// proven identities to combine them, never a display name.
+    pub(crate) fn update_hosts(&self, cx: &App) -> Vec<&HostUpdate> {
+        let ids = Fleet::proven_host_ids(cx);
+        let mut rows: Vec<&HostUpdate> = Vec::new();
+        let mut positions = HashMap::new();
+        for host in &self.remote_updates.hosts {
+            if let Some(id) = host.endpoint.as_ref().and_then(|ep| ids.get(ep)) {
+                let index: usize = *positions.entry(id).or_insert(rows.len());
+                if let Some(previous) = rows.get_mut(index) {
+                    if prefer_candidate(host, previous) {
+                        *previous = host;
+                    }
+                    continue;
+                }
+            }
+            rows.push(host);
+        }
+        rows
+    }
+
     /// Plans a batch update across `scope` without starting anything.
     pub(crate) fn plan_batch_remote_update(
         &self,
@@ -546,7 +570,7 @@ impl SheprdWindow {
         let mut skipped = Vec::new();
         match scope {
             Scope::Everywhere => {
-                for host in &self.remote_updates.hosts {
+                for host in self.update_hosts(cx) {
                     match classify_remote(host, false) {
                         RemoteVerdict::Eligible(item) => items.push(item),
                         RemoteVerdict::Skipped(reason) => skipped.push(BatchSkipped {
@@ -663,11 +687,7 @@ impl SheprdWindow {
             {
                 continue;
             }
-            if host.following()
-                || host
-                    .remote()
-                    .is_some_and(|remote| remote.phase == Phase::Working)
-            {
+            if host.following() || host.remote().is_some_and(|remote| remote.phase.busy()) {
                 updating += 1;
             } else if host
                 .install
@@ -736,15 +756,6 @@ impl SheprdWindow {
             }
         }
         statuses
-    }
-
-    /// Whether there is at least one connected remote machine running an
-    /// updatable Sheprd (for showing "Update all Sheprd" in App Updates).
-    pub(crate) fn has_updatable_remote_hosts(&self) -> bool {
-        self.remote_updates
-            .hosts
-            .iter()
-            .any(|host| matches!(classify_remote(host, false), RemoteVerdict::Eligible(_)))
     }
 
     /// Opens the batch confirmation dialog for `batch`, unless another page

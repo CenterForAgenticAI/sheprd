@@ -12,8 +12,8 @@
 //! same rows the program writes.
 
 use crate::{
-    RailAction, RailButton, RailComponent, RailListItem, RailPanel, RailTone, cpu_watch::CpuListed,
-    rail::MAX_ACTIONS,
+    RailAction, RailButton, RailComponent, RailListItem, RailPanel, RailTone,
+    disk_watch::DiskListed, load_watch::LoadListed, rail::MAX_ACTIONS,
 };
 
 /// The rail panel that lists a chat's watches.
@@ -65,10 +65,14 @@ fn name(url: &str) -> String {
         .unwrap_or_else(|| url.to_owned())
 }
 
-/// The panel that lists `watches` and then the chat's `cpu` watch, or `None`
-/// when there are none.
-pub fn panel(watches: &[Listed], cpu: Option<&CpuListed>) -> Option<RailPanel> {
-    if watches.is_empty() && cpu.is_none() {
+/// The panel that lists `watches` and then the chat's `loads` and `disk` watches,
+/// or `None` when there are none.
+pub fn panel(
+    watches: &[Listed],
+    loads: &[LoadListed],
+    disk: Option<&DiskListed>,
+) -> Option<RailPanel> {
+    if watches.is_empty() && loads.is_empty() && disk.is_none() {
         return None;
     }
     let items = watches
@@ -85,7 +89,8 @@ pub fn panel(watches: &[Listed], cpu: Option<&CpuListed>) -> Option<RailPanel> {
             }),
             mono: false,
         })
-        .chain(cpu.map(CpuListed::row))
+        .chain(loads.iter().map(LoadListed::row))
+        .chain(disk.map(DiskListed::row))
         .collect();
     let mut body = vec![RailComponent::List {
         id: Some(PANEL_ID.to_owned()),

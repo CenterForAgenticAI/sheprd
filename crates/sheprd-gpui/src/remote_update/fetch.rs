@@ -94,6 +94,7 @@ pub(super) fn run_with(
 #[derive(Deserialize)]
 struct Answer {
     state: String,
+    download: Option<crate::control::protocol::settings::Download>,
     #[serde(default)]
     latest: Option<String>,
     #[serde(default)]
@@ -122,7 +123,7 @@ fn clean(text: Option<String>) -> Option<String> {
 pub(super) fn parse(output: &[u8]) -> Result<Remote, Error> {
     let answer: Answer = serde_json::from_slice(output).map_err(Error::Answer)?;
     Ok(Remote {
-        phase: super::Phase::parse(&answer.state),
+        phase: super::Phase::parse(&answer.state, answer.download),
         latest: clean(answer.latest),
         current: clean(answer.current),
         detail: clean(answer.detail),

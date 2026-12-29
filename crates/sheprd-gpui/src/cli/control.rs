@@ -27,6 +27,7 @@ mod secret;
 mod settings;
 mod share;
 mod signing;
+mod simulator;
 mod spaces;
 mod suggest;
 mod tabs;
@@ -70,6 +71,7 @@ pub use settings::{
     SoundCommand, ThemeCommand, UpdateCommand,
 };
 pub use share::ShareCommand;
+pub use simulator::SimulatorCommand;
 pub use spaces::SpaceCommand;
 use std::ffi::OsString;
 pub use suggest::SuggestCommand;
@@ -110,6 +112,7 @@ pub enum ControlCommand {
     Code(CodeCommand),
     Devices,
     Display(DisplayCommand),
+    Simulator(SimulatorCommand),
     Machine(MachineCommand),
     Orchestrator(OrchestratorCommand),
     Review,
@@ -287,6 +290,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "traces",
         "Indexed agent session traces and which agents edited files in this worktree",
+    ),
+    (
+        "simulator",
+        "Show this Mac's iOS Simulators live in tabs, one or several",
     ),
     (
         "demo",
@@ -541,6 +548,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "traces" => ControlCommand::Traces(traces::command(args)?),
         "demo" => ControlCommand::Demo(demo::demo(args)?),
         "display" => ControlCommand::Display(display::display(args)?),
+        "simulator" => ControlCommand::Simulator(simulator::simulator(args)?),
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),

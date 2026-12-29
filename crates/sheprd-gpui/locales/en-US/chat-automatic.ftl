@@ -6,6 +6,10 @@ chat-automatic-workers = Agent report
 chat-automatic-creator = The chat that started this one
 # The same, for CPU use falling below what the chat waited for.
 chat-automatic-cpu = CPU update
+# The same, for memory use falling below what the chat waited for.
+chat-automatic-memory = Memory update
+# The same, for as much disk space being free as the chat waited for.
+chat-automatic-disk = Disk space update
 # The same, for how the automatic Teleport move the agent asked for ended.
 chat-automatic-move = Move update
 # Beside such a message, in small text: the person did not type it.

@@ -40,7 +40,7 @@ fn an_old_state_right_after_the_request_does_not_end_it() {
     assert!(matches!(
         settle(
             &mut update,
-            &Ok(remote(Phase::Working, "20261101.1")),
+            &Ok(remote(Phase::Working(Step::Checking), "20261101.1")),
             start
         ),
         Settle::Running
@@ -153,6 +153,28 @@ fn reads_follow_an_update_closely_and_a_missing_app_rarely() {
     assert!(host.due(start + READ_EVERY));
     host.install = Some(Install::new(None, start));
     assert!(host.due(start + FOLLOW_EVERY));
+}
+
+#[test]
+fn an_external_restart_retries_in_the_open_view_until_recovery_or_deadline() {
+    let start = Instant::now();
+    let mut host = host();
+    let step = Duration::from_secs(2);
+    host.take(Ok(remote(Phase::Working(Step::Restarting), "1")), start);
+    host.last = Some(start);
+    host.take(Err(Error::NotRunning), start);
+    assert!(!host.due(start + step));
+    assert!(!host.due_in_view(start + Duration::from_secs(1), true));
+    assert!(host.due_in_view(start + step, true));
+    host.last = Some(start + step);
+    host.take(Err(Error::NotRunning), start + step);
+    assert!(host.due_in_view(start + step * 2, true));
+    assert!(!host.due_in_view(start + RECONNECT_FOR, true));
+
+    host.take(Ok(remote(Phase::Current, "2")), start + step * 2);
+    assert!(!host.due_in_view(start + step * 3, true));
+    host.take(Err(Error::NotRunning), start + step * 3);
+    assert!(!host.due_in_view(start + step * 4, true));
 }
 
 #[test]
