@@ -55,6 +55,46 @@ fn a_theme_file_a_host_names_is_never_opened_here(cx: &mut TestAppContext) {
     own.theme_raw(false).unwrap_err();
 }
 
+/// Its name is all this computer has of it, and is kept.
+#[gpui::test]
+fn a_theme_only_the_host_has_stays_when_the_other_side_changes(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    host.files().sheprd = Some("theme = 'Only There'\n".into());
+    let main = main_window(&host, cx);
+    let handle = open_linux(&main, cx);
+    let pair = "light:Catppuccin Latte,dark:Only There";
+    handle
+        .update(cx, |view, _, cx| {
+            view.accept_theme_choice(
+                Choice {
+                    scope: Scope::App,
+                    name: pair.into(),
+                },
+                cx,
+            )
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .read_with(cx, |view, _| {
+            assert_eq!(view.error, None);
+            assert_eq!(view.config.theme, pair);
+        })
+        .unwrap();
+    assert!(host.sheprd().contains(pair), "{}", host.sheprd());
+    // For this computer a missing theme is still an error.
+    let own = Config {
+        theme: "Only There".into(),
+        ..Config::default()
+    };
+    assert!(matches!(
+        own.validate_theme(),
+        Err(crate::Error::Settings(
+            crate::config::Error::ThemeNotFound { .. }
+        ))
+    ));
+}
+
 /// Every row search offers for a host is on its page.
 #[gpui::test]
 fn search_lists_only_rows_a_host_has(cx: &mut TestAppContext) {

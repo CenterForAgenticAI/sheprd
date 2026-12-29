@@ -247,7 +247,13 @@ pub(super) fn resolve(
     if let Some(theme) = Theme::builtin(name) {
         return Ok(theme);
     }
-    let path = theme_file(name, directories)?;
+    let path = theme_file(name, directories).map_err(|error| match error {
+        // Its own theme folders are out of sight, so it may well have it.
+        crate::Error::Settings(Error::ThemeNotFound { .. }) if super::elsewhere::active() => {
+            Error::ThemeOnHost.into()
+        }
+        error => error,
+    })?;
     let text = read_theme(&path).map_err(|error| crate::Error::from(error).at_path(&path))?;
     Theme::parse_ghostty(&text).map_err(|error| error.at_path(&path))
 }
