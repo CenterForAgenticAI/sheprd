@@ -81,6 +81,8 @@ pub(super) struct HostSettings {
     pushing: bool,
     /// Something was saved since that push read the copy.
     push_again: bool,
+    /// Display text of why the last push failed, until the copy was put back.
+    failure: Option<String>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -106,6 +108,7 @@ impl HostSettings {
             ui,
             pushing: false,
             push_again: false,
+            failure: None,
             cancel: Arc::default(),
         }
     }
@@ -353,6 +356,9 @@ impl SettingsWindow {
         let Some(host) = &mut self.host else {
             return;
         };
+        if host.failure.is_some() {
+            return self.recover_host(cx);
+        }
         let Some(mirror) = host.mirror() else {
             return;
         };
@@ -362,14 +368,8 @@ impl SettingsWindow {
         }
         host.pushing = true;
         host.push_again = false;
-        let theme = self.theme.clone();
         let retained = cx.entity();
-        let work = cx.background_executor().spawn(async move {
-            mirror.push().map_err(|error| {
-                let loaded = mirror.recover().and_then(|()| mirror.load(theme));
-                (error, loaded)
-            })
-        });
+        let work = cx.background_executor().spawn(async move { mirror.push() });
         cx.spawn(async move |_, cx| {
             let result = work.await;
             retained.update(cx, |this, cx| this.pushed(result, cx));
@@ -378,11 +378,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn pushed(
-        &mut self,
-        result: Result<mirror::Sent, (crate::Error, crate::Result<Loaded>)>,
-        cx: &mut Context<Self>,
-    ) {
+    fn pushed(&mut self, result: crate::Result<mirror::Sent>, cx: &mut Context<Self>) {
         let Some(host) = &mut self.host else {
             return;
         };
@@ -398,13 +394,12 @@ impl SettingsWindow {
                     return self.push_to_host(cx);
                 }
             }
-            Err((error, loaded)) => {
+            Err(error) => {
                 // The person sees why before the window goes.
                 self.closing = None;
                 self.next = None;
                 self.flushing = false;
-                self.apply_host_loaded(loaded, cx);
-                self.error = Some(match error {
+                let failure = match error {
                     // The host's version is shown now, so there is nothing
                     // left to reload.
                     crate::Error::ConfigFile { source, .. }
@@ -420,10 +415,56 @@ impl SettingsWindow {
                         host = place.label,
                         error = explain(&error)
                     ),
-                });
+                };
+                self.error = Some(failure.clone());
+                if let Some(host) = &mut self.host {
+                    host.failure = Some(failure);
+                }
+                self.recover_host(cx);
             }
         }
         self.finish_close(cx);
+        cx.notify();
+    }
+
+    /// Whether a push failed and the copy still holds what was not sent.
+    pub(super) fn push_failed(&self) -> bool {
+        self.host
+            .as_ref()
+            .is_some_and(|host| host.failure.is_some())
+    }
+
+    /// Puts the copy and the pages back to what the host has after a failed
+    /// push. Never beside a save, which could write its own version over that:
+    /// one still running calls this again when it is done.
+    fn recover_host(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let Some(mirror) = self.mirror() else {
+            return;
+        };
+        self.loading = true;
+        let theme = self.theme.clone();
+        let retained = cx.entity();
+        let work = cx.background_executor().spawn(async move {
+            mirror.recover()?;
+            mirror.load(theme)
+        });
+        cx.spawn(async move |_, cx| {
+            let loaded = work.await;
+            retained.update(cx, |this, cx| {
+                this.loading = false;
+                if this.quitting {
+                    return;
+                }
+                let failure = this.host.as_mut().and_then(|host| host.failure.take());
+                this.apply_host_loaded(loaded, cx);
+                this.error = failure.or(this.error.take());
+                this.finish_close(cx);
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -472,10 +513,26 @@ impl SettingsWindow {
         }
     }
 
+    /// Opens the picker, keeping the places it lists: hosts can come and go
+    /// before one is picked.
+    pub(super) fn open_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let places = self.places(cx);
+        let shown = self.place();
+        let selected = places
+            .iter()
+            .position(|place| place.same(&shown))
+            .unwrap_or(0);
+        let options = places.iter().map(place_name).collect();
+        self.places_listed = places;
+        self.open_dropdown(DropdownField::Place, options, selected, window, cx);
+    }
+
+    /// Goes to the place the open picker lists at `index`.
     pub(super) fn pick_place(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.dropdown = None;
         window.focus(&self.focus, cx);
-        if let Some(place) = self.places(cx).into_iter().nth(index) {
+        let listed = std::mem::take(&mut self.places_listed);
+        if let Some(place) = listed.into_iter().nth(index) {
             self.request_place(place, self.section, window, cx);
         }
         cx.notify();
@@ -524,12 +581,11 @@ impl SettingsWindow {
             return None;
         }
         let shown = self.place();
-        let selected = places
+        let current = places
             .iter()
-            .position(|place| place.same(&shown))
-            .unwrap_or(0);
-        let options: Vec<SharedString> = places.iter().map(place_name).collect();
-        let current = options.get(selected).cloned().unwrap_or_default();
+            .find(|place| place.same(&shown))
+            .map(place_name)
+            .unwrap_or_default();
         let view = cx.entity().downgrade();
         let (opener, picker, dismisser) = (view.clone(), view.clone(), view);
         Some(
@@ -555,10 +611,7 @@ impl SettingsWindow {
                         !self.quitting && self.closing.is_none(),
                         self.dropdown.as_ref().filter(|open| open.field == FIELD),
                         move |window, cx| {
-                            let options = options.clone();
-                            let _ = opener.update(cx, |this, cx| {
-                                this.open_dropdown(FIELD, options, selected, window, cx)
-                            });
+                            let _ = opener.update(cx, |this, cx| this.open_places(window, cx));
                         },
                         move |index, window, cx| {
                             let _ =

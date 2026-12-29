@@ -58,6 +58,9 @@ impl Default for Known {
     }
 }
 
+/// What the host had, and the text to replace it with.
+type Unsent = (Option<String>, String);
+
 /// What a push sent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::settings_window) struct Sent {
@@ -69,7 +72,12 @@ pub(in crate::settings_window) struct Sent {
 pub(in crate::settings_window) struct Mirror {
     io: HostIo,
     files: Files,
+    /// Also guards the copy itself, so hold it for local work only: every
+    /// save and load waits for it.
     known: Mutex<Known>,
+    /// Held while talking to the host, so one push or reread runs at a time.
+    /// Taken before `known`.
+    wire: Mutex<()>,
     cancel: Arc<AtomicBool>,
     /// Deletes the copy, which may hold private settings, when dropped.
     _dir: tempfile::TempDir,
@@ -117,6 +125,7 @@ impl Mirror {
                 herdr: daemon.join("config.toml"),
             },
             known: Mutex::default(),
+            wire: Mutex::default(),
             cancel,
             _dir: dir,
         };
@@ -126,6 +135,7 @@ impl Mirror {
 
     /// Copies the host's files again, dropping what was not sent.
     pub(super) fn refresh(&self) -> crate::Result<()> {
+        let _wire = self.wire();
         let sheprd = (self.io.read)(HostFile::Sheprd, &self.cancel)?;
         let herdr = match (self.io.read)(HostFile::Herdr, &self.cancel) {
             Ok(text) => Ok(text),
@@ -134,8 +144,13 @@ impl Mirror {
             ) => Err(error.to_string()),
             Err(error) => return Err(error.into()),
         };
-        *self.known() = Known { sheprd, herdr };
-        self.revert()
+        let mut known = self.known();
+        *known = Known { sheprd, herdr };
+        self.revert(&known)
+    }
+
+    fn wire(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.wire.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn known(&self) -> std::sync::MutexGuard<'_, Known> {
@@ -147,8 +162,7 @@ impl Mirror {
     }
 
     /// Puts the copy back to what the host last had.
-    fn revert(&self) -> crate::Result<()> {
-        let known = self.known();
+    fn revert(&self, known: &Known) -> crate::Result<()> {
         place(&self.overrides(), known.sheprd.as_deref())?;
         place(
             &self.files.herdr,
@@ -159,7 +173,7 @@ impl Mirror {
     /// After a push failed: shows what the host has now, or, when it cannot
     /// be reached, what it last had.
     pub(super) fn recover(&self) -> crate::Result<()> {
-        self.refresh().or_else(|_| self.revert())
+        self.refresh().or_else(|_| self.revert(&self.known()))
     }
 
     /// `text`, an error, without the copy's own path: the files it names are
@@ -175,16 +189,19 @@ impl Mirror {
 
     /// Runs `edit` with the copy as the settings files.
     pub(in crate::settings_window) fn edit<T>(&self, edit: impl FnOnce() -> T) -> T {
+        let _copy = self.known();
         self.files.with(edit)
     }
 
     /// Loads the copy. `theme` is this window's own, which another host's
     /// settings never change.
     pub(in crate::settings_window) fn load(&self, theme: Theme) -> crate::Result<Loaded> {
-        let unreadable = self.known().herdr.as_ref().err().cloned();
+        let known = self.known();
+        let unreadable = known.herdr.as_ref().err().cloned();
         let (config, shared) = self
             .files
             .with(|| (Config::load(), herdr_settings::Settings::load()));
+        drop(known);
         let (shared, error) = match (unreadable, shared) {
             (Some(error), _) => (None, Some(fl!("settings-error-load-herdr", error = error))),
             (None, Ok(shared)) => (Some(shared), None),
@@ -206,33 +223,38 @@ impl Mirror {
 
     /// Sends the files that differ from what the host has. Loading writes a
     /// first launch's overrides for a host without any; those stay here until
-    /// something else changes.
+    /// something else changes. The copy can be changed again meanwhile.
     pub(in crate::settings_window) fn push(&self) -> crate::Result<Sent> {
-        let mut sent = Sent::default();
-        let mut known = self.known();
-        let overrides = settings_files::read(&self.overrides())?;
-        let seeded =
-            known.sheprd.is_none() && overrides.as_deref() == Some(settings_files::OVERRIDES_SEED);
-        if let Some(text) = overrides
-            && !seeded
-            && known.sheprd.as_ref() != Some(&text)
-        {
-            (self.io.write)(
-                HostFile::Sheprd,
-                known.sheprd.as_deref(),
-                &text,
-                &self.cancel,
-            )?;
-            known.sheprd = Some(text);
+        let _wire = self.wire();
+        if let Some((before, text)) = self.unsent_sheprd()? {
+            (self.io.write)(HostFile::Sheprd, before.as_deref(), &text, &self.cancel)?;
+            self.known().sheprd = Some(text);
         }
-        if let Some(text) = settings_files::read(&self.files.herdr)?
-            && let Ok(before) = &known.herdr
-            && before.as_ref() != Some(&text)
-        {
+        let mut sent = Sent::default();
+        if let Some((before, text)) = self.unsent_herdr()? {
             (self.io.write)(HostFile::Herdr, before.as_deref(), &text, &self.cancel)?;
-            known.herdr = Ok(Some(text));
+            self.known().herdr = Ok(Some(text));
             sent.herdr = true;
         }
         Ok(sent)
+    }
+
+    fn unsent_sheprd(&self) -> crate::Result<Option<Unsent>> {
+        let known = self.known();
+        let Some(text) = settings_files::read(&self.overrides())? else {
+            return Ok(None);
+        };
+        let seeded = known.sheprd.is_none() && text == settings_files::OVERRIDES_SEED;
+        let changed = !seeded && known.sheprd.as_ref() != Some(&text);
+        Ok(changed.then(|| (known.sheprd.clone(), text)))
+    }
+
+    fn unsent_herdr(&self) -> crate::Result<Option<Unsent>> {
+        let known = self.known();
+        let (Some(text), Ok(before)) = (settings_files::read(&self.files.herdr)?, &known.herdr)
+        else {
+            return Ok(None);
+        };
+        Ok((before.as_ref() != Some(&text)).then(|| (before.clone(), text)))
     }
 }

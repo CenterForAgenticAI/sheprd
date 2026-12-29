@@ -510,7 +510,7 @@ impl SettingsWindow {
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 this.finish_external_mcp_save(saved.is_ok(), cx);
                 this.apply_loaded(loaded, cx);
-                if saved.is_ok() {
+                if saved.is_ok() || this.push_failed() {
                     this.push_to_host(cx);
                 }
                 if sidebar_saved {

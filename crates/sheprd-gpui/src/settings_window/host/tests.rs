@@ -17,6 +17,8 @@ struct Files {
     unreachable: bool,
     linked_herdr: bool,
     writes: usize,
+    /// Runs once, while the next write is on its way.
+    during_write: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// A host whose files need no SSH, with the compare-and-swap of the real one.
@@ -47,6 +49,10 @@ impl Fake {
                 }
             }),
             write: Arc::new(move |file, expected, text, _| {
+                let during = writer.files().during_write.take();
+                if let Some(during) = during {
+                    during();
+                }
                 let mut files = writer.files();
                 if files.unreachable {
                     return Err(Error::RemoteOutdated);
@@ -293,6 +299,7 @@ fn the_picker_switches_places_after_saving(cx: &mut TestAppContext) {
             assert!(places[1].same(&linux()));
             view.select_section(Section::Sidebar, window, cx);
             view.save_preference(Preference::SmoothScroll(false), cx);
+            view.open_places(window, cx);
             view.pick_place(0, window, cx);
             assert!(view.place().same(&linux()), "it saves first");
         })
@@ -482,6 +489,96 @@ fn the_cli_opens_a_hosts_settings(cx: &mut TestAppContext) {
         .read_with(cx, |view, _| {
             assert!(view.place().same(&linux()));
             assert_eq!(view.section, Section::Sidebar);
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_change_made_while_another_is_sent_does_not_wait_for_it() {
+    let host = Fake::default();
+    let mirror = Arc::new(host.mirror());
+    mirror
+        .edit(|| Config::save_preference(Preference::SmoothScroll(false)))
+        .unwrap();
+    let (finished, second) = std::sync::mpsc::channel();
+    let copy = mirror.clone();
+    host.files().during_write = Some(Box::new(move || {
+        let worker = std::thread::spawn(move || {
+            copy.edit(|| Config::save_preference(Preference::AutoPull(true)))
+                .unwrap();
+            finished.send(load(&copy).config.auto_pull).unwrap();
+        });
+        // Bounded, so a save that waits for the push fails instead of hanging.
+        let saved = second.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(saved, Ok(true));
+        worker.join().unwrap();
+    }));
+    mirror.push().unwrap();
+    assert!(!host.sheprd().contains("auto_pull"));
+    mirror.push().unwrap();
+    assert!(host.sheprd().contains("smooth_scroll = false"));
+    assert!(host.sheprd().contains("auto_pull = true"));
+}
+
+#[gpui::test]
+fn a_failed_send_waits_for_a_running_save_then_drops_both(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    let main = main_window(&host, cx);
+    let handle = open_linux(&main, cx);
+    host.files().sheprd = Some("auto_pull = true\n".into());
+    handle
+        .update(cx, |view, _, cx| {
+            view.save_preference(Preference::SmoothScroll(false), cx);
+            assert!(view.saving);
+            // As when an earlier push fails while this save still runs.
+            view.pushed(Err(Error::RemoteOutdated.into()), cx);
+            assert!(view.push_failed() && !view.loading);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .read_with(cx, |view, _| {
+            assert!(view.config.auto_pull && view.config.smooth_scroll);
+            assert!(view.error.is_some(), "the save must not hide why");
+            assert!(!view.push_failed() && !view.busy());
+        })
+        .unwrap();
+    assert_eq!(host.sheprd(), "auto_pull = true\n");
+}
+
+#[gpui::test]
+fn the_picker_opens_the_host_it_listed(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    let main = main_window(&host, cx);
+    main.update(cx, |view, _| {
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:fedcba9876543210fedcba9876543210".into(),
+            "second".into(),
+            sheprd_client::ConnectTarget::Ssh {
+                target: "penso@second".into(),
+                session: "default".into(),
+            },
+            true,
+        ));
+    });
+    cx.update(|cx| open(main.downgrade(), cx));
+    let handle = settings(cx);
+    handle
+        .update(cx, |view, window, cx| view.open_places(window, cx))
+        .unwrap();
+    // The host above it goes while the list is open.
+    main.update(cx, |view, cx| {
+        view.endpoints.retain(|endpoint| endpoint.id != SSH);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, window, cx| view.pick_place(2, window, cx))
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .read_with(cx, |view, _| {
+            assert!(matches!(view.place(), Place::Host(host) if host.label == "second"));
         })
         .unwrap();
 }

@@ -105,6 +105,8 @@ struct SettingsWindow {
     host: Option<host::HostSettings>,
     /// The places the picker last listed.
     places_seen: Vec<Place>,
+    /// What the open picker lists, in its order.
+    places_listed: Vec<Place>,
     /// What to show instead of closing, once `closing` has saved.
     next: Option<(Place, Section)>,
     _guidance: Option<Subscription>,
@@ -300,6 +302,7 @@ impl SettingsWindow {
             caption: Default::default(),
             host: None,
             places_seen: Vec::new(),
+            places_listed: Vec::new(),
             next: None,
             _guidance: None,
             loaded_config: config.clone(),
