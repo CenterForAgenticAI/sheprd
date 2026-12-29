@@ -19,8 +19,18 @@ pub(crate) struct Standing {
     pub checks: Option<Checks>,
     pub conflicting: bool,
     pub decision: Option<String>,
+    /// Review conversations nobody resolved.
+    pub unresolved: usize,
     /// The confidence a review bot last gave, of 5.
     pub score: Option<u8>,
+}
+
+/// One that was merged or closed, which ends its watch.
+#[derive(Clone, Debug)]
+pub(crate) struct Ended {
+    pub standing: Standing,
+    /// Whether a look found it open before.
+    pub seen: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -51,6 +61,7 @@ impl Standing {
             checks: last.map(checks),
             conflicting: last.is_some_and(|last| last.conflicting),
             decision: last.and_then(|last| last.decision.clone()),
+            unresolved: last.map_or(0, |last| last.unresolved),
             score: last.and_then(score),
         }
     }

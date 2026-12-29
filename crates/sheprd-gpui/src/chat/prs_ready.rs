@@ -7,7 +7,10 @@
 use super::chats::ChatPane;
 use crate::{SheprdWindow, i18n::Localize};
 use gpui::Context;
-use sheprd_chat_protocol::{Command, CommandId, PullRequest, Queued, prs_ready::State};
+use sheprd_chat_protocol::{
+    Command, CommandId, PullRequest, Queued, RailAction, RailComponent,
+    prs_ready::{PANEL_ID, State},
+};
 use sheprd_remote_control::control::shortcuts::prs_ready;
 use std::time::{Duration, Instant};
 
@@ -15,11 +18,13 @@ use std::time::{Duration, Instant};
 const CONFIRM: Duration = Duration::from_secs(10);
 
 /// What the person asked, and what the panel showed then.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Asked {
     at: Instant,
     id: CommandId,
     state: State,
+    /// The pull requests asked for.
+    urls: Vec<String>,
     was: Option<State>,
 }
 
@@ -27,10 +32,27 @@ impl Asked {
     /// How far it is, given the panel `shows` this and whether the program
     /// `refused`: what was asked until the panel moves on or it is clear it
     /// will not.
-    fn or(self, shows: Option<State>, refused: bool, now: Instant) -> Option<State> {
-        let waits = shows == self.was && !refused && now.duration_since(self.at) < CONFIRM;
-        if waits { Some(self.state) } else { shows }
+    fn or(&self, shows: Option<State>, refused: bool, now: Instant) -> Option<State> {
+        if self.waits(shows, refused, now) {
+            Some(self.state)
+        } else {
+            shows
+        }
     }
+
+    fn waits(&self, shows: Option<State>, refused: bool, now: Instant) -> bool {
+        shows == self.was && !refused && now.duration_since(self.at) < CONFIRM
+    }
+}
+
+/// Whether `part` of the panel is about the pull request at `url`.
+pub(super) fn lists(part: &RailComponent, url: &str) -> bool {
+    let RailComponent::List { items, .. } = part else {
+        return false;
+    };
+    items.first().is_some_and(|item| {
+        matches!(&item.action, Some(RailAction::OpenUrl { url: of }) if of.eq_ignore_ascii_case(url))
+    })
 }
 
 /// The prompts of `queued` that would start it, still to be withdrawn.
@@ -46,10 +68,25 @@ impl ChatPane {
     /// How far getting its pull requests ready is.
     pub(super) fn prs_ready(&self, now: Instant) -> Option<State> {
         let shows = State::of(&self.session.transcript().rail_panels);
-        match self.rail_state.prs_ready {
+        match &self.rail_state.prs_ready {
             Some(asked) => asked.or(shows, self.session.refused(asked.id), now),
             None => shows,
         }
+    }
+
+    /// Whether that work is about the pull request at `url`: its panel lists
+    /// it, or the person just asked for it.
+    pub(super) fn prs_ready_covers(&self, url: &str, now: Instant) -> bool {
+        let panels = &self.session.transcript().rail_panels;
+        let panel = panels.iter().find(|panel| panel.id == PANEL_ID);
+        panel.is_some_and(|panel| panel.body.iter().any(|part| lists(part, url)))
+            || self.rail_state.prs_ready.as_ref().is_some_and(|asked| {
+                asked
+                    .urls
+                    .iter()
+                    .any(|asked| asked.eq_ignore_ascii_case(url))
+                    && asked.waits(State::of(panels), self.session.refused(asked.id), now)
+            })
     }
 }
 
@@ -66,11 +103,15 @@ impl SheprdWindow {
             return false;
         };
         let was = State::of(&pane.session.transcript().rail_panels);
-        let sent = pane.send(Command::SetPrsReady { state, urls });
+        let sent = pane.send(Command::SetPrsReady {
+            state,
+            urls: urls.clone(),
+        });
         pane.rail_state.prs_ready = sent.as_ref().ok().map(|id| Asked {
             at: Instant::now(),
             id: *id,
             state,
+            urls,
             was,
         });
         pane.error = sent.err().map(|error| error.localize());
@@ -105,6 +146,14 @@ impl SheprdWindow {
         let transcript = pane.session.transcript();
         let unsent = unsent(&transcript.queued);
         let cancels = prs_ready::holds_turn(transcript);
+        // The turn goes on with what else the person asked for, so it hears
+        // now. Without steering this would stop it, so it hears after it.
+        let steers = !cancels
+            && transcript.turn.is_some()
+            && transcript
+                .session
+                .as_ref()
+                .is_some_and(|session| session.can_steer);
         // One that never reached the agent leaves it nothing to forget.
         let heard = unsent.is_empty() || cancels;
         for id in unsent {
@@ -113,8 +162,11 @@ impl SheprdWindow {
         if cancels {
             self.chat_send(pane_id, Command::Cancel, cx);
         }
-        if heard {
-            self.send_rail_prompt(pane_id, prs_ready::STOPPED, cx);
+        if heard
+            && let Some(id) = self.send_rail_prompt(pane_id, prs_ready::STOPPED, cx)
+            && steers
+        {
+            self.chat_send(pane_id, Command::SendNow { id }, cx);
         }
     }
 }
@@ -130,6 +182,7 @@ mod tests {
             at,
             id: CommandId::random(),
             state: State::On,
+            urls: Vec::new(),
             was: None,
         };
         assert_eq!(asked.or(None, false, at), Some(State::On));

@@ -35,7 +35,7 @@ impl<R: FnMut(Update)> Session<R> {
     pub(super) fn watch_pull_request(&mut self, url: &str, each: bool) -> Result<(), Rejection> {
         let pull = PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest)?;
         // A watch nobody can see listed is not started.
-        if !self.watch_panel_fits() {
+        if !self.rail_panels_fit(&[PANEL_ID]) {
             return Err(Rejection::TooManyRailPanels);
         }
         let now = Instant::now();
@@ -52,7 +52,7 @@ impl<R: FnMut(Update)> Session<R> {
         below: u8,
         seconds: u32,
     ) -> Result<(), Rejection> {
-        if !self.watch_panel_fits() {
+        if !self.rail_panels_fit(&[PANEL_ID]) {
             return Err(Rejection::TooManyRailPanels);
         }
         let now = Instant::now();
@@ -71,7 +71,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// Waits for `free_gb` gigabytes to be free where the chat works, as
     /// `sheprd chat watch disk` asks.
     pub(super) fn watch_disk(&mut self, free_gb: u32) -> Result<(), Rejection> {
-        if !self.watch_panel_fits() {
+        if !self.rail_panels_fit(&[PANEL_ID]) {
             return Err(Rejection::TooManyRailPanels);
         }
         let now = Instant::now();
@@ -103,6 +103,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.watches.stop(url.as_deref());
         self.show_watches();
+        self.show_prs_ready();
         Ok(())
     }
 
@@ -115,7 +116,7 @@ impl<R: FnMut(Update)> Session<R> {
                 PullRequestAction::Created | PullRequestAction::Pushed
             )
         });
-        if touched && self.watch_panel_fits() {
+        if touched && self.rail_panels_fit(&[PANEL_ID]) {
             self.watches.arm(pull, Instant::now());
         } else if pull.actions.contains(&PullRequestAction::Commented) {
             self.watches.expect_review(pull, Instant::now());
@@ -170,13 +171,6 @@ impl<R: FnMut(Update)> Session<R> {
             // A chat that ended or was settled has nobody to wake.
             Err(_) => {}
         }
-    }
-
-    /// Whether the rail lists the watches or has room to.
-    fn watch_panel_fits(&self) -> bool {
-        let panels = &self.transcript.rail_panels;
-        panels.len() < sheprd_chat_protocol::MAX_RAIL_PANELS
-            || panels.iter().any(|known| known.id == PANEL_ID)
     }
 
     /// Lists the watches in the rail, or removes the panel once none is

@@ -367,6 +367,8 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
                  "state": "WHATEVER you like"}]},
             "reviewThreads": {"nodes": [{"id": "t1", "comments": {
                 "totalCount": 2, "nodes": [{"author": {"__typename": "User", "login": "me"}}]}}]},
+            "conversations": {"nodes": [
+                {"isResolved": false}, {"isResolved": true}, {"isResolved": false}, null]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {
                 "pageInfo": {"hasNextPage": false},
                 "nodes": [
@@ -394,6 +396,7 @@ fn parses_an_answer_into_fixed_words_and_the_repositorys_own_links() {
         comments: notes(2, &[PullAuthor::Own]),
     };
     assert_eq!(snapshot.threads, [thread]);
+    assert_eq!(snapshot.unresolved, 2);
     let ids: Vec<_> = snapshot.checks.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["run:7", "run:8", "status:deploy"]);
     assert_eq!(snapshot.checks[0].outcome, Outcome::Failed("failed"));

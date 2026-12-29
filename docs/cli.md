@@ -2041,8 +2041,17 @@ whichever agent runs it. The chat program redraws it as it watches the pull
 requests, without a turn of the agent's. A pull request the agent opens
 meanwhile joins it.
 
+It watches up to 16 pull requests: each `URL` first, then the newest of the
+chat's own. Without room for every `URL`, or for its panels in the sidebar, the
+command fails and changes nothing. A `URL` already merged or closed shows as
+such; the chat's own that were over before are left out.
+
+Stopping it, or removing its panel, stops watching the pull requests and takes
+news about them that still waits in the queue back out. It also shows
+**Stopped** once nothing is watched any more, such as after a day without a push.
+
 A pull request counts as ready when all its checks passed, it has no conflicts,
-nobody requested changes, and a review bot that scores it gave 5/5. The score
+nobody requested changes, no review conversation is open, and a review bot that scores it gave 5/5. The score
 is the last one given, which may be for an earlier commit. One that only needs
 a person's approval counts as ready, and says so.
 

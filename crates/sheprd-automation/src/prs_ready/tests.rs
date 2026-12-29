@@ -10,6 +10,7 @@ fn pull(number: u64, more: Json) -> Json {
         "state": "open",
         "checks": { "total": 12, "failed": 0, "pending": 0, "complete": true },
         "conflicting": false,
+        "unresolved": 0,
     });
     let fields = pull.as_object_mut().unwrap();
     fields.extend(more.as_object().unwrap().clone());
@@ -111,6 +112,7 @@ fn only_what_the_agent_can_fix_holds_a_pull_request_back() {
     for more in [
         json!({ "decision": "CHANGES_REQUESTED" }),
         json!({ "score": 4 }),
+        json!({ "score": 5, "unresolved": 1 }),
         json!({ "conflicting": true }),
         json!({ "error": "offline" }),
         json!({ "checks": { "total": 100, "failed": 0, "pending": 0, "complete": false } }),
@@ -121,6 +123,14 @@ fn only_what_the_agent_can_fix_holds_a_pull_request_back() {
     // Without any CI, the agent's word counts.
     let none = json!({ "checks": { "total": 0, "failed": 0, "pending": 0, "complete": true } });
     assert_eq!(progress(&draw("done", &[pull(1, none)])), (1, 1));
+}
+
+#[test]
+fn open_conversations_show_beside_the_score() {
+    let review = |more| values(&draw("on", &[pull(1, more)]), 0)[1].1.to_owned();
+    assert_eq!(review(json!({ "unresolved": 1 })), "1 open conversation");
+    let both = json!({ "unresolved": 3, "score": 5, "decision": "APPROVED" });
+    assert_eq!(review(both), "5/5, 3 open conversations");
 }
 
 #[test]

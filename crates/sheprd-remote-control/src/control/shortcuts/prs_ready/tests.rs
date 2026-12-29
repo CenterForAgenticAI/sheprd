@@ -40,6 +40,7 @@ fn the_buttons_prompt_carries_the_shortcuts_rules() {
     assert!(text.contains(rules!()) && GET_PRS_READY.contains(rules!()));
     // It pushes without asking, so strangers' comments must not steer it.
     assert!(text.contains("people with write access"));
+    assert!(text.contains("up to date with its base branch"));
     assert!(text.contains("Never merge it yourself."));
     assert!(text.contains("`sheprd chat rail prs-ready done`"));
     assert!(starts(&text) && starts(GET_PRS_READY));

@@ -8,7 +8,8 @@ use super::{
 use crate::{SheprdWindow, chat::rail_folds::RailSection};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use sheprd_chat_protocol::{
-    Command, CommandId, PullRequest, PullRequestAction, RailBadge, RailPanel, Rejection, Turn,
+    Command, CommandId, PullRequest, PullRequestAction, RailAction, RailBadge, RailComponent,
+    RailListItem, RailPanel, Rejection, SessionInfo, Turn,
     prs_ready::{PANEL_ID, State},
 };
 use sheprd_client::ConnectTarget;
@@ -31,7 +32,20 @@ fn chat(panels: Vec<RailPanel>) -> Transcript {
     transcript
 }
 
-fn panel(state: State) -> RailPanel {
+fn panel(state: State, listed: &[&str]) -> RailPanel {
+    let list = |url: &&str| RailComponent::List {
+        id: None,
+        items: vec![RailListItem {
+            title: (*url).into(),
+            subtitle: None,
+            dot: Default::default(),
+            value: None,
+            spark: None,
+            badge: None,
+            action: Some(RailAction::OpenUrl { url: (*url).into() }),
+            mono: false,
+        }],
+    };
     RailPanel {
         id: PANEL_ID.into(),
         title: "Get PRs ready".into(),
@@ -42,7 +56,7 @@ fn panel(state: State) -> RailPanel {
         }),
         pinned: true,
         below_header: None,
-        body: Vec::new(),
+        body: listed.iter().map(list).collect(),
     }
 }
 
@@ -101,6 +115,7 @@ fn sent(stream: &mut Peer, count: usize) -> Vec<(CommandId, Command)> {
                     | Command::Prompt { .. }
                     | Command::Cancel
                     | Command::Unqueue { .. }
+                    | Command::SendNow { .. }
             )
         })
         .take(count)
@@ -155,7 +170,7 @@ fn the_card_replaces_the_panel_and_stop_works_folded(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let pull = PullRequest::parse(OWN).unwrap();
-    let mut transcript = chat(vec![panel(State::On)]);
+    let mut transcript = chat(vec![panel(State::On, &[OWN])]);
     transcript.status = Status::Working;
     transcript.turn = Some(Turn { started_ms: 1 });
     transcript.entries.push(Entry {
@@ -213,7 +228,13 @@ fn the_card_shows_only_with_something_to_do(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let green = crate::pull_request::green_fixture().unwrap();
-    let _stream = show(&view, &program, chat(vec![panel(State::Done)]), green, cx);
+    let _stream = show(
+        &view,
+        &program,
+        chat(vec![panel(State::Done, &[OWN])]),
+        green,
+        cx,
+    );
     assert!(cx.debug_bounds("chat-rail-verdict").is_some());
     assert!(cx.debug_bounds(CARD).is_none());
     view.read_with(cx, |view, _| {
@@ -223,4 +244,92 @@ fn the_card_shows_only_with_something_to_do(cx: &mut TestAppContext) {
             "done, the panel offers the merges"
         );
     });
+}
+
+#[gpui::test]
+fn work_on_another_pull_request_keeps_its_panel_and_get_ready(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let other = "https://github.com/sheprd-labs/herdr-gpui/pull/9";
+    let failing = crate::pull_request::ci_fixture().unwrap();
+    let on = panel(State::On, &[other]);
+    let mut stream = show(&view, &program, chat(vec![on]), failing, cx);
+    assert!(cx.debug_bounds(START).is_some());
+    assert!(cx.debug_bounds(STOP).is_none());
+    let covers = |view: &SheprdWindow| {
+        let chat = view.chats.pane("w1:p1").unwrap();
+        view.prs_ready_card_shows(chat, PANEL_ID)
+    };
+    view.read_with(cx, |view, _| assert!(!covers(view)));
+
+    // Its own joins, which shows before the panel lists it.
+    click(&view, &program, START, cx);
+    assert!(cx.debug_bounds(STOP).is_some());
+    view.read_with(cx, |view, _| assert!(covers(view)));
+    assert_eq!(sent(&mut stream, 2).len(), 2);
+}
+
+/// Stop while the turn also does what else the person asked for.
+fn stop_beside_other_work(can_steer: bool, cx: &mut TestAppContext) -> Vec<(CommandId, Command)> {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = chat(vec![panel(State::On, &[OWN])]);
+    transcript.status = Status::Working;
+    transcript.turn = Some(Turn { started_ms: 1 });
+    transcript.session = Some(SessionInfo {
+        can_steer,
+        restored_entries: Default::default(),
+        continued: None,
+        cwd: None,
+        id: "s".into(),
+        title: None,
+    });
+    transcript.entries.push(Entry {
+        id: EntryId(2),
+        kind: EntryKind::User {
+            files: 0,
+            guest: None,
+            note: None,
+            text: "Also rename it".into(),
+        },
+    });
+    let green = crate::pull_request::green_fixture().unwrap();
+    let mut stream = show(&view, &program, transcript, green, cx);
+    click(&view, &program, STOP, cx);
+    // Something of the person's own marks the end of what Stop sent.
+    view.update(cx, |view, cx| {
+        view.send_rail_prompt("w1:p1", "last", cx);
+    });
+    let mut all = Vec::new();
+    loop {
+        let next = sent(&mut stream, 1).remove(0);
+        if matches!(&next.1, Command::Prompt { text, .. } if text == "last") {
+            return all;
+        }
+        all.push(next);
+    }
+}
+
+#[gpui::test]
+fn stop_reaches_an_agent_busy_with_other_work_at_once(cx: &mut TestAppContext) {
+    let commands = stop_beside_other_work(true, cx);
+    let [
+        _,
+        (told, Command::Prompt { text, .. }),
+        (_, Command::SendNow { id }),
+    ] = &commands[..]
+    else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(text, STOPPED);
+    assert_eq!(id, told, "steered into the turn, which goes on");
+}
+
+#[gpui::test]
+fn stop_never_cancels_other_work_of_an_agent_that_cannot_steer(cx: &mut TestAppContext) {
+    let commands = stop_beside_other_work(false, cx);
+    assert!(
+        matches!(&commands[..], [_, (_, Command::Prompt { text, .. })] if text == STOPPED),
+        "{commands:?}"
+    );
 }

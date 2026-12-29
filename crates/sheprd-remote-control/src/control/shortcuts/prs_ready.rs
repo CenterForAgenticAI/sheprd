@@ -38,7 +38,7 @@ const OPENING: &str = "Get this pull request ready to merge: ";
 pub fn prompt(pull: &PullRequest) -> String {
     format!(
         concat!(
-            "{opening}{url}. It is ready when its latest commit has no conflicts, CI passes, and review feedback is handled.\n\n\
+            "{opening}{url}. It is ready when its latest commit has no conflicts, CI passes, review feedback is handled, and it is up to date with its base branch if the repository requires that.\n\n\
 Sheprd watches it and shows its own \"Get PRs ready\" panel, which updates itself: never build or edit one for this. Fix what is already open:\n",
             rules!(),
             "Never merge it yourself. Once it is ready, or was merged or closed meanwhile, run `sheprd chat rail prs-ready done`, which stops watching it, and summarize what you did."

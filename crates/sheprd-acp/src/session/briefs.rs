@@ -2,6 +2,7 @@
 //! chat was started with, and on a continued session the replayed prompts
 //! whose text matches one kept for it.
 
+mod gathered;
 mod message;
 mod workers;
 
@@ -37,6 +38,8 @@ pub(super) struct Briefs {
     task: Option<String>,
     /// The queued prompt that holds this chat's own workers' reports.
     reports: Option<CommandId>,
+    /// What the queued prompts that wake this chat were gathered from.
+    gathered: Vec<gathered::Part>,
 }
 
 impl Briefs {

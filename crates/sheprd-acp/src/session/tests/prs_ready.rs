@@ -9,7 +9,7 @@ use std::{
 use super::*;
 use crate::watch::{Check, CheckOutcome, Snapshot, Watches};
 use sheprd_chat_protocol::{
-    PullRequest, RailPanel,
+    MAX_RAIL_PANELS, PullRequest, PullRequestAction, RailPanel,
     prs_ready::{PANEL_ID, State},
     watch,
 };
@@ -143,6 +143,10 @@ fn no_agent_redraws_it_but_removing_it_turns_it_off() {
     );
     harness.session.tick(Instant::now());
     assert_eq!(panel(&harness), None);
+    assert!(
+        harness.session.watches.listed().is_empty(),
+        "nothing wakes the agent for them any more"
+    );
 }
 
 #[test]
@@ -154,4 +158,141 @@ fn a_bad_address_starts_nothing() {
     );
     assert_eq!(panel(&harness), None);
     assert!(harness.session.watches.listed().is_empty());
+}
+
+/// A pull request of the chat's that its agent opened.
+fn opened(number: u64) -> PullRequest {
+    let mut pull = PullRequest::parse(&format!("https://github.com/o/r/pull/{number}")).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    pull
+}
+
+#[test]
+fn a_rail_without_room_for_both_panels_starts_nothing() {
+    let mut harness = following(&Arc::new(Mutex::new(passed())));
+    set(&mut harness, State::Done, &[]);
+    let mut other =
+        sheprd_automation::prs_ready_panel(&json!({"state": "on", "pulls": []})).unwrap();
+    for index in 0..MAX_RAIL_PANELS - 1 {
+        other.id = format!("other-{index}");
+        let panel = Box::new(other.clone());
+        harness.command(1, Command::UpsertRailPanel { panel });
+    }
+    let full = Some(Rejection::TooManyRailPanels);
+    assert_eq!(set(&mut harness, State::On, &[URL]), full);
+    assert_eq!(panel(&harness), None);
+    assert!(harness.session.prs_ready.is_none());
+    assert!(harness.session.watches.listed().is_empty());
+}
+
+#[test]
+fn one_already_over_shows_only_when_asked_for() {
+    let mut merged = passed();
+    merged.state = crate::watch::PullState::Merged;
+    let mut harness = following(&Arc::new(Mutex::new(merged)));
+    harness.session.transcript.pull_requests = vec![opened(9)];
+    assert_eq!(set(&mut harness, State::On, &[URL]), None);
+    assert!(text(&harness).contains("o/r#9"));
+    until(&mut harness, Instant::now(), "Merged");
+    for _ in 0..400 {
+        if harness.session.watches.listed().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        harness.session.tick(Instant::now());
+    }
+    let shown = text(&harness);
+    assert!(shown.contains("o/r#3") && shown.contains("1 of 1 PRs ready"));
+    assert!(!shown.contains("o/r#9"), "{shown}");
+    assert_eq!(
+        State::of(&harness.transcript().rail_panels),
+        Some(State::On)
+    );
+}
+
+#[test]
+fn it_ends_when_nothing_is_watched_any_more() {
+    let mut harness = following(&Arc::new(Mutex::new(passed())));
+    set(&mut harness, State::On, &[URL]);
+    let now = Instant::now();
+    until(&mut harness, now, "1 of 1 PRs ready");
+    // A day without a push ends the watch.
+    harness
+        .session
+        .tick(now + Duration::from_secs(25 * 60 * 60));
+    let panels = &harness.transcript().rail_panels;
+    assert_eq!(State::of(panels), Some(State::Stopped));
+    assert!(text(&harness).contains("o/r#3"), "its last state stays");
+
+    let mut harness = following(&Arc::new(Mutex::new(passed())));
+    set(&mut harness, State::On, &[URL]);
+    harness.command(1, Command::UnwatchPullRequest { url: None });
+    let panels = &harness.transcript().rail_panels;
+    assert_eq!(State::of(panels), Some(State::Stopped));
+}
+
+#[test]
+fn past_the_limit_the_asked_and_the_newest_are_kept() {
+    let mut harness = following(&Arc::new(Mutex::new(passed())));
+    harness.session.transcript.pull_requests = (101..=120).map(opened).collect();
+    assert_eq!(set(&mut harness, State::On, &[URL]), None);
+    let listed = harness.session.watches.listed();
+    let numbers: Vec<_> = listed
+        .iter()
+        .map(|one| one.url.rsplit('/').next().unwrap())
+        .collect();
+    let newest = (106..=120).map(|number| number.to_string());
+    let expected: Vec<_> = std::iter::once("3".to_owned()).chain(newest).collect();
+    assert_eq!(numbers, expected);
+
+    let mut harness = following(&Arc::new(Mutex::new(passed())));
+    let urls: Vec<_> = (1..=watch::MAX_WATCHES as u64 + 1)
+        .map(|number| opened(number).url)
+        .collect();
+    let urls: Vec<_> = urls.iter().map(String::as_str).collect();
+    let refused = Some(Rejection::TooManyPullRequests);
+    assert_eq!(set(&mut harness, State::On, &urls), refused);
+    assert_eq!(panel(&harness), None);
+}
+
+#[test]
+fn stop_takes_queued_news_back_and_keeps_what_came_with_it() {
+    for (state, kept) in [(State::Stopped, false), (State::Done, true)] {
+        let mut harness = following(&Arc::new(Mutex::new(passed())));
+        set(&mut harness, State::On, &[URL]);
+        prompt(&mut harness, 0, "Something else");
+        let news = "o/r#3 (https://github.com/o/r/pull/3):\n- A check failed.";
+        let header = crate::watch::HEADER;
+        let wake = |harness: &mut Harness, header: &str, words: &str| {
+            let id = CommandId::random();
+            harness.session.wake_with(id, header, words, None).unwrap();
+        };
+        wake(&mut harness, header, news);
+        wake(&mut harness, "Reports:", "A worker is done.");
+        assert_eq!(harness.transcript().queued.len(), 1, "one prompt");
+        set(&mut harness, state, &[]);
+        let expected = if kept {
+            format!("{header}\n\n{news}\n\nA worker is done.")
+        } else {
+            "Reports:\n\nA worker is done.".to_owned()
+        };
+        assert_eq!(harness.transcript().queued[0].text, expected);
+    }
+
+    // One with nothing else in it goes, unless the person made it theirs.
+    for edited in [false, true] {
+        let mut harness = following(&Arc::new(Mutex::new(passed())));
+        set(&mut harness, State::On, &[URL]);
+        prompt(&mut harness, 0, "Something else");
+        let id = CommandId::random();
+        let header = crate::watch::HEADER;
+        harness.session.wake_with(id, header, "News", None).unwrap();
+        if edited {
+            harness.session.transcript.queued[0]
+                .text
+                .push_str(" and mine");
+        }
+        set(&mut harness, State::Stopped, &[]);
+        assert_eq!(harness.transcript().queued.len(), usize::from(edited));
+    }
 }

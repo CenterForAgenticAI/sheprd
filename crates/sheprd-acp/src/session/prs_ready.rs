@@ -6,46 +6,70 @@
 use sheprd_chat_protocol::{
     PullRequest, PullRequestAction, RailPanel, Rejection,
     prs_ready::{PANEL_ID, State},
-    watch::MAX_WATCHES,
+    watch::{self, MAX_WATCHES},
 };
 
 use super::{Session, Update};
-use crate::watch::Standing;
+use crate::watch::{Ended, Standing};
 
 /// The work of getting pull requests ready while it is on, and what its panel last showed.
 #[derive(Debug, Default)]
 pub(super) struct PrsReady {
     pulls: Vec<Standing>,
+    /// The addresses it was started with, listed even when already over.
+    asked: Vec<String>,
     panel: Option<RailPanel>,
+}
+
+/// What a look at the watches changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Followed {
+    Same,
+    Changed,
+    /// Nothing is watched any more although some are still open, as after a
+    /// day without a push: the panel would never change again.
+    Lost,
 }
 
 impl PrsReady {
     /// Takes where the `watched` pull requests stand and which have `ended`
-    /// since; whether anything changed. One no longer watched goes, unless
-    /// it was merged or closed.
-    fn follow(&mut self, watched: Vec<Standing>, ended: Vec<Standing>) -> bool {
-        let mut pulls = self.pulls.clone();
-        pulls.retain(|pull| {
-            !pull.open()
-                || [&watched, &ended]
-                    .into_iter()
-                    .flatten()
-                    .any(|new| new.url == pull.url)
-        });
-        for new in ended.into_iter().chain(watched) {
-            match pulls.iter_mut().find(|pull| pull.url == new.url) {
-                Some(pull) => *pull = new,
-                None => pulls.push(new),
+    /// since. One no longer watched goes, unless it was merged or closed.
+    fn follow(&mut self, watched: Vec<Standing>, ended: Vec<Ended>) -> Followed {
+        let before = self.pulls.clone();
+        for Ended { standing, seen } in ended {
+            // One the agent once worked on that was over before this started
+            // is no part of it.
+            if seen || self.asked.contains(&standing.url) {
+                self.put(standing);
+            } else {
+                self.pulls.retain(|pull| pull.url != standing.url);
             }
         }
-        // The oldest that ended make room for those still open.
-        while pulls.len() > MAX_WATCHES {
-            let at = pulls.iter().position(|pull| !pull.open()).unwrap_or(0);
-            pulls.remove(at);
+        if watched.is_empty() && self.pulls.iter().any(Standing::open) {
+            return Followed::Lost;
         }
-        let changed = pulls != self.pulls;
-        self.pulls = pulls;
-        changed
+        self.pulls
+            .retain(|pull| !pull.open() || watched.iter().any(|new| new.url == pull.url));
+        for new in watched {
+            self.put(new);
+        }
+        // The oldest that ended make room for those still open.
+        while self.pulls.len() > MAX_WATCHES {
+            let over = self.pulls.iter().position(|pull| !pull.open());
+            self.pulls.remove(over.unwrap_or(0));
+        }
+        if self.pulls == before {
+            Followed::Same
+        } else {
+            Followed::Changed
+        }
+    }
+
+    fn put(&mut self, new: Standing) {
+        match self.pulls.iter_mut().find(|pull| pull.url == new.url) {
+            Some(pull) => *pull = new,
+            None => self.pulls.push(new),
+        }
     }
 }
 
@@ -57,30 +81,65 @@ impl<R: FnMut(Update)> Session<R> {
         if state != State::On {
             return self.end_prs_ready(state);
         }
-        let mut pulls = urls
-            .iter()
-            .map(|url| PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest))
-            .collect::<Result<Vec<_>, _>>()?;
-        let worked_on = self.transcript.pull_requests.iter().filter(|pull| {
-            let did = |action| pull.actions.contains(&action);
-            (did(PullRequestAction::Created) || did(PullRequestAction::Pushed))
-                && !did(PullRequestAction::Merged)
-                && !did(PullRequestAction::Closed)
-        });
-        pulls.extend(worked_on.cloned());
-        // Shown first: a panel there is no room for starts nothing.
-        let mode = self.prs_ready.take().unwrap_or_default();
-        let panel = draw(State::On, &mode.pulls)?;
-        self.upsert_rail_panel(panel.clone())?;
-        self.prs_ready = Some(PrsReady {
-            panel: Some(panel),
-            ..mode
-        });
-        for pull in &pulls {
+        // All that can fail comes first, so a refusal changes nothing.
+        let (asked, own) = self.prs_to_ready(urls)?;
+        let empty = draw(State::On, &[])?;
+        let mode = self.prs_ready.get_or_insert_default();
+        mode.asked.retain(|url| self.watches.watching(url));
+        mode.asked.extend(asked.iter().map(|pull| pull.url.clone()));
+        mode.panel.get_or_insert(empty);
+        for pull in asked.iter().chain(&own) {
             self.watch_pull_request(&pull.url, false)?;
         }
         self.show_prs_ready();
         Ok(())
+    }
+
+    /// The pull requests at `urls`, and the agent's own besides them that
+    /// can be watched too, the newest if not all; refused without room for
+    /// the former or in the rail.
+    fn prs_to_ready(
+        &self,
+        urls: &[String],
+    ) -> Result<(Vec<PullRequest>, Vec<PullRequest>), Rejection> {
+        let mut asked: Vec<PullRequest> = Vec::new();
+        for url in urls {
+            let pull = PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest)?;
+            if !asked.iter().any(|known| known.url == pull.url) {
+                asked.push(pull);
+            }
+        }
+        let watching = |pull: &PullRequest| self.watches.watching(&pull.url);
+        let new = asked.iter().filter(|pull| !watching(pull)).count();
+        let mut free = self
+            .watches
+            .free()
+            .checked_sub(new)
+            .ok_or(Rejection::TooManyPullRequests)?;
+        let worked_on = self.transcript.pull_requests.iter().rev().filter(|pull| {
+            let did = |action| pull.actions.contains(&action);
+            (did(PullRequestAction::Created) || did(PullRequestAction::Pushed))
+                && !did(PullRequestAction::Merged)
+                && !did(PullRequestAction::Closed)
+                && !asked.iter().any(|known| known.url == pull.url)
+        });
+        let mut own = Vec::new();
+        for pull in worked_on {
+            if !watching(pull) {
+                if free == 0 {
+                    continue;
+                }
+                free -= 1;
+            }
+            own.push(pull.clone());
+        }
+        own.reverse();
+        let watches = !asked.is_empty() || !own.is_empty();
+        let panels = [PANEL_ID, watch::PANEL_ID];
+        if !self.rail_panels_fit(&panels[..1 + usize::from(watches)]) {
+            return Err(Rejection::TooManyRailPanels);
+        }
+        Ok((asked, own))
     }
 
     fn end_prs_ready(&mut self, state: State) -> Result<(), Rejection> {
@@ -91,10 +150,29 @@ impl<R: FnMut(Update)> Session<R> {
         if pulls.is_empty() && !shown.into_iter().any(|panel| panel.id == PANEL_ID) {
             return Ok(());
         }
+        self.leave_prs(state, &pulls)?;
+        self.upsert_rail_panel(draw(state, &pulls)?)
+    }
+
+    /// Stops the work without a word when its panel is removed, which else
+    /// its next change would bring back.
+    pub(super) fn drop_prs_ready(&mut self) -> Result<(), Rejection> {
+        match self.prs_ready.take() {
+            Some(mode) => self.leave_prs(State::Stopped, &mode.pulls),
+            None => Ok(()),
+        }
+    }
+
+    /// Stops watching `pulls`. Stopped by the person, their news still in
+    /// the queue must not start the agent on them again.
+    fn leave_prs(&mut self, state: State, pulls: &[Standing]) -> Result<(), Rejection> {
         for pull in pulls.iter().filter(|pull| pull.open()) {
             self.unwatch_pull_request(Some(&pull.url))?;
         }
-        self.upsert_rail_panel(draw(state, &pulls)?)
+        if state == State::Stopped {
+            self.withdraw_updates();
+        }
+        Ok(())
     }
 
     /// Draws the panel again when a pull request changed, or something else
@@ -104,10 +182,22 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(mode) = &mut self.prs_ready else {
             return;
         };
-        if mode.follow(self.watches.standings(), ended) {
-            // A layout that fails keeps the panel as it was.
-            if let Ok(panel) = draw(State::On, &mode.pulls) {
-                mode.panel = Some(panel);
+        match mode.follow(self.watches.standings(), ended) {
+            Followed::Same => {}
+            Followed::Changed => {
+                // A layout that fails keeps the panel as it was.
+                if let Ok(panel) = draw(State::On, &mode.pulls) {
+                    mode.panel = Some(panel);
+                }
+            }
+            Followed::Lost => {
+                let last = draw(State::Stopped, &mode.pulls);
+                self.prs_ready = None;
+                if let Ok(panel) = last {
+                    // Without room there is nothing to correct either.
+                    let _ = self.upsert_rail_panel(panel);
+                }
+                return;
             }
         }
         let shown = self.transcript.rail_panels.iter();

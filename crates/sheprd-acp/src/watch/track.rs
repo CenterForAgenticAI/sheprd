@@ -30,6 +30,8 @@ pub(crate) struct Snapshot {
     pub summaries: Vec<Summary>,
     /// The latest review threads, for replies on code lines.
     pub threads: Vec<Thread>,
+    /// How many of the last 100 review threads are not resolved.
+    pub unresolved: usize,
     /// The checks of the head commit.
     pub checks: Vec<Check>,
     /// Whether `checks` holds every one: false when there were more pages

@@ -14,7 +14,7 @@ mod standing;
 mod tests;
 mod track;
 
-pub(crate) use standing::Standing;
+pub(crate) use standing::{Ended, Standing};
 pub(crate) use track::Snapshot;
 #[cfg(test)]
 pub(crate) use track::{Check, Outcome as CheckOutcome, State as PullState};
@@ -84,8 +84,8 @@ pub(crate) struct Watches {
     muted: Vec<String>,
     sender: Sender<Answer>,
     answers: Receiver<Answer>,
-    /// Those merged or closed since [`Self::take_ended`], seen open before.
-    ended: Vec<Standing>,
+    /// Those merged or closed since [`Self::take_ended`].
+    ended: Vec<Ended>,
     /// What waits to wake the agent, with the address of its pull request.
     pending: Vec<(String, Event)>,
     due: Option<Instant>,
@@ -290,6 +290,16 @@ impl Watches {
         any
     }
 
+    /// Whether the pull request at `url` is watched.
+    pub(crate) fn watching(&self, url: &str) -> bool {
+        self.entries.iter().any(|watch| watch.pull.url == url)
+    }
+
+    /// How many more pull requests can be watched.
+    pub(crate) fn free(&self) -> usize {
+        MAX_WATCHES.saturating_sub(self.entries.len())
+    }
+
     fn find(&mut self, url: &str) -> Option<&mut Watch> {
         self.entries.iter_mut().find(|watch| watch.pull.url == url)
     }
@@ -419,9 +429,10 @@ impl Watches {
             };
         if ended {
             let watch = self.entries.remove(index);
-            if seen {
-                self.ended.push(Standing::of(&watch));
-            }
+            self.ended.push(Ended {
+                standing: Standing::of(&watch),
+                seen,
+            });
         }
         for event in events.into_iter().filter(|event| event.wakes(each)) {
             if event.urgent() {
@@ -487,7 +498,7 @@ impl Watches {
     }
 
     /// The pull requests that were merged or closed since the last call.
-    pub(crate) fn take_ended(&mut self) -> Vec<Standing> {
+    pub(crate) fn take_ended(&mut self) -> Vec<Ended> {
         std::mem::take(&mut self.ended)
     }
 

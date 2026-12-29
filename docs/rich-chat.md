@@ -853,7 +853,8 @@ Starting it turns [Auto](#auto) off in that chat. The card then says
 **Getting ready** and follows GitHub, and lists the other pull requests the
 agent gets ready in the chat. **Stop** ends it, cancels the running turn unless
 you asked for something else in it, and tells the agent to ask before it pushes
-again. With the section folded, **Stop** is in its header. Phones show the same
+again. An agent that cannot take a message mid-turn hears that once the turn
+ends. With the section folded, **Stop** is in its header. Phones show the same
 work as [the Get PRs ready panel](cli.md#the-get-prs-ready-panel).
 
 When you ask an agent to merge a GitHub pull request, Sheprd directs it

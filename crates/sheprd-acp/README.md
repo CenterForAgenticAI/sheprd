@@ -770,7 +770,9 @@ the chat.
 a panel of the pull requests the chat watches. The facts come from the watches
 (`watch/standing.rs`); `prs_ready.luau` in `sheprd-automation` lays them out,
 and runs again only when one changes. A panel an agent puts in its place is
-replaced on the next look; removing it ends the work. Restarting the chat
+replaced on the next look; removing it ends the work and its watches. Ending
+it as stopped also takes the watches' news out of queued prompts
+(`session/briefs/gathered.rs`). Restarting the chat
 program ends it, as it does the watches. Static musl builds have no Luau and
 answer `Unsupported`.
 

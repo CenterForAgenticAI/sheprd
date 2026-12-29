@@ -14,6 +14,7 @@ type Pull = {
 	checks: Checks?, -- nil until GitHub answered once
 	conflicting: boolean,
 	decision: string?, -- GitHub's reviewDecision
+	unresolved: number, -- review conversations nobody resolved
 	score: number?, -- a review bot's confidence, of 5
 }
 type Facts = { state: "on" | "done" | "stopped", pulls: { Pull } }
@@ -51,8 +52,12 @@ end
 
 local function review(pull: Pull)
 	local score = pull.score
+	local open = pull.unresolved
+	local talks = if open == 1 then "1 open conversation" else `{open} open conversations`
 	if pull.decision == "CHANGES_REQUESTED" then
 		return row("Review", "Changes requested", "danger")
+	elseif open > 0 then
+		return row("Review", if score then `{score}/5, {talks}` else talks, "warning")
 	elseif score and score < 5 then
 		return row("Review", `{score}/5`, "warning")
 	elseif pull.decision == "REVIEW_REQUIRED" then
@@ -80,6 +85,7 @@ local function ready(pull: Pull, state: string): boolean
 	return passed
 		and not pull.conflicting
 		and pull.decision ~= "CHANGES_REQUESTED"
+		and pull.unresolved == 0
 		and (pull.score or 5) >= 5
 end
 

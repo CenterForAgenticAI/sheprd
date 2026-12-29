@@ -14,10 +14,13 @@ use sheprd_chat_protocol::{
     proof::Proof,
 };
 
-use super::super::{
-    Session, Update,
-    commands::{MAX_QUEUED, MAX_QUEUED_TEXT},
-    pull_requests::ask,
+use super::{
+    super::{
+        Session, Update,
+        commands::{MAX_QUEUED, MAX_QUEUED_TEXT},
+        pull_requests::ask,
+    },
+    gathered::Part,
 };
 use crate::briefs::Known;
 
@@ -323,6 +326,12 @@ impl<R: FnMut(Update)> Session<R> {
         {
             return Err(Rejection::NotReady);
         }
+        let part = |row| Part {
+            row,
+            header: header.to_owned(),
+            words: words.to_owned(),
+            from,
+        };
         let stopped = self.stopped_by_person();
         let mut queued = self.transcript.queued.clone();
         let total: usize = queued.iter().map(|row| row.text.len()).sum();
@@ -336,6 +345,7 @@ impl<R: FnMut(Update)> Session<R> {
                 && row.text.len() + words.len() < MAX_GATHERED
         }) && total + words.len() + 2 <= MAX_QUEUED_TEXT
         {
+            let row_id = row.id;
             let before = crate::briefs::checksum(&row.text);
             row.text.push_str("\n\n");
             row.text.push_str(words);
@@ -346,6 +356,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.briefs.known.retain(|known| known.sum != before);
             self.briefs.unsaved.retain(|sum| *sum != before);
             self.know_report(&text, from);
+            self.gathered(part(row_id));
             return Ok(());
         }
         let text = format!("{header}\n\n{words}");
@@ -370,7 +381,10 @@ impl<R: FnMut(Update)> Session<R> {
             self.prompt(id, text, Vec::new(), None)
         };
         match sent {
-            Ok(()) => self.briefs.reports = Some(id),
+            Ok(()) => {
+                self.briefs.reports = Some(id);
+                self.gathered(part(id));
+            }
             Err(_) => {
                 self.briefs.known.retain(|known| known.sum != sum);
                 self.briefs.unsaved.retain(|unsaved| *unsaved != sum);

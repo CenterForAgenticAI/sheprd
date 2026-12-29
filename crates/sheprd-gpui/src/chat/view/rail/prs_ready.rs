@@ -6,14 +6,14 @@
 use super::{Hues, marks, verdict::Verdict};
 use crate::{
     SheprdWindow,
-    chat::{chats::ChatPane, rail_folds::RailSection},
+    chat::{chats::ChatPane, prs_ready::lists, rail_folds::RailSection},
     config::corners,
     i18n::fl,
     pull_request::{PullRequest, State},
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    RailAction, RailComponent, RailPanel,
+    RailComponent, RailPanel,
     prs_ready::{PANEL_ID, State as Ready},
 };
 use std::time::Instant;
@@ -24,16 +24,9 @@ const TOP_SCORE: u8 = 5;
 /// The panel's pull requests besides the one at `own`, whose facts the rail
 /// already shows, with where each is in its body.
 pub(super) fn others<'a>(panel: &'a RailPanel, own: &str) -> Vec<(usize, &'a RailComponent)> {
-    let is_own = |component: &RailComponent| {
-        match component {
-        RailComponent::List { items, .. } => items.first().is_some_and(|item| {
-            matches!(&item.action, Some(RailAction::OpenUrl { url }) if url.eq_ignore_ascii_case(own))
-        }),
-        _ => true,
-    }
-    };
     let body = panel.body.iter().enumerate();
-    body.filter(|(_, component)| !is_own(component)).collect()
+    body.filter(|(_, part)| matches!(part, RailComponent::List { .. }) && !lists(part, own))
+        .collect()
 }
 
 /// Whether the agent has something to fix or wait for in `pr`.
@@ -49,11 +42,15 @@ impl SheprdWindow {
     /// Whether the card for `pr`, the chat's branch's own pull request,
     /// shows the agent getting it ready.
     pub(super) fn prs_ready_runs(&self, chat: &ChatPane, pr: &PullRequest) -> bool {
-        pr.state == State::Open && chat.prs_ready(Instant::now()) == Some(Ready::On)
+        let now = Instant::now();
+        pr.state == State::Open
+            && chat.prs_ready(now) == Some(Ready::On)
+            && chat.prs_ready_covers(&pr.url, now)
     }
 
     /// Whether the card stands in for the agent panel `id`. Once done, the
-    /// panel offers to merge each pull request, so it shows.
+    /// panel offers to merge each pull request, so it shows, as does one
+    /// about other pull requests than the card's.
     pub(in crate::chat) fn prs_ready_card_shows(&self, chat: &ChatPane, id: &str) -> bool {
         id == PANEL_ID
             && chat.prs_ready(Instant::now()) != Some(Ready::Done)
@@ -64,7 +61,9 @@ impl SheprdWindow {
             && self
                 .chat_own_pull_request(chat)
                 .and_then(|pull| self.rail_pull_request(&pull.url))
-                .is_some_and(|pr| pr.state == State::Open)
+                .is_some_and(|pr| {
+                    pr.state == State::Open && chat.prs_ready_covers(&pr.url, Instant::now())
+                })
     }
 
     fn render_prs_ready_button(

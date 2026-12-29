@@ -26,13 +26,21 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
+    /// Whether the rail lists the panels `ids` or has room to.
+    pub(super) fn rail_panels_fit(&self, ids: &[&str]) -> bool {
+        let panels = &self.transcript.rail_panels;
+        let missing = ids
+            .iter()
+            .filter(|&&id| panels.iter().all(|known| known.id != id));
+        panels.len() + missing.count() <= sheprd_chat_protocol::MAX_RAIL_PANELS
+    }
+
     pub(super) fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
         if !sheprd_chat_protocol::rail::valid_id(id) {
             return Err(Rejection::InvalidRailPanel);
         }
-        // Else its next change would bring the panel back.
         if id == sheprd_chat_protocol::prs_ready::PANEL_ID {
-            self.prs_ready = None;
+            self.drop_prs_ready()?;
         }
         if self
             .transcript
