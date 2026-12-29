@@ -179,6 +179,16 @@ impl SettingsWindow {
         self.host.is_none() || !HERE_ONLY.contains(&id)
     }
 
+    /// Whether Herdr's file can be written for the place shown. This
+    /// computer's is read-only on Windows; a host's is changed on the host.
+    pub(super) fn herdr_writable(&self) -> bool {
+        cfg!(unix) || self.host.is_some()
+    }
+
+    pub(super) fn can_edit(&self, scope: Scope) -> bool {
+        scope == Scope::App || self.herdr_writable()
+    }
+
     /// The panes the section list shows.
     pub(super) fn panes(&self) -> impl Iterator<Item = Pane> + '_ {
         Pane::ALL

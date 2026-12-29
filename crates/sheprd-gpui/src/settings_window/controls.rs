@@ -335,7 +335,7 @@ impl SettingsWindow {
     /// of it: saves and loads refuse overlapping work themselves, and a control
     /// that changes look for their few milliseconds flickers.
     pub(in crate::settings_window) fn controls_shared_ready(&self) -> bool {
-        cfg!(unix) && self.shared.is_some() && self.error.is_none()
+        self.herdr_writable() && self.shared.is_some() && self.error.is_none()
     }
 
     pub(super) fn render_controls(&self, _window: &mut Window, cx: &mut Context<Self>) -> Div {

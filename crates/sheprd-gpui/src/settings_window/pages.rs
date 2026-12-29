@@ -106,7 +106,7 @@ impl SettingsWindow {
 
     /// Why rows that edit Herdr's shared file are disabled, if they are.
     pub(in crate::settings_window) fn shared_gate(&self) -> Option<String> {
-        if !cfg!(unix) {
+        if !self.herdr_writable() {
             Some(fl!("settings-shared-read-only"))
         } else if self.shared.is_none() {
             Some(fl!("settings-shared-unavailable"))

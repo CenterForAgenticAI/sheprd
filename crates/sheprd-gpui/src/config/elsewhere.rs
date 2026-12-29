@@ -51,7 +51,7 @@ pub(super) fn herdr() -> Option<PathBuf> {
 
 /// Whether this thread is working on another host's files, whose settings
 /// must not pick up what this computer's desktop or home adds to its own.
-pub(super) fn active() -> bool {
+pub(crate) fn active() -> bool {
     CURRENT.with(|current| current.borrow().is_some())
 }
 

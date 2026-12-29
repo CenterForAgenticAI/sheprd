@@ -99,7 +99,6 @@ fn only_a_real_change_reaches_the_host() {
     assert_eq!(host.files().writes, 1);
 }
 
-#[cfg(unix)]
 #[test]
 fn herdrs_file_is_saved_apart_from_sheprds() {
     let host = Fake::default();
@@ -581,4 +580,38 @@ fn the_picker_opens_the_host_it_listed(cx: &mut TestAppContext) {
             assert!(matches!(view.place(), Place::Host(host) if host.label == "second"));
         })
         .unwrap();
+}
+
+/// On Windows this computer's Herdr file is read-only, but a host's is not.
+#[gpui::test]
+fn a_hosts_herdr_settings_are_editable_from_every_platform(cx: &mut TestAppContext) {
+    let host = Fake::default();
+    host.files().herdr = Some("# mine\n".into());
+    let main = main_window(&host, cx);
+    let handle = open_linux(&main, cx);
+    handle
+        .update(cx, |view, _, cx| {
+            assert_eq!(view.shared_gate(), None);
+            assert!(view.controls_shared_ready() && view.can_edit(Scope::Herdr));
+            view.save_shared(crate::herdr_settings::Edit::CopyOnSelect(false), cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| {
+            assert_eq!(view.error, None);
+            view.accept_theme_choice(
+                Choice {
+                    scope: Scope::Herdr,
+                    name: "nord".into(),
+                },
+                cx,
+            );
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let saved = host.files().herdr.clone().unwrap();
+    for text in ["# mine", "copy_on_select = false", "nord"] {
+        assert!(saved.contains(text), "{text} in {saved}");
+    }
 }

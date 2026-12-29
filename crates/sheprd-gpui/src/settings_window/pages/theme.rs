@@ -239,7 +239,7 @@ impl SettingsWindow {
             (true, false) => Library::Ghostty,
             (false, _) => Library::Herdr,
         };
-        let note = if Scope::Herdr.editable() {
+        let note = if self.can_edit(Scope::Herdr) {
             fl!("settings-theme-source-description")
         } else {
             fl!("settings-theme-library-read-only")

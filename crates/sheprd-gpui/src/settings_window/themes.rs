@@ -30,8 +30,10 @@ pub(super) enum Scope {
     Herdr,
 }
 
+#[cfg(test)]
 impl Scope {
-    pub(super) fn editable(self) -> bool {
+    /// Whether this computer's settings of this kind can be edited.
+    fn editable(self) -> bool {
         self == Self::App || cfg!(unix)
     }
 }
@@ -405,7 +407,7 @@ impl SettingsWindow {
         if self.quitting || self.closing.is_some() {
             return;
         }
-        if !choice.scope.editable() {
+        if !self.can_edit(choice.scope) {
             self.status = Some(fl!("settings-theme-read-only"));
             cx.notify();
             return;
