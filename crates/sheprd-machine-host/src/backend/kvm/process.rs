@@ -11,7 +11,7 @@ use crate::{
 };
 use std::{
     fs,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{Arc, Mutex, mpsc},
@@ -35,8 +35,30 @@ pub fn display_socket(name: &Name, folder: &Path) -> PathBuf {
     runtime_dir(name, folder).join(DISPLAY_SOCKET)
 }
 
+/// Refuses with [`Error::Busy`] while any process runs `name`, such as another
+/// app: its files and sockets are not to be touched.
+pub fn ensure_stopped(name: &Name, folder: &Path) -> Result<()> {
+    // The kernel's list, as connecting would take the place of the machine's
+    // own client.
+    let sockets = fs::read("/proc/net/unix").unwrap_or_default();
+    if has_socket_in(&sockets, &runtime_dir(name, folder)) {
+        return Err(Error::Busy(name.clone()));
+    }
+    Ok(())
+}
+
+/// Whether a process holds a socket it bound in `dir`, from the kernel's list
+/// of them. A file left behind by one that ended is not on it.
+fn has_socket_in(list: &[u8], dir: &Path) -> bool {
+    let mut start = vec![b' '];
+    start.extend_from_slice(dir.as_os_str().as_bytes());
+    start.push(b'/');
+    list.windows(start.len()).any(|part| part == start)
+}
+
 /// Creates a private `0700` runtime directory for `name`'s Unix sockets.
 pub fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
+    ensure_stopped(name, folder)?;
     let base = runtime_dir(name, folder);
 
     fs::create_dir_all(&base).map_err(|source| Error::Write {
@@ -236,5 +258,31 @@ impl QemuProcess {
 impl Drop for QemuProcess {
     fn drop(&mut self) {
         self.force_stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn only_a_socket_some_process_holds_makes_a_machine_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = dir.path().join("vm");
+        fs::create_dir(&machine).unwrap();
+        let busy = || has_socket_in(&fs::read("/proc/net/unix").unwrap(), &machine);
+        assert!(!busy());
+        let socket = UnixListener::bind(machine.join("qmp.sock")).unwrap();
+        assert!(busy());
+        // Another machine whose name starts the same is not it.
+        assert!(!has_socket_in(
+            &fs::read("/proc/net/unix").unwrap(),
+            &dir.path().join("v")
+        ));
+        drop(socket);
+        assert!(machine.join("qmp.sock").exists() && !busy());
     }
 }
