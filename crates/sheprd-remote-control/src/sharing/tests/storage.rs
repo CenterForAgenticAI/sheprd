@@ -1,27 +1,9 @@
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{fs, time::Duration};
 
 use crate::sharing::{
     Content, Error, History, Source, Store,
     tests::{Fixture, clock, reopen},
 };
-
-/// Opens `directory` again after its store was dropped. A program another test
-/// starts meanwhile holds a copy of the lock until it runs, so wait for it.
-fn reopen(directory: &Path) -> crate::sharing::Result<Store> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        match Store::open(directory, clock(0)) {
-            Err(Error::Busy) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            opened => return opened,
-        }
-    }
-}
 
 #[test]
 fn restart_cannot_revive_revoked_or_previously_live_grants() {
