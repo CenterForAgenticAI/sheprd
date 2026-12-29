@@ -2,6 +2,7 @@
 use super::*;
 use std::fs;
 
+#[cfg(unix)]
 fn var<'a>(set: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     |name| {
         set.iter()
