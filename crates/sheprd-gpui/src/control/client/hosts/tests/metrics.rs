@@ -45,6 +45,10 @@ fn metrics_read_as_a_total_then_each_host() {
                 ..host("off", None)
             },
             HostMetrics {
+                fault: Some(MetricsFault::Unidentified),
+                ..host("socket", None)
+            },
+            HostMetrics {
                 online: false,
                 ..host("away", None)
             },
@@ -65,6 +69,7 @@ fn metrics_read_as_a_total_then_each_host() {
          studio.local  the same machine as studio, counted once\n\n\
          old  no history: install or update Sheprd's remote control service there\n\n\
          off  no history: turn on remote control there\n\n\
+         socket  no history: a socket path does not tell which computer it leads to\n\n\
          away  offline\n\n\
          slow  did not answer in time"
     );

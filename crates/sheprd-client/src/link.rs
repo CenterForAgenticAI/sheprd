@@ -1,17 +1,20 @@
 //! One seam for every remote connection (`docs/hosts-without-ssh-plan.md`,
 //! One connection seam): a feature reaches a host through its [`Link`] and
 //! never names a transport. SSH, WSL, and this machine share one shell
-//! implementation ([`ShellLink`]); the relay API without SSH is another, and
+//! implementation ([`ShellLink`]), as do cloud machines through their
+//! provider's command ([`CommandLink`]); the relay API without SSH is another, and
 //! a future transport is one more implementation of the same trait.
 //!
 //! Operations are typed ([`Operation`]), defined once here and shared by
 //! this client and the host's daemon, whose one registry runs them whichever
 //! transport carried the request.
 
+mod command;
 mod error;
 pub mod ops;
 mod shell;
 
+pub use command::CommandLink;
 pub use error::{Error, Refusal, RefusalKind};
 pub use shell::ShellLink;
 
@@ -27,6 +30,8 @@ pub enum Via {
     Ssh(String),
     /// A WSL distribution on this Windows machine.
     Wsl(String),
+    /// A cloud machine, by a name for logs.
+    Cloud(String),
 }
 
 /// Bounds for one operation's run on the host.

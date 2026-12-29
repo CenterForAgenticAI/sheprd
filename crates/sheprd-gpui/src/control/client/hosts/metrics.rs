@@ -70,6 +70,8 @@ fn host(text: &mut String, host: &HostMetrics) {
         (Some(MetricsFault::Unrecorded), _) => {
             about.push("no history: turn on remote control there".to_owned());
         }
+        (Some(MetricsFault::Unidentified), _) => about
+            .push("no history: a socket path does not tell which computer it leads to".to_owned()),
         (Some(MetricsFault::Failed), None) => about.push("could not be read".to_owned()),
         (Some(MetricsFault::Failed), Some(_)) => {
             about.push("could not be read again; this is its last answer".to_owned());

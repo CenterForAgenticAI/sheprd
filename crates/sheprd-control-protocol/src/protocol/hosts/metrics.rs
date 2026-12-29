@@ -12,6 +12,8 @@ pub enum MetricsFault {
     Outdated,
     /// Its remote control service never ran.
     Unrecorded,
+    /// It is reached by a socket path, which may lead to any computer.
+    Unidentified,
     Failed,
 }
 

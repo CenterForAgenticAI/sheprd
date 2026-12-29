@@ -34,6 +34,8 @@ seconds, also while the app is closed. It keeps each minute for a day in
 ID for the computer, no name, path or command. The app reads them over the
 connection it already has, once a minute while the page shows. A computer whose
 Sheprd is older, or whose remote control service never ran, says so in its row.
+A device reached by a socket path (`--socket`) has no history: the socket may
+lead to any computer.
 
 ## Turning it on
 

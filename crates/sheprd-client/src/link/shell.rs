@@ -132,14 +132,41 @@ impl ShellLink {
     }
 
     fn script(&self, name: &str) -> String {
-        let find = match &self.program {
-            Some(program) => format!("program={}\n", shell_quote(&program.to_string_lossy())),
-            None => crate::find_remote_control!().to_owned(),
-        };
-        format!(
-            "{find}[ -x \"$program\" ] || exit {MISSING}\nexec \"$program\" call {}\n",
-            shell_quote(name)
-        )
+        match &self.program {
+            Some(program) => call_script(
+                &format!("program={}\n", shell_quote(&program.to_string_lossy())),
+                name,
+            ),
+            None => call_script(crate::find_remote_control!(), name),
+        }
+    }
+}
+
+/// The `sh` script that calls `name` on the program `find` sets.
+pub(super) fn call_script(find: &str, name: &str) -> String {
+    format!(
+        "{find}[ -x \"$program\" ] || exit {MISSING}\nexec \"$program\" call {}\n",
+        shell_quote(name)
+    )
+}
+
+/// What a call script's end means, `reply` being what it wrote.
+pub(super) fn outcome(ran: crate::Result<u64>, reply: Vec<u8>) -> Result<Vec<u8>, Error> {
+    match ran {
+        Ok(_) => Ok(reply),
+        // Even a partial reply means a write may have started. Only
+        // interpret a shell exit as a missing program before any reply.
+        Err(crate::Error::ScriptExit { status, .. })
+            if matches!(status.code(), Some(MISSING | WINDOWS_MISSING)) && reply.is_empty() =>
+        {
+            Err(Error::NoRemoteControl)
+        }
+        Err(crate::Error::ScriptExit { status, .. })
+            if status.code() == Some(TOO_OLD) && reply.is_empty() =>
+        {
+            Err(Error::TooOld)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -205,25 +232,12 @@ impl Link for ShellLink {
             }
         };
         match ran {
-            Ok(_) => Ok(reply),
-            // Even a partial reply means a write may have started. Only
-            // interpret a shell exit as a missing program before any reply.
-            Err(crate::Error::ScriptExit { status, .. })
-                if matches!(status.code(), Some(MISSING | WINDOWS_MISSING)) && reply.is_empty() =>
-            {
-                Err(Error::NoRemoteControl)
-            }
             Err(crate::Error::ScriptSpawn(error))
                 if error.kind() == std::io::ErrorKind::NotFound =>
             {
                 Err(Error::NoRemoteControl)
             }
-            Err(crate::Error::ScriptExit { status, .. })
-                if status.code() == Some(TOO_OLD) && reply.is_empty() =>
-            {
-                Err(Error::TooOld)
-            }
-            Err(error) => Err(error.into()),
+            ran => outcome(ran, reply),
         }
     }
 }

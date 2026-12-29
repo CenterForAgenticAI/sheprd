@@ -145,6 +145,7 @@ fn fault_text(fault: Fault) -> String {
     match fault {
         Fault::Outdated => fl!("usage-machines-agents-outdated"),
         Fault::Unrecorded => fl!("usage-machines-agents-unrecorded"),
+        Fault::Unidentified => fl!("usage-machines-agents-unidentified"),
         Fault::Failed => fl!("usage-machines-agents-failed"),
     }
 }

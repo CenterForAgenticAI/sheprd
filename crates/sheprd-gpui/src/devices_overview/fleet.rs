@@ -11,10 +11,12 @@ use crate::control::protocol::hosts::HostMetrics;
 pub(crate) use crate::control::protocol::hosts::{AgentHistory as Agents, MetricsFault as Fault};
 use crate::{SheprdWindow, usage::Host};
 use gpui::{Context, Task};
+#[cfg(all(feature = "azure", unix))]
+use sheprd_client::link::CommandLink;
 use sheprd_client::{
     RemoteHost,
     link::{
-        LinkExt as _, ShellLink,
+        Link as HostLink, LinkExt as _, ShellLink,
         ops::{Metrics, MetricsHistory, MetricsRange as Range},
     },
 };
@@ -123,27 +125,46 @@ fn sum<'a>(range: Range, last: u32, machines: impl Iterator<Item = &'a Metrics>)
 }
 
 /// What names a device's machine among the reads: its host, which sessions
-/// on it share. Demo hosts are all one host, so they go by device.
+/// on it share. Demo hosts are all one host, so they go by device, as does a
+/// socket path, whose computer is unknown.
 fn key(device: &Device) -> Option<String> {
     match device.host.as_ref()? {
+        _ if device.socket => Some(format!("socket:{}", device.id)),
         Host::Demo => Some(format!("demo:{}", device.id)),
         host => Some(crate::capacity::key(host)),
     }
 }
 
-/// How `host` is asked; None for one with no shell Sheprd can run this in.
-fn link(host: &Host) -> Option<ShellLink> {
-    match host {
-        Host::Local => Some(ShellLink::local()),
-        Host::Ssh(target) => Some(ShellLink::remote(RemoteHost::Ssh(target.clone()))),
-        Host::Wsl(distro) => Some(ShellLink::remote(RemoteHost::Wsl(distro.clone()))),
-        #[cfg(feature = "azure")]
-        Host::Azure { .. } => None,
-        Host::Demo => None,
+/// How `device` is asked, or why it cannot be.
+fn link(device: &Device) -> Result<Box<dyn HostLink>, Fault> {
+    // This computer's history must not show under another one's name.
+    if device.socket {
+        return Err(Fault::Unidentified);
     }
+    Ok(Box::new(
+        match device.host.as_ref().ok_or(Fault::Failed)? {
+            Host::Local => ShellLink::local(),
+            Host::Ssh(target) => ShellLink::remote(RemoteHost::Ssh(target.clone())),
+            Host::Wsl(distro) => ShellLink::remote(RemoteHost::Wsl(distro.clone())),
+            // As its load is sampled: one that is stopped stays so.
+            #[cfg(all(feature = "azure", unix))]
+            host @ Host::Azure { account, id } => {
+                let (account, id) = (account.clone(), id.clone());
+                let open = move || {
+                    crate::azure::monitor_command(&account, &id).map_err(std::io::Error::other)
+                };
+                let name = crate::capacity::key(host);
+                return Ok(Box::new(CommandLink::new(name, open)));
+            }
+            // A cloud machine's shell needs a Unix client.
+            #[cfg(all(feature = "azure", not(unix)))]
+            Host::Azure { .. } => return Err(Fault::Failed),
+            Host::Demo => return Err(Fault::Failed),
+        },
+    ))
 }
 
-fn ask(link: &ShellLink, range: Range) -> Result<Metrics, Fault> {
+fn ask(link: &dyn HostLink, range: Range) -> Result<Metrics, Fault> {
     let metrics = link.call(&MetricsHistory { range }).map_err(|error| {
         tracing::debug!(%error, "Could not read a device's metrics history");
         if error.unsupported() {
@@ -336,7 +357,7 @@ impl SheprdWindow {
         // What was settled without a wait shows at once.
         let mut settled = false;
         for device in devices.iter().filter(|device| device.link == Link::Online) {
-            let (Some(host), Some(key)) = (device.host.as_ref(), key(device)) else {
+            let Some(key) = key(device) else {
                 continue;
             };
             let slot = (key, range);
@@ -350,17 +371,20 @@ impl SheprdWindow {
                 settled = true;
                 continue;
             }
-            let Some(link) = link(host) else {
-                fleet.settle(slot, Err(Fault::Outdated));
-                settled = true;
-                continue;
+            let link = match link(device) {
+                Ok(link) => link,
+                Err(fault) => {
+                    fleet.settle(slot, Err(fault));
+                    settled = true;
+                    continue;
+                }
             };
             let (sender, receiver) = async_channel::bounded(1);
             let spawned = std::thread::Builder::new()
                 .name("fleet-metrics".into())
                 .spawn(move || {
                     // The window may have closed meanwhile.
-                    let _ = sender.send_blocking(ask(&link, range));
+                    let _ = sender.send_blocking(ask(link.as_ref(), range));
                 });
             if let Err(error) = spawned {
                 tracing::warn!(%error, "Could not start reading a device's metrics");
@@ -474,6 +498,37 @@ mod tests {
             (Some(Fault::Outdated), &None)
         );
         assert_eq!(fleet.totals(&devices, Range::Hour, 100).machines, 1);
+    }
+
+    #[test]
+    fn a_socket_path_never_shows_this_computers_history() {
+        let mut fleet = Fleet::default();
+        let mut devices = ["here", "forwarded"].map(device);
+        for device in &mut devices {
+            device.host = Some(Host::Local);
+        }
+        devices[1].socket = true;
+        assert!(link(&devices[0]).is_ok());
+        assert_eq!(link(&devices[1]).err(), Some(Fault::Unidentified));
+        fleet.set(&devices[0], Range::Hour, Ok(metrics("a", 100, &[(0, 2)])));
+        assert!(fleet.metrics(&devices[1], Range::Hour).is_none());
+        let hosts = fleet.hosts(&devices, Range::Hour, 100);
+        assert_eq!((&hosts[1].agents, &hosts[1].same_as), (&None, &None));
+    }
+
+    #[cfg(all(feature = "azure", unix))]
+    #[test]
+    fn an_azure_machine_is_asked_through_its_own_command() {
+        let mut device = device("vm");
+        device.host = Some(Host::Azure {
+            account: "lab".into(),
+            id: "vm".into(),
+        });
+        let link = link(&device).ok().unwrap();
+        assert_eq!(
+            link.via(),
+            sheprd_client::link::Via::Cloud("azure:lab/vm".into())
+        );
     }
 
     #[test]
