@@ -144,7 +144,7 @@ impl Host {
             .arg(port.to_string())
             // Naming its own address opens no tunnel. It makes the server ask
             // for the token here too, where other users' programs also reach.
-            .arg(format!("--public-origin=http://localhost:{port}"))
+            .arg(format!("--public-origin=http://127.0.0.1:{port}"))
             // The most it uses by itself: it would assume a slow tunnel's 5.
             .args(["--max-bitrate", "30"])
             .args(["--panes", "none", "--fit", "--exit-on-simulator-shutdown"])
@@ -326,6 +326,13 @@ fn free_port() -> std::io::Result<u16> {
         .port())
 }
 
+/// The page of the server on `port`. Its address, not `localhost`: the server
+/// listens on IPv4 alone, so another user could take the same port on `::1`,
+/// where a browser may look first, and be handed the token.
+pub(super) fn address(port: u16) -> String {
+    format!("http://{}:{port}/", Ipv4Addr::LOCALHOST)
+}
+
 /// Whether the server has printed its link, which it does only once the port
 /// is its own. Until then someone else could hold the port, and must not be
 /// sent the token.
@@ -342,7 +349,7 @@ fn guarded(port: u16, token: &str) -> bool {
         stream.set_write_timeout(Some(limit))?;
         // In one piece: `write!` would send each part by itself.
         let request = format!(
-            "GET / HTTP/1.1\r\nHost: localhost:{port}\r\n{sign_in}Connection: close\r\n\r\n"
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{sign_in}Connection: close\r\n\r\n"
         );
         stream.write_all(request.as_bytes())?;
         let mut status = [0; 12];

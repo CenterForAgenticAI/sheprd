@@ -728,18 +728,31 @@ goes through Sheprd's port forward, in a plain tab, as for `browser open`.
   the simulator's picture directly, so neither Simulator.app nor Device Hub
   has to be open.
 - **Access.** It listens on `127.0.0.1` only, with its host shell off, and
-  asks for a token on every request there too, so no other user of that Mac
-  can see or drive the simulator. The page Sheprd opens signs itself in. The
-  token is random, one per user, and kept in a file only you can read; it is
-  never passed as an argument, and left out of what Sheprd prints, lists,
-  shows and saves as the tab's address. Your own programs can read it.
-- **Sharing.** Opening a device again, from any chat, reuses its server.
+  asks for a token on every request there too, so other users of that Mac
+  cannot open the live view. The page Sheprd opens signs itself in. The token
+  is random, one per user, and kept in a file only you can read; it is never
+  passed as an argument, and left out of what Sheprd prints, lists, shows and
+  saves as the tab's address. Your own programs can read it. The browser's
+  sign-in also goes to any other page you open on `127.0.0.1`, and lasts
+  until you delete `simulators/token` in Sheprd's state directory and open
+  the simulators again.
+- **DevTools are not covered.** Opening DevTools in the page makes serve-sim
+  start a second server, from `127.0.0.1:9222` up, which asks for no token.
+  Until the live view ends, any user of that Mac can use it to inspect the web
+  views apps in the running simulators allow debugging of, and run scripts in
+  them. Leave DevTools closed on a Mac you share.
+- **Sharing.** Opening a device again, from any chat, reuses its server, and
+  its tab when you opened it from the same terminal or chat. That also signs
+  the tab in again, as it may need after Sheprd restarts.
 - **Ending.** `stop` ends the live view and leaves the simulator running. It
   also ends by itself when the simulator shuts down. Closing the tab does not
   end it. If nothing could show the page, a server just started is stopped.
-- **Typing on Xcode 27 with iOS 27** reaches a simulator only while its
-  window has the focus in Device Hub, an Apple change serve-sim works within.
-  Taps and swipes do not need it.
+- **Device Hub on Xcode 27.** With iOS 27, keep Device Hub closed. Opening a
+  simulator there stops taps and typing from reaching it, even while Device
+  Hub is in the background; the others keep working. Restarting that simulator
+  brings them back. So does `serve-sim repair-input`, serve-sim says, which
+  restarts SpringBoard and closes the simulator's apps. Quitting Device Hub
+  can shut its simulators down.
 
 Exits 4 when there is nothing to list or stop, 5 for an unknown device, 7 when
 the page did not answer within three minutes, and 8 off a Mac or without

@@ -185,9 +185,24 @@ impl WebUrl {
         }
     }
 
+    /// Whether it carries a sign-in.
+    pub(crate) fn signs_in(&self) -> bool {
+        self.shown().len() < self.as_str().len()
+    }
+
+    /// The script that signs an open page in again. A new fragment alone
+    /// would leave the page as it is, so it also loads again.
+    pub(crate) fn sign_in_script(&self) -> String {
+        let address = serde_json::Value::from(self.as_str());
+        format!(
+            "((to) => {{ const same = location.href.split('#')[0] === to.split('#')[0]; \
+             location.replace(to); if (same) location.reload(); }})({address});"
+        )
+    }
+
     /// This address once its page has loaded, and taken its sign-in.
     pub(crate) fn signed_in(mut self) -> Self {
-        if self.shown().len() < self.as_str().len() {
+        if self.signs_in() {
             self.0.set_fragment(None);
         }
         self
@@ -298,6 +313,8 @@ mod tests {
     fn a_sign_in_reaches_its_page_and_nothing_else() {
         let address = WebUrl::signing_in("http://localhost:4100/", "token=secret");
         let url = WebUrl::try_from(address.as_str()).unwrap();
+        assert!(url.signs_in());
+        assert!(url.sign_in_script().contains(&format!("(\"{address}\")")));
         assert!(url.as_str().ends_with("token=secret"));
         // Through a forward too.
         let forwarded = url.at_local_port(9).unwrap();
@@ -313,6 +330,7 @@ mod tests {
 
         // Any other page's fragment is its own.
         let other = WebUrl::try_from("http://localhost:4100/#token=a").unwrap();
+        assert!(!other.signs_in());
         assert_eq!(other.shown(), other.as_str());
         assert_eq!(other.clone().signed_in(), other);
     }

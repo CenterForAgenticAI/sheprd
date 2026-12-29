@@ -354,6 +354,15 @@ impl Location {
         }
     }
 
+    /// Whether both show one page: an address is the same with a sign-in and
+    /// without, as it is once its page has loaded.
+    pub(crate) fn same_page(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Web { url }, Self::Web { url: other }) => url.shown() == other.shown(),
+            _ => self == other,
+        }
+    }
+
     /// Where a page reported it went, relative to this tab: a local page
     /// stays in its folder, so another file there keeps the same root.
     pub(crate) fn visited(&self, reported: &str) -> Option<Self> {

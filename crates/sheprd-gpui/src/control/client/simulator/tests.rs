@@ -141,9 +141,11 @@ fn two_simulators_are_served_reused_and_stopped_apart() {
     let token = std::fs::read_to_string(host.dir.join("token")).unwrap();
     assert!(calls.lines().all(|call| call.contains("serve-sim.js")
         && call.contains("--host 127.0.0.1")
-        && call.contains("--public-origin=http://localhost:")
+        && call.contains("--public-origin=http://127.0.0.1:")
         && !call.contains("--allow-exec")
         && !call.contains(&token)));
+    // Nowhere another user could answer instead.
+    assert_eq!(super::server::address(80), "http://127.0.0.1:80/");
     // One download for both.
     let installs = std::fs::read_to_string(dir.path().join("installs")).unwrap();
     assert_eq!(installs.lines().count(), 1);

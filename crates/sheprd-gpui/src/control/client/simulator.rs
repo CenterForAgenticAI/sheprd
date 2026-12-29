@@ -59,7 +59,7 @@ fn on_mac(
                 let (served, fresh, answer) = host.show(device, |port, token| {
                     // The page trades the token for a cookie. A fragment is
                     // never sent to a server, and Sheprd never shows this one.
-                    let shown = format!("http://localhost:{port}/");
+                    let shown = server::address(port);
                     let page = Page::Url(WebUrl::signing_in(&shown, &format!("token={token}")));
                     super::browser::open_page(page, &shown, None, focus, placement, context)
                 })?;
