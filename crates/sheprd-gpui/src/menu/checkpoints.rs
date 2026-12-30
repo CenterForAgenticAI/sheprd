@@ -133,6 +133,8 @@ impl SheprdWindow {
                             )
                         },
                     )
+                    // A prompt can be several lines long.
+                    .line_clamp(2)
                     .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(line(fl!(

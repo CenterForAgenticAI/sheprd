@@ -29,6 +29,12 @@ fn hold_unapproved(cx: &mut TestAppContext, text: &str) {
     });
 }
 
+/// The host has Claude, whatever this computer has installed.
+fn has_claude(view: &mut crate::window::SheprdWindow) {
+    let host = view.endpoints[0].id.clone();
+    view.chats.agents.record(&host, vec![Agent::Claude]);
+}
+
 fn list(text: &str) -> TextShortcuts {
     let shortcut = TextShortcut {
         id: "run".into(),
@@ -167,6 +173,7 @@ fn a_chat_shortcut_starts_its_agent_and_model_and_keeps_the_usual_one(cx: &mut T
     poll(&view, &program, cx);
     // Set once the window's own look for the program has settled.
     view.update(cx, |view, _| {
+        has_claude(view);
         view.chats.program = ChatProgram::Found("/opt/herdr-acp".into());
         view.chats.program_briefs = true;
         view.chats.last_started = Some(Agent::Codex);
@@ -206,6 +213,7 @@ fn a_chat_that_cannot_start_says_so(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     // Set once the window's own look for the program has settled.
     view.update(cx, |view, _| {
+        has_claude(view);
         view.chats.program = ChatProgram::Missing;
         view.chats.last_started = None;
     });

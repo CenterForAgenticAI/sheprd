@@ -1,12 +1,13 @@
 -- The turns of the chat on screen, in its left gutter: one tick per prompt,
--- the prompt and the start of its reply on the card under the pointer, and
+-- what was typed on the card under the pointer, and
 -- the turn being read marked. A longer tick after the first marks prompts left
 -- out: only its entry has a `day`, which `dates` draws longer. A click scrolls the conversation back to that
 -- prompt (src/chat/turns.rs).
 --
 -- Sheprd says where the ticks go (`app.sheprd.chat_turns`), as it lays the
 -- chat out: a tight stack in the gutter's middle, only as tall as they need,
--- since the timeline spreads its ticks over the height it gets. The layout
+-- since the timeline spreads its ticks over the height it gets, less the
+-- `inset` above and below that leaves room for the card. The layout
 -- floats this mod there.
 local LINK = "provider:sheprd"
 -- The rail's ticks, as Moonframe's gallery draws the chat rail.
@@ -41,6 +42,10 @@ return mod {
 			dates = true,
 			labels = "hover",
 			preview = true,
+			-- The card is all about the prompt, under its number.
+			summary_lines = turns.lines,
+			emphasis = "summary",
+			inset = turns.inset,
 			width = turns.width,
 			height = turns.height,
 			tick_width = tick_width(turns.width),
