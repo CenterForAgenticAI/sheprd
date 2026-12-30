@@ -1,7 +1,9 @@
 //! Speech uses Sheprd's link wording and strict chat button grammar.
+use moonkit_voice::LONGEST;
 use std::borrow::Cow;
 
 const LINK_WORDS: &str = "the link in the chat";
+pub(super) const MAX_SPEECH_BYTES: usize = 8_000;
 
 #[derive(Debug)]
 pub(crate) struct SpeechChunks(moonkit_voice::SpeechChunks);
@@ -14,11 +16,159 @@ impl Default for SpeechChunks {
 
 impl SpeechChunks {
     pub(crate) fn next(&mut self, answer: &str) -> Vec<String> {
-        self.0.next(&checked_buttons(answer))
+        self.collect(answer, false)
     }
 
     pub(crate) fn finish(&mut self, answer: &str) -> Vec<String> {
-        self.0.finish(&checked_buttons(answer))
+        self.collect(answer, true)
+    }
+
+    fn collect(&mut self, answer: &str, complete: bool) -> Vec<String> {
+        let checked = checked_buttons(answer);
+        let text = prepare(&checked, complete);
+        let pieces = if complete {
+            self.0.finish(&text)
+        } else {
+            self.0.next(&text)
+        };
+        let mut spoken = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let piece = if piece.contains([PIPE, BRACKET]) {
+                piece.replace(PIPE, "|").replace(BRACKET, "[")
+            } else {
+                piece
+            };
+            push_bounded(&mut spoken, piece);
+        }
+        spoken
+    }
+}
+
+// The provider limits formatted UTF-8 bytes, while Moonkit targets a
+// character count and may keep a whole Markdown construct together.
+fn push_bounded(spoken: &mut Vec<String>, piece: String) {
+    if piece.len() <= MAX_SPEECH_BYTES {
+        spoken.push(piece);
+        return;
+    }
+    let mut rest = piece.as_str();
+    while rest.len() > MAX_SPEECH_BYTES {
+        let end = rest.floor_char_boundary(MAX_SPEECH_BYTES);
+        let at = rest[..end].rfind(' ').filter(|&i| i > 0).unwrap_or(end);
+        spoken.push(rest[..at].to_owned());
+        rest = rest[at..].trim_start();
+    }
+    if !rest.is_empty() {
+        spoken.push(rest.to_owned());
+    }
+}
+
+// Hide literal punctuation from Moonkit's Markdown scanner. These two
+// nonprinting controls are reserved only while processing a speech snapshot.
+const PIPE: char = '\x01';
+const BRACKET: char = '\x02';
+
+fn prepare(answer: &str, complete: bool) -> Cow<'_, str> {
+    if !answer.contains(['|', '[', PIPE, BRACKET]) {
+        return Cow::Borrowed(answer);
+    }
+    let mut out = String::with_capacity(answer.len());
+    let mut lines = answer.split_inclusive('\n').peekable();
+    let mut table = false;
+    let mut code = false;
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let fence = trimmed.starts_with("```");
+        if fence || code || trimmed.starts_with("::") {
+            code ^= fence;
+            table = false;
+            out.push_str(line);
+            continue;
+        }
+        let partial = !complete && !line.ends_with('\n');
+        let pipes = line.matches('|').take(2).count();
+        if table {
+            if pipes > 0 {
+                continue;
+            }
+            if partial && line.chars().take(LONGEST).count() < LONGEST {
+                break;
+            }
+            table = false;
+        }
+        // Only the next line can confirm a header. Never feed a whole
+        // unconfirmed run of pipe rows to Moonkit's table formatter.
+        if pipes > 0 && line.chars().take(LONGEST).count() < LONGEST {
+            let next = lines.peek().copied().unwrap_or_default();
+            let possible = next.chars().nth(LONGEST).is_none()
+                && next
+                    .trim()
+                    .chars()
+                    .all(|c| matches!(c, '-' | ':' | '|' | '+' | ' ' | '\t'));
+            if possible
+                && !complete
+                && !next.ends_with('\n')
+                && (!partial || pipes == 2 || trimmed.starts_with('|'))
+            {
+                break;
+            }
+            if possible
+                && next.contains('-')
+                && moonkit_voice::remove_tables(&format!("{line}{next}")).is_empty()
+            {
+                lines.next();
+                table = true;
+                continue;
+            }
+        }
+        prose(line, &mut out);
+    }
+    Cow::Owned(out)
+}
+
+// Allow a label to span a normal cut, but never wait indefinitely for ']'.
+const MAX_PENDING_LABEL: usize = 2 * LONGEST;
+
+fn prose(line: &str, out: &mut String) {
+    let mut inline = false;
+    let mut escaped = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            PIPE | BRACKET => out.push(' '),
+            '|' => out.push(PIPE),
+            '`' if !escaped => {
+                inline = !inline;
+                out.push(c);
+            }
+            '[' => {
+                // Bound speculation about a still-arriving label. If a long
+                // label later gets a target, keep its offsets and omit the URL.
+                let tail = chars.as_str();
+                let end = tail.find(['[', ']']).unwrap_or(tail.len());
+                let (label, suffix) = tail.split_at(end);
+                if (escaped || inline || suffix.starts_with('[')) && !suffix.starts_with("](") {
+                    out.push(BRACKET);
+                } else if label.chars().nth(MAX_PENDING_LABEL).is_none() {
+                    out.push(c);
+                } else if let Some(target) = suffix.strip_prefix("](") {
+                    out.push(' ');
+                    out.push_str(label);
+                    if let Some((_, rest)) = target.split_once(')') {
+                        chars = rest.chars();
+                    } else {
+                        if line.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        break;
+                    }
+                } else {
+                    out.push(BRACKET);
+                }
+            }
+            _ => out.push(c),
+        }
+        escaped = c == '\\' && !escaped;
     }
 }
 
@@ -48,7 +198,7 @@ fn checked_buttons(answer: &str) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::voice::chunks::{LINK_WORDS, MAX_SPEECH_BYTES, SpeechChunks, checked_buttons};
     use moonkit_voice::{GATHER, LONGEST};
 
     fn speakable(text: &str) -> String {
@@ -229,6 +379,96 @@ mod tests {
             pieces
                 .iter()
                 .all(|piece| piece.chars().count() <= LONGEST + 1)
+        );
+    }
+
+    #[test]
+    fn pipe_lines_without_a_separator_stream_in_bounded_pieces() {
+        let answer = "| line\n".repeat(12_000);
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&answer);
+        assert!(pieces.len() > 100);
+        pieces.extend(chunks.finish(&answer));
+        assert!(pieces.iter().all(|p| p.chars().count() <= LONGEST + 1));
+        assert_eq!(pieces.join(" "), "| line ".repeat(12_000).trim());
+    }
+
+    fn streamed(answer: &str) -> Vec<String> {
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = Vec::new();
+        for (end, _) in answer.char_indices() {
+            pieces.extend(chunks.next(&answer[..end]));
+        }
+        pieces.extend(chunks.finish(answer));
+        pieces
+    }
+
+    #[test]
+    fn punctuated_table_headers_wait_for_the_separator() {
+        for header in ["Item | Cost | Notes.", "| Item | Cost | Notes. |"] {
+            let answer = format!("{header}\n---|---|---\nA | B | C\n\nDone.");
+            assert_eq!(streamed(&answer), ["Done."]);
+            assert_eq!(SpeechChunks::default().finish(&answer), ["Done."]);
+        }
+        assert_eq!(
+            streamed("Item | Cost | Notes.\nNo table."),
+            ["Item | Cost | Notes.", "No table."]
+        );
+    }
+
+    #[test]
+    fn literal_brackets_do_not_hold_up_speech() {
+        for text in [
+            "Type `[` now. Then select a file.",
+            r"Type \[ now. Then select a file.",
+        ] {
+            let mut chunks = SpeechChunks::default();
+            assert_eq!(chunks.next(text).len(), 1);
+            assert_eq!(chunks.finish(text), ["Then select a file."]);
+        }
+        let answer = format!("[{}", "word ".repeat(1700));
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&answer);
+        assert!(!pieces.is_empty());
+        pieces.extend(chunks.finish(&answer));
+        assert!(pieces.iter().all(|p| p.len() <= MAX_SPEECH_BYTES));
+        assert_eq!(pieces.join(" "), answer.trim());
+    }
+
+    #[test]
+    fn provider_limit_preserves_multibyte_text_and_prefers_word_boundaries() {
+        let mut pieces = Vec::new();
+        let word = "界".repeat(3000);
+        crate::voice::chunks::push_bounded(&mut pieces, format!("Hello {word}"));
+        assert_eq!(pieces[0], "Hello");
+        assert_eq!(pieces[1..].concat(), word);
+        assert!(
+            pieces
+                .iter()
+                .all(|p| !p.is_empty() && p.len() <= MAX_SPEECH_BYTES)
+        );
+    }
+
+    #[test]
+    fn long_links_keep_the_label_and_never_speak_the_target() {
+        let label = "東京".repeat(1500);
+        let answer = format!("[{label}](private/file). Next.");
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&answer);
+        pieces.extend(chunks.finish(&answer));
+        assert!(pieces.iter().all(|p| p.len() <= MAX_SPEECH_BYTES));
+        assert_eq!(pieces.concat().replace(' ', ""), format!("{label}.Next."));
+
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&format!("[{label}"));
+        pieces.extend(chunks.next(&format!("[{label}](private/")));
+        pieces.extend(chunks.finish(&answer));
+        let spoken = pieces.concat();
+        assert_eq!(spoken.matches("東京").count(), 1500);
+        assert!(!spoken.contains("private"), "link target was read");
+        assert_eq!(
+            streamed("Read [One. Two](private/file). Done."),
+            ["Read One. Two.", "Done."]
         );
     }
 }
