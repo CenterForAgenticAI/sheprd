@@ -145,9 +145,7 @@ final class ChatScreenObserver {
             let item: ChatItem? = isSample ? nil : fleet.chatItems.first { $0.key == key }
             let term: TerminalItem? = (isSample || item != nil)
                 ? nil
-                : fleet.terminalItems.first {
-                    $0.computer.device == key.device && $0.terminal.panes.contains { $0.pane == key.pane }
-                }
+                : fleet.terminalItems.lazy.compactMap { $0.selecting(key, pending: fleet.pendingFavorites) }.first
             let raw = store.transcript
             let live = raw.map { fleet.chat($0, for: key) }
             let pushed = store.pushedQuestion
@@ -165,8 +163,8 @@ final class ChatScreenObserver {
             }
             let favoriteTarget: FavoriteTarget? = if let item {
                 FavoriteTarget(key: item.key, favorite: item.chat.favorite == true)
-            } else if let term, let pane = term.agent?.pane {
-                FavoriteTarget(key: PaneKey(device: term.computer.device, pane: pane), favorite: term.agent?.favorite == true)
+            } else if let term, term.agent?.pane == key.pane {
+                FavoriteTarget(key: key, favorite: term.agent?.favorite == true)
             } else {
                 nil
             }

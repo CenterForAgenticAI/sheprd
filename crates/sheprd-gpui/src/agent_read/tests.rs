@@ -57,6 +57,7 @@ fn a_read_shows_at_once_and_waits_for_its_daemon(cx: &mut gpui::TestAppContext) 
             None,
             Ok(Some(Unread {
                 panes: panes(&["p1", "p2"]),
+                ..Unread::default()
             })),
         );
         assert!(AgentRead::current(cx).contains("studio", "p1"));
@@ -80,6 +81,7 @@ fn a_read_shows_at_once_and_waits_for_its_daemon(cx: &mut gpui::TestAppContext) 
             None,
             Ok(Some(Unread {
                 panes: panes(&["p1", "p2"]),
+                ..Unread::default()
             })),
         );
         assert!(!AgentRead::current(cx).contains("studio", "p1"));
@@ -90,6 +92,7 @@ fn a_read_shows_at_once_and_waits_for_its_daemon(cx: &mut gpui::TestAppContext) 
             Some(&sent),
             Ok(Some(Unread {
                 panes: panes(&["p2"]),
+                ..Unread::default()
             })),
         );
         assert!(cx.global::<AgentRead>().links["studio"].pending.is_empty());
@@ -111,6 +114,7 @@ fn an_agent_focused_a_moment_is_read_unless_marked_unread_here(cx: &mut gpui::Te
             None,
             Ok(Some(Unread {
                 panes: panes(&["p1"]),
+                ..Unread::default()
             })),
         );
 
@@ -154,4 +158,18 @@ fn a_failed_exchange_waits_for_the_interval_but_a_new_change_goes_at_once() {
     assert!(link.due(interval));
     link.running = true;
     assert!(!link.due(interval));
+}
+
+#[test]
+fn attention_distinguishes_deferred_replies_and_requests() {
+    let marks =
+        sync::parse(br#"{"panes":["p1","p2"],"requests":["p2","p3"],"deferred":["p1"]}"#).unwrap();
+    let mut sets = Sets::default();
+    sets.replace("local", marks);
+    assert!(sets.contains("local", "p1"));
+    assert!(!sets.active_reply("local", "p1"));
+    assert!(sets.active_reply("local", "p2"));
+    assert!(sets.requests_input("local", "p2"));
+    assert!(sets.requests_input("local", "p3"));
+    assert!(!sets.requests_input("remote", "p3"));
 }

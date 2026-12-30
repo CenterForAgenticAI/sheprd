@@ -40,7 +40,9 @@ impl SheprdWindow {
         let show_traces_loading = self.sidebar_search.traces.show_loading();
         let traces_failed = self.sidebar_search.traces.is_failed();
         if hits.is_empty() {
-            let empty_text = if traces_loading {
+            let empty_text = if self.sidebar_search.attention.is_some() {
+                fl!("inbox-empty")
+            } else if traces_loading {
                 fl!("sidebar-search-traces-searching")
             } else if traces_failed {
                 fl!("sidebar-search-traces-failed")
@@ -55,9 +57,12 @@ impl SheprdWindow {
                         .truncate()
                         .child(label_text(&empty_text)),
                 )
-                .when(!traces_loading && self.can_ask_agent(), |list| {
-                    list.child(self.ask_agent_row(look, cx))
-                });
+                .when(
+                    self.sidebar_search.attention.is_none()
+                        && !traces_loading
+                        && self.can_ask_agent(),
+                    |list| list.child(self.ask_agent_row(look, cx)),
+                );
         }
         let selected = self.sidebar_search.selected.min(hits.len() - 1);
         let mut section = None;
@@ -78,12 +83,14 @@ impl SheprdWindow {
                             Kind::PullRequest => fl!("sidebar-search-pull-requests"),
                             Kind::Note => fl!("sidebar-search-notes"),
                             Kind::Session => fl!("sidebar-search-sessions"),
+                            Kind::Request => fl!("inbox-waiting"),
+                            Kind::Unread => fl!("agent-read-replies"),
                             Kind::Trace => fl!("sidebar-search-traces"),
                         })),
                 );
             }
             let lead = match (hit.kind, hit.status) {
-                (Kind::Worktree | Kind::Session, Some(status)) => {
+                (Kind::Worktree | Kind::Session | Kind::Request | Kind::Unread, Some(status)) => {
                     status_indicator(status, font, indicators).into_any_element()
                 }
                 (kind, _) => svg()
@@ -92,7 +99,9 @@ impl SheprdWindow {
                         Kind::Note => "icons/note.svg",
                         Kind::PullRequest => "icons/pull-request.svg",
                         Kind::Worktree | Kind::Branch => "icons/git-branch.svg",
-                        Kind::Session | Kind::Trace => "icons/sessions.svg",
+                        Kind::Session | Kind::Trace | Kind::Request | Kind::Unread => {
+                            "icons/sessions.svg"
+                        }
                     })
                     .size(px(indicators.width(font).max(scaled(font, 12.))))
                     .flex_none()

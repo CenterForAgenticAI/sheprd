@@ -632,6 +632,8 @@ public struct Home: Codable, Hashable, Sendable {
             /// Herdr does not say, as Herdr 1 does not, and from older
             /// computers.
             public var job: Job? = nil
+            /// A split agent other than the primary one on the tab.
+            public var agent: DetectedAgent? = nil
             /// Whether this pane runs an agent whose conversation opens as a
             /// read-only chat; absent from older computers.
             public var transcript: Bool? = nil
@@ -704,6 +706,13 @@ public struct Home: Codable, Hashable, Sendable {
 
             /// Whether the computer shows its conversation as a chat.
             public var opensAsChat: Bool { transcript == true && pane != nil }
+        }
+
+        /// A tab's primary agent may change while a sibling chat is open.
+        public func agent(in pane: String) -> DetectedAgent? {
+            if agent?.pane == pane { return agent }
+            guard let split = panes.first(where: { $0.pane == pane })?.agent, split.pane == pane else { return nil }
+            return split
         }
 
         /// The pane a phone opens for the tab's agent: its own, else the

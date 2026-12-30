@@ -9,6 +9,7 @@ fn rows_carry_the_words_a_search_matches() {
         waiting: 0,
         in_wsl: (0, 0),
         workspaces: vec![workspace(vec![row("p1")])],
+        ..Layout::default()
     };
     let summaries = HashMap::new();
     let lists = Lists {

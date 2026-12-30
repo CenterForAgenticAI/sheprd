@@ -95,6 +95,7 @@ pub(crate) fn state(dir: &std::path::Path) -> Shared {
             waiting: 0,
             in_wsl: (0, 0),
             workspaces: Vec::new(),
+            ..Layout::default()
         }),
     )
 }

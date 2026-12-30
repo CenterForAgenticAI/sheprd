@@ -180,6 +180,7 @@ fn write_preview_pages() {
         waiting: 0,
         in_wsl: (0, 0),
         workspaces: vec![first, other],
+        ..Layout::default()
     };
     let summaries = HashMap::from([
         (

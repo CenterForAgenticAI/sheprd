@@ -226,13 +226,8 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             let Some(pane) = pane else {
                 return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
             };
-            // The same agents favorites name, by the same keys.
-            let Some(starred) = view.starred_pane(&pane) else {
+            let Some(agent) = view.read_pane(&pane) else {
                 return not_found(format!("Pane {pane} runs no agent this window can mark"));
-            };
-            let agent = crate::agent_read::Agent {
-                endpoint: starred.endpoint,
-                key: starred.key,
             };
             let was = view.agent_read.contains(&agent.endpoint, &agent.key);
             let unread = switch.apply(was);

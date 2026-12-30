@@ -91,6 +91,7 @@ pub(super) fn layout(endpoint: EndpointId) -> Layout {
                 convert: Some(("p2".into(), sheprd_chat_protocol::Agent::Claude)),
             }],
         }],
+        ..Layout::default()
     }
 }
 
