@@ -9,8 +9,8 @@ use crate::{
     control::protocol::{
         Caller, ErrorCode, Response,
         hosts::{
-            COMMENTS_WAIT_SECONDS, CheckInfo, CommentInfo, LayerInfo, PrInfo, QueueInfo, QueueOp,
-            Reply, StackInfo,
+            COMMENTS_WAIT_SECONDS, CheckInfo, CommentInfo, DescriptionInfo, LayerInfo, PrInfo,
+            QueueInfo, QueueOp, Reply, StackInfo,
         },
     },
     menu::{PrChange, snapshot_workspace_input},
@@ -19,6 +19,9 @@ use crate::{
 };
 use gpui::{App, Context, Window};
 use std::time::Duration;
+
+/// Bytes of a description answered: escaped, it still fits a response.
+const MAX_DESCRIPTION: usize = 100 * 1024;
 
 /// What the cache knows of the caller's branch.
 enum Lookup {
@@ -125,6 +128,38 @@ pub(super) fn status(view: &SheprdWindow, caller: &Caller) -> Response {
         },
         Ok((_, Lookup::Missing(note))) => missing(note),
         Err(response) => response,
+    }
+}
+
+/// The description this window's rail shows, from memory: no request.
+pub(super) fn description(view: &SheprdWindow, caller: &Caller, cx: &App) -> Response {
+    let pr = match lookup(view, caller) {
+        Ok((_, Lookup::Found(pr))) => pr,
+        Ok((_, Lookup::Missing(note))) => return missing(note),
+        Err(response) => return response,
+    };
+    let Some(kept) = crate::chat::pr_descriptions::Descriptions::kept(&pr.url, cx) else {
+        return Response::error(
+            ErrorCode::InvalidRequest,
+            format!(
+                "Sheprd has not read the description of #{} yet; try again shortly",
+                pr.number
+            ),
+        );
+    };
+    let mut end = kept.body.len().min(MAX_DESCRIPTION);
+    while !kept.body.is_char_boundary(end) {
+        end -= 1;
+    }
+    Response::Host {
+        reply: Reply::PrDescription(Box::new(DescriptionInfo {
+            number: pr.number,
+            url: pr.url.clone(),
+            title: pr.title.clone(),
+            body: kept.body[..end].to_owned(),
+            updated_at: kept.updated_at.clone(),
+            truncated: end < kept.body.len(),
+        })),
     }
 }
 

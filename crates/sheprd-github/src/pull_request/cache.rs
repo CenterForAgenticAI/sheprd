@@ -726,6 +726,14 @@ impl Cache {
         Ref::filter_map(store, |store| store.by_url(url)).ok()
     }
 
+    /// Every pull request the windows' lookups hold, once each, for reading
+    /// their descriptions ahead of time.
+    pub fn listed(&self) -> Vec<super::Listed> {
+        self.store
+            .try_borrow()
+            .map_or_else(|_| Vec::new(), |store| store.listed())
+    }
+
     /// Keeps `pr`, read from GitHub by its address because no lookup here
     /// refreshes it, as the one answer [`Self::by_url`] and every checkout
     /// at that address give until something fresher comes.
