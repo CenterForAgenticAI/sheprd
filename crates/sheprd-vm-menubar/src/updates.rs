@@ -9,12 +9,12 @@ use crate::{model::BrokerSnapshot, names, prefs::replace};
 use serde::{Deserialize, Serialize};
 use sheprd_machine_broker_client::protocol::{MachineInfo, MachineState};
 use sheprd_updater::{
-    APP_VERSION, Change, Disabled, Placement, Product, State, Updater, is_newer, is_release,
-    note_changes, release_page_of,
+    APP_VERSION, Change, Disabled, Failure, Placement, Product, State, Updater, is_newer,
+    is_release, note_changes, release_page_of,
 };
 use std::{
     cell::RefCell,
-    fs,
+    fmt, fs,
     path::{Path, PathBuf},
 };
 
@@ -53,7 +53,7 @@ pub enum Status {
     },
     /// Downloaded, and held until restarting harms nothing.
     Waiting {
-        reason: String,
+        hold: Hold,
         /// Whether the person already asked, so there is nothing to press.
         asked: bool,
     },
@@ -95,16 +95,80 @@ impl Note {
     }
 }
 
+/// What the person lets an update do now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Consent {
+    /// What the setting says.
+    #[default]
+    Setting,
+    /// They pressed Update, so it may interrupt agents.
+    Asked,
+    /// Nothing until they press Update: they stopped one, or it failed after a
+    /// restart and would restart the app forever.
+    Resting,
+}
+
+/// Why a downloaded update is not installed yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Automatic updates were turned off, or stopped, after it was downloaded.
+    NotAsked,
+    /// The broker makes the machine of this name.
+    Installing(String),
+    /// These start, or are being saved.
+    Changing(Vec<String>),
+    /// Something the person asked for is under way.
+    Busy,
+    /// Without the broker there is no telling who would be interrupted.
+    Disconnected,
+    /// These run.
+    Running(Vec<String>),
+    /// An agent is connected.
+    Agents,
+}
+
+impl fmt::Display for Hold {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let have = |machines: &[String]| if machines.len() == 1 { "has" } else { "have" };
+        match self {
+            Self::NotAsked => formatter.write_str("Installs when you press Update."),
+            Self::Installing(machine) => write!(formatter, "Installs once {machine} is ready."),
+            Self::Changing(machines) => write!(
+                formatter,
+                "Installs once {} {} started or stopped.",
+                names::listed(machines),
+                have(machines)
+            ),
+            Self::Busy => formatter.write_str("Installs once what you started is done."),
+            Self::Disconnected => formatter.write_str("Installs once your machines are connected."),
+            Self::Running(machines) => write!(
+                formatter,
+                "Installs once {} {} stopped.",
+                names::listed(machines),
+                have(machines)
+            ),
+            Self::Agents => formatter.write_str("Installs once no agent is connected."),
+        }
+    }
+}
+
+/// What goes on in the app, as an update has to know.
+#[derive(Clone, Copy, Debug)]
+pub struct Activity<'a> {
+    pub snapshot: &'a BrokerSnapshot,
+    /// Something the person asked for is under way, in the snapshot or not.
+    pub busy: bool,
+    pub quitting: bool,
+    pub window_open: bool,
+}
+
 struct Inner {
     updater: Updater,
-    /// The person pressed Update, so it may interrupt agents.
-    asked: bool,
-    /// Automatic updates rest until the person presses Update: they stopped
-    /// one, or it failed after a restart and would restart the app forever.
-    resting: bool,
+    consent: Consent,
     offer: Option<Offer>,
-    /// Why a downloaded update is not installed yet.
-    held: Option<String>,
+    held: Option<Hold>,
+    /// What ended an update the person asked for.
+    failure: Option<Failure>,
     /// Look again once the updater has let go of what was canceled.
     check_again: bool,
     /// How the last update ended, until dismissed.
@@ -147,10 +211,13 @@ impl Updates {
             reopen: left.as_ref().map(|left| left.window),
             inner: RefCell::new(Inner {
                 updater,
-                asked: false,
-                resting: matches!(outcome, Some(Status::Failed(_))),
+                consent: match outcome {
+                    Some(Status::Failed(_)) => Consent::Resting,
+                    _ => Consent::Setting,
+                },
                 offer: None,
                 held: None,
+                failure: None,
                 check_again: false,
                 outcome,
                 restarting: None,
@@ -191,10 +258,12 @@ impl Updates {
             }
             State::Disabled(reason) => Status::Off(reason.to_string()),
             // Starting over looks for the release again before it downloads.
-            State::Checking if inner.asked => Status::Downloading {
+            State::Checking if inner.consent == Consent::Asked => Status::Downloading {
                 received: 0,
                 total: 0,
             },
+            // Looking again takes nothing away.
+            State::Checking if let Some(offer) = &inner.offer => Status::Available(offer.clone()),
             State::Checking | State::Cancelling => Status::Checking,
             State::Idle | State::Current => Status::Current,
             State::Available { version, .. } => Status::Available(match &inner.offer {
@@ -209,9 +278,9 @@ impl Updates {
                 total: *total,
             },
             State::Ready { .. } => match &inner.held {
-                Some(reason) => Status::Waiting {
-                    reason: reason.clone(),
-                    asked: inner.asked,
+                Some(hold) => Status::Waiting {
+                    hold: hold.clone(),
+                    asked: inner.consent == Consent::Asked,
                 },
                 None => Status::Installing,
             },
@@ -220,14 +289,11 @@ impl Updates {
             | State::Restart { .. }
             | State::Restarting
             | State::Homebrew { .. } => Status::Installing,
-            State::Error(failure) => {
-                let reason = sentence(&failure.to_string());
-                if inner.offer.is_some() {
-                    Status::Failed(reason)
-                } else {
-                    Status::Unchecked(reason)
-                }
-            }
+            State::Error(failure) => after_error(
+                sentence(&failure.to_string()),
+                inner.offer.as_ref(),
+                inner.updater.check_failed() && inner.failure.as_ref() != Some(failure),
+            ),
         }
     }
 
@@ -246,8 +312,7 @@ impl Updates {
     /// costs. After a failure it starts over.
     pub fn update(&self) {
         let mut inner = self.inner.borrow_mut();
-        inner.asked = true;
-        inner.resting = false;
+        inner.consent = Consent::Asked;
         inner.outcome = None;
         match inner.updater.state() {
             State::Available { .. } => inner.updater.download(),
@@ -260,8 +325,7 @@ impl Updates {
     /// Stops a download, and offers the update again.
     pub fn stop(&self) {
         let mut inner = self.inner.borrow_mut();
-        inner.asked = false;
-        inner.resting = true;
+        inner.consent = Consent::Resting;
         if inner.updater.can_cancel() {
             inner.updater.cancel();
             inner.check_again = true;
@@ -274,7 +338,7 @@ impl Updates {
 
     /// Moves an update along; called a few times a second. Returns whether the
     /// app must quit now for the new version to take over, once.
-    pub fn advance(&self, snapshot: &BrokerSnapshot, quitting: bool, window_open: bool) -> bool {
+    pub fn advance(&self, now: Activity<'_>) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.updater.poll();
         let offered = match inner.updater.state() {
@@ -297,17 +361,24 @@ impl Updates {
             inner.check_again = false;
             inner.updater.check();
         }
-        if quitting || inner.restarting.is_some() {
+        if now.quitting || inner.restarting.is_some() {
             return false;
         }
-        if matches!(
-            inner.updater.state(),
-            State::Error(_) | State::Current | State::Disabled(_)
-        ) {
-            inner.asked = false;
+        let ended = match inner.updater.state() {
+            State::Error(failure) => Some(Some(failure.clone())),
+            State::Current | State::Disabled(_) => Some(None),
+            _ => None,
+        };
+        if let Some(failure) = ended {
+            if failure.is_none() {
+                inner.offer = None;
+            }
+            if inner.consent == Consent::Asked {
+                inner.consent = Consent::Setting;
+                inner.failure = failure;
+            }
         }
-        let automatic = snapshot.prefs.auto_update && !inner.resting;
-        inner.held = held(snapshot, inner.asked, automatic);
+        inner.held = hold(now, inner.consent);
         if inner.updater.restart_ready() {
             // Something began while the new version was being checked, and that
             // cannot be held for long: start over from the offer.
@@ -316,10 +387,10 @@ impl Updates {
                 inner.check_again = true;
                 return false;
             }
-            inner.restarting = Some(window_open);
+            inner.restarting = Some(now.window_open);
             return true;
         }
-        if inner.asked || automatic {
+        if permitted(now.snapshot, inner.consent) {
             match inner.updater.state() {
                 State::Available { .. } => inner.updater.download(),
                 State::Ready { .. } if inner.held.is_none() => inner.updater.install(),
@@ -332,6 +403,11 @@ impl Updates {
     /// The last thing before the app exits: lets the new version take over
     /// when [`Self::advance`] asked for the quit. Any other quit drops it.
     pub fn finish(&self) {
+        self.finish_or(|updater| updater.reopen().map_err(|error| error.to_string()));
+    }
+
+    /// `reopen` brings this version back when the new one cannot take over.
+    fn finish_or(&self, reopen: impl FnOnce(&Updater) -> Result<(), String>) {
         // AppKit calls this, possibly from within something that holds it.
         let Ok(mut inner) = self.inner.try_borrow_mut() else {
             return;
@@ -349,8 +425,14 @@ impl Updates {
         if let Err(error) = written {
             tracing::warn!(%error, "The next version will not say that it is new");
         }
-        if let Err(error) = inner.updater.commit_restart() {
-            tracing::error!(%error, "Could not hand over to the new version");
+        match inner.updater.commit_restart() {
+            Ok(true) => return,
+            Ok(false) => tracing::error!("The new version was no longer waiting"),
+            Err(error) => tracing::error!(%error, "Could not hand over to the new version"),
+        }
+        // The note is this version's, so it says that the update failed.
+        if let Err(error) = reopen(&inner.updater) {
+            tracing::error!(%error, "Could not open the app again");
         }
     }
 }
@@ -368,37 +450,54 @@ fn names_of<'a>(machines: impl Iterator<Item = &'a MachineInfo>) -> Vec<String> 
     machines.map(|machine| machine.name.clone()).collect()
 }
 
-/// Why an update has to wait, if it does. One the person `asked` for waits
-/// only for work that a restart would break off half done.
-fn held(snapshot: &BrokerSnapshot, asked: bool, automatic: bool) -> Option<String> {
-    if !asked && !automatic {
-        // Automatic updates were turned off after it was downloaded.
-        return Some("Installs when you press Update.".to_owned());
+/// What an error comes to. Not being able to look again says nothing about
+/// the version on `offer`, unless the person had asked for it.
+fn after_error(reason: String, offer: Option<&Offer>, only_looked: bool) -> Status {
+    match offer {
+        Some(offer) if only_looked => Status::Available(offer.clone()),
+        Some(_) => Status::Failed(reason),
+        None => Status::Unchecked(reason),
+    }
+}
+
+/// Whether an update may go on by itself or because the person asked.
+fn permitted(snapshot: &BrokerSnapshot, consent: Consent) -> bool {
+    match consent {
+        Consent::Setting => snapshot.prefs.auto_update,
+        Consent::Asked => true,
+        Consent::Resting => false,
+    }
+}
+
+/// Why an update has to wait, if it does. One the person asked for waits only
+/// for work that a restart would break off half done.
+fn hold(now: Activity<'_>, consent: Consent) -> Option<Hold> {
+    let snapshot = now.snapshot;
+    if !permitted(snapshot, consent) {
+        return Some(Hold::NotAsked);
     }
     if let Some(install) = snapshot
         .install
         .as_ref()
         .filter(|install| install.running())
     {
-        return Some(format!("Installs once {} is ready.", install.machine));
+        return Some(Hold::Installing(install.machine.clone()));
     }
     let changing =
         names_of(snapshot.machines.iter().filter(|machine| {
             matches!(machine.state, MachineState::Starting | MachineState::Saving)
         }));
     if !changing.is_empty() {
-        let are = if changing.len() == 1 { "has" } else { "have" };
-        return Some(format!(
-            "Installs once {} {are} started or stopped.",
-            names::listed(&changing)
-        ));
+        return Some(Hold::Changing(changing));
     }
-    if asked {
+    if now.busy {
+        return Some(Hold::Busy);
+    }
+    if consent == Consent::Asked {
         return None;
     }
-    // Without the broker there is no telling who would be interrupted.
     if !snapshot.connected {
-        return Some("Installs once your machines are connected.".to_owned());
+        return Some(Hold::Disconnected);
     }
     let running = names_of(
         snapshot
@@ -407,13 +506,9 @@ fn held(snapshot: &BrokerSnapshot, asked: bool, automatic: bool) -> Option<Strin
             .filter(|machine| machine.state == MachineState::Running || machine.driver.is_some()),
     );
     if !running.is_empty() {
-        let are = if running.len() == 1 { "has" } else { "have" };
-        return Some(format!(
-            "Installs once {} {are} stopped.",
-            names::listed(&running)
-        ));
+        return Some(Hold::Running(running));
     }
-    (snapshot.mcp_http_sessions > 0).then(|| "Installs once no agent is connected.".to_owned())
+    (snapshot.mcp_http_sessions > 0).then_some(Hold::Agents)
 }
 
 /// What updating now does to the machines and those who use them.

@@ -163,6 +163,39 @@ impl MenuAction {
         )
     }
 
+    /// Whether an update waits for it, rather than cut work on machines or
+    /// images off half done.
+    pub fn holds_update(&self) -> bool {
+        match self {
+            Self::StartVm(_)
+            | Self::StopVm { .. }
+            | Self::SuspendVm(_)
+            | Self::CreateVm { .. }
+            | Self::DeleteVm(_)
+            | Self::RenameVm { .. }
+            | Self::KeepVm(_)
+            | Self::DuplicateVm { .. }
+            | Self::SaveImage { .. }
+            | Self::DeleteImage(_)
+            | Self::RenameImage { .. }
+            | Self::InstallMachine { .. }
+            | Self::RestartBroker => true,
+            Self::TakeOverVm(_)
+            | Self::ReleaseHumanLease(_)
+            | Self::HandBackVm(_)
+            | Self::CancelInstall
+            | Self::CopyStdioMcpConfig
+            | Self::ConnectAgent(_)
+            | Self::RevokeKey(_)
+            | Self::EmergencyDisconnect
+            | Self::ChangeSetting(_)
+            | Self::SetPref(_)
+            | Self::OpenAtLogin(_)
+            | Self::Quit
+            | Self::QuitWith { .. } => false,
+        }
+    }
+
     /// The existing machine it acts on.
     pub fn machine(&self) -> Option<&str> {
         match self {

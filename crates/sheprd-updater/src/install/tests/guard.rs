@@ -171,3 +171,16 @@ fn argument_bytes_and_guard_decision_are_lossless() -> anyhow::Result<()> {
     assert!(child.wait()?.success());
     Ok(())
 }
+
+/// launchd kills what is left of a job's process group when the job ends, and
+/// an app opened at login is one: a helper in its group never got to update it.
+#[test]
+fn the_helper_leaves_the_process_group_of_the_app() -> anyhow::Result<()> {
+    let mut child = helper_command(Path::new("/bin/cat")).spawn()?;
+    let pid = rustix::process::Pid::from_child(&child);
+    let group = rustix::process::getpgid(Some(pid));
+    kill(&mut child);
+    assert_eq!(group?, pid);
+    assert_ne!(group?, rustix::process::getpgrp());
+    Ok(())
+}

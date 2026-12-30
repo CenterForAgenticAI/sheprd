@@ -2,7 +2,7 @@
 //! stage, waits on the parent's commit barrier, swaps the installation, and
 //! records the outcome for manual recovery.
 use super::{
-    HELPER, Mode, WAIT, authenticate, candidate, io,
+    COMMIT_WAIT, HELPER, Mode, authenticate, candidate, io,
     location::{detect, lock_file, no_links, owned},
     read_request, stages,
 };
@@ -11,6 +11,7 @@ use crate::{
     error::{Error, Result},
 };
 use std::{
+    cell::Cell,
     ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, Write},
@@ -248,7 +249,7 @@ fn helper(product: Product, stage: &Path) -> Result<()> {
     std::io::stdout().write_all(b"READY\n").map_err(io)?;
     std::io::stdout().flush().map_err(io)?;
     let instruction = receiver
-        .recv_timeout(WAIT)
+        .recv_timeout(COMMIT_WAIT)
         .map_err(Error::CommitBarrier)?
         .map_err(io)?;
     let mut expected = b"COMMIT\n".to_vec();
@@ -256,6 +257,9 @@ fn helper(product: Product, stage: &Path) -> Result<()> {
     if instruction != expected {
         return Err(Error::NotCommitted);
     }
+    let args: Vec<OsString> = request.args.into_iter().map(OsString::from_vec).collect();
+    let cwd = PathBuf::from(OsString::from_vec(request.cwd));
+    let launching = Cell::new(false);
     let result = (|| {
         let start = Instant::now();
         let _lease = loop {
@@ -288,9 +292,12 @@ fn helper(product: Product, stage: &Path) -> Result<()> {
             &candidate,
             &backup,
             installation.mode,
-            || match installation.mode {
-                Mode::Linux => launch_linux(&executable, &args, &cwd),
-                Mode::Mac => launch_mac(product, &target, &args, &cwd, parent),
+            || {
+                launching.set(true);
+                match installation.mode {
+                    Mode::Linux => launch_linux(&executable, &args, &cwd),
+                    Mode::Mac => launch_mac(product, &target, &args, &cwd, parent),
+                }
             },
         );
         // Retain failed candidate as well as old installation for manual recovery.
@@ -298,6 +305,11 @@ fn helper(product: Product, stage: &Path) -> Result<()> {
         result
     })();
     let recorded = record_result(&mut report, &result);
+    // Sheprd VM has quit by now, and it says at its next start that the update
+    // failed. Once the new one was started there may be one running already.
+    if result.is_err() && product == Product::Vm && !launching.get() {
+        let _ = launch_mac(product, &installation.destination, &args, &cwd, parent);
+    }
     match (result, recorded) {
         (Err(error), Err(record)) => Err(Error::RecordOutcome {
             source: Box::new(error),

@@ -45,7 +45,7 @@ mod capture {
         clock::{Clock, now_ms},
         model::BrokerSnapshot,
         overview::timeline::GroupBy,
-        updates::{Offer, Status},
+        updates::{Hold, Offer, Status},
     };
     use std::{path::Path, sync::Arc};
 
@@ -234,7 +234,7 @@ mod capture {
             ),
             ("update-waiting", WindowAppearance::Dark, |view, _, _| {
                 view.update = Status::Waiting {
-                    reason: "Installs once checkout-7f2a and qa have stopped.".into(),
+                    hold: Hold::Running(vec!["checkout-7f2a".into(), "qa".into()]),
                     asked: false,
                 };
             }),

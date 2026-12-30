@@ -577,6 +577,12 @@ impl Updater {
         matches!(self.state, State::Error(_)) && matches!(self.last, Some(Operation::Check(_)))
     }
 
+    /// Opens this copy again once it has quit, for when
+    /// [`Self::commit_restart`] left nobody to open the new one.
+    pub fn reopen(&self) -> Result<()> {
+        install::reopen(self.product)
+    }
+
     /// Whether canceling now would stop the operation under way.
     pub fn can_cancel(&self) -> bool {
         self.interruptible() && !self.committed

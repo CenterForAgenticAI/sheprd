@@ -37,40 +37,130 @@ fn snapshot(machines: Vec<MachineInfo>) -> BrokerSnapshot {
     }
 }
 
+fn automatic(mut snapshot: BrokerSnapshot) -> BrokerSnapshot {
+    snapshot.prefs.auto_update = true;
+    snapshot
+}
+
+fn idle(snapshot: &BrokerSnapshot) -> Activity<'_> {
+    Activity {
+        snapshot,
+        busy: false,
+        quitting: false,
+        window_open: true,
+    }
+}
+
 #[test]
 fn an_automatic_update_waits_until_nobody_would_notice() {
-    assert_eq!(held(&snapshot(Vec::new()), false, true), None);
+    let quiet = automatic(snapshot(Vec::new()));
+    assert_eq!(hold(idle(&quiet), Consent::Setting), None);
     let stopped = machine("dev", MachineState::Stopped, false, false);
-    assert_eq!(held(&snapshot(vec![stopped]), false, true), None);
+    let stopped = automatic(snapshot(vec![stopped]));
+    assert_eq!(hold(idle(&stopped), Consent::Setting), None);
 
-    let running = snapshot(vec![machine("dev", MachineState::Running, false, false)]);
+    let running = machine("dev", MachineState::Running, false, false);
+    let running = automatic(snapshot(vec![running]));
     assert_eq!(
-        held(&running, false, true).as_deref(),
-        Some("Installs once dev has stopped.")
+        hold(idle(&running), Consent::Setting),
+        Some(Hold::Running(vec!["dev".into()]))
     );
-    assert_eq!(held(&running, true, true), None);
+    assert_eq!(hold(idle(&running), Consent::Asked), None);
 
-    let mut idle = snapshot(Vec::new());
-    idle.mcp_http_sessions = 1;
-    assert!(held(&idle, false, true).is_some());
-    assert_eq!(held(&idle, true, true), None);
-    assert!(held(&BrokerSnapshot::default(), false, true).is_some());
+    let mut agents = quiet;
+    agents.mcp_http_sessions = 1;
+    assert_eq!(hold(idle(&agents), Consent::Setting), Some(Hold::Agents));
+    assert_eq!(hold(idle(&agents), Consent::Asked), None);
+    let offline = automatic(BrokerSnapshot::default());
+    assert_eq!(
+        hold(idle(&offline), Consent::Setting),
+        Some(Hold::Disconnected)
+    );
 }
 
 /// Otherwise it would say it is installing for as long as the app runs.
 #[test]
 fn a_download_nobody_wants_installed_offers_the_button() {
-    let idle = snapshot(Vec::new());
-    assert!(held(&idle, false, false).is_some());
-    assert_eq!(held(&idle, true, false), None);
+    let off = snapshot(Vec::new());
+    assert_eq!(hold(idle(&off), Consent::Setting), Some(Hold::NotAsked));
+    assert_eq!(hold(idle(&off), Consent::Asked), None);
+    // Stopping one counts even while the setting is on.
+    let on = automatic(off);
+    assert_eq!(hold(idle(&on), Consent::Resting), Some(Hold::NotAsked));
 }
 
 #[test]
 fn even_a_wanted_update_waits_for_a_machine_that_is_changing() {
     for state in [MachineState::Starting, MachineState::Saving] {
         let changing = snapshot(vec![machine("dev", state, false, false)]);
-        assert!(held(&changing, true, true).is_some());
+        assert_eq!(
+            hold(idle(&changing), Consent::Asked),
+            Some(Hold::Changing(vec!["dev".into()]))
+        );
     }
+}
+
+/// Copying a machine shows in no machine's state.
+#[test]
+fn even_a_wanted_update_waits_for_work_the_machines_do_not_show() {
+    let quiet = automatic(snapshot(Vec::new()));
+    let busy = Activity {
+        busy: true,
+        ..idle(&quiet)
+    };
+    for consent in [Consent::Asked, Consent::Setting] {
+        assert_eq!(hold(busy, consent), Some(Hold::Busy));
+    }
+}
+
+#[test]
+fn a_hold_says_who_it_waits_for() {
+    let said = |hold: Hold| hold.to_string();
+    assert_eq!(
+        said(Hold::Running(vec!["dev".into()])),
+        "Installs once dev has stopped."
+    );
+    assert_eq!(
+        said(Hold::Changing(vec!["dev".into(), "qa".into()])),
+        "Installs once dev and qa have started or stopped."
+    );
+}
+
+/// Being offline at the daily look is no failed update.
+#[test]
+fn a_failed_look_keeps_the_offer() {
+    let offer = Offer {
+        version: "20261229.12".into(),
+        changes: Vec::new(),
+    };
+    let after = |offer, only_looked| after_error("why".into(), offer, only_looked);
+    assert_eq!(after(Some(&offer), true), Status::Available(offer.clone()));
+    assert_eq!(after(Some(&offer), false), Status::Failed("why".into()));
+    assert_eq!(after(None, true), Status::Unchecked("why".into()));
+}
+
+/// Otherwise the app is gone and nothing opens it again.
+#[test]
+fn a_new_version_that_cannot_take_over_brings_this_one_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(NOTE_NAME);
+    let updates = Updates::with(Placement::Standalone, Updater::default(), path.clone());
+    let reopened = std::cell::Cell::new(0);
+    let reopen = |_: &Updater| {
+        reopened.set(reopened.get() + 1);
+        Ok(())
+    };
+    updates.finish_or(reopen);
+    assert_eq!(reopened.get(), 0, "any other quit is a quit");
+
+    updates.inner.borrow_mut().restarting = Some(true);
+    updates.finish_or(reopen);
+    assert_eq!(reopened.get(), 1);
+    let again = Updates::with(Placement::Standalone, Updater::default(), path);
+    assert_eq!(again.reopen(), Some(true));
+    let inner = again.inner.borrow();
+    assert!(matches!(inner.outcome, Some(Status::Failed(_))));
+    assert_eq!(inner.consent, Consent::Resting);
 }
 
 #[test]
@@ -132,11 +222,12 @@ fn automatic_updates_rest_after_one_failed_or_was_stopped() {
     };
     fs::write(&path, serde_json::to_vec(&note).unwrap()).unwrap();
     let failed = Updates::with(Placement::Standalone, Updater::default(), path.clone());
-    assert!(failed.inner.borrow().resting);
+    let consent = || failed.inner.borrow().consent;
+    assert_eq!(consent(), Consent::Resting);
     failed.update();
-    assert!(!failed.inner.borrow().resting);
+    assert_eq!(consent(), Consent::Asked);
     failed.stop();
-    assert!(failed.inner.borrow().resting);
+    assert_eq!(consent(), Consent::Resting);
 }
 
 #[test]
@@ -150,7 +241,7 @@ fn a_copy_that_cannot_update_says_why_and_never_restarts() {
         let updates = Updates::with(placement, Updater::default(), note.clone());
         assert_eq!(updates.status(), status);
         updates.update();
-        assert!(!updates.advance(&snapshot(Vec::new()), false, true));
+        assert!(!updates.advance(idle(&snapshot(Vec::new()))));
     }
     let local = Updates::with(Placement::Unpackaged, Updater::default(), note.clone());
     assert!(matches!(local.status(), Status::Off(_)));

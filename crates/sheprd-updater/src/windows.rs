@@ -264,6 +264,10 @@ pub(crate) fn effective_uid() -> Result<u32> {
     Err(crate::Error::UnsupportedTarget)
 }
 
+pub(crate) fn reopen(_product: crate::Product) -> Result<()> {
+    Err(crate::Error::UnsupportedTarget)
+}
+
 pub(crate) fn mac_bundle(product: crate::Product, _executable: &Path) -> Result<PathBuf> {
     Err(crate::Error::NotAppBundle(product))
 }

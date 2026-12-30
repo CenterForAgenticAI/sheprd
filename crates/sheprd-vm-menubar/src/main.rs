@@ -13,7 +13,8 @@ use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
 mod app;
 
 fn main() -> ExitCode {
-    // The new version, started to put itself in place of the one that quits.
+    // This version, started a second time to put the new one in its place once
+    // the first has quit.
     let raw: Vec<_> = std::env::args_os().skip(1).collect();
     if let Some(code) = sheprd_updater::run_helper_for(sheprd_updater::Product::Vm, &raw) {
         return code;

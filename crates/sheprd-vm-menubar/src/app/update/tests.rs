@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_vm_menubar::updates::Hold;
 
 fn offer() -> Offer {
     Offer {
@@ -36,7 +37,7 @@ fn each_step_offers_what_can_be_done_about_it() {
         Some(Press::Stop)
     );
     let waiting = |asked| Status::Waiting {
-        reason: "why".into(),
+        hold: Hold::Agents,
         asked,
     };
     assert_eq!(press(waiting(false)), Some(Press::Ask));

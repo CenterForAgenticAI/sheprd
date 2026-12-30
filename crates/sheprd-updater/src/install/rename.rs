@@ -154,6 +154,24 @@ impl LegacyBundle {
     }
 }
 
+const REOPENED: brew::Alerts = brew::Alerts {
+    stuck: "Sheprd VM did not quit in time to restart. Quit Sheprd VM, then open it again.",
+    failed: "Sheprd VM could not restart. Open Sheprd VM from Applications.",
+};
+
+/// Opens this very copy again once this process exits.
+pub(crate) fn reopen(product: Product) -> Result<()> {
+    let bundle = location::mac_bundle(product, &std::env::current_exe().map_err(io)?)?;
+    brew::schedule_relaunch(
+        std::process::id(),
+        &bundle,
+        product.bundle_id(),
+        "/usr/bin:/bin",
+        brew::RELAUNCH,
+        &REOPENED,
+    )
+}
+
 fn absent(path: &Path) -> std::io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(false),

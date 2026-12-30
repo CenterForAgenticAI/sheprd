@@ -17,6 +17,7 @@ use std::{
     os::unix::{
         ffi::OsStringExt,
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -35,8 +36,8 @@ pub(crate) mod bundle;
 mod location;
 mod rename;
 mod signing;
-
 mod stages;
+
 pub(super) use apply::run_helper;
 #[cfg(test)]
 use apply::{record_result, remove_failed_linux_backup, replace, target};
@@ -45,6 +46,7 @@ use archive::extract;
 use archive::{safe_link, safe_path};
 use location::{detect, lock, owned};
 pub(super) use location::{effective_uid, mac_bundle};
+pub(super) use rename::reopen;
 pub use rename::{HomebrewBundle, Legacy, LegacyBundle};
 use signing::identity;
 
@@ -54,6 +56,10 @@ const HELPER: &str = "--herdr-apply-update";
 const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const REQUEST_LIMIT: u64 = 256 * 1024;
 const WAIT: Duration = Duration::from_secs(120);
+/// How long a ready helper waits for the app to quit. Longer than Sheprd VM
+/// lets work on machines delay that (`QUIT_WORK_CAP`), or the app would quit
+/// with nobody left to start the new one. An app that dies ends it at once.
+const COMMIT_WAIT: Duration = Duration::from_secs(5 * 60);
 
 fn check(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) {
@@ -266,17 +272,17 @@ pub(super) fn prepare(
     check(cancel)?;
     let installation = detect(product, cancel)?;
     let lease = lock(&installation)?;
+    if product == Product::Vm {
+        // This version runs well enough to fetch the next one, so what was
+        // kept to go back from it has served its purpose.
+        stages::remove_old(&installation, cancel);
+    }
     let stage = private_directory(
         installation
             .destination
             .parent()
             .ok_or(Error::MissingInstallationParent)?,
     )?;
-    if product == Product::Vm {
-        // This version runs well enough to fetch the next one, so what was
-        // kept to go back from it has served its purpose.
-        stages::remove_old(&installation, cancel);
-    }
     let mut token = vec![0; 32];
     File::open("/dev/urandom")
         .map_err(io)?
@@ -389,15 +395,25 @@ fn kill(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub(super) fn install_and_restart(prepared: Prepared, cancel: &AtomicBool) -> Result<RestartGuard> {
-    check(cancel)?;
-    let request = read_request(prepared.stage.path(), prepared.installation.uid)?;
-    let mut child = sheprd_client::new_command(&prepared.installation.executable)
-        .arg(HELPER)
-        .arg(prepared.stage.path())
+/// Starts `program` to outlive this app, in a process group of its own. launchd
+/// kills what is left of a job's group when the job ends, and the app is a
+/// job itself when it was opened at login.
+fn helper_command(program: &Path) -> Command {
+    let mut command = sheprd_client::new_command(program);
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .process_group(0);
+    command
+}
+
+pub(super) fn install_and_restart(prepared: Prepared, cancel: &AtomicBool) -> Result<RestartGuard> {
+    check(cancel)?;
+    let request = read_request(prepared.stage.path(), prepared.installation.uid)?;
+    let mut child = helper_command(&prepared.installation.executable)
+        .arg(HELPER)
+        .arg(prepared.stage.path())
         .spawn()
         .map_err(io)?;
     let Some(stdout) = child.stdout.take() else {

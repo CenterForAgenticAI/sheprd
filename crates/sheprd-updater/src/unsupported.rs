@@ -58,6 +58,10 @@ pub(super) mod install {
         Err(Error::UnsupportedTarget)
     }
 
+    pub(crate) fn reopen(_product: crate::Product) -> Result<()> {
+        Err(Error::UnsupportedTarget)
+    }
+
     pub(crate) fn mac_bundle(product: crate::Product, _executable: &Path) -> Result<PathBuf> {
         Err(Error::NotAppBundle(product))
     }

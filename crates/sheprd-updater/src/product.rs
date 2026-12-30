@@ -131,8 +131,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_app_of_its_own_updates_itself() {
-    #[test]
     fn errors_name_the_app_they_are_about() {
         for error in [
             crate::Error::NotAppBundle(Product::Vm),
@@ -147,6 +145,8 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_an_app_of_its_own_updates_itself() {
         let program = "Contents/MacOS/sheprd-vm-menubar";
         for (folder, expected) in [
             ("/Applications/Sheprd VM.app", Placement::Standalone),

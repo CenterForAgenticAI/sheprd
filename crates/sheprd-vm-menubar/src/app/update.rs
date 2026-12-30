@@ -19,7 +19,7 @@ use sheprd_vm_menubar::{
     controller::MenuController,
     model::{BrokerSnapshot, MenuAction, format_bytes},
     prefs::Pref,
-    updates::{self, Offer, Status, Updates},
+    updates::{self, Activity, Offer, Status, Updates},
 };
 use std::rc::Rc;
 
@@ -29,8 +29,13 @@ const SHOWN_CHANGES: usize = 6;
 /// Moves an update along, and quits for the new version when it is ready.
 pub(crate) fn advance(controller: &MenuController, snapshot: &BrokerSnapshot, cx: &mut App) {
     let updates = Rc::clone(&cx.global::<Running>().updates);
-    let window_open = windows::any_open(cx);
-    if updates.advance(snapshot, controller.quit_requested(), window_open) {
+    let activity = Activity {
+        snapshot,
+        busy: controller.is_busy(),
+        quitting: controller.quit_requested(),
+        window_open: windows::any_open(cx),
+    };
+    if updates.advance(activity) {
         // Machines run on: the app is back in a moment.
         controller.dispatch(MenuAction::QuitWith { suspend: false });
     }
@@ -52,6 +57,8 @@ enum Press {
     Ask,
     /// Start over after a failure, from the sheet or by looking again.
     Retry,
+    /// Look for a release.
+    Check,
     Stop,
     Dismiss,
 }
@@ -89,9 +96,9 @@ fn line(status: &Status) -> Option<Line> {
                 Some(("Stop", Press::Stop)),
             )
         },
-        Status::Waiting { reason, asked } => plain(
+        Status::Waiting { hold, asked } => plain(
             "Update ready",
-            reason.clone(),
+            hold.to_string(),
             (!asked).then_some(("Update", Press::Ask)),
         ),
         Status::Installing => plain("Installing…", "The app restarts by itself.".into(), None),
@@ -143,9 +150,19 @@ impl AppView {
         self.with_updates(Updates::update, cx);
     }
 
+    fn press_update(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
+        match press {
+            Press::Ask => self.ask_update(window, cx),
+            Press::Retry => self.retry_update(window, cx),
+            Press::Check => self.with_updates(Updates::check, cx),
+            Press::Stop => self.with_updates(Updates::stop, cx),
+            Press::Dismiss => self.with_updates(Updates::dismiss, cx),
+        }
+    }
+
     fn ask_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_panel() {
-            // The panel has no room for the sheet.
+        if self.is_panel() || matches!(self.page, Page::Settings(_)) {
+            // Only the main window has room for the sheet.
             cx.defer(windows::open_update);
             return;
         }
@@ -168,9 +185,6 @@ impl AppView {
             .is_some_and(|running| running.updates.offer().is_some());
         if !offered {
             self.with_updates(Updates::check, cx);
-        } else if matches!(self.page, Page::Settings(_)) {
-            // The sheet belongs to the main window.
-            cx.defer(windows::open_update);
         } else {
             self.ask_update(window, cx);
         }
@@ -226,11 +240,8 @@ impl AppView {
                 )
                 .children(line.press.map(|(label, press)| {
                     button("update-press", None, label, Weight::Plain, true, colors).on_click(
-                        cx.listener(move |view, _: &ClickEvent, window, cx| match press {
-                            Press::Ask => view.ask_update(window, cx),
-                            Press::Retry => view.retry_update(window, cx),
-                            Press::Stop => view.with_updates(Updates::stop, cx),
-                            Press::Dismiss => view.with_updates(Updates::dismiss, cx),
+                        cx.listener(move |view, _: &ClickEvent, window, cx| {
+                            view.press_update(press, window, cx);
                         }),
                     )
                 })),
@@ -338,39 +349,37 @@ impl AppView {
             ),
             Status::Off(reason) => (reason.clone(), None),
             Status::Checking => ("Looking for updates…".to_owned(), None),
-            Status::Current => ("Up to date.".to_owned(), Some(("Check now", None))),
+            Status::Current => ("Up to date.".to_owned(), Some(("Check now", Press::Check))),
             Status::Available(offer) => (
                 format!("Version {} is available.", offer.version),
-                Some(("Update…", Some(Press::Ask))),
+                Some(("Update…", Press::Ask)),
             ),
             Status::Downloading { received, total } => (
                 format!("Downloading the update, {}.", progress(*received, *total)),
-                Some(("Stop", Some(Press::Stop))),
+                Some(("Stop", Press::Stop)),
             ),
-            Status::Waiting { reason, asked } => (
-                format!("An update is ready. {reason}"),
-                (!asked).then_some(("Update…", Some(Press::Ask))),
+            Status::Waiting { hold, asked } => (
+                format!("An update is ready. {hold}"),
+                (!asked).then_some(("Update…", Press::Ask)),
             ),
             Status::Installing => ("Installing the update…".to_owned(), None),
             Status::Unchecked(reason) => (
                 format!("Could not look for updates. {reason}"),
-                Some(("Try again", None)),
+                Some(("Try again", Press::Check)),
             ),
             Status::Failed(reason) => (
                 format!("The last update failed. {reason}"),
-                Some(("Try again", Some(Press::Retry))),
+                Some(("Try again", Press::Retry)),
             ),
-            Status::Updated => ("Just updated.".to_owned(), Some(("Check now", None))),
+            Status::Updated => (
+                "Just updated.".to_owned(),
+                Some(("Check now", Press::Check)),
+            ),
         };
         let control = div().children(press.map(|(label, press)| {
             button("update-setting", None, label, Weight::Plain, true, colors).on_click(
-                cx.listener(move |view, _: &ClickEvent, window, cx| match press {
-                    // The sheet belongs to the main window.
-                    Some(Press::Ask) => cx.defer(windows::open_update),
-                    Some(Press::Stop) => view.with_updates(Updates::stop, cx),
-                    Some(Press::Retry) => view.retry_update(window, cx),
-                    Some(Press::Dismiss) => view.with_updates(Updates::dismiss, cx),
-                    None => view.with_updates(Updates::check, cx),
+                cx.listener(move |view, _: &ClickEvent, window, cx| {
+                    view.press_update(press, window, cx);
                 }),
             )
         }));
