@@ -42,3 +42,18 @@ fn pi_program_config_accepts_only_known_names() {
     );
     assert!(serde_json::from_str::<PiProgram>("\"pig2\"").is_err());
 }
+
+#[test]
+fn wire_catalog_is_exactly_the_sheprd_subset() {
+    let entries = moonkit_agents::Catalog::Sheprd.entries();
+    assert_eq!(
+        entries
+            .map(|entry| entry.agent().name())
+            .collect::<Vec<_>>(),
+        Agent::NAMES
+    );
+    for name in ["augment", "kiro", "claude-code", "Codex", " pi"] {
+        assert_eq!(name.parse::<Agent>(), Err(UnknownAgent));
+        assert!(serde_json::from_value::<Agent>(serde_json::json!(name)).is_err());
+    }
+}

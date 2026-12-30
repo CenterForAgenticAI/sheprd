@@ -5,6 +5,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 
+/// Whether the environment's locale is one whose clocks say 5:05 PM.
+pub fn locale_is_twelve_hour() -> bool {
+    let set = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+    ["LC_ALL", "LC_TIME", "LANG"]
+        .into_iter()
+        .find_map(set)
+        .is_some_and(|locale| twelve_hour_in(&locale))
+}
+
+fn twelve_hour_in(locale: &str) -> bool {
+    /// Where an English locale has a 12 hour clock.
+    const REGIONS: [&str; 6] = ["AU", "CA", "IN", "NZ", "PH", "US"];
+    let name = locale.split(['.', '@']).next().unwrap_or_default();
+    name.strip_prefix("en_")
+        .is_some_and(|region| REGIONS.contains(&region))
+}
+
 /// Turns the broker's Unix milliseconds into labels.
 #[derive(Clone, Copy, Debug)]
 pub struct Clock<Tz> {
@@ -122,6 +139,14 @@ mod tests {
             .with_ymd_and_hms(2026, 12, day, hour, minute, 9)
             .unwrap();
         u64::try_from(time.timestamp_millis()).unwrap()
+    }
+
+    #[test]
+    fn a_locale_says_which_clock() {
+        assert!(twelve_hour_in("en_US.UTF-8") && twelve_hour_in("en_CA"));
+        for other in ["en_GB.UTF-8", "fr_FR.UTF-8", "C.UTF-8", "POSIX", ""] {
+            assert!(!twelve_hour_in(other), "{other}");
+        }
     }
 
     #[test]

@@ -15,6 +15,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Command, EntryKind, Transcript};
+use sheprd_client::protocol::AgentStatus;
 
 /// What a running activity does now, as it says, or for a shell that waits
 /// on something, such as a loop over `gh pr checks`, what it waits for.
@@ -266,7 +267,19 @@ impl SheprdWindow {
             (false, None) => None,
         };
         self.chat_rail_row(chat, activity, cx)
-            .child(self.chat_rail_mark(activity.state))
+            .child(
+                // Level with the label's line, which is taller than the mark.
+                div()
+                    .debug_selector({
+                        let call = activity.call_id.clone();
+                        move || format!("chat-rail-live-{call}")
+                    })
+                    .flex_none()
+                    .h(small * 1.5)
+                    .flex()
+                    .items_center()
+                    .child(self.chat_status_mark(AgentStatus::Working, cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -363,14 +376,13 @@ impl SheprdWindow {
             .child(chat_rail_badge(text, rgb(color), small))
     }
 
+    /// How an activity ended. One that runs has the sidebar's working mark.
     fn chat_rail_mark(&self, state: ActivityState) -> Svg {
         let theme = &self.theme;
         let (icon, color) = match state {
-            ActivityState::Running => (
-                "icons/status-solid-working.svg",
-                theme.ink(theme.palette[3]),
-            ),
-            ActivityState::Finished => ("icons/status-solid-done.svg", theme.ink(theme.palette[2])),
+            ActivityState::Running | ActivityState::Finished => {
+                ("icons/status-solid-done.svg", theme.ink(theme.palette[2]))
+            }
             ActivityState::Failed => ("icons/error.svg", theme.ink(theme.palette[1])),
             ActivityState::Killed => ("icons/status-outline-idle.svg", theme.muted),
         };

@@ -5,7 +5,7 @@
 
 use crate::{
     clock::Clock,
-    model::BrokerSnapshot,
+    model::{BrokerSnapshot, THIS_COMPUTER_LABEL},
     overview::{Place, Who},
 };
 use chrono::TimeZone;
@@ -98,7 +98,7 @@ fn ran_on(entry: &LogEntry) -> Option<String> {
             entry
                 .sent_from
                 .clone()
-                .unwrap_or_else(|| "This Mac".to_owned())
+                .unwrap_or_else(|| THIS_COMPUTER_LABEL.to_owned())
         } else {
             host.to_owned()
         },

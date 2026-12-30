@@ -203,7 +203,7 @@ fn parse_frame_reply(raw: &[u8]) -> wire::Result<Frame> {
         Some(encoded) => {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(encoded)
-                .map_err(wire::Error::Picture)?;
+                .map_err(|error| wire::Error::Picture(Box::new(error)))?;
             if bytes.len() > stream::MAX_STREAM_JPEG_BYTES
                 || stream::validate_jpeg_dimensions(&bytes, (reply.width, reply.height)).is_none()
             {

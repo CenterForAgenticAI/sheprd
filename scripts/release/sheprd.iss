@@ -83,6 +83,11 @@ OutputDir={#OutputDir}
 OutputBaseFilename=Sheprd-{#Version}-{#Target}-setup
 Compression=lzma2/max
 SolidCompression=yes
+; Parallelize LZMA2 across runner cores in a 64-bit helper process so packaging
+; does not serialize inside 32-bit ISCC.exe.
+LZMAUseSeparateProcess=yes
+CompressionThreads=auto
+LZMANumBlockThreads=4
 WizardStyle=modern
 ; Sheprd's icon in place of Inno's stock box: the setup file's own icon, the
 ; corner image on every page, and, centered rather than stretched, the welcome

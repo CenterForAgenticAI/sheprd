@@ -99,6 +99,8 @@ pub(crate) struct ExternalStatus {
     pub(crate) menubar_running: bool,
     pub(crate) standalone_menubar: Option<PathBuf>,
     pub(crate) bundled_menubar: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    pub(crate) host_sharing: Option<PathBuf>,
     pub(crate) broker_bin: Option<PathBuf>,
     pub(crate) broker_installed: bool,
     pub(crate) broker_running: bool,
@@ -532,6 +534,8 @@ pub(crate) fn probe_status() -> ExternalStatus {
         menubar_running,
         standalone_menubar,
         bundled_menubar,
+        #[cfg(target_os = "macos")]
+        host_sharing: exe.as_deref().and_then(host_sharing::bundled_from),
         broker_bin,
         broker_installed,
         broker_running,
@@ -876,6 +880,8 @@ pub(crate) fn http_mcp_config(url: &str, bearer_token: &str) -> String {
     serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_owned())
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) mod host_sharing;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod reconcile;
 

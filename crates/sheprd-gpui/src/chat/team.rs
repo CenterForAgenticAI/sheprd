@@ -16,8 +16,13 @@ use sheprd_chat_protocol::{
 
 use super::chats::ChatPane;
 use crate::{
-    SheprdWindow, agent_answers::Request, i18n::fl, motion::Toggle, notifications::safe_text,
+    SheprdWindow,
+    agent_answers::Request,
+    i18n::fl,
+    motion::Toggle,
+    notifications::safe_text,
     pull_request::Tone,
+    space_origin::{OriginKind, OriginTarget, SpaceOrigin},
 };
 
 /// How long a request that just came up takes no answer: a press already on
@@ -95,11 +100,25 @@ pub(crate) struct Member<'a> {
     pub(crate) title: String,
 }
 
+impl Member<'_> {
+    /// Where a press on the chat goes.
+    pub(crate) fn origin(&self) -> SpaceOrigin {
+        SpaceOrigin {
+            kind: OriginKind::Chat,
+            identifier: self.title.clone(),
+            title: None,
+            target: OriginTarget::Chat(Box::new(self.chat.target.clone())),
+        }
+    }
+}
+
 /// What a chat keeps for the team it is in or leads.
 #[derive(Debug, Default)]
 pub(crate) struct Ui {
     /// The strip's rows, over the composer of the chat that started them.
     pub(crate) strip: Toggle,
+    /// The Board's chats whose work is over, folded away at first.
+    pub(crate) over: Toggle,
     /// The request last shown for this chat, and since when.
     asked: Cell<Option<(uuid::Uuid, PermissionId, Instant)>>,
     /// What the transcript proved at that change.

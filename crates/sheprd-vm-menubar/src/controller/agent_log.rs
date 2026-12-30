@@ -6,7 +6,10 @@ use super::{
     machine_ops::human_owner,
     worker::{WorkerRuntime, set_clipboard},
 };
-use crate::agent_log::{Shown, prompt_here};
+use crate::{
+    agent_log::{Shown, prompt_here},
+    model::THIS_COMPUTER,
+};
 use sheprd_machine_broker::{
     Backend,
     agent_log::prompt::{Server, setup},
@@ -62,7 +65,9 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
     pub(super) fn copy_log_prompt(&mut self, shared: &Mutex<SharedState>) {
         let prompt = prompt_here(&self.config.broker_bin_path, &self.config.socket_path);
         set_clipboard(shared, prompt);
-        self.notice = Some("Copied. Paste it into an agent on this Mac.".into());
+        self.notice = Some(format!(
+            "Copied. Paste it into an agent on {THIS_COMPUTER}."
+        ));
     }
 
     pub(super) fn connect_log_computer(&mut self, host: String, shared: &Mutex<SharedState>) {

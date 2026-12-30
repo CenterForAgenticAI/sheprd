@@ -1,4 +1,5 @@
-//! The app: its windows, drawn with GPUI, beside the item in the menu bar.
+//! The app: its windows, drawn with GPUI, and on a Mac the item in the menu
+//! bar.
 
 pub(crate) mod activity_page;
 pub(crate) mod agent_log_page;
@@ -8,6 +9,7 @@ pub(crate) mod alerts;
 pub(crate) mod assets;
 pub(crate) mod images_page;
 pub(crate) mod install;
+pub(crate) mod live_screen;
 pub(crate) mod machine_page;
 pub(crate) mod overview_page;
 pub(crate) mod panel;
@@ -15,16 +17,18 @@ pub(crate) mod screens;
 pub(crate) mod settings_page;
 pub(crate) mod sheets;
 pub(crate) mod shell;
+#[cfg(target_os = "macos")]
+pub(crate) mod shortcut;
 pub(crate) mod sidebar;
 pub(crate) mod theme;
+pub(crate) mod toast;
 pub(crate) mod widgets;
 pub(crate) mod windows;
 
-use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, WindowingRequest, actions};
-use sheprd_vm_menubar::{
-    controller::{ControllerConfig, MenuController},
-    macos::StatusBar,
-};
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
+use sheprd_vm_menubar::controller::{ControllerConfig, MenuController};
+#[cfg(target_os = "macos")]
+use sheprd_vm_menubar::macos::StatusBar;
 use std::rc::Rc;
 
 actions!(
@@ -50,6 +54,7 @@ actions!(
 struct Running {
     controller: Rc<MenuController>,
     windows: windows::Windows,
+    #[cfg(target_os = "macos")]
     _status_bar: Option<StatusBar>,
 }
 
@@ -58,10 +63,10 @@ impl gpui::Global for Running {}
 /// Runs the app until the person quits it. `show_window` opens the window at
 /// once, as for someone who opened the app rather than logged in.
 pub(crate) fn run(config: ControllerConfig, show_window: bool) {
-    let application = gpui_platform::application()
-        .with_assets(assets::Assets)
-        // No Dock icon until a window is open.
-        .with_windowing(WindowingRequest::Headless);
+    let application = gpui_platform::application().with_assets(assets::Assets);
+    // No Dock icon until a window is open.
+    #[cfg(target_os = "macos")]
+    let application = application.with_windowing(gpui::WindowingRequest::Headless);
     application.on_reopen(|cx| windows::open_main(None, cx));
     application.run(move |cx| {
         gpui_kit::init(cx);
@@ -70,7 +75,9 @@ pub(crate) fn run(config: ControllerConfig, show_window: bool) {
 
         let controller = Rc::new(MenuController::start(config));
         // AppKit calls while GPUI may be busy, so presses wait here.
+        #[cfg(target_os = "macos")]
         let (requests, presses) = async_channel::unbounded();
+        #[cfg(target_os = "macos")]
         let status_bar = StatusBar::install(
             Rc::clone(&controller),
             Box::new(move |anchor| {
@@ -80,8 +87,12 @@ pub(crate) fn run(config: ControllerConfig, show_window: bool) {
         cx.set_global(Running {
             controller: Rc::clone(&controller),
             windows: windows::Windows::default(),
+            #[cfg(target_os = "macos")]
             _status_bar: status_bar,
         });
+        #[cfg(not(target_os = "macos"))]
+        attend(Rc::clone(&controller), cx);
+        #[cfg(target_os = "macos")]
         cx.spawn(async move |cx| {
             while let Ok(anchor) = presses.recv().await {
                 cx.update(|cx| windows::toggle_panel(anchor, cx));
@@ -97,23 +108,101 @@ pub(crate) fn run(config: ControllerConfig, show_window: bool) {
     });
 }
 
+/// Does what the menu bar item does on a Mac besides showing itself: copies
+/// what the worker has for the clipboard, and quits once it is done.
+#[cfg(not(target_os = "macos"))]
+fn attend(controller: Rc<MenuController>, cx: &App) {
+    use std::time::Duration;
+    /// How often it looks.
+    const TICK: Duration = Duration::from_millis(100);
+    /// How long letting go of the machines may take.
+    const CLEANUP_CAP: Duration = Duration::from_secs(5);
+    /// How long shutting them down may take.
+    const WORK_CAP: Duration = Duration::from_secs(200);
+    cx.spawn(async move |cx| {
+        let mut waited = Duration::ZERO;
+        loop {
+            cx.background_executor().timer(TICK).await;
+            if let Some(text) = controller.take_clipboard() {
+                cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)));
+            }
+            if !controller.quit_requested() {
+                continue;
+            }
+            waited += TICK;
+            let cap = if controller.is_finishing() {
+                WORK_CAP
+            } else {
+                CLEANUP_CAP
+            };
+            if controller.is_finished() || waited >= cap {
+                cx.update(|cx| cx.quit());
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// The keys of the app's own shortcuts, which a guest gets while the person
+/// drives it.
+#[cfg(target_os = "linux")]
+const SHORTCUTS: [&str; 9] = [
+    "ctrl-q",
+    "ctrl-w",
+    "ctrl-m",
+    "ctrl-0",
+    "ctrl-,",
+    "ctrl-\\",
+    "escape",
+    CAPTURE_KEYS,
+    FULLSCREEN_KEYS,
+];
+
+const FULLSCREEN_KEYS: &str = if cfg!(target_os = "macos") {
+    "ctrl-cmd-f"
+} else {
+    "f11"
+};
+const CAPTURE_KEYS: &str = if cfg!(target_os = "macos") {
+    "shift-cmd-s"
+} else {
+    "ctrl-shift-s"
+};
+
+/// The platform's main modifier with `key`.
+macro_rules! shortcut {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 fn set_menus(cx: &mut App) {
+    #[cfg(target_os = "macos")]
     cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
-        KeyBinding::new("cmd-w", CloseWindow, None),
-        KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("cmd-0", ShowWindow, None),
-        KeyBinding::new("cmd-,", ShowSettings, None),
-        KeyBinding::new("cmd-\\", ToggleExpanded, None),
-        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
-        KeyBinding::new("shift-cmd-s", CaptureScreen, None),
+    ]);
+    cx.bind_keys([
+        KeyBinding::new(shortcut!("q"), Quit, None),
+        KeyBinding::new(shortcut!("w"), CloseWindow, None),
+        KeyBinding::new(shortcut!("m"), Minimize, None),
+        KeyBinding::new(shortcut!("0"), ShowWindow, None),
+        KeyBinding::new(shortcut!(","), ShowSettings, None),
+        KeyBinding::new(shortcut!("\\"), ToggleExpanded, None),
+        KeyBinding::new(FULLSCREEN_KEYS, ToggleFullScreen, None),
+        KeyBinding::new(CAPTURE_KEYS, CaptureScreen, None),
         KeyBinding::new("escape", ExitExpanded, Some("ExpandedMachine")),
         KeyBinding::new("escape", CloseWindow, Some("Panel")),
         KeyBinding::new("escape", CloseSheet, Some("Sheet")),
         KeyBinding::new("enter", SubmitSheet, Some("Sheet")),
     ]);
+    #[cfg(target_os = "linux")]
+    cx.bind_keys(live_screen::bindings());
     // The worker lets go of its leases first; the menu bar item then quits.
     cx.on_action(|_: &Quit, cx| cx.defer(windows::quit));
     cx.on_action(|_: &Hide, cx| cx.hide());
@@ -121,7 +210,7 @@ fn set_menus(cx: &mut App) {
     cx.on_action(|_: &ShowSettings, cx| cx.defer(windows::open_settings));
     cx.on_action(|_: &ShowWindow, cx| cx.defer(|cx| windows::open_main(None, cx)));
     cx.on_action(|_: &CloseWindow, cx| {
-        with_active_window(cx, |window, _| window.remove_window());
+        with_active_window(cx, windows::close);
     });
     cx.on_action(|_: &Minimize, cx| {
         with_active_window(cx, |window, _| window.minimize_window());

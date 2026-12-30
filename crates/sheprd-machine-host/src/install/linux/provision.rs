@@ -21,7 +21,7 @@ use std::{
 };
 
 /// The file whose lock one Linux install holds, in the downloads folder.
-const LOCK: &str = ".linux-install.lock";
+pub(in crate::install) const LOCK: &str = ".linux-install.lock";
 
 pub use crate::progress::Stage;
 

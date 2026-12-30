@@ -1,6 +1,19 @@
 //! Regression tests for lease races, network policy enforcement, cleanup
 //! retries, capacity reservations, and priority queue fairness.
 
+/// Returns once `count` claims wait in the queue, however slow their threads
+/// are to start.
+pub(super) fn until_waiting<B: crate::backend::Backend>(
+    engine: &crate::BrokerEngine<B>,
+    count: usize,
+) {
+    let started = std::time::Instant::now();
+    while engine.lock_state().waiting() < count {
+        assert!(started.elapsed().as_secs() < 5, "no claim came to wait");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 #[allow(clippy::expect_used)]
 mod suite {
     use crate::{
@@ -66,6 +79,7 @@ mod suite {
                     network: Default::default(),
                     name: name.to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state,
                     saved: false,
                     ready: true,
@@ -81,6 +95,7 @@ mod suite {
                 ImageInfo {
                     name: name.to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     disk_bytes: 2048,
                 },
             );
@@ -148,6 +163,7 @@ mod suite {
                     network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,
@@ -167,6 +183,7 @@ mod suite {
                     network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,
@@ -192,6 +209,7 @@ mod suite {
             Ok(ImageInfo {
                 name: image.as_str().to_owned(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 disk_bytes: 2048,
             })
         }
@@ -498,7 +516,7 @@ mod suite {
                 },
             })
         });
-        thread::sleep(Duration::from_millis(40));
+        super::until_waiting(&engine, 1);
 
         // Zero-wait automation polling while a human is queued must be refused.
         let poll = engine.handle(Request::Claim {

@@ -13,17 +13,20 @@ use gpui::{
 };
 use gpui_kit::component::input::Input;
 use sheprd_machine_broker_client::protocol::{LogComputer, LogLink};
-use sheprd_vm_menubar::{agent_log, model::MenuAction};
+use sheprd_vm_menubar::{
+    agent_log,
+    model::{MenuAction, THIS_COMPUTER, THIS_COMPUTER_LABEL},
+};
 
 /// Where the agent runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
-    ThisMac,
+    Here,
     Elsewhere,
 }
 
 const PLACES: [(Place, &str); 2] = [
-    (Place::ThisMac, "This Mac"),
+    (Place::Here, THIS_COMPUTER_LABEL),
     (Place::Elsewhere, "Another computer"),
 ];
 
@@ -53,7 +56,7 @@ impl AppView {
 
     pub(super) fn log_setup_action(&self, place: Place, host: String) -> Option<MenuAction> {
         match place {
-            Place::ThisMac => Some(MenuAction::CopyLogPrompt),
+            Place::Here => Some(MenuAction::CopyLogPrompt),
             Place::Elsewhere if host.is_empty() || agent_log::host_problem(&host).is_some() => None,
             Place::Elsewhere => Some(MenuAction::ConnectLogComputer(host)),
         }
@@ -81,10 +84,10 @@ impl AppView {
                 ))
                 .into_any_element(),
         ];
-        if place == Place::ThisMac {
+        if place == Place::Here {
             form.push(
                 words(
-                    "Paste the prompt into Claude, Codex or any agent on this Mac that supports MCP. It sets itself up, and shows you the rule it will follow. It needs no key.",
+                    format!("Paste the prompt into Claude, Codex or any agent on {THIS_COMPUTER} that supports MCP. It sets itself up, and shows you the rule it will follow. It needs no key."),
                     colors,
                 )
                 .into_any_element(),
@@ -95,7 +98,7 @@ impl AppView {
         let problem = agent_log::host_problem(typed.trim());
         form.push(
             words(
-                "Sheprd VM keeps an SSH connection to that computer, which agents there log through. SSH must work without asking for a password. While this Mac sleeps, agents there cannot log.",
+                format!("Sheprd VM keeps an SSH connection to that computer, which agents there log through. SSH must work without asking for a password. While {THIS_COMPUTER} sleeps, agents there cannot log."),
                 colors,
             )
             .into_any_element(),
@@ -340,7 +343,7 @@ impl AppView {
                         .pb(px(16.))
                         .text_center()
                         .text_color(colors.sub)
-                        .child("Paste this prompt into Claude, Codex or any agent on this Mac that supports MCP. It sets itself up."),
+                        .child(format!("Paste this prompt into Claude, Codex or any agent on {THIS_COMPUTER} that supports MCP. It sets itself up.")),
                 )
                 .child(prompt_card(
                     self.data.snapshot.log_prompt(),

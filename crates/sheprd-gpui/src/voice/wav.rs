@@ -4,77 +4,40 @@
 use super::Error;
 use std::io::{self, Read};
 
-/// A WAV stream's layout.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Format {
-    pub channels: u16,
-    pub rate: u32,
-}
+use moonkit_voice::wav::{StreamHeader, stream_header};
+pub(super) use moonkit_voice::wav::{floats, is_wav};
 
-/// Header chunks larger than this are not speech.
-const HEADER_LIMIT: u64 = 64 * 1024;
-
-pub(super) fn is_wav(bytes: &[u8]) -> bool {
-    bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE"
-}
-
-/// The header for 16-bit samples still to come, whose length is unknown.
+/// Sheprd uses the maximum length for both live RIFF and data chunks.
 pub(super) fn header(rate: u32, channels: u16) -> Vec<u8> {
-    let block = channels * 2;
-    let mut file = Vec::with_capacity(44);
-    file.extend_from_slice(b"RIFF");
-    file.extend_from_slice(&u32::MAX.to_le_bytes());
-    file.extend_from_slice(b"WAVEfmt ");
-    file.extend_from_slice(&16u32.to_le_bytes());
-    file.extend_from_slice(&1u16.to_le_bytes());
-    file.extend_from_slice(&channels.to_le_bytes());
-    file.extend_from_slice(&rate.to_le_bytes());
-    file.extend_from_slice(&(rate * u32::from(block)).to_le_bytes());
-    file.extend_from_slice(&block.to_le_bytes());
-    file.extend_from_slice(&16u16.to_le_bytes());
-    file.extend_from_slice(b"data");
-    file.extend_from_slice(&u32::MAX.to_le_bytes());
-    file
+    let mut bytes = moonkit_voice::wav::header(rate, channels);
+    bytes[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+    bytes
 }
 
-/// Reads up to the samples and returns the data chunk's declared byte count.
-/// Only a finished file can be relied upon to know that count.
-pub(super) fn read_header(reader: &mut impl Read) -> Result<(Format, u64), Error> {
-    let mut format = None;
-    let mut seen = 0u64;
+/// Read exactly through the data chunk header. Do not wait for samples or
+/// consume bytes beyond a finished file's declared length.
+pub(super) fn read_header(
+    mut prefix: Vec<u8>,
+    reader: &mut impl Read,
+) -> Result<StreamHeader, Error> {
     loop {
         let mut chunk = [0; 8];
         reader.read_exact(&mut chunk).map_err(Error::Stream)?;
-        let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+        prefix.extend_from_slice(&chunk);
         if &chunk[..4] == b"data" {
-            return Ok((format.ok_or(Error::NoAudio)?, size));
+            return stream_header(&prefix).ok().flatten().ok_or(Error::NoAudio);
         }
-        seen += 8 + size;
-        if seen > HEADER_LIMIT {
+        let size = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]) as usize;
+        let start = prefix.len();
+        let end = start.saturating_add(size).saturating_add(size % 2);
+        if end > 12 + 64 * 1024 {
             return Err(Error::NoAudio);
         }
-        // Chunks are padded to an even size.
-        let mut body = Vec::new();
+        prefix.resize(end, 0);
         reader
-            .take(size + size % 2)
-            .read_to_end(&mut body)
+            .read_exact(&mut prefix[start..])
             .map_err(Error::Stream)?;
-        if &chunk[..4] == b"fmt " {
-            format = Some(fmt(&body).ok_or(Error::NoAudio)?);
-        }
     }
-}
-
-fn fmt(body: &[u8]) -> Option<Format> {
-    let word = |i: usize| Some(u16::from_le_bytes([*body.get(i)?, *body.get(i + 1)?]));
-    let rate = u32::from(word(4)?) | u32::from(word(6)?) << 16;
-    let channels = word(2)?;
-    // PCM, or the extensible format holding it.
-    (matches!(word(0)?, 1 | 0xFFFE)
-        && word(14)? == 16
-        && (1..=8).contains(&channels)
-        && (8_000..=192_000).contains(&rate))
-    .then_some(Format { channels, rate })
 }
 
 /// Fills `buffer` as far as the stream allows, returning how much it
@@ -92,35 +55,24 @@ pub(super) fn fill(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<usiz
     Ok(filled)
 }
 
-/// `samples` as Rodio plays them.
-pub(super) fn floats(samples: &[u8]) -> Vec<f32> {
-    samples
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|s| f32::from(i16::from_le_bytes(*s)) / 32768.0)
-        .collect()
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use super::{Error, floats, header, is_wav};
+    fn read_header(
+        reader: &mut impl std::io::Read,
+    ) -> Result<moonkit_voice::wav::StreamHeader, Error> {
+        super::read_header(b"RIFF\0\0\0\0WAVE".to_vec(), reader)
+    }
 
     #[test]
     fn reads_back_the_header_it_writes() {
         let file = header(24_000, 1);
         assert_eq!(file.len(), 44);
         assert!(is_wav(&file));
-        let (format, bytes) = read_header(&mut &file[12..]).unwrap();
-        assert_eq!(bytes, u64::from(u32::MAX));
-        assert_eq!(
-            format,
-            Format {
-                channels: 1,
-                rate: 24_000
-            }
-        );
+        let format = read_header(&mut &file[12..]).unwrap();
+        assert_eq!(format.data_bytes, u32::MAX);
+        assert_eq!((format.channels, format.rate), (1, 24_000));
         assert_eq!(
             floats(&[1, 0, 0xFF, 0x7F]),
             [1.0 / 32768.0, 32767.0 / 32768.0]
@@ -135,7 +87,7 @@ mod tests {
         file.splice(36..36, list);
         file.extend([1, 0]);
         let mut rest = &file[12..];
-        let (format, _) = read_header(&mut rest).unwrap();
+        let format = read_header(&mut rest).unwrap();
         assert_eq!(format.rate, 16_000);
         assert_eq!(rest, [1, 0]);
     }

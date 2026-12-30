@@ -3,17 +3,17 @@
 //!
 //! `cargo run -p sheprd-vm-menubar --example capture_app -- /tmp/shots`
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("capture_app is only supported on macOS");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../src/app/mod.rs"]
 mod app;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() -> gpui::Result<()> {
     let out = std::env::args_os()
         .nth(1)
@@ -21,7 +21,7 @@ fn main() -> gpui::Result<()> {
     capture::run(&out)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod capture {
     use crate::app::{
         agent_log_setup::Place,
@@ -76,6 +76,20 @@ mod capture {
             ("overview-project", WindowAppearance::Light, |view, _, _| {
                 view.group_by = GroupBy::Project;
                 view.selected_bar = Some(7);
+            }),
+            ("sandbox-narrow", WindowAppearance::Light, |view, _, _| {
+                view.data.snapshot.machines.push(MachineInfo {
+                    sandbox: true,
+                    state: MachineState::Running,
+                    source_image: Some("ci-tools".into()),
+                    ..machine("build", GuestOs::Linux, 2)
+                });
+                view.data.snapshot.socket_display =
+                    "/Users/person/Library/Application Support/Sheprd/machine-broker.sock".into();
+                view.page = Page::Machine("build".into());
+            }),
+            ("new-sandbox", WindowAppearance::Dark, |view, window, cx| {
+                view.ask_new_machine(Some(Source::Sandbox), window, cx);
             }),
             ("machine", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Machine("checkout-7f2a".into());
@@ -307,6 +321,7 @@ mod capture {
             network: Default::default(),
             name: name.into(),
             guest_os: os,
+            sandbox: false,
             state: MachineState::Stopped,
             saved: false,
             ready: false,
@@ -542,14 +557,22 @@ mod capture {
             ],
             images: vec![
                 ImageInfo {
+                    sandbox: false,
                     name: "xcode-27".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 64 * GB,
                 },
                 ImageInfo {
+                    sandbox: false,
                     name: "clean-macos".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 31 * GB,
+                },
+                ImageInfo {
+                    sandbox: true,
+                    name: "ci-tools".into(),
+                    guest_os: GuestOs::Linux,
+                    disk_bytes: 2 * GB,
                 },
             ],
             capacity: Some(CapacityInfo::new(2, 0, 2)),

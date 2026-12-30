@@ -91,7 +91,7 @@ fn setup_asks_for_a_host_only_for_another_computer(cx: &mut TestAppContext) {
     let window = open(cx, Vec::new());
     window
         .update(cx, |view, window, cx| {
-            view.ask_log_setup(Place::ThisMac, window, cx);
+            view.ask_log_setup(Place::Here, window, cx);
             view.submit_sheet(window, cx);
             assert!(view.sheet.is_none());
             assert!(view.pending("log/").is_some());

@@ -1,6 +1,6 @@
 use sheprd_chat_protocol::Agent;
 
-use super::{
+use crate::agent_manage::{
     auth::{
         extract_device_code, extract_url_for_agent, is_authenticated_in, load_env_file,
         methods_for, save_api_key_to, saved_env_in, strip_ansi,
@@ -90,7 +90,7 @@ fn saves_and_reloads_api_key_privately() -> Result<(), Box<dyn std::error::Error
 
 #[test]
 fn api_key_capture_follows_successful_replacement_only() -> Result<(), Box<dyn std::error::Error>> {
-    use super::auth::register_api_key_capture;
+    use crate::agent_manage::auth::register_api_key_capture;
     use std::sync::{Arc, mpsc};
 
     let tmp = tempfile::tempdir()?;
@@ -172,7 +172,8 @@ fn sheprd_file_supersedes_legacy_keys() -> Result<(), Box<dyn std::error::Error>
 fn remote_key_script_uses_the_hosts_config_root() -> Result<(), Box<dyn std::error::Error>> {
     use std::{io::Write, os::unix::fs::PermissionsExt, process::Stdio};
 
-    let script = super::auth::remote_save_api_key_script(Agent::Claude, "ANTHROPIC_API_KEY");
+    let script =
+        crate::agent_manage::auth::remote_save_api_key_script(Agent::Claude, "ANTHROPIC_API_KEY");
     for xdg in [None, Some("custom config")] {
         let tmp = tempfile::tempdir()?;
         let home = tmp.path();
@@ -311,15 +312,113 @@ fn timed_out_install_kills_process_group_without_hanging_on_child_pipes() {
     // Spawn a background child that inherits stdout/stderr pipes and sleeps.
     cmd.args(["-c", "sleep 30 & wait"]);
     let started = std::time::Instant::now();
-    let res = super::install::run_bounded_command(
+    let res = crate::agent_manage::install::run_bounded_command(
         cmd,
         "timeout-test",
         std::time::Duration::from_millis(200),
         |_| {},
     );
-    assert!(matches!(res, Err(super::Error::InstallTimedOut(_))));
+    assert!(matches!(
+        res,
+        Err(crate::agent_manage::Error::InstallTimedOut(_))
+    ));
     assert!(
         started.elapsed() < std::time::Duration::from_secs(3),
         "timed-out command hung waiting on child pipes"
     );
+}
+
+#[test]
+fn login_methods_keep_their_order_and_input_policy() {
+    use crate::agent_manage::auth::remote_login_script;
+    for (agent, methods, input) in [
+        (Agent::Antigravity, "oauth", false),
+        (Agent::Claude, "oauth api_key", true),
+        (Agent::Codex, "device_auth api_key", false),
+        (Agent::Copilot, "device_auth api_key", false),
+        (Agent::Gemini, "oauth api_key", true),
+        (Agent::Kimi, "device_auth api_key", false),
+        (Agent::Muse, "oauth api_key", true),
+        (Agent::Opencode, "api_key oauth", true),
+        (Agent::Pi, "api_key", false),
+    ] {
+        let options = methods_for(agent);
+        assert!(
+            options
+                .iter()
+                .map(|option| option.id.as_str())
+                .eq(methods.split_whitespace())
+        );
+        for method in ["oauth", "device_auth", "api_key", "unknown"] {
+            let expected = (method != "api_key"
+                && methods.split_whitespace().any(|id| id == method))
+            .then_some(input);
+            assert_eq!(
+                remote_login_script(agent, method).map(|(_, code)| code),
+                expected,
+                "{agent} {method}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn supplied_path_limits_lookup_and_only_agent_resolution_prefers_standalone_agy() {
+    use crate::agent_manage::{find_program, search_path, update::find_agent_binary};
+    use std::{fs, os::unix::fs::symlink};
+    let home = tempfile::tempdir().unwrap();
+    let ide = home.path().join("ide");
+    let standalone = home.path().join(".local/bin");
+    for dir in [&ide, &standalone] {
+        fs::create_dir_all(dir).unwrap();
+        symlink("/bin/sh", dir.join("agy")).unwrap();
+    }
+    let path = search_path(Some(ide.as_os_str()), Some(home.path()));
+    assert_eq!(find_program("agy", Some(&path)), Some(ide.join("agy")));
+    assert_eq!(
+        find_agent_binary(Agent::Antigravity, Some(&path), Some(home.path())),
+        Some(standalone.join("agy"))
+    );
+    assert_eq!(
+        find_agent_binary(Agent::Antigravity, Some(ide.as_os_str()), Some(home.path())),
+        Some(ide.join("agy"))
+    );
+    assert!(find_program("agy", None).is_none());
+    assert!(find_program("../ide/agy", Some(&path)).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn every_installer_is_valid_sh_and_missing_pins_fail_before_download() {
+    for agent in Agent::ALL {
+        let Some(script) = unix_install_script(*agent) else {
+            assert_eq!(*agent, Agent::Muse);
+            continue;
+        };
+        assert!(
+            crate::new_command("/bin/sh")
+                .args(["-n", "-c", &script])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let home = tempfile::tempdir().unwrap();
+        // A bare PATH after setup gives the script no tools to fetch or install.
+        let script = script.replace("OS=\"$(uname -s)\"", "OS=Unknown");
+        let script = script.replace("sha_check() {", "PATH=/nonexistent\nsha_check() {");
+        let output = crate::new_command("/bin/sh")
+            .args(["-c", &script])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("No pinned") || error.contains("Node.js (npm) is required"),
+            "{agent}: {error}"
+        );
+    }
 }

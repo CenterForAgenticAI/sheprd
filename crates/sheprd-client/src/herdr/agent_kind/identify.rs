@@ -42,24 +42,30 @@ impl AgentKind {
     /// The agent behind `name`: a reported app such as `claude-code`, or a
     /// program such as `/usr/local/bin/cursor-agent` or `codex.exe`.
     pub fn lookup(name: &str) -> Option<Self> {
-        Some(match base(name).to_ascii_lowercase().as_str() {
-            "claude" | "claude-code" => Self::Claude,
-            "codex" => Self::Codex,
-            "opencode" | "opencode2" | "open-code" => Self::Opencode,
-            // pi itself, and each build of it under its own name.
-            name if PiProgram::from_name(name).is_some() => Self::Pi,
+        use moonkit_agents::Agent;
+        let stem = base(name);
+        if let Some(agent) = Agent::sheprd_reporter(stem) {
+            return Some(match agent {
+                Agent::Claude => Self::Claude,
+                Agent::Codex => Self::Codex,
+                Agent::Opencode => Self::Opencode,
+                Agent::Pi => Self::Pi,
+                Agent::Copilot => Self::Copilot,
+                Agent::Kimi => Self::Kimi,
+                Agent::Antigravity => Self::Antigravity,
+                _ => return None,
+            });
+        }
+        Some(match stem.to_ascii_lowercase().as_str() {
             "omp" => Self::Omp,
-            "copilot" | "github-copilot" | "ghcs" => Self::Copilot,
             "devin" | "devin-cli" => Self::Devin,
             "droid" => Self::Droid,
-            "kimi" | "kimi-code" => Self::Kimi,
             "mastracode" | "mastra-code" => Self::Mastracode,
             "hermes" | "hermes-agent" => Self::Hermes,
             "qodercli" | "qoderclicn" | "qoder" | "qodercn" => Self::Qodercli,
             "qwen" | "qwen-code" => Self::Qwen,
             "kilo" | "kilo-code" => Self::Kilo,
             "cursor" | "cursor-agent" => Self::Cursor,
-            "agy" | "antigravity" | "antigravity-cli" => Self::Antigravity,
             "grok" | "grok-build" => Self::Grok,
             "letta" | "letta-code" => Self::Letta,
             _ => return None,

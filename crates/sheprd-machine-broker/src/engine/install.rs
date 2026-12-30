@@ -1,10 +1,10 @@
-//! Making Linux desktop machines and Macs: one install at a time, started and stopped
+//! Making Linux machines and Macs: one install at a time, started and stopped
 //! by a human, run on a backend worker, and reported in status replies.
 
 use super::{BrokerEngine, parse_name};
 use crate::{Error, Result, backend::Backend, install::Install};
 use sheprd_machine_broker_client::protocol::{
-    DEFAULT_LINUX_IMAGE, InstallInfo, MACOS_INSTALL, Owner, OwnerKind, Reply,
+    DEFAULT_LINUX_IMAGE, InstallInfo, MACOS_INSTALL, Owner, OwnerKind, Reply, SANDBOX_IMAGE,
 };
 use sheprd_machine_host::Name;
 use std::sync::{Arc, PoisonError};
@@ -12,6 +12,8 @@ use std::sync::{Arc, PoisonError};
 /// Name a Linux machine gets when the request gives none; later ones are
 /// `ubuntu-2` and on.
 const LINUX_NAME: &str = "ubuntu";
+/// The same for a sandbox.
+const SANDBOX_NAME: &str = "sandbox";
 /// The same for a Mac.
 const MACOS_NAME: &str = "mac";
 /// Most numbered names tried before giving up.
@@ -73,19 +75,21 @@ impl<B: Backend> BrokerEngine<B> {
                 name
             }
             None if image == MACOS_INSTALL => free_name(MACOS_NAME, &taken)?,
+            None if image == SANDBOX_IMAGE => free_name(SANDBOX_NAME, &taken)?,
             None => free_name(LINUX_NAME, &taken)?,
         };
         // The install this one replaces ended; its outcome is logged first.
         self.record_outcome(&mut slot);
         let defaults = self.lock_state().settings.new_machines.clone();
         let install = Arc::new(Install::new(machine.clone(), image.clone(), defaults));
+        // Before it begins, as a sandbox may be made before this looks again.
+        let info = install.info();
         if install.is_macos() {
             self.backend.begin_macos_install(Arc::clone(&install))?;
         } else {
             self.backend.begin_linux_install(Arc::clone(&install))?;
         }
         let action = action(&install);
-        let info = install.info();
         *slot = Slot {
             current: Some(install),
             reported: false,

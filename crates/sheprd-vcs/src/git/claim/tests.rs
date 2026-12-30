@@ -1,5 +1,12 @@
-use super::*;
-use std::process::Command;
+use crate::git::{
+    CLAIM_WAIT, Error,
+    claim::{RETRY, claim, find, resolve, wait, wait_for_claim},
+};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Instant,
+};
 
 fn git_in(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -140,19 +147,32 @@ fn a_detached_checkout_is_on_no_listed_branch() {
 }
 
 #[test]
+fn a_desktop_write_reports_busy_at_the_lock_deadline() {
+    let (_temp, main) = repository();
+    let top = resolve(main.to_str().unwrap(), "topic").unwrap();
+    // Give Git its own lookup budget before testing an expired lock deadline.
+    let folder = main.join("sub");
+    let _held = wait(folder.to_str().unwrap(), Instant::now() + CLAIM_WAIT).unwrap();
+    let result = wait_for_claim(&top.git_dir, Instant::now(), |_| {
+        panic!("retried past deadline")
+    });
+    assert!(
+        matches!(result, Err(crate::Error::Git(Error::Busy))),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn a_desktop_write_waits_for_the_change_running_then_goes() {
     let (_temp, main) = repository();
     let top = resolve(main.to_str().unwrap(), "topic").unwrap();
-    let held = claim(&top).unwrap();
-    let folder = main.join("sub").to_str().unwrap().to_owned();
-    assert!(matches!(
-        wait(&folder, Instant::now() + Duration::from_millis(200)),
-        Err(crate::Error::Git(Error::Busy))
-    ));
-    let waiting =
-        std::thread::spawn(move || wait(&folder, Instant::now() + Duration::from_secs(10)));
-    std::thread::sleep(Duration::from_millis(150));
-    drop(held);
-    let _claim = waiting.join().unwrap().unwrap();
+    let mut held = Some(claim(&top).unwrap());
+    // Release only after the waiter has observed real contention.
+    let _claim = wait_for_claim(&top.git_dir, Instant::now() + CLAIM_WAIT, |delay| {
+        assert!(!delay.is_zero() && delay <= RETRY);
+        drop(held.take().expect("one retry should acquire the lock"));
+    })
+    .unwrap();
+    assert!(held.is_none());
     assert!(matches!(claim(&top), Err(crate::Error::Git(Error::Busy))));
 }

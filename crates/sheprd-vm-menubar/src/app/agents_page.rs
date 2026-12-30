@@ -6,7 +6,10 @@ use super::{
     widgets::{Weight, button, icon, prompt_card, section},
 };
 use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
-use sheprd_vm_menubar::{agents, model::MenuAction};
+use sheprd_vm_menubar::{
+    agents,
+    model::{MenuAction, THIS_COMPUTER},
+};
 
 impl AppView {
     /// How to let an agent use the machines, and those that hold a key.
@@ -17,7 +20,7 @@ impl AppView {
                 div()
                     .pb(px(12.))
                     .text_color(colors.sub)
-                    .child("Paste this prompt into Claude, Codex or any agent on this Mac that supports MCP. It sets itself up to use your virtual machines, and needs no key."),
+                    .child(format!("Paste this prompt into Claude, Codex or any agent on {THIS_COMPUTER} that supports MCP. It sets itself up to use your virtual machines, and needs no key.")),
             )
             .child(
                 div().max_w(px(690.)).child(prompt_card(

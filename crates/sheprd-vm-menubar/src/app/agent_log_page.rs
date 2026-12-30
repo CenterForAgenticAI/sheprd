@@ -125,7 +125,7 @@ impl AppView {
                 colors,
             )
             .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                view.ask_log_setup(Place::ThisMac, window, cx);
+                view.ask_log_setup(Place::Here, window, cx);
             }))
             .into_any_element(),
             segments(

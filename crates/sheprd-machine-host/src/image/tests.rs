@@ -292,3 +292,51 @@ fn a_rename_never_covers_another() {
     let gone = store::rename_folder(root.path(), &name("work"), &name("new")).unwrap_err();
     assert!(matches!(gone, Error::NotInstalled(_)));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sparse_copy_keeps_the_data_the_size_and_the_holes() {
+    use std::os::unix::fs::{FileExt as _, MetadataExt as _};
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    let len = (64 << 30) + 5;
+    let file = fs::File::create(&from).unwrap();
+    file.set_len(len).unwrap();
+    let writes: [(u64, &[u8]); 3] = [(0, b"first"), (40 << 30, b"middle"), (len - 4, b"last")];
+    for (at, bytes) in writes {
+        file.write_all_at(bytes, at).unwrap();
+    }
+    copy_sparse_linux(&from, &to, len).unwrap();
+
+    let copy = fs::File::open(&to).unwrap();
+    for (at, bytes) in writes {
+        let mut read = vec![0; bytes.len()];
+        copy.read_exact_at(&mut read, at).unwrap();
+        assert_eq!(read, bytes);
+    }
+    let copied = copy.metadata().unwrap();
+    assert_eq!(copied.len(), len);
+    assert!(copied.blocks() * 512 < 4 << 20);
+
+    // A file that is all hole has no data to find.
+    fs::File::create(&from).unwrap().set_len(len).unwrap();
+    copy_sparse_linux(&from, &to, len).unwrap();
+    assert_eq!(fs::metadata(&to).unwrap().len(), len);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_copy_reads_everything_where_the_filesystem_cannot_tell_its_holes() {
+    // procfs refuses to seek to data, as some network filesystems do.
+    let from = Path::new("/proc/version");
+    let held = fs::read(from).unwrap();
+    let source = fs::File::open(from).unwrap();
+    assert_eq!(
+        rustix::fs::seek(&source, rustix::fs::SeekFrom::Data(0)),
+        Err(rustix::io::Errno::INVAL)
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("copy");
+    copy_sparse_linux(from, &to, held.len() as u64).unwrap();
+    assert_eq!(fs::read(&to).unwrap(), held);
+}

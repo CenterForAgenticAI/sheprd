@@ -1,6 +1,7 @@
 //! The main window's sidebar: every machine, and the pages.
 
 use super::{
+    sheets::Source,
     shell::{AppView, Page, title_strip},
     theme::Palette,
     widgets::{Weight, icon, icon_button, state_dot},
@@ -74,6 +75,15 @@ impl AppView {
                             }))
                             .child(icon("icons/plus.svg", colors.sub))
                             .child("New machine"),
+                    )
+                    .child(
+                        self.row("nav-sandbox", false, colors)
+                            .text_color(colors.sub)
+                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                                view.ask_new_machine(Some(Source::Sandbox), window, cx);
+                            }))
+                            .child(icon("icons/terminal.svg", colors.sub))
+                            .child("New sandbox"),
                     )
                     .child(heading("Manage"))
                     .children(
@@ -160,6 +170,7 @@ impl AppView {
                 Some(share) => format!("Downloading, {:.0}%", share * 100.),
                 None => "Installing…".to_owned(),
             };
+            coming.retain(|(name, _)| *name != install.machine);
             coming.push((install.machine.clone(), label));
         }
         coming.sort();
@@ -221,6 +232,14 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let place = machine.who.as_ref().and_then(|who| who.place_label());
+        let place = if machine.sandbox {
+            Some(place.map_or_else(
+                || "Sandbox".to_owned(),
+                |place| format!("Sandbox · {place}"),
+            ))
+        } else {
+            place
+        };
         let mark = machine.who.as_ref().map(|who| {
             let path = if who.kind == Driving::NeedsYou {
                 "icons/hand.svg"
@@ -235,7 +254,12 @@ impl AppView {
             colors,
             cx,
         )
-        .aria_label(format!("{}, {}", machine.name, machine.who_label()))
+        .aria_label(format!(
+            "{}, {}, {}",
+            machine.name,
+            machine.system,
+            machine.who_label()
+        ))
         .child(state_dot(machine, colors))
         .child(
             div()
