@@ -10,7 +10,8 @@ job fails minutes later ("not acquired by Runner of type self-hosted").
 
 When the host needs this VM's memory back (/run/mf-draining, from
 mf-runner-scaler), each runner without a job stops, and the others stop the
-moment their job's process exits. Paused while the host suspends the VM (/run/mf-suspending).
+moment their job's process exits: about two seconds later the next job would be
+running. Paused while the host suspends the VM (/run/mf-suspending).
 Runs as root (mf-runner-exclusive.service).
 """
 
