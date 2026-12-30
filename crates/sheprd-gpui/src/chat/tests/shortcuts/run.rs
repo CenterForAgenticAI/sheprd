@@ -30,7 +30,7 @@ fn hold_unapproved(cx: &mut TestAppContext, text: &str) {
 }
 
 /// The host has Claude, whatever this computer has installed.
-fn has_claude(view: &mut crate::window::SheprdWindow) {
+fn has_claude(view: &mut SheprdWindow) {
     let host = view.endpoints[0].id.clone();
     view.chats.agents.record(&host, vec![Agent::Claude]);
 }
