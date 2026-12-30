@@ -62,6 +62,9 @@ fn each_kind_of_work_gets_its_section_and_the_row_opens_no_table(cx: &mut TestAp
     ] {
         assert!(cx.debug_bounds(section).is_some(), "{section}");
     }
+    for live in ["chat-rail-live-agent", "chat-rail-live-shell"] {
+        assert!(cx.debug_bounds(live).is_some(), "{live} has a moving mark");
+    }
     let row = cx.debug_bounds("chat-running").unwrap();
     cx.simulate_click(row.center(), Modifiers::default());
     poll(&view, &program, cx);

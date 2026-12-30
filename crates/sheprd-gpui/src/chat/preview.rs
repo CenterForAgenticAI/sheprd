@@ -97,6 +97,7 @@ impl Options {
                 | "scroll-code"
                 | "effects"
                 | "board"
+                | "board-many"
                 | "board-strip"
                 | "board-strip-open"
                 | "empty"

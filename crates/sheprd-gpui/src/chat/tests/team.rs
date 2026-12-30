@@ -156,6 +156,109 @@ fn the_strip_opens_its_rows_and_gives_way_to_the_board(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("chat-team").is_none(), "said once");
 }
 
+/// A chat at work is marked as its sidebar row is, in every set and in the
+/// same color, on the Board and in the strip; one at rest keeps a still dot.
+#[gpui::test]
+fn a_started_chat_at_work_moves_as_in_the_sidebar(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| {
+        let creator = Some(view.chats.pane(PARENT).unwrap().chat_target.clone());
+        let status = Status::Working;
+        hold(
+            view,
+            "stranger",
+            Transcript {
+                creator,
+                status,
+                ..idle()
+            },
+        );
+        let chat = view.chats.pane_mut(PARENT).unwrap();
+        chat.team.strip.set(true, crate::motion::now(), true);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-team-row-stranger").is_some());
+    click(cx, "chat-team-board");
+    for &icons in crate::config::StatusIcons::ALL {
+        view.update(cx, |view, cx| {
+            view.config.status_icons = icons;
+            cx.notify();
+        });
+        draw(cx);
+        let card = cx.debug_bounds("chat-board-card-stranger").unwrap();
+        let mark = cx.debug_bounds("chat-board-live-stranger").unwrap();
+        assert!(mark.left() >= card.left(), "{icons:?} {mark:?} {card:?}");
+        assert!(mark.top() >= card.top() && mark.bottom() <= card.bottom());
+        assert!(cx.debug_bounds("chat-board-live-asks").is_some());
+        assert!(cx.debug_bounds("chat-board-live-quiet").is_none());
+    }
+    view.read_with(cx, |view, cx| {
+        let indicators = view.sidebar_view.read(cx).indicators();
+        assert_eq!(
+            crate::chat::view::team::color(Standing::Working, &view.theme, indicators),
+            indicators.color(sheprd_client::protocol::AgentStatus::Working)
+        );
+    });
+}
+
+/// Many chats at work take a line each, so the ones that ask stay in sight;
+/// a few say what they do. Chats whose work is over fold away.
+#[gpui::test]
+fn the_board_stays_short_however_many_chats_work(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    let height = |working: usize, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            let creator = view.chats.pane(PARENT).unwrap().chat_target.clone();
+            let mut panes: Vec<_> = [PARENT, "asks", "quiet", "stranger"]
+                .iter()
+                .map(|pane| view.chats.pane(pane).unwrap().target.clone())
+                .collect();
+            let names: Vec<_> = (0..working)
+                .map(|index| format!("worker-{index}"))
+                .collect();
+            panes.extend(names.iter().map(|name| target(name)));
+            view.chats
+                .reconcile(panes, std::time::Instant::now(), &mut |_, _, _| {
+                    Err(Error::Closed)
+                });
+            for name in &names {
+                hold(
+                    view,
+                    name,
+                    Transcript {
+                        creator: Some(creator.clone()),
+                        status: Status::Working,
+                        ..idle()
+                    },
+                );
+            }
+            view.show_chat_board(PARENT, cx);
+        });
+        draw(cx);
+        let card = cx.debug_bounds("chat-board-card-worker-0").unwrap();
+        let asks = cx.debug_bounds("chat-board-card-asks").unwrap();
+        assert!(asks.bottom() <= card.top(), "what asks comes first");
+        card.size.height
+    };
+    let few = height(2, cx);
+    assert!(cx.debug_bounds("chat-board-card-quiet").is_none(), "folded");
+    click(cx, "chat-board-over");
+    let fold = cx.debug_bounds("chat-board-over");
+    let rail = cx.debug_bounds("chat-rail");
+    view.update(cx, |view, _| {
+        let chat = view.chats.pane_mut(PARENT).unwrap();
+        assert!(chat.team.over.is_open(), "{fold:?} in {rail:?}");
+        chat.team.over.set(true, crate::motion::now(), true);
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-board-card-quiet").is_some());
+
+    let many = height(14, cx);
+    assert!(many < few, "{many:?} {few:?}");
+    assert!(many <= px(26.), "{many:?}");
+}
+
 #[gpui::test]
 fn a_press_on_a_question_that_just_came_up_is_not_an_answer(cx: &mut TestAppContext) {
     let (view, _peer, cx) = family(cx);
