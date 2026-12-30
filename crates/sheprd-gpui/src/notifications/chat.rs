@@ -305,7 +305,7 @@ impl SheprdWindow {
                         self.dismiss_desktop_alert_permission(&tag, (epoch, permission), cx);
                         continue;
                     }
-                    SessionEvent::Notify(note) => note,
+                    SessionEvent::Notify(note) => *note,
                 };
                 if silenced {
                     continue;

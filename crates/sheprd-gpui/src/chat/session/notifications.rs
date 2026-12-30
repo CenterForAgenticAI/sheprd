@@ -14,7 +14,7 @@ const MAX_PENDING: usize = 32;
 /// One decision emitted by a live or catch-up chat `Change`.
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
-    Notify(Notification),
+    Notify(Box<Notification>),
     /// Clears only the banner/card matching `(epoch, permission)` so a
     /// reconnecting window replaying an older resolution never hides a newer
     /// pending approval shown by another window.
@@ -108,7 +108,7 @@ impl Tracker {
             self.pending.pop_front();
         }
         self.pending
-            .push_back(Event::Notify(notification.with_pr(pr)));
+            .push_back(Event::Notify(Box::new(notification.with_pr(pr))));
     }
 
     pub(super) fn take(&mut self) -> Vec<Event> {
