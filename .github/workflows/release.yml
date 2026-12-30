@@ -501,7 +501,10 @@ jobs:
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # A cold x64 release build plus notices, Inno Setup, and installer smoke
+    # takes ~60 minutes on windows-2025; leave room so a slow runner doesn't
+    # time out right before uploading the artifact.
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
@@ -519,6 +522,7 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+      - uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       - run: rustup show
       - name: Require the declared native target
         run: |

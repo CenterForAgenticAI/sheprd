@@ -1,0 +1,74 @@
+name: Windows build environment
+description: >-
+  Exclude build directories from Windows Defender real-time scanning and select
+  LLVM's lld-link linker when available to speed up Windows Rust builds and tests.
+
+runs:
+  using: composite
+  steps:
+    - name: Exclude build paths from Windows Defender
+      shell: powershell
+      run: |
+        $ErrorActionPreference = 'Continue'
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+        $paths = @(
+          $env:GITHUB_WORKSPACE,
+          $cargoHome,
+          $rustupHome,
+          $env:RUNNER_TEMP,
+          $env:TEMP
+        ) | Where-Object { $_ } | Select-Object -Unique
+        foreach ($path in $paths) {
+          try {
+            Add-MpPreference -ExclusionPath $path -ErrorAction Stop
+          } catch {
+            Write-Warning "Could not exclude '$path' from Windows Defender: $_"
+          }
+        }
+        $processes = @(
+          'rustc.exe',
+          'cargo.exe',
+          'lld-link.exe',
+          'link.exe',
+          'cargo-nextest.exe',
+          'cargo-about.exe',
+          'ISCC.exe'
+        )
+        foreach ($proc in $processes) {
+          try {
+            Add-MpPreference -ExclusionProcess $proc -ErrorAction Stop
+          } catch {
+            Write-Warning "Could not exclude '$proc' from Windows Defender: $_"
+          }
+        }
+        try {
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
+        } catch {
+          Write-Warning "Could not disable Windows Defender real-time monitoring (expected with Tamper Protection): $_"
+        }
+
+    - name: Use lld-link for Windows MSVC linking
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $arch = $env:PROCESSOR_ARCHITECTURE
+        if ($arch -eq 'ARM64') {
+          $targetVar = 'CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER'
+          $vsLlvmArch = 'ARM64'
+        } else {
+          $targetVar = 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER'
+          $vsLlvmArch = 'x64'
+        }
+        $candidates = @(
+          (Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\Llvm\$vsLlvmArch\bin\lld-link.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName),
+          (Get-Command lld-link.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
+          'C:\Program Files\LLVM\bin\lld-link.exe'
+        ) | Where-Object { $_ -and (Test-Path $_) }
+        $lld = $candidates | Select-Object -First 1
+        if ($lld) {
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "$targetVar=$lld`n")
+          Write-Host "Using $targetVar=$lld"
+        } else {
+          Write-Warning "lld-link.exe not found; falling back to default MSVC link.exe"
+        }

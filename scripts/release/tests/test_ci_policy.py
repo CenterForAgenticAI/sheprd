@@ -419,3 +419,18 @@ class CiPolicy(unittest.TestCase):
             "        run: echo \"CARGO_BUILD_JOBS=1\" >> \"$GITHUB_ENV\"\n",
             checks,
         )
+
+    def test_windows_jobs_use_fast_build_env(self):
+        step = "uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]\n"
+        for name in ("windows", "windows-native", "windows-package"):
+            with self.subTest(workflow="ci.yml", job=name):
+                self.assertIn(step, JOBS[name])
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        release_jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n|  #.*\n)+)",
+                                       release.split("\njobs:\n", 1)[1], re.M))
+        self.assertIn(step, release_jobs["windows"])
+        action = (ROOT / ".github/actions/windows-build-env/action.yml").read_text()
+        self.assertIn("Add-MpPreference -ExclusionPath", action)
+        self.assertIn("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", action)
+        self.assertIn("CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER", action)
+        self.assertIn("lld-link.exe", action)
