@@ -306,6 +306,27 @@ fn a_check_given_a_flag_a_variable_may_hold_is_none() {
     }
 }
 
+/// It is not credited, but the count may still be its own.
+#[test]
+fn a_count_may_be_of_a_check_given_an_uncertain_variable() {
+    let passed = "      Tests  214 passed (214)";
+    let ended = |command: &str| verdict(vec![edit("a.ts"), printed(command, OK, passed)]);
+    for first in [
+        "vitest run \"$P\" | tail",
+        "(vitest run $P | tail)",
+        "if vitest run $P | tail; then echo a; fi",
+        "npx vitest run $P | tail",
+    ] {
+        let command = format!("P=a; P=b; {first}; vitest run c >/dev/null 2>&1 | tail");
+        assert_eq!(ended(&command), Verdict::Unproven, "{command}");
+    }
+    // A linter prints none, and neither does what checks nothing.
+    for first in ["oxlint $P", "echo $P"] {
+        let command = format!("P=a; P=b; {first}; vitest run c | tail");
+        assert_eq!(ended(&command), Verdict::Proven, "{command}");
+    }
+}
+
 fn proof_of(command: &str) -> Proof {
     Proof::of(&transcript(vec![edit("a.rs"), run(command, OK)]))
 }

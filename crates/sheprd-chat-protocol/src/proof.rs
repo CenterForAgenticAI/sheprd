@@ -119,7 +119,7 @@ impl Proof {
                         proof.edited = true;
                         changed = true;
                     }
-                    Step::Unknown => changed = true,
+                    Step::HiddenOrEdit | Step::Unknown => changed = true,
                     Step::Hidden => {}
                     Step::Move(folder) => events.push(Event::Move(folder)),
                     Step::Check(_) if changed => proof.earlier = true,
@@ -276,10 +276,14 @@ impl Beside {
         let checks = || {
             steps.iter().filter_map(|step| match step {
                 Step::Check(found) => Some(found),
-                Step::Edit | Step::Hidden | Step::Move(_) | Step::Unknown => None,
+                Step::Edit | Step::Hidden | Step::HiddenOrEdit | Step::Move(_) | Step::Unknown => {
+                    None
+                }
             })
         };
-        let hidden = steps.contains(&Step::Hidden);
+        let hidden = steps
+            .iter()
+            .any(|step| matches!(step, Step::Hidden | Step::HiddenOrEdit));
         if checks().count() == 1 {
             return if hidden { Self::Hidden } else { Self::None };
         }

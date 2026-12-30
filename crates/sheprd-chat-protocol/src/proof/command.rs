@@ -25,6 +25,8 @@ pub(super) enum Step {
     /// A check ran within another command, such as a loop or a subshell. How
     /// it ended is not followed, but it may print how many tests passed.
     Hidden,
+    /// As `Hidden`, and it may have changed code, by a flag in a variable.
+    HiddenOrEdit,
     /// What follows runs in this folder, when it says which.
     Move(Option<String>),
     /// It may have changed code.
@@ -91,7 +93,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
             continue;
         }
         if !words.is_empty() {
-            steps.extend(change(&words, part.unsure));
+            steps.extend(change_or_check(&words, part.unsure));
         }
         steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     }
@@ -540,8 +542,9 @@ fn unsure(_: Step) -> Step {
 /// print how many tests passed is told of.
 fn change_or_check(words: &[&str], unsure: bool) -> Option<Step> {
     match classify(words) {
-        Some(_) if unsure => Some(Step::Unknown),
-        Some(check) => (!countless(words, check)).then_some(Step::Hidden),
+        Some(check) if countless(words, check) => unsure.then_some(Step::Unknown),
+        Some(_) if unsure => Some(Step::HiddenOrEdit),
+        Some(_) => Some(Step::Hidden),
         None => change(words, unsure),
     }
 }
