@@ -12772,6 +12772,7 @@ dependencies = [
  "sheprd-credentials",
  "sheprd-relay-directory",
  "sheprd-remote-control",
+ "sheprd-share-viewer",
  "sheprd-ssh",
  "sheprd-traces",
  "thiserror 2.0.21",

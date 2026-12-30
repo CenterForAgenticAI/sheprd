@@ -9,12 +9,13 @@
 
 use crate::{Error, Result};
 use moonframe_diagram::{
-    Diagram, Measure, Options,
-    export::{Colors, svg},
+    Diagram, Options,
+    export::Colors,
     layout::{self, Approx},
     parse,
 };
 use serde_json::{Value, json};
+use sheprd_share_viewer::diagram::svg;
 
 /// Bytes of a fence drawn, as on the desktop.
 pub const MAX_SOURCE: usize = 16 * 1024;
@@ -45,8 +46,7 @@ pub(crate) fn render(language: &str, source: &str, dark: bool) -> Result<Value> 
         Colors::light()
     };
     colors.background = "none".into();
-    let mut measure = |text: &str, size: f32| Approx.width(text, size);
-    let drawn = svg(&diagram, &laid, &colors, "", &[], &mut measure);
+    let drawn = svg(&diagram, &laid, &colors, dark);
     let (width, height) = size(&drawn).ok_or(Error::Diagram)?;
     Ok(json!({ "svg": drawn, "width": width, "height": height }))
 }

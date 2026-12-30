@@ -29,3 +29,25 @@ fn what_is_not_a_drawable_diagram_stays_code() {
     let many: String = (0..=MAX_NODES).map(|n| format!("n{n};")).collect();
     assert!(draw("dot", &format!("digraph {{ {many} }}")).is_none());
 }
+
+#[test]
+fn labels_keep_their_own_spacing_and_text() {
+    let drawn = draw("dot", r#"digraph { a [label="x textLength=\"9\" y"] }"#).unwrap();
+    assert!(!drawn.light.contains(" textLength=\""));
+    assert!(
+        drawn.light.contains("textLength=&quot;9&quot; y</text>"),
+        "{}",
+        drawn.light
+    );
+}
+
+#[test]
+fn notes_and_tones_keep_the_palettes_colors() {
+    let drawn = draw(
+        "mermaid",
+        "sequenceDiagram\n  A->>B: hi\n  Note over A: seen",
+    )
+    .unwrap();
+    assert!(drawn.light.contains("#fde68a") && drawn.light.contains("#422006"));
+    assert!(drawn.dark.contains("#6b5a17") && drawn.dark.contains("#fef3c7"));
+}

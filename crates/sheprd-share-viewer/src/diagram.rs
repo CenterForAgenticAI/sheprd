@@ -4,9 +4,13 @@
 //!
 //! There is no text shaper here, so labels are measured with Moonframe's
 //! average-width guess. The caps are the desktop's.
+mod pen;
+
+pub use pen::svg;
+
 use moonframe_diagram::{
-    Diagram, Measure, Options,
-    export::{Colors, svg},
+    Diagram, Options,
+    export::Colors,
     layout::{self, Approx},
     parse,
 };
@@ -39,14 +43,13 @@ pub fn draw(language: &str, source: &str) -> Option<Drawn> {
     let laid = layout::layout(&diagram, &Approx, &Options::default(), None);
     // Edge labels sit on the background, so it is the page's own
     // (`--bg-canvas` in the viewer's `input.css`).
-    let paint = |mut colors: Colors, background: &str| {
+    let paint = |mut colors: Colors, background: &str, dark: bool| {
         colors.background = background.into();
-        let mut measure = |text: &str, size: f32| Approx.width(text, size);
-        svg(&diagram, &laid, &colors, "", &[], &mut measure)
+        svg(&diagram, &laid, &colors, dark)
     };
     Some(Drawn {
-        light: paint(Colors::light(), "#ffffff"),
-        dark: paint(Colors::dark(), "#101419"),
+        light: paint(Colors::light(), "#ffffff", false),
+        dark: paint(Colors::dark(), "#101419", true),
     })
 }
 
