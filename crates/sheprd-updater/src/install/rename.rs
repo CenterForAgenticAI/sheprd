@@ -4,7 +4,7 @@
 //! same hidden link at the old path, and the same restart. A Homebrew bundle
 //! never moves itself, as its receipt would go stale; the user reinstalls it
 //! from the current cask instead.
-use super::{Installation, Mode, bundle, io, location};
+use super::{Installation, Mode, apply::resolve_mac_args, bundle, io, location};
 use crate::{Error, Product, Result, brew};
 use std::{
     fs,
@@ -130,6 +130,7 @@ impl LegacyBundle {
             "/usr/bin:/bin",
             brew::RELAUNCH,
             &MOVED,
+            &[],
         )
     }
 
@@ -159,9 +160,12 @@ const REOPENED: brew::Alerts = brew::Alerts {
     failed: "Sheprd VM could not restart. Open Sheprd VM from Applications.",
 };
 
-/// Opens this very copy again once this process exits.
+/// Opens this very copy again once this process exits, as it was started.
 pub(crate) fn reopen(product: Product) -> Result<()> {
     let bundle = location::mac_bundle(product, &std::env::current_exe().map_err(io)?)?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // A folder that is gone must not keep the app closed.
+    let cwd = std::env::current_dir().unwrap_or_default();
     brew::schedule_relaunch(
         std::process::id(),
         &bundle,
@@ -169,6 +173,7 @@ pub(crate) fn reopen(product: Product) -> Result<()> {
         "/usr/bin:/bin",
         brew::RELAUNCH,
         &REOPENED,
+        &resolve_mac_args(product, &args, &cwd),
     )
 }
 

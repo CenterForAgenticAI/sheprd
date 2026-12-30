@@ -444,7 +444,7 @@ pub(super) fn launch_mac_with(
 
 /// Resolve relative path arguments against the saved working directory before
 /// handing them to LaunchServices (`open`), which starts GUI apps with `cwd = /`.
-fn resolve_mac_args(product: Product, args: &[OsString], cwd: &Path) -> Vec<OsString> {
+pub(super) fn resolve_mac_args(product: Product, args: &[OsString], cwd: &Path) -> Vec<OsString> {
     let mut resolved = Vec::with_capacity(args.len());
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
