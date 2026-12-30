@@ -289,6 +289,8 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
 | `relay_web_bytes_total` | counter | `direction`: `from_dialer`, `from_listener` | bytes | Bytes of web shares, by direction: from_dialer is from the browser. Also in relay_bytes_total. |
 | `relay_web_sessions` | gauge |  |  | Browsers' connections to web shares open now, also in relay_sessions. |
 | `relay_webhooks_forwarded_total` | counter |  |  | Webhooks forwarded to a listening computer. |
+| `relay_webhooks_total` | counter | `outcome`: `accepted`, `bad_answer`, `busy`, `malformed`, `offline`, `queue_full`, `rate_limited`, `refused`, `timeout` |  | Webhooks sent to the relay's own name, by what became of them. |
+| `relay_webhooks_waited_total` | counter |  |  | Webhooks that waited for the relay to have room for a session, whatever became of them. |
 | `relay_webhook_hosts` | gauge |  |  | Distinct hosts webhooks were forwarded to since the relay started. |
 | `relay_webhook_active_hosts` | gauge | `window`: `24h`, `7d` |  | Distinct hosts webhooks were forwarded to within the window, since the relay started. |
 | `relay_webhook_repositories` | gauge |  |  | Distinct repositories webhooks were forwarded for since the relay started. |
@@ -319,6 +321,13 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
   memory, and never expose a route or repository name. A repository is told
   apart by its server and ID, so a rename does not count it again; one sent
   without an ID goes by its name.
+- To see why webhooks are lost, compare
+  `sum by (outcome) (rate(relay_webhooks_total[5m]))` with
+  `sum by (reason) (rate(relay_refusals_total[5m]))`: `busy` beside
+  `sessions_per_address` or `buffer_full` means a computer's address holds all
+  it may, and `queue_full` that too many waited for one computer. The relay
+  also logs, at most every 10 seconds, how full each limit was, without
+  naming the computer.
 
 ### Push relay metrics
 

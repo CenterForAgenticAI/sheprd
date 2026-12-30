@@ -446,3 +446,106 @@ async fn forwarded_webhooks_count_deliveries_hosts_and_repositories_without_leak
         assert!(!text.contains(&private), "{private} leaked in metrics");
     }
 }
+
+/// Whether the metrics have `line`.
+fn counted(hub: &Hub, line: &str) -> bool {
+    hub.exposition().lines().any(|one| one == line)
+}
+
+/// Sends `count` small webhooks to `route` at once.
+fn burst(app: &axum::Router, route: &RouteId, count: usize) -> Vec<tokio::task::JoinHandle<u16>> {
+    (0..count)
+        .map(|_| {
+            let app = app.clone();
+            let request = post(&address(route), "application/json", vec![b'x'; 13 * 1024]);
+            tokio::spawn(async move { send(&app, request).await })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_burst_waits_its_turn_instead_of_being_refused() {
+    let (app, hub) = relay(true);
+    let route = RouteId::from_bytes([1; 32]);
+    let mut listener = listening(&hub, route);
+    // What one push of a large CI sends, before the computer answers any.
+    let sent = burst(&app, &route, 100);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    for _ in 0..100 {
+        let taken = tokio::time::timeout(Duration::from_secs(2), accept(&hub, &mut listener));
+        let Ok((computer, ..)) = taken.await else {
+            break;
+        };
+        reply(computer, 202).await;
+    }
+    let mut refused = 0;
+    for one in sent {
+        refused += usize::from(one.await.unwrap() != 202);
+    }
+    assert_eq!(refused, 0);
+    assert!(counted(
+        &hub,
+        "relay_webhooks_total{outcome=\"accepted\"} 100"
+    ));
+    assert!(counted(&hub, "relay_webhooks_waited_total 0"));
+}
+
+#[tokio::test]
+async fn a_webhook_waits_for_room_its_computers_other_sessions_took() {
+    let options = Options {
+        webhooks: true,
+        public_host: Some("relay.example".into()),
+        limits: Limits {
+            max_sessions_per_ip: 2,
+            ..Limits::default()
+        },
+        ..Options::default()
+    };
+    let (app, hub) = app(&options, None).unwrap();
+    let app = app.layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 443))));
+    let home = "203.0.113.70".parse().unwrap();
+    let route = RouteId::from_bytes([1; 32]);
+    let mut listener = hub.register(route, home).unwrap();
+    listener.set_dial_keys(&[public(&hooks_dial_key(&SECRET))]);
+    // Another computer behind the same address, whose sessions take all of it.
+    let other = RouteId::from_bytes([2; 32]);
+    let second = hub.register(other, home).unwrap();
+    second.set_dial_keys(&[public(&phone())]);
+    let held = [(); 2].map(|()| hub.dial(other, public(&phone()), home).unwrap().unwrap());
+    let sent = burst(&app, &route, 1).remove(0);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!sent.is_finished(), "it waits for room");
+    let room = hub.room(&route, &public(&hooks_dial_key(&SECRET)), home);
+    assert_eq!((room.address_sessions, room.route_sessions), (2, 0));
+    drop(held);
+    let (computer, ..) = accept(&hub, &mut listener).await;
+    reply(computer, 202).await;
+    assert_eq!(sent.await.unwrap(), 202);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_webhook_no_room_comes_for_is_refused_before_github_gives_up() {
+    let options = Options {
+        webhooks: true,
+        public_host: Some("relay.example".into()),
+        limits: Limits {
+            max_sessions_per_ip: 1,
+            ..Limits::default()
+        },
+        ..Options::default()
+    };
+    let (app, hub) = app(&options, None).unwrap();
+    let app = app.layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 443))));
+    let home = "203.0.113.71".parse().unwrap();
+    let route = RouteId::from_bytes([1; 32]);
+    let listener = hub.register(route, home).unwrap();
+    listener.set_dial_keys(&[public(&hooks_dial_key(&SECRET)), public(&phone())]);
+    let _held = hub.dial(route, public(&phone()), home).unwrap().unwrap();
+    let started = tokio::time::Instant::now();
+    let sent = burst(&app, &route, 1).remove(0);
+    assert_eq!(sent.await.unwrap(), 503);
+    let waited = started.elapsed();
+    assert!(waited > Duration::from_secs(4) && waited < Duration::from_secs(9));
+    assert!(counted(&hub, "relay_webhooks_total{outcome=\"busy\"} 1"));
+    assert!(counted(&hub, "relay_webhooks_waited_total 1"));
+}

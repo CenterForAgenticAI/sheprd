@@ -316,6 +316,7 @@ fn a_delivery_before_githubs_addresses_are_known_is_caught_up() {
         guid: "early".into(),
         delivered_at: 1_000,
         status_code: 503,
+        event: "push".into(),
     };
     let asked = crate::github::webhooks::to_redeliver(&[sent], 1_100, |guid| {
         store

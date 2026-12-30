@@ -306,6 +306,8 @@ pub struct Sent {
     pub delivered_at: i64,
     /// What our side answered; 0 when GitHub could not connect.
     pub status_code: u16,
+    /// `X-GitHub-Event`.
+    pub event: String,
 }
 
 #[cfg(any(unix, test))]
@@ -324,6 +326,11 @@ pub fn parse_deliveries(body: &Value) -> Vec<Sent> {
                     .ok()?
                     .as_second(),
                 status_code: u16::try_from(sent.get("status_code")?.as_u64()?).ok()?,
+                event: sent
+                    .get("event")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
             })
         })
         .collect()
@@ -404,6 +411,13 @@ pub fn redeliver(
     .map(|_| ())
 }
 
+/// Whether an answer of `code` means the delivery never reached this computer
+/// or was more than it could take.
+#[cfg(any(unix, test))]
+pub fn lost(code: u16) -> bool {
+    matches!(code, 0 | 429 | 502 | 503 | 504)
+}
+
 #[cfg(any(unix, test))]
 /// The deliveries to ask for again: those that never reached this
 /// computer (no connection, or an answer of 502 to 504 from remote control)
@@ -412,7 +426,6 @@ pub fn redeliver(
 /// GUID got through and `known` has not seen it; the newest attempt of
 /// each, at most [`MAX_REDELIVERIES`].
 pub fn to_redeliver(sent: &[Sent], now: i64, known: impl Fn(&str) -> bool) -> Vec<(u64, String)> {
-    let lost = |code: u16| matches!(code, 0 | 429 | 502 | 503 | 504);
     let through: HashSet<&str> = sent
         .iter()
         .filter(|one| !lost(one.status_code))

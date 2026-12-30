@@ -223,7 +223,10 @@ signed-in `gh`, as `sheprd.on_pr` uses it:
   again, or refused because the queue was full, is asked for again at the
   next hourly look. They arrive
   through the same route, signed, and run with `fire.hook.late = true`.
-  The relay holds nothing for this to work.
+  The relay holds nothing for this to work. A repository's own webhook asks
+  every minute instead, only for the comments, reviews, and pull request
+  changes of the last three minutes, at most 20: checks come in the
+  hundreds, and later than that the timers have read the rest.
 - **Sender address:** remote control knows the sender's address from the
   relay (`incoming_web`). With `github = { …, from_github = true }`, a
   delivery from outside GitHub's published hook ranges (`GET /meta`,
@@ -454,7 +457,10 @@ for those can use a sender with its own retries or keep the computer up.
 The relay's own limits on browsers' connections per address and per
 listener apply first (`PROTOCOL.md`, Limits). At its own name it applies
 the first three rows itself, 600 a minute per computer, and hands at most
-four deliveries at once to a computer. An address sent more than
+four deliveries at once to a computer. Up to 128 small ones wait their
+turn, and while the relay has no room for a session, which a computer's
+address shares with every other session from there, a delivery keeps trying
+for six seconds before it is refused (503). An address sent more than
 `max-transfer-per-hour` of webhooks gets no more until the hour's window
 ends (429). They are never charged to it as bytes it sent, so they cannot
 slow its other sessions or ban it.
