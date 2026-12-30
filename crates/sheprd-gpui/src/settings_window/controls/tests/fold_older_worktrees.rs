@@ -42,6 +42,8 @@ fn fold_older_worktrees_is_on_the_sidebar_page_and_saves_the_opposite(cx: &mut T
         );
         view.update(cx, |view, _| {
             assert_eq!(view.config.sidebar_style.fold_older_worktrees, !on);
+            // Off differs from the default, so Settings search lists it under Modified.
+            assert_eq!(view.is_modified("sidebar-fold-older-worktrees"), on);
         });
     }
 }
