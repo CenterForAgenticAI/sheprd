@@ -309,7 +309,9 @@ public enum NextStep {
     /// nothing was said after it, the turn is over with nothing waiting on
     /// the person, and it is not the one `dismissed`. They come after
     /// `live`'s, unless the reply ends with a question they answer, at most
-    /// `limit` in all.
+    /// `limit` in all. After the person stopped a turn, perhaps by a stray
+    /// tap, or while an agent that took over waits for a prompt to receive
+    /// the conversation, it is `continuing` alone, as on the computer.
     public static func offer(
         in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
         hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered
@@ -328,11 +330,33 @@ public enum NextStep {
                 ) ?? agent
                 guard !next.isEmpty else { return nil }
                 return Offer(entry: entry.id, texts: next)
-            case .thought, .image, .tool, .turn, .notice:
+            case let .turn(summary) where summary.end == .cancelled:
+                return entry.id == dismissed ? nil : Offer(entry: entry.id, texts: [continuing])
+            case let .notice(notice):
+                guard let agent = tookOver(notice) else { continue }
+                // One to another agent, since switched away from, is not
+                // this agent's to continue.
+                guard agent == transcript.agent, entry.id != dismissed else { return nil }
+                return Offer(entry: entry.id, texts: [continuing])
+            case .thought, .image, .tool, .turn:
                 continue
             }
         }
         return nil
+    }
+
+    /// The prompt to carry on with, the computer's `chat-next-continue`.
+    public static let continuing = "Continue where you left off"
+
+    /// The agent `notice` says took over the conversation, which it is
+    /// handed with the next prompt. The computer sends phones a handoff as
+    /// this notice (`HandedOver::notice_text`, whose test keeps the words).
+    static func tookOver(_ notice: Notice) -> String? {
+        guard notice.level == .info,
+              let said = notice.text.range(of: " continues this conversation and gets "),
+              notice.text[said.upperBound...].contains(" with your next prompt")
+        else { return nil }
+        return String(notice.text[..<said.lowerBound])
     }
 
     /// A suggestion an agent message made, however long ago.

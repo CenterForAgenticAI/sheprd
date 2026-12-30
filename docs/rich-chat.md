@@ -1585,6 +1585,11 @@ To combine suggestions, hold one with your finger or mouse, or Alt-click
 inserts all remaining choices in display order. You can edit the message
 before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
 
+After you stop a turn, or switch to another agent, the only suggestion is
+**Continue where you left off**, on desktop, iPhone, iPad and Android. After a
+switch, that prompt also hands the new agent the conversation. It goes away
+once you send a message.
+
 The suggestion lines stay hidden in desktop chat, the terminal chat view,
 the phone web app, voice reading, list excerpts, and push notifications.
 The rule for a line
