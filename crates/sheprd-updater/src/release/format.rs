@@ -52,6 +52,14 @@ impl Format {
         }
     }
 
+    /// Whose releases carry it.
+    pub(crate) fn product(self) -> Product {
+        match self {
+            Self::Vm => Product::Vm,
+            Self::Archive | Self::Deb | Self::Rpm | Self::Arch | Self::Installer => Product::Sheprd,
+        }
+    }
+
     pub(crate) fn accepts(self, version: &str, target: &str, name: &str) -> bool {
         self.name(version, target).is_ok_and(|legacy| {
             Naming::ALL

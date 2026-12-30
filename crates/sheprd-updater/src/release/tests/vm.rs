@@ -100,7 +100,9 @@ fn check(
 
 #[test]
 fn the_newest_tag_is_offered_with_the_notes_of_those_skipped() -> anyhow::Result<()> {
-    let (offer, _) = check("20260919.40", &vm_manifest())?;
+    let (offer, asked) = check("20260919.40", &vm_manifest())?;
+    // Each request counts against the 60 an hour GitHub allows.
+    assert_eq!(asked.iter().filter(|url| *url == TAGS).count(), 1);
     let offer = offer?.context("an update")?;
     assert_eq!(offer.manifest.version, "20260920.12");
     let changes: Vec<_> = note_changes(&offer.notes)
@@ -136,8 +138,9 @@ fn tags_without_a_published_release_are_passed_over() -> anyhow::Result<()> {
             }
         })
     };
-    let release = newest(404)?.context("the published release")?;
-    assert_eq!(release.version, "20260920.9");
+    let found = newest(404)?.context("the published release")?;
+    assert_eq!(found.release.version, "20260920.9");
+    assert!(found.skipped.is_empty());
     // A server that fails says nothing about what is published.
     assert!(matches!(newest(500), Err(Error::HttpStatus(500))));
     Ok(())

@@ -19,7 +19,7 @@ struct Tag {
 /// How many tags without a release are passed over to find the newest one.
 const MAX_UNPUBLISHED: usize = 5;
 
-type Version = (u64, u64);
+pub(super) type Version = (u64, u64);
 
 /// The versions tagged after `current`, newest first. Tags of any other shape
 /// are not releases.
@@ -54,14 +54,22 @@ fn release(
     )
 }
 
+/// A release to move to.
+pub(super) struct Newer {
+    pub(super) release: Release,
+    /// The versions between it and the current one, newest first.
+    pub(super) skipped: Vec<Version>,
+}
+
 /// The newest release after `current`. A tag exists before its release is
 /// published, and stays when publishing fails, so those without one are passed
 /// over. Any other failure ends the check, rather than offer an older version.
 pub(super) fn newer(
     current: Version,
     fetch: &mut impl FnMut(&str, usize) -> Result<Vec<u8>>,
-) -> Result<Option<Release>> {
-    for version in tagged(current, fetch)?.into_iter().take(MAX_UNPUBLISHED) {
+) -> Result<Option<Newer>> {
+    let versions = tagged(current, fetch)?;
+    for (index, &version) in versions.iter().enumerate().take(MAX_UNPUBLISHED) {
         let release = match release(version, fetch) {
             Err(Error::HttpStatus(404)) => continue,
             release => release?,
@@ -70,29 +78,27 @@ pub(super) fn newer(
         if parse_version(&release.version) != Some(version) {
             return Err(Error::ReleaseVersion);
         }
-        return Ok(Some(release));
+        return Ok(Some(Newer {
+            release,
+            skipped: versions.iter().skip(index + 1).copied().collect(),
+        }));
     }
     Ok(None)
 }
 
-/// What `target` and the releases skipped before it changed. A release whose
+/// What `target` and the releases `skipped` before it changed. A release whose
 /// notes cannot be read is left out: notes never hold up an update.
 pub(super) fn notes(
-    current: Version,
     target: &Release,
+    skipped: Vec<Version>,
     fetch: &mut impl FnMut(&str, usize) -> Result<Vec<u8>>,
 ) -> String {
-    let newest = parse_version(&target.version);
-    let skipped = tagged(current, fetch).unwrap_or_default();
-    let mut notes = vec![target.body.clone().unwrap_or_default()];
-    for version in skipped
+    let earlier = skipped
         .into_iter()
-        .filter(|version| Some(*version) < newest)
         .take(MAX_NOTES - 1)
-    {
-        if let Ok(release) = release(version, fetch) {
-            notes.extend(release.body);
-        }
-    }
-    notes.join("\n\n")
+        .filter_map(|version| release(version, fetch).ok()?.body);
+    std::iter::once(target.body.clone().unwrap_or_default())
+        .chain(earlier)
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }

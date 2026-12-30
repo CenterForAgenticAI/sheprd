@@ -181,9 +181,7 @@ fn authenticate(product: Product, request: &Request) -> Result<release::Offer> {
         option_env!("HERDR_UPDATE_PUBLIC_KEY").ok_or(Error::LocalBuild)?,
         &request.version,
     )?;
-    if Product::of_schema(manifest.schema) != product
-        || manifest.schema != release::Format::standalone(product).schema()
-    {
+    if manifest.schema != release::Format::standalone(product).schema() {
         return Err(Error::ManifestSchema);
     }
     let asset = manifest

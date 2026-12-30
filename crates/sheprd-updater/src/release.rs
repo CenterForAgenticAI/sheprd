@@ -695,7 +695,7 @@ pub(super) fn check(
     format: Format,
     cancel: &AtomicBool,
 ) -> Result<Option<Offer>> {
-    let product = Product::of_schema(format.schema());
+    let product = format.product();
     let Some(target) = target_for(product) else {
         return Ok(None);
     };
@@ -733,13 +733,16 @@ fn check_with(
     cancelled(cancel)?;
     let current = parse_version(current_version).ok_or(Error::CurrentVersion)?;
     VerifyingKey::from_bytes(&hex32(key_hex)?).map_err(Error::PublicKey)?;
-    let release = match channel {
-        _ if format == Format::Vm => match vm::newer(current, &mut fetch)? {
-            Some(release) => release,
+    let (release, skipped) = match (format.product(), channel) {
+        (Product::Vm, _) => match vm::newer(current, &mut fetch)? {
+            Some(vm::Newer { release, skipped }) => (release, skipped),
             None => return Ok(None),
         },
-        UpdateChannel::Stable => parse_release(&fetch(LATEST_URL, METADATA_LIMIT)?)?,
-        UpdateChannel::Beta => newest_release(&mut fetch)?,
+        (Product::Sheprd, UpdateChannel::Stable) => (
+            parse_release(&fetch(LATEST_URL, METADATA_LIMIT)?)?,
+            Vec::new(),
+        ),
+        (Product::Sheprd, UpdateChannel::Beta) => (newest_release(&mut fetch)?, Vec::new()),
     };
     if parse_version(&release.version).ok_or(Error::ReleaseVersion)? <= current {
         return Ok(None);
@@ -778,17 +781,16 @@ fn check_with(
     // The grouped history is a nicety, so a listing that cannot be read — a
     // rate limit, a network blip, a body we did not expect — must never fail the
     // update: fall back to the target release's own notes.
-    let notes = if format == Format::Vm {
-        vm::notes(current, &release, &mut fetch)
-    } else {
-        history(current, &mut fetch)
+    let notes = match format.product() {
+        Product::Vm => vm::notes(&release, skipped, &mut fetch),
+        Product::Sheprd => history(current, &mut fetch)
             .ok()
             .and_then(|releases| {
                 history_notes(releases, current, &release.version, release.body.as_deref())
                     .ok()
                     .flatten()
             })
-            .unwrap_or_else(|| release.body.clone().unwrap_or_default())
+            .unwrap_or_else(|| release.body.clone().unwrap_or_default()),
     };
     cancelled(cancel)?;
     Ok(Some(Offer {
