@@ -105,12 +105,17 @@
               ./LICENSE
               ./NOTICE
               ./scripts/release/org.sheprd.Sheprd.desktop
+              ./scripts/release/org.sheprd.SheprdVM.desktop
               # The herdr-core release a remote install pins is compiled in.
               ./scripts/release/herdr-core.json
               # The Linux guest agent a virtual machine seed installs is compiled in.
               ./linux/sheprd-machine-agent/agent.py
+              ./linux/sheprd-machine-agent/forward.py
+              ./linux/sheprd-machine-agent/network.py
               ./linux/sheprd-machine-agent/stream.py
               ./linux/sheprd-machine-agent/wayland.py
+              ./linux/sheprd-machine-agent/sandbox/init
+              ./linux/sheprd-machine-agent/sandbox/stop
             ];
           };
           cargoLock = {
@@ -119,7 +124,7 @@
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
             # Moonkit, pinned in Cargo.toml: change this with its revision.
-            outputHashes."moonkit-luau-0.1.0" = "sha256-tGnQqFf0lQuGIVe3OcHcEHTNO5whaAFi5G0TRZJ0lnY=";
+            outputHashes."moonkit-luau-0.1.0" = "sha256-GvfoionkU+Qz3o/gejUYsDPiDvchJrTZx5/pc/R+15I=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
@@ -162,6 +167,10 @@
           ++ lib.optionals isLinux [
             "-p"
             "sheprd-nearby"
+            "-p"
+            "sheprd-machine-broker"
+            "-p"
+            "sheprd-vm-menubar"
           ];
           # The optimized CLI suite CI's main-branch build runs; the rest of
           # the workspace suite needs a desktop or a live daemon.
@@ -196,9 +205,19 @@
               pkgs.libiconv
             ];
 
-          env = lib.optionalAttrs isDarwin {
-            MACOSX_DEPLOYMENT_TARGET = "14.2";
-          };
+          env =
+            if isDarwin then
+              {
+                MACOSX_DEPLOYMENT_TARGET = "14.2";
+              }
+            else
+              {
+                # Host tools only. The Ubuntu guest uses its own paths.
+                SHEPRD_SANDBOX_HOST_PYTHON = "${pkgs.python3}/bin/python3";
+                SHEPRD_SANDBOX_HOST_GIT = "${pkgs.gitMinimal}/bin/git";
+                # Nixpkgs splits getent out of glibc's bin output.
+                SHEPRD_SANDBOX_HOST_GETENT = "${pkgs.glibc.getent}/bin/getent";
+              };
 
           # No updater key is embedded, so this build never replaces itself;
           # Nix owns the store path and upgrades come from the flake.
@@ -244,17 +263,23 @@
               ''
             else
               ''
+                # Exercise the broker's exact paths and report the failing tool.
+                "$SHEPRD_SANDBOX_HOST_PYTHON" -ISB -c "import gzip, subprocess, tempfile"
+                "$SHEPRD_SANDBOX_HOST_GIT" --version
+                "$SHEPRD_SANDBOX_HOST_GETENT" --version >/dev/null
                 ln -s ${herdrCore}/bin/herdr-core "$out/bin/herdr-core"
                 install -Dm644 ${herdrCore}/share/herdr-core-licenses.txt \
                   "$out/share/licenses/sheprd/HERDR-CORE-LICENSES.txt"
                 install -Dm644 scripts/release/org.sheprd.Sheprd.desktop \
                   $out/share/applications/org.sheprd.Sheprd.desktop
+                install -Dm644 scripts/release/org.sheprd.SheprdVM.desktop \
+                  $out/share/applications/org.sheprd.SheprdVM.desktop
                 install -Dm644 assets/icons/sheprd-linux.svg \
                   $out/share/icons/hicolor/scalable/apps/sheprd.svg
               '';
 
           postFixup = lib.optionalString isLinux ''
-            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/sheprd
+            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/sheprd $out/bin/sheprd-vm-menubar
             wrapProgram $out/bin/sheprd \
               --prefix PATH : ${
                 lib.makeBinPath [

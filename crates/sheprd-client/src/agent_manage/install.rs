@@ -13,7 +13,8 @@ use std::{
 
 use sheprd_chat_protocol::{Agent, MAX_AGENT_DETAIL_BYTES};
 
-use super::{Error, Result, search_path};
+use crate::agent_manage::{Error, Result, search_path};
+use moonkit_agents::{Adapter, Arch, Binary, Layout, Libc, Npm, Package, Recipe, Target};
 
 /// Hard wall-clock cap for one agent install job so a stalled download or
 /// package manager never holds a slot indefinitely.
@@ -25,44 +26,178 @@ const STEP_PREFIX: &str = "SHEPRD_STEP:";
 /// Whether Sheprd supports one-click installation of `agent` on a Unix host
 /// (Linux x64/arm64 or macOS arm64/x64).
 pub fn is_installable_unix(agent: Agent) -> bool {
-    matches!(
-        agent,
-        Agent::Antigravity
-            | Agent::Claude
-            | Agent::Codex
-            | Agent::Copilot
-            | Agent::Gemini
-            | Agent::Kimi
-            | Agent::Opencode
-            | Agent::Pi
-    )
+    agent
+        .entry()
+        .and_then(|entry| entry.unix_recipe())
+        .is_some()
 }
 
-/// Whether Sheprd supports one-click installation of `agent` on the current
-/// host platform. On Windows, only the pinned npm-backed agents are supported.
+/// Windows offers only pinned system npm recipes.
 pub fn is_installable(agent: Agent) -> bool {
-    #[cfg(windows)]
-    {
+    if cfg!(windows) {
         matches!(
-            agent,
-            Agent::Codex | Agent::Copilot | Agent::Gemini | Agent::Opencode | Agent::Pi
+            agent.entry().and_then(|entry| entry.windows_recipe()),
+            Some(Recipe::Npm {
+                npm: Npm::System,
+                ..
+            })
         )
-    }
-    #[cfg(not(windows))]
-    {
+    } else {
         is_installable_unix(agent)
     }
 }
 
-/// Self-contained POSIX shell script that installs `agent` into `$HOME/.local`
-/// without requiring `sudo`. Every native binary (Linux and macOS) is verified
-/// against a pinned SHA-256 checksum, and every npm package is pinned and
-/// installed with `--ignore-scripts`.
-pub fn unix_install_script(agent: Agent) -> Option<String> {
-    if !is_installable_unix(agent) {
-        return None;
+fn npm_spec(package: &Package) -> String {
+    format!("{}@{}", package.name, package.version)
+}
+
+fn npm_install(packages: &[Package]) -> String {
+    let specs = packages
+        .iter()
+        .map(npm_spec)
+        .map(|spec| crate::shell_quote(&spec))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"npm {} --prefix "$HOME/.local" {specs}"#,
+        Npm::INSTALL_ARGS.join(" ")
+    )
+}
+
+/// Select on the target host, including when an SSH host differs from this
+/// computer. Only a missing program needs a supported, verified download.
+fn bootstrap(binary: Binary, label: &str) -> Option<String> {
+    let program = binary.program();
+    let mut script = format!(
+        r#"if ! command -v {program} >/dev/null 2>&1; then
+"#
+    );
+    if binary == Binary::Antigravity {
+        script.push_str(r#"  if [ "$OS" = "Linux" ] && { [ -f /lib/libc.musl-x86_64.so.1 ] || [ -f /lib/libc.musl-aarch64.so.1 ]; }; then
+    echo "Antigravity needs a Linux distribution with glibc." >&2
+    exit 1
+  fi
+"#);
     }
-    let preamble = r#"set -eu
+    script.push_str("  case \"$OS/$ARCH\" in\n");
+    for (os, arch, target) in [
+        ("Linux", "x64", Target::Linux(Arch::X64, Libc::Glibc)),
+        ("Linux", "arm64", Target::Linux(Arch::Arm64, Libc::Glibc)),
+        ("Darwin", "arm64", Target::Darwin(Arch::Arm64)),
+        ("Darwin", "x64", Target::Darwin(Arch::X64)),
+    ] {
+        let Some(file) = binary.download(target) else {
+            continue;
+        };
+        let unpack = match file.layout {
+            Layout::Executable => {
+                format!(r#"install -m 0755 "$TMP/file" "$HOME/.local/bin/{program}""#)
+            }
+            Layout::TarMember(name) => {
+                let member = crate::shell_quote(&name);
+                format!(
+                    r#"tar -xzf "$TMP/file" -C "$TMP" {member}
+      install -m 0755 "$TMP"/{member} "$HOME/.local/bin/{program}""#
+                )
+            }
+            Layout::ZipMember(name) => format!(
+                r#"unzip -o -j "$TMP/file" {} -d "$HOME/.local/bin" >/dev/null
+      chmod 0755 "$HOME/.local/bin/{program}""#,
+                crate::shell_quote(name)
+            ),
+            Layout::TarPrefix => {
+                r#"tar -xzf "$TMP/file" -C "$HOME/.local" --strip-components=1"#.into()
+            }
+            Layout::TarBin => {
+                r#"tar -xzf "$TMP/file" -C "$HOME/.local/bin" --strip-components=1"#.into()
+            }
+            _ => return None,
+        };
+        let url = crate::shell_quote(&file.url);
+        let sha = crate::shell_quote(file.sha256);
+        script.push_str(&format!(
+            r#"    {os}/{arch})
+      TMP="$(mktemp -d)"
+      trap 'rm -rf "$TMP"' EXIT
+      fetch_verified {url} {sha} "$TMP/file"
+      {unpack}
+      rm -rf "$TMP"
+      trap - EXIT
+      ;;
+"#
+        ));
+    }
+    let failure = if binary == Binary::Node {
+        "Node.js (npm) is required on this computer to install this agent.".to_owned()
+    } else {
+        format!("No pinned {label} binary is available for ${{OS}}/${{ARCH:-unknown}}.")
+    };
+    script.push_str(&format!(
+        r#"    *) echo "{failure}" >&2; exit 1 ;;
+  esac
+fi
+"#
+    ));
+    Some(script)
+}
+
+/// Self-contained POSIX script for the local or remote host. Installation
+/// policy, progress, verification and process supervision stay in Sheprd.
+pub fn unix_install_script(agent: Agent) -> Option<String> {
+    let recipe = agent.entry()?.unix_recipe()?;
+    let mut script = String::from(PREAMBLE);
+    let label = match agent {
+        Agent::Claude => "Claude CLI",
+        Agent::Copilot => "GitHub Copilot CLI",
+        Agent::Gemini => "Gemini CLI",
+        Agent::Kimi => "Kimi CLI",
+        _ => agent.display_name(),
+    };
+    let step = format!("echo \"{STEP_PREFIX}Installing {label}…\"\n");
+    match recipe {
+        Recipe::Npm {
+            npm: Npm::BootstrapLocal,
+            packages,
+        } => {
+            script.push_str("if ! command -v npm >/dev/null 2>&1; then echo 'SHEPRD_STEP:Installing Node.js…'; fi\n");
+            script.push_str(&bootstrap(Binary::Node, "Node.js")?);
+            script.push_str(&step);
+            script.push_str(&npm_install(packages));
+            script.push('\n');
+        }
+        Recipe::Native { binary, adapter } => {
+            script.push_str(&step);
+            script.push_str(&bootstrap(binary, agent.display_name())?);
+            if let Some(adapter) = adapter {
+                let Adapter::BestEffort(package) = adapter else {
+                    return None;
+                };
+                let name = agent.display_name();
+                let install = npm_install(&[package]);
+                script.push_str(&format!(
+                    r#"if command -v npm >/dev/null 2>&1; then
+  echo "{STEP_PREFIX}Installing {name} ACP adapter…"
+  {install} || true
+fi
+"#
+                ));
+            }
+        }
+        Recipe::UvTool { python, package } => {
+            script.push_str(&step);
+            script.push_str(
+                "if ! command -v uv >/dev/null 2>&1; then echo 'SHEPRD_STEP:Installing uv…'; fi\n",
+            );
+            script.push_str(&bootstrap(Binary::Uv, "uv")?);
+            let spec = crate::shell_quote(&format!("{}=={}", package.name, package.version));
+            script.push_str(&format!("uv tool install --python {python} {spec}\n"));
+        }
+        _ => return None,
+    }
+    Some(script)
+}
+
+const PREAMBLE: &str = r#"set -eu
 export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p "$HOME/.local/bin"
 OS="$(uname -s)"
@@ -85,218 +220,7 @@ fetch_verified() {
   local url="$1" sha="$2" dst="$3"
   [ -n "$sha" ] && curl -fsSL "$url" -o "$dst" && sha_check "$sha" "$dst"
 }
-ensure_npm() {
-  if command -v npm >/dev/null 2>&1; then
-    return 0
-  fi
-  if [ "$OS" = "Linux" ] && [ -n "$ARCH" ]; then
-    echo "SHEPRD_STEP:Installing Node.js…"
-    local sha tgz
-    sha="$( [ "$ARCH" = "x64" ] && echo c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1 || echo 8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3 )"
-    tgz="$(mktemp)"
-    trap 'rm -f "$tgz"' EXIT
-    fetch_verified "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-${ARCH}.tar.gz" "$sha" "$tgz"
-    tar -xzf "$tgz" -C "$HOME/.local" --strip-components=1
-    rm -f "$tgz"
-    trap - EXIT
-    command -v npm >/dev/null 2>&1 && return 0
-  fi
-  echo "Node.js (npm) is required on this computer to install this agent." >&2
-  return 1
-}
 "#;
-
-    let body = match agent {
-        Agent::Claude => {
-            r#"echo "SHEPRD_STEP:Installing Claude CLI…"
-if ! command -v claude >/dev/null 2>&1; then
-  CLAUDE_PLAT=""
-  CLAUDE_SHA=""
-  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
-    CLAUDE_PLAT="linux-x64"
-    CLAUDE_SHA="a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"
-  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
-    CLAUDE_PLAT="linux-arm64"
-    CLAUDE_SHA="50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    CLAUDE_PLAT="darwin-arm64"
-    CLAUDE_SHA="5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
-    CLAUDE_PLAT="darwin-x64"
-    CLAUDE_SHA="3ceb285194091d45b150561ac5d58ab5a58cddcdc6d086f883039a652c037cfa"
-  else
-    echo "No pinned Claude binary is available for ${OS}/${ARCH:-unknown}." >&2
-    exit 1
-  fi
-  TMP="$(mktemp)"
-  trap 'rm -f "$TMP"' EXIT
-  fetch_verified "https://downloads.claude.ai/claude-code-releases/2.1.332/${CLAUDE_PLAT}/claude" "$CLAUDE_SHA" "$TMP"
-  install -m 0755 "$TMP" "$HOME/.local/bin/claude"
-  rm -f "$TMP"
-  trap - EXIT
-fi
-if command -v npm >/dev/null 2>&1; then
-  echo "SHEPRD_STEP:Installing Claude ACP adapter…"
-  npm install --ignore-scripts -g --prefix "$HOME/.local" @agentclientprotocol/claude-agent-acp@0.115.0 || true
-fi
-"#
-        }
-        Agent::Codex => {
-            // The release's own binary, so a Mac without Node.js gets it too.
-            r#"echo "SHEPRD_STEP:Installing Codex…"
-if ! command -v codex >/dev/null 2>&1; then
-  CODEX_TRIPLE=""
-  CODEX_SHA=""
-  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
-    CODEX_TRIPLE="x86_64-unknown-linux-musl"
-    CODEX_SHA="f724403204e9c42ce4d4f7d4a3de15b1d7aadb267cd0dd86e1f8d6e6da54aca1"
-  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
-    CODEX_TRIPLE="aarch64-unknown-linux-musl"
-    CODEX_SHA="0e9d1672dababe7ff0acdb78126d44faefaba7481805e7f1adad6f96e371275f"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    CODEX_TRIPLE="aarch64-apple-darwin"
-    CODEX_SHA="129aec211a2fcaffc7292fca4b7d9a413daa87b1cb562b83b31ed3058bb222d0"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
-    CODEX_TRIPLE="x86_64-apple-darwin"
-    CODEX_SHA="aa52912c59d71e6bfd61ec8af2b5da193a36a333fb54bb81cc2a51da45d5957c"
-  else
-    echo "No pinned Codex binary is available for ${OS}/${ARCH:-unknown}." >&2
-    exit 1
-  fi
-  TMP="$(mktemp -d)"
-  trap 'rm -rf "$TMP"' EXIT
-  fetch_verified "https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-${CODEX_TRIPLE}.tar.gz" "$CODEX_SHA" "$TMP/codex.tar.gz"
-  tar -xzf "$TMP/codex.tar.gz" -C "$TMP" "codex-${CODEX_TRIPLE}"
-  install -m 0755 "$TMP/codex-${CODEX_TRIPLE}" "$HOME/.local/bin/codex"
-  rm -rf "$TMP"
-  trap - EXIT
-fi
-if command -v npm >/dev/null 2>&1; then
-  echo "SHEPRD_STEP:Installing Codex ACP adapter…"
-  npm install --ignore-scripts -g --prefix "$HOME/.local" @agentclientprotocol/codex-acp@2.13.0 || true
-fi
-"#
-        }
-        Agent::Copilot => {
-            r#"ensure_npm
-echo "SHEPRD_STEP:Installing GitHub Copilot CLI…"
-npm install --ignore-scripts -g --prefix "$HOME/.local" @github/copilot@1.0.121
-"#
-        }
-        Agent::Gemini => {
-            r#"ensure_npm
-echo "SHEPRD_STEP:Installing Gemini CLI…"
-npm install --ignore-scripts -g --prefix "$HOME/.local" @google/gemini-cli@0.72.0
-"#
-        }
-        Agent::Pi => {
-            r#"ensure_npm
-echo "SHEPRD_STEP:Installing Pi…"
-npm install --ignore-scripts -g --prefix "$HOME/.local" @mariozechner/pi-coding-agent@0.73.1 pi-acp@0.0.35
-"#
-        }
-        Agent::Opencode => {
-            r#"echo "SHEPRD_STEP:Installing OpenCode…"
-if ! command -v opencode >/dev/null 2>&1; then
-  TMP="$(mktemp)"
-  trap 'rm -f "$TMP"' EXIT
-  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
-    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-x64.tar.gz" "51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff" "$TMP"
-    tar -xzf "$TMP" -C "$HOME/.local/bin" opencode
-  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
-    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-arm64.tar.gz" "d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e" "$TMP"
-    tar -xzf "$TMP" -C "$HOME/.local/bin" opencode
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-darwin-arm64.zip" "97077ee772f5ec5f6a5ab9c8365b1022c3fe83368f4aec83d38eb544dfb3400e" "$TMP"
-    unzip -o -j "$TMP" opencode -d "$HOME/.local/bin" >/dev/null
-    chmod 0755 "$HOME/.local/bin/opencode"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
-    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-darwin-x64.zip" "22dd67fc7d02acae1e9d0a3241fc39212aad43357bfee97bd2344f8da2bf1c86" "$TMP"
-    unzip -o -j "$TMP" opencode -d "$HOME/.local/bin" >/dev/null
-    chmod 0755 "$HOME/.local/bin/opencode"
-  else
-    echo "No pinned OpenCode binary is available for ${OS}/${ARCH:-unknown}." >&2
-    exit 1
-  fi
-  rm -f "$TMP"
-  trap - EXIT
-fi
-"#
-        }
-        Agent::Kimi => {
-            r#"echo "SHEPRD_STEP:Installing Kimi CLI…"
-if ! command -v uv >/dev/null 2>&1; then
-  UV_TRIPLE=""
-  UV_SHA=""
-  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
-    UV_TRIPLE="x86_64-unknown-linux-gnu"
-    UV_SHA="f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
-  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
-    UV_TRIPLE="aarch64-unknown-linux-gnu"
-    UV_SHA="0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    UV_TRIPLE="aarch64-apple-darwin"
-    UV_SHA="9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
-    UV_TRIPLE="x86_64-apple-darwin"
-    UV_SHA="3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5"
-  else
-    echo "No pinned uv binary is available for ${OS}/${ARCH:-unknown}." >&2
-    exit 1
-  fi
-  echo "SHEPRD_STEP:Installing uv…"
-  TMP="$(mktemp)"
-  trap 'rm -f "$TMP"' EXIT
-  fetch_verified "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-${UV_TRIPLE}.tar.gz" "$UV_SHA" "$TMP"
-  tar -xzf "$TMP" -C "$HOME/.local/bin" --strip-components=1
-  rm -f "$TMP"
-  trap - EXIT
-fi
-uv tool install --python 3.12 'kimi-cli==1.52.0'
-"#
-        }
-        Agent::Antigravity => {
-            // Its own installer also edits the shell's profile, which nobody
-            // asked for here: `search_path` looks in ~/.local/bin anyway.
-            r#"echo "SHEPRD_STEP:Installing Antigravity…"
-if ! command -v agy >/dev/null 2>&1; then
-  AGY_BUILD=""
-  AGY_SHA=""
-  if [ "$OS" = "Linux" ] && { [ -f /lib/libc.musl-x86_64.so.1 ] || [ -f /lib/libc.musl-aarch64.so.1 ]; }; then
-    echo "Antigravity needs a Linux distribution with glibc." >&2
-    exit 1
-  fi
-  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
-    AGY_BUILD="linux-x64/cli_linux_x64"
-    AGY_SHA="67034c90fbd89a50bf474a1031c2aef8a4af9233ee9bab085a103636cd417ff0"
-  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
-    AGY_BUILD="linux-arm/cli_linux_arm64"
-    AGY_SHA="eeade1b2b4f13bb950c1eceea202ba3ed3476ddc09a356ee442c711293361564"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
-    AGY_BUILD="darwin-arm/cli_mac_arm64"
-    AGY_SHA="3efb2d78bd8f0d22fa8114b04c915b242511fe7c857ebba16ab70a7126fa5ad8"
-  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
-    AGY_BUILD="darwin-x64/cli_mac_x64"
-    AGY_SHA="9429e0cc40d6c7cca1318101afb1896cfd5ac841b27ae7100b5293fa034ef5d7"
-  else
-    echo "No pinned Antigravity binary is available for ${OS}/${ARCH:-unknown}." >&2
-    exit 1
-  fi
-  TMP="$(mktemp -d)"
-  trap 'rm -rf "$TMP"' EXIT
-  fetch_verified "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/${AGY_BUILD}.tar.gz" "$AGY_SHA" "$TMP/agy.tar.gz"
-  tar -xzf "$TMP/agy.tar.gz" -C "$TMP" antigravity
-  install -m 0755 "$TMP/antigravity" "$HOME/.local/bin/agy"
-  rm -rf "$TMP"
-  trap - EXIT
-fi
-"#
-        }
-        Agent::Muse => return None,
-    };
-
-    Some(format!("{preamble}{body}"))
-}
 
 /// Runs the local installation for `agent` synchronously on the calling worker
 /// thread, reporting live step labels via `on_step`.
@@ -320,22 +244,16 @@ pub fn install_agent_local(
 
     #[cfg(windows)]
     let mut cmd = {
-        let packages: &[&str] = match agent {
-            Agent::Codex => &[
-                "@openai/codex@0.174.0",
-                "@agentclientprotocol/codex-acp@2.13.0",
-            ],
-            Agent::Copilot => &["@github/copilot@1.0.121"],
-            Agent::Gemini => &["@google/gemini-cli@0.72.0"],
-            Agent::Pi => &["@mariozechner/pi-coding-agent@0.73.1", "pi-acp@0.0.35"],
-            Agent::Opencode => &["opencode-ai@1.19.6"],
-            Agent::Claude | Agent::Kimi | Agent::Antigravity | Agent::Muse => {
-                return Err(Error::CannotInstall(agent.name()));
-            }
+        let Some(Recipe::Npm {
+            npm: Npm::System,
+            packages,
+        }) = agent.entry().and_then(|entry| entry.windows_recipe())
+        else {
+            return Err(Error::CannotInstall(agent.name()));
         };
         let mut cmd = crate::new_command("npm");
-        cmd.args(["install", "--ignore-scripts", "-g"])
-            .args(packages);
+        cmd.args(Npm::INSTALL_ARGS)
+            .args(packages.iter().map(npm_spec));
         cmd
     };
 

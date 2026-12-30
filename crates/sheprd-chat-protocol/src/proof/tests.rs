@@ -1,6 +1,9 @@
 use super::*;
 use crate::{Entry, EntryId};
 
+mod tools;
+mod variables;
+
 fn transcript(tools: Vec<Tool>) -> Transcript {
     Transcript {
         entries: tools
@@ -144,7 +147,9 @@ fn commands_name_what_they_check() {
             .into_iter()
             .filter_map(|step| match step {
                 Step::Check(found) => Some(found.check),
-                Step::Edit | Step::Move(_) | Step::Unknown => None,
+                Step::Edit | Step::Hidden | Step::HiddenOrEdit | Step::Move(_) | Step::Unknown => {
+                    None
+                }
             })
             .collect::<Vec<_>>()
     };

@@ -1,7 +1,7 @@
-//! The rail's Board tab: the chats this one started, along a line of time.
-//! What was merged joins the line above Now; what is open branches off it,
-//! a lane each; what the plan still holds waits on the dotted line below.
-//! Over it all, the pull request the chat itself is on.
+//! The rail's Board tab: the chats this one started, as the sidebar lists
+//! agents. The ones that need the person come first and say why, the ones at
+//! work take a line each however many there are, and what is over folds away.
+//! Above them, the pull request the chat itself is on.
 // i18n: migrated
 
 use crate::{
@@ -9,60 +9,57 @@ use crate::{
     chat::{
         chats::ChatPane,
         rail_tabs::Front,
-        team::{Member, Standing, worked_on},
+        team::{self, Member, Standing, worked_on},
         view::team::color,
     },
-    config::corners,
+    config::{corners, mix},
     i18n::fl,
+    motion,
     notifications::safe_text,
     pull_request::tone_color,
+    sidebar::{running_for, since},
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::PlanStatus;
 
-/// The distance between two lanes, and from the edge to the line of time.
-const LANE: f32 = 12.;
-const EDGE: f32 = 6.;
-/// Lanes kept apart; the chats beyond them share the innermost one.
-const LANES: usize = 6;
-/// How far down its row a chat's mark sits, level with its title.
-const MARK: f32 = 21.;
-const DOT: f32 = 4.;
-/// How tall the Now line is, which the lanes fan out over.
-const NOW: f32 = 34.;
 /// Steps of the plan listed.
 const PLANNED: usize = 8;
+/// With more chats than this at work, each keeps to its title's line.
+const DETAILED: usize = 5;
+/// The least width of the column of marks.
+const MARK: f32 = 14.;
+/// The space above and below a row's text.
+const ROW_PAD: f32 = 2.;
+/// How tall the bar of finished work is.
+const BAR: f32 = 4.;
+/// The gap between a row's mark and its text.
+const GAP: f32 = 6.;
 
-/// One row's part of the graph.
-#[derive(Clone, Default)]
-struct Track {
-    /// Lanes running through the row: how far out, and their color.
-    through: Vec<(usize, u32)>,
-    kind: Kind,
+/// `team`, already most urgent first, by what the Board does with it.
+struct Groups<'a, 'b> {
+    needs: Vec<&'b Member<'a>>,
+    working: Vec<&'b Member<'a>>,
+    over: Vec<&'b Member<'a>>,
 }
 
-#[derive(Clone, Copy, Default)]
-enum Kind {
-    /// Off the line and back onto it.
-    Merged(u32),
-    /// Where the open lanes leave the line, in `u32`'s color.
-    Now(u32),
-    /// The end of a lane, that far out.
-    Open(usize, u32),
-    /// On the line, not begun; whether it is the last.
-    Planned(bool),
-    #[default]
-    None,
-}
-
-/// How far out the lane of open chat `index` of `count` runs: the first is
-/// the outermost, so no lane crosses another.
-fn lane(index: usize, count: usize) -> usize {
-    count.min(LANES).saturating_sub(index).max(1)
-}
-
-fn gutter(count: usize) -> f32 {
-    EDGE + LANE * count.clamp(1, LANES) as f32 + DOT + 6.
+impl<'a, 'b> Groups<'a, 'b> {
+    fn of(team: &'b [Member<'a>]) -> Self {
+        let mut groups = Self {
+            needs: Vec::new(),
+            working: Vec::new(),
+            over: Vec::new(),
+        };
+        for member in team {
+            match member.standing {
+                Standing::Asks | Standing::Failed | Standing::Ready | Standing::NotReady => {
+                    groups.needs.push(member);
+                }
+                Standing::Working => groups.working.push(member),
+                Standing::Done | Standing::Merged => groups.over.push(member),
+            }
+        }
+        groups
+    }
 }
 
 impl SheprdWindow {
@@ -86,7 +83,7 @@ impl SheprdWindow {
             .first()
             .is_some_and(|first| first.standing == Standing::Asks)
         {
-            color(Standing::Asks, theme)
+            color(Standing::Asks, theme, self.chat_indicators(cx))
         } else {
             theme.muted
         };
@@ -118,134 +115,346 @@ impl SheprdWindow {
         if team.is_empty() {
             return None;
         }
-        let theme = &self.theme;
-        let small = self.chat_small_text();
-        let (merged, open): (Vec<_>, Vec<_>) = team
-            .iter()
-            .partition(|member| member.standing == Standing::Merged);
-        let planned: Vec<String> = chat
-            .session
-            .transcript()
-            .plan
-            .iter()
-            .filter(|step| step.status == PlanStatus::Pending)
-            .take(PLANNED)
-            .map(|step| safe_text(&step.content, 160))
-            .collect();
-        let width = gutter(open.len());
-        let dotted = !planned.is_empty();
-        let inks: Vec<u32> = open
-            .iter()
-            .map(|member| color(member.standing, theme))
-            .collect();
-        let count = open.len();
-        // The lanes still running below open chat `from`.
-        let through = |from: usize| -> Vec<(usize, u32)> {
-            (from..count)
-                .rev()
-                .filter_map(|index| Some((lane(index, count), *inks.get(index)?)))
-                .collect()
-        };
-        let row = |track: Track, dotted: bool, body: Div| {
-            div()
-                .flex()
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(width))
-                        .child(graph(track, dotted, theme).size_full()),
-                )
-                .child(body.flex_1().min_w_0())
-        };
+        let groups = Groups::of(&team);
+        let detailed = groups.working.len() <= DETAILED;
+        let now = motion::now();
+        let shown = chat.team.over.shown(now);
         let mut board = div()
             .debug_selector(|| "chat-board".into())
             .flex()
             .flex_col()
-            .text_size(small)
-            .child(self.board_head(chat, merged.len(), count, planned.len(), cx));
-        for member in &merged {
-            let kind = Kind::Merged(color(Standing::Merged, theme));
-            let track = Track {
-                kind,
-                ..Track::default()
-            };
-            board = board.child(row(track, false, self.board_card(member, cx)));
+            .text_size(self.chat_small_text())
+            .line_height(self.board_line())
+            .child(self.board_head(chat, &team, groups.over.len(), cx));
+        if !groups.needs.is_empty() {
+            board =
+                board.child(self.board_section(fl!("chat-board-needs-you"), groups.needs.len()));
+            for member in &groups.needs {
+                board = board.child(self.board_row(member, true, cx));
+            }
         }
-        let now = Track {
-            through: through(0),
-            kind: Kind::Now(theme.primary()),
-        };
-        board = board.child(row(now, dotted, self.board_now()));
-        for (index, member) in open.iter().enumerate() {
-            let ink = color(member.standing, theme);
-            let track = Track {
-                through: through(index + 1),
-                kind: Kind::Open(lane(index, count), ink),
-            };
-            board = board.child(row(track, dotted, self.board_card(member, cx)));
+        if !groups.working.is_empty() {
+            board = board
+                .child(self.board_section(fl!("chat-board-section-working"), groups.working.len()));
+            for member in &groups.working {
+                board = board.child(self.board_row(member, detailed, cx));
+            }
         }
-        let last = planned.len();
-        for (index, step) in planned.into_iter().enumerate() {
-            let track = Track {
-                kind: Kind::Planned(index + 1 == last),
-                ..Track::default()
-            };
-            let body = div()
-                .px(px(9.))
-                .py(px(10.))
-                .flex()
-                .gap(px(8.))
-                .text_color(rgb(theme.subtext()))
-                .child(div().flex_1().min_w_0().child(step))
-                .child(
+        if !groups.over.is_empty() {
+            board = board.child(self.board_fold(chat, groups.over.len(), cx));
+            if shown > 0. {
+                let full = self.board_line() * groups.over.len() as f32
+                    + px(ROW_PAD * 2. * groups.over.len() as f32);
+                board = board.child(
                     div()
-                        .flex_none()
-                        .text_color(rgb(theme.muted))
-                        .child(fl!("chat-board-planned")),
+                        .overflow_hidden()
+                        .when(shown < 1., |rows| rows.max_h(full * shown))
+                        .opacity(shown)
+                        .children(
+                            groups
+                                .over
+                                .iter()
+                                .map(|member| self.board_row(member, false, cx)),
+                        ),
                 );
-            board = board.child(row(track, false, body));
+            }
         }
-        Some(board)
+        Some(board.children(self.board_planned(chat, cx)))
     }
 
-    fn board_head(
-        &self,
-        chat: &ChatPane,
-        merged: usize,
-        open: usize,
-        planned: usize,
-        cx: &App,
-    ) -> Div {
+    fn board_line(&self) -> Pixels {
+        self.chat_small_text() * 1.5
+    }
+
+    /// The chat's name, how much of its team's work is over, and how many
+    /// stand where.
+    fn board_head(&self, chat: &ChatPane, team: &[Member<'_>], over: usize, cx: &App) -> Div {
         let theme = &self.theme;
-        let counts = [
-            (merged > 0).then(|| fl!("chat-board-count-merged", count = merged)),
-            (open > 0).then(|| fl!("chat-board-count-open", count = open)),
-            (planned > 0).then(|| fl!("chat-board-count-planned", count = planned)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" \u{b7} ");
-        let title_line = div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(px(8.))
-            .children(self.creator_title(chat, cx).map(|title| {
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title)
-            }))
-            .child(div().text_color(rgb(theme.muted)).child(counts));
+        let indicators = self.chat_indicators(cx);
+        let done = theme.ink(theme.palette[2]);
+        // What is over fills the bar from its start.
+        let bar = team.iter().rev().map(|member| {
+            let ink = match member.standing {
+                Standing::Done | Standing::Merged => done,
+                standing => color(standing, theme, indicators),
+            };
+            div().flex_1().h_full().rounded(px(BAR / 2.)).bg(rgb(ink))
+        });
+        let counts = team::counts(team)
+            .into_iter()
+            .filter(|(standing, _)| *standing != Standing::Merged)
+            .map(|(standing, words)| (color(standing, theme, indicators), words))
+            .chain((over > 0).then(|| (theme.muted, fl!("chat-board-count-done", count = over))))
+            .map(|(ink, words)| div().flex_none().text_color(rgb(ink)).child(words));
         div()
-            .pb(px(6.))
             .flex()
             .flex_col()
             .gap(px(4.))
             .children(self.board_pull(chat, cx))
-            .child(title_line)
+            .children(self.creator_title(chat, cx).map(|title| {
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+            }))
+            .child(
+                div()
+                    .debug_selector(|| "chat-board-bar".into())
+                    .my(px(2.))
+                    .h(px(BAR))
+                    .flex()
+                    // The gaps give way before the segments do.
+                    .gap(px(if team.len() > 30 { 1. } else { 2. }))
+                    .overflow_hidden()
+                    .children(bar),
+            )
+            .child(div().flex().flex_wrap().gap_x(px(10.)).children(counts))
+    }
+
+    fn board_section(&self, name: String, count: usize) -> Div {
+        div()
+            .pt(px(10.))
+            .pb(px(2.))
+            .flex()
+            .gap(px(GAP))
+            .text_color(rgb(self.theme.muted))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+            .child(count.to_string())
+    }
+
+    /// The line that shows and hides the chats whose work is over.
+    fn board_fold(&self, chat: &ChatPane, count: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
+        let hover = theme.active;
+        let open = chat.team.over.is_open();
+        let pane = chat.target.pane_id.clone();
+        let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some(chat) = this.chats.pane_mut(&pane) {
+                let open = !chat.team.over.is_open();
+                chat.team.over.set(open, motion::now(), false);
+            }
+            cx.notify();
+        };
+        let line = div()
+            .id("chat-board-over")
+            .debug_selector(|| "chat-board-over".into());
+        crate::accessibility::expandable(line, open, cx.entity().downgrade(), toggle.clone())
+            .role(Role::Button)
+            .mt(px(8.))
+            .mx(px(-4.))
+            .px(px(4.))
+            .py(px(ROW_PAD))
+            .rounded(px(corners::SMALL))
+            .cursor_pointer()
+            .hover(move |line| line.bg(rgb(hover)))
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .text_color(rgb(theme.muted))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(self.chat_status_size(cx).max(MARK)))
+                    .flex()
+                    .justify_center()
+                    .child(super::super::disclosure::chevron(open, theme)),
+            )
+            .child(fl!("chat-board-count-done", count = count))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                toggle(this, window, cx);
+            }))
+    }
+
+    /// `member`'s sidebar mark while its turn runs, else how it ended.
+    fn board_mark(&self, member: &Member<'_>, cx: &App) -> Div {
+        let pane = member.chat.target.pane_id.clone();
+        let slot = div()
+            .flex_none()
+            .w(px(self.chat_status_size(cx).max(MARK)))
+            .h(self.board_line())
+            .flex()
+            .items_center()
+            .justify_center();
+        if let Some(live) = self.chat_standing_mark(member.standing, cx) {
+            return slot.child(live.debug_selector(move || format!("chat-board-live-{pane}")));
+        }
+        let path = match member.standing {
+            Standing::Failed | Standing::NotReady => "icons/error.svg",
+            _ => "icons/status-solid-done.svg",
+        };
+        let ink = color(member.standing, &self.theme, self.chat_indicators(cx));
+        slot.child(svg().path(path).size(px(12.)).text_color(rgb(ink)))
+    }
+
+    /// How long `member`'s turn runs, or how long ago it ended, as the
+    /// sidebar says it.
+    fn board_time(member: &Member<'_>) -> Option<String> {
+        let transcript = member.chat.session.transcript();
+        let now = crate::chat::now_ms();
+        match transcript.turn {
+            Some(turn) => Some(running_for(now.saturating_sub(turn.started_ms))),
+            None => transcript
+                .last_turn_ended_ms()
+                .map(|ended| since(now.saturating_sub(ended))),
+        }
+    }
+
+    /// One chat, which a press opens. `detailed` rows say what it does or
+    /// asks below its title.
+    fn board_row(
+        &self,
+        member: &Member<'_>,
+        detailed: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let look = self.chat_look();
+        let theme = look.theme;
+        let ink = color(member.standing, theme, self.chat_indicators(cx));
+        let selector = format!("chat-board-card-{}", member.chat.target.pane_id);
+        let asks = member.standing == Standing::Asks;
+        let over = matches!(member.standing, Standing::Done | Standing::Merged);
+        // The section or the mark says it for the others.
+        let word = matches!(
+            member.standing,
+            Standing::Failed | Standing::Ready | Standing::NotReady
+        );
+        let pull = member
+            .pull
+            .as_ref()
+            .filter(|_| member.standing == Standing::Merged)
+            .map(|pull| {
+                div()
+                    .flex_none()
+                    .text_color(rgb(ink))
+                    .child(format!("#{}", pull.number))
+            });
+        let title = div()
+            .flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(asks, |title| title.font_weight(FontWeight::SEMIBOLD))
+                    .when(over, |title| title.text_color(rgb(theme.subtext())))
+                    .child(member.title.clone()),
+            )
+            .children(pull)
+            .children(word.then(|| {
+                div()
+                    .flex_none()
+                    .text_color(rgb(ink))
+                    .child(member.standing.word())
+            }))
+            .children(
+                Self::board_time(member)
+                    .map(|time| div().flex_none().text_color(rgb(theme.muted)).child(time)),
+            );
+        let hover = theme.active;
+        let origin = member.origin();
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .role(Role::Button)
+            .aria_label(format!("{}, {}", member.title, member.standing.word()))
+            .mx(px(-4.))
+            .px(px(4.))
+            .py(px(ROW_PAD))
+            .flex()
+            .gap(px(GAP))
+            .rounded(px(corners::SMALL))
+            .cursor_pointer()
+            .map(|row| {
+                if asks {
+                    row.mx_0()
+                        .my(px(3.))
+                        .p(px(8.))
+                        .rounded(px(corners::CONTROL))
+                        .border_1()
+                        .border_color(rgb(mix(theme.active, ink, 45)))
+                        .bg(rgb(theme.background))
+                } else {
+                    row.when(detailed, |row| row.py(px(ROW_PAD * 2.)))
+                        .hover(move |row| row.bg(rgb(hover)))
+                }
+            })
+            .child(self.board_mark(member, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(if asks { 5. } else { 2. }))
+                    .child(title)
+                    .when(detailed, |text| {
+                        text.child(self.chat_member_says(member, &look))
+                    })
+                    .when(detailed && member.standing != Standing::Working, |text| {
+                        text.child(self.chat_member_buttons(member, "board", cx))
+                    }),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_space_origin(&origin, window, cx);
+            }))
+    }
+
+    /// The steps the chat's plan still holds.
+    fn board_planned(&self, chat: &ChatPane, cx: &App) -> Option<Div> {
+        let plan = &chat.session.transcript().plan;
+        let pending = || {
+            plan.iter()
+                .filter(|step| step.status == PlanStatus::Pending)
+        };
+        let count = pending().count();
+        if count == 0 {
+            return None;
+        }
+        let theme = &self.theme;
+        let steps = pending().take(PLANNED).map(|step| {
+            div()
+                .py(px(ROW_PAD))
+                .flex()
+                .gap(px(GAP))
+                .text_color(rgb(theme.subtext()))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(self.chat_status_size(cx).max(MARK)))
+                        .h(self.board_line())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(7.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(theme.muted)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(safe_text(&step.content, 160)),
+                )
+        });
+        Some(
+            div()
+                .child(self.board_section(fl!("chat-board-section-planned"), count))
+                .children(steps)
+                .children((count > PLANNED).then(|| {
+                    div()
+                        .text_color(rgb(theme.muted))
+                        .child(fl!("chat-more", count = count - PLANNED))
+                })),
+        )
     }
 
     /// A link to the pull request `chat` is on, its checkout's or else the
@@ -305,189 +514,4 @@ impl SheprdWindow {
                 }),
         )
     }
-
-    fn board_now(&self) -> Div {
-        let primary = self.theme.primary();
-        div()
-            .h(px(NOW))
-            .flex()
-            .gap(px(8.))
-            .child(
-                div()
-                    .text_color(rgb(primary))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(fl!("chat-board-now")),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .mt(px(9.))
-                    .h(px(1.))
-                    .bg(rgb(primary).opacity(0.4)),
-            )
-    }
-
-    fn board_card(&self, member: &Member<'_>, cx: &mut Context<Self>) -> Div {
-        let look = self.chat_look();
-        let theme = look.theme;
-        let pane = &member.chat.target.pane_id;
-        let selector = format!("chat-board-card-{pane}");
-        let asks = member.standing == Standing::Asks;
-        let merged = member.standing == Standing::Merged;
-        let card = div()
-            .debug_selector(move || selector.clone())
-            .px(px(8.))
-            .py(px(6.))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .rounded(px(corners::CONTROL))
-            .border_1()
-            .border_color(if asks {
-                rgb(theme.active)
-            } else {
-                transparent_black().into()
-            })
-            .when(asks, |card| card.bg(rgb(theme.background)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(member.title.clone()),
-                    )
-                    // Merged work asks nothing more of anyone: its one line
-                    // names its pull request too.
-                    .when(merged, |head| {
-                        head.child(self.chat_member_says(member, &look))
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(rgb(color(member.standing, theme)))
-                            .child(member.standing.word()),
-                    ),
-            )
-            .when(!merged, |card| {
-                card.child(self.chat_member_says(member, &look))
-                    .child(self.chat_member_buttons(member, "board", cx))
-            });
-        div().py(px(3.)).child(card)
-    }
 }
-
-/// Draws one row of the graph, over the row's whole height.
-fn graph(track: Track, dotted: bool, theme: &crate::config::Theme) -> Canvas<()> {
-    let (line, ground) = (theme.muted, theme.sidebar_background());
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let x = |lane: usize| bounds.left() + px(EDGE + LANE * lane as f32);
-            let (top, bottom, trunk) = (bounds.top(), bounds.bottom(), x(0));
-            let mark = top + px(MARK);
-            let stroke = |window: &mut Window, path: PathBuilder, color: u32| {
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(color));
-                }
-            };
-            let solid = |window: &mut Window, at: Pixels, from: Pixels, to: Pixels, color: u32| {
-                let mut path = PathBuilder::stroke(px(1.5));
-                path.move_to(point(at, from));
-                path.line_to(point(at, to));
-                stroke(window, path, color);
-            };
-            let dots = |window: &mut Window, from: Pixels, to: Pixels| {
-                // On one rhythm down the whole board, across its rows.
-                let step = 5.;
-                let mut y = px((f32::from(from) / step).ceil() * step);
-                while y < to {
-                    let dash = Bounds::new(point(trunk - px(0.75), y), size(px(1.5), px(2.)));
-                    window.paint_quad(fill(dash, rgb(line)));
-                    y += px(step);
-                }
-            };
-            let dot = |window: &mut Window, at: Point<Pixels>, color: u32, hollow: bool| {
-                let radius = px(DOT);
-                let circle = Bounds::new(
-                    point(at.x - radius, at.y - radius),
-                    size(radius * 2., radius * 2.),
-                );
-                let inside = if hollow { ground } else { color };
-                window.paint_quad(quad(
-                    circle,
-                    radius,
-                    rgb(inside),
-                    px(1.5),
-                    rgb(color),
-                    BorderStyle::Solid,
-                ));
-            };
-            if dotted && !matches!(track.kind, Kind::Now(_)) {
-                dots(window, top, bottom);
-            }
-            if !matches!(track.kind, Kind::Now(_)) {
-                for (lane, color) in &track.through {
-                    solid(window, x(*lane), top, bottom, *color);
-                }
-            }
-            match track.kind {
-                Kind::None => {}
-                Kind::Merged(color) => {
-                    solid(window, trunk, top, bottom, line);
-                    let out = point(x(1), mark);
-                    let reach = px(MARK - 4.);
-                    let mut path = PathBuilder::stroke(px(1.5));
-                    path.move_to(point(trunk, mark - reach));
-                    path.cubic_bezier_to(
-                        out,
-                        point(trunk, mark - reach * 0.4),
-                        point(out.x, mark - reach * 0.6),
-                    );
-                    path.cubic_bezier_to(
-                        point(trunk, mark + reach),
-                        point(out.x, mark + reach * 0.6),
-                        point(trunk, mark + reach * 0.4),
-                    );
-                    stroke(window, path, color);
-                    dot(window, out, color, false);
-                }
-                Kind::Now(color) => {
-                    let node = point(trunk, top + px(9.));
-                    solid(window, trunk, top, node.y, line);
-                    if dotted {
-                        dots(window, node.y, bottom);
-                    }
-                    for (lane, color) in &track.through {
-                        let end = point(x(*lane), bottom);
-                        let mut path = PathBuilder::stroke(px(1.5));
-                        path.move_to(node);
-                        path.cubic_bezier_to(
-                            end,
-                            point(node.x, node.y + px(14.)),
-                            point(end.x, node.y + px(4.)),
-                        );
-                        stroke(window, path, *color);
-                    }
-                    dot(window, node, color, false);
-                }
-                Kind::Open(lane, color) => {
-                    solid(window, x(lane), top, mark, color);
-                    dot(window, point(x(lane), mark), color, false);
-                }
-                Kind::Planned(last) => {
-                    dots(window, top, if last { mark } else { bottom });
-                    dot(window, point(trunk, mark), line, true);
-                }
-            }
-        },
-    )
-}
-
-#[cfg(test)]
-mod tests;

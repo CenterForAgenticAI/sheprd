@@ -82,7 +82,9 @@ impl Error {
                 sheprd_machine_host::Error::NotInstalled(_)
                 | sheprd_machine_host::Error::ImageNotFound(_) => ErrorCode::NotFound,
                 sheprd_machine_host::Error::Exists(_) => ErrorCode::AlreadyExists,
-                sheprd_machine_host::Error::Suspended(_) => ErrorCode::MachineRunning,
+                sheprd_machine_host::Error::Busy(_) | sheprd_machine_host::Error::Suspended(_) => {
+                    ErrorCode::MachineRunning
+                }
                 sheprd_machine_host::Error::Unsupported => ErrorCode::Unsupported,
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 sheprd_machine_host::Error::Install(

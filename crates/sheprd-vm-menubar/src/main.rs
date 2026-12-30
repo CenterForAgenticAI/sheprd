@@ -1,5 +1,6 @@
-//! `sheprd-vm-menubar`: the Sheprd VM app, a window and a menu bar item for
-//! this Mac's virtual machines and the agents that use them.
+//! `sheprd-vm-menubar`: the Sheprd VM app, for this computer's virtual
+//! machines and the agents that use them. A window, and on a Mac a menu bar
+//! item.
 
 use sheprd_machine_broker_client::{Client, paths};
 use sheprd_vm_menubar::{
@@ -8,7 +9,7 @@ use sheprd_vm_menubar::{
 };
 use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod app;
 
 fn main() -> ExitCode {
@@ -36,7 +37,7 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
   sheprd-vm-menubar [--socket PATH] [--tokens PATH] [--mcp-http ADDR] [--no-mcp-http] [--no-embedded-broker] [--broker-bin PATH] [--background] [--status-once]\n\n\
-  --background  Start with only the menu bar item, as at login"
+  --background  Start with only the menu bar item, as at login (macOS)"
     );
 }
 
@@ -126,24 +127,30 @@ fn run(args: &[String]) -> Result<(), String> {
         broker_bin_path,
         embed_broker_if_offline: embed_broker,
         mcp_http_bind: mcp_http,
+        machines_end_with_app: cfg!(target_os = "linux"),
+        // Linux has no menu bar item for the app to wait in.
         login: std::env::current_exe()
             .ok()
+            .filter(|_| cfg!(target_os = "macos"))
             .zip(std::env::var_os("HOME"))
             .map(|(exe, home)| {
                 sheprd_vm_menubar::prefs::LoginItem::new(std::path::Path::new(&home), &exe)
             }),
     };
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
+        if background && !cfg!(target_os = "macos") {
+            return Err("--background needs the menu bar item, which only macOS has".into());
+        }
         app::run(config, !background);
         Ok(())
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (config, background);
-        Err("sheprd-vm-menubar UI is only available on macOS (use --status-once or `sheprd-machine-broker` on other platforms)".into())
+        Err("sheprd-vm-menubar UI is only available on macOS and Linux (use --status-once or `sheprd-machine-broker` on other platforms)".into())
     }
 }
 

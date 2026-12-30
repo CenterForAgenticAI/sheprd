@@ -8208,21 +8208,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-agents"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-host"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
 ]
 
 [[package]]
+name = "moonkit-machine"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-memory"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
+]
+
+[[package]]
+name = "moonkit-voice"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -12363,6 +12398,8 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "image",
+ "moonkit-agents",
+ "moonkit-host",
  "nix 0.32.0",
  "nucleo-matcher",
  "percent-encoding",
@@ -12515,6 +12552,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
+ "moonkit-agents",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -12533,6 +12571,8 @@ dependencies = [
  "interprocess",
  "libc",
  "libproc",
+ "moonkit-agents",
+ "moonkit-host",
  "nix 0.32.0",
  "process-wrap",
  "rustix",
@@ -12766,6 +12806,7 @@ dependencies = [
  "mdns-sd",
  "moonframe",
  "moonframe-diagram",
+ "moonkit-voice",
  "nix 0.32.0",
  "nucleo-matcher",
  "objc",
@@ -12814,6 +12855,7 @@ dependencies = [
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
  "sheprd-machine-protocol",
+ "sheprd-machine-screen",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
@@ -12976,6 +13018,7 @@ dependencies = [
  "sheprd-machine-protocol",
  "sheprd-vm",
  "sysinfo 0.39.6",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -12987,9 +13030,9 @@ name = "sheprd-machine-protocol"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "moonkit-machine",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -12997,6 +13040,7 @@ name = "sheprd-machine-screen"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -13244,6 +13288,7 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "httparse",
+ "moonkit-agents",
  "nix 0.32.0",
  "percent-encoding",
  "rustix",
@@ -13459,6 +13504,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek 2.2.0",
  "getrandom 0.4.3",
+ "moonkit-agents",
  "russh",
  "serde",
  "serde_json",
@@ -13666,6 +13712,7 @@ dependencies = [
  "sheprd-machine-broker",
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
+ "sheprd-machine-screen",
  "sheprd-updater",
  "sheprd-vm",
  "tempfile",

@@ -6,6 +6,7 @@
 //! onto the main queue and wait on a one-shot channel.
 
 mod install;
+mod sandbox;
 
 use crate::{Error, Result};
 use dispatch2::DispatchQueue;
@@ -88,6 +89,14 @@ impl MacosRuntime {
         offline: bool,
         project: Option<ProjectShare>,
     ) -> Result<MachineState> {
+        if sandbox::is_sandbox(name)? {
+            if offline || project.is_some() {
+                return Err(Error::Unsupported(
+                    "offline leases require a Linux desktop image".into(),
+                ));
+            }
+            return self.start_sandbox(name);
+        }
         let bundle = if offline {
             Bundle::read_offline(name)?
         } else {
@@ -137,6 +146,9 @@ impl MacosRuntime {
     }
 
     pub(super) fn stop(&self, name: &Name, force: bool) -> Result<MachineState> {
+        if !force && sandbox::is_sandbox(name)? {
+            return self.stop_sandbox(name);
+        }
         let request = if force {
             VmRequest::Stop {
                 name: name.as_str().to_owned(),
@@ -163,7 +175,18 @@ impl MacosRuntime {
         name: &Name,
         request: &AgentRequest,
     ) -> Result<serde_json::Value> {
-        crate::guest_io::request(name, self.connect(name, false)?, request)
+        if !matches!(request, AgentRequest::Exec { .. } | AgentRequest::Hello)
+            && sandbox::is_sandbox(name)?
+        {
+            return Err(Error::Unsupported(
+                "A sandbox has no screen, keyboard or pointer".into(),
+            ));
+        }
+        crate::guest_io::request(
+            name,
+            self.connect(name, false, Duration::from_secs(10))?,
+            request,
+        )
     }
 
     pub(super) fn grant_viewer(&self, name: &Name, ticket: &str) -> Result<OwnedFd> {
@@ -180,10 +203,10 @@ impl MacosRuntime {
     }
 
     pub(super) fn connect_offline(&self, name: &Name) -> Result<UnixStream> {
-        self.connect(name, true)
+        self.connect(name, true, Duration::from_secs(10))
     }
 
-    fn connect(&self, name: &Name, offline: bool) -> Result<UnixStream> {
+    fn connect(&self, name: &Name, offline: bool, timeout: Duration) -> Result<UnixStream> {
         let (_, socket) = self.xpc_request(
             if offline {
                 VmRequest::ConnectOffline {
@@ -196,7 +219,7 @@ impl MacosRuntime {
                     port: wire::PORT,
                 }
             },
-            Duration::from_secs(10),
+            timeout,
         )?;
         let fd = socket.ok_or_else(|| Error::AgentUnreachable {
             machine: name.as_str().to_owned(),

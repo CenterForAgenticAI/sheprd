@@ -104,10 +104,13 @@ impl<B: Backend> BrokerEngine<B> {
         {
             let mut guard = self.lock_state();
             let state = &mut *guard;
-            if state.pending_deletes.contains(name) {
+            if state.is_reserved_or_deleting(name) {
                 return Err(Error::NotFound(format!("machine {name}")));
             }
             let kept = state.disposable_machines.remove(name).is_some();
+            if kept {
+                state.pool.deleted(name);
+            }
             let watchers = state.watchers.get_mut(name).into_iter().flatten();
             for lease in state
                 .drivers
@@ -133,6 +136,7 @@ impl<B: Backend> BrokerEngine<B> {
     pub(super) fn delete_image(&self, owner: Owner, image: &str) -> Result<Reply> {
         only_a_person(&owner, "delete an image")?;
         let image = self.find_image(image)?;
+        self.invalidate_pool(&image);
         self.backend.delete_image(&image)?;
         self.lock_state()
             .audit
@@ -147,6 +151,7 @@ impl<B: Backend> BrokerEngine<B> {
         let image = self.find_image(image)?;
         let new_name = parse_name(new_name)?;
         if image != new_name {
+            self.invalidate_pool(&image);
             self.backend.rename_image(&image, &new_name)?;
             self.lock_state().audit.record(
                 "rename_image",

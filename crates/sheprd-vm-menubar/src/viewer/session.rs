@@ -108,7 +108,11 @@ impl Drop for ViewerSession {
 fn viewer_owner() -> Option<Owner> {
     Owner::new(
         "vm-menubar-viewer",
-        "macOS Menu Bar Viewer",
+        if cfg!(target_os = "macos") {
+            "macOS Menu Bar Viewer"
+        } else {
+            "Sheprd VM"
+        },
         OwnerKind::Human,
     )
     .ok()
@@ -151,8 +155,7 @@ struct Watch {
     lease: LeaseId,
     renewed_at: Instant,
     since: Option<String>,
-    /// Whether the guest agent knows `frame`; older ones only take
-    /// `screenshot`.
+    /// Whether the guest sends a `frame`; some only take `screenshot`.
     frames: bool,
 }
 
@@ -172,6 +175,7 @@ impl FrameLoop {
                 Err(FrameError {
                     message, rewatch, ..
                 }) => {
+                    tracing::debug!(machine = self.machine, message, "No preview");
                     set_status(&self.shared, ViewerStatus::Failed(message));
                     if rewatch && let Some(old) = watch.take() {
                         release(old);
@@ -214,7 +218,7 @@ impl FrameLoop {
         if watch.frames {
             match self.frame(watch) {
                 Err(FrameError {
-                    unknown_op: true, ..
+                    no_frames: true, ..
                 }) => watch.frames = false,
                 other => return other,
             }
@@ -299,8 +303,8 @@ struct FrameError {
     message: String,
     /// The lease or connection is gone, so a new watch is needed.
     rewatch: bool,
-    /// The guest agent does not know the operation.
-    unknown_op: bool,
+    /// The guest sends no frames, only screenshots.
+    no_frames: bool,
 }
 
 impl FrameError {
@@ -308,7 +312,7 @@ impl FrameError {
         Self {
             message: message.into(),
             rewatch: true,
-            unknown_op: false,
+            no_frames: false,
         }
     }
 
@@ -316,7 +320,7 @@ impl FrameError {
         Self {
             message: message.into(),
             rewatch: false,
-            unknown_op: false,
+            no_frames: false,
         }
     }
 
@@ -328,23 +332,26 @@ impl FrameError {
             None => !matches!(error, sheprd_machine_broker_client::Error::Agent(_)),
         };
         Self {
-            unknown_op: is_unknown_op(&error),
+            no_frames: cannot_frame(&error),
             message: describe(&error),
             rewatch,
         }
     }
 }
 
-/// Whether the guest agent refused an operation it does not know, as agents
-/// from before `frame` existed do.
-fn is_unknown_op(error: &sheprd_machine_broker_client::Error) -> bool {
-    matches!(
-        error,
-        sheprd_machine_broker_client::Error::Agent(agent::Error::Refused {
-            refusal: agent::Refusal::Invalid | agent::Refusal::Unsupported,
-            ..
-        })
-    )
+/// Whether the guest cannot send a `frame`: its agent does not know it, as
+/// those from before it existed, or its `grim` cannot write JPEGs, as Ubuntu's.
+fn cannot_frame(error: &sheprd_machine_broker_client::Error) -> bool {
+    let sheprd_machine_broker_client::Error::Agent(agent::Error::Refused { refusal, message }) =
+        error
+    else {
+        return false;
+    };
+    match refusal {
+        agent::Refusal::Invalid | agent::Refusal::Unsupported => true,
+        agent::Refusal::Failed => message.starts_with("frame capture failed:"),
+        _ => false,
+    }
 }
 
 /// A short reason for the window title.

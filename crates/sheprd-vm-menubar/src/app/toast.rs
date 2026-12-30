@@ -1,5 +1,4 @@
-//! A sentence over the page that goes away by itself: how something the person
-//! did ended.
+//! The message that shows for a moment at the bottom of a window.
 
 use super::{shell::AppView, theme::Palette};
 use gpui::{ClickEvent, Context, FontWeight, IntoElement, Role, SharedString, div, prelude::*, px};
@@ -19,6 +18,12 @@ pub(super) struct Toast {
     failed: bool,
     reveal: Option<PathBuf>,
     until: Instant,
+}
+
+impl Toast {
+    pub(super) fn is_over(&self) -> bool {
+        self.until <= Instant::now()
+    }
 }
 
 impl AppView {
@@ -51,18 +56,6 @@ impl AppView {
             until: Instant::now() + CAPTURE_TOAST,
         });
         cx.notify();
-    }
-
-    /// Takes the sentence away once it was there long enough to read.
-    pub(super) fn expire_toast(&mut self, cx: &mut Context<Self>) {
-        if self
-            .toast
-            .as_ref()
-            .is_some_and(|toast| toast.until <= Instant::now())
-        {
-            self.toast = None;
-            cx.notify();
-        }
     }
 
     pub(super) fn toast(
@@ -114,7 +107,11 @@ impl AppView {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .whitespace_nowrap()
-                                .child("Show in Finder")
+                                .child(if cfg!(target_os = "macos") {
+                                    "Show in Finder"
+                                } else {
+                                    "Show in Files"
+                                })
                                 .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                                     cx.stop_propagation();
                                     cx.reveal_path(&path);

@@ -1,7 +1,7 @@
 # Sheprd guest agent protocol
 
-This crate implements the host side of the v1 JSON protocol spoken by the
-[macOS](../../macos/sheprd-machine-agent) and
+This crate exposes Moonkit’s host implementation of the v1 JSON protocol
+spoken by the [macOS](../../macos/sheprd-machine-agent) and
 [Linux](../../linux/sheprd-machine-agent) guest agents. All operations are
 available on every build target. A guest may refuse an unsupported operation.
 
@@ -9,9 +9,10 @@ available on every build target. A guest may refuse an unsupported operation.
 
 The host supplies a connected blocking stream with its own deadlines.
 `exchange` writes a four-byte big-endian length and JSON, flushes, then reads
-one reply with a 64 MiB limit. Use `exchange_with_auth` for a TCP listener
-that requires a token. The host decides which endpoint to trust, handles
-authentication policy and owns reconnects. A failed exchange may already
+one reply with a 64 MiB limit. Requests over the guest’s 1 MiB limit,
+including authentication, fail before writing. Use `exchange_with_auth` for
+a TCP listener that requires a token. The host decides which endpoint to trust,
+handles authentication policy and owns reconnects. A failed exchange may already
 have executed the request.
 
 ```rust
@@ -29,6 +30,7 @@ Both check for a JSON object with `ok: true` before decoding the payload.
 Apply an equivalent size limit at the gateway before buffering the body.
 `parse_value::<Picture>` moves the base64 string out of the value.
 `Picture::decode_png` checks the decoded header against the declared size.
+`Error::Picture` retains the strict `base64::DecodeError` as a boxed source.
 `png_size` checks the signature, IHDR length and tag, and dimensions from
 1 through 16,384. It does not verify the rest of the image or a checksum.
 

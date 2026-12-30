@@ -95,12 +95,13 @@ fn output_without_the_separator_is_unexpected() {
 #[test]
 fn each_step_has_the_idle_limit_to_itself() {
     // Quiet for most of the limit each, and for longer than it together:
-    // each step's output ends the quiet before the next one starts.
+    // each step's output ends the quiet before the next one starts. What is
+    // left of the limit is for a busy computer to start the commands in.
     let fake = FAKE
-        .replace("*list*) printf", "*list*) sleep 2.5; printf")
-        .replace("*blocked*) printf", "*blocked*) sleep 2.5; printf");
+        .replace("*list*) printf", "*list*) sleep 4.5; printf")
+        .replace("*blocked*) printf", "*blocked*) sleep 4.5; printf");
     assert_ne!(fake, FAKE);
-    let (output, _) = sync_within(&fake, Duration::from_secs(4));
+    let (output, _) = sync_within(&fake, Duration::from_secs(8));
     let (list, blocked) = split(&output.unwrap(), SEPARATOR).unwrap();
     let items = crate::beads::parse(&beads(), &list, &blocked).unwrap();
     assert_eq!(items.len(), 1);

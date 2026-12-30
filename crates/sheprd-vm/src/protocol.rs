@@ -27,6 +27,15 @@ pub enum Boot {
         /// The installer disk of Sheprd Agent, attached read-only.
         installer: Option<PathBuf>,
     },
+    /// Direct boot from the pinned kernel. The base and tools are read-only,
+    /// and the sandbox's private overlay is `Spec::disk`.
+    LinuxSandbox {
+        identity: Vec<u8>,
+        kernel: PathBuf,
+        base: PathBuf,
+        tools: PathBuf,
+        agent_port: u32,
+    },
     LinuxEfi {
         identity: Vec<u8>,
         efi_vars: PathBuf,
@@ -80,10 +89,22 @@ pub struct Spec {
 }
 
 impl Spec {
+    pub fn is_sandbox(&self) -> bool {
+        matches!(self.boot, Boot::LinuxSandbox { .. })
+    }
+
+    /// A sandbox exposes only its own agent to clients of the VM service.
+    pub fn allows_port(&self, port: u32) -> bool {
+        match self.boot {
+            Boot::LinuxSandbox { agent_port, .. } => port == agent_port,
+            _ => true,
+        }
+    }
+
     pub fn guest(&self) -> Guest {
         match self.boot {
             Boot::Macos { .. } => Guest::Macos,
-            Boot::LinuxEfi { .. } => Guest::Linux,
+            Boot::LinuxEfi { .. } | Boot::LinuxSandbox { .. } => Guest::Linux,
         }
     }
 }
@@ -234,6 +255,9 @@ pub enum Reply {
         /// Whether it can put macOS on a new machine. An older one cannot.
         #[serde(default)]
         installs: bool,
+        /// Whether this service knows how to start a headless Linux guest.
+        #[serde(default)]
+        sandboxes: bool,
     },
     Macos {
         release: Release,

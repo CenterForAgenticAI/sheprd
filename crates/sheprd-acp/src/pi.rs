@@ -36,14 +36,13 @@ pub(crate) fn selection_from(value: Option<&std::ffi::OsStr>) -> Option<PiProgra
 /// it names one, then the rest in table order, `pi` first. The first one
 /// found on the search path starts.
 pub(crate) fn programs(selection: Option<PiProgram>) -> Vec<&'static str> {
-    let mut programs: Vec<&'static str> = selection
-        .map(|program| program.name())
-        .into_iter()
-        .collect();
-    for name in PiProgram::ALL.iter().map(|program| program.name()) {
-        if !programs.contains(&name) {
-            programs.push(name);
-        }
+    let mut programs = sheprd_chat_protocol::Agent::Pi
+        .entry()
+        .map(|entry| entry.native_programs().to_vec())
+        .unwrap_or_default();
+    if let Some(selected) = selection {
+        programs.retain(|name| *name != selected.name());
+        programs.insert(0, selected.name());
     }
     programs
 }

@@ -30,6 +30,8 @@ test-support = []
 # The agents a chat runs, for moving a terminal agent into one.
 base64.workspace            = true
 crossbeam-channel.workspace = true
+moonkit-agents.workspace    = true
+moonkit-host.workspace      = true
 serde.workspace             = true
 serde_json.workspace        = true
 sheprd-backend.workspace     = true

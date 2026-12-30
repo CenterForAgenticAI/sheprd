@@ -1,29 +1,30 @@
 //! What reaches the person outside the app's windows: a notification when an
 //! agent needs them, and the system-wide shortcut that disconnects every one.
 
-use super::{Running, shell::Page, windows};
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
+#[cfg(target_os = "macos")]
+use super::Running;
+#[cfg(target_os = "macos")]
+use super::shortcut::Shortcut;
+use super::{shell::Page, windows};
 use gpui::{App, Global, SystemNotification};
 use sheprd_vm_menubar::{
     controller::{MenuController, Ticket},
-    model::{BrokerSnapshot, MenuAction},
+    model::BrokerSnapshot,
     overview,
 };
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 const TICK: Duration = Duration::from_millis(300);
-/// The keys that disconnect every agent, by their place on a US keyboard.
-const KEYS: &str = "control+alt+super+.";
-/// As macOS writes them.
+/// Whether the system-wide shortcut can be had. Wayland gives none to apps.
+pub(crate) const HAS_SHORTCUT: bool = cfg!(target_os = "macos");
+/// The shortcut's keys as macOS writes them.
 pub(crate) const KEYS_LABEL: &str = "⌃⌥⌘.";
 const DISCONNECTED: &str = "disconnected";
 const NEEDS: &str = "needs/";
 
 struct Alerts {
-    manager: Option<GlobalHotKeyManager>,
-    held: Option<HotKey>,
-    /// Whether macOS refused the keys, as when another app has them.
-    refused: bool,
+    #[cfg(target_os = "macos")]
+    shortcut: Shortcut,
     /// What each machine that needs the person asked for.
     needs: BTreeMap<String, String>,
     disconnecting: Option<Ticket>,
@@ -33,16 +34,9 @@ impl Global for Alerts {}
 
 /// Watches the controller for as long as the app runs.
 pub(crate) fn start(controller: Rc<MenuController>, cx: &mut App) {
-    let (pressed, presses) = async_channel::bounded(1);
-    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-        if event.state == HotKeyState::Pressed {
-            let _ = pressed.try_send(());
-        }
-    }));
     cx.set_global(Alerts {
-        manager: None,
-        held: None,
-        refused: false,
+        #[cfg(target_os = "macos")]
+        shortcut: Shortcut::default(),
         needs: BTreeMap::new(),
         disconnecting: None,
     });
@@ -50,12 +44,16 @@ pub(crate) fn start(controller: Rc<MenuController>, cx: &mut App) {
         let machine = response.tag.strip_prefix(NEEDS).map(str::to_owned);
         windows::open_main(machine.map(Page::Machine), cx);
     });
-    cx.spawn(async move |cx| {
-        while presses.recv().await.is_ok() {
-            cx.update(disconnect);
-        }
-    })
-    .detach();
+    #[cfg(target_os = "macos")]
+    {
+        let presses = Shortcut::presses();
+        cx.spawn(async move |cx| {
+            while presses.recv().await.is_ok() {
+                cx.update(disconnect);
+            }
+        })
+        .detach();
+    }
     cx.spawn(async move |cx| {
         loop {
             cx.update(|cx| tick(&controller, cx));
@@ -66,16 +64,23 @@ pub(crate) fn start(controller: Rc<MenuController>, cx: &mut App) {
 }
 
 /// Whether the shortcut is wanted but another app has it.
+#[cfg(target_os = "macos")]
 pub(crate) fn shortcut_refused(cx: &App) -> bool {
     cx.try_global::<Alerts>()
-        .is_some_and(|alerts| alerts.refused)
+        .is_some_and(|alerts| alerts.shortcut.refused())
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn shortcut_refused(_: &App) -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
 fn disconnect(cx: &mut App) {
     let ticket = cx
         .global::<Running>()
         .controller
-        .dispatch(MenuAction::EmergencyDisconnect);
+        .dispatch(sheprd_vm_menubar::model::MenuAction::EmergencyDisconnect);
     cx.global_mut::<Alerts>().disconnecting = Some(ticket);
     say(DISCONNECTED, "Disconnecting all agents…", "", cx);
 }
@@ -91,7 +96,10 @@ fn say(tag: &str, title: &str, body: &str, cx: &App) {
 
 fn tick(controller: &MenuController, cx: &mut App) {
     let snapshot = controller.snapshot();
-    hold_keys(snapshot.prefs.shortcut, cx);
+    #[cfg(target_os = "macos")]
+    cx.global_mut::<Alerts>()
+        .shortcut
+        .hold(snapshot.prefs.shortcut);
     super::update::advance(controller, &snapshot, cx);
 
     let alerts = cx.global_mut::<Alerts>();
@@ -164,41 +172,6 @@ fn alert(machine: &overview::MachineView, before: Option<&String>) -> Option<(St
     ))
 }
 
-/// Takes or gives back the shortcut, as the person chose.
-fn hold_keys(wanted: bool, cx: &mut App) {
-    let alerts = cx.global_mut::<Alerts>();
-    // Once refused, tried again when the person switches it off and on.
-    if wanted == (alerts.held.is_some() || alerts.refused) {
-        return;
-    }
-    if !wanted {
-        alerts.refused = false;
-        if let (Some(manager), Some(held)) = (&alerts.manager, alerts.held.take())
-            && let Err(error) = manager.unregister(held)
-        {
-            tracing::warn!(%error, "Cannot give back the shortcut");
-        }
-        return;
-    }
-    if alerts.manager.is_none() {
-        alerts.manager = GlobalHotKeyManager::new()
-            .inspect_err(|error| tracing::warn!(%error, "No system-wide shortcuts"))
-            .ok();
-    }
-    alerts.held = alerts
-        .manager
-        .as_ref()
-        .zip(KEYS.parse::<HotKey>().ok())
-        .and_then(|(manager, keys)| {
-            manager
-                .register(keys)
-                .inspect_err(|error| tracing::warn!(%error, "Cannot take the shortcut"))
-                .ok()
-                .map(|()| keys)
-        });
-    alerts.refused = alerts.held.is_none();
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -217,6 +190,7 @@ mod tests {
             network: Default::default(),
             name: "qa".into(),
             guest_os: GuestOs::Macos,
+            sandbox: false,
             state: MachineState::Running,
             saved: false,
             ready: true,
@@ -244,10 +218,5 @@ mod tests {
         );
         assert_eq!(alert(&machine, Some(&"Sign in".to_owned())), None);
         assert!(alert(&machine, Some(&"Approve 2FA".to_owned())).is_some());
-    }
-
-    #[test]
-    fn the_shortcut_is_one_macos_can_register() {
-        assert!(KEYS.parse::<HotKey>().is_ok());
     }
 }

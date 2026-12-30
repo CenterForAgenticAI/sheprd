@@ -138,6 +138,7 @@ pub struct MachineView {
     pub name: String,
     pub system: &'static str,
     pub state: MachineState,
+    pub sandbox: bool,
     pub saved: bool,
     /// Whoever drives it now.
     pub who: Option<Who>,
@@ -162,7 +163,12 @@ impl MachineView {
         Self {
             offline: machine.network == NetworkPolicy::Offline,
             name: machine.name.clone(),
-            system: system_name(machine.guest_os),
+            system: if machine.sandbox {
+                "Linux sandbox"
+            } else {
+                system_name(machine.guest_os)
+            },
+            sandbox: machine.sandbox,
             state: machine.state.clone(),
             saved: machine.saved,
             who: machine
@@ -193,6 +199,11 @@ impl MachineView {
         self.state == MachineState::Running
     }
 
+    /// Only a desktop has a display, a preview stream and input controls.
+    pub fn has_live_screen(&self) -> bool {
+        !self.sandbox && self.is_running()
+    }
+
     pub fn state_label(&self) -> &'static str {
         match self.state {
             MachineState::Starting => "Starting…",
@@ -207,9 +218,11 @@ impl MachineView {
     /// `You’re driving`, `Codex needs you`, `Claude Code`, or `Nobody driving`.
     pub fn who_label(&self) -> String {
         match &self.who {
+            None if self.sandbox => self.state_label().to_owned(),
             None if self.is_running() => "Nobody driving".to_owned(),
             None => self.state_label().to_owned(),
             Some(who) => match who.kind {
+                Driving::You if self.sandbox => "In use by you".to_owned(),
                 Driving::You if self.yours => "You’re driving".to_owned(),
                 // A person's lease this app does not hold: Sheprd, or a phone.
                 Driving::You => "You’re driving elsewhere".to_owned(),
@@ -238,6 +251,7 @@ impl MachineView {
     pub fn primary(&self) -> Option<Primary> {
         match self.state {
             MachineState::Starting | MachineState::Saving => None,
+            MachineState::Running if self.sandbox => None,
             MachineState::Stopped if self.saved => Some(Primary::Resume),
             MachineState::Stopped | MachineState::Failed { .. } => Some(Primary::Start),
             MachineState::Running if self.yours && self.waiting.is_some() => {
@@ -283,6 +297,7 @@ pub fn doing(action: &MenuAction) -> &'static str {
         MenuAction::HandBackVm(_) => "Handing back…",
         MenuAction::ReleaseHumanLease(_) => "Letting go…",
         MenuAction::EmergencyDisconnect => "Disconnecting…",
+        MenuAction::InstallMachine { .. } => "Preparing…",
         MenuAction::CreateVm { .. } => "Making it…",
         MenuAction::DeleteVm(_) | MenuAction::DeleteImage(_) => "Deleting…",
         MenuAction::DuplicateVm { .. } => "Duplicating…",
@@ -322,6 +337,9 @@ pub enum Slot {
     Free,
 }
 
+/// How many slots the overview shows side by side.
+const ROW: usize = 2;
+
 /// The slots, machines that need the person first.
 pub fn slots(snapshot: &BrokerSnapshot) -> Vec<Slot> {
     let mut live: Vec<MachineView> = machines(snapshot)
@@ -329,14 +347,26 @@ pub fn slots(snapshot: &BrokerSnapshot) -> Vec<Slot> {
         .filter(MachineView::is_live)
         .collect();
     live.sort_by_key(|machine| machine.driving() != Driving::NeedsYou);
-    let mut slots: Vec<Slot> = live
+    // The broker reports desktop slots separately. Sandboxes never
+    // displace a free desktop card, even when they share the same host.
+    let (sandboxes, desktops): (Vec<_>, Vec<_>) = live.into_iter().partition(|m| m.sandbox);
+    let mut slots: Vec<Slot> = desktops
         .into_iter()
         .map(|machine| Slot::Machine(Box::new(machine)))
         .collect();
     if let Some(capacity) = &snapshot.capacity {
         slots.extend((0..capacity.other_vms).map(|_| Slot::Elsewhere));
-        slots.extend((0..capacity.available).map(|_| Slot::Free));
+        // Linux has room for dozens, which are not drawn one by one.
+        let row = ROW - slots.len() % ROW;
+        let shown = if slots.is_empty() || row < ROW {
+            row
+        } else {
+            0
+        };
+        let free = shown.min(capacity.available as usize);
+        slots.extend((0..free).map(|_| Slot::Free));
     }
+    slots.extend(sandboxes.into_iter().map(|m| Slot::Machine(Box::new(m))));
     slots
 }
 
@@ -345,8 +375,13 @@ pub fn slots_label(snapshot: &BrokerSnapshot) -> String {
     snapshot.capacity.as_ref().map_or_else(
         || "Not connected".to_owned(),
         |capacity| {
+            let label = if snapshot.machines.iter().any(|m| m.sandbox) {
+                "desktop slots"
+            } else {
+                "slots in use"
+            };
             format!(
-                "{} of {} slots in use",
+                "{} of {} {label}",
                 capacity.in_use.saturating_add(capacity.other_vms),
                 capacity.limit
             )
