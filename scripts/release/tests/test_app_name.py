@@ -17,6 +17,14 @@ class AppNameTests(unittest.TestCase):
         for key in ("CFBundleName", "CFBundleDisplayName", "CFBundleExecutable"):
             self.assertEqual(info[key], "sheprd" if key == "CFBundleExecutable" else "Sheprd", key)
 
+    def test_vm_bundles_have_their_own_name_and_icon(self):
+        # macOS shows these outside the app, beside Sheprd's own.
+        for plist in ("SheprdVM-Info.plist", "SheprdVMMenuBar-Info.plist"):
+            info = plistlib.loads((ROOT / "assets/macos" / plist).read_bytes())
+            for key in ("CFBundleName", "CFBundleDisplayName"):
+                self.assertEqual(info[key], "Sheprd VM", f"{plist} {key}")
+            self.assertEqual(info["CFBundleIconFile"], "SheprdVM.icns", plist)
+
     @unittest.skipUnless(sys.platform == "darwin", "assetutil requires macOS")
     def test_asset_catalogs_contain_the_plist_icon_name(self):
         # A catalog compiled under another name silently falls back to the
@@ -63,5 +71,7 @@ class AppNameTests(unittest.TestCase):
             'cp assets/macos/Info.plist "$app/Contents/Info.plist"',
             '"$app/Contents/Resources/Sheprd.icns"',
             '"$app/Contents/Resources/Assets.car"',
+            'cp assets/icons/SheprdVM.icns "$vm/Contents/Resources/"',
+            'cp assets/icons/SheprdVM.icns "$menubar/Contents/Resources/"',
         ):
             self.assertIn(expected, body.group(1))

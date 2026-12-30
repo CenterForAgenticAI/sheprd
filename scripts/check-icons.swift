@@ -8,7 +8,7 @@ let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UU
 try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: temporary) }
 
-func check(_ url: URL, pixels: Int, inset: Int) throws {
+func check(_ url: URL, pixels: Int, inset: Int, vm: Bool = false) throws {
   let data = try Data(contentsOf: url)
   guard let image = NSBitmapImageRep(data: data) else { fatalError("Cannot decode \(url.path)") }
   precondition(image.pixelsWide == pixels && image.pixelsHigh == pixels, "Wrong size: \(url.path)")
@@ -28,6 +28,13 @@ func check(_ url: URL, pixels: Int, inset: Int) throws {
   precondition(
     minX == inset && minY == inset && maxX == pixels - inset - 1 && maxY == pixels - inset - 1,
     "Wrong tile bounds in \(url.lastPathComponent): \(minX),\(minY)–\(maxX),\(maxY)")
+  if vm {
+    // Sheprd VM's pad is orange, and smaller, on the display.
+    let pad = image.colorAt(x: pixels / 2, y: pixels * 17 / 32)!.usingColorSpace(.sRGB)!
+    precondition(pad.redComponent > 0.75 && pad.redComponent > pad.blueComponent + 0.3,
+                 "Missing orange paw: \(url.path)")
+    return
+  }
   // The middle of the paw pad must remain cream even at 16px and in the
   // worktree variant. This also rejects stale ram artwork with valid margins.
   let paw = image.colorAt(x: pixels / 2, y: pixels * 5 / 8)!.usingColorSpace(.sRGB)!
@@ -46,7 +53,7 @@ let representations = [
   (128, 1, 12), (128, 2, 25), (256, 1, 25), (256, 2, 50),
   (512, 1, 50), (512, 2, 100),
 ]
-for name in ["Sheprd", "Sheprd-worktree"] {
+for name in ["Sheprd", "Sheprd-worktree", "SheprdVM"] {
   let iconset = temporary.appendingPathComponent("\(name).iconset")
   let process = Process()
   process.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
@@ -56,7 +63,8 @@ for name in ["Sheprd", "Sheprd-worktree"] {
   precondition(process.terminationStatus == 0, "iconutil failed")
   for (size, scale, inset) in representations {
     let suffix = scale == 2 ? "@2x" : ""
-    try check(iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"), pixels: size * scale, inset: inset)
+    try check(iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"), pixels: size * scale, inset: inset,
+              vm: name == "SheprdVM")
   }
   print("PASS: \(name).icns — all 10 standard/Retina representations")
 }
