@@ -69,6 +69,19 @@ fn said(text: &str, runs_commands: bool) -> ServerMessage {
     }
 }
 
+/// A window whose host has Claude, whatever this machine has: a real
+/// `sheprd-acp` beside the tests would otherwise be asked, and answer for it.
+fn open_with_claude(
+    cx: &mut TestAppContext,
+) -> (Entity<SheprdWindow>, MockPeer, &mut VisualTestContext) {
+    let (view, peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    view.update(cx, |view, _| {
+        let id = view.endpoints[view.selected_endpoint].id.clone();
+        view.chats.agents.record(&id, vec![Agent::Claude]);
+    });
+    (view, peer, cx)
+}
+
 fn uses(cx: &mut VisualTestContext) -> u64 {
     cx.update(|_, cx| Store::current(cx).shortcuts[0].uses)
 }
@@ -144,7 +157,7 @@ fn staging_a_command_shortcut_puts_it_in_the_draft_to_edit(cx: &mut TestAppConte
 #[gpui::test]
 fn a_chat_shortcut_starts_its_agent_and_model_and_keeps_the_usual_one(cx: &mut TestAppContext) {
     hold(cx, REVIEW);
-    let (view, mut peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let (view, mut peer, cx) = open_with_claude(cx);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
@@ -183,7 +196,7 @@ fn a_chat_shortcut_starts_its_agent_and_model_and_keeps_the_usual_one(cx: &mut T
 #[gpui::test]
 fn a_chat_that_cannot_start_says_so(cx: &mut TestAppContext) {
     hold(cx, REVIEW);
-    let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let (view, _peer, cx) = open_with_claude(cx);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
@@ -232,7 +245,7 @@ fn a_suggested_chat_that_cannot_start_is_offered_again(cx: &mut TestAppContext) 
     // One fails as it is picked, one once its prompt is written.
     for text in ["$ sheprd chat new claude", REVIEW] {
         hold(cx, text);
-        let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+        let (view, _peer, cx) = open_with_claude(cx);
         let program = Program::new();
         let offered = said("Done.\n::next shortcut:run", true);
         let _stream = attach_with(&view, &program, offered, cx);
@@ -270,7 +283,7 @@ fn a_command_is_shown_as_it_runs_and_a_long_prompt_cut() {
 #[gpui::test]
 fn a_chat_does_not_start_elsewhere_once_its_pane_closed(cx: &mut TestAppContext) {
     hold(cx, REVIEW);
-    let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let (view, _peer, cx) = open_with_claude(cx);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
