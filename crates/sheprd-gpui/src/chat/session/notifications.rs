@@ -42,8 +42,9 @@ impl Tracker {
 
     /// Evaluates one `change` against the transcript `before` applying it.
     /// Always steps `TurnPull` so running-turn PR state stays accurate across
-    /// reconnect catch-up, while emitting notifications only once `live` is
-    /// true (`CatchUp::Current`).
+    /// reconnect catch-up, while emitting new notifications only once `live` is
+    /// true (`CatchUp::Current`). Silent clears (`PermissionResolved`) still
+    /// pass through during catch-up so already-shown approval banners dismiss.
     pub(super) fn observe(
         &mut self,
         agent: &str,
@@ -52,9 +53,6 @@ impl Tracker {
         live: bool,
     ) {
         let pr = self.turn_pull.step(change);
-        if !live {
-            return;
-        }
         let fallback;
         let agent = if agent.is_empty() {
             fallback = crate::i18n::fl!("core-notifications-agent");
@@ -71,6 +69,9 @@ impl Tracker {
         let Some(notification) = decide(&chat, before, change, Privacy::Excerpt) else {
             return;
         };
+        if !live && !notification.clear {
+            return;
+        }
         let notification = notification.with_pr(pr);
         if self.pending.len() >= MAX_PENDING {
             self.pending.pop_front();

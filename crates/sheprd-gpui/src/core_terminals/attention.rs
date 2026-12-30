@@ -321,9 +321,17 @@ impl SheprdWindow {
         let post_delay = Duration::from_secs(self.config.notifications.delay_seconds);
         let mut to_post: Vec<(super::Host, TerminalId, News)> = Vec::new();
         for host in hosts {
-            // Only windows connected to `host` serve its alerts; another window
-            // without a connection to `host` must never cancel shared queues.
+            // Only windows connected to `host` serve its alerts; clear this
+            // window's stale shown-terminal state before skipping so it cannot
+            // silence another connected window's finished notifications.
             if !self.core_terminals.answers(&host) {
+                if let Some(heard) = cx
+                    .default_global::<crate::notifications::desktop::DesktopAlerts>()
+                    .remote_heard
+                    .get_mut(&host)
+                {
+                    heard.show(id, HashSet::new(), |window| open.contains(&window));
+                }
                 continue;
             }
             let page = self.core_terminals.shown.as_ref().map(|(tab, _)| {

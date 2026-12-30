@@ -454,12 +454,26 @@ fn reconnect_catch_up_replays_emit_no_notifications_but_keep_turn_pull() {
             version: VERSION,
         })
         .unwrap();
-    // Initial snapshot brings session current; then begin() simulates a reconnect
-    // where catch_up resets to Behind until catch-up completes.
+    // Initial snapshot with a pending permission brings session current; then
+    // begin() simulates a reconnect where catch_up resets to Behind.
+    let perm_id = PermissionId(77);
+    let mut initial = Transcript::default();
+    initial.permissions.push(Permission {
+        id: perm_id,
+        title: "Run deploy".into(),
+        call_id: None,
+        options: vec![PermissionOption {
+            id: "allow".into(),
+            name: "Allow".into(),
+            kind: PermissionKind::AllowOnce,
+        }],
+        question: None,
+        guest: None,
+    });
     session
         .receive(ServerMessage::Snapshot {
             cursor: Cursor { epoch, seq: 1 },
-            transcript: Box::new(Transcript::default()),
+            transcript: Box::new(initial),
         })
         .unwrap();
     session.begin();
@@ -488,6 +502,17 @@ fn reconnect_catch_up_replays_emit_no_notifications_but_keep_turn_pull() {
         })
         .unwrap();
     assert!(session.take_notifications().is_empty());
+    // Replayed PermissionResolved during catch-up MUST still emit a clear so
+    // an already-delivered approval banner is dismissed.
+    session
+        .receive(ServerMessage::Change {
+            cursor: Cursor { epoch, seq: 3 },
+            change: Change::PermissionResolved { id: perm_id },
+        })
+        .unwrap();
+    let notes = session.take_notifications();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].clear);
 }
 
 #[test]
