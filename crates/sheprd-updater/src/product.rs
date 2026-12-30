@@ -14,10 +14,18 @@ pub enum Product {
 }
 
 /// What `CFBundleIdentifier` and the code signature of Sheprd VM say.
+#[cfg_attr(not(unix), allow(dead_code))]
 const VM_ID: &str = "so.pen.sheprd.vm-menubar";
 const VM_BUNDLE: &str = "Sheprd VM.app";
 
 impl Product {
+    /// Whether the app's argument `name` is followed by a path.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn takes_path(self, name: &std::ffi::OsStr) -> bool {
+        name == "--socket" || (self == Self::Vm && (name == "--tokens" || name == "--broker-bin"))
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn bundle_id(self) -> &'static str {
         match self {
             Self::Sheprd => super::APP_ID,

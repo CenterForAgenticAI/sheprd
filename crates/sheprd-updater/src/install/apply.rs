@@ -339,6 +339,7 @@ fn launch_linux(executable: &Path, args: &[OsString], cwd: &Path) -> Result<()> 
 }
 
 pub(super) struct MacLaunch<'a> {
+    pub(super) product: Product,
     pub(super) bundle_id: &'a str,
     pub(super) open: &'a Path,
     pub(super) lsappinfo: &'a Path,
@@ -364,6 +365,7 @@ fn launch_mac(
     parent: u32,
 ) -> Result<()> {
     let config = MacLaunch {
+        product,
         bundle_id: product.bundle_id(),
         open: Path::new(MAC_OPEN),
         lsappinfo: Path::new(MAC_LSAPPINFO),
@@ -387,7 +389,7 @@ pub(super) fn launch_mac_with(
     if wait_parent() && !config.dock_release.is_zero() {
         thread::sleep(config.dock_release);
     }
-    let resolved_args = resolve_mac_args(args, cwd);
+    let resolved_args = resolve_mac_args(config.product, args, cwd);
     let another_running =
         another_instance_running(config.lsappinfo, config.bundle_id, config.lsappinfo_timeout);
     let mut attempt = 1usize;
@@ -431,18 +433,20 @@ pub(super) fn launch_mac_with(
 
 /// Resolve relative path arguments against the saved working directory before
 /// handing them to LaunchServices (`open`), which starts GUI apps with `cwd = /`.
-fn resolve_mac_args(args: &[OsString], cwd: &Path) -> Vec<OsString> {
+fn resolve_mac_args(product: Product, args: &[OsString], cwd: &Path) -> Vec<OsString> {
     let mut resolved = Vec::with_capacity(args.len());
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         resolved.push(arg.clone());
-        if arg == "--socket"
+        if product.takes_path(arg)
             && let Some(value) = iter.next()
         {
             let path = Path::new(value);
             if !value.is_empty()
                 && !value.as_encoded_bytes().starts_with(b"-")
                 && !path.is_absolute()
+                // A bare program name is looked up in `PATH`, not in a folder.
+                && !(arg == "--broker-bin" && path.components().count() == 1)
                 && !cwd.as_os_str().is_empty()
             {
                 resolved.push(cwd.join(path).into_os_string());
