@@ -273,9 +273,12 @@ impl SheprdWindow {
                 .items_center()
                 .min_w_0()
                 .gap(px(5.))
-                .child(branch(safe_text(&pr.base_ref_name, 80)).flex_none())
+                .child(branch(safe_text(&pr.base_ref_name, 80)))
                 .child(crate::icons::icon("icons/arrow-left.svg", 10., theme.muted))
-                .child(branch(safe_text(&pr.head_ref_name, 120)))
+                .child(
+                    branch(safe_text(&pr.head_ref_name, 120))
+                        .debug_selector(|| "chat-pr-head-branch".into()),
+                )
         });
         let sizes = pr.has_details().then(|| {
             div()

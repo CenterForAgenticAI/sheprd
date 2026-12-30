@@ -45,8 +45,8 @@ struct RichContext<'a, 'b, 'c> {
     size: f32,
     /// The message's text size, which a heading does not scale.
     message: f32,
-    /// Set as a page to read ([`Voice::page`]).
-    page: bool,
+    /// How the message, or the page, is set.
+    voice: Voice,
     cx: &'b mut Context<'c, SheprdWindow>,
 }
 
@@ -81,7 +81,7 @@ impl SheprdWindow {
             selection,
             size,
             message: size,
-            page: voice.page,
+            voice,
             cx,
         };
         // A reading width the user chose is followed as set; at the default,
@@ -115,7 +115,7 @@ impl SheprdWindow {
                         .rich_paragraph(*kind, *indent, content, index, &mut context)
                         .into_any_element(),
                     Block::Math { id, source } => {
-                        let formula = self.rich_math(*id, source, visuals, None, size, context.cx);
+                        let formula = self.rich_math(*id, source, visuals, None, voice, context.cx);
                         let formula = match selection.fragment(Cell::block(index)) {
                             Some(fragment) => fragment.atomic(formula, &self.theme, context.cx),
                             None => formula,
@@ -165,7 +165,7 @@ impl SheprdWindow {
         if kind == Kind::Rule {
             return row.h(px(1.)).bg(rgb(self.theme.active));
         }
-        let page = context.page;
+        let page = context.voice.page;
         let scale = if page {
             rhythm::page_heading_scale
         } else {
@@ -234,7 +234,7 @@ impl SheprdWindow {
         context: &mut RichContext<'_, '_, '_>,
     ) -> Div {
         let content = context.links.content(content);
-        let page = context.page;
+        let page = context.voice.page;
         let pad = if page { CHIP_PAD } else { "" };
         // Shape prose as a single run sequence: preserves kerning, wrapping,
         // links and inline-code fonts without allocating one element per word.
@@ -377,13 +377,16 @@ impl SheprdWindow {
                     id, source, scale, ..
                 } => {
                     // The scale already holds the heading's and the span's.
-                    let size = context.message * scale.factor();
+                    let voice = Voice {
+                        size: context.message * scale.factor(),
+                        ..context.voice
+                    };
                     let formula = self.rich_math(
                         *id,
                         source,
                         context.visuals,
                         Some(*scale),
-                        size,
+                        voice,
                         context.cx,
                     );
                     let formula = match &fragment {
@@ -422,13 +425,15 @@ impl SheprdWindow {
         source: &str,
         visuals: &Visuals,
         inline: Option<Scale>,
-        size: f32,
+        Voice { size, page, .. }: Voice,
         cx: &App,
     ) -> Div {
         let layout = layout_for(self.config.chat.layout);
         // Math textures use the theme's ink. Keep that surface behind them
         // when a layout supplies a different message fill, without re-rasterizing.
-        let backdrop = layout.backdrop(&self.chat_look());
+        let backdrop = (!page)
+            .then(|| layout.backdrop(&self.chat_look()))
+            .flatten();
         let ground =
             |view: Div| view.when_some(backdrop, |view, fill| view.bg(rgb(fill)).rounded(px(2.)));
         let shown = visuals.shown(id);
@@ -468,7 +473,7 @@ impl SheprdWindow {
         let (width, height) = (drawn.width * scale, drawn.height * scale);
         ground(if inline.is_some() {
             // The prose font's own metrics place its baseline in the line.
-            let font = if layout.mono_prose() {
+            let font = if !page && layout.mono_prose() {
                 &self.config.terminal
             } else {
                 &self.config.ui

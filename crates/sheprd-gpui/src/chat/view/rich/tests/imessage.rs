@@ -66,7 +66,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
             let (mut code, mut table) = {
                 let links = Links::new(view, "fixture", cx);
                 let mut context = RichContext {
-                    page: false,
+                    voice: Voice::message(Side::Agent, 14.),
                     pane_id: "fixture",
                     accents: None,
                     visuals: &visuals,
@@ -122,8 +122,14 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                     }
                 }
                 for inline in [None, Some(Scale::ONE)] {
-                    let mut panel =
-                        view.rich_math(math, "x", &visuals, inline, view.chat_text_size(), cx);
+                    let mut panel = view.rich_math(
+                        math,
+                        "x",
+                        &visuals,
+                        inline,
+                        Voice::message(Side::Agent, view.chat_text_size()),
+                        cx,
+                    );
                     assert_eq!(
                         panel.style().background,
                         Some(rgb(view.theme.background).into())
@@ -156,7 +162,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                 "x",
                 &visuals,
                 Some(Scale::ONE),
-                view.chat_text_size(),
+                Voice::message(Side::Agent, view.chat_text_size()),
                 cx,
             );
             assert!(
