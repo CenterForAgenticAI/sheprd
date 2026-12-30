@@ -295,7 +295,7 @@ impl RowLayout for Minimal {
         let size = scaled(font, 12.);
         let line = Line::new(cx.look.content_width(cx.width), gap);
         if !agent.lines.is_empty() {
-            let icon = parts::first_line(size, parts::icon(agent.icon.path(), size, color), cx);
+            let icon = parts::first_line(size, agent.icon.element(size, color), cx);
             let lines = agent.lines.len();
             let line = configured(
                 &agent.key,
@@ -324,7 +324,7 @@ impl RowLayout for Minimal {
                 cx.indicators.width(font),
                 parts::status(agent.status, false, false, cx),
             )
-            .fixed(size, parts::icon(agent.icon.path(), size, color))
+            .fixed(size, agent.icon.element(size, color))
             .lead(
                 name(&agent.key, kind, state, false, false, false, theme),
                 agent.name,

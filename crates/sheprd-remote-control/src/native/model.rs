@@ -271,6 +271,10 @@ pub(crate) struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_turn_ended_ms: Option<u64>,
     pub(crate) usage_percent: Option<u8>,
+    /// What the person has the agent act as; absent for none, and from
+    /// older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<sheprd_chat_protocol::Role>,
     /// Work its agent started that still runs after its turn, such as a
     /// background shell, so its row keeps working; absent when none runs,
     /// and from older computers.
@@ -348,6 +352,10 @@ pub(crate) struct Pane {
     /// does not say, and from older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) job: Option<hub::Job>,
+    /// A split pane's agent when the tab's primary agent is another one.
+    /// Older phones only see the primary, still sent on the tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) agent: Option<TerminalAgent>,
     /// Whether this pane runs an agent whose conversation opens as a
     /// read-only chat (`view: chat` on this pane); absent from older servers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -539,6 +547,7 @@ impl From<Summary> for ChatSummary {
             turn_started_ms: summary.turn_started_ms,
             last_turn_ended_ms: summary.last_turn_ended_ms,
             usage_percent: summary.usage_percent,
+            role: summary.role,
             running: summary.running,
         }
     }
@@ -685,6 +694,22 @@ fn terminal(
     labels: &Snapshot,
     unread: &BTreeSet<String>,
 ) -> Terminal {
+    let project = |agent: &hub::TerminalAgent| {
+        let key = labels::terminal_key(agent);
+        TerminalAgent {
+            label_target: labels::target_id(&key),
+            labels: labels.get(&key).cloned().unwrap_or_default(),
+            name: agent.name.clone(),
+            status: agent.status,
+            favorite: favorites.contains(&agent.pane),
+            unread: unread.contains(&agent.pane),
+            pane: Some(agent.pane.clone()),
+            title: agent.title.clone(),
+            changed_ms: agent.changed_ms,
+            preview: None,
+            transcript: hub::observable(&agent.pane, agent.name.as_deref()),
+        }
+    };
     Terminal {
         tab: terminal.tab.clone(),
         label: terminal.label.clone(),
@@ -694,38 +719,23 @@ fn terminal(
         panes: terminal
             .panes
             .iter()
-            .map(|pane| Pane {
-                pane: pane.pane.clone(),
-                label: pane.label.clone(),
-                cwd: pane.cwd.clone(),
-                focused: pane.focused,
-                job: pane.job.clone(),
-                transcript: terminal
-                    .agents
-                    .iter()
-                    .chain(terminal.agent.iter())
-                    .any(|agent| {
-                        agent.pane == pane.pane
-                            && hub::observable(&agent.pane, agent.name.as_deref())
-                    }),
+            .map(|pane| {
+                let primary = terminal.agent.as_ref().filter(|a| a.pane == pane.pane);
+                let sibling = terminal.agents.iter().find(|a| a.pane == pane.pane);
+                Pane {
+                    pane: pane.pane.clone(),
+                    label: pane.label.clone(),
+                    cwd: pane.cwd.clone(),
+                    focused: pane.focused,
+                    job: pane.job.clone(),
+                    agent: sibling.filter(|_| primary.is_none()).map(project),
+                    transcript: primary
+                        .or(sibling)
+                        .is_some_and(|agent| hub::observable(&agent.pane, agent.name.as_deref())),
+                }
             })
             .collect(),
-        agent: terminal.agent.as_ref().map(|agent| {
-            let key = labels::terminal_key(agent);
-            TerminalAgent {
-                label_target: labels::target_id(&key),
-                labels: labels.get(&key).cloned().unwrap_or_default(),
-                name: agent.name.clone(),
-                status: agent.status,
-                favorite: favorites.contains(&agent.pane),
-                unread: unread.contains(&agent.pane),
-                pane: Some(agent.pane.clone()),
-                title: agent.title.clone(),
-                changed_ms: agent.changed_ms,
-                preview: None,
-                transcript: hub::observable(&agent.pane, agent.name.as_deref()),
-            }
-        }),
+        agent: terminal.agent.as_ref().map(project),
         convert: terminal.convert.as_ref().map(|(pane, agent)| ConvertOffer {
             agent: agent.name().to_owned(),
             pane: pane.clone(),

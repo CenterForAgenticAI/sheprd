@@ -7,7 +7,6 @@ core-terminals-workspaces-need-core = herdr-core is not installed on this host, 
 # herdr-core runs in the host's Herdr instead.
 core-terminals-host-without-core = herdr-core is not installed on this host, so the tab runs in its Herdr. Choose Install Herdr 2 in the host's menu to add it
 core-terminals-space-without-core = herdr-core is not installed on this host, so the space opens in its Herdr. Choose Install Herdr 2 in the host's menu to add it
-core-terminals-too-many-tabs = Too many tabs are open
 # A change to a kept Herdr 2 workspace or tab that the host's shared copy,
 # which every computer and phone showing the host reads, refused. $reason is
 # the error, in English or from herdr-core.

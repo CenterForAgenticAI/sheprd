@@ -32,7 +32,7 @@ fn what_it_removed_stays_no_news_after_another_prompt() {
     let path = worktree(dir.path(), "fix-relay");
     watch(&mut harness, &path);
     let _held = hold(&mut harness, 5, &chat(&path));
-    let command = format!("git worktree remove {}", path.display());
+    let command = format!("git worktree remove '{}'", path.display());
     runs(&mut harness, &command, || {
         std::fs::remove_dir_all(&path).unwrap();
     });

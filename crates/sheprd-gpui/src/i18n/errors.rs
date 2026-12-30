@@ -69,6 +69,7 @@ mod remote;
 mod remote_control;
 mod remote_update;
 mod review;
+mod roles;
 mod root;
 mod security;
 #[cfg(unix)]

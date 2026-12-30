@@ -231,7 +231,7 @@ fn handle(
     message: ClientMessage,
     outbound: &Outbound,
 ) -> Option<Refusal> {
-    let (view, since, size, background, drafts, auth, rail, changes) = match message {
+    let (view, since, size, background, reads, changes) = match message {
         ClientMessage::Unsubscribe { view } => {
             tracing::debug!(?view, "a phone stopped following a view");
             views.stop(&view);
@@ -244,21 +244,19 @@ fn handle(
             background,
             drafts,
             auth,
+            roles,
             rail,
             changes,
         } => {
             // Only a chat is followed in the background.
             let background = background && matches!(view, View::Chat { .. });
-            (
-                view,
-                since,
-                size,
-                background,
+            let reads = Reads {
                 drafts,
                 auth,
-                rail && !background,
-                changes,
-            )
+                roles,
+                rail: rail && !background,
+            };
+            (view, since, size, background, reads, changes)
         }
         // `run` takes them before they get here.
         ClientMessage::AgentControl { .. }
@@ -332,7 +330,7 @@ fn handle(
                         }
                     },
                 };
-                follow_chat(state, link, since, Reads { drafts, auth, rail }, out).await;
+                follow_chat(state, link, since, reads, out).await;
             });
         }
         View::Term { pane } => {
@@ -467,6 +465,7 @@ const RAIL_PACE: Duration = Duration::from_millis(500);
 struct Reads {
     drafts: bool,
     auth: bool,
+    roles: bool,
     rail: bool,
 }
 
@@ -478,7 +477,8 @@ fn for_phone(event: Event, reads: Reads, link: &Chat) -> Event {
         Event::Change { change, cursor }
             if matches!(*change, Change::Inbox { .. })
                 || (!reads.drafts && matches!(*change, Change::Draft { .. }))
-                || (!reads.auth && matches!(*change, Change::Auth { .. })) =>
+                || (!reads.auth && matches!(*change, Change::Auth { .. }))
+                || (!reads.roles && matches!(*change, Change::Roles { .. })) =>
         {
             let count = link.read(|transcript| transcript.clients);
             Event::Change {

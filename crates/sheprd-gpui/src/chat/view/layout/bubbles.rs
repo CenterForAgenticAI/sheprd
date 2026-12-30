@@ -19,6 +19,14 @@ const SHAPE: Bubble = Bubble {
 pub(super) struct Bubbles;
 
 impl ChatLayout for Bubbles {
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        16.
+    }
+
+    fn prompts_right(&self) -> bool {
+        true
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         if row.side().is_none() {
             return summary_row(row, look, SHAPE.gap);
@@ -49,7 +57,9 @@ impl ChatLayout for Bubbles {
             .flex_col()
             .rounded(px(corners::PANEL + 4.))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 24)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 24))))
             .bg(rgb(mix(theme.background, theme.foreground, 4)))
             .children(parts.chips)
             .child(

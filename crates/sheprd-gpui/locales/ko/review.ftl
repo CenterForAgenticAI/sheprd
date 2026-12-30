@@ -59,7 +59,6 @@ review-note-place-removed = { $place } (제거됨)
 review-note-sent = { $place } · 보냄
 review-no-checkout = 검토할 로컬 체크아웃이 없습니다
 review-no-workspace = 먼저 워크스페이스를 여세요
-review-too-many-tabs = 열린 탭이 너무 많습니다
 review-notes-full = 더 추가하기 전에 보낸 메모를 지우거나 일부를 제거하세요
 review-note-empty = 먼저 바꿀 점을 쓰세요
 review-send-pending = 이전 메모를 아직 전달하는 중입니다

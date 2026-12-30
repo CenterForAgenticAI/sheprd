@@ -145,6 +145,19 @@ class FleetController(
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
 
+    internal val computerTags = ComputerTagSync(scope, _state, save = { edited ->
+        repository.mutateComputers { computers ->
+            computers.map { pc ->
+                if (pc.device == edited.device && pc.fingerprint == edited.fingerprint) {
+                    pc.copy(tags = edited.tags, tagsUpdatedMs = edited.tagsUpdatedMs)
+                } else pc
+            } to Unit
+        }
+    }) { device, tags ->
+        val (client, token) = sessionFor(device)
+        client.offerTags(tags, token)
+    }
+
     /** Each chat's agent picks, sent in order, and the agent it switches to next. */
     val agentPicks = AgentPicks(scope) { key, command -> sendChatCommand(key, command) }
 
@@ -821,6 +834,13 @@ class FleetController(
             }
         }
         return error
+    }
+
+    /** The roles of [device]'s person, or null when its Sheprd predates them. */
+    suspend fun roles(device: String): org.sheprd.model.RoleList? {
+        if (DemoData.owns(device)) return null
+        val (client, bearer) = sessionFor(device)
+        return client.roles(bearer)
     }
 
     /** A prompt names the person's text shortcuts, so its agent can suggest one as the next message. */
@@ -1789,7 +1809,10 @@ class FleetController(
                     )
                 }
                 driver.seen(device)
-                if (!DemoData.owns(device)) shortcutSync.home(device, event.home.shortcutsMs)
+                if (!DemoData.owns(device)) {
+                    event.home.tags?.let { computerTags.home(device, it) }
+                    shortcutSync.home(device, event.home.shortcutsMs)
+                }
                 if (!_state.value.demoMode && hadGitHubHosts) {
                     if (_state.value.pullRequests == null) {
                         refreshPullRequests(force = false)

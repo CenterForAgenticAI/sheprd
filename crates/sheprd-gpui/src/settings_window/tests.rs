@@ -63,6 +63,7 @@ mod remote_relay_share;
 mod remote_relay_tokens;
 mod remote_relays;
 mod remote_test_push;
+mod roles;
 mod rtl;
 mod save_now;
 mod scrollbars;

@@ -271,16 +271,33 @@ fn a_record_with_no_room_is_taken_once_room_is_made() {
     laptop.settle(&mut core);
 
     // The desk has no room for another tab when it reads the laptop's.
-    let mut pages = Vec::new();
-    while desk.store.room() > 0 {
-        pages.push(desk.store.open(scope(), &api, None, None).unwrap());
-    }
+    let pages = desk.store.fill_for_test(0);
     desk.settle(&mut core);
     assert!(desk.tabs().is_empty());
     let version = core.version;
     desk.store.close(pages[0]);
     desk.settle(&mut core);
     assert_eq!(core.version, version, "the document did not change");
+    assert_eq!(desk.tabs(), [tab("api", &["t1"])]);
+}
+
+/// The host's own limit is for tabs opened here: one its document already
+/// holds is open there, and shows however many pages this computer has.
+#[test]
+fn a_shared_tab_shows_on_a_host_at_its_own_limit() {
+    let mut core = FakeCore::default();
+    let mut desk = Client::new();
+    let api = desk.keep("api", "/src/api");
+    desk.settle(&mut core);
+    let mut laptop = Client::new();
+    laptop.settle(&mut core);
+    laptop.open(&api, "t1");
+    laptop.settle(&mut core);
+
+    desk.store
+        .crowd_for_test(&scope(), crate::browser::MAX_HOST_TABS);
+    assert!(desk.store.open(scope(), &api, None, None).is_none());
+    desk.settle(&mut core);
     assert_eq!(desk.tabs(), [tab("api", &["t1"])]);
 }
 

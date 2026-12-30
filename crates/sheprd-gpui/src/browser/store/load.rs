@@ -8,8 +8,17 @@ use std::path::PathBuf;
 
 pub(super) fn parse(bytes: &[u8]) -> crate::Result<Saved> {
     let mut saved: Saved = serde_json::from_slice(bytes)?;
-    if saved.tabs.len() > MAX_TABS || !saved.tabs.iter().all(Tab::valid) {
+    saved.tabs.append(&mut saved.more_tabs);
+    if !saved.tabs.iter().all(Tab::valid) {
         return Err(crate::Error::InvalidBrowserTabs);
+    }
+    // Too many cost only those past the limit, never every tab.
+    if saved.tabs.len() > MAX_TABS {
+        tracing::warn!(
+            tabs = saved.tabs.len(),
+            "Leaving out saved tabs past the limit"
+        );
+        saved.tabs.truncate(MAX_TABS);
     }
     // A damaged workspace costs only itself: its tabs stay with their id.
     saved.workspaces.retain(SavedWorkspace::valid);
@@ -96,6 +105,7 @@ impl Store {
                     bytes.as_deref().map_or(
                         Ok(Saved {
                             tabs: Vec::new(),
+                            more_tabs: Vec::new(),
                             workspaces: Vec::new(),
                             synced: Default::default(),
                             mixed: Default::default(),

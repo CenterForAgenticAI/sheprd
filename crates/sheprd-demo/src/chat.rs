@@ -150,6 +150,7 @@ impl Chat {
             words_per_tick: WORDS_PER_TICK,
             reported: serde_json::Value::Null,
         };
+        chat.transcript.roles = Some(sheprd_chat_protocol::Roles::default());
         for (prompt, steps) in chat.story.history() {
             chat.user(&prompt);
             for step in steps {
@@ -728,6 +729,27 @@ impl Chat {
                 );
                 self.apply(Change::AutoAccept { on });
             }
+            Command::UpdateRole { role } => {
+                if let Some(mut roles) = self.transcript.roles.clone()
+                    && roles
+                        .current()
+                        .is_some_and(|current| current.id == role.role.id)
+                {
+                    roles.switch(Some(role.role), self.transcript.last_entry_id());
+                    self.apply(Change::Roles { roles });
+                }
+            }
+            Command::SetRole { role } => {
+                let role = role.map(|brief| brief.role);
+                let name = role.as_ref().map_or("no role", |role| &role.name);
+                record(
+                    Effect::Setting,
+                    format!("Would have had {agent} act as {name}"),
+                );
+                let mut roles = self.transcript.roles.clone().unwrap_or_default();
+                roles.switch(role, self.transcript.last_entry_id());
+                self.apply(Change::Roles { roles });
+            }
             Command::SetMode { id: mode } => {
                 record(
                     Effect::Setting,
@@ -912,5 +934,38 @@ mod tests {
         assert_eq!(play(&mut chat), 3, "the replay starts its own activities");
         assert_nothing_runs(&chat);
         assert_eq!(chat.transcript.activities.len(), 6);
+    }
+
+    #[test]
+    fn a_picked_role_shows_in_the_chat() {
+        let mut chat = rate_limits();
+        let name = "Auditor".to_owned();
+        let role = sheprd_chat_protocol::RoleBrief {
+            role: sheprd_chat_protocol::Role {
+                id: "auditor".into(),
+                name: name.clone(),
+                icon: sheprd_chat_protocol::RoleIcon::Shield,
+                color: sheprd_chat_protocol::RoleColor::Teal,
+            },
+            instructions: "Look for abuse.".into(),
+            model: None,
+            modes: Vec::new(),
+        };
+        let current = |chat: &Chat| {
+            let roles = chat.transcript.roles.as_ref();
+            roles
+                .and_then(|roles| roles.current())
+                .map(|role| role.name.clone())
+        };
+        assert_eq!(current(&chat), None);
+        chat.command(
+            CommandId::random(),
+            Command::SetRole {
+                role: Some(Box::new(role)),
+            },
+        );
+        assert_eq!(current(&chat), Some(name));
+        chat.command(CommandId::random(), Command::SetRole { role: None });
+        assert_eq!(current(&chat), None);
     }
 }

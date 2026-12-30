@@ -36,6 +36,7 @@ fn preempt_on_running_broker_sends_preserving_human_take_over() {
         received_server.lock().unwrap().push(req);
         let reply = WireResponse::ok(Reply::Claimed {
             lease: LeaseInfo {
+                network: Default::default(),
                 lease_id: LeaseId::new("lease-human-1"),
                 machine,
                 owner: sheprd_human_owner(),
@@ -89,6 +90,7 @@ fn preempt_for_delete_holds_lease_until_explicit_release_and_fallback_renews_leg
         received_server.lock().unwrap().push(req1);
         let claimed = WireResponse::ok(Reply::Claimed {
             lease: LeaseInfo {
+                network: Default::default(),
                 lease_id: LeaseId::new("lease-del-1"),
                 machine: "clone-1".into(),
                 owner: sheprd_human_owner(),
@@ -117,6 +119,7 @@ fn preempt_for_delete_holds_lease_until_explicit_release_and_fallback_renews_leg
         received_server.lock().unwrap().push(req3);
         let legacy_claimed = WireResponse::ok(Reply::Claimed {
             lease: LeaseInfo {
+                network: Default::default(),
                 lease_id: LeaseId::new("lease-legacy-1"),
                 machine: "clone-2".into(),
                 owner: sheprd_human_owner(),
@@ -134,6 +137,7 @@ fn preempt_for_delete_holds_lease_until_explicit_release_and_fallback_renews_leg
         received_server.lock().unwrap().push(req4);
         let renewed = WireResponse::ok(Reply::Renewed {
             lease: LeaseInfo {
+                network: Default::default(),
                 lease_id: LeaseId::new("lease-legacy-1"),
                 machine: "clone-2".into(),
                 owner: sheprd_human_owner(),

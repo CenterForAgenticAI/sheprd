@@ -36,6 +36,7 @@ mod rail_panels;
 mod rail_tabs;
 mod repositories;
 mod reset;
+mod role;
 mod runs;
 mod sharing;
 mod shelf;
@@ -475,6 +476,7 @@ impl<R: FnMut(Update)> Session<R> {
                     config.cwd.clone(),
                 )
             });
+        role::seed(&mut transcript, &mut told);
         let mut last = transcript.last_entry_id();
         let (keep, thread_lock) = opened
             .map(|opened| {
@@ -507,6 +509,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut context = Context::new(std::mem::take(&mut config.prompts), facts, told)
             .with_memory(config.sheprd.as_deref(), recall)
             .with_starts(starts)
+            .with_space(&config.cwd)
             .with_signing(crate::signing::guide(config.sheprd.as_deref()))
             .with_pull_requests(config.sheprd.as_deref().filter(|_| config.listens))
             .with_launch(
@@ -597,18 +600,6 @@ impl<R: FnMut(Update)> Session<R> {
         };
         session.restore_turns();
         session
-    }
-
-    /// Loads and watches worktree-scoped right-sidebar panels stored under `dir`.
-    pub(crate) fn keep_worktree_rail(&mut self, dir: PathBuf) {
-        self.watches
-            .follow_nudges(&sheprd_chat_protocol::nudge::dir_beside(&dir));
-        let panels = self
-            .worktree_rail
-            .enable(dir, &self.config.cwd, std::time::Instant::now());
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
     }
 
     #[cfg(test)]
@@ -789,6 +780,11 @@ impl<R: FnMut(Update)> Session<R> {
         let change = self.pictures_before(change);
         if let Change::Truncate { before } = &change {
             self.keep_before_truncate(*before);
+            if let Some(checkpoint) = &mut self.checkpoint {
+                let entries = &self.transcript.entries;
+                let end = entries.partition_point(|entry| entry.id < *before);
+                checkpoint.before_truncate(&entries[..end]);
+            }
         }
         // Clipped output is only the transcript's copy: the kept thread
         // holds the whole entry, written before it was clipped.

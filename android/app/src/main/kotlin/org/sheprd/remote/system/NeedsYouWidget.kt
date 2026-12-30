@@ -55,7 +55,7 @@ class NeedsYouWidget : GlanceAppWidget() {
                         WidgetRow(
                             title = item.chat.title.ifBlank { item.chat.agent ?: "Chat" },
                             subtitle = "${item.computer.name} · ${if (item.needsYou) "Needs you" else "Working"}",
-                            uri = ChatLink(item.computer.fingerprint.hex.take(16), item.computer.name, item.chat.pane).toUriString(),
+                            uri = ChatLink.forChat(item.computer, item.chat.pane).toUriString(),
                         )
                     },
                 )

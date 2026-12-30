@@ -477,6 +477,9 @@ impl SheprdWindow {
             attach,
             drafts: self.render_chat_drafts_button(chat, cx),
             settings,
+            edge: chat
+                .role()
+                .map(|role| crate::roles::Badge::from(role).fill()),
             usage: self.render_chat_usage(chat),
             send,
             place: transcript
@@ -541,6 +544,7 @@ impl SheprdWindow {
             .children(self.render_chat_agent_advice(chat, small, cx))
             .children(self.render_chat_model_advice(chat, small, cx))
             .children(self.render_chat_automation_strip(chat, cx))
+            .children(self.render_chat_space_offer(chat, cx))
             .children(self.render_chat_autopilot(chat, cx))
             .children(self.render_chat_next_steps(chat, cx))
             .children(self.render_chat_dictation_status(chat, cx))

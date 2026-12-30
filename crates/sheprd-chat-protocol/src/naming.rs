@@ -31,10 +31,21 @@ conversations between a person and a coding agent, or what a terminal showed. Re
 short title for it, as a tab would show: 2 to 5 plain words, at most 40 characters, no \
 quotes, punctuation, emoji, Markdown, or explanation.";
 
+/// Whether `c` can change how the text around it shows: a control character,
+/// a direction override, or a line separator.
+pub fn unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{2028}' | '\u{2029}')
+}
+
 /// The answer without the quotes, emphasis, label, or final period agents
 /// add anyway, cut on a word to [`MAX_CHARS`].
 pub fn title_from(answer: &str) -> Option<String> {
     const WRAPPING: &[char] = &['"', '\'', '`', '*', '_', '#', '“', '”', '‘', '’', ' ', '.'];
+    let answer: String = answer
+        .chars()
+        .filter(|c| c.is_whitespace() || !unsafe_char(*c))
+        .collect();
     let mut title = answer.trim_matches(WRAPPING);
     for label in ["Title:", "title:", "Name:", "name:", "NAME:"] {
         if let Some(rest) = title.strip_prefix(label) {

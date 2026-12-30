@@ -10,10 +10,11 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, hash_map::Entry},
     io::{BufRead, Write},
     sync::{
         Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, TrySendError},
     },
     thread,
@@ -24,13 +25,8 @@ use std::{
 /// [`SERVER_BUSY`] rather than buffered.
 pub(crate) const QUEUE: usize = 16;
 
-/// The requests queued or running, so a cancellation names a real one and
-/// a reused ID is refused. Both sets hold at most `QUEUE + 1` IDs.
-#[derive(Default)]
-struct Pending {
-    ids: HashSet<Id>,
-    cancelled: HashSet<Id>,
-}
+/// At most QUEUE + 1 IDs can be queued or running.
+type Pending = HashMap<Id, Arc<AtomicBool>>;
 
 /// Serves `input` until it ends, answering on `output`. Tool calls run on
 /// the calling thread, so `handler` need not be `Send`. Returns once every
@@ -102,7 +98,7 @@ where
     let interval = Duration::from_secs(1);
     let mut next_poll = now() + interval;
     loop {
-        let request = if revision.is_some() && session.initialized() {
+        let (request, cancelled) = if revision.is_some() && session.initialized() {
             // Poll before receiving, even when the queue is never empty.
             let time = now();
             if time >= next_poll {
@@ -129,14 +125,16 @@ where
         let id = request.id.clone();
         // A request cancelled while it waited never runs: a tool that
         // changes something must not act for a call its client gave up on.
-        if lock(&pending).cancelled.contains(&id) {
-            finish(&pending, &id);
+        if cancelled.load(Ordering::Relaxed) {
+            lock(&pending).remove(&id);
             continue;
         }
+        handler.begin_request(Arc::clone(&cancelled));
         let response = session.answer(request, &mut handler);
-        // One cancelled while it ran finishes, but gets no answer, as the
-        // protocol asks.
-        if !finish(&pending, &id) {
+        // Close the race with the reader before committing any side effects.
+        lock(&pending).remove(&id);
+        handler.end_request();
+        if !cancelled.load(Ordering::Relaxed) {
             write(&output, &response)?;
         }
     }
@@ -147,7 +145,7 @@ fn read<W: Write>(
     mut input: impl BufRead,
     output: &Mutex<W>,
     pending: &Mutex<Pending>,
-    requests: &mpsc::SyncSender<Request>,
+    requests: &mpsc::SyncSender<(Request, Arc<AtomicBool>)>,
     max_message: usize,
 ) -> Result<()> {
     let mut buffer = Vec::new();
@@ -171,7 +169,15 @@ fn read<W: Write>(
                 write(output, &jsonrpc::result(&request.id, json!({})))?;
             }
             Ok(Incoming::Request(request)) => {
-                if !lock(pending).ids.insert(request.id.clone()) {
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let registered = match lock(pending).entry(request.id.clone()) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(Arc::clone(&cancelled));
+                        true
+                    }
+                    Entry::Occupied(_) => false,
+                };
+                if !registered {
                     let refusal = Refusal {
                         id: Some(request.id),
                         failure: Failure::new(
@@ -183,10 +189,10 @@ fn read<W: Write>(
                     continue;
                 }
                 let id = request.id.clone();
-                match requests.try_send(request) {
+                match requests.try_send((request, cancelled)) {
                     Ok(()) => {}
                     Err(TrySendError::Full(_)) => {
-                        lock(pending).ids.remove(&id);
+                        lock(pending).remove(&id);
                         let failure = Failure::new(SERVER_BUSY, "Too many requests are waiting");
                         write(output, &jsonrpc::error(Some(&id), &failure))?;
                     }
@@ -207,22 +213,14 @@ fn read<W: Write>(
     }
 }
 
-/// Forgets a request that ran or was skipped; whether it was cancelled.
-fn finish(pending: &Mutex<Pending>, id: &Id) -> bool {
-    let mut pending = lock(pending);
-    pending.ids.remove(id);
-    pending.cancelled.remove(id)
-}
-
 /// Marks a queued or running request so its answer is dropped. An unknown
 /// or finished ID is ignored, as the protocol allows for a race.
 fn cancel(pending: &Mutex<Pending>, id: Option<&Value>) {
     let Some(id) = id.and_then(|id| serde_json::from_value::<Id>(id.clone()).ok()) else {
         return;
     };
-    let mut pending = lock(pending);
-    if pending.ids.contains(&id) {
-        pending.cancelled.insert(id);
+    if let Some(cancelled) = lock(pending).get(&id) {
+        cancelled.store(true, Ordering::Relaxed);
     }
 }
 

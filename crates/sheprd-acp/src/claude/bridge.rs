@@ -510,7 +510,7 @@ impl Bridge {
             Some("compact_boundary") => {
                 vec![self.update(wire::SessionUpdate::Notice(wire::Notice::new(
                     wire::NoticeSeverity::Info,
-                    "Claude compacted the conversation.",
+                    format!("Claude {}.", crate::project::COMPACTED),
                 )))]
             }
             _ => Vec::new(),

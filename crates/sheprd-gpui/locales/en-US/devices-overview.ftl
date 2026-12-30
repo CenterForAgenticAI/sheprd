@@ -14,7 +14,6 @@ devices-overview-add-device = Add Device
 devices-overview-search = Search devices, agents, workspaces
 devices-overview-tree-search = Search devices and agents
 devices-overview-no-workspace = Open a workspace first
-devices-overview-too-many-tabs = Too many tabs are open
 
 # The totals across every device.
 devices-overview-working = Working

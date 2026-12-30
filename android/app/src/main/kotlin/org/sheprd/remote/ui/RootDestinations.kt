@@ -139,6 +139,8 @@ internal fun TabRootContent(
         )
 
         RootTab.WORKSPACES -> WorkspacesScreen(
+            onOpenChat = actions.onOpenChat,
+            onOpenTerm = actions.onOpenTerm,
             fleet = fleet,
             scrollToTopTrigger = scrollToTopTrigger,
             deploying = deploying,

@@ -330,13 +330,31 @@ impl MachineView {
 
     /// Shows the machine, which the service has by now.
     pub fn attach(&self, fit: bool) {
+        self.attach_screen(
+            fit,
+            Request::Watch {
+                name: self.ivars().name.clone(),
+            },
+        );
+    }
+
+    /// A one-use screen grant from the offline machine's broker.
+    pub fn attach_offline(&self, ticket: String) {
+        self.attach_screen(
+            false,
+            Request::WatchOffline {
+                name: self.ivars().name.clone(),
+                ticket,
+            },
+        );
+    }
+
+    fn attach_screen(&self, fit: bool, request: Request) {
         let ivars = self.ivars();
         ivars.fit.set(fit);
         ivars.asked.take();
         ivars.attached.set(true);
-        ivars.host.send(&Request::Watch {
-            name: ivars.name.clone(),
-        });
+        ivars.host.send(&request);
         self.ask_size();
     }
 

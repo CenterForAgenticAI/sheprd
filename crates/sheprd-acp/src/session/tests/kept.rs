@@ -13,6 +13,7 @@ mod budget;
 mod continuation;
 mod durable;
 mod shelf;
+mod space_title;
 
 /// A chat that may switch between Claude and Codex, keeping thread `id` in
 /// `dir`, whose agent opened session `s1`; `load` continues a session.
@@ -42,7 +43,7 @@ pub(super) fn reopen(dir: &std::path::Path, id: ThreadId) -> ThreadStart {
 }
 
 /// [`kept`], opening with `history` from the agent's own log.
-fn kept_with(
+pub(super) fn kept_with(
     dir: &std::path::Path,
     id: ThreadId,
     load: Option<&str>,

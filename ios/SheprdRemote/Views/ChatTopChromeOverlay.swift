@@ -5,7 +5,10 @@ import SwiftUI
 /// scroll-driven visibility flips never rebuild `ChatDocument` or resize
 /// `table.adjustedContentInset`.
 struct ChatTopChromeOverlay: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(RibbonRole.key) private var offersRoles = false
     let chrome: ChatChromeState
+    let observer: ChatScreenObserver
     let title: String
     let subtitle: String
     let refreshing: Bool
@@ -15,6 +18,7 @@ struct ChatTopChromeOverlay: View {
     let openSession: () -> Void
     let goToFirst: (EntryId) -> Void
     let toggleFavorite: () -> Void
+    let pickRole: (RoleBrief?) -> Void
     let device: String
     let activeMachine: Home.Machine?
     @Binding var showingMachine: Bool
@@ -39,6 +43,7 @@ struct ChatTopChromeOverlay: View {
                             title: ribbon.title,
                             namesFirst: ribbon.namesFirst,
                             subtitle: subtitle,
+                            role: ribbonRole,
                             prompt: ribbon.latest.full,
                             first: ribbon.first?.full,
                             open: panelOpen,
@@ -59,6 +64,7 @@ struct ChatTopChromeOverlay: View {
                         ChatTitleRibbon(
                             title: title,
                             subtitle: subtitle,
+                            role: ribbonRole,
                             favorite: favorite,
                             canOpenSession: canOpenSession,
                             openSession: openSession,
@@ -108,6 +114,19 @@ struct ChatTopChromeOverlay: View {
         .onChange(of: barsVisible && ribbon != nil) { _, shown in
             if !shown { panelOpen = false }
         }
+        .sheet(isPresented: Binding(get: { observer.pickingRole }, set: { observer.pickingRole = $0 })) {
+            RoleSheet(current: observer.role?.role, enabled: offersRoles, load: {
+                try await model.fleet.call(device) { client, token in try await client.roles(bearer: token) }
+            }, pick: pickRole)
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// The badge starting the title, only while the chat is in a role: the
+    /// session sheet picks the first.
+    private var ribbonRole: RibbonRole? {
+        guard let held = observer.role, let role = held.role else { return nil }
+        return RibbonRole(role: role, pick: held.canPick ? { observer.pickingRole = true } : nil)
     }
 
     /// What "Go to first prompt" does: closes the panel and goes there.

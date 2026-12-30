@@ -54,13 +54,25 @@ struct WorkspacesTab: View {
     @State private var sharingDevice: String?
     @State private var automationDevice: String?
     @State private var forgetting: Computer?
+    @State private var attention: WorkspaceAttention.Scope?
     /// What the table shows, as the toolbar needs it: updated only when a
     /// value changes so live fleet reports never rebuild this view tree.
     @State private var summary = WorkspacesSummary()
 
     var body: some View {
         Group {
-            if query.isEmpty { list } else { SearchResults(query: query) }
+            if !query.isEmpty {
+                SearchResults(query: query)
+            } else {
+                // Retain the table and its scroll position while inspecting a badge.
+                ZStack {
+                    list
+                        .opacity(attention == nil ? 1 : 0)
+                        .allowsHitTesting(attention == nil)
+                        .accessibilityHidden(attention != nil)
+                    if let attention { WorkspaceAttentionList(scope: attention) }
+                }
+            }
         }
         // The rows' pull request badges; the lists have a tab of their own.
         .gitHubRefresh(showsLists: false)
@@ -85,10 +97,22 @@ struct WorkspacesTab: View {
         .task { if UserDefaults.standard.bool(forKey: "openComputer") { details = model.computers.first?.device } }
         #endif
         .toolbar {
-            if query.isEmpty, summary.showsTagFilter {
-                ToolbarItem(placement: .topBarLeading) { TagFilterMenu() }
+            if query.isEmpty, attention != nil {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { attention = nil } label: {
+                        HStack {
+                            Image(systemName: "xmark.circle.fill")
+                            Text("Needs you")
+                        }
+                    }
+                    .accessibilityLabel("Clear Needs you filter")
+                }
+            } else if query.isEmpty, summary.hasMachines {
+                ToolbarItem(placement: .topBarLeading) {
+                    TagFilterMenu(showAttention: { attention = .shown })
+                }
             }
-            if query.isEmpty, summary.machineIDs.count > 1 {
+            if query.isEmpty, attention == nil, summary.machineIDs.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     let shown = summary.machineIDs
                     let folded = model.collapsed.computers.allCollapsed(shown)
@@ -117,10 +141,12 @@ struct WorkspacesTab: View {
         WorkspacesTable(
             model: model,
             summary: summary,
+            covered: attention != nil,
             actions: WorkspacesListController.Actions(
                 openWorkspace: { key in
                     if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
                 },
+                showAttention: { attention = .computer($0) },
                 openHostSharing: { sharingDevice = $0 },
                 openAutomations: { automationDevice = $0 },
                 openDetails: { details = $0 },
@@ -174,14 +200,16 @@ struct WorkspacesTab: View {
 private struct WorkspacesTable: UIViewControllerRepresentable, Equatable {
     let model: AppModel
     let summary: WorkspacesSummary
+    let covered: Bool
     let actions: WorkspacesListController.Actions
 
-    nonisolated static func == (lhs: WorkspacesTable, rhs: WorkspacesTable) -> Bool { true }
+    nonisolated static func == (lhs: WorkspacesTable, rhs: WorkspacesTable) -> Bool { lhs.covered == rhs.covered }
 
     func makeUIViewController(context: Context) -> WorkspacesListController {
         let controller = WorkspacesListController(model: model)
         controller.summary = summary
         controller.actions = actions
+        controller.covered = covered
         controller.loadViewIfNeeded()
         return controller
     }
@@ -189,6 +217,7 @@ private struct WorkspacesTable: UIViewControllerRepresentable, Equatable {
     func updateUIViewController(_ controller: WorkspacesListController, context: Context) {
         controller.summary = summary
         controller.actions = actions
+        controller.covered = covered
     }
 }
 

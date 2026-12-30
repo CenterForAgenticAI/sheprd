@@ -154,7 +154,7 @@ fn session_context(entry: &SessionEntry<'_>, multi: bool, matched: MatchedField)
     parts.join(" · ")
 }
 
-fn agent_titles<'a>(agent: &Listed<'a>) -> Vec<&'a str> {
+pub(super) fn agent_titles<'a>(agent: &Listed<'a>) -> Vec<&'a str> {
     let mut titles = Vec::new();
     let mut push = |candidate: Option<&'a str>| {
         if let Some(text) = candidate.map(str::trim).filter(|t| !t.is_empty())

@@ -3,7 +3,7 @@
 //! open one.
 use super::Annotations;
 use super::{
-    Location, Scope, Store, TabId, WebUrl,
+    Location, Scope, Store, TabId, TabsFull, WebUrl,
     groups::{GroupId, GroupIds, Layout, Pick, SavedLayout},
 };
 use crate::i18n::fl;
@@ -205,8 +205,8 @@ pub(crate) enum PageOpened {
     Tab,
     /// In the system browser, on a build without page tabs.
     SystemBrowser,
-    /// Not opened: too many tabs are open.
-    Full,
+    /// Not opened: the limit reached, or `None` for another reason.
+    Full(Option<TabsFull>),
     /// Not opened: the window has no such host, or cannot go to the workspace.
     Unreachable,
 }
@@ -317,9 +317,11 @@ impl SheprdWindow {
             return;
         };
         let location = url.map(|url| Location::Web { url });
-        match Store::update(cx, |store| store.open(scope, &workspace, location, None)) {
+        match Store::update(cx, |store| {
+            store.open(scope.clone(), &workspace, location, None)
+        }) {
             Some(id) => self.show_browser_tab(id, window, cx),
-            None => self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx),
+            None => self.flash_tabs_full(&scope, cx),
         }
     }
 
@@ -345,10 +347,12 @@ impl SheprdWindow {
         };
         let scope = scope(&self.endpoints[index]);
         let location = Location::Web { url };
-        let opened = Store::update(cx, |store| store.open_location(scope, workspace, location));
+        let opened = Store::update(cx, |store| {
+            store.open_location(scope.clone(), workspace, location)
+        });
         let Some(id) = opened else {
-            self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx);
-            return PageOpened::Full;
+            self.flash_tabs_full(&scope, cx);
+            return PageOpened::Full(store(cx).and_then(|store| store.tabs_full(&scope)));
         };
         if !focus {
             cx.notify();

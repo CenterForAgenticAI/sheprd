@@ -12,6 +12,7 @@ use sheprd_machine_broker_client::protocol::{
 
 fn sample_machine(name: &str, state: MachineState, driver: Option<LeaseSummary>) -> MachineInfo {
     MachineInfo {
+        network: Default::default(),
         name: name.into(),
         guest_os: GuestOs::Macos,
         state,

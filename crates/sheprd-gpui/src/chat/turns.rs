@@ -1,6 +1,6 @@
 //! The turns of a chat for a host's layout, which draws them as a ruler in
 //! the chat's left gutter (Moonframe's revision timeline): one tick per
-//! personal prompt, the reply's start on its card, and a click that scrolls the
+//! personal prompt, what was typed on its card, and a click that scrolls the
 //! conversation back to that prompt.
 //!
 //! Where the gutter is comes from layout, not from the pane's place: each
@@ -27,10 +27,9 @@ use std::{
 /// leave it, so the ruler always shows, its ticks smaller and without a
 /// card while the gutter is this narrow.
 pub(crate) const MIN_GUTTER: f32 = 32.;
-/// Characters of a prompt or a reply on the card, as many as an outline has.
+/// The most characters of a prompt on the card.
 const MAX_CHARS: usize = 240;
-/// The most bytes of text the timeline takes in a label or summary is 512,
-/// and a label starts with its number.
+/// Kept under the 512 bytes the timeline takes in a label or summary.
 const MAX_BYTES: usize = 480;
 /// The most ticks the ruler takes: the first prompt's, then the newest, so
 /// what a host is sent leaves room for the rest of the window.
@@ -44,10 +43,13 @@ const MIN_SPACING: f32 = 6.;
 const MAX_SHARE: f32 = 0.6;
 /// The room the timeline keeps above and below its ticks.
 const MARGINS: f32 = 40.;
-/// The least height the timeline gets: its card under the pointer (three
-/// lines of reply under the prompt) stays inside its box, which a few ticks
-/// alone would not leave room for.
+/// The least height the stack of ticks gets.
 const MIN_HEIGHT: f32 = 96.;
+/// Lines of prompt on the card under the pointer.
+const CARD_LINES: u8 = 8;
+/// The height of the timeline's own box, at least: its card stays inside, and
+/// takes 34 points and 17 for each line, with 4 kept free above and below.
+const CARD_HEIGHT: f32 = 42. + 17. * CARD_LINES as f32;
 
 /// Where each chat drawn last laid out its entries, by pane.
 #[derive(Debug, Default)]
@@ -80,8 +82,6 @@ pub(crate) struct Turn {
     pub(crate) label: String,
     /// Its place among all the prompts, from 1.
     pub(crate) number: usize,
-    /// The start of the reply, empty until one comes.
-    pub(crate) summary: String,
     /// Not a prompt but the marker for those between the first and the next
     /// shown.
     pub(crate) hidden: Option<Hidden>,
@@ -132,7 +132,8 @@ pub(crate) fn chat_turns(chat: &ChatPane) -> (Vec<Turn>, usize) {
     )
 }
 
-/// Match replies before filtering so an update's reply stays with the update.
+/// The ticks of the personal prompts among `prompts`, and how many there are
+/// in all.
 fn turns<'a>(
     prompts: impl Iterator<Item = &'a OutlineTurn>,
     entries: &[Entry],
@@ -159,7 +160,6 @@ fn turns<'a>(
             index: row(turn.id),
             label: line(&turn.label),
             number: if at < prefix { 1 } else { at + 1 + missing },
-            summary: line(&turn.summary),
             hidden: None,
         })
         .collect();
@@ -182,7 +182,6 @@ fn turns<'a>(
                 index,
                 label: String::new(),
                 number: 0,
-                summary: String::new(),
                 hidden: Some(Hidden {
                     prompts: gap
                         .is_none_or(|gap| gap.deleted.is_some())
@@ -253,6 +252,15 @@ pub(crate) fn stack(count: usize, height: f32) -> Stack {
         height: wanted,
         spacing,
     }
+}
+
+/// The timeline's box around a stack: its top, its height, and the room it
+/// keeps above and below the ticks, which stay where the stack puts them.
+fn card_box(stack: Stack, available: f32) -> (f32, f32, f32) {
+    let ticks = stack.height.floor();
+    let height = ticks.max(CARD_HEIGHT.min(available.floor()));
+    let inset = (height - ticks + MARGINS) / 2.;
+    (stack.top - (height - ticks) / 2., height, inset)
 }
 
 /// The gutter left of a reading column at most `max_width` wide (0: no
@@ -416,16 +424,19 @@ impl SheprdWindow {
         let counted = hidden.is_none_or(|hidden| hidden.prompts.is_some());
         let numbered = turns.len() > 1 && counted && chat.session.prompts_known();
         let origin = self.chat_turns.origin.get();
-        let stack = stack(turns.len(), f32::from(spot.area.size.height));
+        let available = f32::from(spot.area.size.height);
+        let stack = stack(turns.len(), available);
+        let (top, height, inset) = card_box(stack, available);
         let entries: Vec<Value> = turns
             .iter()
             .map(|turn| {
                 if let Some(hidden) = turn.hidden {
                     return marker(&turn.entry.0.to_string(), hidden);
                 }
-                // The timeline takes no empty text: a prompt still without
-                // a reply has no summary, and one with no words a mark.
-                let label = if turn.label.is_empty() {
+                // The card draws one line of label and several of summary,
+                // so the prompt goes in the summary to be read whole. It takes
+                // no empty text: a prompt with no words gets a mark.
+                let prompt = if turn.label.is_empty() {
                     "…"
                 } else {
                     turn.label.as_str()
@@ -433,11 +444,11 @@ impl SheprdWindow {
                 json!({
                     "id": turn.entry.0.to_string(),
                     "label": if numbered {
-                        format!("{}/{total} · {label}", turn.number)
+                        format!("{}/{total}", turn.number)
                     } else {
-                        label.to_owned()
+                        fl!("chat-you")
                     },
-                    "summary": (!turn.summary.is_empty()).then_some(turn.summary.as_str()),
+                    "summary": prompt,
                 })
             })
             .collect();
@@ -445,9 +456,11 @@ impl SheprdWindow {
             "pane": pane,
             "interactive": self.chat_turns.history.as_ref().is_some_and(|h| h.stamp.pane == pane),
             "left": f32::from(spot.area.origin.x - origin.x),
-            "top": (f32::from(spot.area.origin.y - origin.y) + stack.top).floor(),
+            "top": (f32::from(spot.area.origin.y - origin.y) + top).floor(),
             "width": width.floor(),
-            "height": stack.height.floor(),
+            "height": height,
+            "inset": inset,
+            "lines": CARD_LINES,
             "spacing": stack.spacing,
             "selected": selected.map(|entry| entry.0.to_string()),
             "total": counted.then_some(total),

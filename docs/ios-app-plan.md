@@ -293,6 +293,16 @@ The additional scan stops after 512 pages, 5,000 prompts or 16 MiB of
 prompt text. These older prompts never enter the full conversation or
 participate in inline reply expansion.
 
+`GET /api/v2/roles` lists the computer's roles, each whole:
+`{"roles": [{"id", "name", "icon", "color", "instructions", "model"?,
+"modes"?}]}`. The phone sends the picked one back as it came, in the chat
+command `{"command": "set_role", "role": …}`, and `null` to end the role. A
+phone that reads roles subscribes to a chat with `"roles": true`; without it
+their changes arrive as the attached-client count, which older apps decode.
+A chat whose program predates roles has no `roles` in its transcript, and a
+daemon without the route answers 404: neither offers any. Rows in `home`
+carry the current one as `chat.summary.role`.
+
 `GET /api/v2/search?q=TEXT` searches what was said in every chat the
 daemon follows: user and agent messages, ignoring case and runs of
 whitespace. The query is 2 to 100 characters, or the answer is 400. It

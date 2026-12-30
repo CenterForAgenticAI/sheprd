@@ -687,6 +687,10 @@ fn media(block: &wire::ContentBlock) -> Option<Image> {
     }
 }
 
+/// What the notice of a bridge says once its agent summarized the
+/// conversation, which may drop what Sheprd told it.
+pub(crate) const COMPACTED: &str = "compacted the conversation";
+
 /// Whether an agent's chunk is its own rather than a sub-agent's.
 pub(crate) fn is_own_chunk(chunk: &wire::ContentChunk) -> bool {
     !subagents::from_child(chunk.meta.as_ref())

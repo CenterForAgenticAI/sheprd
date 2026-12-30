@@ -609,12 +609,9 @@ impl Bridge {
         }
         let text = |key: &str| event.get(key).and_then(Value::as_str);
         let (severity, note) = if event.get("result").is_some_and(|result| !result.is_null()) {
-            let note = if retries {
-                "pi compacted the conversation and is retrying."
-            } else {
-                "pi compacted the conversation."
-            };
-            (wire::NoticeSeverity::Info, note.to_owned())
+            let after = if retries { " and is retrying" } else { "" };
+            let note = format!("pi {}{after}.", crate::project::COMPACTED);
+            (wire::NoticeSeverity::Info, note)
         } else if let Some(error) = text("errorMessage") {
             (
                 wire::NoticeSeverity::Warning,
