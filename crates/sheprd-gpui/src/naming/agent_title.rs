@@ -329,7 +329,8 @@ impl SheprdWindow {
         Some(space)
     }
 
-    /// Remembers that an agent gave the space `key` the name `label`.
+    /// Remembers that an agent gave the Herdr 1 space `key` the name
+    /// `label`. For one the app keeps, its record says so (`titled`).
     pub(super) fn note_agent_name(&self, key: &SpaceKey, label: String, cx: &mut App) {
         if let Some(space) = self.known_space(key, &label) {
             KnownNames::record(List::Titled, space, cx);
@@ -445,7 +446,20 @@ impl SheprdWindow {
         {
             return;
         }
-        if saved {
+        if saved
+            && let SpaceKey::Kept {
+                scope,
+                workspace_id,
+            } = key
+        {
+            // Remembered before the shared document said who gave a name:
+            // moved there, once. From then on only the document tells, as
+            // the person may take the name for theirs from elsewhere.
+            Store::update(cx, |store| {
+                store.title_kept(scope, workspace_id, &shown.label)
+            });
+            self.forget_agent_name(key, cx);
+        } else if saved {
             claims.titled.insert(key.clone(), shown.label.clone());
         } else if first_prompt_label(transcript).as_ref() == Some(&shown.label) {
             claims.from_prompt.insert(key.clone(), shown.label.clone());
