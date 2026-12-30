@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::json;
 use sheprd_chat_protocol::{
-    Agent, Cursor, EndpointId, Harnesses, ServerMessage, Status, Transcript, VERSION,
+    Agent, Cursor, EndpointId, Harnesses, ServerMessage, Status, Transcript, Turn, VERSION,
 };
 use sheprd_client::{ConnectTarget, protocol::ClientShellSnapshot};
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -45,11 +45,12 @@ fn live_with(snapshot: ClientShellSnapshot, local_peer: bool) -> LiveState {
     live
 }
 
-fn attach_chat(
+fn attach_chat_with_turn(
     view: &mut crate::SheprdWindow,
     pane_id: &str,
     route: Route,
     agent: Agent,
+    turn: Option<Turn>,
 ) -> EndpointId {
     let endpoint = EndpointId::random();
     let target = Target {
@@ -75,6 +76,7 @@ fn attach_chat(
     let pane = view.chats.pane_mut(pane_id).unwrap();
     let mut transcript = Transcript::new(agent.display_name());
     transcript.status = Status::Idle;
+    transcript.turn = turn;
     transcript.harnesses = Some(Harnesses {
         available: vec![agent],
         current: Some(agent),
@@ -93,6 +95,15 @@ fn attach_chat(
         })
         .unwrap();
     endpoint
+}
+
+fn attach_chat(
+    view: &mut crate::SheprdWindow,
+    pane_id: &str,
+    route: Route,
+    agent: Agent,
+) -> EndpointId {
+    attach_chat_with_turn(view, pane_id, route, agent, None)
 }
 
 /// Sets up a window with Local (`endpoints[0]`) and Studio (`endpoints[1]`),
@@ -400,4 +411,64 @@ fn explicit_new_space_host_still_targets_named_remote_host(cx: &mut gpui::TestAp
         .unwrap();
         assert_eq!(planned.host, crate::core_terminals::Host::of(&studio_scope));
     });
+}
+
+#[gpui::test]
+fn write_brief_links_parent_on_callers_host_not_selected_host(cx: &mut gpui::TestAppContext) {
+    let local_peer = MockPeer::advertising(&["tab.create"]);
+    let studio_peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let local_socket = ConnectTarget::Local.socket_path().unwrap();
+    let local_endpoint = view.update(cx, |view, _| {
+        setup_local_and_studio(
+            view,
+            &local_peer,
+            &studio_peer,
+            snapshot_for("w1", "w1:p1", "/local/repo"),
+            snapshot_for("w1", "w1:p1", "/studio/repo"),
+        );
+        let local_endpoint = attach_chat_with_turn(
+            view,
+            "w1:p1",
+            Route::Local,
+            Agent::Antigravity,
+            Some(Turn {
+                started_ms: 111,
+                automated: false,
+                answered: false,
+            }),
+        );
+        attach_chat_with_turn(
+            view,
+            "w1:p1",
+            Route::Ssh(STUDIO_HOST.into()),
+            Agent::Claude,
+            Some(Turn {
+                started_ms: 222,
+                automated: false,
+                answered: false,
+            }),
+        );
+        local_endpoint
+    });
+
+    let caller = Caller {
+        workspace_id: Some("w1".into()),
+        pane_id: Some("w1:p1".into()),
+        daemon_socket: Some(local_socket.to_string_lossy().into_owned()),
+        ..Caller::default()
+    };
+    let slot = cx
+        .cx
+        .update(|cx| write_brief(&caller, "Review local branch".into(), false, cx));
+    cx.run_until_parked();
+    let brief = slot.take().unwrap().unwrap();
+    assert_eq!(
+        brief.parent,
+        Some(sheprd_chat_protocol::brief::Delegation {
+            endpoint: local_endpoint,
+            started_ms: 111,
+        })
+    );
+    brief.discard();
 }

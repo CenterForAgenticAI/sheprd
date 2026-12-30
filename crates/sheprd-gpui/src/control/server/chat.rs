@@ -672,7 +672,9 @@ fn write_brief(caller: &Caller, prompt: String, no_push: bool, cx: &mut App) -> 
         let handle = window_for(caller, cx).ok()?;
         handle
             .read_with(cx, |view, _| {
-                let pane = view.chats.launching_chat(&key)?;
+                let route =
+                    caller_endpoint(view, caller).and_then(|index| view.chat_route_for(index));
+                let pane = view.chats.launching_chat_on(&key, route.as_ref())?;
                 let transcript = pane.session.transcript();
                 let turn = transcript.turn?;
                 Some(transcript.delegated_brief().map_or_else(
