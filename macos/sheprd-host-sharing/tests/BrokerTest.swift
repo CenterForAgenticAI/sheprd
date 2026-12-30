@@ -39,7 +39,22 @@ func responsible(for process: pid_t) -> pid_t {
         print("The broker answers for itself, not with this app's permissions.")
     }
 
+    /// Whether System Integrity Protection is off, as in some CI virtual Macs.
+    static func unprotected() throws -> Bool {
+        let output = Pipe()
+        let status = Process()
+        status.executableURL = URL(fileURLWithPath: "/usr/bin/csrutil")
+        status.arguments = ["status"]
+        status.standardOutput = output
+        try status.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        status.waitUntilExit()
+        print(text, terminator: "")
+        return text.contains("status: disabled")
+    }
+
     static func test() throws {
+        setvbuf(stdout, nil, _IOLBF, 0)
         let team = try Broker.team.get()
         precondition(team == nil)
         print("A build without a certificate knows it has none.")
@@ -67,8 +82,15 @@ func responsible(for process: pid_t) -> pid_t {
             let child = try Broker.process(forged, ["touch", made.path], team: team)
             try child.run()
             child.waitUntilExit()
-            precondition(FileManager.default.fileExists(atPath: made.path) == runs)
-            precondition(Broker.refused(child) != runs)
+            let ran = FileManager.default.fileExists(atPath: made.path)
+            // macOS does not hold programs to a launch requirement without it.
+            if !runs, ran, try unprotected() {
+                print("NOT CHECKED: this Mac has no System Integrity Protection to refuse a forged broker.")
+                return
+            }
+            let ended = "ran \(ran), reason \(child.terminationReason.rawValue), status \(child.terminationStatus)"
+            precondition(ran == runs, "Forged broker, team \(team ?? "none"): \(ended)")
+            precondition(Broker.refused(child) != runs, "Forged broker, team \(team ?? "none"): \(ended)")
         }
         print("A program the team did not sign never runs.")
     }
