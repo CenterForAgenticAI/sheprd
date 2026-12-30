@@ -9,7 +9,7 @@
   <key>CFBundleExecutable</key>
   <string>sheprd-vm-menubar</string>
   <key>CFBundleIconFile</key>
-  <string>Sheprd.icns</string>
+  <string>SheprdVM.icns</string>
   <key>CFBundleIdentifier</key>
   <string>so.pen.sheprd.vm-menubar</string>
   <key>CFBundleInfoDictionaryVersion</key>

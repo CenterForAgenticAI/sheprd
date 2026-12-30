@@ -51,7 +51,8 @@ done
 # A program directly in Contents/MacOS counts as another copy of the app, so
 # one that draws, as sheprd-vm and sheprd-vm-menubar do, needs its own bundle.
 vm=$app/Contents/Helpers/SheprdVM.app
-mkdir -p "$vm/Contents/MacOS"
+mkdir -p "$vm/Contents/MacOS" "$vm/Contents/Resources"
+cp "$release_root/assets/icons/SheprdVM.icns" "$vm/Contents/Resources/"
 lipo -create "$(dirname -- "$2")/sheprd-vm" "$(dirname -- "$3")/sheprd-vm" -output "$vm/Contents/MacOS/sheprd-vm"
 cp "$release_root/assets/macos/SheprdVM-Info.plist" "$vm/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$1" "$vm/Contents/Info.plist"
@@ -62,7 +63,7 @@ plutil -lint "$vm/Contents/Info.plist"
 # Contents/MacOS/sheprd-machine-broker without duplicating either binary.
 menubar=$app/Contents/Helpers/SheprdVMMenuBar.app
 mkdir -p "$menubar/Contents/MacOS" "$menubar/Contents/Resources"
-cp "$icns" "$menubar/Contents/Resources/Sheprd.icns"
+cp "$release_root/assets/icons/SheprdVM.icns" "$menubar/Contents/Resources/"
 lipo -create "$(dirname -- "$2")/sheprd-vm-menubar" "$(dirname -- "$3")/sheprd-vm-menubar" -output "$menubar/Contents/MacOS/sheprd-vm-menubar"
 cp "$release_root/assets/macos/SheprdVMMenuBar-Info.plist" "$menubar/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$1" "$menubar/Contents/Info.plist"

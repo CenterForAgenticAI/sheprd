@@ -7,8 +7,10 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleExecutable</key><string>sheprd-vm</string>
+    <key>CFBundleIconFile</key><string>SheprdVM.icns</string>
     <key>CFBundleIdentifier</key><string>so.pen.herdr-gpui.vm</string>
-    <key>CFBundleName</key><string>Sheprd Virtual Machines</string>
+    <key>CFBundleDisplayName</key><string>Sheprd VM</string>
+    <key>CFBundleName</key><string>Sheprd VM</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>0.1.0</string>

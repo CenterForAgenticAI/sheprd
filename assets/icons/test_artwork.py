@@ -56,6 +56,14 @@ class ArtworkTests(unittest.TestCase):
         self.assertEqual([(e.tag, e.attrib) for e in paw], [(e.tag, e.attrib) for e in ember])
         self.assertEqual(ember.get("fill"), "url(#ember)")
 
+    def test_vm_icon_puts_the_canonical_paw_on_a_display(self):
+        source = (ASSETS / "sheprd-avatar.svg").read_text()
+        vm = (ASSETS / "sheprd-vm.svg").read_text()
+        self.assertEqual(vm, GENERATOR["vm_artwork"](source))
+        paw = ET.fromstring(source).find(f"{SVG}g")
+        display = ET.fromstring(vm).find(f"{SVG}g/{SVG}g")
+        self.assertEqual([(e.tag, e.attrib) for e in paw], [(e.tag, e.attrib) for e in display])
+
     def test_windows_containers_have_all_native_png_sizes(self):
         for name in ("Sheprd.ico", "Sheprd-worktree.ico"):
             data = (ASSETS / name).read_bytes()
