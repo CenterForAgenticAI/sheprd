@@ -6,7 +6,7 @@
 use super::order::{is_hidden, toggle_hidden};
 use crate::{
     SheprdWindow,
-    chat::{chats::ChatPane, rail_tabs::Front},
+    chat::{chats::ChatPane, rail_tabs::Front, team::Member},
     config::corners,
     i18n::fl,
 };
@@ -86,6 +86,7 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         visible_count: usize,
+        team: &[Member<'_>],
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -95,6 +96,7 @@ impl SheprdWindow {
         let customize_open = chat.rail_state.customize_open;
         let own_pull = self.chat_own_pull_request(chat).is_some();
         let has_tabs = own_pull
+            || !team.is_empty()
             || chat.rail_state.tabs.blank
             || !chat.session.transcript().rail_tabs.open.is_empty();
         let on_context = match chat.rail_state.tabs.front {
@@ -114,7 +116,7 @@ impl SheprdWindow {
             .py(px(6.))
             .border_b_1()
             .border_color(rgb(theme.active))
-            .child(self.render_chat_rail_tab_row(chat, visible_count, cx))
+            .child(self.render_chat_rail_tab_row(chat, visible_count, team, cx))
             .child(
                 div()
                     .flex()

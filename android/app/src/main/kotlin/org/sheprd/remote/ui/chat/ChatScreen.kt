@@ -82,6 +82,7 @@ import org.sheprd.model.ComposerChoice
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
 import org.sheprd.model.PaneKey
+import org.sheprd.model.RowText
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
@@ -471,7 +472,7 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
-            val hasActivityPanel = transcript?.hasActivityPanel == true || (transcript != null && !chatState.rail.isEmpty)
+            val hasActivityPanel = transcript != null && (transcript.hasActivityPanel || !chatState.rail.isEmpty || meta.workers.isNotEmpty())
             ChatTopBar(
                 title = promptRibbon?.title ?: title,
                 promptOpen = showPromptPanel.takeIf { promptRibbon != null },
@@ -1027,6 +1028,8 @@ fun ChatScreen(
             branch = workspace?.pullRequest,
             scope = scope,
             onDismiss = { showActivityPanel = false },
+            workers = meta.workers,
+            onOpenWorker = { onOpenRoute(AgentRoute.Chat(PaneKey(key.device, it.pane), RowText.title(it))) },
             onWatch = onWatch,
             onOpenPullRequest = onOpenPullRequest,
             onOpenLink = { openWebLink(context, it, settings.linkOpening) },

@@ -68,9 +68,9 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_board_chip(
         &self,
         chat: &ChatPane,
+        team: &[Member<'_>],
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let team = self.chat_team(chat, cx);
         if team.is_empty() {
             return None;
         }
@@ -109,13 +109,13 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_board(
         &self,
         chat: &ChatPane,
+        team: &[Member<'_>],
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let team = self.chat_team(chat, cx);
         if team.is_empty() {
             return None;
         }
-        let groups = Groups::of(&team);
+        let groups = Groups::of(team);
         let detailed = groups.working.len() <= DETAILED;
         let now = motion::now();
         let shown = chat.team.over.shown(now);
@@ -125,7 +125,7 @@ impl SheprdWindow {
             .flex_col()
             .text_size(self.chat_small_text())
             .line_height(self.board_line())
-            .child(self.board_head(chat, &team, groups.over.len(), cx));
+            .child(self.board_head(chat, team, groups.over.len(), cx));
         if !groups.needs.is_empty() {
             board =
                 board.child(self.board_section(fl!("chat-board-needs-you"), groups.needs.len()));
@@ -303,7 +303,7 @@ impl SheprdWindow {
 
     /// One chat, which a press opens. `detailed` rows say what it does or
     /// asks below its title.
-    fn board_row(
+    pub(super) fn board_row(
         &self,
         member: &Member<'_>,
         detailed: bool,
@@ -360,6 +360,8 @@ impl SheprdWindow {
             .debug_selector(move || selector.clone())
             .role(Role::Button)
             .aria_label(format!("{}, {}", member.title, member.standing.word()))
+            .text_size(self.chat_small_text())
+            .line_height(self.board_line())
             .mx(px(-4.))
             .px(px(4.))
             .py(px(ROW_PAD))

@@ -15,6 +15,8 @@ use sheprd_chat_protocol::{
 use sheprd_client::ConnectTarget;
 use std::sync::Arc;
 
+mod rail;
+
 const PARENT: &str = "w1:p1";
 
 pub(super) fn target(id: &str) -> Target {

@@ -18,6 +18,8 @@ struct ChatScreen: View {
     @State private var historyAfterSession = false
     @State private var roleAfterSession = false
     @State private var showingPanel = false
+    @State private var workerAfterPanel: Route?
+    @State private var openedWorker: Route?
     @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
@@ -32,6 +34,7 @@ struct ChatScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
     @Environment(\.stackPush) private var stackPush
+    @Environment(\.routeOpener) private var routeOpener
 
     init(key: PaneKey, title: String) {
         self.key = key
@@ -177,12 +180,24 @@ struct ChatScreen: View {
                 .presentationDetents([.medium, .large])
             }
         }
-        .sheet(isPresented: $showingPanel) {
+        .navigationDestination(item: $openedWorker) { $0.screen.offStackPath() }
+        .sheet(isPresented: $showingPanel, onDismiss: {
+            guard let route = workerAfterPanel else { return }
+            workerAfterPanel = nil
+            if let routeOpener { routeOpener.open(route) }
+            else if let stackPush { stackPush.push(route) }
+            else { openedWorker = route }
+        }) {
             if let store {
-                AgentPanel(key: key, store: store, branchPullRequest: observer.branchPullRequest)
-                    .environment(model)
-                    .presentationDetents([.medium, .large], selection: $panelDetent)
-                    .presentationBackground(Color(.systemGroupedBackground))
+                AgentPanel(
+                    key: key, store: store, branchPullRequest: observer.branchPullRequest, workers: observer.workers
+                ) { worker in
+                    workerAfterPanel = .chat(PaneKey(device: key.device, pane: worker.pane), title: worker.title)
+                    showingPanel = false
+                }
+                .environment(model)
+                .presentationDetents([.medium, .large], selection: $panelDetent)
+                .presentationBackground(Color(.systemGroupedBackground))
             }
         }
         .fullScreenCover(isPresented: $showingDevices) {

@@ -138,6 +138,7 @@ impl SheprdWindow {
             || self.chat_main_ci(chat).is_some()
             || self.chat_library(chat).is_some()
             || has_reviews
+            || self.chats.has_children(chat)
     }
 
     // Cached panels or another desktop's subscription must not surface a
@@ -560,6 +561,9 @@ impl SheprdWindow {
         if let Some(plan) = self.render_chat_rail_plan(chat, cx) {
             sections.push((section_key(RailSection::Plan).to_owned(), plan));
         }
+        // The Context rows, Board and its tab use the same snapshot.
+        let team = self.chat_team(chat, cx);
+        let tab_body = self.render_chat_rail_tab_body(chat, width, &team, cx);
         for (section, title) in [
             (RailSection::Subagents, fl!("chat-rail-subagents")),
             (RailSection::Shells, fl!("chat-rail-shells")),
@@ -567,10 +571,29 @@ impl SheprdWindow {
             (RailSection::Tasks, fl!("chat-rail-tasks")),
         ] {
             let group = Group::of(transcript, section);
-            if !group.is_empty() {
-                let body = self.render_chat_rail_activities(chat, section, &group, cx);
-                let full = running_height(group.running.len()) + LINE;
-                let badge_color = if group.running.is_empty() {
+            let workers = if section == RailSection::Subagents {
+                team.as_slice()
+            } else {
+                &[]
+            };
+            if !group.is_empty() || !workers.is_empty() {
+                let running = group.running.len()
+                    + workers
+                        .iter()
+                        .filter(|worker| worker.standing == crate::chat::team::Standing::Working)
+                        .count();
+                let summary = if workers.is_empty() {
+                    group.summary()
+                } else if running == 0 {
+                    (workers.len() + group.ended.len()).to_string()
+                } else {
+                    fl!("chat-rail-running", count = running)
+                };
+                // Another tab replaces the Context body below.
+                let listed = if tab_body.is_none() { workers } else { &[] };
+                let body = self.render_chat_rail_activities(chat, section, &group, listed, cx);
+                let full = running_height(group.running.len() + workers.len()) + LINE;
+                let badge_color = if running == 0 {
                     rgb(theme.muted)
                 } else {
                     crate::menu::accent(theme)
@@ -584,7 +607,7 @@ impl SheprdWindow {
                         below_header: None,
                         full,
                         step: None,
-                        summary: group.summary(),
+                        summary,
                         title,
                     },
                     body,
@@ -677,8 +700,7 @@ impl SheprdWindow {
 
         let now = motion::now();
         let moving = chat.rail_folds.moving(now) || chat.team.over.moving(now);
-        let topbar = self.render_chat_rail_topbar(chat, visible_count, cx);
-        let tab_body = self.render_chat_rail_tab_body(chat, width, cx);
+        let topbar = self.render_chat_rail_topbar(chat, visible_count, &team, cx);
         let tab_footer = self.render_rail_description_footer(chat, cx);
         let customize = (chat.rail_state.customize_open && tab_body.is_none())
             .then(|| self.render_chat_rail_customize(chat, cx));

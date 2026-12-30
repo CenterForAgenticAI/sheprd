@@ -22,6 +22,18 @@ class AgentActivitySheetTests {
     )
 
     @Test
+    fun `worker chats open Sub-agents alone and count alongside native tasks only there`() {
+        val chat = Transcript(agent = "Codex")
+        val worker = Home.ChatRow(pane = "p", tab = "t", title = "Check", status = Home.AgentStatus.WORKING)
+        val workers = listOf(worker, worker.copy(pane = "idle", status = Home.AgentStatus.IDLE))
+        assertEquals(listOf(ActivitySection.SUBAGENTS), ActivitySection.shown(chat, workers))
+        assertEquals("1 running", ActivitySection.SUBAGENTS.summary(chat, workers))
+        val mixed = chat.copy(activities = listOf(activity(AgentActivityKind.SUBAGENT), activity(AgentActivityKind.SHELL)))
+        assertEquals("2 running", ActivitySection.SUBAGENTS.summary(mixed, workers))
+        assertEquals("1 running", ActivitySection.SHELLS.summary(mixed, workers))
+    }
+
+    @Test
     fun `every kind that opens the sheet has a section in it`() {
         AgentActivityKind.entries.forEach { kind ->
             val transcript = Transcript(agent = "Claude", activities = listOf(activity(kind)))

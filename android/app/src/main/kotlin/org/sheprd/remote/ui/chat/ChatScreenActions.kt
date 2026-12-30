@@ -38,6 +38,7 @@ internal data class ChatScreenMeta(
     val hostName: String? = null,
     val secrets: List<Home.Secret> = emptyList(),
     val devices: List<org.sheprd.model.Simulator> = emptyList(),
+    val workers: List<Home.ChatRow> = emptyList(),
 )
 
 internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): ChatScreenMeta {
@@ -56,6 +57,7 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
         pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
         computerName = computer?.computer?.name.orEmpty(),
         hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
+        workers = foundItem?.let { computer?.home?.workersOf(it.chat) }.orEmpty(),
         devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
         secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
     )

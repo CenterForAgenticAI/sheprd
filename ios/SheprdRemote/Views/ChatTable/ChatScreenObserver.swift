@@ -48,6 +48,7 @@ final class ChatScreenObserver {
     private(set) var missingFirstPrompt: UUID?
     private(set) var hasEarlierMessages = false
     private(set) var runningActivities = 0
+    private(set) var workers: [Home.ChatRow] = []
     private(set) var usagePercent: Int?
     private(set) var isWorking = false
     private(set) var workingTools: [Tool] = []
@@ -121,6 +122,7 @@ final class ChatScreenObserver {
     }
 
     private struct Snapshot {
+        var workers: [Home.ChatRow]
         var workspacePill: WorkspacePill?
         var recommendations: NextStep.Recommendations?
         var branchPullRequest: Home.PullRequest?
@@ -180,6 +182,7 @@ final class ChatScreenObserver {
                 nil
             }
             return Snapshot(
+                workers: fleet.machines.first { $0.id == key.device }?.home?.workers(of: key.pane) ?? [],
                 workspacePill: (item?.workspace ?? term?.workspace).map { WorkspacePill(id: $0.id, label: $0.label) },
                 recommendations: item?.chat.recommendations,
                 branchPullRequest: (item?.workspace ?? term?.workspace)?.pullRequest,
@@ -273,7 +276,8 @@ final class ChatScreenObserver {
         let nextPrompts = snap.olderPrompts + ChatTurns.promptCount(in: raw.entries)
         if promptCount != nextPrompts { promptCount = nextPrompts }
 
-        let nextRunning = raw.runningActivities
+        if workers != snap.workers { workers = snap.workers }
+        let nextRunning = raw.runningActivities + snap.workers.count(where: \.workerRunning)
         if runningActivities != nextRunning { runningActivities = nextRunning }
 
         let nextUsage = raw.usage?.percent
