@@ -371,6 +371,7 @@ jobs:
     uses: ./.github/workflows/nix.yml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.validate.outputs.sha }}
+      fail_fast: ${{ github.event_name == 'push' }}
 
   # Both macOS targets build on Apple Silicon: Intel runners are scarce and
   # slow, and x86_64 cross-compiles there and runs under Rosetta. Formatting,

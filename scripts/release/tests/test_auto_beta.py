@@ -178,6 +178,9 @@ class FailedGate(unittest.TestCase):
         for name in ("macos-build", "linux", "windows"):
             with self.subTest(matrix_job=name):
                 self.assertIn("      fail-fast: ${{ github.event_name == 'push' }}\n", jobs[name])
+        self.assertIn("      fail_fast: ${{ github.event_name == 'push' }}\n", jobs["nix"])
+        nix = (ROOT / ".github/workflows/nix.yml").read_text()
+        self.assertIn("      fail-fast: ${{ inputs.fail_fast == true }}\n", nix)
 
 
 class Notes(unittest.TestCase):
