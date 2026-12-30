@@ -6,13 +6,17 @@ use crate::{
     SheprdWindow,
     chat::{Error, Route, Surface, Target, rail_tabs::Front, team::Standing},
 };
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
-use sheprd_chat_protocol::{
-    ClientMessage, Command, Cursor, EndpointId, Entry, EntryId, EntryKind, Permission,
-    PermissionId, PermissionKind, PermissionOption, PlanEntry, PlanStatus, PullRequest,
-    PullRequestAction, ServerMessage, Status, Tool, ToolKind, ToolStatus, Transcript,
+use gpui::{
+    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext, point, px, size,
 };
-use sheprd_client::ConnectTarget;
+use sheprd_chat_protocol::{
+    Activity, ActivityKind, ActivityState, ClientMessage, Command, Cursor, EndpointId, Entry,
+    EntryId, EntryKind, Permission, PermissionId, PermissionKind, PermissionOption, PlanEntry,
+    PlanStatus, PullRequest, PullRequestAction, ServerMessage, Status, Tool, ToolKind, ToolStatus,
+    Transcript, Turn, TurnEnd, TurnSummary,
+};
+use sheprd_client::{ConnectTarget, protocol::AgentStatus};
 use std::sync::Arc;
 
 const PARENT: &str = "w1:p1";
@@ -197,7 +201,7 @@ fn a_started_chat_at_work_moves_as_in_the_sidebar(cx: &mut TestAppContext) {
         let indicators = view.sidebar_view.read(cx).indicators();
         assert_eq!(
             crate::chat::view::team::color(Standing::Working, &view.theme, indicators),
-            indicators.color(sheprd_client::protocol::AgentStatus::Working)
+            indicators.color(AgentStatus::Working)
         );
     });
 }
@@ -280,6 +284,156 @@ fn a_press_on_a_question_that_just_came_up_is_not_an_answer(cx: &mut TestAppCont
     click(cx, "chat-team-answer-board-0-asks");
     assert!(given(&view, cx));
     assert!(cx.debug_bounds("chat-team-undo-board-asks").is_some());
+}
+
+/// A press on a row goes to its chat; one on or beside its buttons, or the
+/// second half of a double click, does not.
+#[gpui::test]
+fn only_a_press_on_the_row_itself_opens_its_chat(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| view.show_chat_board(PARENT, cx));
+    draw(cx);
+    let opened = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| view.pending_navigation.take().is_some())
+    };
+    // Without a surface, going to a chat is noted rather than done.
+    let wait = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| view.live.surface = None);
+    };
+    let press = |position, click_count, cx: &mut VisualTestContext| {
+        wait(cx);
+        cx.simulate_event(MouseDownEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+            click_count,
+        });
+    };
+    let row = cx.debug_bounds("chat-board-card-asks").unwrap();
+    let title = row.origin + point(px(60.), px(16.));
+    press(title, 1, cx);
+    assert!(opened(cx), "the row");
+    press(title, 2, cx);
+    assert!(!opened(cx), "a second press");
+
+    let buttons = cx.debug_bounds("chat-board-buttons-asks").unwrap();
+    let beside = point(buttons.right() - px(2.), buttons.center().y);
+    press(beside, 1, cx);
+    assert!(!opened(cx), "beside the buttons");
+}
+
+/// What a chat left running keeps it in sight, as in the sidebar, and one
+/// that needs a sign-in is not done either. The chip counts what is not over.
+#[gpui::test]
+fn only_a_chat_with_nothing_left_folds_away(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| view.show_chat_board(PARENT, cx));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("chat-board-open-1").is_some(),
+        "one is done"
+    );
+    view.update(cx, |view, cx| {
+        let quiet = view.chats.pane("quiet").unwrap();
+        let mut transcript = quiet.session.transcript().clone();
+        transcript.activities = vec![Activity {
+            call_id: "shell".into(),
+            detail: None,
+            finished_ms: None,
+            hidden_steps: Vec::new(),
+            kind: ActivityKind::Shell,
+            label: "npm run dev".into(),
+            started_ms: 1,
+            state: ActivityState::Running,
+            stoppable: false,
+        }];
+        hold(view, "quiet", transcript);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.running), (Standing::Working, 1));
+        assert_eq!(member.doing.as_deref(), Some("npm run dev"));
+        view.show_chat_board(PARENT, cx);
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-board-live-quiet").is_some());
+    assert!(cx.debug_bounds("status-background").is_some());
+    assert!(cx.debug_bounds("chat-board-open-2").is_some());
+    assert!(cx.debug_bounds("chat-board-over").is_none());
+}
+
+/// A row says how long its turn runs, or how long ago it ended, and nothing
+/// once its transcript may be out of date.
+#[gpui::test]
+fn a_row_tells_the_time_only_while_its_chat_is_live(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| {
+        // Half a minute past, so a slow run stays within the minute.
+        let ago = |minutes: u64| crate::chat::now_ms().saturating_sub(minutes * 60_000 + 30_000);
+        let time = |view: &SheprdWindow, cx: &gpui::App| {
+            SheprdWindow::board_time(&view.chat_member(view.chats.pane("quiet").unwrap(), cx))
+        };
+        let quiet = view.chats.pane("quiet").unwrap();
+        let mut ended = quiet.session.transcript().clone();
+        ended.entries.push(Entry {
+            id: EntryId(2),
+            kind: EntryKind::Turn(TurnSummary {
+                duration_ms: 1_000,
+                end: TurnEnd::Done,
+                ended_ms: Some(ago(7)),
+                patch: None,
+                tokens: None,
+            }),
+        });
+        let mut running = ended.clone();
+        running.status = Status::Working;
+        running.turn = Some(Turn {
+            started_ms: ago(75),
+            automated: false,
+            answered: false,
+        });
+        hold(view, "quiet", ended);
+        assert_eq!(time(view, cx).as_deref(), Some("7m"));
+        hold(view, "quiet", running);
+        assert_eq!(time(view, cx).as_deref(), Some("1h 15m"));
+
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let mut agent = snapshot.agents[0].clone();
+        agent.pane_id = "quiet".into();
+        agent.agent_status = AgentStatus::Working;
+        snapshot.agents.push(agent);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.live), (Standing::Working, false));
+        assert_eq!(time(view, cx), None);
+    });
+}
+
+/// A chat set aside keeps the transcript it had: the daemon knows better.
+#[gpui::test]
+fn a_chat_without_a_connection_stands_as_the_daemon_says(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| {
+        let quiet = view.chats.pane("quiet").unwrap();
+        assert!(!quiet.attached());
+        let mut transcript = quiet.session.transcript().clone();
+        transcript.status = Status::Working;
+        hold(view, "quiet", transcript);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.live), (Standing::Working, true));
+
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let mut agent = snapshot.agents[0].clone();
+        agent.pane_id = "quiet".into();
+        agent.agent_status = AgentStatus::Done;
+        snapshot.agents.push(agent);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.live), (Standing::Done, false));
+    });
 }
 
 #[gpui::test]
