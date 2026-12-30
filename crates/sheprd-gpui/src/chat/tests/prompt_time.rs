@@ -146,3 +146,40 @@ fn document_layout_shows_prompt_time_on_the_right_of_user_label(cx: &mut TestApp
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-latest-time").is_some());
 }
+
+#[gpui::test]
+fn consecutive_user_prompts_keep_the_trailing_latest_time(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, conversation(), cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-latest-time").is_none());
+
+    // A second prompt pushed directly after the first draws no new speaker
+    // heading, so it keeps the trailing latest-time row instead of hiding it.
+    send(
+        &mut stream,
+        &ServerMessage::Change {
+            change: Change::Push {
+                entry: user(21, "Also check edge cases"),
+            },
+            cursor: cursor(1, 1),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .is_some_and(|pane| pane.session.transcript().entries.len() == 8)
+        })
+    });
+    for mode in [ChatLayoutMode::Timeline, ChatLayoutMode::Document] {
+        view.update(cx, |view, cx| {
+            view.set_chat_layout_with(mode, |_| Ok(()), cx)
+        });
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-time-21").is_none(), "{mode:?}");
+        assert!(cx.debug_bounds("chat-latest-time").is_some(), "{mode:?}");
+    }
+}

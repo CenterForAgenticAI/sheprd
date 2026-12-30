@@ -15,6 +15,13 @@ impl SheprdWindow {
         let entries = &chat.session.transcript().entries;
         let entry = entries.get(index).filter(|_| index + 1 == entries.len())?;
         let layout = layout_for(self.config.chat.layout);
+        // Only a prompt that draws its own speaker heading tells its own time.
+        let previous = entries[..index].iter().rev().find(|candidate| {
+            !chat.updates.hides(candidate.id)
+                && (!matches!(candidate.kind, EntryKind::Tool(_)) || chat.shows_tool(candidate.id))
+        });
+        let starts_speaker = previous.and_then(|e| side(&e.kind)) != Some(Side::User)
+            || previous.and_then(|e| sender_of(&e.kind)) != sender_of(&entry.kind);
         let told = match &entry.kind {
             EntryKind::Turn(summary) => summary.ended_ms.is_some() && !chat.updates.quiet(entry.id),
             _ => {
@@ -22,6 +29,7 @@ impl SheprdWindow {
                     .line(entry.id)
                     .is_some_and(|line| line.time().is_some())
                     || (layout.dates_prompts()
+                        && starts_speaker
                         && crate::chat::text::prompt_time(
                             chat.session.transcript(),
                             index,
