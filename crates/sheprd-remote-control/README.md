@@ -29,6 +29,10 @@ python3 scripts/phone_worktrees.py --limit 20
 python3 scripts/phone_worktrees.py --failed --json
 ```
 
+On Linux it reads the last 100,000 messages of the
+`herdr-remote-control.service` user unit from the systemd journal,
+within the same 16 MiB. The Windows scheduled task saves no log, so
+there pass `--log` with output captured from a daemon run by hand.
 Use `--log FILE` for a saved log. Compare the folder and branch tags on
 retries. They refer to the requested directory and branch within one
 daemon run and change on restart. The route is how the request reached

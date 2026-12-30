@@ -1,6 +1,11 @@
+import contextlib
+import io
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 if __package__:
     from . import phone_worktrees as report
@@ -35,6 +40,31 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(rows[1]["via"], "Lan")
             self.assertEqual(report.recent(path, 1, True), rows[:1])
             self.assertEqual(report.recent(path, 1, False), rows[-1:])
+
+    def run_with_journalctl(self, script):
+        """Runs the report as on Linux, with `script` as journalctl."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "journalctl"
+            fake.write_text(f"#!/bin/sh\n{script}\n")
+            fake.chmod(0o755)
+            out = io.StringIO()
+            with (mock.patch.dict(os.environ, {"PATH": f"{tmp}:{os.environ['PATH']}"}),
+                  mock.patch.object(report.sys, "platform", "linux"),
+                  mock.patch.object(report.sys, "argv", ["phone_worktrees.py", "--json"]),
+                  contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
+                report.main()
+            return json.loads(out.getvalue())
+
+    def test_linux_reads_the_service_journal(self):
+        rows = self.run_with_journalctl(
+            f'case "$*" in *--user-unit={report.UNIT}*--output=cat*) ;; *) exit 1 ;; esac\n'
+            f"cat <<'END'\n{event('a', 'Relay', 'failed')}\nEND")
+        self.assertEqual([(r["via"], r["hint"]) for r in rows], [("Relay", "lfs_missing")])
+
+    def test_a_failing_journal_is_an_error_not_an_empty_report(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_with_journalctl("exit 1")
+        self.assertEqual(stopped.exception.code, 2)
 
     def test_never_print_free_text(self):
         line = event("a", "secret", "failed").replace("lfs_missing", "/private/path")

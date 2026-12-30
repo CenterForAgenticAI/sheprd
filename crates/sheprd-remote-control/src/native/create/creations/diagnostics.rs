@@ -64,6 +64,8 @@ pub(super) fn hint(error: &ApiError) -> &'static str {
         ApiError::Folder => "folder",
         ApiError::Source(_) => "source",
         ApiError::Hub(hub::Error::Core(error)) => git_hint(&error.to_string()),
+        // Herdr 1 answers with Git's text, cut to 200 characters.
+        ApiError::Hub(hub::Error::Daemon(message)) => git_hint(message),
         _ => "unknown",
     }
 }
@@ -137,6 +139,20 @@ mod tests {
         assert!(output.contains("via=Lan"));
         assert!(output.contains("lfs_missing"));
         println!("{output}");
+    }
+
+    #[test]
+    fn herdr_1_refusals_get_a_hint_without_their_text() {
+        for (message, expected) in [
+            (
+                "fatal: 'private' is already checked out at '/private'",
+                "branch_in_use",
+            ),
+            ("private refusal at /private", "unknown"),
+        ] {
+            let error = ApiError::Hub(hub::Error::Daemon(message.to_owned()));
+            assert_eq!(hint(&error), expected);
+        }
     }
 
     #[test]

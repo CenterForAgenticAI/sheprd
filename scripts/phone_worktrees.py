@@ -7,8 +7,13 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 MAX_BYTES = 16 * 1024 * 1024
+# The systemd user service logs to the journal, not to a file.
+UNIT = "herdr-remote-control.service"
+JOURNAL_LINES = 100_000
 PREFIX = re.compile(
     r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s+INFO "
     r"sheprd_remote_control::native::create::creations(?:::diagnostics)?: (.*)$",
@@ -72,14 +77,32 @@ def parse(line):
     return row
 
 
+def journal():
+    """The service's latest messages, as the daemon wrote them."""
+    command = ["journalctl", f"--user-unit={UNIT}", "--output=cat", "--quiet",
+               "--no-pager", f"--lines={JOURNAL_LINES}"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        # Lines have no length limit in the journal, so keep only the tail.
+        data = b""
+        while chunk := child.stdout.read(1024 * 1024):
+            data = (data + chunk)[-MAX_BYTES:]
+    if child.returncode:
+        raise OSError(child.returncode, "journalctl failed")
+    return data
+
+
 def recent(path, limit, failed):
     with path.open("rb") as stream:
         offset = max(0, stream.seek(0, os.SEEK_END) - MAX_BYTES)
         stream.seek(max(0, offset - 1))
         partial = offset and stream.read(1) != b"\n"
-        data = BytesIO(stream.read(MAX_BYTES))
+        data = stream.read(MAX_BYTES)
+    return summarize(data, limit, failed, partial)
+
+
+def summarize(data, limit, failed, partial=False):
     attempts = OrderedDict()
-    for n, line in enumerate(data):
+    for n, line in enumerate(BytesIO(data)):
         if (partial and n == 0) or len(line) > 1024 or b"::creations" not in line:
             continue
         row = parse(line.rstrip(b"\r\n").decode("utf-8", "replace"))
@@ -92,7 +115,8 @@ def recent(path, limit, failed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--log", type=Path, default=daemon_log(), help="read a saved daemon log")
+    parser.add_argument("--log", type=Path,
+                        help="read a saved daemon log instead of this computer's")
     parser.add_argument("--limit", type=int, default=20, help="last 1–200 attempts")
     parser.add_argument("--failed", action="store_true", help="show only confirmed failures")
     parser.add_argument("--json", action="store_true", help="print a JSON array")
@@ -100,7 +124,10 @@ def main():
     if not 1 <= args.limit <= 200:
         parser.error("--limit must be 1–200")
     try:
-        rows = recent(args.log, args.limit, args.failed)
+        if args.log is None and sys.platform == "linux":
+            rows = summarize(journal(), args.limit, args.failed)
+        else:
+            rows = recent(args.log or daemon_log(), args.limit, args.failed)
     except OSError as error:
         parser.error(f"cannot read the phone daemon log ({error.strerror})")
     if args.json:
