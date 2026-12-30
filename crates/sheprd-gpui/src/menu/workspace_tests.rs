@@ -4,6 +4,7 @@ use super::{WorkspaceAction, WorkspaceMenuAction, WorkspaceTarget, state::Deleti
 use crate::{SheprdWindow, dialog_input::DialogInput, sidebar, worktree_scripts::ArchiveCheck};
 use sheprd_client::Method;
 
+mod alert;
 mod close;
 mod close_unconfirmed;
 mod dialog_layout;

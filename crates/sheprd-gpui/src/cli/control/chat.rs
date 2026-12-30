@@ -89,6 +89,12 @@ pub enum ChatCommand {
         /// The pane, else the caller's own.
         pane: Option<String>,
     },
+    /// Alert once a pane's agent finishes, or cancel that.
+    Alert {
+        switch: Switch,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
     /// Mark a pane's agent unread (`On`) or read (`Off`).
     Unread {
         switch: Switch,
@@ -351,6 +357,10 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("auto") => {
             let (switch, pane) = pane_switch(args, "chat auto")?;
             return Ok(ChatCommand::Auto { switch, pane });
+        }
+        Some("alert") => {
+            let (switch, pane) = pane_switch(args, "chat alert")?;
+            return Ok(ChatCommand::Alert { switch, pane });
         }
         Some("unread") => {
             let (switch, pane) = pane_switch(args, "chat unread")?;

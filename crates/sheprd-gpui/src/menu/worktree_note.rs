@@ -57,6 +57,11 @@ impl SheprdWindow {
         if let Some(target) = self.menu.target.as_mut() {
             target.protected = protected;
         }
+        self.menu.space_alert = self
+            .menu
+            .target
+            .as_ref()
+            .and_then(|target| self.space_alert(&target.id, cx));
     }
 
     /// Protects the menu's checkout from merged cleanup, or allows cleanup

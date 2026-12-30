@@ -913,10 +913,7 @@ impl SheprdWindow {
             self.discard_composition(cx);
         }
         self.poll_github(window, cx);
-        if self.apply_reported_pull_requests(cx) {
-            cx.notify();
-        }
-        if self.poll_gitlab_avatars() {
+        if self.apply_reported_pull_requests(cx) | self.poll_gitlab_avatars() {
             cx.notify();
         }
         let closed_pr_inputs = self.closed_project_pr_inputs(cx);
@@ -958,6 +955,7 @@ impl SheprdWindow {
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);
         self.poll_core_terminals(window, cx);
+        self.poll_finish_alerts(cx);
         self.poll_overview(cx);
         self.poll_inbox_shortcut(cx);
         self.poll_security(cx);

@@ -242,6 +242,41 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Alert { switch, pane } => in_window(&caller, cx, |view, window, cx| {
+            let pane = pane
+                .or_else(|| callers_pane(&caller))
+                .or_else(|| view.focused_core_key(window, cx))
+                .or_else(|| {
+                    view.live
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.focused_pane_id.clone())
+                });
+            let Some(pane) = pane else {
+                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
+            };
+            let Some(starred) = view.starred_pane(&pane) else {
+                return not_found(format!("Pane {pane} runs no agent this window can watch"));
+            };
+            let target = crate::finish_alerts::Target::agent(&starred);
+            let was = crate::finish_alerts::FinishAlerts::waits(cx, &target);
+            let on = switch.apply(was);
+            // Off also dismisses one already finished.
+            let alert = if on == was && on {
+                on
+            } else {
+                view.set_finish_alert(target, on, cx)
+            };
+            if on && !alert {
+                return not_found(format!("Pane {pane} runs no agent this window can watch"));
+            }
+            Response::Chat {
+                reply: Reply::Alert {
+                    pane_id: pane,
+                    alert,
+                },
+            }
+        }),
         ChatOp::View { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             // A herdr-core pane is nobody's Herdr pane: the one holding the
             // keyboard comes before Herdr's focused pane.

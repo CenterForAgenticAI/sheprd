@@ -4,6 +4,7 @@ use core::prelude::v1::test;
 use gpui::VisualTestContext;
 use std::sync::Arc;
 
+mod alert;
 mod en_xa;
 mod favorite;
 // Moves run POSIX host scripts and are never offered on other clients.

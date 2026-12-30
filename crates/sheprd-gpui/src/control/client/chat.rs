@@ -123,6 +123,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Suggestions { pane } => ChatOp::Suggestions { pane },
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
         ChatCommand::Auto { switch, pane } => ChatOp::Auto { switch, pane },
+        ChatCommand::Alert { switch, pane } => ChatOp::Alert { switch, pane },
         ChatCommand::Unread { switch, pane } => ChatOp::Unread { switch, pane },
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
@@ -284,6 +285,16 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 format!("{pane_id} is read")
             },
             &serde_json::json!({ "pane_id": pane_id, "unread": unread }),
+        ),
+        Response::Chat {
+            reply: Reply::Alert { pane_id, alert },
+        } => Output::data(
+            if alert {
+                format!("You will be alerted when {pane_id} finishes")
+            } else {
+                format!("No alert waits for {pane_id}")
+            },
+            &serde_json::json!({ "pane_id": pane_id, "alert": alert }),
         ),
         Response::Chat {
             reply: Reply::Voice { pane_id, on },

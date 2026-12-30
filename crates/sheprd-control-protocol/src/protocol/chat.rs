@@ -117,6 +117,14 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+    /// Asks for an alert that stays until dismissed once a pane's agent
+    /// finishes (`on`), or cancels or dismisses it (`off`).
+    Alert {
+        switch: Switch,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default)]
+        pane: Option<String>,
+    },
     /// Shows the chat view over a pane (`on`), or its terminal (`off`).
     View {
         switch: Switch,
@@ -302,6 +310,11 @@ pub enum Reply {
     Unread {
         pane_id: String,
         unread: bool,
+    },
+    /// Whether an alert waits for the pane's agent to finish now.
+    Alert {
+        pane_id: String,
+        alert: bool,
     },
     /// Whether voice mode is open over the pane's chat now.
     Voice {

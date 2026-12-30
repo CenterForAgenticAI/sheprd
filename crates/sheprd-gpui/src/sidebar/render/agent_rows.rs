@@ -308,11 +308,18 @@ impl SheprdWindow {
             0.
         };
         let watching = self.watching_mark(index, &agent, marks, cx);
-        // The text ends before the pencil, the unread dot, and the count
-        // rather than running under them.
-        let reserve = marks
+        let marks = marks
             + if watching.is_some() {
                 crate::sidebar::agents::watching::WATCHING_SLOT
+            } else {
+                0.
+            };
+        let alert = self.finish_alert_mark(index, &agent, marks, cx);
+        // The text ends before the pencil, the unread dot, the count, and the
+        // bell rather than running under them.
+        let reserve = marks
+            + if alert.is_some() {
+                crate::sidebar::agents::drafted::draft_reserve(false)
             } else {
                 0.
             };
@@ -352,6 +359,7 @@ impl SheprdWindow {
         .when_some(unread, |row, dot| row.relative().child(dot))
         .when_some(draft, |row, pencil| row.relative().child(pencil))
         .when_some(watching, |row, count| row.relative().child(count))
+        .when_some(alert, |row, bell| row.relative().child(bell))
         .when(gap > 0., |row| row.mt(px(gap)))
         .id(SharedString::from(format!("agent-{endpoint_id}-{id}")))
         .role(Role::ListItem)

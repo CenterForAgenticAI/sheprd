@@ -20,6 +20,7 @@ pub(crate) struct Stores {
     chat_transcript_cache: crate::chat::cache::TranscriptCache,
     dispatch_history: crate::dispatch::History,
     fan_out_journal: crate::fan_out::Journal,
+    finish_alerts: crate::finish_alerts::FinishAlerts,
     group_layouts: crate::browser::Layouts,
     #[cfg(windows)]
     jump_list: Option<crate::jump_list::JumpList>,
@@ -78,6 +79,7 @@ impl Stores {
             chat_transcript_cache: read(personal, crate::chat::cache::TranscriptCache::load),
             dispatch_history: read(personal, crate::dispatch::History::load),
             fan_out_journal: read(personal, crate::fan_out::Journal::load),
+            finish_alerts: read(personal, crate::finish_alerts::FinishAlerts::load),
             group_layouts: read(personal, crate::browser::Layouts::load),
             #[cfg(windows)]
             jump_list: personal.then(crate::jump_list::JumpList::load),
@@ -122,6 +124,7 @@ impl Stores {
         self.browser_tabs.install(cx);
         self.cached_checkouts.install(cx);
         self.capacity.install(cx);
+        self.finish_alerts.install(cx);
         self.group_layouts.install(cx);
         self.worktree_notes.install(cx);
         self.space_names.install(cx);
