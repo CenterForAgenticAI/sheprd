@@ -21,11 +21,14 @@ fn the_direct_adapter_wins_over_npx() {
     let dir = tempfile::tempdir().unwrap();
     install(dir.path(), "npx");
     let path = dir.path().as_os_str();
-    let (program, args) = command(Agent::Claude, Some(path));
+    let (program, args) = command(Agent::Claude, &exact(Some(path)));
     assert_eq!(program, dir.path().join("npx").into_os_string());
-    assert_eq!(args, ["-y", "@agentclientprotocol/claude-agent-acp"]);
+    assert_eq!(
+        args,
+        ["-y", "@agentclientprotocol/claude-agent-acp@0.115.0"]
+    );
     install(dir.path(), "claude-agent-acp");
-    let (program, args) = command(Agent::Claude, Some(path));
+    let (program, args) = command(Agent::Claude, &exact(Some(path)));
     assert_eq!(
         program,
         dir.path().join("claude-agent-acp").into_os_string()
@@ -43,7 +46,7 @@ fn non_executable_files_are_not_programs() {
 
 #[test]
 fn a_missing_agent_is_named_by_its_last_candidate() {
-    let (program, args) = command(Agent::Opencode, None);
+    let (program, args) = command(Agent::Opencode, &exact(None));
     assert_eq!(program, "opencode");
     assert_eq!(args, ["acp"]);
 }
@@ -54,4 +57,21 @@ fn kimi_uses_its_own_acp_server() {
         launch(Agent::Kimi, None, false, None),
         Launch::Acp("kimi".into(), vec!["acp".into()])
     );
+}
+
+#[test]
+fn forced_adapter_fallback_uses_the_installer_version() {
+    for (agent, package) in [
+        (
+            Agent::Claude,
+            "@agentclientprotocol/claude-agent-acp@0.115.0",
+        ),
+        (Agent::Codex, "@agentclientprotocol/codex-acp@2.13.0"),
+        (Agent::Pi, "pi-acp@0.0.35"),
+    ] {
+        assert_eq!(
+            launch(agent, None, true, None),
+            Launch::Acp("npx".into(), vec!["-y".into(), package.into()])
+        );
+    }
 }
