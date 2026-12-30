@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 /// 32 lowercase hex digits, random.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct EventId(String);
+pub struct EventId(String);
 
 impl EventId {
     pub(crate) fn new() -> Self {
@@ -21,7 +21,7 @@ impl EventId {
         Self(id.to_owned())
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }

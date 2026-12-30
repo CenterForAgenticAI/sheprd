@@ -21,7 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 /// The action id of the button that opens the chat.
-pub(super) const OPEN: &str = "open"; // i18n: data
+pub(crate) const OPEN: &str = "open"; // i18n: data
+/// The action id of the button that opens the associated pull request.
+pub(crate) const OPEN_PR: &str = "open-pr"; // i18n: data
 /// What starts the action id of an answer button; its request's nonce and
 /// its index follow.
 const ANSWER: &str = "answer:"; // i18n: data
@@ -33,14 +35,14 @@ const MAX_ANSWERS: usize = 2;
 
 /// One answer a button sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Answer {
+pub(crate) struct Answer {
     pub label: String,
     pub command: Command,
 }
 
 /// The request a notification offers to answer, and the chat it waits in.
 #[derive(Clone, Debug)]
-pub(super) struct Request {
+pub(crate) struct Request {
     /// Unique among the requests this run of the app offered.
     pub nonce: u64,
     pub chat: String,
@@ -59,7 +61,7 @@ pub(super) fn next_nonce() -> u64 {
 
 /// What a waiting chat asks of the user, for the notification's text and
 /// buttons.
-pub(super) struct Pending {
+pub(crate) struct Pending {
     question: bool,
     text: String,
     pub request: Option<Request>,
@@ -70,7 +72,7 @@ impl Pending {
     /// answer it when the chat may be answered from outside.
     /// Without the session's `epoch`, a press could not tell this run's
     /// request from a later run's, so it offers no buttons.
-    pub(super) fn of(
+    pub(crate) fn of(
         chat: &str,
         target: &ChatTarget,
         epoch: Option<Uuid>,
@@ -164,6 +166,21 @@ pub(super) fn actions(request: &Request) -> Vec<SystemNotificationAction> {
         .collect()
 }
 
+/// Buttons for a notification carrying a pull request URL.
+pub(super) fn pr_actions(include_open: bool) -> Vec<SystemNotificationAction> {
+    let mut out = vec![SystemNotificationAction {
+        id: SharedString::from(OPEN_PR),
+        label: crate::i18n::message("notifications-action-open-pr", &[]).into(),
+    }];
+    if include_open {
+        out.push(SystemNotificationAction {
+            id: SharedString::from(OPEN),
+            label: crate::i18n::message("core-notifications-open", &[]).into(),
+        });
+    }
+    out
+}
+
 /// The request nonce and the index in [`Request::answers`] an action id
 /// names.
 pub(super) fn parse(action: &str) -> Option<(u64, usize)> {
@@ -188,7 +205,7 @@ impl SheprdWindow {
     /// Sends answer `index` of `request` when its chat still waits on that
     /// very request. False when it does not, or the send fails: the caller
     /// opens the chat instead.
-    pub(super) fn answer_from_notification(
+    pub(crate) fn answer_from_notification(
         &mut self,
         request: &Request,
         index: usize,

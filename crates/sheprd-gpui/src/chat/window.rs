@@ -199,7 +199,9 @@ impl SheprdWindow {
         }
         // Painted chats, the host layout's among them, prepare their views.
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
+        self.sync_chat_notify_contexts(cx);
         changed |= self.chats.poll_targets(now, shown_target);
+        self.process_chat_notifications(window, cx);
         self.poll_home_launches(window, cx);
         self.flush_chat_cache_writes(now, cx);
         let flushed_uses = self.chats.take_flushed_shortcut_uses();

@@ -115,6 +115,7 @@ impl SheprdWindow {
             window: handle,
             target: Target::Core(terminal.clone()),
             request,
+            pr_url: None,
             at: Instant::now(),
             #[cfg(target_os = "linux")]
             bus_id: None,

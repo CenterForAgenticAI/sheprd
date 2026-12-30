@@ -75,7 +75,7 @@ pub(crate) mod resume;
 mod rich;
 pub(crate) mod screen_link;
 mod selection;
-mod session;
+pub(crate) mod session;
 mod shortcuts;
 pub(crate) mod start;
 mod summary;

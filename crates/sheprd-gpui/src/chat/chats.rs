@@ -928,7 +928,7 @@ impl Chats {
         self.panes.iter()
     }
 
-    pub(in crate::chat) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+    pub(crate) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
         self.panes.iter_mut()
     }
 

@@ -220,9 +220,9 @@ pub(super) fn window(call: Call<WindowOp>, cx: &mut App) -> Response {
                 windows: windows(cx),
             },
         },
-        WindowOp::Alerts => in_window(caller, cx, |view, _, _| Response::App {
+        WindowOp::Alerts => in_window(caller, cx, |view, _, cx| Response::App {
             reply: Reply::Alerts {
-                alerts: view.alert_infos(),
+                alerts: view.alert_infos_with(cx),
             },
         }),
         WindowOp::New { session } => {

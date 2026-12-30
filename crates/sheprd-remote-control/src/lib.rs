@@ -29,8 +29,8 @@ mod load;
 mod native;
 #[cfg(feature = "server")]
 pub mod ops;
-#[cfg(feature = "server")]
-mod push;
+#[cfg(any(feature = "server", feature = "notifications"))]
+pub mod push;
 pub mod recording;
 #[cfg(feature = "server")]
 mod relay;
