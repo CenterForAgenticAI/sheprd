@@ -180,8 +180,11 @@ moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "
 # GPUI `view` on the desktop, its SVG export on phones through
 # `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "a27247c0efb8c86b9abf482aef887d49eaf478db" }
-moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "a27247c0efb8c86b9abf482aef887d49eaf478db" }
+# The revision is on Moonframe's `timeline-summary-lines-pin` branch, not its
+# main: the older pin plus PR #887 and `card_width`, which its main has too.
+# Builds fetch it from there, so keep that branch until the pin moves to main.
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
