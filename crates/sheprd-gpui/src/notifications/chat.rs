@@ -5,6 +5,7 @@
 
 use crate::{
     SheprdWindow,
+    chat::session::notifications::Event as SessionEvent,
     config::NotificationDelivery,
     core_terminals::Host,
     i18n::fl,
@@ -12,6 +13,7 @@ use crate::{
     notifications::{
         desktop::{
             DelayedChatAlert, DesktopAlert, DesktopAlertKind, DesktopAlertTarget, DesktopAlerts,
+            PermissionKey,
         },
         safe_text,
     },
@@ -22,7 +24,7 @@ use crate::{
 };
 use gpui::{App, Context, Window};
 use sheprd_chat_protocol::{Command, PullRequest, Status};
-use sheprd_remote_control::push::{Kind, Notification};
+use sheprd_remote_control::push::Kind;
 use std::time::{Duration, Instant, SystemTime};
 
 /// One chat pane's drained notifications plus metadata captured before mutating window state.
@@ -31,7 +33,7 @@ struct DrainedChat {
     target: crate::chat::Target,
     agent_name: String,
     epoch: Option<uuid::Uuid>,
-    notes: Vec<Notification>,
+    events: Vec<SessionEvent>,
 }
 
 /// Stable tag for one chat pane across windows, scoped by route + pane id.
@@ -267,8 +269,8 @@ impl SheprdWindow {
         let shortcuts = crate::text_shortcuts::Store::current(cx);
         let mut drained: Vec<DrainedChat> = Vec::new();
         for pane in self.chats.all_panes_mut() {
-            let notes = pane.session.take_notifications();
-            if notes.is_empty() {
+            let events = pane.session.take_notifications();
+            if events.is_empty() {
                 continue;
             }
             drained.push(DrainedChat {
@@ -276,7 +278,7 @@ impl SheprdWindow {
                 target: pane.target.clone(),
                 agent_name: pane.session.agent().to_owned(),
                 epoch: pane.session.since().map(|c| c.epoch),
-                notes,
+                events,
             });
         }
         let now = Instant::now();
@@ -287,7 +289,7 @@ impl SheprdWindow {
                 target,
                 agent_name,
                 epoch,
-                notes,
+                events,
             } = item;
             let tag = chat_tag(&target);
             let silenced = self.chat_is_silenced(&key, &target, cx);
@@ -297,11 +299,14 @@ impl SheprdWindow {
                 let icon = AgentIcon::from_identity(Some(&agent_name.to_ascii_lowercase()));
                 (icon != AgentIcon::Generic).then_some(icon)
             };
-            for note in notes {
-                if note.clear {
-                    self.dismiss_desktop_alert_tag(&tag, cx);
-                    continue;
-                }
+            for event in events {
+                let note = match event {
+                    SessionEvent::ClearPermission { epoch, permission } => {
+                        self.dismiss_desktop_alert_permission(&tag, (epoch, permission), cx);
+                        continue;
+                    }
+                    SessionEvent::Notify(note) => note,
+                };
                 if silenced {
                     continue;
                 }
@@ -359,6 +364,7 @@ impl SheprdWindow {
                 // Build approval buttons strictly for the exact permission this
                 // notification describes (never an unrelated earlier permission).
                 let permission_id = note.permission.as_ref().map(|p| p.id);
+                let permission_key = epoch.zip(permission_id);
                 let request = if kind == DesktopAlertKind::Question {
                     note.permission.as_ref().and_then(|permission| {
                         let pane = self.chats.pane(&key)?;
@@ -397,6 +403,7 @@ impl SheprdWindow {
                         target: Box::new(target.clone()),
                     },
                     request,
+                    permission_key,
                     pr_url: note.pr.clone(),
                     next_step,
                     at: SystemTime::now(),
@@ -525,12 +532,20 @@ impl SheprdWindow {
         }
     }
 
-    /// Removes a notification by tag from both the in-app stack and the OS
-    /// notification center (e.g., when a permission is answered elsewhere).
-    pub(crate) fn dismiss_desktop_alert_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
+    /// Removes a permission notification by `(tag, epoch, permission)` from
+    /// both the in-app stack / delayed queue and the OS notification center,
+    /// leaving any newer approval for the same chat untouched.
+    pub(crate) fn dismiss_desktop_alert_permission(
+        &mut self,
+        tag: &str,
+        key: PermissionKey,
+        cx: &mut Context<Self>,
+    ) {
         let removed = cx.try_global::<DesktopAlerts>().is_some()
-            && cx.global_mut::<DesktopAlerts>().dismiss_tag(tag);
-        system_notifications::dismiss_tag(tag, cx);
+            && cx
+                .global_mut::<DesktopAlerts>()
+                .dismiss_permission(tag, key);
+        system_notifications::dismiss_permission(tag, key, cx);
         if removed {
             cx.notify();
         }

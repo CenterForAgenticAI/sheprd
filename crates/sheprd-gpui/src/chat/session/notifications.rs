@@ -3,12 +3,26 @@
 //! updates, finished verdicts, questions, errors, `::wizz` calls, and
 //! permission clears as mobile push.
 
-use sheprd_chat_protocol::{Change, Transcript};
+use sheprd_chat_protocol::{Change, PermissionId, Transcript};
 use sheprd_remote_control::push::{Chat, Notification, Privacy, TurnPull, decide};
 use std::collections::VecDeque;
+use uuid::Uuid;
 
 /// Bounded per-session queue of unread notification decisions.
 const MAX_PENDING: usize = 32;
+
+/// One decision emitted by a live or catch-up chat `Change`.
+#[derive(Clone, Debug)]
+pub(crate) enum Event {
+    Notify(Notification),
+    /// Clears only the banner/card matching `(epoch, permission)` so a
+    /// reconnecting window replaying an older resolution never hides a newer
+    /// pending approval shown by another window.
+    ClearPermission {
+        epoch: Uuid,
+        permission: PermissionId,
+    },
+}
 
 /// Identifying labels for a chat session, refreshed by the window as workspace
 /// and tab metadata arrive.
@@ -25,7 +39,7 @@ pub(crate) struct Context {
 pub(super) struct Tracker {
     context: Context,
     turn_pull: TurnPull,
-    pending: VecDeque<Notification>,
+    pending: VecDeque<Event>,
 }
 
 impl Tracker {
@@ -43,13 +57,15 @@ impl Tracker {
     /// Evaluates one `change` against the transcript `before` applying it.
     /// Always steps `TurnPull` so running-turn PR state stays accurate across
     /// reconnect catch-up, while emitting new notifications only once `live` is
-    /// true (`CatchUp::Current`). Silent clears (`PermissionResolved`) still
-    /// pass through during catch-up so already-shown approval banners dismiss.
+    /// true (`CatchUp::Current`). Silent clears (`PermissionResolved`) carry
+    /// their exact `(epoch, permission)` identity so they pass through during
+    /// catch-up without hiding a newer approval shown in another window.
     pub(super) fn observe(
         &mut self,
         agent: &str,
         before: &Transcript,
         change: &Change,
+        epoch: Uuid,
         live: bool,
     ) {
         let pr = self.turn_pull.step(change);
@@ -69,17 +85,27 @@ impl Tracker {
         let Some(notification) = decide(&chat, before, change, Privacy::Excerpt) else {
             return;
         };
-        if !live && !notification.clear {
-            return;
-        }
-        let notification = notification.with_pr(pr);
+        let event = if notification.clear {
+            let Change::PermissionResolved { id } = change else {
+                return;
+            };
+            Event::ClearPermission {
+                epoch,
+                permission: *id,
+            }
+        } else {
+            if !live {
+                return;
+            }
+            Event::Notify(notification.with_pr(pr))
+        };
         if self.pending.len() >= MAX_PENDING {
             self.pending.pop_front();
         }
-        self.pending.push_back(notification);
+        self.pending.push_back(event);
     }
 
-    pub(super) fn take(&mut self) -> Vec<Notification> {
+    pub(super) fn take(&mut self) -> Vec<Event> {
         self.pending.drain(..).collect()
     }
 }

@@ -136,6 +136,7 @@ impl SheprdWindow {
                 wizz: false,
                 target: DesktopAlertTarget::Automation { host: notice.host },
                 request: None,
+                permission_key: None,
                 pr_url: None,
                 next_step: None,
                 at: std::time::SystemTime::now(),

@@ -5,7 +5,7 @@
 
 pub(super) mod first_prompt;
 mod idle;
-mod notifications;
+pub(crate) mod notifications;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -603,7 +603,7 @@ impl Session {
     }
 
     /// Drains live notification decisions queued since the last poll.
-    pub(crate) fn take_notifications(&mut self) -> Vec<sheprd_remote_control::push::Notification> {
+    pub(crate) fn take_notifications(&mut self) -> Vec<notifications::Event> {
         self.notify.take()
     }
 
@@ -767,6 +767,7 @@ impl Session {
                         &self.agent,
                         &self.transcript,
                         &change,
+                        cursor.epoch,
                         self.catch_up.current(),
                     );
                     if let Change::Truncate { before } = &change {

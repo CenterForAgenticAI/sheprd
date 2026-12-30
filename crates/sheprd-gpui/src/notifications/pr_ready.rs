@@ -135,6 +135,7 @@ impl SheprdWindow {
                         workspace_id,
                     },
                     request: None,
+                    permission_key: None,
                     pr_url: Some(url),
                     next_step: None,
                     at: SystemTime::now(),

@@ -58,6 +58,9 @@ struct Posted {
     target: Target,
     /// The request its buttons answer, until one of them is pressed.
     request: Option<answers::Request>,
+    /// Exact `(epoch, permission_id)` for permission/question banners, so a
+    /// replayed resolution only dismisses its matching request.
+    permission_key: Option<crate::notifications::desktop::PermissionKey>,
     /// Pull request URL opened by the `Open PR` banner button.
     pr_url: Option<String>,
     at: Instant,
@@ -401,6 +404,7 @@ pub(crate) fn post_desktop_alert(
         window: handle,
         target: Target::Desktop(Box::new(alert.target)),
         request: alert.request,
+        permission_key: alert.permission_key,
         pr_url: alert.pr_url,
         at: now,
         #[cfg(target_os = "linux")]
@@ -411,9 +415,26 @@ pub(crate) fn post_desktop_alert(
     deliver(notification, cx);
 }
 
-/// Withdraws one posted OS notification by `tag` (e.g., when a permission is
-/// answered in desktop, mobile, or CLI).
-pub(crate) fn dismiss_tag(tag: &str, cx: &mut App) {
+/// Withdraws the posted OS notification for `tag` only if it matches `key`
+/// (`(epoch, permission_id)`), so a reconnecting window replaying an older
+/// resolution never dismisses a newer approval shown by another window.
+pub(crate) fn dismiss_permission(
+    tag: &str,
+    key: crate::notifications::desktop::PermissionKey,
+    cx: &mut App,
+) {
+    if !cx
+        .try_global::<Registry>()
+        .and_then(|registry| registry.find(tag))
+        .is_some_and(|posted| posted.permission_key == Some(key))
+    {
+        return;
+    }
+    dismiss_tag(tag, cx);
+}
+
+/// Withdraws one posted OS notification by `tag`.
+fn dismiss_tag(tag: &str, cx: &mut App) {
     if !cx.has_global::<Registry>() {
         return;
     }
@@ -595,6 +616,7 @@ impl SheprdWindow {
                 id,
             },
             request: None,
+            permission_key: None,
             pr_url: None,
             at: now,
             #[cfg(target_os = "linux")]

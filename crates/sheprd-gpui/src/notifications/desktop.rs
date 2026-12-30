@@ -65,6 +65,9 @@ impl DesktopAlertKind {
 /// Maximum delayed chat alerts buffered awaiting `delay_seconds`.
 const MAX_DELAYED_CHAT: usize = 32;
 
+/// Exact session epoch + permission id identifying one approval/question alert.
+pub(crate) type PermissionKey = (uuid::Uuid, sheprd_chat_protocol::PermissionId);
+
 /// One chat alert held for the configured `delay_seconds` before re-checking
 /// whether it still applies (still pending / not muted / not focused).
 #[derive(Clone, Debug)]
@@ -120,6 +123,10 @@ pub(crate) struct DesktopAlert {
     pub(crate) target: DesktopAlertTarget,
     /// Live permission or question request that inline / OS buttons can answer.
     pub(crate) request: Option<AnswerRequest>,
+    /// Exact `(epoch, permission_id)` for permission/question alerts (even when
+    /// no answer buttons are offered), so a replayed resolution only dismisses
+    /// its matching request.
+    pub(crate) permission_key: Option<PermissionKey>,
     /// Pull request URL associated with this alert (for Open PR action).
     pub(crate) pr_url: Option<String>,
     /// Primary `::next` quick-send message resolved against text shortcuts (in-app cards).
@@ -317,6 +324,30 @@ impl DesktopAlerts {
         removed
     }
 
+    /// Dismisses only the active card or delayed alert for `tag` whose
+    /// `permission_key` matches `(epoch, permission)`.
+    pub(crate) fn dismiss_permission(&mut self, tag: &str, key: PermissionKey) -> bool {
+        let before_active = self.active.len();
+        let hovered = self.hovered;
+        self.active.retain(|alert| {
+            let matches = alert.tag == tag && alert.permission_key == Some(key);
+            if matches && hovered == Some(alert.id) {
+                self.hovered = None;
+            }
+            !matches
+        });
+        let before_delayed = self.delayed_chat.len();
+        self.delayed_chat
+            .retain(|item| !(item.alert.tag == tag && item.alert.permission_key == Some(key)));
+        let removed =
+            self.active.len() != before_active || self.delayed_chat.len() != before_delayed;
+        if removed {
+            self.revision = self.revision.saturating_add(1);
+        }
+        removed
+    }
+
+    #[cfg(test)]
     pub(crate) fn dismiss_tag(&mut self, tag: &str) -> bool {
         let before_active = self.active.len();
         let hovered = self.hovered;

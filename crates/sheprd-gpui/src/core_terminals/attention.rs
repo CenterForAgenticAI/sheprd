@@ -460,6 +460,7 @@ impl SheprdWindow {
                 terminal: terminal.clone(),
             },
             request: None,
+            permission_key: None,
             pr_url: None,
             next_step: None,
             at: std::time::SystemTime::now(),

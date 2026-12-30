@@ -23,6 +23,7 @@ fn sample_alert(tag: &str, kind: DesktopAlertKind, title: &str, now: Instant) ->
             host: "framework".to_owned(),
         },
         request: None,
+        permission_key: None,
         pr_url: None,
         next_step: None,
         at: SystemTime::now(),
@@ -270,23 +271,26 @@ fn live_session_changes_emit_pr_watch_permission_clear_error_and_wizz() {
             },
         },
     );
-    let notes = session.take_notifications();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].kind, Kind::TurnEnded);
-    assert_eq!(notes[0].title, "tinyASR");
-    assert!(notes[0].wizz);
-    assert_eq!(notes[0].urgency, Urgency::High);
+    let events = session.take_notifications();
+    assert_eq!(events.len(), 1);
+    let crate::chat::session::notifications::Event::Notify(note) = &events[0] else {
+        panic!("expected Notify event");
+    };
+    assert_eq!(note.kind, Kind::TurnEnded);
+    assert_eq!(note.title, "tinyASR");
+    assert!(note.wizz);
+    assert_eq!(note.urgency, Urgency::High);
     assert_eq!(
-        notes[0].body,
+        note.body,
         "#908 · New comment from Greptile\nGreptile's comment on #908 is a security review."
     );
     assert_eq!(
-        notes[0].pr.as_deref(),
+        note.pr.as_deref(),
         Some("https://github.com/sheprd-labs/tinyASR/pull/908")
     );
-    assert_eq!(notes[0].next, vec!["Address review comments"]);
+    assert_eq!(note.next, vec!["Address review comments"]);
 
-    // 2) PermissionAsked -> Question, PermissionResolved -> clear: true.
+    // 2) PermissionAsked -> Question, PermissionResolved -> ClearPermission(epoch, perm_id).
     let perm_id = PermissionId(42);
     push_change(
         &mut session,
@@ -305,15 +309,24 @@ fn live_session_changes_emit_pr_watch_permission_clear_error_and_wizz() {
             },
         },
     );
-    let notes = session.take_notifications();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].kind, Kind::Question);
-    assert!(!notes[0].clear);
+    let events = session.take_notifications();
+    assert_eq!(events.len(), 1);
+    let crate::chat::session::notifications::Event::Notify(note) = &events[0] else {
+        panic!("expected Notify event");
+    };
+    assert_eq!(note.kind, Kind::Question);
+    assert!(!note.clear);
 
     push_change(&mut session, Change::PermissionResolved { id: perm_id });
-    let notes = session.take_notifications();
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0].clear);
+    let events = session.take_notifications();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        events[0],
+        crate::chat::session::notifications::Event::ClearPermission {
+            epoch: e,
+            permission: p
+        } if e == epoch && p == perm_id
+    ));
 
     // 3) Error notice -> Kind::Error.
     push_change(
@@ -330,9 +343,12 @@ fn live_session_changes_emit_pr_watch_permission_clear_error_and_wizz() {
             },
         },
     );
-    let notes = session.take_notifications();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].kind, Kind::Error);
+    let events = session.take_notifications();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        &events[0],
+        crate::chat::session::notifications::Event::Notify(note) if note.kind == Kind::Error
+    ));
     assert_eq!(session.transcript().status, Status::Starting);
 }
 
@@ -502,17 +518,47 @@ fn reconnect_catch_up_replays_emit_no_notifications_but_keep_turn_pull() {
         })
         .unwrap();
     assert!(session.take_notifications().is_empty());
-    // Replayed PermissionResolved during catch-up MUST still emit a clear so
-    // an already-delivered approval banner is dismissed.
+    // Replayed PermissionResolved during catch-up MUST still emit a scoped
+    // ClearPermission so an already-delivered approval banner is dismissed
+    // without touching any newer approval shown by another window.
     session
         .receive(ServerMessage::Change {
             cursor: Cursor { epoch, seq: 3 },
             change: Change::PermissionResolved { id: perm_id },
         })
         .unwrap();
-    let notes = session.take_notifications();
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0].clear);
+    let events = session.take_notifications();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        events[0],
+        crate::chat::session::notifications::Event::ClearPermission {
+            epoch: e,
+            permission: p
+        } if e == epoch && p == perm_id
+    ));
+}
+
+#[test]
+fn dismiss_permission_leaves_newer_approval_for_same_chat_intact() {
+    let mut store = DesktopAlerts::default();
+    let now = Instant::now();
+    let epoch = Uuid::new_v4();
+    let perm_a = PermissionId(1);
+    let perm_b = PermissionId(2);
+    let mut alert_b = sample_alert(
+        "chat:local:pane-1",
+        DesktopAlertKind::Question,
+        "Approve B",
+        now,
+    );
+    alert_b.permission_key = Some((epoch, perm_b));
+    store.push_active(alert_b, now);
+    // Replaying resolution of older permission A must NOT dismiss B.
+    assert!(!store.dismiss_permission("chat:local:pane-1", (epoch, perm_a)));
+    assert_eq!(store.active_len(), 1);
+    // Resolving B with the matching epoch DOES dismiss B.
+    assert!(store.dismiss_permission("chat:local:pane-1", (epoch, perm_b)));
+    assert_eq!(store.active_len(), 0);
 }
 
 #[test]
