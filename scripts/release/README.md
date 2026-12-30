@@ -168,9 +168,9 @@ and reuses `Sheprd.app`'s `SheprdVM.app` and `sheprd-machine-broker` without
 duplicating either binary; it is signed with hardened runtime and no entitlements.
 `Contents/Helpers/SheprdHostSharing.app` holds the app that shares this Mac with
 agents its owner allows (`macos/sheprd-host-sharing`, built by
-`build-host-sharing.sh`). It runs the bundle's `sheprd-machine-broker`, and only when that is signed by the
-same team under the identifier `sheprd-machine-broker`. It is signed the same way, and is the
-one that asks for Screen Recording and Accessibility.
+`build-host-sharing.sh`). It runs the bundle's `sheprd-machine-broker`, which
+macOS refuses to start (14.4 or later) unless the same team signed it under the identifier
+`sheprd-machine-broker`. It is signed the same way, and is the one that asks for Screen Recording and Accessibility.
 The signing script checks the links and signs each helper once without the
 app's entitlements, then `sheprd`, then the bundle, all with hardened runtime and secure
 timestamps. The zipped app must receive JSON status `Accepted`, then the app is

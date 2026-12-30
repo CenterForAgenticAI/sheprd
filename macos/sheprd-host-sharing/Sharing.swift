@@ -29,6 +29,8 @@ final class Sharing: ObservableObject {
             for grant in grants { policy.add(grant) }
             loaded = true
             status = "Sharing is off"
+        } catch let refused as BrokerRefused {
+            if issuer === source { status = refused.reason }
         } catch {
             if issuer === source { status = "Could not read saved keys. Sharing is off." }
         }
@@ -87,7 +89,7 @@ final class Sharing: ObservableObject {
     }
     private var issuer = Issuer()
     private let openedWith = Bundled.stamp(of: Bundled.broker(for: Bundle.main.bundleURL))
-    private var process: BrokerProcess?
+    private var process: Process?
     private var lastFrame: (Principal, Geometry)?
     private var cancellation = InputGate()
     private var monitors: [Any] = []
@@ -290,11 +292,11 @@ final class Sharing: ObservableObject {
         }
     }
 
-    private func closed(_ child: BrokerProcess) {
+    private func closed(_ child: Process) {
         if child === process { stop("Host endpoint closed") }
     }
 
-    private func handle(_ request: [String: Any], child: BrokerProcess) async -> [String: Any]? {
+    private func handle(_ request: [String: Any], child: Process) async -> [String: Any]? {
         guard process === child else { return nil }
         if request["ready"] as? Bool == true {
             guard unlocked() else { stop("Unlock this Mac before sharing"); return nil }

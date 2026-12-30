@@ -11,11 +11,11 @@ struct PairedPhone: Decodable, Identifiable {
 struct PhoneLink {
     let device: String
     let epoch = UUID()
-    let child: BrokerProcess
+    let child: Process
     let input = Pipe()
     let output = Pipe()
 
-    init(device: String, child: BrokerProcess) throws {
+    init(device: String, child: Process) throws {
         self.device = device
         self.child = child
         child.standardInput = input

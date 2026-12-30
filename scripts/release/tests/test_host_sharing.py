@@ -30,7 +30,7 @@ class HostSharingTests(unittest.TestCase):
 
     def test_the_broker_runs_only_when_trusted_and_without_the_apps_permissions(self):
         with tempfile.TemporaryDirectory() as folder:
-            for test, sources in {"BrokerTest": ["Broker"], "PhonePipeTest": ["Broker", "Phone"]}.items():
+            for test, sources in {"BrokerTest": ["Broker"], "PhonePipeTest": ["Phone"]}.items():
                 with self.subTest(test=test):
                     binary = Path(folder) / test
                     files = [SOURCE / f"{name}.swift" for name in (*sources, f"tests/{test}")]

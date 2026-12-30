@@ -888,8 +888,8 @@ after a rebuild. It has its own ID, so its permissions and saved keys, in
 from the installed app's.
 
 The app starts its broker without its own Screen Recording and Accessibility
-permissions. An installed copy also refuses a broker that Sheprd's own
-certificate did not sign. A development build has no certificate, so it runs
+permissions. An installed copy also has macOS refuse a broker that Sheprd's own
+certificate did not sign, which needs macOS 14.4 or later. A development build has no certificate, so it runs
 whichever broker it was built with.
 
 ```sh
@@ -1027,7 +1027,7 @@ xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{AppRules,AppWindows,te
 "$testdir/read-window"
 xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/sheprd-host-sharing/{Takeover,tests/InputStop}.swift -o "$testdir/input-stop"
 "$testdir/input-stop"
-xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{Broker,Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
+xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
 "$testdir/pipe"
 xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{Broker,tests/BrokerTest}.swift -o "$testdir/broker"
 "$testdir/broker"
