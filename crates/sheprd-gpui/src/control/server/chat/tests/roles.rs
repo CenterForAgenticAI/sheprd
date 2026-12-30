@@ -86,3 +86,26 @@ fn turned_off_a_role_can_be_ended_but_not_picked(cx: &mut gpui::TestAppContext) 
         ));
     });
 }
+
+#[gpui::test]
+fn an_explicit_role_id_can_select_an_existing_none_file(cx: &mut gpui::TestAppContext) {
+    let cx = attach(true, Some(Roles::default()), cx);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("none.md"),
+        "---\nname: None\n---\nReview the docs.",
+    )
+    .unwrap();
+    cx.cx.update(|cx| {
+        crate::roles::Store::install_at(dir.path().into(), cx);
+        for (wanted, expected) in [("id:none", Some("none")), ("none", None)] {
+            let Response::Chat {
+                reply: Reply::Roles { current, .. },
+            } = serve(request(Some(wanted)), cx)
+            else {
+                panic!("expected a role response");
+            };
+            assert_eq!(current.as_deref(), expected);
+        }
+    });
+}

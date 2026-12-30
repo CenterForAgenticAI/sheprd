@@ -86,7 +86,7 @@ impl Roles {
     }
 
     /// An id for a new role called `name`, which none has yet.
-    pub fn new_id(&self, name: &str) -> String {
+    fn new_id(&self, name: &str) -> String {
         let mut id = String::new();
         for c in name.chars().flat_map(char::to_lowercase) {
             if c.is_ascii_alphanumeric() {
@@ -102,7 +102,10 @@ impl Roles {
             id => id,
         };
         let taken = |id: &str| {
-            self.get(id).is_some() || self.broken.iter().any(|name| stem(name) == Some(id))
+            // "sheprd chat role none" ends the current role.
+            id == "none"
+                || self.get(id).is_some()
+                || self.broken.iter().any(|name| stem(name) == Some(id))
         };
         if !taken(id) {
             return id.to_owned();
@@ -177,19 +180,46 @@ pub fn list(dir: &Path) -> Roles {
     Roles { roles, broken }
 }
 
-/// Writes `brief` to its file in `dir`, whole or not at all.
-pub fn save(dir: &Path, brief: &RoleBrief) -> Result<(), Error> {
+/// Assign a fresh id on disk. Even another process creating a role after
+/// the directory was read cannot have its file replaced by this save.
+pub fn create(dir: &Path, brief: &RoleBrief) -> Result<(), Error> {
+    let mut file = prepare(dir, brief)?;
+    let mut known = list(dir);
+    if known.roles.len() >= MAX_ROLES {
+        return Err(Error::Full);
+    }
+    for _ in 0..MAX_ROLES {
+        let id = known.new_id(&brief.role.name);
+        match file.persist_noclobber(path(dir, &id)) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                file = error.file;
+                known.broken.push(format!("{id}.md"));
+            }
+            Err(error) => return Err(error.error.into()),
+        }
+    }
+    Err(Error::Full)
+}
+
+fn prepare(dir: &Path, brief: &RoleBrief) -> Result<tempfile::NamedTempFile, Error> {
     if !brief.is_valid() {
         return Err(Error::Invalid);
-    }
-    let known = list(dir);
-    if known.get(&brief.role.id).is_none() && known.roles.len() >= MAX_ROLES {
-        return Err(Error::Full);
     }
     config_migration::create_config_dir(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(write(brief).as_bytes())?;
     file.as_file().sync_data()?;
+    Ok(file)
+}
+
+/// Writes `brief` to its file in `dir`, whole or not at all.
+pub fn save(dir: &Path, brief: &RoleBrief) -> Result<(), Error> {
+    let file = prepare(dir, brief)?;
+    let known = list(dir);
+    if known.get(&brief.role.id).is_none() && known.roles.len() >= MAX_ROLES {
+        return Err(Error::Full);
+    }
     file.persist(path(dir, &brief.role.id))
         .map_err(|error| error.error)?;
     Ok(())

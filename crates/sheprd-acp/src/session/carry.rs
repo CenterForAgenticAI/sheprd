@@ -4,7 +4,7 @@
 
 use sheprd_chat_protocol::{ConfigOption, OptionKind, OptionValue, Rejection, Setting, Status};
 
-use super::{Session, Update};
+use super::{Pending, Session, Update};
 
 impl<R: FnMut(Update)> Session<R> {
     /// Sends the next carried setting: one at a time, each after the agent
@@ -14,7 +14,14 @@ impl<R: FnMut(Update)> Session<R> {
     /// and the mode come last. Session startup already filtered inherited settings.
     /// Once none is left, the prompts queued meanwhile go.
     pub(super) fn carry_next(&mut self) {
-        while let Some(settings) = self.config.settings.as_mut() {
+        if !self.ready || self.setting_pending() {
+            return;
+        }
+        loop {
+            self.carry_deferred();
+            let Some(settings) = self.config.settings.as_mut() else {
+                return;
+            };
             if !settings.options.is_empty() {
                 let Setting { id, value } = settings.options.remove(0);
                 let has = self
@@ -82,9 +89,20 @@ impl<R: FnMut(Update)> Session<R> {
             } else {
                 self.remember_carried();
             }
-            self.status(Status::Idle);
+            if self.transcript.status == Status::Starting {
+                self.status(Status::Idle);
+            }
             self.next_queued();
         }
+    }
+
+    pub(super) fn setting_pending(&self) -> bool {
+        self.pending.values().any(|pending| {
+            matches!(
+                pending,
+                Pending::SetMode(_) | Pending::SetOption | Pending::SetModel(_)
+            )
+        })
     }
 
     /// Whether carried settings are still being set: prompts wait for

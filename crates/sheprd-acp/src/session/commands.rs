@@ -129,12 +129,7 @@ impl<R: FnMut(Update)> Session<R> {
                     sheprd_chat_protocol::automation::chat_key(&endpoint, &self.transcript);
                 if binding.as_deref() != Some(key.as_str())
                     || self.pending_switch.is_some()
-                    || self.pending.values().any(|p| {
-                        matches!(
-                            p,
-                            Pending::SetMode(_) | Pending::SetOption | Pending::SetModel(_)
-                        )
-                    })
+                    || self.setting_pending()
                     || self.transcript.auth.is_some()
                     || !self.ready
                     || self.carrying()
@@ -203,7 +198,7 @@ impl<R: FnMut(Update)> Session<R> {
                 answers,
                 permission,
             } => self.answer_question(permission, answers),
-            Command::SetMode { id } => self.set_mode(id),
+            Command::SetMode { id } => self.pick_mode(id),
             Command::SetOption { id, value } => self.pick_option(id, &value),
             Command::EditQueued {
                 id: target,

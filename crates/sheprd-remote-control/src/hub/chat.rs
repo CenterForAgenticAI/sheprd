@@ -616,6 +616,7 @@ impl Chat {
             lazy_media: false,
             viewed: true,
             reports: true,
+            roles: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())

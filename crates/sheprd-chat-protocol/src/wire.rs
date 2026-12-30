@@ -131,6 +131,10 @@ pub enum ClientMessage {
         /// send one finished push once every worker has reported.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reports: bool,
+        /// Send role snapshots and updates even at an earlier revision.
+        /// The remote daemon negotiates support with each phone separately.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        roles: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.

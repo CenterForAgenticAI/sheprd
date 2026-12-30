@@ -86,6 +86,26 @@ fn names_cannot_leave_the_directory_or_break_the_settings() {
 }
 
 #[test]
+fn creating_from_a_stale_draft_keeps_existing_files_and_reserves_none() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let draft = own("writer", "Writer");
+    let original = own("writer", "Earlier writer");
+    save(dir, &original).unwrap();
+    fs::write(dir.join("writer-2.md"), "unfinished").unwrap();
+    create(dir, &draft).unwrap();
+    create(dir, &own("new", "None")).unwrap();
+    let roles = list(dir);
+    assert_eq!(roles.get("writer").unwrap().brief, original);
+    assert_eq!(
+        roles.get("writer-3").unwrap().brief,
+        own("writer-3", "Writer")
+    );
+    assert_eq!(roles.broken, ["writer-2.md"]);
+    assert_eq!(roles.get("none-2").unwrap().brief, own("none-2", "None"));
+}
+
+#[test]
 fn a_new_role_gets_an_id_of_its_own() {
     let roles = Roles {
         roles: builtins(),
@@ -110,4 +130,29 @@ fn a_role_is_found_by_id_or_name() {
         );
     }
     assert_eq!(roles.find("nobody"), None);
+}
+
+#[test]
+fn concurrent_creations_each_keep_their_own_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        let (barrier, dir) = (&barrier, &dir);
+        for number in 0..4 {
+            scope.spawn(move || {
+                let mut draft = own("new", "Writer");
+                draft.instructions = number.to_string();
+                barrier.wait();
+                create(dir.path(), &draft).unwrap();
+            });
+        }
+    });
+    let mut instructions: Vec<_> = list(dir.path())
+        .roles
+        .into_iter()
+        .filter(|role| !role.builtin)
+        .map(|role| role.brief.instructions)
+        .collect();
+    instructions.sort();
+    assert_eq!(instructions, ["0", "1", "2", "3"]);
 }

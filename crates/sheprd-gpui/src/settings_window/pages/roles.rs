@@ -43,12 +43,12 @@ struct Editing {
 }
 
 impl Editing {
-    /// The role as written; its id is empty while it has none.
+    /// Use a valid placeholder until creation assigns an id on disk.
     fn brief(&self, cx: &App) -> RoleBrief {
         let model = self.model.read(cx).text().trim().to_owned();
         RoleBrief {
             role: Role {
-                id: self.id.clone().unwrap_or_default(),
+                id: self.id.clone().unwrap_or_else(|| "new".into()),
                 name: self.name.read(cx).text().trim().to_owned(),
                 icon: self.icon,
                 color: self.color,
@@ -171,16 +171,18 @@ impl SettingsWindow {
         let Some(editing) = &self.roles.editing else {
             return;
         };
-        let mut brief = editing.brief(cx);
-        if brief.role.id.is_empty() {
-            brief.role.id = Store::current(cx).new_id(&brief.role.name);
-        }
+        let brief = editing.brief(cx);
         if !brief.is_valid() {
             return;
         }
-        let saved = brief.clone();
-        let save = Store::change(move |dir| roles::save(dir, &saved), cx);
-        self.finish_role_change(save, Some(brief), cx);
+        if editing.id.is_none() {
+            let save = Store::change(move |dir| roles::create(dir, &brief), cx);
+            self.finish_role_change(save, None, cx);
+        } else {
+            let saved = brief.clone();
+            let save = Store::change(move |dir| roles::save(dir, &saved), cx);
+            self.finish_role_change(save, Some(brief), cx);
+        }
         window.focus(&self.focus, cx);
     }
 
@@ -473,11 +475,8 @@ impl SettingsWindow {
     /// color.
     fn role_form(&self, editing: &Editing, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let mut brief = editing.brief(cx);
+        let brief = editing.brief(cx);
         let blank = brief.role.name.is_empty() || brief.instructions.is_empty();
-        if brief.role.id.is_empty() {
-            brief.role.id = "new".into();
-        }
         let ready = brief.is_valid();
         let label = |text: String| {
             div()

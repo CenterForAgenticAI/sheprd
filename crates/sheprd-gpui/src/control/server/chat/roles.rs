@@ -48,9 +48,13 @@ pub(super) fn serve(
                     "Roles are turned off; the person turns them on in Settings > Roles",
                 );
             }
+            let lookup = || match wanted.strip_prefix("id:") {
+                Some(id) => known.get(id),
+                None => known.find(&wanted),
+            };
             let role = if ends {
                 None
-            } else if let Some(kept) = known.find(&wanted) {
+            } else if let Some(kept) = lookup() {
                 Some(RoleBrief {
                     modes: Vec::new(),
                     ..kept.brief.clone()

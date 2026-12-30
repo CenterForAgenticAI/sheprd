@@ -86,6 +86,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// An explicit choice replaces a temporary role choice, even when the
     /// person returns to the same model later.
     pub(super) fn pick_option(&mut self, id: String, value: &OptionValue) -> Result<(), Rejection> {
+        if self.ready && self.carrying() {
+            return self.defer_option(id, value.clone());
+        }
         let explicit_model = self
             .picks
             .role_model

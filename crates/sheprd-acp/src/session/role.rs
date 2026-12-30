@@ -39,17 +39,18 @@ impl<R: FnMut(Update)> Session<R> {
             .and_then(|roles| roles.current())
             .is_some_and(|current| current.id == role.role.id)
         {
-            self.set_role(Some(role))
+            self.select_role(Some(&role))
         } else {
             Ok(())
         }
     }
 
-    pub(super) fn set_role(&mut self, role: Option<RoleBrief>) -> Result<(), Rejection> {
+    /// Refreshing a saved role changes its badge and instructions only.
+    fn select_role(&mut self, role: Option<&RoleBrief>) -> Result<(), Rejection> {
         if self.transcript.read_only {
             return Err(Rejection::NotReady);
         }
-        if role.as_ref().is_some_and(|role| !role.is_valid()) {
+        if role.is_some_and(|role| !role.is_valid()) {
             return Err(Rejection::InvalidRole);
         }
         let mut roles = self.transcript.roles.clone().unwrap_or_default();
@@ -58,13 +59,18 @@ impl<R: FnMut(Update)> Session<R> {
         if self.picks.role_pending {
             roles.stretches.pop();
         }
-        let selected = role.as_ref().map(|brief| &brief.role);
+        let selected = role.map(|brief| &brief.role);
         self.picks.role_pending = roles.current() != selected;
         roles.switch(selected.cloned(), self.transcript.last_entry_id());
-        self.context.act_as(role.as_ref());
+        self.context.act_as(role);
         if self.transcript.roles.as_ref() != Some(&roles) {
             self.emit(Change::Roles { roles });
         }
+        Ok(())
+    }
+
+    pub(super) fn set_role(&mut self, role: Option<RoleBrief>) -> Result<(), Rejection> {
+        self.select_role(role.as_ref())?;
         // The settings a role asks for are its wish, not its condition: an
         // agent that does not offer one still takes the role.
         self.deferred
@@ -72,34 +78,44 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(role) = role
             && (role.model.is_some() || !role.modes.is_empty())
         {
+            self.deferred.push(Deferred::Role {
+                model: role.model,
+                modes: role.modes,
+            });
             if self.ready {
-                self.apply_role_choices(role.model.as_deref(), &role.modes, None);
-            } else {
-                // Resolve names against the live session, not cached choices.
-                self.deferred.push(Deferred::Role {
-                    model: role.model,
-                    modes: role.modes,
-                });
+                // Wait for any earlier setting to settle before comparing
+                // this choice to the current value or releasing a prompt.
+                self.config.settings.get_or_insert_default();
+                self.carry_next();
             }
         }
         Ok(())
     }
 
-    /// A continued conversation was read back: the roles its notes tell of
-    /// show again, unless the person picked one meanwhile.
+    /// Rebuild historical boundaries first. A choice made during loading
+    /// applies only after the last restored entry.
     pub(super) fn restore_roles(&mut self) {
-        if self.context.role_picked() || self.transcript.roles.is_none() {
+        if self.transcript.roles.is_none() {
             return;
         }
         let before = self
             .checkpoint
             .as_ref()
             .and_then(|checkpoint| checkpoint.role_before());
-        let (roles, block) = crate::context::roles(&self.transcript.entries, before);
+        let (mut roles, block) = crate::context::roles(&self.transcript.entries, before);
         if let Some(block) = block {
             self.context.restore_role(block);
         }
-        if !roles.stretches.is_empty() && self.transcript.roles.as_ref() != Some(&roles) {
+        if self.context.role_picked() {
+            let selected = self
+                .transcript
+                .roles
+                .as_ref()
+                .and_then(|roles| roles.current());
+            self.picks.role_pending = roles.current() != selected;
+            roles.switch(selected.cloned(), self.transcript.last_entry_id());
+        }
+        if self.transcript.roles.as_ref() != Some(&roles) {
             self.emit(Change::Roles { roles });
         }
     }
@@ -153,29 +169,22 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit(Change::Roles { roles: updated });
     }
 
-    /// At startup, merge these choices into the ordered settings queue,
-    /// which waits for replies before dispatching the first prompt.
+    /// Merge these choices into the same ordered queue as startup settings.
     pub(super) fn apply_role_choices(
         &mut self,
         model: Option<&str>,
         modes: &[String],
-        mut carried: Option<&mut Settings>,
+        settings: &mut Settings,
     ) {
-        if let Some((id, choice, current)) =
-            model.and_then(|name| self.offered(OptionCategory::Model, name))
-            && (!current || carried.is_some())
+        if let Some((id, choice)) = model.and_then(|name| self.offered(OptionCategory::Model, name))
         {
             let setting = Setting {
                 id,
                 value: OptionValue::Choice { id: choice },
             };
             self.picks.role_model = Some(setting.clone());
-            if let Some(settings) = carried.as_deref_mut() {
-                settings.options.retain(|other| other.id != setting.id);
-                settings.options.insert(0, setting);
-            } else {
-                let _ = self.set_option(setting.id, &setting.value);
-            }
+            settings.options.retain(|other| other.id != setting.id);
+            settings.options.insert(0, setting);
         }
         for name in modes {
             if let Some(available) = &self.transcript.modes
@@ -183,21 +192,13 @@ impl<R: FnMut(Update)> Session<R> {
                     mode.id.eq_ignore_ascii_case(name) || mode.name.eq_ignore_ascii_case(name)
                 })
             {
-                if let Some(settings) = carried {
-                    settings.mode = Some(mode.id.clone());
-                } else if mode.id != available.current {
-                    let _ = self.set_mode(mode.id.clone());
-                }
+                settings.mode = Some(mode.id.clone());
                 return;
             }
-            if let Some((id, choice, current)) = self.offered(OptionCategory::Mode, name) {
+            if let Some((id, choice)) = self.offered(OptionCategory::Mode, name) {
                 let value = OptionValue::Choice { id: choice };
-                if let Some(settings) = carried {
-                    settings.options.retain(|other| other.id != id);
-                    settings.options.push(Setting { id, value });
-                } else if !current {
-                    let _ = self.set_option(id, &value);
-                }
+                settings.options.retain(|other| other.id != id);
+                settings.options.push(Setting { id, value });
                 return;
             }
         }
@@ -205,10 +206,10 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The setting of `category` and its choice called `wanted`, by id or
     /// name, or else the first whose name holds it, as `fable` names
-    /// `Fable 5.2`; and whether it is set already.
-    fn offered(&self, category: OptionCategory, wanted: &str) -> Option<(String, String, bool)> {
+    /// `Fable 5.2`.
+    fn offered(&self, category: OptionCategory, wanted: &str) -> Option<(String, String)> {
         let option = self.transcript.option(category)?;
-        let OptionKind::Select { choices, current } = &option.kind else {
+        let OptionKind::Select { choices, .. } = &option.kind else {
             return None;
         };
         let wanted = wanted.trim().to_lowercase();
@@ -223,6 +224,6 @@ impl<R: FnMut(Update)> Session<R> {
                     .filter(|_| !wanted.is_empty() && category == OptionCategory::Model)
                     .find(|choice| choice.name.to_lowercase().contains(&wanted))
             })?;
-        Some((option.id.clone(), choice.id.clone(), choice.id == *current))
+        Some((option.id.clone(), choice.id.clone()))
     }
 }

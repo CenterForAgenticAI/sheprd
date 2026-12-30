@@ -380,7 +380,11 @@ impl<R: FnMut(Update)> Session<R> {
             self.open_history(&id.0, loaded);
         }
         if loaded && !waking {
-            self.restore_roles();
+            if self.thread.replaying() {
+                self.context.resumed_agent();
+            } else {
+                self.restore_roles();
+            }
             self.thread.seed(&self.transcript.entries);
             if let Some(prompt) = self.thread.first_prompt().map(str::to_owned) {
                 self.keep_started(&prompt);

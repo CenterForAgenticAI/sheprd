@@ -32,7 +32,8 @@ pub(super) fn format(reply: &Reply) -> crate::Result<Output> {
     lines.extend(roles.iter().map(|role| {
         let chosen = current.as_ref() == Some(&role.id);
         let name = safe_text(&role.name, 80);
-        format!("{} {}  {name}", mark(chosen), role.id)
+        let prefix = if role.id == NO_ROLE { "id:" } else { "" };
+        format!("{} {prefix}{}  {name}", mark(chosen), role.id)
     }));
     Output::data(lines.join("\n"), &json)
 }
@@ -55,6 +56,15 @@ mod tests {
                 edited: false,
             }],
         }
+    }
+
+    #[test]
+    fn an_existing_none_file_has_a_selectable_id() {
+        let mut list = reply(Some(NO_ROLE), false);
+        if let Reply::Roles { roles, .. } = &mut list {
+            roles[0].id = NO_ROLE.into();
+        }
+        assert_eq!(format(&list).unwrap().text, "  none\n* id:none  Reviewer");
     }
 
     #[test]

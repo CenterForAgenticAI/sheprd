@@ -228,7 +228,9 @@ next ordinary prompt. Sheprd sends the instructions again when you switch
 roles, edit the role in Settings, change agents, or when Claude or Pi
 summarizes the conversation. Sheprd does not notice when Codex does.
 
-Saving a role in Settings updates chats using it across desktop windows.
+Saving a role in Settings updates its badge and instructions in chats using it
+across desktop windows. Your current model and permission mode stay in place.
+To apply new defaults, select the role again.
 A disconnected chat gets the edit when it reconnects if it still has that
 role. The role travels with the chat to SSH hosts, whose `sheprd-acp` must be recent
 enough; the button is missing otherwise.

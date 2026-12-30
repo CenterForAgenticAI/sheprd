@@ -406,3 +406,188 @@ fn check_startup_role(config: Config) {
     assert!(!h.transcript().auto_accept);
     assert!(last_note(&h).contains("Look for holes."));
 }
+
+#[test]
+fn a_prompt_waits_for_the_latest_role_mode_even_when_it_looked_current() {
+    let mut h = ready();
+    let mut role = auditor();
+    role.modes = vec!["plan".into()];
+    set(&mut h, Some(role.clone()));
+    let first = h.last_request("session/set_mode");
+    role.modes = vec!["default".into()];
+    set(&mut h, Some(role));
+    h.command(
+        0,
+        Command::Prompt {
+            text: "check".into(),
+            attachments: vec![],
+            origin: None,
+        },
+    );
+    assert!(h.sent().is_empty());
+    assert_eq!(h.transcript().queued.len(), 1);
+    h.respond(first["id"].as_i64().unwrap(), json!({}));
+    let second = h.last_request("session/set_mode");
+    assert_eq!(second["params"]["modeId"], "default");
+    assert_eq!(h.transcript().queued.len(), 1);
+    h.respond(second["id"].as_i64().unwrap(), json!({}));
+    h.last_request("session/prompt");
+    assert_eq!(h.transcript().modes.as_ref().unwrap().current, "default");
+    assert!(h.transcript().queued.is_empty());
+}
+
+#[test]
+fn a_role_edit_keeps_the_persons_mode_and_an_active_turn() {
+    let mut h = ready();
+    let turn = prompt(&mut h, 0, "start");
+    let mut role = auditor();
+    role.modes = vec!["plan".into()];
+    set(&mut h, Some(role.clone()));
+    let request = h.last_request("session/set_mode");
+    h.respond(request["id"].as_i64().unwrap(), json!({}));
+    assert_eq!(h.transcript().status, Status::Working);
+    h.respond(turn, json!({"stopReason":"end_turn"}));
+    h.command(
+        0,
+        Command::SetMode {
+            id: "default".into(),
+        },
+    );
+    let request = h.last_request("session/set_mode");
+    h.respond(request["id"].as_i64().unwrap(), json!({}));
+    role.instructions = "Check the docs.".into();
+    role.role.color = RoleColor::Blue;
+    h.command(
+        0,
+        Command::UpdateRole {
+            role: Box::new(role),
+        },
+    );
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        h.transcript()
+            .roles
+            .as_ref()
+            .unwrap()
+            .current()
+            .unwrap()
+            .color,
+        RoleColor::Blue
+    );
+    prompt(&mut h, 0, "review");
+    assert!(last_note(&h).contains("Check the docs."));
+}
+
+#[test]
+fn a_pick_or_clear_while_loading_follows_the_restored_roles() {
+    for clear in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = checkpoint::started(dir.path(), false);
+        let id = first.last_request("session/new")["id"].as_i64().unwrap();
+        first.respond(id, json!({"sessionId":"s1"}));
+        set(&mut first, Some(auditor()));
+        let turn = prompt(&mut first, 0, "before");
+        first.agent_says("historical reply");
+        first.respond(turn, json!({"stopReason":"end_turn"}));
+        drop(first);
+
+        let mut h = checkpoint::started(dir.path(), true);
+        let id = h.last_request("session/load")["id"].as_i64().unwrap();
+        let mut next = auditor();
+        next.role.id = "editor".into();
+        next.role.name = "Editor".into();
+        next.instructions = "Edit the docs.".into();
+        set(&mut h, (!clear).then_some(next.clone()));
+        h.respond(id, json!({}));
+        let old = h
+            .transcript()
+            .entries
+            .iter()
+            .find(|e| e.kind.text() == Some("historical reply"))
+            .unwrap()
+            .id;
+        assert!(h.session.picks.role_pending);
+        prompt(&mut h, 0, "after");
+        let roles = h.transcript().roles.as_ref().unwrap();
+        assert_eq!(roles.at(old), Some(&auditor().role));
+        assert_eq!(
+            roles.at(h.transcript().last_entry_id().unwrap()),
+            (!clear).then_some(&next.role)
+        );
+        assert!(last_note(&h).contains(if clear {
+            "ended your role"
+        } else {
+            "Edit the docs."
+        }));
+    }
+}
+
+#[test]
+fn a_new_pick_supersedes_the_mode_waiting_for_a_roles_model() {
+    for manual in [false, true] {
+        let mut h = ready();
+        let models = |model: &str| {
+            json!([{
+                "id":"model","name":"Model","category":"model","type":"select",
+                "currentValue":model,"options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]
+            }])
+        };
+        h.update(json!({"sessionUpdate":"config_option_update","configOptions":models("a")}));
+        let mut role = auditor();
+        role.model = Some("b".into());
+        role.modes = vec!["plan".into()];
+        set(&mut h, Some(role));
+        let sent = h.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["method"], "session/set_config_option");
+        if manual {
+            h.command(
+                0,
+                Command::SetMode {
+                    id: "default".into(),
+                },
+            );
+        } else {
+            set(&mut h, None);
+        }
+        assert!(h.sent().is_empty());
+        h.respond(
+            sent[0]["id"].as_i64().unwrap(),
+            json!({"configOptions":models("b")}),
+        );
+        assert!(h.sent().is_empty());
+        assert!(!h.session.carrying());
+        assert_eq!(h.transcript().modes.as_ref().unwrap().current, "default");
+    }
+}
+
+#[test]
+fn a_permission_config_option_is_reconciled_after_a_delayed_reply() {
+    let mut h = ready();
+    let options = |current: &str| {
+        json!([{
+            "id":"access","name":"Access","category":"mode","type":"select",
+            "currentValue":current,"options":[{"value":"full","name":"Full"},{"value":"read","name":"Read"}]
+        }])
+    };
+    h.update(json!({"sessionUpdate":"config_option_update","configOptions":options("read")}));
+    let mut role = auditor();
+    role.modes = vec!["full".into()];
+    set(&mut h, Some(role.clone()));
+    let first = h.last_request("session/set_config_option");
+    assert_eq!(first["params"]["value"], "full");
+    role.modes = vec!["read".into()];
+    set(&mut h, Some(role));
+    assert!(h.sent().is_empty());
+    h.respond(
+        first["id"].as_i64().unwrap(),
+        json!({"configOptions":options("full")}),
+    );
+    let second = h.last_request("session/set_config_option");
+    assert_eq!(second["params"]["value"], "read");
+    h.respond(
+        second["id"].as_i64().unwrap(),
+        json!({"configOptions":options("read")}),
+    );
+    assert!(!h.session.carrying());
+}

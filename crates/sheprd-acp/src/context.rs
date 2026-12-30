@@ -358,10 +358,16 @@ impl Context {
 
     /// Checkpoint entries can restore a role without replaying ACP messages.
     pub(crate) fn restore_role(&mut self, block: &str) {
+        self.told.role = Some(block.to_owned());
         if !self.role_picked {
-            self.told.role = Some(block.to_owned());
             self.role.clone_from(&self.told.role);
         }
+    }
+
+    /// A returning agent resumes its own earlier conversation. Its replay
+    /// was skipped, so send the current role even when it is a clear.
+    pub(crate) fn resumed_agent(&mut self) {
+        self.told.role = Some(String::new());
     }
 
     /// Whether the person picked the role since this chat program started.

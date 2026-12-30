@@ -353,6 +353,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         lazy_media: true,
         viewed: false,
         reports: false,
+        roles: false,
     }
 }
 
