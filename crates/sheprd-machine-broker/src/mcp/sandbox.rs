@@ -6,8 +6,8 @@ use crate::{
 };
 use serde_json::{Map, Value, json};
 use sheprd_machine_broker_client::protocol::{
-    ClaimTarget, ErrorCode, LeasePolicy, MAX_LEASE_TTL_SECONDS, NetworkPolicy, ProjectShare, Reply,
-    Request,
+    ClaimTarget, ErrorCode, LeaseInfo, LeasePolicy, MAX_LEASE_TTL_SECONDS, NetworkPolicy,
+    ProjectShare, Reply, Request,
 };
 use sheprd_machine_protocol::{Exec, Request as AgentRequest};
 use sheprd_mcp::ToolResult;
@@ -68,6 +68,31 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         args: &Map<String, Value>,
         client: Option<&str>,
     ) -> Result<ToolResult, String> {
+        let (request, share) = self.sandbox_request(args, client)?;
+        let Reply::Claimed { lease } = self.call_broker(request)? else {
+            return Err("expected sandbox lease".into());
+        };
+        self.accept_sandbox(&lease)?;
+        let name = &lease.machine;
+        let writable = share.writable;
+        let start = Request::StartProject {
+            lease_id: lease.lease_id.clone(),
+            project: share,
+        };
+        if let Err(error) = self.prepare_project(name, start, writable) {
+            let reason = setup_failure(&error);
+            self.release_offline_claim(name)
+                .map_err(|cleanup| format!("{reason}. Release of {name} failed: {cleanup}"))?;
+            return Err(format!("Sandbox {name}: {reason}"));
+        }
+        Ok(sandbox_ready(&lease, writable))
+    }
+
+    fn sandbox_request(
+        &self,
+        args: &Map<String, Value>,
+        client: Option<&str>,
+    ) -> Result<(Request, ProjectShare), String> {
         let grant = self.project.as_ref().ok_or("no local project authorized")?;
         if args
             .keys()
@@ -94,7 +119,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         };
         validate_share(&share).map_err(|e| e.to_string())?;
         self.check_cancelled().map_err(|e| e.to_string())?;
-        let Reply::Claimed { lease } = self.call_broker(Request::Claim {
+        let request = Request::Claim {
             owner: self.effective_owner(client),
             target: ClaimTarget::Image {
                 image,
@@ -104,43 +129,21 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
                 network: NetworkPolicy::Offline,
                 ..LeasePolicy::disposable(ttl_seconds)
             },
-        })?
-        else {
-            return Err("expected sandbox lease".into());
         };
-        self.record_claim(&lease, &NetworkPolicy::Offline)?;
-        let name = lease.machine;
+        Ok((request, share))
+    }
+
+    fn accept_sandbox(&mut self, lease: &LeaseInfo) -> Result<(), String> {
+        self.record_claim(lease, &NetworkPolicy::Offline)?;
         let ttl_seconds = lease.expires_in_seconds;
         if ttl_seconds < MIN_SANDBOX_TTL {
-            self.release_offline_claim(&name)
+            self.release_offline_claim(&lease.machine)
                 .map_err(|e| e.to_string())?;
             return Err(format!(
                 "Broker limited the lease to {ttl_seconds}s. Project setup needs at least {MIN_SANDBOX_TTL}s."
             ));
         }
-        let start = Request::StartProject {
-            lease_id: lease.lease_id,
-            project: share,
-        };
-        if let Err(error) = self.prepare_project(&name, start, writable) {
-            let reason = setup_failure(&error);
-            self.release_offline_claim(&name)
-                .map_err(|cleanup| format!("{reason}. Release of {name} failed: {cleanup}"))?;
-            return Err(format!("Sandbox {name}: {reason}"));
-        }
-        let access = if writable {
-            "host writes enabled"
-        } else {
-            "read-only"
-        };
-        Ok(ToolResult::structured(
-            format!(
-                "Offline sandbox '{name}' ready at {MOUNT} ({access}, {ttl_seconds}s lease). Use vm_exec with this cwd, then vm_release."
-            ),
-            picture::json_object(
-                json!({"machine":name, "cwd":MOUNT, "writable":writable, "network":"offline", "disposable":true,"ttl_seconds":ttl_seconds}),
-            ),
-        ))
+        Ok(())
     }
 
     pub(super) fn cancelled(&self) -> bool {
@@ -251,6 +254,24 @@ test -e .git"
             "project mount (needs virtiofs and passwordless sudo)",
         )
     }
+}
+
+fn sandbox_ready(lease: &LeaseInfo, writable: bool) -> ToolResult {
+    let name = &lease.machine;
+    let ttl_seconds = lease.expires_in_seconds;
+    let access = if writable {
+        "host writes enabled"
+    } else {
+        "read-only"
+    };
+    ToolResult::structured(
+        format!(
+            "Offline sandbox '{name}' ready at {MOUNT} ({access}, {ttl_seconds}s lease). Use vm_exec with this cwd, then vm_release."
+        ),
+        picture::json_object(
+            json!({"machine":name, "cwd":MOUNT, "writable":writable, "network":"offline", "disposable":true,"ttl_seconds":ttl_seconds}),
+        ),
+    )
 }
 
 fn setup_failure(error: &Error) -> String {

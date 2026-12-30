@@ -83,9 +83,23 @@ pub(crate) fn request(
     socket: UnixStream,
     request: &Request,
 ) -> Result<serde_json::Value> {
+    request_until(name, socket, request, None)
+}
+
+pub(crate) fn request_until(
+    name: &Name,
+    socket: UnixStream,
+    request: &Request,
+    write_by: Option<Instant>,
+) -> Result<serde_json::Value> {
     let bytes = Exchange::new(socket, allowance(request), AGENT_SLACK)
         .map_err(wire::Error::Io)
-        .and_then(|stream| wire::exchange(stream, request))
+        .and_then(|mut stream| {
+            if let Some(limit) = write_by {
+                stream.write_deadline = stream.write_deadline.min(limit);
+            }
+            wire::exchange(stream, request)
+        })
         .map_err(|error| Error::AgentUnreachable {
             machine: name.as_str().to_owned(),
             reason: error.to_string(),
