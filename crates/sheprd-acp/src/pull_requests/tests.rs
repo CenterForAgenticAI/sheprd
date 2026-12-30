@@ -211,15 +211,23 @@ fn a_call_names_a_bounded_number_of_pull_requests() {
 
 #[test]
 fn worktree_removals_keep_windows_drive_paths() {
-    let command =
-        r#"git worktree remove D:\work\fix-relay && git worktree remove "c:\my trees\fix relay""#;
+    let command = r#"git worktree remove D:\work\fix-relay &&
+        git worktree remove "c:\my trees\fix relay" &&
+        git worktree remove D:/work/fix\ relay"#;
     let mut paths = Vec::new();
     visit_commands(command, &["git"], 0, &mut |_, args| {
         if let ["worktree", "remove", path] = args {
             paths.push((*path).to_owned());
         }
     });
-    assert_eq!(paths, [r"D:\work\fix-relay", r"c:\my trees\fix relay"]);
+    assert_eq!(
+        paths,
+        [
+            r"D:\work\fix-relay",
+            r"c:\my trees\fix relay",
+            "D:/work/fix relay"
+        ]
+    );
     assert_eq!(
         words(r"D:/work\;archive fix\ relay".into()),
         [

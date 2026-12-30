@@ -355,7 +355,12 @@ fn words(command: String) -> Vec<Word> {
                     }
                 }
             }
-            '\\' if drive_separator(&word, chars.peek()) => word.push(ch),
+            // Outside quotes, a shell can escape whitespace in a drive path.
+            '\\' if !chars.peek().is_some_and(|ch| ch.is_whitespace())
+                && drive_separator(&word, chars.peek()) =>
+            {
+                word.push(ch);
+            }
             '\\' => {
                 started = true;
                 word.extend(chars.next().filter(|&ch| ch != '\n'));
