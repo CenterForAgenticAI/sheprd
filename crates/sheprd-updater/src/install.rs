@@ -36,6 +36,7 @@ mod location;
 mod rename;
 mod signing;
 
+mod stages;
 pub(super) use apply::run_helper;
 #[cfg(test)]
 use apply::{record_result, remove_failed_linux_backup, replace, target};
@@ -96,7 +97,7 @@ struct Request {
 
 fn private_directory(parent: &Path) -> Result<TempDir> {
     let dir = tempfile::Builder::new()
-        .prefix(".herdr-update-")
+        .prefix(stages::PREFIX)
         .tempdir_in(parent)
         .map_err(io)?;
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).map_err(io)?;
@@ -271,6 +272,11 @@ pub(super) fn prepare(
             .parent()
             .ok_or(Error::MissingInstallationParent)?,
     )?;
+    if product == Product::Vm {
+        // This version runs well enough to fetch the next one, so what was
+        // kept to go back from it has served its purpose.
+        stages::remove_old(&installation, cancel);
+    }
     let mut token = vec![0; 32];
     File::open("/dev/urandom")
         .map_err(io)?

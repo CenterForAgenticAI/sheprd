@@ -4,7 +4,7 @@
 use super::{
     HELPER, Mode, WAIT, authenticate, candidate, io,
     location::{detect, lock_file, no_links, owned},
-    read_request,
+    read_request, stages,
 };
 use crate::{
     Product,
@@ -210,9 +210,10 @@ fn helper(product: Product, stage: &Path) -> Result<()> {
     let installation = detect(product, &cancel)?;
     no_links(stage)?;
     if stage.parent() != installation.destination.parent()
-        || !stage
-            .file_name()
-            .is_some_and(|name| name.as_encoded_bytes().starts_with(b".herdr-update-"))
+        || !stage.file_name().is_some_and(|name| {
+            name.as_encoded_bytes()
+                .starts_with(stages::PREFIX.as_bytes())
+        })
     {
         return Err(Error::StageLocation);
     }
@@ -229,7 +230,7 @@ fn helper(product: Product, stage: &Path) -> Result<()> {
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(stage.join("install-result.txt"))
+        .open(stage.join(stages::RESULT))
         .map_err(io)?;
     report
         .write_all(b"Helper armed; no committed installation outcome recorded yet.\n")
@@ -273,9 +274,7 @@ fn helper(product: Product, stage: &Path) -> Result<()> {
         // Never install the previously inspected tree. Rebuild from the authenticated
         // archive after the parent closes the barrier, then validate again.
         let (tree, candidate) = candidate(stage, &installation, &offer, &cancel)?;
-        let backup = stage.join("previous-installation");
-        let args: Vec<OsString> = request.args.into_iter().map(OsString::from_vec).collect();
-        let cwd = PathBuf::from(OsString::from_vec(request.cwd));
+        let backup = stage.join(stages::BACKUP);
         let target = target(
             &installation.destination,
             &candidate,
