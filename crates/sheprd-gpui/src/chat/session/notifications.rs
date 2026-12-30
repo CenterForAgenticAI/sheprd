@@ -69,6 +69,22 @@ impl Tracker {
         live: bool,
     ) {
         let pr = self.turn_pull.step(change);
+        // Every PermissionResolved emits a scoped clear (matched by exact
+        // `(epoch, permission_id)`), so answering concurrent approvals in any
+        // order dismisses whichever banner matches without affecting others.
+        if let Change::PermissionResolved { id } = change {
+            if self.pending.len() >= MAX_PENDING {
+                self.pending.pop_front();
+            }
+            self.pending.push_back(Event::ClearPermission {
+                epoch,
+                permission: *id,
+            });
+            return;
+        }
+        if !live {
+            return;
+        }
         let fallback;
         let agent = if agent.is_empty() {
             fallback = crate::i18n::fl!("core-notifications-agent");
@@ -85,24 +101,14 @@ impl Tracker {
         let Some(notification) = decide(&chat, before, change, Privacy::Excerpt) else {
             return;
         };
-        let event = if notification.clear {
-            let Change::PermissionResolved { id } = change else {
-                return;
-            };
-            Event::ClearPermission {
-                epoch,
-                permission: *id,
-            }
-        } else {
-            if !live {
-                return;
-            }
-            Event::Notify(notification.with_pr(pr))
-        };
+        if notification.clear {
+            return;
+        }
         if self.pending.len() >= MAX_PENDING {
             self.pending.pop_front();
         }
-        self.pending.push_back(event);
+        self.pending
+            .push_back(Event::Notify(notification.with_pr(pr)));
     }
 
     pub(super) fn take(&mut self) -> Vec<Event> {
