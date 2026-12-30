@@ -1339,6 +1339,8 @@ On each host, the sidebar groups worktrees by Git's common directory. Two clones
 
 When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. Turn off **Group folders automatically** in **Settings > Sidebar** (`[sidebar] auto_workspace_groups = false`) to group only the folders you list. List parent paths under `[sidebar] workspace_groups` to group their direct children either way. Linked worktrees stay with their checkout, one step under it when the checkout is itself in a folder group. A folded group shows the most urgent status among its members.
 
+When two or more of a repository's linked worktrees have had no new commit for a week, the sidebar collapses them into an "N older" row at the bottom of the repository's group. A worktree moves back out while it is selected or an agent is working in it. Turn off **Collapse inactive worktrees** in **Settings > Sidebar** (`[sidebar] fold_older_worktrees = false`) to keep every worktree in place. Inactive rows stay dimmed either way.
+
 Compact rows show local line counts when `[sidebar] change_counts = "local"`.
 
 Turn on **Show Changed panel** in **Settings > Sidebar** to keep the

@@ -16,6 +16,7 @@ mod chat_width;
 mod device_icons;
 mod features;
 mod focus_follows_mouse;
+mod fold_older_worktrees;
 mod font_aliases;
 mod indicators;
 mod repository_icons;
