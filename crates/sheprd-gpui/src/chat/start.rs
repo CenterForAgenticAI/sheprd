@@ -18,7 +18,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use serde_json::json;
-use sheprd_chat_protocol::{Agent, PiProgram, Settings};
+use sheprd_chat_protocol::{Agent, Settings};
 use sheprd_client::Method;
 use std::{
     borrow::Cow,
@@ -49,7 +49,14 @@ pub(crate) fn takes_finds(program: &Path) -> bool {
     sheprd_client::agent_choice::offers(program, sheprd_chat_protocol::find::FILE_OPTION)
 }
 
+mod launch;
 mod watch;
+#[cfg(test)]
+pub(crate) use launch::locate_in;
+pub(super) use launch::with_brief_file;
+pub(crate) use launch::{
+    command_line, locate, remote_command_line, shell_line, shell_words, tab_params,
+};
 pub(crate) use watch::Launched;
 
 /// The most bytes a line typed into a new pane may hold with its Enter. Until
@@ -127,155 +134,6 @@ impl Program {
     }
 }
 
-/// The program beside this app's executable, as the bundle and `cargo
-/// build` lay it out, else the first on the login shell's `PATH`. Blocking:
-/// run it off the UI thread.
-pub(crate) fn locate() -> Option<PathBuf> {
-    crate::bundled::locate(PROGRAM)
-}
-
-#[cfg(test)]
-pub(crate) fn locate_in(exe: Option<&Path>, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
-    crate::bundled::locate_in(PROGRAM, exe, path)
-}
-
-/// The line typed into the new tab's shell. On Unix `sh` runs it, so it
-/// reads the same from bash, zsh, fish, or nushell; on Windows it is the
-/// PowerShell Herdr gives panes. A leading space keeps it out of the history
-/// of shells that honor that. The shell stays when the chat quits, so an
-/// agent that failed to start leaves its message on screen.
-/// With `brief`, the line reads its file from the tab's environment; with
-/// `resume`, it continues that session.
-pub(crate) fn command_line(
-    agent: Agent,
-    choice: AgentChoice,
-    brief: Option<&super::brief::Brief>,
-    resume: Option<&super::resume::Resume>,
-) -> String {
-    let mut options = choice
-        .option()
-        .map_or_else(String::new, |option| format!("{option} "));
-    if let Some(brief) = brief {
-        options.push_str(&brief.line_words());
-    }
-    if let Some(resume) = resume {
-        options.push_str(&resume.line_words());
-    }
-    if cfg!(windows) {
-        format!("& $env:{PROGRAM_ENV} {options}{agent}")
-    } else {
-        format!(" sh -c 'exec \"${PROGRAM_ENV}\" {options}{agent}'")
-    }
-}
-
-/// [`command_line`] for a shell Herdr opened without the program in its
-/// environment, such as a new worktree's root pane: its path and the
-/// `[chat.env]` variables ride in the line. Read by `sh`, so not for
-/// Windows panes; `None` when a word holds a quote or control character.
-/// A `brief` the chat starts with is named before the agent.
-pub(crate) fn shell_line(
-    agent: Agent,
-    program: &Path,
-    choice: AgentChoice,
-    env: &BTreeMap<String, String>,
-    brief: Option<&super::brief::Brief>,
-) -> Option<String> {
-    let mut words = shell_words(agent, program, choice, env)?;
-    if let Some(brief) = brief {
-        brief.insert_into(&mut words);
-    }
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    sheprd_client::quoted_line(&words)
-}
-
-/// The words [`shell_line`] quotes: any `env` assignments, the program,
-/// its choice option, and the agent's name last, where options such as a
-/// brief go before it. `None` when the program's path is not UTF-8.
-pub(crate) fn shell_words(
-    agent: Agent,
-    program: &Path,
-    choice: AgentChoice,
-    env: &BTreeMap<String, String>,
-) -> Option<Vec<String>> {
-    let mut words = Vec::with_capacity(env.len() + 4);
-    if !env.is_empty() {
-        words.push("env".to_owned());
-        words.extend(env.iter().map(|(name, value)| format!("{name}={value}")));
-    }
-    words.push(program.to_str()?.to_owned());
-    words.extend(choice.option().map(str::to_owned));
-    words.push(agent.name().to_owned());
-    Some(words)
-}
-
-/// The line typed into a new tab on an SSH host: the first `herdr-acp`
-/// found there, `~/.herdr/bin` before the rest, else a message saying where
-/// to install it, which stays on screen.
-/// With `brief`, the program there reads the copy its tab's environment names.
-/// `pi_program` rides along as an `env` assignment, the way a local line
-/// carries the app's chat environment, so the host starts the chosen
-/// pi-family program instead of the first it finds.
-pub(crate) fn remote_command_line(
-    agent: Agent,
-    brief: Option<&super::brief::Brief>,
-    pi_program: PiProgram,
-) -> String {
-    let args = format!(
-        "{}{agent}",
-        brief.map_or_else(String::new, super::brief::Brief::remote_words)
-    );
-    format!(
-        " env {}={} sh -c {}",
-        sheprd_chat_protocol::PI_PROGRAM_ENV,
-        pi_program.name(),
-        sheprd_client::shell_quote(&super::remote_program_script(&args))
-    )
-}
-
-/// `line`, a [`remote_command_line`] whose words read the brief's file from
-/// [`super::brief::FILE_ENV`], with that variable set to the host's copy:
-/// a line typed into a pane has no environment of its own to carry it.
-pub(super) fn with_brief_file(line: &str, brief: &super::brief::Brief) -> String {
-    let file = format!(
-        " env {}={} ",
-        super::brief::FILE_ENV,
-        sheprd_client::shell_quote(&brief.program_file())
-    );
-    line.replacen(" env ", &file, 1)
-}
-
-/// The `tab.create` a chat runs in, labelled after its agent, with the
-/// `[chat.env]` variables in its environment. A local chat also carries
-/// this app's program there; a remote one finds its host's own.
-pub(crate) fn tab_params(
-    workspace: &str,
-    cwd: Option<&str>,
-    agent: Agent,
-    program: Option<&Path>,
-    extra: &BTreeMap<String, String>,
-    focus: bool,
-) -> serde_json::Value {
-    let mut params = json!({
-        "workspace_id": workspace,
-        "label": agent.display_name(),
-        "focus": focus,
-    });
-    let mut env: serde_json::Map<String, serde_json::Value> = extra
-        .iter()
-        .map(|(name, value)| (name.clone(), json!(value)))
-        .collect();
-    if let Some(program) = program {
-        env.insert(PROGRAM_ENV.to_owned(), json!(program.to_string_lossy()));
-    }
-    if !env.is_empty() {
-        params["env"] = serde_json::Value::Object(env);
-    }
-    if let Some(cwd) = cwd {
-        params["cwd"] = json!(cwd);
-    }
-    params
-}
-
 /// A chat whose tab is being made, fenced by the selection, connection, and
 /// daemon boot it was asked of, like a worktree script.
 #[derive(Debug)]
@@ -297,7 +155,8 @@ pub(crate) struct Starting {
     remote: bool,
     boot: String,
     deadline: Instant,
-    endpoint: (u64, u64),
+    selection_epoch: u64,
+    generation: u64,
     endpoint_id: String,
     focus: bool,
     request: String,
@@ -305,6 +164,7 @@ pub(crate) struct Starting {
 
 pub(super) enum TabLocation<'a> {
     Beside(Option<&'a str>),
+    Workspace(&'a str),
     Checkout { workspace: &'a str, cwd: &'a str },
     Reopen(&'a ClosedHerdrTab),
 }
@@ -376,18 +236,28 @@ impl SheprdWindow {
         }
     }
 
+    fn chat_endpoint_live(&self, index: usize) -> Option<&crate::state::LiveState> {
+        if index == self.selected_endpoint {
+            Some(&self.live)
+        } else {
+            self.endpoints.get(index).map(|endpoint| &endpoint.live)
+        }
+    }
+
     pub(crate) fn chat_route(&self) -> Option<super::Route> {
-        self.endpoints
-            .get(self.selected_endpoint)
-            .and_then(|endpoint| {
-                super::discovery::route(&endpoint.connection.target, &self.live).or_else(|| {
-                    let host = crate::core_terminals::Host::of(&crate::browser::scope(endpoint));
-                    self.core_terminals
-                        .answers(&host)
-                        .then(|| self.core_chat_route(&host))
-                        .flatten()
-                })
-            })
+        self.chat_route_for(self.selected_endpoint)
+    }
+
+    pub(crate) fn chat_route_for(&self, index: usize) -> Option<super::Route> {
+        let endpoint = self.endpoints.get(index)?;
+        let live = self.chat_endpoint_live(index)?;
+        super::discovery::route(&endpoint.connection.target, live).or_else(|| {
+            let host = crate::core_terminals::Host::of(&crate::browser::scope(endpoint));
+            self.core_terminals
+                .answers(&host)
+                .then(|| self.core_chat_route(&host))
+                .flatten()
+        })
     }
 
     /// The line that starts a chat with `agent` in a shell Herdr already
@@ -488,7 +358,22 @@ impl SheprdWindow {
     /// runs with, for a new chat like it; `None` when no chat this window
     /// shows runs there, or it runs a custom command.
     pub(crate) fn like_chat(&self, key: &str) -> Option<(Agent, Settings)> {
-        let transcript = self.chats.launching_chat(key)?.session.transcript();
+        self.like_chat_on(key, None)
+    }
+
+    /// Like [`Self::like_chat`], scoped to `route` when known so a caller on a
+    /// background Herdr host finds its own chat without colliding with another
+    /// host's pane of the same ID.
+    pub(crate) fn like_chat_on(
+        &self,
+        key: &str,
+        route: Option<&super::Route>,
+    ) -> Option<(Agent, Settings)> {
+        let transcript = self
+            .chats
+            .launching_chat_on(key, route)?
+            .session
+            .transcript();
         let agent = Self::home_agent(transcript)?;
         Some((agent, Settings::of(agent, transcript)))
     }
@@ -545,6 +430,40 @@ impl SheprdWindow {
         self.start_chat_at(agent, TabLocation::Beside(beside), carry, focus)
     }
 
+    pub(crate) fn start_chat_on_with_focus(
+        &mut self,
+        endpoint_index: usize,
+        agent: Agent,
+        beside: Option<&str>,
+        carry: Option<&Settings>,
+        focus: bool,
+    ) -> Result<(), Error> {
+        self.start_chat_on(
+            endpoint_index,
+            agent,
+            TabLocation::Beside(beside),
+            carry,
+            focus,
+        )
+    }
+
+    pub(crate) fn start_workspace_chat_on(
+        &mut self,
+        endpoint_index: usize,
+        agent: Agent,
+        workspace: &str,
+        carry: Option<&Settings>,
+        focus: bool,
+    ) -> Result<(), Error> {
+        self.start_chat_on(
+            endpoint_index,
+            agent,
+            TabLocation::Workspace(workspace),
+            carry,
+            focus,
+        )
+    }
+
     /// A workspace menu targets the checkout, not a shell's current directory.
     pub(crate) fn start_checkout_chat(
         &mut self,
@@ -565,18 +484,29 @@ impl SheprdWindow {
         carry: Option<&Settings>,
         focus: bool,
     ) -> Result<(), Error> {
+        self.start_chat_on(self.selected_endpoint, agent, location, carry, focus)
+    }
+
+    fn start_chat_on(
+        &mut self,
+        endpoint_index: usize,
+        agent: Agent,
+        location: TabLocation<'_>,
+        carry: Option<&Settings>,
+        focus: bool,
+    ) -> Result<(), Error> {
         if !self.config.features.acp_chats {
             return Err(Error::Disabled);
         }
-        if self.chat_agent_missing(agent) {
+        if self.chat_agent_missing_on(endpoint_index, agent) {
             return Err(Error::AgentMissing(agent));
         }
-        let route = self.chat_route().ok_or(Error::NotLocal)?;
+        let route = self.chat_route_for(endpoint_index).ok_or(Error::NotLocal)?;
         let target = match route {
             super::Route::Local => sheprd_client::ConnectTarget::Local,
             super::Route::Ssh(_) | super::Route::Remote(_) => self
                 .endpoints
-                .get(self.selected_endpoint)
+                .get(endpoint_index)
                 .map(|endpoint| endpoint.connection.target.clone())
                 .ok_or(Error::NotConnected)?,
         };
@@ -595,11 +525,13 @@ impl SheprdWindow {
         if self.script_slot_busy() {
             return Err(Error::SlotBusy);
         }
-        let snapshot = self
-            .live
+        let live = self
+            .chat_endpoint_live(endpoint_index)
+            .ok_or(Error::NotConnected)?;
+        let snapshot = live
             .snapshot
             .as_deref()
-            .filter(|_| self.live.status.is_connected())
+            .filter(|_| live.status.is_connected())
             .ok_or(Error::NotConnected)?;
         let (workspace, cwd, reopen) = match location {
             TabLocation::Checkout { workspace, cwd } => (workspace, Some(Cow::Borrowed(cwd)), None),
@@ -608,14 +540,54 @@ impl SheprdWindow {
                 tab.cwd.as_deref().map(Cow::Borrowed),
                 Some(tab),
             ),
-            TabLocation::Beside(beside) => {
-                let pane = beside
-                    .or(snapshot.focused_pane_id.as_deref())
-                    .and_then(|id| snapshot.panes.iter().find(|pane| pane.pane_id == id));
-                let workspace = pane
-                    .map(|pane| pane.workspace_id.as_str())
-                    .or(snapshot.focused_workspace_id.as_deref())
+            TabLocation::Workspace(workspace) => {
+                let known = snapshot
+                    .workspaces
+                    .iter()
+                    .find(|candidate| candidate.workspace_id == workspace)
                     .ok_or(Error::NoWorkspace)?;
+                let pane = snapshot
+                    .panes
+                    .iter()
+                    .find(|pane| {
+                        pane.workspace_id == workspace && pane.tab_id == known.active_tab_id
+                    })
+                    .or_else(|| {
+                        snapshot
+                            .panes
+                            .iter()
+                            .find(|pane| pane.workspace_id == workspace)
+                    });
+                let cwd = match &self.chats.resume {
+                    Some(resume) => Some(resume.cwd.to_string_lossy()),
+                    None => pane
+                        .and_then(|pane| pane.foreground_cwd.as_deref().or(pane.cwd.as_deref()))
+                        .map(Cow::Borrowed),
+                };
+                (workspace, cwd, None)
+            }
+            TabLocation::Beside(beside) => {
+                let (pane, workspace) = match beside {
+                    Some(id) => {
+                        let pane = snapshot
+                            .panes
+                            .iter()
+                            .find(|pane| pane.pane_id == id)
+                            .ok_or(Error::PaneClosed)?;
+                        (Some(pane), pane.workspace_id.as_str())
+                    }
+                    None => {
+                        let pane = snapshot
+                            .focused_pane_id
+                            .as_deref()
+                            .and_then(|id| snapshot.panes.iter().find(|pane| pane.pane_id == id));
+                        let workspace = pane
+                            .map(|pane| pane.workspace_id.as_str())
+                            .or(snapshot.focused_workspace_id.as_deref())
+                            .ok_or(Error::NoWorkspace)?;
+                        (pane, workspace)
+                    }
+                };
                 // A resumed session runs in its own folder, whatever the pane's.
                 let cwd = match &self.chats.resume {
                     Some(resume) => Some(resume.cwd.to_string_lossy()),
@@ -638,7 +610,7 @@ impl SheprdWindow {
         if let Some(label) = reopen.and_then(|tab| tab.label.as_deref()) {
             params["label"] = json!(label);
         }
-        let endpoint = &self.endpoints[self.selected_endpoint];
+        let endpoint = &self.endpoints[endpoint_index];
         let request = endpoint
             .connection
             .request_script(&boot, Method::TabCreate, params)
@@ -655,7 +627,8 @@ impl SheprdWindow {
             remote: program.is_none(),
             boot,
             deadline: Instant::now() + DEADLINE,
-            endpoint: (self.selection_epoch, endpoint.generation),
+            selection_epoch: self.selection_epoch,
+            generation: endpoint.generation,
             endpoint_id: endpoint.id.clone(),
             focus,
             request,
@@ -749,17 +722,25 @@ impl SheprdWindow {
         let Some(starting) = &self.chats.starting else {
             return;
         };
-        let current = starting.endpoint
-            == (
-                self.selection_epoch,
-                self.endpoints[self.selected_endpoint].generation,
-            )
-            && self.live.status.is_connected()
-            && self
-                .live
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.boot_id == starting.boot);
+        let endpoint_index = self
+            .endpoints
+            .iter()
+            .position(|endpoint| endpoint.id == starting.endpoint_id);
+        let current = endpoint_index.is_some_and(|index| {
+            let focus_ok = !starting.focus
+                || (index == self.selected_endpoint
+                    && starting.selection_epoch == self.selection_epoch);
+            let live = self.chat_endpoint_live(index);
+            focus_ok
+                && self.endpoints[index].generation == starting.generation
+                && live.is_some_and(|live| {
+                    live.status.is_connected()
+                        && live
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|snapshot| snapshot.boot_id == starting.boot)
+                })
+        });
         if !current {
             failed_start(self.chats.starting.take(), cx);
             return self.show_flash(
@@ -770,6 +751,9 @@ impl SheprdWindow {
                 cx,
             );
         }
+        let Some(endpoint_index) = endpoint_index else {
+            return;
+        };
         if Instant::now() >= starting.deadline {
             failed_start(self.chats.starting.take(), cx);
             return self.show_flash(
@@ -778,7 +762,9 @@ impl SheprdWindow {
             );
         }
         let request = starting.request.clone();
-        let Some(result) = self.take_answer(crate::state::Answer::Script, &request) else {
+        let Some(result) =
+            self.take_answer_on(endpoint_index, crate::state::Answer::Script, &request)
+        else {
             return;
         };
         let Some(starting) = self.chats.starting.take() else {
@@ -856,7 +842,8 @@ impl SheprdWindow {
         // them. Deliver the launch line through Herdr's public API instead
         // without stealing focus.
         cx.notify();
-        let send = self.send_background_script_line(
+        let send = self.send_background_script_line_on(
+            endpoint_index,
             &starting.boot,
             &pane,
             terminal_id.as_deref(),
