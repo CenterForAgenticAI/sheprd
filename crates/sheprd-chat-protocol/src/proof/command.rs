@@ -315,9 +315,17 @@ fn classify(words: &[&str]) -> Option<Check> {
                         .any(|flag| unquoted(word).eq_ignore_ascii_case(flag))
                 })
             };
-            let other = any(&["--clean", "--dry", "--listFilesOnly", "--showConfig", "-v"])
-                // Elsewhere it is `--declaration`.
-                || any(&["-b", "--build"]) && any(&["-d"]);
+            // Only the first word asks for a build.
+            let builds = rest.first().is_some_and(|word| {
+                ["-b", "--build"]
+                    .iter()
+                    .any(|flag| unquoted(word).eq_ignore_ascii_case(flag))
+            });
+            let other = any(&["--clean", "--dry", "--listFilesOnly", "--showConfig"])
+                // `--dry` in a build, and `--declaration` elsewhere.
+                || builds && any(&["-d"])
+                // `--verbose` in a build, and `--version` elsewhere.
+                || !builds && any(&["-v"]);
             (!other).then_some(Check::Build)
         }
         "mypy" | "pyright" => Some(Check::Build),

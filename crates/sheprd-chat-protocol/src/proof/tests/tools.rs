@@ -20,6 +20,9 @@ fn oxlint_and_tsrs_are_checks() {
         ),
         // Without `-b`, this is `--declaration`.
         ("tsrs -d --outDir /tmp/a", Check::Build),
+        // With it, `-v` is `--verbose`.
+        ("tsc -b -v", Check::Build),
+        ("tsc --build app -V", Check::Build),
     ] {
         let proof = proof(command, "");
         assert_eq!(proof.checks, [(check, Outcome::Passed)], "{command}");
@@ -47,6 +50,9 @@ fn a_linter_that_rewrites_or_only_prints_is_no_check() {
         "tsc -b --dry",
         "tsrs --build --Dry",
         "tsrs -b -d",
+        "tsc -b -v -d",
+        "tsc -b -v --clean",
+        "tsc -v -b",
     ] {
         assert!(proof(command, "").checks.is_empty(), "{command}");
         assert!(!kept_after(command), "{command}");
