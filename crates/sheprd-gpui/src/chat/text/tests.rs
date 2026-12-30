@@ -101,10 +101,13 @@ fn visible_ages_share_a_deadline_and_catch_up_after_sleep() {
 }
 
 #[test]
-fn prompt_time_reads_completed_and_running_turns_without_crossing_prompts() -> anyhow::Result<()> {
+fn prompt_time_reads_completed_and_running_turns_without_borrowing_earlier_starts()
+-> anyhow::Result<()> {
     use anyhow::Context as _;
     use chrono::TimeZone;
-    use sheprd_chat_protocol::{Entry, EntryId, Image, ImageType, Turn};
+    use sheprd_chat_protocol::{
+        Change, Entry, EntryId, Image, ImageType, NoticeLevel, SessionInfo, Status, Turn,
+    };
 
     let at = Local
         .with_ymd_and_hms(2025, 2, 12, 14, 7, 36)
@@ -149,21 +152,43 @@ fn prompt_time_reads_completed_and_running_turns_without_crossing_prompts() -> a
     };
 
     let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Working;
+    transcript.session = Some(SessionInfo {
+        restored_entries: Default::default(),
+        can_steer: true,
+        continued: Some(EntryId(3)),
+        cwd: None,
+        id: "s1".into(),
+        title: None,
+    });
     transcript.entries = vec![
-        // Replayed earlier turn without a TurnSummary must not borrow a later turn's time.
+        // Replayed earlier turn before `continued` must not borrow a later turn's time.
         user(1, "Earlier"),
         agent(2, "Reply"),
-        // Completed turn with an attached user picture.
-        user(3, "Look"),
-        image(4, Author::User),
-        agent(5, "Seen"),
-        ended(6, 98_000, Some(ended_ms)),
+        Entry {
+            id: EntryId(3),
+            kind: EntryKind::Notice {
+                answers: Vec::new(),
+                details: None,
+                level: NoticeLevel::Info,
+                text: "Continued".into(),
+            },
+        },
+        // Completed turn with an attached user picture and a steered follow-up.
+        user(4, "Look"),
+        image(5, Author::User),
+        agent(6, "Seen"),
+        user(7, "Also check tests"),
+        agent(8, "Checked"),
+        ended(9, 98_000, Some(ended_ms)),
         // Image-only user turn with corrupt duration > ended_ms.
-        image(7, Author::User),
-        agent(8, "Hmm"),
-        ended(9, 10_000, Some(5_000)),
-        // Running turn started at `ended_ms + 120_000`.
-        user(10, "Fix all findings"),
+        image(10, Author::User),
+        agent(11, "Hmm"),
+        ended(12, 10_000, Some(5_000)),
+        // Running turn with a steered second prompt.
+        user(13, "Fix all findings"),
+        agent(14, "Working"),
+        user(15, "And add a test"),
     ];
     transcript.turn = Some(Turn {
         started_ms: ended_ms + 120_000,
@@ -171,21 +196,50 @@ fn prompt_time_reads_completed_and_running_turns_without_crossing_prompts() -> a
         answered: false,
     });
 
-    let seen = crate::chat::times::Seen::default();
-    assert_eq!(prompt_time_ms(&transcript, 0, &seen), None);
-    assert_eq!(prompt_time_ms(&transcript, 1, &seen), None);
+    let empty = crate::chat::times::Seen::default();
+    assert_eq!(prompt_time_ms(&transcript, 0, &empty), None);
+    assert_eq!(prompt_time_ms(&transcript, 1, &empty), None);
+    // Turn starter gets ended_ms - duration_ms; steered follow-up does not borrow it.
     assert_eq!(
-        prompt_time_ms(&transcript, 2, &seen),
+        prompt_time_ms(&transcript, 3, &empty),
         Some(ended_ms - 98_000)
     );
-    assert_eq!(prompt_time(&transcript, 2, &seen).as_deref(), Some("14:05"));
-    assert_eq!(prompt_time_ms(&transcript, 4, &seen), None);
-    assert_eq!(prompt_time_ms(&transcript, 5, &seen), None);
-    assert_eq!(prompt_time_ms(&transcript, 6, &seen), None);
     assert_eq!(
-        prompt_time_ms(&transcript, 9, &seen),
+        prompt_time(&transcript, 3, &empty).as_deref(),
+        Some("14:05")
+    );
+    assert_eq!(prompt_time_ms(&transcript, 4, &empty), None);
+    assert_eq!(prompt_time_ms(&transcript, 6, &empty), None);
+    assert_eq!(prompt_time_ms(&transcript, 9, &empty), None);
+    // Running turn starter gets started_ms; steered follow-up omits time unless seen live.
+    assert_eq!(
+        prompt_time_ms(&transcript, 12, &empty),
         Some(ended_ms + 120_000)
     );
-    assert_eq!(prompt_time(&transcript, 9, &seen).as_deref(), Some("14:09"));
+    assert_eq!(
+        prompt_time(&transcript, 12, &empty).as_deref(),
+        Some("14:09")
+    );
+    assert_eq!(prompt_time_ms(&transcript, 14, &empty), None);
+
+    // When the window saw the steered prompt arrive live, it uses its own arrival time.
+    let mut live_seen = crate::chat::times::Seen::default();
+    let steered_at = ended_ms + 300_000;
+    live_seen.record(
+        &Change::Push {
+            entry: user(15, "And add a test"),
+        },
+        &transcript,
+        true,
+        steered_at,
+    );
+    assert_eq!(
+        prompt_time_ms(&transcript, 14, &live_seen),
+        Some(steered_at)
+    );
+    assert_eq!(
+        prompt_time(&transcript, 14, &live_seen).as_deref(),
+        Some("14:12")
+    );
     Ok(())
 }

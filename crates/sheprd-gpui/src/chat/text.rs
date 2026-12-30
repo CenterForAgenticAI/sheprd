@@ -94,44 +94,52 @@ pub(super) fn clock(ms: u64) -> Option<String> {
 
 /// When the prompt at `index` was sent, in Unix milliseconds: as this window
 /// saw it arrive live, else from the turn it starts (its finished summary's
-/// start `ended_ms - duration_ms`, or the running turn's `started_ms`).
+/// start `ended_ms - duration_ms`, or the running turn's `started_ms`). A
+/// prompt steered into an already-running turn that was not seen live returns
+/// `None` rather than borrowing the earlier turn's start.
 pub(super) fn prompt_time_ms(
     transcript: &Transcript,
     index: usize,
     seen: &super::times::Seen,
 ) -> Option<u64> {
     let entry = transcript.entries.get(index)?;
-    if !matches!(
-        entry.kind,
-        EntryKind::User { .. }
-            | EntryKind::Image {
-                author: Author::User,
-                ..
-            }
-    ) {
+    let is_user_prompt = |kind: &EntryKind| {
+        matches!(
+            kind,
+            EntryKind::User { .. }
+                | EntryKind::Image {
+                    author: Author::User,
+                    ..
+                }
+        )
+    };
+    if !is_user_prompt(&entry.kind) {
         return None;
     }
     if let Some(at) = seen.at(entry.id) {
         return Some(at);
     }
-    let mut saw_other = false;
+    let continued = transcript.session.as_ref().and_then(|s| s.continued);
+    let is_boundary = |e: &sheprd_chat_protocol::Entry| {
+        matches!(e.kind, EntryKind::Turn(_) | EntryKind::Handoff(_))
+            || continued.is_some_and(|id| e.id == id)
+    };
+    for prev in transcript.entries[..index].iter().rev() {
+        if is_boundary(prev) {
+            break;
+        }
+        if is_user_prompt(&prev.kind) {
+            return None;
+        }
+    }
     for next in &transcript.entries[index + 1..] {
-        match &next.kind {
-            EntryKind::User { .. } => return None,
-            EntryKind::Image {
-                author: Author::User,
-                ..
-            } if saw_other => return None,
-            EntryKind::Image {
-                author: Author::User,
-                ..
-            } => {}
-            EntryKind::Turn(summary) => {
-                return summary
-                    .ended_ms
-                    .and_then(|ended| ended.checked_sub(summary.duration_ms));
-            }
-            _ => saw_other = true,
+        if let EntryKind::Turn(summary) = &next.kind {
+            return summary
+                .ended_ms
+                .and_then(|ended| ended.checked_sub(summary.duration_ms));
+        }
+        if is_boundary(next) {
+            return None;
         }
     }
     transcript.turn.map(|turn| turn.started_ms)
