@@ -235,8 +235,7 @@ fn proxy_refuses_shared_directories_and_other_files() {
     assert_eq!(fs::read(path).unwrap(), b"keep");
 }
 
-#[test]
-fn tunnel_moves_bytes_both_ways_and_obeys_cancellation() {
+fn run_tunnel(check: impl FnOnce(&mut UnixStream, &mut TcpStream)) -> io::Result<()> {
     let (mut client, mut guest) = UnixStream::pair().unwrap();
     let (stop, cancel) = UnixStream::pair().unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -257,16 +256,52 @@ fn tunnel_moves_bytes_both_ways_and_obeys_cancellation() {
             Instant::now() + Duration::from_secs(3),
         )
     });
-    let mut buf = [0; 3];
-    client.write_all(b"req").unwrap();
-    server.read_exact(&mut buf).unwrap();
-    assert_eq!(&buf, b"req");
-    server.write_all(b"res").unwrap();
-    client.read_exact(&mut buf).unwrap();
-    assert_eq!(&buf, b"res");
+    check(&mut client, &mut server);
     drop(stop);
-    assert_eq!(
-        worker.join().unwrap().unwrap_err().kind(),
-        ErrorKind::Interrupted
-    );
+    worker.join().unwrap()
+}
+
+#[test]
+fn tunnel_moves_bytes_both_ways_and_obeys_cancellation() {
+    let result = run_tunnel(|client, server| {
+        let mut buf = [0; 3];
+        client.write_all(b"req").unwrap();
+        server.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"req");
+        server.write_all(b"res").unwrap();
+        client.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"res");
+    });
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::Interrupted);
+}
+
+#[test]
+fn tunnel_delivers_replies_after_a_write_half_close() {
+    run_tunnel(|client, server| {
+        client.write_all(b"req").unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut bytes = Vec::new();
+        server.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"req");
+        server.write_all(b"response").unwrap();
+        server.shutdown(Shutdown::Write).unwrap();
+        bytes.clear();
+        client.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"response");
+    })
+    .unwrap();
+}
+
+#[test]
+fn tunnel_accepts_uploads_after_the_server_finishes_writing() {
+    run_tunnel(|client, server| {
+        server.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(client.read(&mut [0]).unwrap(), 0);
+        client.write_all(b"upload").unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut bytes = Vec::new();
+        server.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"upload");
+    })
+    .unwrap();
 }

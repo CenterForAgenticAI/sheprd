@@ -4,7 +4,7 @@
 use super::{Policy, input, resolve, tls, wait};
 use std::{
     io::{self, ErrorKind, Read, Write},
-    net::TcpStream,
+    net::{Shutdown, TcpStream},
     os::{fd::AsRawFd, unix::net::UnixStream},
     time::{Duration, Instant},
 };
@@ -232,34 +232,40 @@ pub(super) fn relay(
 ) -> io::Result<()> {
     let mut chunk = [0; 32 * 1024];
     let mut budget = MAX_BYTES;
-    while budget > 0 {
+    let mut fds = [
+        input(-1),
+        input(guest.as_raw_fd()),
+        input(upstream.as_raw_fd()),
+    ];
+    // Stop polling a finished reader, but let its peer send a final reply.
+    while budget > 0 && (fds[1].fd >= 0 || fds[2].fd >= 0) {
         let timeout = deadline.min(Instant::now() + IDLE);
-        let mut fds = [
-            input(-1),
-            input(guest.as_raw_fd()),
-            input(upstream.as_raw_fd()),
-        ];
         wait(cancel, &mut fds, timeout)?;
         if fds[1].revents != 0 {
-            // Plain HTTP is download-only. Do not forward pipelined requests
-            // or a body after the rewritten header.
-            if !tunnel {
-                return Ok(());
-            }
             let n = guest.read(&mut chunk[..budget.min(32 * 1024)])?;
             if n == 0 {
+                fds[1].fd = -1;
+                upstream.shutdown(Shutdown::Write)?;
+            } else if !tunnel {
+                // Plain HTTP is download-only. Never forward a body or another request.
                 return Ok(());
+            } else {
+                send(upstream, &chunk[..n], cancel, timeout)?;
+                budget -= n;
             }
-            send(upstream, &chunk[..n], cancel, timeout)?;
-            budget -= n;
         }
-        if fds[2].revents != 0 {
+        if budget > 0 && fds[2].revents != 0 {
             let n = upstream.read(&mut chunk[..budget.min(32 * 1024)])?;
             if n == 0 {
-                return Ok(());
+                if !tunnel {
+                    return Ok(());
+                }
+                fds[2].fd = -1;
+                guest.shutdown(Shutdown::Write)?;
+            } else {
+                send(guest, &chunk[..n], cancel, timeout)?;
+                budget -= n;
             }
-            send(guest, &chunk[..n], cancel, timeout)?;
-            budget -= n;
         }
     }
     Ok(())

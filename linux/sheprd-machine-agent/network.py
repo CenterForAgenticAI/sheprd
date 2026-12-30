@@ -16,18 +16,23 @@ MAX_BYTES = 1 << 30
 def _relay(client: socket.socket, host: socket.socket) -> None:
     deadline = time.monotonic() + SESSION_SECONDS
     left = MAX_BYTES
-    while left and (remaining := deadline - time.monotonic()) > 0:
-        ready, _, _ = select.select([client, host], [], [], min(IDLE_SECONDS, remaining))
+    readers = [client, host]
+    while readers and left and (remaining := deadline - time.monotonic()) > 0:
+        ready, _, _ = select.select(readers, [], [], min(IDLE_SECONDS, remaining))
         if not ready:
             return
         for src in ready:
+            dst = host if src is client else client
             chunk = src.recv(min(32768, left))
             if not chunk:
-                return
-            dst = host if src is client else client
+                readers.remove(src)
+                dst.shutdown(socket.SHUT_WR)
+                continue
             dst.settimeout(min(IDLE_SECONDS, max(0.0, deadline - time.monotonic())))
             dst.sendall(chunk)
             left -= len(chunk)
+            if not left:
+                return
 
 
 def _forward(client: socket.socket, slots: threading.BoundedSemaphore) -> None:
