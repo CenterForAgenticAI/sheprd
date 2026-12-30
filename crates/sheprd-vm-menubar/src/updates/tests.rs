@@ -6,6 +6,7 @@ use sheprd_machine_broker_client::protocol::{GuestOs, LeaseRole, LeaseSummary, O
 fn machine(name: &str, state: MachineState, driven: bool, disposable: bool) -> MachineInfo {
     MachineInfo {
         network: Default::default(),
+        sandbox: false,
         name: name.into(),
         guest_os: GuestOs::Macos,
         state,
