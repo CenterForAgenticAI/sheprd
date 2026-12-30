@@ -7,15 +7,15 @@ import UIKit
 /// be in, as Home's cells draw them (`HomeRowContent.workers`).
 struct CatalogWorkers: View {
     private var rows: [HomeRowContent] {
-        guard var caller = CatalogSamples.standings.last else { return [] }
-        caller.workers = CatalogSamples.standings.filter { ["working", "stuck", "background", "finished"].contains($0.chat.pane) }
+        guard var caller = CatalogSamples.standings.first(where: { $0.chat.pane == "asking" }) else { return [] }
+        caller.workers = CatalogSamples.standings.filter { ["working", "stuck", "background", "finished", "idle"].contains($0.chat.pane) }
         return [true, false].flatMap { expanded in
             HomeRowContent.workers(of: caller, expanded: expanded, pullRequest: { _ in nil }, now: .now, offline: false)
         }
     }
 
     var body: some View {
-        CatalogSection(title: "Managed agents", note: "Lines under the row of the chat whose agent runs them, open and folded. The connector draws itself in when one is started.") {
+        CatalogSection(title: "Managed agents", note: "Connected status icons and a single time for the latest report, expanded and collapsed.") {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, content in WorkerLine(content: content) }
             }

@@ -25,6 +25,12 @@ final class HomeRowStyle {
     let chevron: UIImage?
     /// The chevron painted in its color, for a layer.
     let chevronImage: UIImage?
+    var workerGlyphSide: CGFloat { max(glyphSide, Tokens.Icon.sm) }
+
+    func foldChevron(expanded: Bool) -> UIImage? {
+        art.painted(expanded ? "chevron.up" : "chevron.down", font: caption, color: .secondaryLabel, weight: .semibold)
+    }
+
     /// Keep the symbol visible even when the name truncates.
     var offlineWidth: CGFloat { max(Tokens.Icon.sm, glyphSide) }
     var offlineImage: UIImage? { art.painted("wifi.slash", font: footnote, color: .secondaryLabel) }
