@@ -1,5 +1,5 @@
 use super::*;
-use crate::control::protocol::hosts::CapacityRange;
+use crate::control::protocol::hosts::{CapacityRange, MetricsRange};
 use control::ControlCommand;
 
 fn parse(args: &[&str]) -> Result<ControlCommand, CliError> {
@@ -24,5 +24,23 @@ fn capacity_takes_an_optional_range() {
     assert!(matches!(
         parse(&["capacity", "--range", "1y"]),
         Err(CliError::InvalidValue("24h|7d|30d|90d"))
+    ));
+}
+
+#[test]
+fn metrics_takes_an_optional_range() {
+    assert_eq!(
+        parse(&["metrics"]).unwrap(),
+        ControlCommand::Metrics { range: None }
+    );
+    assert_eq!(
+        parse(&["metrics", "--range", "6h", "--json"]).unwrap(),
+        ControlCommand::Metrics {
+            range: Some(MetricsRange::SixHours)
+        }
+    );
+    assert!(matches!(
+        parse(&["metrics", "--range", "2h"]),
+        Err(CliError::InvalidValue("1h|6h|24h|7d|30d|90d"))
     ));
 }

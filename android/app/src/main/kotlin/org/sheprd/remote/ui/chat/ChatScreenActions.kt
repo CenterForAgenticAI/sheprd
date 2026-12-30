@@ -42,7 +42,7 @@ internal data class ChatScreenMeta(
 
 internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): ChatScreenMeta {
     val foundItem = st.chatItems.firstOrNull { it.key == key }
-    val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
+    val foundTerm = st.terminalItems.firstNotNullOfOrNull { it.forAgent(key, st.pendingFavorites) }
     val ws = foundItem?.workspace ?: foundTerm?.workspace
     val computer = st.machines.firstOrNull { it.computer.device == key.device }
     val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)

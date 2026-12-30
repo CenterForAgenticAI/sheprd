@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{Error, Result, backend::Backend};
 use sheprd_machine_broker_client::protocol::{
-    ClaimTarget, LeasePolicy, LeaseRole, NetworkPolicy, Owner, OwnerKind, Reply, clamp_ttl,
+    ClaimTarget, GuestOs, LeasePolicy, LeaseRole, NetworkPolicy, Owner, OwnerKind, Reply, clamp_ttl,
 };
 use sheprd_machine_host::Name;
 use std::{
@@ -64,6 +64,13 @@ impl<B: Backend> BrokerEngine<B> {
                 policy.network
             )));
         }
+        if policy.network == NetworkPolicy::Offline
+            && (!policy.disposable || !matches!(target, ClaimTarget::Image { .. }))
+        {
+            return Err(Error::Unsupported(
+                "offline requires a disposable Linux image clone".into(),
+            ));
+        }
         if matches!(target, ClaimTarget::Image { .. }) {
             self.lock_state().may(&owner, Doing::MakeMachines)?;
         }
@@ -97,8 +104,11 @@ impl<B: Backend> BrokerEngine<B> {
     ) -> Result<Reply> {
         let name = parse_name(raw_name)?;
         let canonical = name.as_str().to_owned();
-        if !self.machine_exists(&canonical)? {
-            return Err(Error::NotFound(format!("machine {canonical}")));
+        // Only a person can recover an offline disk left by a previous broker.
+        if self.find_machine(&canonical)?.network == NetworkPolicy::Offline {
+            return Err(Error::Unsupported(
+                "an offline clone cannot be claimed by name, use human takeover".into(),
+            ));
         }
 
         let start = clock.now();
@@ -169,6 +179,7 @@ impl<B: Backend> BrokerEngine<B> {
                         network,
                         ttl,
                         expires_at: tick + ttl,
+                        guest: Default::default(),
                         paused_for_human: None,
                     };
                     let info = lease.to_info(tick);
@@ -239,8 +250,12 @@ impl<B: Backend> BrokerEngine<B> {
             None => image.as_str().to_owned(),
         };
         let images = self.backend.list_images()?;
-        if !images.iter().any(|item| item.name == image.as_str()) {
-            return Err(Error::NotFound(format!("image {}", image.as_str())));
+        let info = images
+            .iter()
+            .find(|item| item.name == image.as_str())
+            .ok_or_else(|| Error::NotFound(format!("image {}", image.as_str())))?;
+        if network == NetworkPolicy::Offline && info.guest_os != GuestOs::Linux {
+            return Err(Error::Unsupported("offline requires a Linux image".into()));
         }
 
         let start = clock.now();
@@ -392,7 +407,12 @@ impl<B: Backend> BrokerEngine<B> {
     ) -> Result<Reply> {
         let clone_str = clone_name.as_str().to_owned();
 
-        if let Err(error) = self.backend.create_from_image(&clone_name, &image) {
+        let created = if network == NetworkPolicy::Offline {
+            self.backend.create_offline(&clone_name, &image)
+        } else {
+            self.backend.create_from_image(&clone_name, &image)
+        };
+        if let Err(error) = created {
             self.lock_state().pending_clones.remove(&clone_str);
             self.notify.notify_all();
             return Err(error);
@@ -447,6 +467,7 @@ impl<B: Backend> BrokerEngine<B> {
             network,
             ttl,
             expires_at: grant_now + ttl,
+            guest: Default::default(),
             paused_for_human: None,
         };
         let info = lease.to_info(grant_now);
@@ -488,3 +509,6 @@ fn reserve_clone_name_locked(
     }
     Err(Error::Busy("unable to allocate unique clone name".into()))
 }
+
+#[cfg(test)]
+mod tests;

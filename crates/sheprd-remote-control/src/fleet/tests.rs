@@ -183,17 +183,22 @@ impl Node {
         }
     }
 
-    /// Starts listening on the relay, applying the fleet's grants, and
-    /// passing removals, as `server::run` does.
-    async fn start(&mut self) {
+    /// Starts this computer's relay listener with its current fleet keys.
+    async fn listen(&mut self) {
         let (stop, stopped) = watch::channel(false);
         self.relays
             .start(served(self.dir.path(), &self.state).0, stopped);
         self.relays.listen_without_devices();
         listening(&self.relays).await;
+        self.stop = Some(stop);
+    }
+
+    /// Starts listening on the relay, applying the fleet's grants, and
+    /// passing removals, as `server::run` does.
+    async fn start(&mut self) {
+        self.listen().await;
         tokio::spawn(grants::follow(self.state.clone()));
         tokio::spawn(removals::flood(self.fleet.clone()));
-        self.stop = Some(stop);
     }
 
     fn ask(&self, ask: Ask) -> Answer {

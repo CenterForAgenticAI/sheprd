@@ -16,10 +16,11 @@ use crate::{
     chat::{ChatInput, chats::ChatPane, drafts::Place},
     core_terminals::Host,
     i18n::fl,
+    roles::Badge,
     session_model::Sessions,
 };
 use sheprd_backend::{TerminalId, TerminalInfo};
-use sheprd_chat_protocol::{Standing, Transcript};
+use sheprd_chat_protocol::{Role, Standing, Transcript};
 use sheprd_client::protocol::{AgentStatus, ClientShellAgent, ClientShellSnapshot, ClientShellTab};
 use sheprd_session::{Keeper, session::most_pressing};
 use std::{
@@ -311,12 +312,58 @@ impl SheprdWindow {
     /// The window's Herdr 1 chats are those of its selected host, whose pane
     /// ids another host may repeat; a herdr-core chat's key names its host.
     pub(crate) fn listed_chat_pane(&self, index: usize, agent: &Listed<'_>) -> Option<&ChatPane> {
-        let pane = match self.listed_draft_place(index, agent)? {
-            Place::Herdr { pane, .. } if index == self.selected_endpoint => pane,
-            Place::Herdr { .. } => return None,
-            Place::Core { key } => key,
+        self.chats.pane(&self.listed_chat_key(index, agent)?)
+    }
+
+    fn listed_chat_key(&self, index: usize, agent: &Listed<'_>) -> Option<String> {
+        match self.listed_draft_place(index, agent)? {
+            Place::Herdr { pane, .. } if index == self.selected_endpoint => Some(pane),
+            Place::Herdr { .. } => None,
+            Place::Core { key } => Some(key),
+        }
+    }
+
+    /// The role `agent` acts in, as its chat last said here. Unlike what it
+    /// is doing, that holds while the chat rests unattached.
+    pub(crate) fn listed_role(&self, index: usize, agent: &Listed<'_>) -> Option<&Role> {
+        self.chats.role(&self.listed_chat_key(index, agent)?)
+    }
+
+    /// The badge of a Herdr 1 `tab`: the role of its focused agent, or of
+    /// the first that has one.
+    pub(crate) fn herdr_tab_role(
+        &self,
+        snapshot: &ClientShellSnapshot,
+        tab: &ClientShellTab,
+    ) -> Option<Badge> {
+        let agents = || {
+            let agents = snapshot.agents.iter();
+            agents.filter(|agent| agent.tab_id == tab.tab_id)
         };
-        self.chats.pane(&pane)
+        let role = |agent: &ClientShellAgent| self.chats.role(&agent.pane_id);
+        agents()
+            .filter(|agent| agent.focused)
+            .chain(agents())
+            .find_map(role)
+            .map(Badge::from)
+    }
+
+    /// The badge of a tab of `host`'s herdr-core: the role of the pane in
+    /// use, or of the first that has one.
+    pub(crate) fn core_tab_role(
+        &self,
+        host: &Host,
+        active: Option<&TerminalId>,
+        terminals: &[&TerminalId],
+    ) -> Option<Badge> {
+        active
+            .into_iter()
+            .chain(terminals.iter().copied())
+            .find_map(|terminal| {
+                let key = crate::chat::core_pane::key_on(host, terminal);
+                self.chats.role(&key)
+            })
+            .map(Badge::from)
     }
 
     /// What a Herdr 1 agent of the host at `index` is doing.
@@ -432,6 +479,11 @@ impl SheprdWindow {
     /// poll, so it allocates nothing.
     pub(crate) fn chat_marks_stamp(&self) -> u64 {
         let now_ms = now_ms();
+        let roles = self.chats.roles().map(|(pane, role)| {
+            let mut hasher = DefaultHasher::new();
+            (pane, Badge::from(role), &role.name).hash(&mut hasher);
+            hasher.finish()
+        });
         self.chats
             .panes()
             .filter(|chat| chat.attached())
@@ -456,6 +508,7 @@ impl SheprdWindow {
                     .hash(&mut hasher);
                 hasher.finish()
             })
+            .chain(roles)
             // A sum, so the panes' order does not count.
             .fold(0, u64::wrapping_add)
     }

@@ -22,6 +22,8 @@ async fn a_paired_phone_must_hold_the_current_checkout_to_read_or_save() {
         connected: true,
         boot: "current".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "topic".into(),
             label: "test".into(),
@@ -32,6 +34,7 @@ async fn a_paired_phone_must_hold_the_current_checkout_to_read_or_save() {
             chats: vec![],
             terminals: vec![],
         }],
+        ..Layout::default()
     };
     let state = state_with(auth.path(), Hub::offline(layout));
     let (_, token) = signed_in(&state, 3);

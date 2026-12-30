@@ -74,7 +74,10 @@ pub enum Placement {
 /// 39: `secret` (held copies, vault metadata, Settings, audit, removal status).
 /// 40: `host` `rank` (hosts by the room they have for the caller's worktree).
 /// 41: `signing` (the key agents sign commits with: status, Settings).
-pub const PROTOCOL_VERSION: u32 = 41;
+/// 42: `host` `metrics` (agents and load over a range, from every host).
+/// 43: `chat` `new` and `new_space` `model`.
+/// 44: `chat` `role` (list the roles an agent can act in, and switch).
+pub const PROTOCOL_VERSION: u32 = 44;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

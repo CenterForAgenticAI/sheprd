@@ -49,6 +49,16 @@ pub(super) fn cursor(seq: u64) -> Cursor {
     }
 }
 
+/// The role the fixtures' agent acts in.
+pub(super) fn role() -> sheprd_chat_protocol::Role {
+    sheprd_chat_protocol::Role {
+        id: "security-auditor".into(),
+        name: "Security auditor".into(),
+        icon: sheprd_chat_protocol::RoleIcon::Shield,
+        color: sheprd_chat_protocol::RoleColor::Teal,
+    }
+}
+
 fn transcript() -> Transcript {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Working;
@@ -146,6 +156,7 @@ pub(super) fn home() -> Home {
         last_turn_ended_ms: None,
         agent: "Claude".into(),
         usage_percent: Some(42),
+        role: Some(role()),
         running: 1,
     };
     let pull_requests = PullRequests {
@@ -331,6 +342,53 @@ fn server_messages_match_the_swift_fixtures() {
         },
     );
     check(
+        "chat_rail",
+        &ServerMessage::ChatRail {
+            pane: "p1".into(),
+            rail: serde_json::from_value(serde_json::json!({
+                "panels": [{
+                    "id": "run-tests", "title": "Tests", "icon": "check", "pinned": true,
+                    "badge": {"text": "2 failed", "tone": "danger"},
+                    "below_header": {"value": 212, "max": 214, "tone": "danger"},
+                    "body": [
+                        {"type": "text", "text": "cargo test", "mono": true},
+                        {"type": "progress", "label": "Suites", "value": 3, "max": 4,
+                         "segments": [{"label": "unit", "value": 3, "tone": "success"}]},
+                        {"type": "score", "label": "Confidence", "value": 4, "max": 5},
+                        {"type": "stat_strip", "items": [{"label": "3 agents", "tone": "accent"}]},
+                        {"type": "checklist", "items": [{"id": "a", "label": "Read", "checked": true}]},
+                        {"type": "list", "id": "checks", "items": [{
+                            "title": "restores_tabs", "dot": "danger", "value": "failed", "spark": 40,
+                            "action": {"kind": "draft", "prompt": "Fix restores_tabs"}
+                        }]},
+                        {"type": "grid", "cols": 2, "items": [{"label": "p95", "value": "142 ms", "delta": "-8"}]},
+                        {"type": "metric", "label": "Size", "value": "4 MB"},
+                        {"type": "kv", "rows": [{"key": "Branch", "value": "main", "mono": true, "copy": true}]},
+                        {"type": "callout", "tone": "warning", "title": "Slow", "text": "Took 4 min"},
+                        {"type": "group", "title": "More", "open": false, "items": [{"id": "b", "label": "Later"}]},
+                        {"type": "choice", "id": "mode", "options": ["All", "Failed"], "value": "All"},
+                        {"type": "toggle", "id": "wrap", "label": "Wrap", "value": true},
+                        {"type": "actions", "buttons": [
+                            {"label": "Fix", "action": {"kind": "send", "prompt": "Fix the tests"}},
+                            {"label": "Merge", "action": {"kind": "merge_pull_request",
+                             "url": "https://github.com/acme/forecast/pull/7"},
+                             "when": [{"kind": "pr_ready", "url": "https://github.com/acme/forecast/pull/7"}]}
+                        ]},
+                        {"type": "table", "columns": ["Suite", "Result"],
+                         "rows": [["unit", {"text": "ok", "tone": "success"}]]},
+                        {"type": "log", "lines": [{"text": "error: 2 failed", "tone": "danger"}]},
+                        {"type": "divider"}
+                    ]
+                }],
+                "worktree_panels": [{
+                    "panel": {"id": "nightly", "title": "Nightly", "body": []},
+                    "source": "automation", "owner": "nightly.luau", "updated_at": 1_790_000_000
+                }]
+            }))
+            .unwrap(),
+        },
+    );
+    check(
         "bye",
         &ServerMessage::Bye {
             reason: ByeReason::Revoked,
@@ -346,6 +404,8 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: false,
             auth: false,
+            roles: false,
+            rail: false,
             changes: false,
             view: View::Home,
             since: None,
@@ -358,6 +418,8 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: true,
             auth: true,
+            roles: true,
+            rail: true,
             changes: false,
             view: View::Chat { pane: "p1".into() },
             since: Some(cursor(41)),
@@ -370,6 +432,8 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: false,
             auth: false,
+            roles: false,
+            rail: false,
             changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,
@@ -382,6 +446,8 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: false,
             auth: false,
+            roles: false,
+            rail: false,
             changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,

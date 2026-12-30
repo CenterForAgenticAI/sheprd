@@ -82,6 +82,8 @@ pub(crate) struct RailPanelState {
     open_jobs: BoundedMap<u64, ()>,
     /// Whether the checks still running are listed, not only counted.
     pub(crate) running_checks_open: bool,
+    /// What the person asked of Get PRs ready until its panel shows it.
+    pub(super) prs_ready: Option<super::prs_ready::Asked>,
     /// A panel remembers its initial state even if another chat changes the default.
     panel_open: RefCell<BoundedMap<String, bool>>,
     /// Nested group folds keyed by `(panel_id, group_key)`.

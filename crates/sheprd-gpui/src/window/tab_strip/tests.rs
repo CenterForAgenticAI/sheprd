@@ -85,6 +85,7 @@ fn zoomed_tab_shows_its_mark_within_its_width(cx: &mut TestAppContext) {
 fn shape(lead: Lead, zoomed: bool) -> TabShape {
     TabShape {
         lead,
+        role: false,
         zoomed,
         muted: false,
         locked: false,

@@ -486,6 +486,7 @@ fn merge(daemon: &Layout, core: &Layout) -> Layout {
     let mut merged = daemon.clone();
     merged.connected |= core.connected;
     merged.working += core.working;
+    merged.waiting += core.waiting;
     if !daemon.connected {
         merged.boot = core.boot.clone();
     }

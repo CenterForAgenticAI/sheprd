@@ -77,6 +77,7 @@ impl SheprdWindow {
                 last: false,
                 update: None,
                 agent: chat.session.agent(),
+                role: None,
                 live: false,
                 current: true,
                 expanded: false,

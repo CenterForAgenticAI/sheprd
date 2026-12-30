@@ -5,7 +5,7 @@ mod build;
 
 use super::unknown;
 use crate::cli::{CliError, args::Args};
-use sheprd_chat_protocol::RailPanel;
+use sheprd_chat_protocol::{RailPanel, prs_ready};
 use std::ffi::OsString;
 
 /// Whose right sidebar a `chat rail` command is about.
@@ -32,6 +32,14 @@ pub enum ChatRailCommand {
     Remove {
         id: String,
         target: RailTarget,
+    },
+    /// Show the Get PRs ready panel, or end it, in the one chat of `pane` or else
+    /// the caller's own.
+    PrsReady {
+        state: prs_ready::State,
+        /// Pull requests besides those the agent worked on, when turned on.
+        urls: Vec<String>,
+        pane: Option<String>,
     },
     /// Run a command, showing how it goes in a panel.
     Run(ChatRailRun),
@@ -82,6 +90,39 @@ pub(super) fn rail(args: &mut Args) -> Result<ChatRailCommand, CliError> {
                 return Err(CliError::InvalidValue("ID"));
             }
             ChatRailCommand::Remove { id, target }
+        }
+        Some(Some("prs-ready")) => {
+            if target.worktree {
+                let flag = if target.cwd.is_some() {
+                    "--cwd"
+                } else {
+                    "--worktree"
+                };
+                return Err(CliError::Conflicting("prs-ready", flag));
+            }
+            parts.refuse("chat rail prs-ready")?;
+            let mut urls = Vec::new();
+            while let Some(word) = args.optional_text()? {
+                urls.push(word);
+            }
+            let state = match urls.first().map(String::as_str) {
+                Some("on") => prs_ready::State::On,
+                Some("done") => prs_ready::State::Done,
+                Some("stop") => prs_ready::State::Stopped,
+                _ => {
+                    urls.insert(0, String::new());
+                    prs_ready::State::On
+                }
+            };
+            urls.remove(0);
+            if state != prs_ready::State::On && !urls.is_empty() {
+                return Err(CliError::InvalidValue("chat rail prs-ready"));
+            }
+            return Ok(ChatRailCommand::PrsReady {
+                state,
+                urls,
+                pane: target.pane,
+            });
         }
         Some(Some("run")) => {
             // `--cwd` and `--pane` name another chat's panels, but the

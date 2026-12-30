@@ -512,6 +512,28 @@ final class HomeListTests: XCTestCase {
         }
     }
 
+    func testARowSaysWhatItsAgentActsAsAndStaysAsTall() throws {
+        let role = AgentRole(id: "auditor", name: "Auditor", icon: "shield", color: "teal")
+        func summary(_ role: AgentRole?) -> (inout Home.ChatRow) -> Void {
+            { chat in
+                chat.title = "Rate limits"
+                chat.summary?.lastText = "Done."
+                chat.summary?.role = role
+            }
+        }
+        let plain = try content(summary(nil))
+        let acting = try content(summary(role))
+        let style = HomeRowStyle(traits: UITraitCollection(userInterfaceStyle: .dark), titleLines: 1, detailLines: 1)
+        XCTAssertTrue(acting.text(style).detail.string.hasPrefix("Auditor · "))
+        XCTAssertFalse(plain.text(style).detail.string.contains("Auditor"))
+        XCTAssertTrue(acting.face.accessibility.contains("Auditor"))
+        XCTAssertFalse(acting.looks(like: plain))
+        XCTAssertEqual(
+            acting.layout(style, width: 390, leading: 20, trailing: 16).height,
+            plain.layout(style, width: 390, leading: 20, trailing: 16).height
+        )
+    }
+
     /// A demo chat's row with its summary as `change` leaves it.
     private func content(lastAnswer: Date? = nil, _ change: (inout Home.ChatRow) -> Void) throws -> HomeRowContent {
         let item = try XCTUnwrap(rows().compactMap { row -> ChatItem? in

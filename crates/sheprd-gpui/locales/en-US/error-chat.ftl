@@ -36,6 +36,7 @@ error-chat-start-resume-starting = a chat for this session is still starting
 error-chat-start-disabled = ACP chats are off in Settings
 error-chat-start-line = the chat's command cannot be typed into a shell
 error-chat-start-no-workspace = no workspace is focused
+error-chat-start-pane-closed = the chat it was picked in has closed
 error-chat-start-not-connected = Sheprd is not connected
 error-chat-start-not-local = this pane has no supported chat route
 error-chat-start-program-missing = sheprd-acp was not found beside Sheprd or on PATH
@@ -128,6 +129,7 @@ error-chat-rejection-hidden-text = the guest's prompt holds control, invisible, 
 error-chat-rejection-not-creator = only the chat that started that one can message it
 error-chat-rejection-stopped-by-person = the person stopped that chat; it takes no messages until they write to it
 error-chat-rejection-invalid-command = the command is empty, too long, or holds hidden characters
+error-chat-rejection-invalid-role = the role needs a short plain name and instructions of at most 32 KiB
 error-chat-rejection-too-many-commands = too many commands are running; wait for one to end
 error-chat-rejection-other = the program refused the command
 

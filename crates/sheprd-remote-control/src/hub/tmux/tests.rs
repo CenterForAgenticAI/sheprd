@@ -58,6 +58,8 @@ fn a_missing_or_unrelated_scope_never_claims_a_chat_and_the_inventory_is_bounded
     let layout = project((0..100).map(chat).collect(), None, &Default::default());
     assert_eq!(layout.workspaces[0].id, "tmux:chats");
     assert_eq!(layout.chats().count(), MAX_CHATS);
+    // Every one works, listed or not.
+    assert_eq!(layout.working, 100);
     assert!(!project(vec![], None, &Default::default()).connected);
 }
 
@@ -221,7 +223,12 @@ fn a_phones_new_workspace_lists_apart_named_as_asked_until_sheprd_keeps_it() {
 
 #[test]
 fn the_terminals_listed_are_bounded() {
-    let layout = project((0..400).map(shell).collect(), None, &Default::default());
+    let waits = |n| TerminalInfo {
+        agent: AgentStatus::Blocked,
+        ..shell(n)
+    };
+    let layout = project((0..400).map(waits).collect(), None, &Default::default());
+    assert_eq!(layout.waiting, 400);
     assert_eq!(layout.workspaces[0].terminals.len(), project::MAX_TERMINALS);
 }
 

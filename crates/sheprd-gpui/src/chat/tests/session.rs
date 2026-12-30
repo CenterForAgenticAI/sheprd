@@ -391,3 +391,94 @@ fn virtual_pods_opt_in_is_live_and_never_replayed_after_disconnect() {
     session.receive(snapshot(cursor(2, 0), vec![])).unwrap();
     session.sync_pods(false, |_| panic!("new connection starts off"));
 }
+
+fn notice(id: u64) -> Entry {
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::Notice {
+            answers: Vec::new(),
+            details: None,
+            level: NoticeLevel::Info,
+            text: "Starting Claude again.".into(),
+        },
+    }
+}
+
+#[test]
+fn live_entries_are_dated_and_a_replay_is_not() {
+    let mut session = live(cursor(1, 0), Vec::new());
+    let starting = Change::Status {
+        status: Status::Starting,
+    };
+    let push = |entry| Change::Push { entry };
+    let changes = [starting, push(agent(1, "Replayed")), push(notice(2))];
+    for (seq, sent) in (1..).zip(changes) {
+        session.receive(change(sent, cursor(1, seq))).unwrap();
+    }
+    assert_eq!(session.seen.at(EntryId(1)), None);
+    assert!(session.seen.at(EntryId(2)).is_some());
+    assert_eq!(session.latest_ms(), session.seen.at(EntryId(2)));
+}
+
+#[test]
+fn times_outlast_an_agents_restart_but_not_the_conversation() {
+    use sheprd_chat_protocol::{
+        Agent,
+        thread::{Thread, ThreadId},
+    };
+    let send = |session: &mut Session, at, entries, thread| {
+        let mut transcript = Transcript::new("Claude");
+        transcript.entries = entries;
+        transcript.thread = Some(Thread::new(thread, Agent::Claude));
+        let message = ServerMessage::Snapshot {
+            cursor: at,
+            transcript: Box::new(transcript),
+        };
+        session.receive(message).unwrap();
+    };
+    let ours = ThreadId::random();
+    let mut session = live(cursor(1, 0), Vec::new());
+    send(&mut session, cursor(1, 1), Vec::new(), ours);
+    for (seq, entry) in [(2, notice(1)), (3, agent(2, "Hel"))] {
+        session
+            .receive(change(Change::Push { entry }, cursor(1, seq)))
+            .unwrap();
+    }
+    let at = session.seen.at(EntryId(1));
+    assert!(at.is_some());
+    // The reply grew while nobody watched.
+    let grown = vec![notice(1), agent(2, "Hello")];
+    send(&mut session, cursor(1, 9), grown.clone(), ours);
+    assert_eq!(session.seen.at(EntryId(1)), at);
+    assert_eq!(session.seen.at(EntryId(2)), None);
+    send(&mut session, cursor(2, 0), grown.clone(), ours);
+    assert_eq!(session.seen.at(EntryId(1)), at, "a new epoch");
+    send(&mut session, cursor(3, 0), grown, ThreadId::random());
+    assert_eq!(session.seen.at(EntryId(1)), None, "another thread");
+}
+
+#[test]
+fn entries_missed_while_away_do_not_take_the_time_they_came() {
+    let mut session = live(cursor(1, 0), vec![agent(1, "Hel")]);
+    session
+        .receive(change(append(1, "l"), cursor(1, 1)))
+        .unwrap();
+    assert!(session.seen.at(EntryId(1)).is_some());
+    session.begin();
+    session.receive(welcome()).unwrap();
+    let Some(ClientMessage::Command { id, .. }) = session.catch_up.ask() else {
+        panic!("a resumed connection asks when it is current");
+    };
+    let push = |id| Change::Push { entry: notice(id) };
+    session
+        .receive(change(append(1, "o"), cursor(1, 2)))
+        .unwrap();
+    session.receive(change(push(2), cursor(1, 3))).unwrap();
+    assert_eq!(session.seen.at(EntryId(1)), None);
+    assert_eq!(session.seen.at(EntryId(2)), None);
+    session
+        .receive(ServerMessage::Ack { id, rejected: None })
+        .unwrap();
+    session.receive(change(push(3), cursor(1, 4))).unwrap();
+    assert!(session.seen.at(EntryId(3)).is_some());
+}

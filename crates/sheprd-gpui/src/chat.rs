@@ -55,6 +55,7 @@ mod pick;
 pub(crate) mod prepared;
 #[cfg(feature = "integration-test")]
 pub(crate) mod preview;
+mod prs_ready;
 pub(crate) mod pull_requests;
 pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
@@ -83,6 +84,7 @@ mod talk;
 pub(crate) mod team;
 mod terminal;
 mod text;
+mod times;
 mod tool_pane;
 mod tool_state;
 pub(crate) mod turns;

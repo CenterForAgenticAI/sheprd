@@ -77,6 +77,8 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.RailPickBook
+import org.sheprd.model.RailPicks
 import org.sheprd.model.PromptOrigin
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.ProviderUsage
@@ -143,8 +145,29 @@ class FleetController(
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
 
+    internal val computerTags = ComputerTagSync(scope, _state, save = { edited ->
+        repository.mutateComputers { computers ->
+            computers.map { pc ->
+                if (pc.device == edited.device && pc.fingerprint == edited.fingerprint) {
+                    pc.copy(tags = edited.tags, tagsUpdatedMs = edited.tagsUpdatedMs)
+                } else pc
+            } to Unit
+        }
+    }) { device, tags ->
+        val (client, token) = sessionFor(device)
+        client.offerTags(tags, token)
+    }
+
     /** Each chat's agent picks, sent in order, and the agent it switches to next. */
     val agentPicks = AgentPicks(scope) { key, command -> sendChatCommand(key, command) }
+
+    private val _railPicks = MutableStateFlow(RailPickBook())
+
+    /** What the person set in the panels beside each chat. */
+    internal val railPicks = _railPicks.asStateFlow()
+
+    internal fun pickInRail(chat: PaneKey, panel: String, change: (RailPicks) -> RailPicks) =
+        _railPicks.update { it.with(chat, panel, change) }
 
     /** Each computer's latest address attempts, for its page. */
     val attempts = LinkAttempts()
@@ -639,6 +662,7 @@ class FleetController(
             chats.remove(key)?.value = ChatViewState(key)
         }
         paneCommands.keys.removeAll { it.device == device }
+        _railPicks.update { it.forgetting(device) }
         chatCache.forget(device)
         // Composers read the drafts on the main thread, and links end on others.
         scope.launch(Dispatchers.Main.immediate) { ChatDrafts.forget(device) }
@@ -810,6 +834,13 @@ class FleetController(
             }
         }
         return error
+    }
+
+    /** The roles of [device]'s person, or null when its Sheprd predates them. */
+    suspend fun roles(device: String): org.sheprd.model.RoleList? {
+        if (DemoData.owns(device)) return null
+        val (client, bearer) = sessionFor(device)
+        return client.roles(bearer)
     }
 
     /** A prompt names the person's text shortcuts, so its agent can suggest one as the next message. */
@@ -1778,7 +1809,10 @@ class FleetController(
                     )
                 }
                 driver.seen(device)
-                if (!DemoData.owns(device)) shortcutSync.home(device, event.home.shortcutsMs)
+                if (!DemoData.owns(device)) {
+                    event.home.tags?.let { computerTags.home(device, it) }
+                    shortcutSync.home(device, event.home.shortcutsMs)
+                }
                 if (!_state.value.demoMode && hadGitHubHosts) {
                     if (_state.value.pullRequests == null) {
                         refreshPullRequests(force = false)
@@ -1825,6 +1859,12 @@ class FleetController(
 
             is LiveEvent.ChatConnection -> {
                 chats[PaneKey(device, event.pane)]?.update { if (it.stale) it else it.copy(connected = event.connected) }
+            }
+
+            is LiveEvent.ChatRailEvent -> {
+                val key = PaneKey(device, event.pane)
+                chats[key]?.update { it.copy(rail = event.rail) }
+                _railPicks.update { it.keeping(key, event.rail) }
             }
 
             is LiveEvent.TermScreenEvent -> {

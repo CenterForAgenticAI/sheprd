@@ -29,6 +29,7 @@ mod header;
 mod history;
 mod home;
 mod jump;
+mod latest;
 mod layout;
 mod live_screen;
 mod loading;
@@ -49,6 +50,7 @@ pub(crate) use queue::QueueOpen;
 pub(crate) mod rail;
 mod resume;
 mod rich;
+mod roles;
 pub(crate) mod running;
 pub(super) mod scrollbar;
 pub(crate) mod selection;
@@ -71,6 +73,7 @@ mod working;
 #[cfg(test)]
 pub(super) use drafts::badge_label as draft_badge_label;
 pub(super) use settings::matching;
+pub(super) use shortcuts::one_line;
 #[cfg(test)]
 pub(super) use shortcuts::shortcut_mark;
 mod visuals;

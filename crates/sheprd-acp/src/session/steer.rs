@@ -14,10 +14,19 @@ use sheprd_chat_protocol::{
 };
 
 use crate::harness::steer;
-use crate::session::{Pending, Session, SteerLease, Update};
+use crate::session::{Pending, Session, Update};
 
 /// JSON framing overhead of `{"type":"steer_pop","messages":[]}` in bytes.
 const POP_REPLY_BASE_BYTES: usize = 34;
+
+/// Pending hook-steered prompts leased to one `steer-pop` socket exchange
+/// until delivery is confirmed.
+#[derive(Debug, Default)]
+pub(crate) struct SteerLease {
+    pub epoch: u64,
+    pub ids: Vec<CommandId>,
+    pub messages: Vec<String>,
+}
 
 /// Hook-based steering state for ACP agents without native `herdr/steer`.
 #[derive(Debug, Default)]
@@ -187,9 +196,16 @@ impl HookSteer {
     }
 }
 
+/// What to do if the running turn cannot take a queued prompt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fallback {
+    Wait,
+    Interrupt,
+}
+
 impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
-    pub(super) fn steers_now(&self) -> bool {
+    fn steers_now(&self) -> bool {
         self.can_steer
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
@@ -201,6 +217,33 @@ impl<R: FnMut(Update)> Session<R> {
     /// turn when the agent steers, else in place of it, as the turn stops.
     /// With no turn running, it goes next.
     pub(super) fn send_now(&mut self, receipt: CommandId, id: CommandId) -> Result<(), Rejection> {
+        self.send_queued(receipt, id, Fallback::Interrupt)
+    }
+
+    /// The prompt was submitted separately. It may already have gone, or
+    /// the person may have stopped the turn and held it in the meantime.
+    pub(super) fn steer_if_ready(
+        &mut self,
+        receipt: CommandId,
+        id: CommandId,
+    ) -> Result<(), Rejection> {
+        let waiting = self
+            .transcript
+            .queued
+            .iter()
+            .any(|row| row.id == id && !row.steered && !row.held);
+        if !waiting || !self.steers_now() || self.transcript.is_blocked() {
+            return Ok(());
+        }
+        self.send_queued(receipt, id, Fallback::Wait)
+    }
+
+    fn send_queued(
+        &mut self,
+        receipt: CommandId,
+        id: CommandId,
+        fallback: Fallback,
+    ) -> Result<(), Rejection> {
         self.check_budget()?;
         let mut queued = self.transcript.queued.clone();
         let index = queued
@@ -217,7 +260,11 @@ impl<R: FnMut(Update)> Session<R> {
             && !(self.steers_now() && self.runs_command(&next.text))
             && self.waits_for_plan()
         {
-            return self.send_after_plan(receipt, id);
+            // A deferred SendNow could interrupt the turn after the plan check.
+            return match fallback {
+                Fallback::Wait => Ok(()),
+                Fallback::Interrupt => self.send_after_plan(receipt, id),
+            };
         }
         next.held = false;
         // An attempted steer may retain the exact prepared bytes even when
@@ -250,6 +297,9 @@ impl<R: FnMut(Update)> Session<R> {
         } else {
             queued.insert(0, next);
             self.publish_queue(queued, receipt)?;
+        }
+        if fallback == Fallback::Wait {
+            return Ok(());
         }
         if self.turn.is_some() {
             // The turn's end sends it, first.
@@ -454,6 +504,7 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.sent,
             outgoing.images,
             outgoing.guest,
+            outgoing.role,
         );
         self.report_prompt(&outgoing.shown, outgoing.files, guest);
     }

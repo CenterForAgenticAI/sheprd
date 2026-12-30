@@ -109,6 +109,7 @@ fn sessions_join_the_primary_even_when_it_does_not_answer() {
     assert_eq!(merged.workspaces[0].id, "herdr:work:w1");
     // Desktop pull request data is keyed on the primary's boot.
     assert_eq!(merged.boot, "");
+    assert_eq!(merged.sessions["boot-1"], "work");
 
     let merged = merge(&listed(), &[("work".to_owned(), session)]);
     assert_eq!(merged.boot, "boot-1");
@@ -118,6 +119,26 @@ fn sessions_join_the_primary_even_when_it_does_not_answer() {
         .map(|row| row.id.as_str())
         .collect();
     assert_eq!(ids, ["w1", "herdr:work:w1"]);
+}
+
+/// A distribution's own service records its agents, so this computer's must
+/// not count them too; a phone still sees them all.
+#[test]
+fn agents_in_a_distribution_are_not_this_computers_own() {
+    let mut primary = listed();
+    (primary.working, primary.waiting) = (2, 1);
+    let mut session = listed();
+    (session.working, session.waiting) = (3, 4);
+    let session = Arc::new(session);
+    let merged = merge(
+        &primary,
+        &[
+            ("work".to_owned(), session.clone()),
+            ("default@Ubuntu".to_owned(), session),
+        ],
+    );
+    assert_eq!((merged.working, merged.waiting), (8, 9));
+    assert_eq!(merged.own_agents(), (5, 5));
 }
 
 #[test]

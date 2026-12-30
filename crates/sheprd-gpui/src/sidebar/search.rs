@@ -24,6 +24,7 @@ use sheprd_session::Workspace;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+pub(super) mod attention;
 mod heading;
 mod pulls;
 mod results;
@@ -42,6 +43,7 @@ const RESULT_LIMIT: usize = 200;
 
 pub(crate) struct SidebarSearch {
     pub(super) input: Entity<SearchInput>,
+    pub(super) attention: Option<attention::Scope>,
     query: String,
     /// The highlighted result, which Enter opens.
     selected: usize,
@@ -60,6 +62,7 @@ impl SidebarSearch {
         let changed = cx.subscribe(&input, |this, input, _: &Changed, cx| {
             let search = &mut this.sidebar_search;
             search.query = input.read(cx).text().to_owned();
+            search.attention = None;
             search.selected = 0;
             // The first child is the section heading; the second is the first hit.
             search.scroll.scroll_to_item(1);
@@ -68,6 +71,7 @@ impl SidebarSearch {
         });
         Self {
             input,
+            attention: None,
             query: String::new(),
             selected: 0,
             scroll: ScrollHandle::new(),
@@ -113,6 +117,8 @@ pub(super) enum Kind {
     PullRequest,
     Note,
     Session,
+    Request,
+    Unread,
     Trace,
 }
 
@@ -314,6 +320,9 @@ fn prefix_len(text: &str, needle: &[char]) -> Option<usize> {
 impl SheprdWindow {
     /// The results for the current query over every device the sidebar shows.
     pub(super) fn sidebar_search_hits(&self, cx: &App) -> Vec<Hit> {
+        if self.sidebar_search.attention.is_some() {
+            return self.sidebar_attention(cx).hits;
+        }
         let Some(query) = self.sidebar_search.query() else {
             return Vec::new();
         };
@@ -431,7 +440,9 @@ impl SheprdWindow {
             "enter" => {
                 if let Some(hit) = hits.get(selected) {
                     self.open_search_hit(&hit.target, window, cx);
-                } else if !self.sidebar_search.traces.is_loading() {
+                } else if self.sidebar_search.attention.is_none()
+                    && !self.sidebar_search.traces.is_loading()
+                {
                     self.ask_agent_from_sidebar(window, cx);
                 }
             }

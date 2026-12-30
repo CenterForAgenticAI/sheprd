@@ -11,7 +11,7 @@ use crate::{
     vm::{self, Limits},
 };
 use mlua::{Function, Lua, MultiValue, Value};
-use sheprd_luau::Meter;
+use moonkit_luau::Meter;
 use std::{cell::RefCell, fmt, rc::Rc};
 
 mod declare;
@@ -68,7 +68,7 @@ impl Script {
         install_steps(&lua)?;
         vm::seal(&lua)?;
         meter.reset();
-        sheprd_luau::text(&lua, source, &name).exec()?;
+        moonkit_luau::text(&lua, source, &name).exec()?;
         let declared = declared.replace(declare::Declared::closed());
         let caps = declared.caps.ok_or(Error::MissingCaps)?;
         if declared.triggers.is_empty() {

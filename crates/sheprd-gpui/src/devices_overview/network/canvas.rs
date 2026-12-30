@@ -10,10 +10,7 @@ use super::{
     pill_badge, relay_color, status_dot,
 };
 use crate::{
-    SheprdWindow,
-    browser::{Slot, TabId},
-    config::corners,
-    devices_overview::Look,
+    SheprdWindow, browser::Slot, config::corners, devices_overview::Look, devices_overview::Place,
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -35,7 +32,7 @@ impl SheprdWindow {
         snapshot: &NetworkSnapshot,
         state: &State,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -80,7 +77,7 @@ impl SheprdWindow {
                         related.as_ref(),
                         &bounds_map,
                         slot,
-                        tab_id,
+                        place,
                         cx,
                     ))
                     .when(!visible_relays.is_empty(), |col| {
@@ -92,7 +89,7 @@ impl SheprdWindow {
                             related.as_ref(),
                             &bounds_map,
                             slot,
-                            tab_id,
+                            place,
                             cx,
                         ))
                     })
@@ -104,13 +101,13 @@ impl SheprdWindow {
                         related.as_ref(),
                         &bounds_map,
                         slot,
-                        tab_id,
+                        place,
                         cx,
                     )),
             );
 
         let inspector = state.selected.as_ref().and_then(|key| {
-            self.render_network_inspector(look, &palette, snapshot, key, slot, tab_id, cx)
+            self.render_network_inspector(look, &palette, snapshot, key, slot, place, cx)
         });
 
         look.panel()
@@ -120,7 +117,7 @@ impl SheprdWindow {
             .flex_col()
             .gap_3()
             .child(canvas_toolbar(
-                look, &palette, state, snapshot, slot, tab_id, cx,
+                look, &palette, state, snapshot, slot, place, cx,
             ))
             .child(stage)
             .children(inspector)
@@ -136,7 +133,7 @@ impl SheprdWindow {
         related: Option<&HashSet<NodeKey>>,
         bounds_map: &NodeBounds,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -194,7 +191,7 @@ impl SheprdWindow {
             dimmed,
             bounds_map,
             slot,
-            tab_id,
+            place,
             cx,
         );
 
@@ -237,7 +234,7 @@ impl SheprdWindow {
                 dimmed,
                 bounds_map,
                 slot,
-                tab_id,
+                place,
                 cx,
             )
         });
@@ -262,7 +259,7 @@ impl SheprdWindow {
         related: Option<&HashSet<NodeKey>>,
         bounds_map: &NodeBounds,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -302,7 +299,7 @@ impl SheprdWindow {
                 dimmed,
                 bounds_map,
                 slot,
-                tab_id,
+                place,
                 cx,
             )
         });
@@ -326,7 +323,7 @@ impl SheprdWindow {
         related: Option<&HashSet<NodeKey>>,
         bounds_map: &NodeBounds,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
@@ -375,7 +372,7 @@ impl SheprdWindow {
                 dimmed,
                 bounds_map,
                 slot,
-                tab_id,
+                place,
                 cx,
             )
         });
@@ -408,7 +405,7 @@ impl SheprdWindow {
         dimmed: bool,
         bounds_map: &NodeBounds,
         slot: Slot,
-        tab_id: TabId,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = look.theme;
@@ -510,7 +507,7 @@ impl SheprdWindow {
             )
             .child(status_dot(dot.0, dot.1))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = this.devices_overview.pages.get_mut(&tab_id) {
+                if let Some(page) = this.devices_overview.page_mut(place) {
                     if page.network.selected.as_ref() == Some(&click_key) {
                         page.network.selected = None;
                     } else {
@@ -529,7 +526,7 @@ fn canvas_toolbar(
     state: &State,
     snapshot: &NetworkSnapshot,
     slot: Slot,
-    tab_id: TabId,
+    place: Place,
     cx: &mut Context<SheprdWindow>,
 ) -> Div {
     let theme = look.theme;
@@ -576,7 +573,7 @@ fn canvas_toolbar(
             })
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(page) = this.devices_overview.pages.get_mut(&tab_id) {
+                if let Some(page) = this.devices_overview.page_mut(place) {
                     if toggle_fleet {
                         page.network.show_fleet_links = !page.network.show_fleet_links;
                     } else {

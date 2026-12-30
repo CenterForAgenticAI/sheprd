@@ -344,3 +344,298 @@ fn a_mode_picked_while_a_continued_chat_starts_leaves_the_picks() {
         Some(picked("claude", "sonnet", "high"))
     );
 }
+
+fn named(model: &str) -> Settings {
+    Settings {
+        agent: "claude".into(),
+        model: Some(model.into()),
+        options: vec![choice("model", "opus"), choice("effort", "high")],
+        ..Settings::default()
+    }
+}
+
+/// Accepts the setting the session asks for, answering which one it was.
+fn accept(harness: &mut Harness, model: &str, effort: &str) -> (String, String) {
+    let request = harness.last_request("session/set_config_option");
+    harness.respond(
+        request["id"].as_i64().unwrap(),
+        json!({"configOptions": options(model, effort)}),
+    );
+    let param = |name: &str| request["params"][name].as_str().unwrap().to_owned();
+    (param("configId"), param("value"))
+}
+
+#[test]
+fn a_model_named_for_one_chat_is_set_and_never_becomes_the_pick() {
+    let root = tempfile::tempdir().unwrap();
+    let usual = picked("claude", "opus", "low");
+    crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+    let mut harness = opened(
+        root.path(),
+        Config {
+            // A display name works as well as an id.
+            settings: Some(named("Sonnet")),
+            ..config()
+        },
+    );
+    // In place of the copied model, then the rest of what was copied.
+    assert_eq!(
+        accept(&mut harness, "sonnet", "low"),
+        ("model".into(), "sonnet".into())
+    );
+    assert_eq!(
+        accept(&mut harness, "sonnet", "high"),
+        ("effort".into(), "high".into())
+    );
+    assert!(sent_options(&harness).is_empty());
+    assert_eq!(harness.session.transcript.status, Status::Idle);
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(usual)
+    );
+    // Another model the person picks there is their pick again.
+    harness.command(
+        0,
+        Command::SetOption {
+            id: "model".into(),
+            value: OptionValue::Choice { id: "opus".into() },
+        },
+    );
+    accept(&mut harness, "opus", "high");
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(picked("claude", "opus", "high"))
+    );
+}
+
+#[test]
+fn a_named_model_the_agent_does_not_offer_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    let harness = opened(
+        root.path(),
+        Config {
+            settings: Some(Settings {
+                options: Vec::new(),
+                ..named("gone")
+            }),
+            ..config()
+        },
+    );
+    assert!(sent_options(&harness).is_empty());
+    let notices = format!("{:?}", harness.notices());
+    assert!(
+        notices.contains("Could not select model `gone`"),
+        "{notices}"
+    );
+    assert_eq!(harness.session.transcript.status, Status::Idle);
+}
+
+#[test]
+fn a_chat_like_one_with_a_named_model_leaves_the_pick_alone_too() {
+    let root = tempfile::tempdir().unwrap();
+    let usual = picked("claude", "opus", "low");
+    crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+    let start = |settings: Settings| {
+        let mut harness = opened(
+            root.path(),
+            Config {
+                settings: Some(settings),
+                ..config()
+            },
+        );
+        accept(&mut harness, "sonnet", "low");
+        accept(&mut harness, "sonnet", "high");
+        assert_eq!(harness.session.transcript.status, Status::Idle);
+        Settings::of(Agent::Claude, harness.transcript())
+    };
+    let first = start(named("Sonnet"));
+    // What `chat new` copies from it, read back as the new chat reads it.
+    let copied = Settings::starting(Agent::Claude, Some(&(Agent::Claude, first)), None).unwrap();
+    let copied = Settings::decode(&copied.encode().unwrap()).unwrap();
+    assert_eq!(copied.model.as_deref(), Some("Sonnet"));
+    let second = start(copied);
+    assert_eq!(second.model.as_deref(), Some("Sonnet"));
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(usual)
+    );
+}
+
+#[test]
+fn naming_only_a_model_keeps_the_picked_thinking() {
+    let root = tempfile::tempdir().unwrap();
+    let usual = picked("claude", "opus", "high");
+    crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+    let mut harness = opened(
+        root.path(),
+        Config {
+            settings: Some(Settings {
+                options: Vec::new(),
+                ..named("sonnet")
+            }),
+            ..config()
+        },
+    );
+    assert_eq!(
+        accept(&mut harness, "sonnet", "low"),
+        ("model".into(), "sonnet".into())
+    );
+    assert_eq!(
+        accept(&mut harness, "sonnet", "high"),
+        ("effort".into(), "high".into())
+    );
+    assert_eq!(harness.session.transcript.status, Status::Idle);
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(usual)
+    );
+}
+
+#[test]
+fn a_roles_model_stays_temporary_when_its_agent_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let usual = picked("claude", "opus", "low");
+    crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+    let mut harness = opened(
+        root.path(),
+        Config {
+            choices: Some(vec![Agent::Claude, Agent::Codex]),
+            ..config()
+        },
+    );
+    let mut role = roles::auditor();
+    role.model = Some("sonnet".into());
+    harness.command(
+        0,
+        Command::SetRole {
+            role: Some(Box::new(role)),
+        },
+    );
+    assert_eq!(
+        accept(&mut harness, "sonnet", "low"),
+        ("model".into(), "sonnet".into())
+    );
+    let turn = prompt(&mut harness, 0, "check this");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    harness.session.restart();
+    let (agent, open) = threads::start(&mut harness, 1, json!({"loadSession": true}));
+    assert_eq!(open["method"], "session/load");
+    answer(
+        &mut harness,
+        1,
+        open["id"].as_i64().unwrap(),
+        json!({"configOptions": options("sonnet", "low")}),
+    );
+
+    // Only the new thinking level should follow the person to another chat.
+    harness.command(
+        0,
+        Command::SetOption {
+            id: "effort".into(),
+            value: OptionValue::Choice { id: "high".into() },
+        },
+    );
+    let request = requests(&agent).remove(0);
+    assert_eq!(request["params"]["configId"], "effort");
+    answer(
+        &mut harness,
+        1,
+        request["id"].as_i64().unwrap(),
+        json!({"configOptions": options("sonnet", "high")}),
+    );
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(picked("claude", "opus", "high"))
+    );
+    set_agent(&mut harness, Agent::Codex);
+    assert!(harness.session.picks.role_model.is_none());
+}
+
+#[test]
+fn a_named_model_outlives_a_restart_before_the_session_opened() {
+    let mut harness = harness_with(Config {
+        settings: Some(named("sonnet")),
+        ..config()
+    });
+    harness.session.start();
+    // As after signing in: the agent starts again without having opened one.
+    harness.session.switch_after_auth(Agent::Claude);
+    harness.session.start();
+    let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    answer(
+        &mut harness,
+        1,
+        id,
+        json!({"protocolVersion": 1, "agentCapabilities": {}}),
+    );
+    let id = harness.last_request("session/new")["id"].as_i64().unwrap();
+    answer(
+        &mut harness,
+        1,
+        id,
+        json!({"sessionId": "s1", "configOptions": options("opus", "low")}),
+    );
+    let request = harness.last_request("session/set_config_option");
+    assert_eq!(request["params"]["value"], "sonnet");
+    assert_eq!(harness.transcript().named_model.as_deref(), Some("sonnet"));
+}
+
+#[test]
+fn a_named_model_outlives_a_restart_unless_the_chat_left_it() {
+    for left in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let usual = picked("claude", "opus", "low");
+        crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+        let mut harness = opened(
+            root.path(),
+            Config {
+                settings: Some(Settings {
+                    options: Vec::new(),
+                    ..named("sonnet")
+                }),
+                ..config()
+            },
+        );
+        accept(&mut harness, "sonnet", "low");
+        if left {
+            harness.command(
+                0,
+                Command::SetOption {
+                    id: "model".into(),
+                    value: OptionValue::Choice { id: "opus".into() },
+                },
+            );
+            accept(&mut harness, "opus", "low");
+        }
+        // Without a prompt there is no session to continue: a new one opens,
+        // on the agent's own model.
+        harness.session.switch_after_auth(Agent::Claude);
+        harness.session.start();
+        let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+        answer(
+            &mut harness,
+            1,
+            id,
+            json!({"protocolVersion": 1, "agentCapabilities": {}}),
+        );
+        let id = harness.last_request("session/new")["id"].as_i64().unwrap();
+        answer(
+            &mut harness,
+            1,
+            id,
+            json!({"sessionId": "s2", "configOptions": options("haiku", "low")}),
+        );
+        let request = harness.last_request("session/set_config_option");
+        let model = if left { "opus" } else { "sonnet" };
+        assert_eq!(request["params"]["configId"], "model");
+        assert_eq!(request["params"]["value"], model);
+        assert_eq!(
+            harness.transcript().named_model.as_deref(),
+            (!left).then_some("sonnet")
+        );
+        assert_eq!(
+            crate::known::picked(root.path(), Agent::Claude),
+            Some(usual)
+        );
+    }
+}

@@ -293,6 +293,16 @@ The additional scan stops after 512 pages, 5,000 prompts or 16 MiB of
 prompt text. These older prompts never enter the full conversation or
 participate in inline reply expansion.
 
+`GET /api/v2/roles` lists the computer's roles, each whole:
+`{"roles": [{"id", "name", "icon", "color", "instructions", "model"?,
+"modes"?}]}`. The phone sends the picked one back as it came, in the chat
+command `{"command": "set_role", "role": …}`, and `null` to end the role. A
+phone that reads roles subscribes to a chat with `"roles": true`; without it
+their changes arrive as the attached-client count, which older apps decode.
+A chat whose program predates roles has no `roles` in its transcript, and a
+daemon without the route answers 404: neither offers any. Rows in `home`
+carry the current one as `chat.summary.role`.
+
 `GET /api/v2/search?q=TEXT` searches what was said in every chat the
 daemon follows: user and agent messages, ignoring case and runs of
 whitespace. The query is 2 to 100 characters, or the answer is 400. It
@@ -362,6 +372,13 @@ what changed. Without it every `home` goes out whole, as apps before
 it shows and edits with `set_draft` commands. Without it each is sent as a
 `clients` change with the current count, so apps before drafts keep
 their cursor.
+
+`rail` is optional and only read for a `chat` on screen: `true` says the
+phone reads `chat_rail`, everything agents and automations put in the
+desktop chat's right pane. It comes after the opening, even when empty,
+then at most twice a second as it changes, each replacing the last. It is
+not part of the transcript, so its changes there are `clients` ones, a
+resumed chat is sent it again, and shared links never carry it.
 
 `size` is optional and only read for `term`: the columns and rows the
 phone draws. While the view runs, the daemon holds a direct terminal
@@ -451,6 +468,7 @@ The daemon sends:
 {"type": "chat_resumed", "pane": "p1", "cursor": {"epoch": "uuid", "seq": 41}, "connected": true}
 {"type": "chat_changes", "pane": "p1", "changes": [{"cursor": {"epoch": "uuid", "seq": 42}, "change": {"change": "append", "id": 7, "text": "…"}}]}
 {"type": "chat_connection", "pane": "p1", "connected": false}
+{"type": "chat_rail", "pane": "p1", "rail": {"panels": [{"id": "tests", "title": "Tests", "body": []}], "worktree_panels": []}}
 {"type": "term_screen", "pane": "p2", "columns": 120, "rows": [[{"text": "PASS", "fg": "green", "bold": true}]]}
 {"type": "term_bytes", "pane": "core:t1", "seq": 9, "reset": true, "data": "G1sySmhlbGxv", "columns": 46, "rows": 30}
 {"type": "term_bytes", "pane": "core:t1", "seq": 13, "reset": false, "data": "bW9yZQ=="}

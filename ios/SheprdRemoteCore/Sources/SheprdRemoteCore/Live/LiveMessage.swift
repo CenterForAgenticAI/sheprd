@@ -28,7 +28,8 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
     /// lets it keep a view on screen from starting. A chat is always
     /// followed with its shared draft (`"drafts": true`): without it the
     /// computer turns each draft change into a `clients` one, which older
-    /// builds of this app, unable to read a draft, decode. Home is always
+    /// builds of this app, unable to read a draft, decode; `"roles": true` does
+    /// the same for the agent's role. Home is always
     /// followed with `"changes": true`, so after the first `home` the
     /// computer sends only what changed, which `LiveHome` reads back as
     /// whole homes.
@@ -51,7 +52,7 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
     /// What the app did with the `drive` numbered `id`.
     case driven(id: UInt64, outcome: AgentOutcome)
 
-    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, columns, rows, seq, background, drafts, auth, changes, allowed, id, outcome, state, reason, report, upload, links }
+    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, columns, rows, seq, background, drafts, auth, roles, rail, changes, allowed, id, outcome, state, reason, report, upload, links }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -66,6 +67,8 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
             if case .chat = subscribed {
                 try c.encode(true, forKey: .drafts)
                 try c.encode(true, forKey: .auth)
+                try c.encode(true, forKey: .roles)
+                try c.encode(true, forKey: .rail)
             }
             if case .home = subscribed { try c.encode(true, forKey: .changes) }
         case let .unsubscribe(unsubscribed):
@@ -153,6 +156,8 @@ public enum LiveEvent: Decodable, Hashable, Sendable {
     case chatResumed(pane: String, cursor: Cursor, connected: Bool)
     case chatChanges(pane: String, changes: [CursorChange])
     case chatConnection(pane: String, connected: Bool)
+    /// All of the chat's right pane, after the opening and as it changes.
+    case chatRail(pane: String, rail: ChatRail)
     case termScreen(TermScreen)
     /// A terminal's raw output, for one followed with `termAttach`.
     case termBytes(TermBytes)
@@ -171,7 +176,7 @@ public enum LiveEvent: Decodable, Hashable, Sendable {
     case drive(id: UInt64, command: AgentCommand)
 
     enum CodingKeys: String, CodingKey {
-        case type, home, pane, cursor, connected, changes, view, message, reason, id
+        case type, home, pane, cursor, connected, changes, view, message, reason, id, rail
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +194,8 @@ public enum LiveEvent: Decodable, Hashable, Sendable {
             self = .chatChanges(pane: try c.decode(String.self, forKey: .pane), changes: try c.decode([CursorChange].self, forKey: .changes))
         case "chat_connection":
             self = .chatConnection(pane: try c.decode(String.self, forKey: .pane), connected: try c.decode(Bool.self, forKey: .connected))
+        case "chat_rail":
+            self = .chatRail(pane: try c.decode(String.self, forKey: .pane), rail: try c.decode(ChatRail.self, forKey: .rail))
         case "term_screen": self = .termScreen(try TermScreen(from: decoder))
         case "term_bytes": self = .termBytes(try TermBytes(from: decoder))
         case "term_unsupported": self = .termUnsupported(pane: try c.decode(String.self, forKey: .pane))

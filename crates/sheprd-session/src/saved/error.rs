@@ -1,4 +1,4 @@
-use super::{MAX_SAVED_BYTES, MAX_SAVED_TABS};
+use super::{MAX_SAVED_BYTES, MAX_SAVED_TABS, MAX_SAVED_WORKSPACES};
 
 /// Why the app's saved tabs could not be read.
 #[derive(Debug, thiserror::Error)]
@@ -8,7 +8,9 @@ pub enum Error {
     Format(#[from] serde_json::Error),
     #[error("The saved tabs are larger than {MAX_SAVED_BYTES} bytes")]
     Large,
-    #[error("There are more than {MAX_SAVED_TABS} saved tabs")]
+    #[error(
+        "There are more than {MAX_SAVED_TABS} saved tabs or {MAX_SAVED_WORKSPACES} saved workspaces"
+    )]
     Many,
     // keep-sorted end
 }

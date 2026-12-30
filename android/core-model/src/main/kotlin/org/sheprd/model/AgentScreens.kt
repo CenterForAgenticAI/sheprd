@@ -138,8 +138,8 @@ sealed class AgentRoute {
                 ?.let { return Chat(PaneKey(device, it.pane), it.title) }
             for (terminal in workspaces.flatMap { it.terminals }) {
                 val listed = terminal.panes.firstOrNull { paneNamed(it.pane, pane) } ?: continue
-                val agent = terminal.agent
-                if (agent?.opensAsChat == true && agent.pane == listed.pane) {
+                val agent = terminal.agentFor(listed.pane)
+                if (agent?.opensAsChat == true) {
                     return Chat(PaneKey(device, listed.pane), agent.title?.takeIf { it.isNotBlank() } ?: terminal.label)
                 }
             }
@@ -154,6 +154,9 @@ sealed class AgentRoute {
             return null
         }
 
+        private val bareTerminal = Regex("t[0-9A-Za-z]+")
+        private val tmuxTerminal = Regex("tmux-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
         /**
          * Whether [listed], a pane id as the phone lists it, is the pane
          * [named] an agent wrote: the same id, or, for a herdr-core terminal
@@ -164,7 +167,14 @@ sealed class AgentRoute {
         fun paneNamed(listed: String, named: String): Boolean {
             if (listed == named) return true
             val prefix = "core:"
-            if (!named.startsWith(prefix) || !listed.startsWith(prefix)) return false
+            // Desktop uses core: for tmux tabs too; the phone names the backend.
+            if (listed.startsWith("tmux:") && named.startsWith(prefix)) {
+                val address = named.removePrefix(prefix)
+                return tmuxTerminal.matches(address) && listed == "tmux:$address"
+            }
+            if (!listed.startsWith(prefix)) return false
+            // Older links use a bare core terminal address (t7), not core:t7.
+            if (!named.startsWith(prefix) && !bareTerminal.matches(named)) return false
             val address = named.removePrefix(prefix)
             if (address.isEmpty() || '-' in address) return false
             val rest = listed.removePrefix(prefix)

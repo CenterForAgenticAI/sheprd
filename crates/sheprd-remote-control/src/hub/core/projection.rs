@@ -45,8 +45,10 @@ pub(super) fn project_kept(boot: &str, records: &[Record], kept: Option<Kept<'_>
     let mut layout = Layout {
         boot: format!("core:{boot}"),
         connected: true,
-        working: working(records),
-        workspaces: Vec::new(),
+        working: count(records, AgentStatus::Working),
+        waiting: count(records, AgentStatus::Blocked),
+        in_wsl: (0, 0),
+        ..Layout::default()
     };
     // The app's own Herdr 2 workspaces come first, in the user's order,
     // with their names and folders, even before they hold a tab.
@@ -236,10 +238,10 @@ pub(super) fn status(record: &Record) -> AgentStatus {
     }
 }
 
-pub(super) fn working(records: &[Record]) -> usize {
+pub(super) fn count(records: &[Record], wanted: AgentStatus) -> usize {
     records
         .iter()
-        .filter(|record| status(record) == AgentStatus::Working)
+        .filter(|record| status(record) == wanted)
         .count()
 }
 

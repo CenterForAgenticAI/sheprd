@@ -94,6 +94,7 @@ mod pending_drafts;
 mod phases;
 mod pinned;
 mod prepared;
+mod prs_ready;
 mod questions;
 mod rail;
 mod rail_checks;
@@ -107,6 +108,7 @@ mod relocale;
 mod reopen;
 mod restore;
 mod resume_picker;
+mod roles;
 mod running;
 mod scrollbar;
 mod selection;
@@ -351,6 +353,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         lazy_media: true,
         viewed: false,
         reports: false,
+        roles: false,
     }
 }
 

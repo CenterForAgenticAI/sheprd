@@ -8,6 +8,7 @@ struct ChatSettingsView: View {
     @AppStorage(RowLines.key) private var rowLines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
+    @AppStorage(RibbonRole.key) private var offersRoles = false
 
     var body: some View {
         List {
@@ -28,6 +29,11 @@ struct ChatSettingsView: View {
                 }
             } footer: {
                 Text("When you are near the computer a chat runs on, Offer shows a button over the composer to open the chat in Sheprd there. Automatically opens it there as you open the chat or sit down, while that computer is in use. Needs Hold Alerts at the Desk on for that computer.")
+            }
+            Section {
+                Toggle("Agent Roles", isOn: $offersRoles).accessibilityIdentifier("agent-roles")
+            } footer: {
+                Text("Pick what an agent acts as, such as reviewer or security auditor, from a chat's session settings. Edit the roles on your computer.")
             }
             Section {
                 NavigationLink(value: AgentSettingsPage.textShortcuts) {

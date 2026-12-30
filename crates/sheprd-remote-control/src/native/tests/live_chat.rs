@@ -89,6 +89,8 @@ fn chat(since: Option<Cursor>) -> ClientMessage {
         background: false,
         drafts: false,
         auth: false,
+        roles: false,
+        rail: false,
         changes: false,
         view: View::Chat { pane: "p1".into() },
         since,
@@ -107,6 +109,8 @@ async fn a_chat_followed_in_the_background_is_not_opened_until_a_screen_shows_it
         background: true,
         drafts: false,
         auth: false,
+        roles: false,
+        rail: false,
         changes: false,
         view,
         since: None,
@@ -196,6 +200,8 @@ async fn only_a_phone_that_reads_drafts_is_sent_them() {
         background: false,
         drafts: true,
         auth: false,
+        roles: false,
+        rail: false,
         changes: false,
         view: View::Chat { pane: "p1".into() },
         since: Some(cursor),
@@ -231,6 +237,43 @@ async fn only_a_phone_that_reads_drafts_is_sent_them() {
     };
     assert_eq!(changes[0].cursor.seq, current.seq + 1);
     assert!(matches!(changes[0].change, Change::Clients { .. }));
+}
+
+#[tokio::test]
+async fn only_a_phone_that_reads_roles_is_sent_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (mut session, burst) = linked(dir.path(), cursor).await;
+    let mut roles = sheprd_chat_protocol::Roles::default();
+    roles.switch(Some(fixtures::role()), None);
+    let picked = Change::Roles { roles };
+    let mut held = cursor;
+    for reads in [true, false] {
+        let subscribe = ClientMessage::Subscribe {
+            background: false,
+            drafts: false,
+            auth: false,
+            roles: reads,
+            rail: false,
+            changes: false,
+            view: View::Chat { pane: "p1".into() },
+            since: Some(held),
+            size: None,
+        };
+        session.send(subscribe).await;
+        assert!(matches!(
+            session.next().await,
+            ServerMessage::ChatResumed { .. }
+        ));
+        burst.send(vec![picked.clone()]).unwrap();
+        let ServerMessage::ChatChanges { changes, .. } = session.next().await else {
+            panic!("not changes");
+        };
+        assert_eq!(changes[0].cursor.seq, held.seq + 1);
+        assert_eq!(changes[0].change == picked, reads);
+        assert_eq!(matches!(changes[0].change, Change::Clients { .. }), !reads);
+        held = changes[0].cursor;
+    }
 }
 
 #[tokio::test]
@@ -312,4 +355,71 @@ async fn inbox_updates_home_without_sending_unknown_changes_to_phone_transcripts
     )
     .await;
     assert!(matches!(result, Err(ApiError::Invalid(_))));
+}
+
+#[tokio::test]
+async fn only_a_phone_that_reads_the_right_pane_is_sent_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (mut session, burst) = linked(dir.path(), cursor).await;
+    let panel = |title: &str| Change::RailPanelUpsert {
+        panel: serde_json::from_value(serde_json::json!({"id": "run", "title": title})).unwrap(),
+    };
+    session.send(chat(Some(cursor))).await;
+    assert!(matches!(
+        session.next().await,
+        ServerMessage::ChatResumed { .. }
+    ));
+    burst.send(vec![panel("Tests")]).unwrap();
+    let ServerMessage::ChatChanges { changes, .. } = session.next().await else {
+        panic!("not changes");
+    };
+    assert!(matches!(changes[0].change, Change::Clients { .. }));
+
+    // Resuming brings the pane too, which the cached transcript lacks.
+    let mut reads = chat(Some(changes[0].cursor));
+    let ClientMessage::Subscribe { rail, .. } = &mut reads else {
+        unreachable!()
+    };
+    *rail = true;
+    session.send(reads).await;
+    assert!(matches!(
+        session.next().await,
+        ServerMessage::ChatResumed { .. }
+    ));
+    let ServerMessage::ChatRail { rail, .. } = session.next().await else {
+        panic!("no right pane");
+    };
+    assert_eq!(rail.panels[0].title, "Tests");
+
+    burst.send(vec![panel("Tests passed")]).unwrap();
+    assert!(matches!(
+        session.next().await,
+        ServerMessage::ChatChanges { .. }
+    ));
+    let ServerMessage::ChatRail { rail, .. } = session.next().await else {
+        panic!("no right pane");
+    };
+    assert_eq!(rail.panels[0].title, "Tests passed");
+}
+
+#[tokio::test]
+async fn a_phone_that_comes_back_learns_that_the_right_pane_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (mut session, _burst) = linked(dir.path(), cursor).await;
+    let mut reads = chat(Some(cursor));
+    let ClientMessage::Subscribe { rail, .. } = &mut reads else {
+        unreachable!()
+    };
+    *rail = true;
+    session.send(reads).await;
+    assert!(matches!(
+        session.next().await,
+        ServerMessage::ChatResumed { .. }
+    ));
+    let ServerMessage::ChatRail { rail, .. } = session.next().await else {
+        panic!("the phone keeps panels that are gone");
+    };
+    assert!(rail.panels.is_empty() && rail.worktree_panels.is_empty());
 }

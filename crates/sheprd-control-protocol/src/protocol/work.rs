@@ -60,6 +60,10 @@ pub enum WorkOp {
     KeptOpen {},
     /// Open the caller's checkout deletion dialog.
     KeptDelete {},
+    /// Open Settings > Vault at the agents' commit signing key, from a
+    /// terminal on another host ([`remote`]): the person makes or copies the
+    /// key there, as it goes to every computer of their fleet.
+    SigningOpen {},
     /// The closed spaces the window's hosts keep, filtered by `filter`.
     ClosedList {
         #[serde(default, skip_serializing_if = "ClosedFilter::is_empty")]

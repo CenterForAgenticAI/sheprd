@@ -102,6 +102,15 @@ impl SheprdWindow {
                 .child(viewer)
                 .into_any_element();
         }
+        if let Some(time) = self.render_chat_latest_time(pane_id, index) {
+            row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(row)
+                .child(time)
+                .into_any_element();
+        }
         if index == 0
             && let Some(header) = self.render_chat_history_header(pane_id, cx)
         {
@@ -181,6 +190,7 @@ impl SheprdWindow {
                 last: false,
                 update: None,
                 agent: &agent,
+                role: None,
                 live: false,
                 current: false,
                 expanded: fold.open,

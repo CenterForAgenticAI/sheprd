@@ -150,6 +150,8 @@ mod tests {
             connected: true,
             boot: "boot".into(),
             working: 0,
+            waiting: 0,
+            in_wsl: (0, 0),
             workspaces: vec![Workspace {
                 id: "w1".into(),
                 label: "API".into(),
@@ -160,6 +162,7 @@ mod tests {
                 chats: Vec::new(),
                 terminals: Vec::new(),
             }],
+            ..Layout::default()
         }
     }
 

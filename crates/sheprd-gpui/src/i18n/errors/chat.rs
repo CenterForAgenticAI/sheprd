@@ -149,6 +149,7 @@ impl Localize for StartError {
             Self::NotConnected => fl!("error-chat-start-not-connected"),
             Self::NotLocal => fl!("error-chat-start-not-local"),
             Self::NoWorkspace => fl!("error-chat-start-no-workspace"),
+            Self::PaneClosed => fl!("error-chat-start-pane-closed"),
             Self::ProgramMissing => fl!("error-chat-start-program-missing"),
             Self::ProgramUnknown => fl!("error-chat-start-program-unknown"),
             Self::Request(error) => error.localize(),
@@ -250,6 +251,7 @@ impl Localize for sheprd_chat_protocol::Rejection {
             Self::InvalidGuest => fl!("error-chat-rejection-invalid-guest"),
             Self::HiddenText => fl!("error-chat-rejection-hidden-text"),
             Self::InvalidCommand => fl!("error-chat-rejection-invalid-command"),
+            Self::InvalidRole => fl!("error-chat-rejection-invalid-role"),
             Self::TooManyCommands => fl!("error-chat-rejection-too-many-commands"),
             Self::Other => fl!("error-chat-rejection-other"),
         }

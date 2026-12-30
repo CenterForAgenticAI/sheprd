@@ -5,8 +5,6 @@ use crate::{
     SheprdWindow,
     browser::{Location, Scope, Store, scope},
     core_terminals::Host,
-    i18n::fl,
-    window::Flash,
 };
 use gpui::{App, Context, Window};
 use std::path::Path;
@@ -72,7 +70,7 @@ impl SheprdWindow {
                 Store::update(cx, |store| store.forget_kept(&scope, &id));
             }
             // A presentation failure does not authorize killing an agent.
-            self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
         }
         self.refresh_core_session(cx);
         self.sync_core_views(cx);

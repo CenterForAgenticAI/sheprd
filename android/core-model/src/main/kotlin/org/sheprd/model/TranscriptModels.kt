@@ -47,6 +47,8 @@ data class Transcript(
     @SerialName("read_only") val readOnly: Boolean = false,
     /** The service that owns the conversation, such as `t3_code`, when it runs apart from the chat's agent. */
     val service: String? = null,
+    /** Which role held the conversation when; null from a chat program that has none. */
+    val roles: Roles? = null,
     val session: SessionInfo? = null,
     val status: TranscriptStatus = TranscriptStatus.Starting,
     val truncated: Boolean = false,

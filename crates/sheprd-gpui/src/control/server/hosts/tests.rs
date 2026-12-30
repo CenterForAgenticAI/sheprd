@@ -12,6 +12,7 @@ mod core_window;
 mod host_setup;
 mod info;
 mod kept_pr;
+mod metrics;
 mod muting;
 mod pause_all;
 mod pause_tag;

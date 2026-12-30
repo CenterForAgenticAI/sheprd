@@ -14,6 +14,8 @@ fn with_chat(dir: &std::path::Path) -> Shared {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "app".into(),
@@ -32,6 +34,7 @@ fn with_chat(dir: &std::path::Path) -> Shared {
             }],
             terminals: Vec::new(),
         }],
+        ..Layout::default()
     };
     state_with(dir, Hub::offline(layout))
 }

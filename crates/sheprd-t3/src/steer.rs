@@ -302,7 +302,7 @@ pub fn dispatch(
         }
         Command::SetOption { id, value } => model_change(thread, providers, id, value)?,
         Command::SetMode { .. } => return Err(Rejection::UnknownMode),
-        Command::Unqueue { .. } | Command::SendNow { .. } => {
+        Command::Unqueue { .. } | Command::SendNow { .. } | Command::SteerIfReady { .. } => {
             return Err(Rejection::UnknownQueued);
         }
         Command::StopActivity { .. } => return Err(Rejection::UnknownActivity),
@@ -323,11 +323,14 @@ pub fn dispatch(
         | Command::UnwatchPullRequest { .. }
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
+        | Command::SetPrsReady { .. }
         | Command::WatchMemory { .. }
         | Command::UnwatchMemory
         | Command::WatchDisk { .. }
         | Command::UnwatchDisk
         | Command::SetShared { .. }
+        | Command::SetRole { .. }
+        | Command::UpdateRole { .. }
         | Command::SetVirtualPods { .. }
         | Command::Wake
         | Command::SetIdleSleep { .. }

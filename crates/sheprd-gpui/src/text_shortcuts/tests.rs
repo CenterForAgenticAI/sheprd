@@ -576,3 +576,49 @@ fn a_secondary_keeps_defaults_when_a_host_is_unedited(cx: &mut gpui::TestAppCont
         assert_eq!(*Store::current(cx), edited_empty);
     });
 }
+
+/// A list whose "Review agent" still asks an agent to start the chat.
+fn outdated(updated_ms: u64) -> TextShortcuts {
+    let text = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow ~/.config/sheprd/prompts/review.md to review the code produced so far in this worktree.";
+    TextShortcuts::new(
+        [pinned("sheprd-default-review-agent", "Review", text, 3)],
+        updated_ms,
+    )
+}
+
+#[gpui::test]
+fn an_outdated_starter_shortcut_is_upgraded_and_sent_back(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let daemons = ["studio", "laptop"].map(|id| (id.to_owned(), Daemon::Local));
+        cx.set_global(Store {
+            daemons: daemons.into(),
+            ..Store::default()
+        });
+        Store::answered(cx, "studio", 0, None, Ok(Some(outdated(100))));
+        let current = Store::current(cx);
+        assert!(current.shortcuts[0].text.starts_with("$ sheprd chat new "));
+        assert_eq!(current.shortcuts[0].uses, 3);
+        assert_eq!(current.updated_ms, 101);
+        let links = &cx.global::<Store>().links;
+        assert!(links["studio"].due && links["laptop"].due);
+        assert!(offers(current.updated_ms, links["studio"].held_ms));
+
+        // An edit made since on a computer that answers later still wins.
+        Store::answered(cx, "laptop", 0, None, Ok(Some(list(&["newer"], 150))));
+        assert_eq!(Store::current(cx).shortcuts[0].text, "newer");
+    });
+}
+
+#[gpui::test]
+fn a_secondary_upgrades_only_what_it_shows(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Store {
+            read_only: true,
+            ..Store::default()
+        });
+        Store::read(cx, "studio", Some(outdated(100)));
+        let current = Store::current(cx);
+        assert!(current.shortcuts[0].text.starts_with("$ sheprd chat new "));
+        assert_eq!(current.updated_ms, 100);
+    });
+}

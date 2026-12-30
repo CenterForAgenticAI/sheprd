@@ -3,6 +3,7 @@ use super::*;
 fn new(pane: Option<&str>) -> ChatOp {
     ChatOp::New {
         agent: None,
+        model: Some("sonnet".into()),
         pane: pane.map(str::to_owned),
         prompt: None,
         no_push: false,
@@ -35,6 +36,7 @@ fn a_host_asks_only_for_chats_of_its_own() {
     let space = |host: Option<&str>| ChatOp::NewSpace {
         label: "review".into(),
         agent: None,
+        model: None,
         prompt: None,
         no_push: false,
         host: host.map(str::to_owned),

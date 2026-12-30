@@ -1,5 +1,5 @@
 //! Private host-side history for a provider which resumes but does not replay.
-//! Only display history is saved. Loading the actual agent session still has
+//! Keeps display history and the role in effect at its start. Loading the agent still has
 //! to succeed before any of it is offered to the newly attached clients.
 use super::{Session, Update};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,8 @@ struct Saved {
     version: u8,
     #[serde(default)]
     identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role_before: Option<String>,
     entries: Vec<Entry>,
     pull_requests: Vec<PullRequest>,
     truncated: bool,
@@ -73,6 +75,7 @@ type Pending = Arc<Mutex<Option<(PathBuf, Saved)>>>;
 pub(super) struct Checkpoint {
     dir: PathBuf,
     path: Option<PathBuf>,
+    role_before: Option<String>,
     dirty: bool,
     last: Option<Instant>,
     pending: Pending,
@@ -100,12 +103,23 @@ impl Checkpoint {
         Ok(Self {
             dir,
             path: None,
+            role_before: None,
             dirty: false,
             last: None,
             pending,
             wake: Some(wake),
             worker: Some(worker),
         })
+    }
+
+    pub(super) fn before_truncate(&mut self, dropped: &[Entry]) {
+        if let Some(note) = crate::context::checkpoint_role(dropped) {
+            self.role_before = Some(note);
+        }
+    }
+
+    pub(super) fn role_before(&self) -> Option<&str> {
+        self.role_before.as_deref()
     }
 
     pub(super) fn changed(&mut self, change: &Change) {
@@ -132,6 +146,7 @@ impl Checkpoint {
         let saved = Saved {
             version: 1,
             identity: Some(identity.to_owned()),
+            role_before: self.role_before.clone(),
             entries: transcript
                 .entries
                 .iter()
@@ -213,6 +228,7 @@ impl<R: FnMut(Update)> Session<R> {
             .iter()
             .any(|e| matches!(e.kind, EntryKind::User { .. } | EntryKind::Agent { .. }))
         {
+            checkpoint.role_before = saved.role_before;
             self.transcript.truncated |= saved.truncated;
             for mut entry in saved.entries {
                 entry.id = self.projector.next_id();

@@ -4,7 +4,9 @@
 browser-unsupported = Вкладки браузера требуют macOS, Windows или Linux на X11
 browser-no-pages = Встроенные страницы требуют macOS, Windows или Linux на X11
 browser-open-workspace-first = Сначала откройте рабочее пространство
-browser-too-many-tabs = Открыто слишком много вкладок браузера
+browser-tabs-full-host = Открыто вкладок на { $host }: { $open }, а один хост держит не больше { $most }. Закройте там лишние, чтобы освободить место.
+browser-tabs-full-all = Открыто вкладок на всех хостах: { $open }, а Sheprd держит не больше { $most }. Закройте лишние, чтобы освободить место.
+browser-tab-not-opened = Не удалось открыть вкладку
 
 # The address field above a page.
 browser-address-placeholder = Введите адрес

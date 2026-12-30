@@ -132,3 +132,27 @@ fn clone_user_data_regenerates_machine_id_and_ssh_host_keys_without_apt() {
     assert!(user.contains("ssh-keygen"));
     assert!(!user.contains("apt-get"));
 }
+
+#[test]
+fn offline_seed_replaces_dhcp_only_for_offline_clones() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("seed.iso");
+    for offline in [false, true] {
+        write_clone_iso(&path, &name("sandbox"), b"identity", offline).unwrap();
+        let iso = fs::read(&path).unwrap();
+        let text = String::from_utf8_lossy(&iso);
+        assert_eq!(text.contains("dsmode: local"), offline);
+        assert_eq!(
+            text.contains("systemd-networkd-wait-online.service"),
+            offline
+        );
+        let network = read_directory_entries(&iso, SVD_ROOT_LBA)
+            .into_iter()
+            .find(|(name, _, _)| *name == utf16be("network-config;1"));
+        assert_eq!(network.is_some(), offline);
+        if let Some((_, sector, size)) = network {
+            let start = sector as usize * SECTOR_SIZE;
+            assert_eq!(&iso[start..start + size], b"version: 2\nethernets: {}\n");
+        }
+    }
+}

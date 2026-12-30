@@ -24,6 +24,10 @@ struct Cache: Sendable {
         var transcript: Transcript
         /// How far its effects were shown (`ChatEffects.Mark`).
         var effects: ChatEffects.Mark?
+        /// Saved by an app that reads roles. One before them was sent other
+        /// changes in place of theirs, so its transcript may miss some that
+        /// its cursor counts.
+        var readsRoles: Bool?
     }
 
     /// A chat's unsent words and pictures, as the composer prepared them.
@@ -173,7 +177,9 @@ struct Cache: Sendable {
 
     func chat(_ device: String, pane: String) -> CachedChat? {
         let file = chatFile(device, pane)
-        return storage.pendingChat(at: file) ?? read(CachedChat.self, at: file)
+        guard var cached = storage.pendingChat(at: file) ?? read(CachedChat.self, at: file) else { return nil }
+        if cached.readsRoles != true { cached.cursor = nil }
+        return cached
     }
 
     func save(chat transcript: Transcript, cursor: Cursor?, effects: ChatEffects.Mark?, device: String, pane: String, index: Bool = true) {
@@ -183,7 +189,7 @@ struct Cache: Sendable {
             kept.truncated = true
         }
         let file = chatFile(device, pane)
-        let snapshot = CachedChat(cursor: cursor, transcript: kept, effects: effects)
+        let snapshot = CachedChat(cursor: cursor, transcript: kept, effects: effects, readsRoles: true)
         storage.writeChat(snapshot, to: file)
         guard index else { return }
         Task.detached(priority: .utility) {

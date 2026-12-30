@@ -282,7 +282,7 @@ fn require(lua: &Lua, sources: &Sources) -> Result<Function> {
                 },
             ));
         }
-        let result = sheprd_luau::text(lua, text, &format!("{stem}.luau")).eval::<Value>();
+        let result = moonkit_luau::text(lua, text, &format!("{stem}.luau")).eval::<Value>();
         loading.borrow_mut().remove(stem);
         let value = result?;
         let value = if value.is_nil() {

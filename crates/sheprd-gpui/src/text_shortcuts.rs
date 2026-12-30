@@ -10,6 +10,8 @@
 //! so a phone's edit on one computer reaches all of them. A host without
 //! `sheprd-remote-control` is skipped quietly.
 
+pub(crate) mod action;
+pub(crate) mod approved;
 mod error;
 mod sync;
 
@@ -19,7 +21,7 @@ use crate::device_tags::Daemon;
 use gpui::{App, BorrowAppContext, Global};
 use sheprd_remote_control::control::shortcuts::{
     ShortcutSort, TextShortcut, TextShortcuts, move_shortcut, record_use, same_or_stripped,
-    toggle_pin, with_defaults,
+    toggle_pin, with_defaults, with_upgraded_defaults,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -189,6 +191,18 @@ pub(crate) fn edited(
     now_ms: u64,
 ) -> TextShortcuts {
     edited_with_sort(current, shortcuts, current.sort, now_ms)
+}
+
+/// `taken` with its outdated starter shortcuts upgraded, or `None` when it has
+/// none. Stamped just after `taken` rather than now: an edit made since on a
+/// computer that has not answered yet must still win.
+fn upgraded(taken: &TextShortcuts) -> Option<TextShortcuts> {
+    let next = with_upgraded_defaults(&taken.shortcuts)?;
+    Some(TextShortcuts::with_sort(
+        next,
+        taken.sort,
+        taken.updated_ms.saturating_add(1),
+    ))
 }
 
 /// Whether `shortcut` matches what was typed to find it: its label or its
@@ -537,9 +551,12 @@ impl Store {
                 now_ms(),
             ) {
                 Settled::Take(taken) => {
-                    this.list = Arc::new(taken);
-                    // Every other computer still holds the older copy.
-                    for other in this.daemons.keys().filter(|other| *other != id) {
+                    let upgraded = upgraded(&taken);
+                    // Every other computer still holds the older copy, and
+                    // this one too when its starter shortcuts were upgraded.
+                    let all = upgraded.is_some();
+                    this.list = Arc::new(upgraded.unwrap_or(taken));
+                    for other in this.daemons.keys().filter(|other| all || *other != id) {
                         this.links.entry(other.clone()).or_default().due = true;
                     }
                     true
@@ -584,6 +601,11 @@ impl Store {
             };
             // A newer copy with the same shortcuts still raises the time, so
             // an older one answered later cannot replace it.
+            // Upgraded only here, so its time stays the computer's.
+            let stood = match with_upgraded_defaults(&stood.shortcuts) {
+                Some(next) => TextShortcuts::with_sort(next, stood.sort, stood.updated_ms),
+                None => stood,
+            };
             let differs = !this.list.same_content(&stood);
             if differs || stood.updated_ms > this.list.updated_ms {
                 this.list = Arc::new(stood);

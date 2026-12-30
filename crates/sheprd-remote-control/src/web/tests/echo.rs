@@ -30,6 +30,8 @@ fn with_api(dir: &std::path::Path) -> Shared {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "app".into(),
@@ -40,6 +42,7 @@ fn with_api(dir: &std::path::Path) -> Shared {
             chats: Vec::new(),
             terminals: vec![crate::hub::layout_terminal("t2", "zsh")],
         }],
+        ..Layout::default()
     };
     state_with(
         dir,
@@ -70,6 +73,8 @@ async fn keys_herdr_never_took_leave_the_timer_alone() {
             connected: true,
             boot: "b".into(),
             working: 0,
+            waiting: 0,
+            in_wsl: (0, 0),
             workspaces: vec![Workspace {
                 id: "w1".into(),
                 label: "app".into(),
@@ -80,6 +85,7 @@ async fn keys_herdr_never_took_leave_the_timer_alone() {
                 chats: Vec::new(),
                 terminals: vec![crate::hub::layout_terminal("t2", "zsh")],
             }],
+            ..Layout::default()
         }),
     );
     let (_, token) = signed_in(&state, 8);

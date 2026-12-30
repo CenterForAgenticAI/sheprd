@@ -75,6 +75,8 @@ fun ComposerBar(
     actionEnabled: Boolean = true,
     focusRequester: FocusRequester = remember { FocusRequester() },
     pictures: (@Composable () -> Unit)? = null,
+    /** Its edge while the agent acts in a role, in that role's color. */
+    edge: Color? = null,
     selection: TextFieldValue? = null,
     onSelection: (TextFieldValue) -> Unit = {},
     attach: @Composable () -> Unit,
@@ -87,7 +89,7 @@ fun ComposerBar(
         // The lowest container is white in light themes but near black in dark
         // ones, where the field is the lighter surface.
         color = if (LocalIsDarkTheme.current) colors.surfaceContainerHigh else colors.surfaceContainerLowest,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
+        border = if (edge != null) BorderStroke(1.5.dp, edge) else BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.5f)),
     ) {
         Column(Modifier.padding(Tokens.Space.xs)) {
             if (pictures != null) {

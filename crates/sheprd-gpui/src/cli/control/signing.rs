@@ -7,6 +7,7 @@ pub(super) fn parse(args: &mut Args) -> Result<SigningOp, CliError> {
     };
     match verb.to_str() {
         Some("status") => Ok(SigningOp::Status),
+        Some("create") => Ok(SigningOp::Create),
         Some("open") => Ok(SigningOp::Open),
         _ => Err(super::unknown("signing", verb)),
     }

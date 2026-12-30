@@ -131,6 +131,10 @@ pub enum Change {
     RailTabReopen {
         id: String,
     },
+    /// The person picked another role for the agent, or none (revision 22).
+    Roles {
+        roles: crate::Roles,
+    },
     /// The person turned the tabs on or off (revision 19).
     RailTabsOn {
         on: bool,
@@ -207,7 +211,10 @@ impl Transcript {
                 }
                 self.drop_briefs_before(*before);
             }
-            Change::Status { status } => self.status = status.clone(),
+            Change::Status { status } => {
+                self.status = status.clone();
+                self.settle_named_model();
+            }
             Change::PermissionAsked { permission } => {
                 if self
                     .permissions
@@ -235,7 +242,10 @@ impl Transcript {
                     .current
                     .clone_from(id);
             }
-            Change::Options { options } => self.options.clone_from(options),
+            Change::Options { options } => {
+                self.options.clone_from(options);
+                self.settle_named_model();
+            }
             Change::Turn { turn } => self.turn = *turn,
             Change::Queue { queued } => self.queued.clone_from(queued),
             Change::Clients { count } => self.clients = *count,
@@ -269,6 +279,12 @@ impl Transcript {
             Change::RailTabWrite { tab } => self.rail_tabs.write(tab)?,
             Change::RailTabClose { id } => self.rail_tabs.close(id),
             Change::RailTabReopen { id } => self.rail_tabs.reopen(id)?,
+            Change::Roles { roles } => {
+                if !roles.is_valid() {
+                    return Err(Error::Roles);
+                }
+                self.roles = Some(roles.clone());
+            }
             Change::RailTabsOn { on } => self.rail_tabs.on = *on,
             Change::Asleep { on } => self.asleep = *on,
             Change::IdleSleep { minutes } => self.idle_sleep = Some(*minutes),

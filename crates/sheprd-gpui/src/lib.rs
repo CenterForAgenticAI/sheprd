@@ -187,6 +187,7 @@ mod restart_manager;
 mod review;
 #[cfg(feature = "reviews")]
 mod reviews;
+mod roles;
 mod scrollback;
 mod scrollbar;
 mod search_input;
@@ -198,6 +199,7 @@ mod settings_window;
 #[cfg(unix)]
 mod setup_relay;
 mod shared_checkout;
+mod shared_reads;
 mod sidebar;
 mod smooth_scroll;
 mod sound;

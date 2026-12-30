@@ -10,6 +10,8 @@ pub(super) fn with_terminal(dir: &std::path::Path) -> Shared {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "app".into(),
@@ -28,6 +30,7 @@ pub(super) fn with_terminal(dir: &std::path::Path) -> Shared {
             }],
             terminals: vec![crate::hub::layout_terminal("t2", "zsh")],
         }],
+        ..Layout::default()
     };
     let state = Arc::try_unwrap(state).ok().unwrap();
     Arc::new(State {

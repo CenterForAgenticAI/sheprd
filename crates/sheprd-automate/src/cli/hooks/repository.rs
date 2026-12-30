@@ -29,14 +29,16 @@ use std::{
 const GH_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The events whose deliveries become nudges (`hooks/nudges.rs`).
-const EVENTS: [&str; 8] = [
+const EVENTS: [&str; 10] = [
     "check_run",
     "check_suite",
     "issue_comment",
     "pull_request",
     "pull_request_review",
     "pull_request_review_comment",
+    "pull_request_review_thread",
     "push",
+    "status",
     "workflow_run",
 ];
 

@@ -83,5 +83,10 @@ real app over sample machines from `demo_broker`:
    --tokens DIR/tokens.json --no-embedded-broker --no-mcp-http`.
 4. Record with `screencapture -v -C -x`. Click the timeline before **Take over**,
    which moves it.
+5. Put the silent recording at `website/site/assets/shots/sheprd-vm.mp4`, set
+   the lines and their start times in `films/sheprd-vm.json`, then run
+   `python3 scripts/screencast/narrate.py scripts/screencast/films/sheprd-vm.json`.
+   It adds the voice and writes the captions beside the film. It refuses lines
+   that overlap, and can be run again after changing one.
 
-The result is `website/site/assets/shots/sheprd-vm.mp4`, kept in Git LFS.
+The film is kept in Git LFS.

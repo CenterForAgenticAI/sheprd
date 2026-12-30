@@ -216,6 +216,8 @@ async fn chat_with_endpoint_resolves_desktop_core_pane_alias() {
         boot: format!("core:{boot}"),
         connected: true,
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "Home".into(),
@@ -234,6 +236,7 @@ async fn chat_with_endpoint_resolves_desktop_core_pane_alias() {
                 endpoint: endpoint.clone(),
             }],
         }],
+        ..Layout::default()
     };
     let hub = Hub::offline_in(layout, Some(dir.path().to_path_buf()), None);
     hub.reconcile(&hub.layout());

@@ -7,7 +7,7 @@
 //! once a repository has an alert or report, Automations once a host has a
 //! script or a run, Webhooks once this computer receives them or a host has
 //! one on GitHub, Ports once the user serves one, Usage once a plan shows
-//! numbers, Traces once an agent session is indexed, Pods as soon as its lab
+//! numbers or another device is listed, Traces once an agent session is indexed, Pods as soon as its lab
 //! is on, and Library once anything was shared. A section the user ever
 //! opened keeps its icon, as does the one on show, so nothing they use moves
 //! away when it empties.
@@ -104,17 +104,21 @@ impl SheprdWindow {
                         .serving_with(|pid| self.local_port_owner(pid).is_some())
                         .is_some_and(|serving| serving > 0)
             }
-            // Any enabled host's saved readings, as the section shows them.
-            ActivityPanel::Usage => self
-                .endpoints
-                .iter()
-                .filter(|endpoint| endpoint.enabled)
-                .filter_map(|endpoint| crate::usage::Host::of(&endpoint.connection.target))
-                .any(|host| {
-                    self.usage
-                        .entry(&host)
-                        .is_some_and(|entry| !entry.tabs(&self.config.usage).is_empty())
-                }),
+            // Other devices to show on Machines, or any enabled host's saved
+            // readings, as the section shows them.
+            ActivityPanel::Usage => {
+                self.endpoints.len() > 1
+                    || self
+                        .endpoints
+                        .iter()
+                        .filter(|endpoint| endpoint.enabled)
+                        .filter_map(|endpoint| crate::usage::Host::of(&endpoint.connection.target))
+                        .any(|host| {
+                            self.usage
+                                .entry(&host)
+                                .is_some_and(|entry| !entry.tabs(&self.config.usage).is_empty())
+                        })
+            }
             // Listed only while the Virtual pods lab is on, which is the
             // user asking for it; the board reads nothing until it opens.
             ActivityPanel::Pods => true,

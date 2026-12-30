@@ -103,6 +103,8 @@ async fn an_answer_streams_to_the_phone_as_it_is_written() {
         connected: true,
         boot: "b".into(),
         working: 0,
+        waiting: 0,
+        in_wsl: (0, 0),
         workspaces: vec![Workspace {
             id: "w1".into(),
             label: "Work".into(),
@@ -121,6 +123,7 @@ async fn an_answer_streams_to_the_phone_as_it_is_written() {
             }],
             terminals: Vec::new(),
         }],
+        ..Layout::default()
     };
     let state = state_with(dir.path(), Hub::offline_with_chats(layout, chats));
     let (_, token) = signed_in(&state, 4);

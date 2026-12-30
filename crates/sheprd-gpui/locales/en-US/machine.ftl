@@ -1,7 +1,6 @@
 # Opening a virtual machine in a tab.
 
 machine-no-workspace = Open a workspace to show a machine.
-machine-too-many-tabs = Too many tabs are open to show a machine.
 machine-other-host = A virtual machine runs on this computer. Open it from a workspace on this computer.
 machine-saving = Saving { $name }…
 machine-start = Start

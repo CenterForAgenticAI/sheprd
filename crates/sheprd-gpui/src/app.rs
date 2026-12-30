@@ -211,7 +211,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             crate::habits::install(cx);
         }
         crate::library::service::Service::install(cx);
+        crate::roles::Store::install(cx);
         crate::text_shortcuts::Store::install(cx);
+        if !demo {
+            crate::text_shortcuts::approved::Approved::install(cx);
+        }
         if !demo && primary {
             crate::text_shortcuts::ensure_prompt_files(cx);
         }
@@ -481,6 +485,9 @@ pub(crate) fn run() -> std::process::ExitCode {
     }
     // Before anything opens a file in the state directory.
     let migration = sheprd_client::state_migration::migrate_state();
+    sheprd_client::github_calls::install("app");
+    // Read behind, so the first timers know what other programs spent.
+    let _ = sheprd_client::github_calls::glance(None);
     // A build with the `moonframe` feature opens the Luau window on a plain
     // launch, when the user chose Moonframe; everything else stays
     // the app's own.

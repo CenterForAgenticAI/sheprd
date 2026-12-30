@@ -60,6 +60,12 @@ class EmptyMachineStatusTests {
     }
 
     @Test
+    fun allChipCannotCollideWithDesktopTags() {
+        val keys = listOf(null, "tag-all", "all", "tag:all").map(::tagChipKey)
+        assertEquals(keys.size, keys.distinct().size)
+    }
+
+    @Test
     fun aTagThatHidesANewComputerIsDropped() {
         val laptop = MachineState(pc("laptop", tags = listOf("home")))
         val before = setOf("laptop")

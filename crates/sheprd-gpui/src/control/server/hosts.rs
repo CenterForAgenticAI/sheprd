@@ -5,11 +5,13 @@
 //! answers from the latest one, and says why when there is none. The
 //! exceptions are `ports all`, which keeps the Ports section's scan of this
 //! computer running for a minute (see `local_ports`), and `host rank`, which
-//! has every host's load sampled for a moment (see `rank`).
+//! has every host's load sampled for a moment (see `rank`), and `metrics`,
+//! which asks every host for its recorded history (see `metrics`).
 mod automation;
 mod calls;
 mod capacity;
 mod local_ports;
+mod metrics;
 mod mute;
 mod pause;
 mod ports;
@@ -25,10 +27,10 @@ mod tests;
 use super::{Watches, in_free_window, in_window, socket, target, window_for};
 use crate::{
     SheprdWindow,
-    browser::PageOpened,
+    browser::{PageOpened, TabsFull},
     control::protocol::{
         Call, Caller, ErrorCode, Response,
-        hosts::{HostOp, LoadInfo, Reply, UsageInfo, UsageWindow},
+        hosts::{HostOp, LoadInfo, MetricsRange, Reply, UsageInfo, UsageWindow},
     },
 };
 use gpui::App;
@@ -120,6 +122,10 @@ pub(super) fn serve(
         HostOp::Capacity { range } => in_window(caller, cx, |view, _, _| {
             capacity::reply(view, range.unwrap_or_default(), SystemTime::now())
         }),
+        HostOp::Metrics { range } => {
+            let range = range.unwrap_or(MetricsRange::Day);
+            return metrics::run(call.caller, range, incoming, watches, cx);
+        }
         HostOp::Security => in_window(caller, cx, |view, _, _| security::alerts(view)),
         HostOp::SecurityOpen { repository, item } => in_window(caller, cx, |view, window, cx| {
             security::open(view, &repository, &item, window, cx)
@@ -583,8 +589,8 @@ pub(super) fn page_answer(how: Option<PageOpened>, done: impl FnOnce() -> String
     match how {
         Some(PageOpened::Tab | PageOpened::SystemBrowser) => Response::done(done()),
         None => Response::done(format!("{}, once its tunnel connects", done())),
-        Some(PageOpened::Full) => {
-            Response::error(ErrorCode::TabLimit, "Too many browser tabs are open")
+        Some(PageOpened::Full(full)) => {
+            Response::error(ErrorCode::TabLimit, TabsFull::answer(full))
         }
         Some(PageOpened::Unreachable) => Response::error(
             ErrorCode::Failed,
