@@ -66,6 +66,7 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
     let op = match command {
         PrCommand::Status | PrCommand::Checks => HostOp::Pr,
         PrCommand::Comments => HostOp::PrComments,
+        PrCommand::Description => HostOp::PrDescription,
         PrCommand::Open => HostOp::PrOpen,
         PrCommand::Create => HostOp::PrCreate {},
         PrCommand::Quota => HostOp::PrQuota,
@@ -77,6 +78,9 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         Response::Host {
             reply: Reply::PrQuota { accounts },
         } => Output::data(text::quotas(&accounts), &accounts),
+        Response::Host {
+            reply: Reply::PrDescription(description),
+        } => Output::data(text::description(&description), &description),
         Response::Done { message } => Ok(Output::message(message)),
         Response::Host {
             reply: Reply::Pr { pr: None, note },

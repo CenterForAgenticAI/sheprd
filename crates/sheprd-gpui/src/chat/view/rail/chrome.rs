@@ -4,7 +4,12 @@
 //! chat.
 
 use super::order::{is_hidden, toggle_hidden};
-use crate::{SheprdWindow, chat::chats::ChatPane, config::corners, i18n::fl};
+use crate::{
+    SheprdWindow,
+    chat::{chats::ChatPane, rail_tabs::Front},
+    config::corners,
+    i18n::fl,
+};
 use gpui::{prelude::*, *};
 
 impl SheprdWindow {
@@ -88,9 +93,16 @@ impl SheprdWindow {
         let active = theme.active;
         let pane_cust = chat.target.pane_id.clone();
         let customize_open = chat.rail_state.customize_open;
-        let has_tabs =
-            chat.rail_state.tabs.blank || !chat.session.transcript().rail_tabs.open.is_empty();
-        let on_context = chat.rail_state.tabs.front == crate::chat::rail_tabs::Front::Context;
+        let own_pull = self.chat_own_pull_request(chat).is_some();
+        let has_tabs = own_pull
+            || chat.rail_state.tabs.blank
+            || !chat.session.transcript().rail_tabs.open.is_empty();
+        let on_context = match chat.rail_state.tabs.front {
+            Front::Context => true,
+            // The Context stands in for a pull request that is gone.
+            Front::PullRequest => !own_pull,
+            _ => false,
+        };
 
         div()
             .flex_none()

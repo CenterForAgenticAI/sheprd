@@ -389,6 +389,12 @@ impl SheprdWindow {
                 self.poll_chat_home(&pane_id, cx);
             }
             self.poll_wanted_main_ci(cx);
+            let mut panes = self.on_screen_chat_panes(cx);
+            if let Some(focused) = self.focused_chat_pane_id(window, cx) {
+                panes.retain(|pane| *pane != focused);
+                panes.insert(0, focused);
+            }
+            self.poll_pr_descriptions(&panes, cx);
         }
         #[cfg(feature = "reviews")]
         if !self.chat_rail_uses_luau() {

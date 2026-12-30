@@ -89,6 +89,8 @@ pub enum HostOp {
     Pr,
     /// Its review comments, loaded on request.
     PrComments,
+    /// Its description, as the window last read it; asks GitHub nothing.
+    PrDescription,
     /// Open it in a browser tab.
     PrOpen,
     PrCreate {},
@@ -210,6 +212,21 @@ impl HostOp {
             _ => 0,
         }
     }
+}
+
+/// A pull request's description. Its text is untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DescriptionInfo {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    /// Its Markdown.
+    pub body: String,
+    /// When the pull request had last changed as it was read.
+    pub updated_at: String,
+    /// Whether `body` was cut to fit the answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -508,6 +525,7 @@ pub enum Reply {
     Comments {
         comments: Vec<CommentInfo>,
     },
+    PrDescription(Box<DescriptionInfo>),
     PrQuota {
         accounts: Vec<AccountQuota>,
     },

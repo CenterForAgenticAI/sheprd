@@ -206,7 +206,7 @@ impl SheprdWindow {
     fn chat_gallery(&mut self, pane_id: &str) -> Option<&mut Gallery> {
         match &mut self.chats.pane_mut(pane_id)?.viewer.as_mut()?.showing {
             Showing::Shared(gallery) => Some(gallery),
-            Showing::Chat(_) | Showing::File(..) => None,
+            Showing::Chat(_) | Showing::Description(_) | Showing::File(..) => None,
         }
     }
 
