@@ -48,7 +48,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
+    # Run members' macOS checks on our own Macs when CI_MACOS_RUNNER names them,
+    # keeping GitHub's hosted macOS slots free for releases; forks and bots stay hosted.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.os == 'macos-15' && vars.CI_MACOS_RUNNER) || toJSON(matrix.os)) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -56,6 +58,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-self-hosted.sh
       - name: Select repository Rust toolchain
         run: rustup show
       - name: Test real updater without GPUI or desktop dependencies

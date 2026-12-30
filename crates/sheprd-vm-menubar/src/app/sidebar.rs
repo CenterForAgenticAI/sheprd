@@ -113,6 +113,7 @@ impl AppView {
                             .child("Agent log"),
                     ),
             )
+            .children(self.update_line(colors, cx))
             .child(
                 div()
                     .flex()

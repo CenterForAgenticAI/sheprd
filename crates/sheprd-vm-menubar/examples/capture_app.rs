@@ -27,7 +27,7 @@ mod capture {
         agent_log_setup::Place,
         assets::Assets,
         settings_page::Pane,
-        sheets::Source,
+        sheets::{Sheet, Source},
         shell::{AppView, Data, Page},
         theme,
     };
@@ -48,6 +48,7 @@ mod capture {
         clock::{Clock, now_ms},
         model::BrokerSnapshot,
         overview::timeline::GroupBy,
+        updates::{Hold, Offer, Status},
     };
     use std::{path::Path, sync::Arc};
 
@@ -244,6 +245,52 @@ mod capture {
             ("panel", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Panel;
             }),
+            ("update", WindowAppearance::Light, |view, _, _| {
+                view.update = Status::Available(offer());
+            }),
+            (
+                "update-sheet",
+                WindowAppearance::Light,
+                |view, window, cx| {
+                    view.update = Status::Available(offer());
+                    view.show_sheet(Sheet::Update(offer()), window, cx);
+                },
+            ),
+            (
+                "update-sheet-dark",
+                WindowAppearance::Dark,
+                |view, window, cx| {
+                    view.update = Status::Available(offer());
+                    view.show_sheet(Sheet::Update(offer()), window, cx);
+                },
+            ),
+            (
+                "update-downloading",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.update = Status::Downloading {
+                        received: 7_400_000,
+                        total: 18_100_000,
+                    };
+                },
+            ),
+            ("update-waiting", WindowAppearance::Dark, |view, _, _| {
+                view.update = Status::Waiting {
+                    hold: Hold::Running(vec!["checkout-7f2a".into(), "qa".into()]),
+                    asked: false,
+                };
+            }),
+            ("update-failed", WindowAppearance::Light, |view, _, _| {
+                view.update = Status::Failed("The download was interrupted.".into());
+            }),
+            ("settings-update", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::Settings(Pane::General);
+                view.update = Status::Available(offer());
+            }),
+            ("panel-update", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::Panel;
+                view.update = Status::Available(offer());
+            }),
         ];
         for &(name, appearance, arrange) in shots {
             let area = if name.starts_with("settings") {
@@ -275,6 +322,17 @@ mod capture {
             println!("{}", path.display());
         }
         Ok(())
+    }
+
+    fn offer() -> Offer {
+        Offer {
+            version: "20261229.12".into(),
+            changes: sheprd_updater::note_changes(
+                "### Added\n\n- Agents hand a machine back when they finish with it\n\n\
+                 ### Fixed\n\n- The live screen no longer goes black after the Mac sleeps\n\
+                 - Suspending a machine that is still starting works\n",
+            ),
+        }
     }
 
     fn agent(label: &str, place: Option<(&str, &str)>) -> Owner {

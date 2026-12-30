@@ -100,7 +100,7 @@ to its prompt. The accent follows your reading position. Hover over the timeline
 to spread nearby ticks and see green dots on turns with linked worktree changes.
 Ticks sit closer together as a conversation grows, so the timeline never takes
 more than about 60% of the height; past that, scroll over it to browse the rest. Only prompts you
-sent get a tick. Hover over one to read what you typed, then use
+sent get a tick. Hover over one to read what you typed, up to 240 characters, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).
@@ -1584,6 +1584,11 @@ To combine suggestions, hold one with your finger or mouse, or Alt-click
 **+** choices to append them, one per line, in the order you pick. **Add all**
 inserts all remaining choices in display order. You can edit the message
 before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
+
+After you stop a turn, or switch to another agent, the only suggestion is
+**Continue where you left off**, on desktop, iPhone, iPad and Android. After a
+switch, that prompt also hands the new agent the conversation. It goes away
+once you send a message.
 
 The suggestion lines stay hidden in desktop chat, the terminal chat view,
 the phone web app, voice reading, list excerpts, and push notifications.

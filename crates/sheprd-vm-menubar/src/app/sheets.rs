@@ -1,9 +1,11 @@
 //! What opens over the page to ask one thing: a new machine, a name, or
 //! whether the person is sure.
 
+mod connect;
 mod resources;
 mod source;
 
+use connect::AGENTS;
 pub(crate) use source::Source;
 
 use super::{
@@ -11,7 +13,7 @@ use super::{
     agent_log_setup::Place,
     shell::AppView,
     theme::{CARD_RADIUS, Palette},
-    widgets::{Weight, button, icon, segments},
+    widgets::{Weight, button, icon},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, MouseButton, Role,
@@ -24,6 +26,7 @@ use gpui_kit::component::{
 use sheprd_vm_menubar::{
     model::{CAN_SUSPEND, MenuAction, format_bytes},
     names,
+    updates::Offer,
 };
 
 /// A text field that belongs to a sheet.
@@ -47,13 +50,6 @@ pub(crate) enum Agent {
     Cursor,
     Other,
 }
-
-const AGENTS: [(Agent, &str); 4] = [
-    (Agent::ClaudeCode, "Claude Code"),
-    (Agent::Codex, "Codex"),
-    (Agent::Cursor, "Cursor"),
-    (Agent::Other, "Other"),
-];
 
 pub(crate) enum Sheet {
     Resources(resources::Editor),
@@ -86,6 +82,8 @@ pub(crate) enum Sheet {
         button: &'static str,
         action: MenuAction,
     },
+    /// The version on offer, and what moving to it costs.
+    Update(Offer),
     /// What to do with the machines that run before quitting.
     Quit {
         machines: Vec<String>,
@@ -98,7 +96,7 @@ impl Sheet {
             Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
             Self::LogSetup { place, host } => (*place == Place::Elsewhere).then_some(host),
-            Self::Confirm { .. } | Self::Quit { .. } | Self::Resources(_) => None,
+            Self::Confirm { .. } | Self::Quit { .. } | Self::Resources(_) | Self::Update(_) => None,
         }
     }
 }
@@ -117,7 +115,7 @@ impl AppView {
         }
     }
 
-    pub(super) fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         match sheet.field() {
             Some(field) => field.input.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -446,12 +444,19 @@ impl AppView {
                 Some(MenuAction::Quit)
             }
             Sheet::Quit { .. } => Some(MenuAction::QuitWith { suspend: true }),
+            // The updater does it, not the worker.
+            Sheet::Update(_) => None,
         }
     }
 
     pub(crate) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.sheet, Some(Sheet::Resources(_))) {
             self.submit_resources(window, cx);
+            return;
+        }
+        if matches!(self.sheet, Some(Sheet::Update(_))) {
+            self.close_sheet(window, cx);
+            self.start_update(cx);
             return;
         }
         if let Some(action) = self.sheet_action(cx) {
@@ -475,8 +480,10 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let sheet = self.sheet.as_ref()?;
+        let updating = matches!(sheet, Sheet::Update(_));
         let ready = match sheet {
             Sheet::Resources(editor) => editor.ready(cx),
+            Sheet::Update(_) => true,
             _ => self.sheet_action(cx).is_some(),
         };
         let ends = self.data.snapshot.machines_end_with_app;
@@ -519,6 +526,12 @@ impl AppView {
                 Weight::Primary,
                 false,
             ),
+            Sheet::Update(_) => (
+                "Update Sheprd VM".to_owned(),
+                "Update and restart",
+                Weight::Primary,
+                true,
+            ),
         };
         let content = match sheet {
             Sheet::Resources(editor) => self.resource_form(editor, colors, cx),
@@ -534,6 +547,7 @@ impl AppView {
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
             Sheet::LogSetup { place, host } => self.log_setup_form(*place, host, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
+            Sheet::Update(offer) => self.update_details(offer, colors, cx),
             Sheet::Quit { machines } => {
                 let mut message = names::running(machines, ends, CAN_SUSPEND && !mixed);
                 if mixed {
@@ -572,13 +586,28 @@ impl AppView {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(px(8.))
                     .justify_end()
+                    .when(updating, |buttons| {
+                        buttons
+                            .child(self.automatic_updates(cx))
+                            .child(div().flex_1())
+                    })
                     .child(
-                        button("sheet-cancel", None, "Cancel", Weight::Plain, true, colors)
-                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                        button(
+                            "sheet-cancel",
+                            None,
+                            if updating { "Later" } else { "Cancel" },
+                            Weight::Plain,
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(
+                            |view, _: &ClickEvent, window, cx| {
                                 view.close_sheet(window, cx);
-                            })),
+                            },
+                        )),
                     )
                     .when(!ends && matches!(sheet, Sheet::Quit { .. }), |buttons| {
                         buttons.child(
@@ -834,49 +863,6 @@ impl AppView {
             });
         }
         cx.notify();
-    }
-
-    fn connect_form(
-        &self,
-        agent: Agent,
-        name: &Field,
-        colors: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let view = cx.entity().downgrade();
-        let mut form = vec![
-            words(
-                "This makes a key for one agent, which you can revoke, and copies a prompt with it. Paste that into the agent and it sets itself up. For an app that cannot, copy the settings and paste them yourself. The key is copied only this once.",
-                colors,
-            )
-            .into_any_element(),
-            div()
-                .flex()
-                .child(segments(
-                    "agent",
-                    &AGENTS,
-                    agent,
-                    colors,
-                    move |choice, window, cx| {
-                        let _ = view.update(cx, |view, cx| view.choose_agent(choice, window, cx));
-                    },
-                ))
-                .into_any_element(),
-        ];
-        if agent == Agent::Other {
-            form.push(self.name_field("Agent", name, None, colors, cx));
-        }
-        form
-    }
-
-    fn choose_agent(&mut self, choice: Agent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Sheet::Connect { agent, name }) = &mut self.sheet {
-            *agent = choice;
-            if choice == Agent::Other {
-                name.input.update(cx, |input, cx| input.focus(window, cx));
-            }
-            cx.notify();
-        }
     }
 
     fn name_field(

@@ -71,6 +71,10 @@ impl Tools {
     }
 
     fn schedule(&self, pid: u32, limit: Duration) -> anyhow::Result<()> {
+        self.schedule_with(pid, limit, &[])
+    }
+
+    fn schedule_with(&self, pid: u32, limit: Duration, args: &[OsString]) -> anyhow::Result<()> {
         schedule_relaunch(
             pid,
             &self.bundle,
@@ -78,6 +82,7 @@ impl Tools {
             self.search_path(),
             limit,
             &UPGRADED,
+            args,
         )?;
         Ok(())
     }
@@ -212,6 +217,37 @@ fn relaunch_starts_a_new_instance_when_another_copy_holds_the_bundle_id() -> any
     anyhow::ensure!(
         events.contains(&tools.opened("-n ")),
         "expected open -n, saw {events:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn relaunch_hands_the_app_its_arguments_untouched() -> anyhow::Result<()> {
+    let tools = Tools::new()?;
+    let args = [
+        "--socket",
+        "/work/a b/$HOME;vm.sock",
+        "--no-embedded-broker",
+    ]
+    .map(OsString::from);
+    // One argument per line: spaces must not split them.
+    let lines = tools.root.path().join("arguments");
+    let open = tools.root.path().join("bin/open");
+    fs::write(
+        &open,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", lines.display()),
+    )?;
+    let watched = Command::new("/bin/sleep").arg("30").spawn()?;
+    let pid = watched.id();
+    drop(Reap(Some(watched)));
+    tools.schedule_with(pid, Duration::from_secs(600), &args)?;
+    tools.wait_for(&tools.logged("opened"))?;
+    assert_eq!(
+        fs::read_to_string(lines)?,
+        format!(
+            "-a\n{}\n--args\n--socket\n/work/a b/$HOME;vm.sock\n--no-embedded-broker\n",
+            tools.bundle.display()
+        )
     );
     Ok(())
 }

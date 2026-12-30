@@ -87,13 +87,11 @@ jobs:
 
           runs = set()
           # Collect all pages before cancelling: changing the result set during
-          # pagination could otherwise skip runs. Include runs awaiting runners.
-          for status in ("queued", "in_progress", "waiting", "pending", "requested"):
-              pages = json.loads(api(
-                  f"{base}?event=pull_request&status={status}&per_page=100",
-                  "--paginate", "--slurp",
-              ))
-              for page in pages:
+          # pagination could otherwise skip runs. Also read the latest status-
+          # independent page so a run transitioning between states (e.g.
+          # requested -> queued) between filtered queries cannot slip through.
+          def collect(page_list):
+              for page in page_list:
                   for run in page["workflow_runs"]:
                       if run["event"] != "pull_request" or run["status"] == "completed":
                           continue
@@ -104,6 +102,13 @@ jobs:
                           prs = commit_pulls(repository, run["head_sha"], commits)
                       if any(pr["number"] in merged_prs for pr in prs):
                           runs.add(run["id"])
+
+          for status in ("queued", "in_progress", "waiting", "pending", "requested"):
+              collect(json.loads(api(
+                  f"{base}?event=pull_request&status={status}&per_page=100",
+                  "--paginate", "--slurp",
+              )))
+          collect([json.loads(api(f"{base}?event=pull_request&per_page=100"))])
 
           for run_id in sorted(runs):
               try:

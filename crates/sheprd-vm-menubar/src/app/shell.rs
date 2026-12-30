@@ -25,6 +25,7 @@ use sheprd_vm_menubar::{
     controller::{MenuController, Ticket},
     model::{BrokerSnapshot, CAN_SUSPEND, MenuAction},
     overview::{self, MachineView, timeline::GroupBy},
+    updates::Status,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -39,6 +40,7 @@ const TICK: Duration = Duration::from_millis(150);
 const NOW_STEP_MS: u64 = 5_000;
 /// What a change of settings is pending as.
 const SETTINGS: &str = "settings/";
+
 /// How the open running machine's screen fills the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ScreenLayout {
@@ -112,6 +114,8 @@ pub(crate) struct AppView {
     /// By machine, or empty for actions about all of them.
     pub(super) pending: HashMap<String, Pending>,
     pub(super) toast: Option<Toast>,
+    /// What the updater is doing.
+    pub(crate) update: Status,
     /// What is open over the page.
     pub(crate) sheet: Option<Sheet>,
     /// Holds the keyboard while a sheet has no field of its own.
@@ -193,6 +197,7 @@ impl AppView {
             live_shown: None,
             pending: HashMap::new(),
             toast: None,
+            update: Status::Bundled,
             sheet: None,
             sheet_focus: cx.focus_handle(),
             asked: HashSet::new(),
@@ -220,6 +225,7 @@ impl AppView {
             self.data.snapshot = snapshot;
             cx.notify();
         }
+        self.follow_update(cx);
         let history = controller.history();
         let same = match (&history, &self.data.history) {
             (Some(new), Some(old)) => Arc::ptr_eq(new, old) || new == old,

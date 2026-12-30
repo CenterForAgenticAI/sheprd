@@ -19,6 +19,7 @@ pub(crate) use machine_ops::HUMAN_LEASE_TTL_SECONDS;
 use sheprd_machine_broker::{Backend, HostBackend};
 use sheprd_machine_broker_client::protocol::{History, LogLevel};
 use std::{
+    collections::BTreeSet,
     net::SocketAddr,
     path::PathBuf,
     sync::{
@@ -69,6 +70,9 @@ struct SharedState {
     agent_log: Option<Arc<Shown>>,
     /// The last tickets that finished, so buttons know when to settle.
     finished: Finished,
+    /// The tickets of what an update must not cut off, from the moment the
+    /// person asks: the snapshot shows it late, or never.
+    holding: BTreeSet<Ticket>,
     /// What the last finished action had to say.
     feedback: Option<Feedback>,
 }
@@ -81,7 +85,7 @@ pub type Ticket = u64;
 struct Finished {
     /// Every ticket up to this one is done.
     through: Ticket,
-    later: std::collections::BTreeSet<Ticket>,
+    later: BTreeSet<Ticket>,
 }
 
 impl Finished {
@@ -242,6 +246,11 @@ impl MenuController {
         lock(&self.shared).finished.contains(ticket)
     }
 
+    /// Whether something the person asked for would be cut off by a restart.
+    pub fn is_busy(&self) -> bool {
+        !lock(&self.shared).holding.is_empty()
+    }
+
     /// What the last finished action had to say, if any said something.
     pub fn feedback(&self) -> Option<Feedback> {
         lock(&self.shared).feedback.clone()
@@ -275,10 +284,16 @@ impl MenuController {
 
     /// Queues an action for background execution (non-blocking).
     pub fn dispatch(&self, action: MenuAction) -> Ticket {
-        if action.is_quit() {
-            lock(&self.shared).quit_requested = true;
+        // Held while the ticket is taken, so that it cannot finish before it
+        // is on the list.
+        let mut shared = lock(&self.shared);
+        shared.quit_requested |= action.is_quit();
+        let holds = action.holds_update();
+        let ticket = send(&self.tx, &self.tickets, action);
+        if holds {
+            shared.holding.insert(ticket);
         }
-        send(&self.tx, &self.tickets, action)
+        ticket
     }
 
     /// Stops the background worker and embedded broker cleanly.

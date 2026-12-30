@@ -32,6 +32,51 @@ without a screen there: its sidebar header offers the release, the user
 confirms here, and that app's own updater installs it with the same checks
 (see [Updating Sheprd on other machines](cli.md#updating-sheprd-on-other-machines)).
 
+## The Sheprd VM App
+
+`Sheprd VM.app`, downloaded on its own, updates itself through the same crate
+(`Updater::start_vm`), with the same key, digest, and code signature checks. The
+copy inside `Sheprd.app` never does: it is updated with Sheprd. `Placement`
+tells them apart by where the app runs from. A copy on a disk image, or one that
+macOS translocated, asks to be moved to Applications instead. It updates only
+under the name `Sheprd VM.app`.
+
+Its releases are the `vm-menubar-v*` prereleases, separate from Sheprd's. The app
+lists those tags when it starts and once a day, counting the time the Mac sleeps,
+and tries a check that failed again after 5 minutes, then less and less often up
+to once an hour. A failed check keeps an update already on offer. It reads the
+newest one's `vm-update-manifest.json` and `vm-update-manifest.sig` (schema 7, one
+target, `aarch64-apple-darwin`). `vm-menubar.yml` packages the notarized app as
+`Sheprd-VM-VERSION-arm64-apple-darwin.app.tar.gz` and signs the manifest. Pull
+request builds carry no version or key, so they never update.
+
+A line above the sidebar's and the panel's footer offers the update. **Update**
+opens a sheet with the changes and what the restart costs. Machines keep running,
+but agents connected through the app lose their turns, and temporary machines they
+use can be deleted. **Settings > General > Update automatically** (off by default)
+therefore waits until no machine runs and no agent is connected. An update the
+person asked for waits only for work a restart would cut off: a machine that is
+installing, starting, or being saved, and anything they started themselves, such as
+copying a machine or saving an image.
+
+The app hands over to the helper only as its last act before exiting, and only
+when an update made it quit. It leaves `vm-app-update.json` beside its tokens, so
+that the next start can say whether the update worked and reopen the window. If
+the helper is gone by then, or cannot put the new version in place, the old one
+opens again and says that the update failed. The helper runs in a process group of
+its own: launchd kills what remains of a job's group when the job ends, and an app
+opened at login is a job.
+
+Each update leaves the version it replaced in a hidden `.herdr-update-*` folder
+beside the app. The next download removes the ones that Sheprd VM made and that
+worked, and abandoned downloads. It keeps those of a failed update, which hold the
+way back, Sheprd's own, and any version a program such as `sheprd-vm` still has open
+according to `lsof`, or when that cannot be told.
+
+On Linux the app does not update itself: its releases carry a Mac app only.
+
+Copies released before this updater existed need one more manual download.
+
 ## Repository Configuration
 
 | Setting | Kind | Contents |
@@ -680,7 +725,8 @@ an adjacent `.herdr-update-*` directory; post-commit failure details are recorde
 in its `install-result.txt`. Rename or relaunch-spawn failures attempt restoration.
 There is no post-launch health acknowledgement or automatic rollback if the new
 process starts successfully and later crashes. Retain recovery copies until the
-new version is confirmed working; cleanup is manual.
+new version is confirmed working; cleanup is manual, except for
+[Sheprd VM](#the-sheprd-vm-app).
 
 ## Windows Installers
 

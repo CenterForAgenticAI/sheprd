@@ -19,4 +19,5 @@ pub mod model;
 pub mod names;
 pub mod overview;
 pub mod prefs;
+pub mod updates;
 pub mod viewer;
