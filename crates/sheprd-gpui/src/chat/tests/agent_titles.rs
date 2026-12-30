@@ -486,4 +486,15 @@ fn a_kept_worktree_takes_its_agents_titles(cx: &mut TestAppContext) {
     let next = giving(cursor(1, 2), "Write release notes", Some("Fix login"));
     send(&mut stream, &next);
     shows("Write release notes", cx);
+
+    // Renamed by the remote control daemon while no window saw it.
+    view.update(cx, |view, cx| view.restart_naming_for_test(cx));
+    cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store.title_kept(&scope, &space, "Named elsewhere")
+        })
+    });
+    let next = giving(cursor(1, 3), "Ship it", Some("Named elsewhere"));
+    send(&mut stream, &next);
+    shows("Ship it", cx);
 }

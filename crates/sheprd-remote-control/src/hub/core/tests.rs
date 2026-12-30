@@ -136,6 +136,7 @@ mod socket {
     mod shared_new_workspace;
     mod shared_spaces;
     mod shared_spaces_safety;
+    mod space_titles;
     mod spaces;
     mod wake;
     mod wheel;

@@ -771,7 +771,7 @@ impl SheprdWindow {
                 scope,
                 workspace_id,
             } => {
-                if !Store::update(cx, |store| store.rename_kept(scope, workspace_id, label)) {
+                if !Store::update(cx, |store| store.title_kept(scope, workspace_id, label)) {
                     return Ok(());
                 }
                 // As the store keeps it, which may have cleaned it.

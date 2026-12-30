@@ -62,6 +62,9 @@ impl Offer {
 pub(super) struct Shown {
     pub(super) label: String,
     pub(super) custom: bool,
+    /// Whether the core's shared document says an agent gave the name, as
+    /// when the remote control daemon took a title with no window open.
+    titled: bool,
     /// Whether it is a linked worktree's; `None` until Git answered.
     linked: Option<bool>,
 }
@@ -82,7 +85,7 @@ impl AutoRenameClaims {
         if !shown.custom || generated_workspace(&shown.label) || is(&self.from_prompt) {
             return Space::Unnamed;
         }
-        if is(&self.titled) {
+        if shown.titled || is(&self.titled) {
             return Space::Titled {
                 title: shown.label.clone(),
             };
@@ -464,6 +467,7 @@ impl SheprdWindow {
                 Some(Shown {
                     label: kept.label.clone(),
                     custom: kept.custom,
+                    titled: kept.titled,
                     linked: self.core_terminals.linked_worktree(scope, cwd),
                 })
             }
@@ -491,6 +495,7 @@ impl SheprdWindow {
                 Some(Shown {
                     label: workspace.label.clone(),
                     custom: workspace.custom_label,
+                    titled: false,
                     linked: Some(
                         workspace
                             .worktree

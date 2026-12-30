@@ -1759,6 +1759,11 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   A chat's title that matches the name does not make it an agent's, since
   the agent is told the name. A computer that did not see the agent name the
   space therefore offers its titles, as for a name the person gave.
+- The remote control daemon renames it too (`hub/space_title.rs`), by the
+  same rules, for a space kept in herdr-core's shared document or by Sheprd's
+  own daemon. One started from a phone so has its name with the desktop app
+  closed, or before a window shows it. The shared document marks a name an
+  agent gave (`titled`), so every client knows a later title may replace it.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any
