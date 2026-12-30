@@ -7,6 +7,8 @@
 //! read on the calling thread.
 #![allow(unsafe_code)]
 
+pub mod sandbox;
+
 use crate::{Error, Result, metadata::BootMetadata};
 use objc2::AnyThread as _;
 use objc2_virtualization::{
@@ -22,11 +24,11 @@ pub fn new_identity(boot: &BootMetadata) -> Vec<u8> {
     unsafe {
         match boot {
             BootMetadata::AppleMacos => VZMacMachineIdentifier::new().dataRepresentation().to_vec(),
-            BootMetadata::AppleLinuxEfi { .. } | BootMetadata::LinuxKvm { .. } => {
-                VZGenericMachineIdentifier::new()
-                    .dataRepresentation()
-                    .to_vec()
-            }
+            BootMetadata::AppleLinuxEfi { .. }
+            | BootMetadata::LinuxKvm { .. }
+            | BootMetadata::LinuxFirecracker => VZGenericMachineIdentifier::new()
+                .dataRepresentation()
+                .to_vec(),
         }
     }
 }

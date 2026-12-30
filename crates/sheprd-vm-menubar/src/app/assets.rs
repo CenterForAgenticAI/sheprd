@@ -41,6 +41,7 @@ const ICONS: &[(&str, &[u8])] = &icons![
     "settings",
     "shield",
     "stop",
+    "terminal",
     "trash",
     "user",
     "zoom",

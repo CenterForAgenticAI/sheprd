@@ -1,5 +1,5 @@
 [package]
-description = "Sheprd VM: a macOS app and menu bar item for virtual machines and the agents that use them"
+description = "Sheprd VM: an app for macOS and Linux for virtual machines and the agents that use them"
 edition.workspace = true
 license.workspace = true
 name = "sheprd-vm-menubar"
@@ -24,18 +24,24 @@ sheprd-machine-broker-client.workspace = true
 tracing.workspace = true
 tracing-subscriber = { features = ["fmt"], workspace = true }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 async-channel.workspace = true
-dispatch2.workspace = true
 gpui.workspace = true
 # The platform crate enables nothing by default: without these the window
 # draws no text, and the build needs Xcode's Metal compiler.
 gpui_platform = { features = ["font-kit", "runtime_shaders"], workspace = true }
-global-hotkey.workspace = true
 gpui-kit = { features = ["assets", "component", "gpui-pre"], workspace = true }
 image.workspace = true
-raw-window-handle.workspace = true
 sheprd-machine-host.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { features = ["wayland", "x11"], workspace = true }
+sheprd-machine-screen.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2.workspace = true
+global-hotkey.workspace = true
+raw-window-handle.workspace = true
 sheprd-vm.workspace = true
 objc2.workspace = true
 objc2-app-kit = { features = [
@@ -84,6 +90,6 @@ objc2-foundation = { features = [
 sheprd-machine-host.workspace = true
 tempfile.workspace = true
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
 gpui = { features = ["test-support"], workspace = true }
 gpui_platform = { features = ["test-support"], workspace = true }

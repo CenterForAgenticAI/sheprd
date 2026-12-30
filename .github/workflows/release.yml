@@ -400,7 +400,7 @@ jobs:
       # Releases ship stripped. Crash reports are written by sheprd, so its
       # symbols are split off here, before anything runs or packages it, and
       # kept to read them (scripts/release/README.md, Crash Report Symbols).
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET" --config 'profile.release.package.sheprd-gpui.strip="none"'
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby -p sheprd-machine-broker -p sheprd-vm-menubar --target "$TARGET" --config 'profile.release.package.sheprd-gpui.strip="none"'
       - run: bash scripts/release/split-symbols.sh "target/$TARGET/release/sheprd" "$TARGET" symbols
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -422,6 +422,9 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-notify" --version'
       # Nearby pairing and presence run the sheprd-nearby beside it.
       - run: '"target/$TARGET/release/sheprd-nearby" --version'
+      # The Sheprd VM app, and the broker Sheprd installs as a user service.
+      - run: '"target/$TARGET/release/sheprd-machine-broker" --version'
+      - run: '"target/$TARGET/release/sheprd-vm-menubar" --version'
       - run: '"target/$TARGET/release/herdr-core" --version'
       - name: Install the notice generator
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11

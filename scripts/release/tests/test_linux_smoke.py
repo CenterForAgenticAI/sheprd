@@ -54,6 +54,8 @@ class LinuxSmokeTests(unittest.TestCase):
                 for check in checks:
                     self.assertEqual(check, checks[0])
                     self.assertIn('/usr/bin/herdr-core --version', check)
+                    self.assertIn('/usr/bin/python3 -ISB -c', check)
+                    self.assertIn('/usr/bin/git --version', check)
                     self.assertIn('linked=$(ldd "/usr/bin/$program")', check)
                     self.assertIn('libvulkan.so.1 libwayland-client.so.0', check)
 

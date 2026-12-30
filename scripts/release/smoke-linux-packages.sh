@@ -39,12 +39,16 @@ done
 /usr/bin/sheprd-automate --version >/dev/null
 /usr/bin/sheprd-notify --version >/dev/null
 /usr/bin/sheprd-nearby --version >/dev/null
+/usr/bin/sheprd-machine-broker --version >/dev/null
+/usr/bin/python3 -ISB -c "import gzip, subprocess, tempfile"
+/usr/bin/git --version >/dev/null
+/usr/bin/sheprd-vm-menubar --version >/dev/null
 /usr/bin/herdr-core --version >/dev/null
 # Capture before matching: with pipefail, grep -q exiting early would fail the
 # writer with SIGPIPE and turn a present library into a false failure.
 # herdr-core is a static-pie binary with no libraries to find, so it is left
 # out: the ldd output for those differs between glibc releases.
-for program in sheprd herdr-gpui sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby; do
+for program in sheprd herdr-gpui sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby sheprd-machine-broker sheprd-vm-menubar; do
     linked=$(ldd "/usr/bin/$program")
     if grep "not found" <<<"$linked"; then exit 1; fi
 done
@@ -55,12 +59,13 @@ done
 test -f /usr/share/applications/org.sheprd.Sheprd.desktop
 grep -Fxq "Exec=sheprd %u" /usr/share/applications/org.sheprd.Sheprd.desktop
 grep -Fxq "MimeType=x-scheme-handler/sheprd;x-scheme-handler/herdr-gpui;" /usr/share/applications/org.sheprd.Sheprd.desktop
+grep -Fxq "Exec=sheprd-vm-menubar" /usr/share/applications/org.sheprd.SheprdVM.desktop
 test -f /usr/share/icons/hicolor/scalable/apps/sheprd.svg
 test -f /usr/share/licenses/herdr-gpui/THIRD-PARTY-NOTICES.txt
 '
 removed='
 set -euo pipefail
-for program in sheprd herdr-gpui herdr-core sheprd-notify; do test ! -e "/usr/bin/$program"; done
+for program in sheprd herdr-gpui herdr-core sheprd-notify sheprd-machine-broker sheprd-vm-menubar; do test ! -e "/usr/bin/$program"; done
 for prefix in sheprd herdr; do
     for helper in acp automate remote-control nearby; do
         test ! -e "/usr/bin/$prefix-$helper"

@@ -802,9 +802,11 @@ New Sheprd Ubuntu desktop installs include the packages. These calls share no ho
 
 For a disposable Linux guest without a network card, call
 `vm_claim_offline {"image":"ubuntu"}`, then `vm_start`.
-Use an installed image name from `vm_images`. Check that the claim and
+Use a Linux desktop image from `vm_images` for `vm_claim_offline` and
+`vm_sandbox`. Both reject [headless templates](#sandboxes-on-linux) marked
+`sandbox: true`. Check that the claim and
 machine responses report `network.mode` as `offline`. If the tool is missing,
-update the MCP server. Never substitute `vm_claim`, which uses host NAT.
+update the MCP server. Never substitute `vm_claim`, which permits networking.
 Older servers silently ignore a `network` argument to `vm_claim`.
 Offline requires a fresh disposable image clone, Apple silicon with the
 updated Sheprd VM helper (vsock), or Linux KVM with virtio serial. Named,
@@ -878,6 +880,78 @@ authorized. Retry HTTP 409 after a busy call or another viewer closes.
 Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
+
+<a id="sandboxes-on-linux"></a>
+
+### Linux sandboxes
+
+Sheprd VM and the broker can run headless Ubuntu guests on Linux with
+[KVM and Firecracker](https://firecracker-microvm.github.io) and on
+[Apple silicon with Virtualization.framework](sandbox-macos.md). The first
+install downloads a pinned base and kernel. Sandboxes share a read-only
+base, each with its own writable disk. They start offline. The root command
+agent uses a virtual socket. There is no desktop, clipboard or suspend.
+
+In Sheprd VM, choose **New sandbox** for a fresh base or a template.
+On the [sandbox page](screenshots/vm-sandboxes/sandbox-narrow.png),
+copy the command for that broker or adjust CPU and memory. Shut down
+the guest before saving a template.
+
+![New sandbox with a template and a fresh Linux base](screenshots/vm-sandboxes/new-sandbox.png)
+
+Start the broker with `sheprd-machine-broker service install` if needed.
+For a local command, use `--socket PATH` before the command separator `--`
+to choose a broker socket. With a fresh name and a trusted checkout, try
+
+```sh
+sheprd-machine-broker sandbox new builder
+sheprd-machine-broker sandbox run builder -- git --version
+sheprd-machine-broker sandbox stop builder
+sheprd-machine-broker sandbox template builder dev
+sheprd-machine-broker sandbox task dev . -- git status --short
+```
+
+Each row below follows `sheprd-machine-broker sandbox`.
+
+| Command | What it does |
+| --- | --- |
+| `new [NAME] [--json]` | Create a sandbox, choosing a name if omitted |
+| `list [--json]` or `templates [--json]` | List sandbox machines or their saved disk images |
+| `run NAME -- COMMAND [ARG...]` | Start if needed, run as root and return the command's exit status (124 on a signal or the ten-minute limit). Leave the guest running |
+| `stop NAME` or `delete NAME` | Shut down and keep the disk, or remove a stopped sandbox and its disk |
+| `template STOPPED_NAME TEMPLATE [--json]` | Save a stopped disk as a reusable image. Remove any private data first |
+| `clone TEMPLATE NEW_NAME [--json]` | Make a persistent sandbox from a template |
+| `task TEMPLATE [REPO] [--json] -- COMMAND [ARG...]` | Run once in a disposable clone. With a repo, run in `/workspace`, send command output to stderr and print a review patch to stdout, even on nonzero exit. JSON contains `result` and `patch` |
+| [`import NAME [REPO]` and `diff NAME`](sandbox-workspace.md) | Copy tracked files into a fresh workspace and print a patch. Stage new files in the guest to include them. Nothing writes back automatically |
+| [`remote HOST SOCKET SUBCOMMAND [ARGS...]`](sandbox-remote.md) | Use a trusted SSH host's broker from macOS or Linux |
+
+For MCP agents, use `vm_images` to find an image marked `sandbox`, then
+`vm_claim {"image":"dev","disposable":true}`. Run guest commands under
+that lease with `vm_start` and `vm_exec`, then call `vm_release` to discard
+the clone. A disk image made with `vm_snapshot` persists independently of
+the clone.
+
+The standard lease reports `host_nat`. Headless guests have no
+network card and Linux proxy grants are separate from this lease field.
+For a desktop with an offline lease and optional project sharing, see
+[Offline Linux and project sandboxes](#offline-linux-and-project-sandboxes).
+
+Set [slot limits and a prewarmed pool](sandbox-pool.md) in the broker's
+environment. On Linux, [boot snapshots](sandbox-snapshots.md) can also
+skip early kernel startup. Both optimizations are opt-in.
+
+#### Local Firecracker controls on Linux
+
+- [`network NAME`](sandbox-network.md) shows the current proxy policy. Use `network NAME restricted example.com`
+  to allow HTTP and HTTPS to that exact public name, `public` for public web
+  access, or `private 10.0.0.7:8080` for a specific private endpoint.
+  `network NAME offline` revokes access. Grants end on stop. Tools must
+  support an HTTP proxy. There is no general-purpose network adapter.
+- [`forward NAME GUEST_PORT [--local-port PORT]`](sandbox-forward.md) serves
+  a loopback-only preview until interrupted.
+- [`credential NAME --scoped-stdin --ttl SECONDS -- /absolute/command`](sandbox-credential.md)
+  pipes an already scoped, short-lived token to one trusted guest command.
+  Its issuer enforces scope and expiry.
 
 ### Share this Mac over MCP
 
