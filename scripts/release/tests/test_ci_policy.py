@@ -431,6 +431,8 @@ class CiPolicy(unittest.TestCase):
         self.assertIn(step, release_jobs["windows"])
         action = (ROOT / ".github/actions/windows-build-env/action.yml").read_text()
         self.assertIn("Add-MpPreference -ExclusionPath", action)
+        # Keep real-time monitoring active outside the excluded build paths.
+        self.assertNotIn("DisableRealtimeMonitoring", action)
         self.assertIn("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", action)
         self.assertIn("CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER", action)
         self.assertIn("lld-link.exe", action)

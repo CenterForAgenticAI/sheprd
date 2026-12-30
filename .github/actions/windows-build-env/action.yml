@@ -42,11 +42,6 @@ runs:
             Write-Warning "Could not exclude '$proc' from Windows Defender: $_"
           }
         }
-        try {
-          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
-        } catch {
-          Write-Warning "Could not disable Windows Defender real-time monitoring (expected with Tamper Protection): $_"
-        }
 
     - name: Use lld-link for Windows MSVC linking
       shell: pwsh
