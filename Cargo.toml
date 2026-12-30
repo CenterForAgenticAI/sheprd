@@ -177,8 +177,8 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # pane rearrangement from PR #362).
 moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "0607acfd394a8d6a8408741654961e01d8e26dfa" }
 moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "0607acfd394a8d6a8408741654961e01d8e26dfa" }
-# On the branch Moonframe follows, so that both share one copy; Cargo.lock pins
-# the commit, and flake.nix its hash.
+# On the branch Moonframe follows, so that both share one copy. Cargo.lock pins
+# the commit, and flake.nix names it: its build fails if only the lock moves.
 moonkit-agents       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-host         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-luau         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }

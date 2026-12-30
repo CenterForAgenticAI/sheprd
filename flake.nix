@@ -82,6 +82,18 @@
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
             "sha256-WYo9RdFlySZbgTgz7xSS8XZOq1pWZw8nVyeEwz52hvM=";
+          # Cargo.toml names Moonkit's branch, as Moonframe does, so that both
+          # share one copy. Name the commit here, so that `cargo update` alone
+          # cannot move it: change both with the revision.
+          moonkitPackage = lib.findFirst (crate: crate.name == "moonkit-luau") null (
+            lib.importTOML ./Cargo.lock
+          ).package;
+          moonkitRev = lib.last (lib.splitString "#" moonkitPackage.source);
+          moonkitHashRev = "c35bf326dc82c1b3ca5e28cf046be9d9cc475c83";
+          moonkitHash =
+            assert lib.assertMsg (moonkitRev == moonkitHashRev)
+              "flake.nix moonkitHash is for ${moonkitHashRev}, but Cargo.lock pins ${moonkitRev}";
+            "sha256-tAxWAFiMj++TmFOSlmGaPERuvdSjYCWrjzi5gWzVTYc=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -123,8 +135,7 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # Moonkit, pinned in Cargo.lock: change this with its revision.
-            outputHashes."moonkit-luau-0.1.0" = "sha256-tAxWAFiMj++TmFOSlmGaPERuvdSjYCWrjzi5gWzVTYc=";
+            outputHashes."moonkit-luau-${moonkitPackage.version}" = moonkitHash;
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
