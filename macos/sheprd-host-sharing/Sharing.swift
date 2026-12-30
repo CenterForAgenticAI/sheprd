@@ -87,7 +87,7 @@ final class Sharing: ObservableObject {
     }
     private var issuer = Issuer()
     private let openedWith = Bundled.stamp(of: Bundled.broker(for: Bundle.main.bundleURL))
-    private var process: Process?
+    private var process: BrokerProcess?
     private var lastFrame: (Principal, Geometry)?
     private var cancellation = InputGate()
     private var monitors: [Any] = []
@@ -290,11 +290,11 @@ final class Sharing: ObservableObject {
         }
     }
 
-    private func closed(_ child: Process) {
+    private func closed(_ child: BrokerProcess) {
         if child === process { stop("Host endpoint closed") }
     }
 
-    private func handle(_ request: [String: Any], child: Process) async -> [String: Any]? {
+    private func handle(_ request: [String: Any], child: BrokerProcess) async -> [String: Any]? {
         guard process === child else { return nil }
         if request["ready"] as? Bool == true {
             guard unlocked() else { stop("Unlock this Mac before sharing"); return nil }

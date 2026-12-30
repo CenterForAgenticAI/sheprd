@@ -887,6 +887,11 @@ after a rebuild. It has its own ID, so its permissions and saved keys, in
 `~/Library/Application Support/so.pen.sheprd.host-sharing.dev/`, are separate
 from the installed app's.
 
+The app starts its broker without its own Screen Recording and Accessibility
+permissions. An installed copy also refuses a broker that Sheprd's own
+certificate did not sign. A development build has no certificate, so it runs
+whichever broker it was built with.
+
 ```sh
 cargo build --locked -p sheprd-machine-broker
 bash scripts/build-host-sharing.sh "$HOME/Applications/Sheprd Host Sharing.app"
@@ -1022,8 +1027,10 @@ xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{AppRules,AppWindows,te
 "$testdir/read-window"
 xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/sheprd-host-sharing/{Takeover,tests/InputStop}.swift -o "$testdir/input-stop"
 "$testdir/input-stop"
-xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
+xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{Broker,Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
 "$testdir/pipe"
+xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{Broker,tests/BrokerTest}.swift -o "$testdir/broker"
+"$testdir/broker"
 cargo test --locked -p sheprd-remote-control --lib host_sharing
 ```
 

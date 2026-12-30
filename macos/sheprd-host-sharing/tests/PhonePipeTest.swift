@@ -22,16 +22,14 @@ final class Sharing {
 @main struct PhonePipeTest {
     @MainActor static func main() async throws {
         alarm(5)
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/sh")
-        child.arguments = ["-c", #"""
+        let child = BrokerProcess(URL(fileURLWithPath: "/bin/sh"), ["-c", #"""
         read -r initial || exit 1
         printf '{"ask":'
         sleep 0.05
         printf 'null}\n'
         read -r last || exit 1
         case "$last" in *'"ended":true'*) exit 0 ;; *) exit 1 ;; esac
-        """#]
+        """#], requirement: nil)
         let model = Sharing()
         let link = try PhoneLink(device: "fixture", child: child)
         await link.run(model)

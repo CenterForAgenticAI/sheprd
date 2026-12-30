@@ -28,6 +28,15 @@ class HostSharingTests(unittest.TestCase):
             subprocess.run(["xcrun", "swiftc", *sources, "-o", binary], check=True)
             subprocess.run([binary], check=True, timeout=30)
 
+    def test_the_broker_runs_only_when_trusted_and_without_the_apps_permissions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for test, sources in {"BrokerTest": ["Broker"], "PhonePipeTest": ["Broker", "Phone"]}.items():
+                with self.subTest(test=test):
+                    binary = Path(folder) / test
+                    files = [SOURCE / f"{name}.swift" for name in (*sources, f"tests/{test}")]
+                    subprocess.run(["xcrun", "swiftc", "-parse-as-library", *files, "-o", binary], check=True)
+                    subprocess.run([binary], check=True, timeout=60)
+
     def test_the_standalone_build_has_an_id_of_its_own(self):
         with tempfile.TemporaryDirectory() as folder:
             broker = Path(folder) / "broker"

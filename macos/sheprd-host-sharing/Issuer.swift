@@ -36,21 +36,18 @@ final class Issuer {
         return grants
     }
 
-    func bridge(_ policy: SharingPolicy) throws -> Process {
+    func bridge(_ policy: SharingPolicy) throws -> BrokerProcess {
         let grants = policy.grants.values.map(\.bridgeScope)
         return try process(["host-bridge", store, "--saved", saved.path] + grants)
     }
 
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var store: String { root.appendingPathComponent("grants.json").path }
-    func process(_ arguments: [String]) throws -> Process {
+    func process(_ arguments: [String]) throws -> BrokerProcess {
         guard let executable = Bundled.broker(for: Bundle.main.bundleURL) else {
             throw Refusal.failed("Missing bundled broker")
         }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        return process
+        return BrokerProcess(executable, arguments, requirement: try Signature.broker.get())
     }
 
     private func output(_ args: [String]) throws -> Data {
