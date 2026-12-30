@@ -66,6 +66,16 @@ pub fn is_newer(version: &str, other: &str) -> bool {
         .is_some_and(|(version, other)| version > other)
 }
 
+/// The changes `notes` list, in the order shown. Notes of several releases
+/// may follow each other.
+pub fn note_changes(notes: &str) -> Vec<Change> {
+    let mut changes = Vec::new();
+    append_changes(notes, &mut HashSet::new(), &mut changes);
+    changes.sort_by_key(|change| change.kind);
+    changes.truncate(MAX_CHANGES);
+    changes
+}
+
 /// The newest releases of `channel`, newest first. Blocking: run it on a
 /// worker thread.
 pub fn release_changes(channel: UpdateChannel, cancel: &AtomicBool) -> Result<Vec<ReleaseChanges>> {

@@ -13713,6 +13713,7 @@ dependencies = [
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
  "sheprd-machine-screen",
+ "sheprd-updater",
  "sheprd-vm",
  "tempfile",
  "tracing",

@@ -13,8 +13,8 @@ fn process_output_and_cancellation_are_bounded() {
         output(Command::new("/bin/sleep").arg("30"), &cancel),
         Err(Error::Cancelled)
     ));
-    assert!(run_helper(&[HELPER.into()]).is_some());
-    assert!(run_helper(&["--help".into()]).is_none());
+    assert!(run_helper(Product::Sheprd, &[HELPER.into()]).is_some());
+    assert!(run_helper(Product::Sheprd, &["--help".into()]).is_none());
 }
 
 #[test]
@@ -24,6 +24,7 @@ fn lease_and_ownership_checks() -> anyhow::Result<()> {
     fs::write(&executable, b"old")?;
     let uid = fs::metadata(&executable)?.uid();
     let installation = Installation {
+        product: Product::Sheprd,
         mode: Mode::Linux,
         destination: executable.clone(),
         executable: executable.clone(),
@@ -58,6 +59,7 @@ fn guard_keeps_committed_stage_and_reaps_before_cancel_cleanup() -> anyhow::Resu
         fs::write(stage_path.join("archive.tar.gz"), b"retained archive")?;
         let uid = fs::metadata(&parent)?.uid();
         let installation = Installation {
+            product: Product::Sheprd,
             mode: Mode::Linux,
             destination: parent.join("app"),
             executable: parent.join("app"),
@@ -167,5 +169,18 @@ fn argument_bytes_and_guard_decision_are_lossless() -> anyhow::Result<()> {
     assert!(matches!(receiver.recv()?, Control::Commit));
     assert!(matches!(receiver.recv()?, Control::Close));
     assert!(child.wait()?.success());
+    Ok(())
+}
+
+/// launchd kills what is left of a job's process group when the job ends, and
+/// an app opened at login is one: a helper in its group never got to update it.
+#[test]
+fn the_helper_leaves_the_process_group_of_the_app() -> anyhow::Result<()> {
+    let mut child = helper_command(Path::new("/bin/cat")).spawn()?;
+    let pid = rustix::process::Pid::from_child(&child);
+    let group = rustix::process::getpgid(Some(pid));
+    kill(&mut child);
+    assert_eq!(group?, pid);
+    assert_ne!(group?, rustix::process::getpgrp());
     Ok(())
 }
