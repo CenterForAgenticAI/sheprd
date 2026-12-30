@@ -5,6 +5,8 @@ use crate::text_shortcuts::Store;
 use gpui::{px, size};
 use sheprd_remote_control::control::shortcuts::{ShortcutSort, TextShortcut, TextShortcuts};
 
+mod actions;
+
 fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
     TextShortcut {
         id: id.into(),

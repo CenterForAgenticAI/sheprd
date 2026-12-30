@@ -1,7 +1,7 @@
 //! Linux QEMU/KVM runtime adapter backed by `sheprd-machine-host`.
 
-use crate::{Error, Result};
-use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
+use crate::{Error, Result, backend::serial::Serial, guest_io::AGENT_SLACK};
+use sheprd_machine_broker_client::protocol::{MachineState, ProjectShare};
 use sheprd_machine_host::{
     Name,
     backend::kvm::{
@@ -18,13 +18,11 @@ use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
     os::unix::net::UnixStream,
-    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
-const AGENT_SLACK: Duration = Duration::from_secs(20);
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -32,12 +30,13 @@ const STOP_POLL: Duration = Duration::from_millis(100);
 #[derive(Clone)]
 enum ResolvedTransport {
     None,
-    VirtioSerial(PathBuf),
+    VirtioSerial(Arc<Serial>),
     Tcp { host_port: u16, auth_token: String },
     Vsock,
 }
 
 struct RunningQemu {
+    offline: bool,
     process: QemuProcess,
     qmp: QmpClient,
     transport: ResolvedTransport,
@@ -70,12 +69,29 @@ impl LinuxRuntime {
         u32::try_from(self.states().len()).unwrap_or(u32::MAX)
     }
 
-    pub(super) fn start(&self, name: &Name) -> Result<MachineState> {
+    pub(super) fn start(
+        &self,
+        name: &Name,
+        offline: bool,
+        project: Option<ProjectShare>,
+    ) -> Result<MachineState> {
+        if project.is_some() {
+            return Err(Error::Unsupported(
+                "project sharing requires Apple silicon".into(),
+            ));
+        }
         if self.states().contains_key(name.as_str()) {
+            if offline {
+                return Err(Error::MachineRunning(name.as_str().into()));
+            }
             return Ok(MachineState::Running);
         }
         let folder = store::folder(name)?;
-        let bundle = configuration::Bundle::read(name)?;
+        let bundle = if offline {
+            configuration::Bundle::read_offline(name)?
+        } else {
+            configuration::Bundle::read(name)?
+        };
         let host = HostCapabilities::probe();
         let runtime = prepare_runtime(name, &folder)?;
         let custom = custom::read_in(&folder).ok();
@@ -95,7 +111,7 @@ impl LinuxRuntime {
         let transport = match spec.agent_transport {
             AgentTransport::None => ResolvedTransport::None,
             AgentTransport::VirtioSerial => {
-                ResolvedTransport::VirtioSerial(runtime.agent_sock.clone())
+                ResolvedTransport::VirtioSerial(Arc::new(Serial::new(runtime.agent_sock)))
             }
             AgentTransport::Tcp {
                 guest_port,
@@ -116,6 +132,7 @@ impl LinuxRuntime {
             .insert(
                 name.as_str().to_owned(),
                 RunningQemu {
+                    offline,
                     process,
                     qmp,
                     transport,
@@ -164,37 +181,56 @@ impl LinuxRuntime {
         Ok(MachineState::Stopped)
     }
 
+    fn transport(&self, name: &Name, offline: bool) -> Result<ResolvedTransport> {
+        self.running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name.as_str())
+            .filter(|vm| vm.offline == offline)
+            .map(|vm| vm.transport.clone())
+            .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))
+    }
+
+    pub(super) fn with_offline_socket(
+        &self,
+        name: &Name,
+        exchange: &dyn Fn(UnixStream) -> Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let ResolvedTransport::VirtioSerial(serial) = self.transport(name, true)? else {
+            return Err(Error::Unsupported(
+                "offline KVM requires virtio serial".into(),
+            ));
+        };
+        self.serial_exchange(name, &serial, true, exchange)
+    }
+
+    fn serial_exchange(
+        &self,
+        name: &Name,
+        serial: &Arc<Serial>,
+        offline: bool,
+        exchange: impl FnOnce(UnixStream) -> Result<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        serial.exchange(name, |socket| {
+            // A cold boot can reuse the socket path while we connect.
+            let current = self.transport(name, offline)?;
+            if !matches!(current, ResolvedTransport::VirtioSerial(vm) if Arc::ptr_eq(&vm, serial)) {
+                return Err(Error::MachineNotRunning(name.as_str().to_owned()));
+            }
+            exchange(socket)
+        })
+    }
+
     pub(super) fn agent_request(
         &self,
         name: &Name,
         request: &AgentRequest,
     ) -> Result<serde_json::Value> {
-        let transport = self
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name.as_str())
-            .map(|vm| vm.transport.clone())
-            .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))?;
-        let extra = match request {
-            AgentRequest::Exec { timeout_ms, .. } => {
-                Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
-            }
-            other => other.posting_time(),
-        };
-        let bytes = match transport {
-            ResolvedTransport::VirtioSerial(agent_sock) => {
-                let stream =
-                    UnixStream::connect(&agent_sock).map_err(|error| Error::AgentUnreachable {
-                        machine: name.as_str().to_owned(),
-                        reason: error.to_string(),
-                    })?;
-                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
-                stream.set_write_timeout(Some(AGENT_SLACK))?;
-                wire::exchange(&stream, request).map_err(|error| Error::AgentUnreachable {
-                    machine: name.as_str().to_owned(),
-                    reason: error.to_string(),
-                })?
+        let bytes = match self.transport(name, false)? {
+            ResolvedTransport::VirtioSerial(serial) => {
+                return self.serial_exchange(name, &serial, false, |socket| {
+                    crate::guest_io::request(name, socket, request)
+                });
             }
             ResolvedTransport::Tcp {
                 host_port,
@@ -206,7 +242,7 @@ impl LinuxRuntime {
                         machine: name.as_str().to_owned(),
                         reason: error.to_string(),
                     })?;
-                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
+                stream.set_read_timeout(Some(crate::guest_io::allowance(request) + AGENT_SLACK))?;
                 stream.set_write_timeout(Some(AGENT_SLACK))?;
                 wire::exchange_with_auth(&stream, request, Some(&auth_token)).map_err(|error| {
                     Error::AgentUnreachable {

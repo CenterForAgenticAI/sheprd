@@ -28,13 +28,13 @@ pub(crate) struct LiveScreen {
 
 impl LiveScreen {
     pub(crate) fn open(
-        machine: &str,
+        machine: &MachineView,
         leases: HumanLeases,
         broker: std::path::PathBuf,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
-        let guest = GuestView::open(machine, leases, broker)?;
+        let guest = GuestView::open(&machine.name, machine.offline, leases, broker)?;
         // SAFETY: the pointer is to a live NSView in no view hierarchy, which
         // `guest` keeps alive for longer than the window's handle to it.
         #[allow(unsafe_code)]
@@ -46,6 +46,10 @@ impl LiveScreen {
                 None
             }
         }
+    }
+
+    pub(crate) fn matches(&self, machine: &MachineView) -> bool {
+        self.machine() == machine.name && self.guest.current(machine.offline)
     }
 
     pub(crate) fn machine(&self) -> &str {
@@ -572,7 +576,9 @@ impl AppView {
         let name = machine.name.clone();
         let busy = self.pending(&name).is_some();
         // Its disk must be whole, without a state saved beside it.
-        let why_not = if machine.is_live() {
+        let why_not = if machine.offline {
+            Some("Offline sandboxes cannot be saved or duplicated")
+        } else if machine.is_live() {
             Some("Shut it down first")
         } else if machine.saved {
             Some("It is suspended. Resume it, then shut it down first")
@@ -626,7 +632,7 @@ impl AppView {
             .flex_col()
             .items_start()
             .gap(px(7.))
-            .when(machine.temporary, |list| {
+            .when(machine.temporary && !machine.offline, |list| {
                 let name = name.clone();
                 list.child(
                     button(

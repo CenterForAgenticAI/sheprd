@@ -49,7 +49,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     SheprdNotifications.ACTION_NEXT -> {
                         val next = intent.getStringExtra(SheprdNotifications.EXTRA_NEXT_TEXT)?.trim()
                         if (!next.isNullOrEmpty() && fleet.sendChatCommand(key, ChatCommand.Prompt(next)) == null) {
-                            SheprdNotifications.cancelChatAlert(context, device, pane)
+                            fleet.state.value.machines.firstOrNull { it.computer.device == device }?.let {
+                                SheprdNotifications.cancelChatAlert(context, it.computer, pane)
+                            }
                         }
                     }
                 }

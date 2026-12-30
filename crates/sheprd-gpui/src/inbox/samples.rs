@@ -111,6 +111,7 @@ pub(super) fn samples(window: WindowId) -> Vec<Item> {
                 target: target("p4"),
                 entry: EntryId(1),
                 chips: vec![chip("Commit and open a PR", None), chip("Run the tests", Some("just test"))], // i18n: data
+                runs: vec![None, Some("just test".into())], // i18n: data
             }));
             item
         },

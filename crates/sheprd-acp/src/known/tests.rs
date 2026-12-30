@@ -65,6 +65,7 @@ fn inventory_pairs_installed_agents_with_cached_settings_and_picks() {
     save(&dir, Agent::Claude, &settings()).unwrap();
     save(&dir, Agent::Codex, &settings()).unwrap();
     let picked = sheprd_chat_protocol::Settings {
+        model: None,
         agent: "claude".to_owned(),
         mode: None,
         options: vec![Setting {

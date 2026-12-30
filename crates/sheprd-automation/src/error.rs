@@ -15,7 +15,7 @@ pub enum Error {
     /// The sandbox could not be set up or sealed.
     #[cfg(feature = "engine")]
     #[error(transparent)]
-    Luau(#[from] sheprd_luau::Error),
+    Luau(#[from] moonkit_luau::Error),
     #[error("the script declares no caps; call sheprd.caps {{ ... }} at its top level")]
     MissingCaps,
     #[error(
@@ -53,7 +53,7 @@ impl Error {
             Self::Lua(error) if error.chain().any(is_memory_error) => Some(Budget::Memory),
             Self::Lua(error)
                 if error
-                    .downcast_ref::<sheprd_luau::OutOfInstructions>()
+                    .downcast_ref::<moonkit_luau::OutOfInstructions>()
                     .is_some() =>
             {
                 Some(Budget::Interrupts)

@@ -67,6 +67,13 @@ pub fn build(
         ));
     };
 
+    if bundle.guest.offline
+        && (profile != KvmProfile::LinuxDesktop || *agent_transport != AgentTransport::VirtioSerial)
+    {
+        return Err(Error::Framework(
+            "offline KVM requires Linux desktop with virtio serial".into(),
+        ));
+    }
     if !host.kvm_readable_writable {
         return Err(Error::Framework(host.missing_for_linux().join("; ")));
     }
@@ -155,7 +162,11 @@ pub fn build(
                 height,
             );
             push_input_device(&mut args, bundle.guest.arch, InputDevice::UsbTablet);
-            push_network(&mut args, NetworkModel::Virtio, &mac, None);
+            if bundle.guest.offline {
+                args.extend(["-nic".to_owned(), "none".to_owned()]);
+            } else {
+                push_network(&mut args, NetworkModel::Virtio, &mac, None);
+            }
             push_rng(&mut args);
             if serial_console && let Some(log) = serial_log {
                 push_serial_log(&mut args, log);
@@ -639,9 +650,9 @@ mod tests {
     }
 
     #[test]
-    fn builds_linux_desktop_args_with_virtio_serial_qmp_and_rfb() {
-        let dir = tempfile::tempdir().ok();
-        let Some(dir) = dir else { return };
+    fn builds_linux_desktop_args_with_virtio_serial_qmp_and_rfb()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let bundle = Bundle {
             guest: GuestMetadata::linux_kvm(GuestArch::X86_64, None, false),
             boot: BootFiles::Kvm {
@@ -669,15 +680,42 @@ mod tests {
             &fake_host(),
             &fake_runtime(dir.path()),
             None,
-        );
-        assert!(spec.is_ok());
-        let Ok(spec) = spec else { return };
+        )?;
         assert!(!spec.needs_swtpm);
         let joined = spec.args.join(" ");
         assert!(joined.contains("q35,accel=kvm"));
         assert!(joined.contains("org.sheprd.agent.0"));
         assert!(joined.contains("-qmp unix:"));
         assert!(joined.contains("-vnc unix:"));
+        assert!(joined.contains("-netdev user"));
+        let mut offline = bundle;
+        offline.guest.offline = true;
+        let launch = build(
+            dir.path(),
+            &offline,
+            &fake_host(),
+            &fake_runtime(dir.path()),
+            None,
+        )?;
+        let joined = launch.args.join(" ");
+        assert!(joined.contains("-nic none"));
+        assert!(joined.contains("org.sheprd.agent.0"));
+        for denied in ["-netdev", "virtio-net", "hostfwd"] {
+            assert!(!joined.contains(denied));
+        }
+        offline.guest = GuestMetadata::windows_kvm(GuestArch::X86_64, None);
+        offline.guest.offline = true;
+        assert!(
+            build(
+                dir.path(),
+                &offline,
+                &fake_host(),
+                &fake_runtime(dir.path()),
+                None
+            )
+            .is_err()
+        );
+        Ok(())
     }
 
     #[test]

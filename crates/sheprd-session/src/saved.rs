@@ -20,17 +20,28 @@ pub fn lock_path(tabs: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// The largest saved tabs file read, by the app and every other reader
-/// alike. It holds [`MAX_SAVED_TABS`] workspaces whose folders take
+/// alike. It holds [`MAX_SAVED_WORKSPACES`] workspaces whose folders take
 /// [`MAX_CWD_BYTES`] each, even with every byte escaped in JSON (six bytes
-/// for one), and room for as many tabs besides: the app must read back
+/// for one), and room for [`MAX_SAVED_TABS`] tabs besides: the app must read back
 /// whatever its caps let it write.
-pub const MAX_SAVED_BYTES: usize = 16 * 1024 * 1024;
-/// The most saved tabs read.
-pub const MAX_SAVED_TABS: usize = 256;
+pub const MAX_SAVED_BYTES: usize = 32 * 1024 * 1024;
+/// The most saved tabs read, across every host.
+pub const MAX_SAVED_TABS: usize = 2048;
+/// The most saved tabs `tabs` holds; the others follow in `more_tabs`.
+/// Versions that kept at most this many refuse a longer `tabs` whole and
+/// start with no tabs, but pass over a field they do not know.
+pub const MAX_FIRST_TABS: usize = 256;
+/// The most saved workspaces read, across every host.
+pub const MAX_SAVED_WORKSPACES: usize = 256;
+/// The most pane names read of one tab.
+const MAX_PANE_NAMES: usize = 256;
 
 #[derive(Debug, Deserialize)]
 pub struct SavedTabs {
     tabs: Vec<SavedTab>,
+    /// The tabs past [`MAX_FIRST_TABS`]; joined to `tabs` once read.
+    #[serde(default)]
+    more_tabs: Vec<SavedTab>,
     /// Files from before the app kept workspaces have none.
     #[serde(default, deserialize_with = "readable_workspaces")]
     workspaces: Vec<SavedWorkspace>,
@@ -213,7 +224,7 @@ fn pane_names<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, String>, D::Error> {
     let names = BTreeMap::<String, String>::deserialize(deserializer)?;
-    let bounded = names.len() <= MAX_SAVED_TABS
+    let bounded = names.len() <= MAX_PANE_NAMES
         && names.iter().all(|(terminal, name)| {
             terminal.len() <= MAX_ID_BYTES && name.len() <= MAX_ID_BYTES * 4
         });
@@ -275,8 +286,9 @@ impl SavedTabs {
         if bytes.len() > MAX_SAVED_BYTES {
             return Err(Error::Large);
         }
-        let saved: Self = serde_json::from_slice(bytes)?;
-        if saved.tabs.len() > MAX_SAVED_TABS || saved.workspaces.len() > MAX_SAVED_TABS {
+        let mut saved: Self = serde_json::from_slice(bytes)?;
+        saved.tabs.append(&mut saved.more_tabs);
+        if saved.tabs.len() > MAX_SAVED_TABS || saved.workspaces.len() > MAX_SAVED_WORKSPACES {
             return Err(Error::Many);
         }
         Ok(saved)

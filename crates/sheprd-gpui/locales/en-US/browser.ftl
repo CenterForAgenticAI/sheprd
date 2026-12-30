@@ -5,7 +5,11 @@ browser-unsupported = Browser tabs need macOS, Windows, or Linux on X11
 browser-xwayland-hint = For browser tabs, enable “Browser tabs on Wayland” in Settings → General and restart Sheprd.
 browser-no-pages = Embedded pages need macOS, Windows, or Linux on X11
 browser-open-workspace-first = Open a workspace first
-browser-too-many-tabs = Too many browser tabs are open
+# A tab that did not open. $open tabs are open and $most is the limit, on one
+# host, named $host, or across all of them.
+browser-tabs-full-host = { $host } has { $open } tabs open, and a host holds up to { $most }. Close some there to make room.
+browser-tabs-full-all = Your hosts have { $open } tabs open together, and Sheprd holds up to { $most }. Close some to make room.
+browser-tab-not-opened = Could not open the tab
 
 # The address field above a page.
 browser-address-placeholder = Enter an address

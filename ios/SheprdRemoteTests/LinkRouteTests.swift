@@ -31,6 +31,40 @@ final class LinkRouteTests: XCTestCase {
         return TerminalItem(computer: computer, workspace: workspace, terminal: row)
     }
 
+    func testNotificationFindsUnreadChatAfterRetaggingOfflineDespiteSameNameAndPane() throws {
+        var first = DemoData.studio
+        var second = DemoData.laptop
+        second.name = first.name
+        first.tags = ["work"]
+        second.tags = ["work"]
+        let url = ChatLink(computer: second.name, computerId: second.fingerprint.hex, pane: "p").url
+        let link = try XCTUnwrap(ChatLink(url: url))
+
+        let remote = Home.Tags(tags: ["Home"], updatedMs: 200)
+        XCTAssertEqual(ComputerTags.step(for: second, remote: remote), .adopt)
+        second.adopt(remote)
+        let paired = [first, second]
+        XCTAssertEqual(ComputerTags.shown(tag: "home", device: nil, among: paired), [second.device])
+        XCTAssertEqual(ComputerTags.shown(tag: "work", device: nil, among: paired), [first.device])
+
+        let workspace = try XCTUnwrap(DemoData.home(of: first.device)?.workspaces.first)
+        var row = try XCTUnwrap(workspace.chats.first { $0.unread == true })
+        row.pane = link.pane
+        row.title = "Other chat"
+        row.unread = false
+        let other = ChatItem(computer: first, workspace: workspace, chat: row)
+        row.title = "Reply here"
+        row.unread = true
+        let unread = ChatItem(computer: second, workspace: workspace, chat: row)
+        let chats = [other, unread]
+        let route = AppModel.route(for: link, computers: paired, terminals: [], chats: chats)
+        XCTAssertEqual(route, .chat(unread.key, title: "Reply here"))
+        XCTAssertEqual(chats.filter(\.unread).map(\.key), [unread.key])
+        // Cold launch can precede the first chat snapshot. Unpairing must never redirect.
+        XCTAssertEqual(AppModel.route(for: link, computers: paired, terminals: [], chats: []), .chat(unread.key, title: "Chat"))
+        XCTAssertNil(AppModel.route(for: link, computers: [first], terminals: [], chats: [other]))
+    }
+
     func testObservableTerminalAgentLinkOpensChatEvenWhenTerminalFlagIsSet() throws {
         let item = try terminal(pane: "p2", agentPane: "p2", transcript: true)
         let key = PaneKey(device: computer.device, pane: "p2")

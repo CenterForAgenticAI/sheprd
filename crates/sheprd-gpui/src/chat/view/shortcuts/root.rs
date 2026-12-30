@@ -1,12 +1,12 @@
 //! Option A root `+` menu shortcut rows: two-line preview rows, a send-vs-insert
 //! mode badge in the heading, prompt-file chips, and a footer hint bar.
 
-use super::{PaletteRow, one_line, shortcut_mark, title};
+use super::{PaletteRow, clipped, one_line, shortcut_mark, title};
 use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        shortcuts::{Category, Completion, Pick, RootItem},
+        shortcuts::{Category, Completion, Pick, RootItem, run::runs},
     },
     config::{Theme, corners, mix},
     i18n::fl,
@@ -186,7 +186,7 @@ impl SheprdWindow {
             one_line(&shortcut.text)
         };
         let prompt_file = prompt_file_badge(&shortcut.text).map(str::to_owned);
-        let hint = SharedString::from(safe_text(
+        let hint = SharedString::from(clipped(
             &if detail.is_empty() {
                 label.clone()
             } else {
@@ -195,15 +195,18 @@ impl SheprdWindow {
             400,
         ));
         let (foreground, surface) = (theme.foreground, theme.surface);
-        let (action_bg, action_border, action_ink) = mode_colors(theme, sends_shortcut);
+        let runs = runs(&shortcut.text, chat.session.transcript());
+        let (action_bg, action_border, action_ink) = mode_colors(theme, sends_shortcut || runs);
         let pill_size = (small - px(1.)).max(px(10.));
-        let action_label = if sends_shortcut {
+        let action_label = if runs {
+            fl!("chat-shortcuts-action-run")
+        } else if sends_shortcut {
             fl!("chat-shortcuts-action-send")
         } else {
             fl!("chat-shortcuts-action-insert")
         };
         let two_line = !detail.is_empty();
-        let mark = shortcut_mark("chat-shortcut", number, shortcut.pinned, theme);
+        let mark = shortcut_mark("chat-shortcut", number, shortcut.pinned, runs, theme);
 
         let top_line = div()
             .flex()
@@ -318,7 +321,7 @@ impl SheprdWindow {
                                 .text_size(small)
                                 .line_height(small + px(4.))
                                 .text_color(rgb(theme.subtext()))
-                                .child(safe_text(&detail, 200)),
+                                .child(clipped(&detail, 200)),
                         )
                     }),
             )

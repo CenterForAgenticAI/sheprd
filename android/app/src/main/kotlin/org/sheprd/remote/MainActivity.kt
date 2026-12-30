@@ -21,7 +21,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.sheprd.model.AppAppearance
 import org.sheprd.model.ChatLink
-import org.sheprd.model.PaneKey
 import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.ui.PendingDeepLink
 import org.sheprd.remote.ui.RootScreen
@@ -172,16 +171,12 @@ class MainActivity : FragmentActivity() {
             }
             else -> {
                 val chat = ChatLink.parse(data) ?: return
-                val fpPrefix = chat.fingerprintPrefix
-                val pcName = chat.computer
-                val machines = app.fleet.state.value.machines
-                val matched = machines.firstOrNull { m ->
-                    (fpPrefix != null && m.computer.fingerprint.hex.startsWith(fpPrefix, ignoreCase = true)) ||
-                        (pcName != null && m.computer.name.equals(pcName, ignoreCase = true))
-                } ?: machines.firstOrNull()
-                if (matched != null) {
-                    pendingLink.value = PendingDeepLink(openChat = PaneKey(matched.computer.device, chat.pane))
+                val target = chat.target(app.fleet.state.value.machines.map { it.computer })
+                if (target == null) {
+                    app.fleet.notify("Couldn’t match this chat to a paired computer.")
+                    return
                 }
+                pendingLink.value = PendingDeepLink(openChat = target)
             }
         }
     }

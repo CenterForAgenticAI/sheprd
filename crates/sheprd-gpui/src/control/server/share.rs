@@ -550,6 +550,7 @@ fn build_carry_settings(
         (None, _) => None,
     };
     Settings {
+        model: None,
         agent: agent.name().to_owned(),
         auto_accept,
         mode: legacy_mode,

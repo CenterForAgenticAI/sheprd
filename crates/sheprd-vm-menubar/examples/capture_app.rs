@@ -261,6 +261,7 @@ mod capture {
 
     fn machine(name: &str, os: GuestOs, disk_gb: u64) -> MachineInfo {
         MachineInfo {
+            network: Default::default(),
             name: name.into(),
             guest_os: os,
             state: MachineState::Stopped,

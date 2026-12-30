@@ -8,6 +8,8 @@
 //! for it, and kept for a while once it ends so a phone that lost its link
 //! still learns how it went.
 
+mod diagnostics;
+
 use super::{CreatedWorkspace, NewWorkspace, check};
 use crate::control::DeviceId;
 use crate::web::{ApiError, Device, Shared, TypedFrom};
@@ -226,24 +228,27 @@ pub(crate) async fn start(
                 .map(|task| task.request.as_str()),
         )
         .map_err(|Refused::Busy| ApiError::Invalid("too many workspaces are being created"))?;
+    let attempt =
+        diagnostics::Attempt::new(&checked.request, checked.branch.as_deref(), origin.via);
+    attempt.log(step, "started", "none");
     let origin = TypedFrom::prompt(origin, checked.request.origin.as_ref(), &device.0);
     let (task_state, task_id) = (state.clone(), id.clone());
     tokio::spawn(async move {
-        let started = Instant::now();
+        let mut stage = step;
         let outcome = checked
             .create(&task_state, origin, |step| {
-                task_state.creations.step(&task_id, step);
+                if step != stage {
+                    stage = step;
+                    task_state.creations.step(&task_id, step);
+                    attempt.log(step, "running", "none");
+                }
             })
             .await;
-        let outcome = outcome.map_err(|error| {
-            tracing::warn!(%error, "A phone's new workspace failed");
-            error.to_string()
-        });
-        tracing::info!(
-            ok = outcome.is_ok(),
-            elapsed_ms = started.elapsed().as_millis(),
-            "A phone's new workspace ended"
-        );
+        match &outcome {
+            Ok(_) => attempt.log(stage, "ok", "none"),
+            Err(error) => attempt.log(stage, "failed", diagnostics::hint(error)),
+        }
+        let outcome = outcome.map_err(|error| error.to_string());
         task_state.creations.end(&task_id, outcome, Instant::now());
     });
     Ok((StatusCode::ACCEPTED, Json(Accepted { id, step })))

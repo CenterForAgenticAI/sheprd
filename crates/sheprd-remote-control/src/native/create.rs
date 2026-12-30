@@ -505,7 +505,7 @@ impl Checked {
         self,
         state: &Shared,
         origin: Origin,
-        step: impl Fn(creations::Step),
+        mut step: impl FnMut(creations::Step),
     ) -> Result<CreatedWorkspace, ApiError> {
         let Self {
             terminal,

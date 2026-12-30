@@ -8,7 +8,7 @@ use crate::{
 use sheprd_backend::{RunState, TerminalId, TerminalInfo};
 use sheprd_client::protocol::AgentStatus;
 
-fn info(name: &str, agent: AgentStatus) -> TerminalInfo {
+pub(super) fn info(name: &str, agent: AgentStatus) -> TerminalInfo {
     TerminalInfo {
         agent,
         cwd: None,

@@ -69,11 +69,29 @@ data class RelayRecord(
 
 /** Tag utility matching iOS `ComputerTags`. */
 object ComputerTags {
-    fun normalize(raw: String): String =
-        raw.trim().lowercase().replace(Regex("\\s+"), "-").take(32)
+    const val MAX_PER_COMPUTER = 8
+
+    fun normalized(tags: List<String>): List<String> = tags.asSequence()
+        .map { raw ->
+            val text = raw.trim().split(Regex("\\s+")).filterNot { word -> word.any(Char::isISOControl) }.joinToString(" ")
+            text.take(text.offsetByCodePoints(0, minOf(24, text.codePointCount(0, text.length)))).trimEnd()
+        }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .take(MAX_PER_COMPUTER)
+        .toList()
+
+    /** Match by the same lowercased spelling used for deduplication and by the daemon. */
+    fun active(tags: List<String>, filter: String?): String? {
+        val wanted = filter?.lowercase() ?: return null
+        return tags.firstOrNull { it.lowercase() == wanted }
+    }
+
+    fun matches(tags: List<String>, filter: String?): Boolean =
+        filter == null || active(tags, filter) != null
 
     fun all(computers: List<Computer>): List<String> =
-        computers.flatMap { it.tags }.distinct().sorted()
+        computers.flatMap { it.tags }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
 }
 
 /** How text shortcuts are ordered below any pinned shortcuts. */
@@ -163,12 +181,12 @@ data class TextShortcut(
             TextShortcut(
                 id = "sheprd-default-review-agent",
                 trigger = "Review agent",
-                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow review.md from Sheprd's prompts folder (\$XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
+                expansion = "\$ sheprd chat new --prompt 'Read and follow review.md from the Sheprd prompts folder (\$XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.'",
             ),
             TextShortcut(
                 id = "sheprd-default-security-review",
                 trigger = "Security review",
-                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow security-review.md from Sheprd's prompts folder (\$XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
+                expansion = "\$ sheprd chat new --prompt 'Read and follow security-review.md from the Sheprd prompts folder (\$XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.'",
             ),
             TextShortcut(
                 id = "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B",
