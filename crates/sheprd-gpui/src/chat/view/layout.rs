@@ -23,7 +23,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, WorkerMessage,
+    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, Role, WorkerMessage,
 };
 
 /// Who sent a prompt the person did not type.
@@ -172,6 +172,8 @@ pub(super) struct Row<'a> {
     pub(super) update: Option<&'a crate::chat::updates::UpdateLine>,
     /// The agent's display name, as the program reports it.
     pub(super) agent: &'a str,
+    /// The role the agent acted in when it said this.
+    pub(super) role: Option<&'a Role>,
     /// The entry is the last while a turn runs, so it may still grow.
     pub(super) live: bool,
     /// The entry belongs to the turn since the user's latest prompt.
@@ -313,6 +315,8 @@ pub(super) struct ComposerParts {
     pub(super) drafts: Stateful<Div>,
     /// The session's settings and the auto-accept switch.
     pub(super) settings: Vec<AnyElement>,
+    /// The color of the role the agent acts in, for the card's edge.
+    pub(super) edge: Option<u32>,
     /// Context use, once the agent reports them.
     pub(super) usage: Option<Div>,
     pub(super) send: Stateful<Div>,

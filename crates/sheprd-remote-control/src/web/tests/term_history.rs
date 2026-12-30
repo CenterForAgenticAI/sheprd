@@ -43,6 +43,7 @@ fn with_history(dir: &std::path::Path, text: String) -> (Shared, mpsc::Receiver<
             chats: Vec::new(),
             terminals: vec![crate::hub::layout_terminal("t2", "zsh")],
         }],
+        ..Layout::default()
     };
     let state = state_with(
         dir,

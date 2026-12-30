@@ -29,6 +29,7 @@ fn lease(owner: Owner, paused: Option<&str>) -> LeaseSummary {
 
 fn machine(name: &str, state: MachineState, driver: Option<LeaseSummary>) -> MachineInfo {
     MachineInfo {
+        network: Default::default(),
         name: name.into(),
         guest_os: GuestOs::Macos,
         state,

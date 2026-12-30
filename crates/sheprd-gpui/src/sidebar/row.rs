@@ -14,15 +14,18 @@ use super::{
 use crate::config::{FontConfig, Theme};
 use crate::control::protocol::work::Progress;
 use crate::direction::Logical;
+use crate::roles::AgentMark;
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
 use std::sync::Arc;
 use unicode_width::UnicodeWidthStr;
 
+mod agent_mark;
 mod badge;
 mod configured;
 pub(super) mod shared_mark;
 
+use agent_mark::{agent_icon_size, agent_mark, role_column, role_slot};
 pub(crate) use badge::compact;
 pub(super) use badge::{Counts, PrBadge, RowBadge, Upstream, read_only_mark, visible_chars};
 use configured::configured_lines;
@@ -126,7 +129,7 @@ pub(crate) fn github_mark(color: u32) -> Svg {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RowKind {
     Workspace,
-    Agent(crate::icons::AgentIcon),
+    Agent(AgentMark),
 }
 
 /// Name color, name weight, and detail color for a row.
@@ -591,7 +594,9 @@ pub(super) fn row(
     } else {
         0.
     };
-    let status_gutter = if show_status { status_width + gap } else { 0. };
+    let role = role_column(kind, show_detail || lines.len() > 1, font);
+    let status_gutter =
+        if show_status { status_width + gap } else { 0. } + role.map_or(0., |(_, size)| size + gap);
     let available = (look.content_width(width) - status_gutter - indent - arrow_reserve).max(0.);
     // Narrow sidebars and large fonts can leave less room than a badge needs.
     // Clip its column within the row rather than painting over the terminal.
@@ -668,7 +673,9 @@ pub(super) fn row(
     let label_width = (available - pr_reserve - status_reserve - upstream_reserve).max(0.);
     let detail_limit = label_width.min((available - counts_reserve).max(0.));
     let agent_icon = match kind {
-        RowKind::Agent(icon) => Some(icon),
+        // Beside the role's badge, the logo says which agent it is.
+        RowKind::Agent(mark) if role.is_some() => Some(mark.icon.into()),
+        RowKind::Agent(mark) => Some(mark),
         RowKind::Workspace => None,
     };
     // An orphan's name is on the first line; normal rows name the agent below
@@ -734,6 +741,7 @@ pub(super) fn row(
                 .when(centered, |slot| slot.mt_0().self_center()),
             )
         })
+        .children(role.map(|(badge, size)| role_slot(key, badge, size, font)))
         .child(
             div()
                 .flex()
@@ -926,27 +934,6 @@ pub(super) fn row(
                     .inset_e(px(content_x)),
             )
         })
-}
-
-/// An agent's icon and the room it takes before the name beside it.
-fn agent_icon_size(font: &FontConfig) -> (f32, f32) {
-    (scaled(font, 12.), scaled(font, 16.))
-}
-
-fn agent_mark(
-    key: &str,
-    icon: crate::icons::AgentIcon,
-    size: f32,
-    color: u32,
-    font: &FontConfig,
-) -> Div {
-    div()
-        .debug_selector(|| format!("agent-icon-{key}"))
-        .absolute()
-        .inset_s(px(0.))
-        .top(px((line_height(font) - size) / 2.))
-        .size(px(size))
-        .child(icon.element(size, color))
 }
 
 pub(crate) fn label_text(text: &str) -> impl IntoElement {

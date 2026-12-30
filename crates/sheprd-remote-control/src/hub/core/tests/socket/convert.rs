@@ -152,6 +152,7 @@ fn hub_on(stand: &Stand, home: Option<PathBuf>) -> Arc<Hub> {
             terminals: vec![terminal],
             worktree: None,
         }],
+        ..Layout::default()
     };
     let mut hub = Hub::offline_in(layout, None, None);
     hub.core = Some(stand.source.clone());

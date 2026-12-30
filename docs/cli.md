@@ -314,6 +314,7 @@ that chat.
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
 | `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). In tmux only Claude moves. Waits until the agent has stopped and its session is continuing, at most 90 seconds; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move, such as one whose launch arguments Herdr does not report on WSL. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
 | `chat resume [--pane ID] [--cwd PATH \| --all] [SESSION]` | The earlier Claude, Codex, and Pi sessions on this computer a chat can continue, newest first, read from the traces index: those of the project (its Git repository and every worktree) of `--cwd`, else of the pane `--pane` names, else of the current folder; `--all` lists every project's. Each line shows the session id, agent, branch, message count, age, title, and the chat already running it (`open_in` in `--json`). With SESSION, continue that session in a background chat tab in its own folder, in the workspace of the pane (or your own); a session a chat in any window already runs, or one a chat was just started for, is never started twice: the answer names that chat, or exits 6 while it starts. A chat's composer offers the same as `/resume` (see [Resuming an earlier session](rich-chat.md#resuming-an-earlier-session)). Exits 4 when none are listed, 5 for a session not found, and 8 when the window cannot start a chat on this computer |
+| `chat role [ROLE\|none] [--pane ID]` | List the [roles](rich-chat.md#roles) an agent can act in, marking the chat's own, or switch the chat to one by id or name. Use `none` to end the role or `id:none` to select a role stored in `none.md`. Switching to a role exits 8 while **Agent roles** is off in Settings > Roles, as it is by default. The agent hears of it with its next prompt. A role's model is applied but its permission mode is not: only the person changes that, in the chat. `--json` has `role`, `changed`, and `roles` (`id`, `name`, `builtin`, `edited`). Exits 5 for no chat. |
 | `chat commands [--pane ID]` | List the agent's slash commands, including advertised `skill:` entries, for the caller's chat or the focused chat. `--json` includes names, descriptions, hints and `complete` (false if the reply was truncated). Exits 4 for an empty list and 5 for no chat. |
 | `chat suggestions [--pane ID]` | List up to 100 distinct prompt suggestions from the loaded chat, live rail actions first and then newest replies, as in [`/suggestions`](rich-chat.md#suggested-next-message). Defaults to the caller's pane, then the focused chat. `--json` returns `pane_id` and `suggestions` with each `label`, optional `shortcut` id, optional `run` command and `sent` flag for an exact match to the next prompt. Exits 4 for no suggestions and 5 for no available chat. Requires control protocol 36. |
 | `chat shortcuts` | Your text shortcuts, the prompts every chat's composer offers (type `/`, or click **+**), with pinned shortcuts first and the rest ordered by `most_used` (default) or `manual`: each label and its text. `--json` adds each one's `id`, `title`, `uses`, and `pinned`, the list's `sort` and `updated_ms`, and `complete`, false when the list holds more text than one answer carries. The list is the same on this computer, every connected SSH host with `sheprd-remote-control`, and the phones paired with them; Settings > Text Shortcuts edits it. One whose text is `$ COMMAND` [runs it](rich-chat.md#shortcuts-that-run-something) when picked. The phones' issue worktree prompt template, kept in the same list, is left out. Exits 4 when there are none |
@@ -795,8 +796,72 @@ and acquire a fresh lease before continuing. Use `vm_release` when done.
 File and clipboard calls run a fixed helper through guest exec as the
 logged-in guest user. They require `/usr/bin/perl` with `MIME::Base64`
 and use `pbcopy` and `pbpaste` on macOS or `wl-clipboard` on Wayland.
-New Sheprd Ubuntu desktop installs include the packages. No host
-directory or clipboard is shared. Treat guest data as untrusted.
+New Sheprd Ubuntu desktop installs include the packages. These calls share no host directory or clipboard. Treat guest data as untrusted.
+
+#### Offline Linux and project sandboxes
+
+For a disposable Linux guest without a network card, call
+`vm_claim_offline {"image":"ubuntu"}`, then `vm_start`.
+Use an installed image name from `vm_images`. Check that the claim and
+machine responses report `network.mode` as `offline`. If the tool is missing,
+update the MCP server. Never substitute `vm_claim`, which uses host NAT.
+Older servers silently ignore a `network` argument to `vm_claim`.
+Offline requires a fresh disposable image clone, Apple silicon with the
+updated Sheprd VM helper (vsock), or Linux KVM with virtio serial. Named,
+persistent, non-Linux, resume, fork and snapshot requests are unsupported for
+offline leases. A second start on a live offline guest fails. A cold restart
+keeps the NIC absent. Older helpers reject the new boot request.
+
+On Linux KVM the guest agent handles one virtio-serial request at a time.
+If another command is running, the broker returns `busy` before sending the
+new request. Retry it after the first command finishes. Release and takeover
+do not wait for the serial port.
+
+On Apple silicon, start the stdio server **in the Git checkout root** with
+`sheprd-machine-broker mcp --share-project`. Use a trusted, already provisioned
+Linux image with Sheprd Agent, virtiofs and passwordless sudo for the guest
+user. Allow time for a cold boot. The broker must permit making machines and
+running commands. The server pins the checkout directory at startup.
+If you move or replace it, restart the stdio server in the new checkout.
+
+1. Call `vm_sandbox {"image":"ubuntu"}`. It claims, boots and mounts the
+   checkout, checks guest command access and returns `machine` and `cwd`.
+2. Substitute that machine name in
+   `vm_exec {"name":"sandbox-12345678","cwd":"/mnt/project","command":["ls","-la"]}`.
+   For builds that write files, copy the sources to guest storage first.
+3. Call `vm_release {"name":"sandbox-12345678"}` to stop and delete the clone.
+   Failed or cancelled setup releases the lease after the current broker
+   operation returns. If a person takes over during setup, call `vm_sandbox`
+   again for a fresh clone. Human takeover through the broker keeps the
+   mount until shutdown and leaves the clone disposable. Offline clones
+   cannot be made permanent. A new boot does not reattach the share.
+
+The whole directory is visible, including hidden files, secrets and Git
+metadata. Use a clean checkout. The guest cannot select another host path.
+HTTP sessions and project labels cannot grant a share. Host writes require
+**both** `--allow-project-writes` at stdio startup and `"writable":true` on
+`vm_sandbox`. Writes persist after release and can change anything in the
+checkout, including scripts run later on the host. Offline removes external
+networking only. Guest control and the authorized filesystem remain available.
+
+On macOS, open the sandbox in Sheprd VM and choose **Take over** to see
+its screen and use the mouse and keyboard. **Hand back** returns control
+to the waiting agent. The broker grants the native viewer access for this
+human lease and boot only. Handback, release, expiry or stopping the guest
+revokes the screen. Other clients cannot watch or connect to the guest agent.
+
+Offline guest requests cannot postpone lease expiry. Choose a lease long
+enough for your commands. Release, expiry and emergency disconnect can
+interrupt outstanding requests. The broker retries failed cleanup until
+shutdown is confirmed before deleting the clone.
+
+If the broker crashes, its in-memory leases are lost. On macOS the VM
+service stops offline guests when their broker connection closes. A leftover
+disk stays marked offline and refuses named claims. Human takeover restores
+the disposable lease. Releasing it or letting it expire stops the guest and
+deletes the disk, even if you restarted the guest after recovery.
+
+#### Live viewer
 
 For a live viewer, send `GET /mcp/watch` to the same loopback HTTP server.
 Include the session's `Authorization: Bearer …`, `Mcp-Session-Id` and

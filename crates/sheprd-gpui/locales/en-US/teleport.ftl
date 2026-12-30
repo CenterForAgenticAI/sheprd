@@ -36,10 +36,15 @@ teleport-tab-labeled = Tab { $number }: { $label }
 teleport-tab-herdr-2 = { $tab } · Herdr 2
 # $tab is the tab's title; the tab will run in tmux on the destination.
 teleport-tab-tmux = { $tab } · tmux
-teleport-too-many-tabs = Too many tabs are open to add { $count ->
+teleport-too-many-tabs = Too many tabs are open across your hosts to add { $count ->
     [one] the Herdr 2 tab
    *[other] { $count } Herdr 2 tabs
 } this move opens. Close some first.
+# $host, where the move starts or ends, is the one with too many tabs.
+teleport-too-many-tabs-host = Too many tabs are open on { $host } to add { $count ->
+    [one] the Herdr 2 tab
+   *[other] { $count } Herdr 2 tabs
+} this move opens there. Close some there first.
 # What a pane runs on the destination. $program is a program's name,
 # $agent the agent that continues, $command the command line,
 # $chat one of the two chat lines, $arguments its agent's own arguments,

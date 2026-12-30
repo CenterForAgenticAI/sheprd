@@ -109,6 +109,7 @@ fn sessions_join_the_primary_even_when_it_does_not_answer() {
     assert_eq!(merged.workspaces[0].id, "herdr:work:w1");
     // Desktop pull request data is keyed on the primary's boot.
     assert_eq!(merged.boot, "");
+    assert_eq!(merged.sessions["boot-1"], "work");
 
     let merged = merge(&listed(), &[("work".to_owned(), session)]);
     assert_eq!(merged.boot, "boot-1");

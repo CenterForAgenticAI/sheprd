@@ -271,11 +271,13 @@ impl SheprdWindow {
             return None;
         };
         let shown = location.clone();
-        let tab = Store::update(cx, |store| store.open(scope, &id, Some(shown), None));
+        let tab = Store::update(cx, |store| {
+            store.open(scope.clone(), &id, Some(shown), None)
+        });
         let Some(tab) = tab else {
             self.close_kept_workspace(&id, window, cx);
             self.end_location(&host, &location);
-            self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return None;
         };
         self.sync_core_views(cx);
@@ -519,7 +521,7 @@ impl SheprdWindow {
             Store::update(cx, |store| store.forget_kept(&scope, &id));
             self.refresh_core_session(cx);
             self.end_location(&Host::Local, &location);
-            self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return None;
         }
         self.sync_core_views(cx);

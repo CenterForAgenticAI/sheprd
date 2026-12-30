@@ -13,6 +13,7 @@ import SwiftUI
 /// change with their status, and a menu drawn again while open jumps back
 /// to its top.
 struct TagFilterMenu: View {
+    let showAttention: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -25,7 +26,7 @@ struct TagFilterMenu: View {
             hosts: computers.filter { $0.matches(tag: tag) }.map { .init(device: $0.device, name: model.displayName($0)) },
             device: device,
             chosen: computers.first { $0.device == device }.map { model.displayName($0) }
-        ))
+        ), showAttention: showAttention)
         .equatable()
     }
 }
@@ -50,6 +51,7 @@ private struct TagFilterChoices: Equatable {
 private struct TagFilterMenuContent: View, Equatable {
     @Environment(AppModel.self) private var model
     let choices: TagFilterChoices
+    let showAttention: () -> Void
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.choices == b.choices }
 
@@ -57,6 +59,8 @@ private struct TagFilterMenuContent: View, Equatable {
         let active = choices.tag
         let chosen = choices.chosen
         Menu {
+            Button("Needs you", systemImage: "bell.badge", action: showAttention)
+            Divider()
             Picker("Show", selection: Binding(
                 get: { active },
                 set: { tag in withAnimation(.snappy) { model.tagFilter.choose(tag: tag, among: model.shownComputers) } }
@@ -89,10 +93,10 @@ private struct TagFilterMenuContent: View, Equatable {
                 .foregroundStyle(color)
                 .padding(.horizontal, 4)
             } else {
-                Label("Filter Computers", systemImage: "line.3.horizontal.decrease")
+                Label("Filter Workspaces", systemImage: "line.3.horizontal.decrease")
             }
         }
-        .accessibilityLabel(chosen.map { "Showing only \($0)" } ?? active.map { "Showing \($0) computers" } ?? "Filter Computers")
+        .accessibilityLabel(chosen.map { "Showing only \($0)" } ?? active.map { "Showing \($0) computers" } ?? "Filter Workspaces")
     }
 }
 

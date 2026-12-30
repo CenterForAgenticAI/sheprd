@@ -1086,6 +1086,11 @@ usage_suggestions = true
 # agents installed on the host. Off, chat panes keep their terminal.
 # acp_chats = true
 #
+# Offer roles in chats, such as reviewer or security auditor: a button in the
+# composer that has the agent act as one, with its badge. Also under
+# Settings > Roles.
+# agent_roles = false
+#
 # Offer machines from cloud providers as devices. Off, no provider is offered
 # and saved cloud devices stay hidden; their terminals keep running. Each
 # provider built in also has its own switch, all on by default: cloud_azure,

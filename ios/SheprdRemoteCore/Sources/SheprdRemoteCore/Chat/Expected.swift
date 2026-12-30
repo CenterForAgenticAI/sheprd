@@ -12,6 +12,8 @@ public enum Expected: Hashable, Sendable {
     case agent(String)
     /// The agent starts again after it stopped.
     case restart
+    /// The role the next prompt is sent in, or none.
+    case role(AgentRole?)
 
     /// Which setting it changes: a newer command for the same one
     /// replaces an older one still on its way.
@@ -23,6 +25,7 @@ public enum Expected: Hashable, Sendable {
         case unqueue(UUID)
         case agent
         case restart
+        case role
     }
 
     public init?(_ command: ChatCommand) {
@@ -34,6 +37,7 @@ public enum Expected: Hashable, Sendable {
         case let .unqueue(id): self = .unqueue(id)
         case let .setAgent(agent): self = .agent(agent)
         case .restart: self = .restart
+        case let .setRole(role): self = .role(role?.role)
         // A scheduled switch shows only once the turn ends, which may take
         // longer than a change is waited for (`NextAgent` shows it meanwhile).
         case .editQueued, .prompt, .cancel, .stopActivity, .runCommand, .sendNow, .setDraft, .startAuth, .submitAuthCode, .cancelAuth, .switchAgentWhenIdle: return nil
@@ -49,6 +53,7 @@ public enum Expected: Hashable, Sendable {
         case let .unqueue(id): .unqueue(id)
         case .agent: .agent
         case .restart: .restart
+        case .role: .role
         }
     }
 
@@ -74,6 +79,8 @@ public enum Expected: Hashable, Sendable {
             return transcript.harnesses?.current == agent
         case .restart:
             return !transcript.status.stopped
+        case let .role(role):
+            return transcript.roles?.current?.id == role?.id
         }
     }
 
@@ -83,7 +90,7 @@ public enum Expected: Hashable, Sendable {
         switch self {
         case let .answer(permission): summary?.question?.id != permission
         case .restart: summary?.status.stopped == false
-        case .mode, .option, .autoAccept, .unqueue, .agent: false
+        case .mode, .option, .autoAccept, .unqueue, .agent, .role: false
         }
     }
 
@@ -114,6 +121,8 @@ public enum Expected: Hashable, Sendable {
             transcript.harnesses?.current = agent
         case .restart:
             if transcript.status.stopped { transcript.status = .starting }
+        case let .role(role):
+            transcript.roles?.stretches.append(RoleStretch(after: transcript.entries.last?.id, role: role))
         }
     }
 }

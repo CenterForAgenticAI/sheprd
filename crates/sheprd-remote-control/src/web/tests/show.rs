@@ -34,6 +34,7 @@ fn with_chat(dir: &std::path::Path) -> Shared {
             }],
             terminals: Vec::new(),
         }],
+        ..Layout::default()
     };
     state_with(dir, Hub::offline(layout))
 }

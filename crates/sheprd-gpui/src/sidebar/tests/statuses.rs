@@ -89,7 +89,7 @@ fn wide_mark_rows_keep_layout_density_and_expand_child_indent() {
             let indicators = Indicators::new(None, icons, false, false, &theme);
             for kind in [
                 RowKind::Workspace,
-                RowKind::Agent(crate::icons::AgentIcon::Generic),
+                RowKind::Agent(crate::icons::AgentIcon::Generic.into()),
             ] {
                 let mut row = row(
                     "density",

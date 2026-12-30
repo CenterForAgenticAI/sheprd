@@ -123,6 +123,7 @@ async fn an_answer_streams_to_the_phone_as_it_is_written() {
             }],
             terminals: Vec::new(),
         }],
+        ..Layout::default()
     };
     let state = state_with(dir.path(), Hub::offline_with_chats(layout, chats));
     let (_, token) = signed_in(&state, 4);

@@ -21,9 +21,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
@@ -56,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentRole
 import org.sheprd.model.AgentMark
 import org.sheprd.model.ChatInbox
 import org.sheprd.model.InboxAction
@@ -77,6 +81,7 @@ import org.sheprd.model.OptionKind
 import org.sheprd.model.Transcript
 import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.AgentIconSize
+import org.sheprd.remote.ui.design.RoleBadge
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -106,11 +111,12 @@ internal fun SessionSettingsSheet(
     onHistory: (() -> Unit)? = null,
     inbox: ChatInbox? = null,
     updatePush: (suspend (ChatInbox.Edit) -> ChatInbox)? = null,
+    role: SessionRole? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         SessionSettingsContent(
             transcript, hostName, backend, canFavorite, isFavorite, onToggleFavorite, onCommand,
-            inbox = inbox, updatePush = updatePush,
+            inbox = inbox, updatePush = updatePush, role = role,
             onMove = onMove, nextAgent = nextAgent, onPickAgent = onPickAgent, credit = credit, onHistory = onHistory,
         )
     }
@@ -134,6 +140,8 @@ internal fun SessionSettingsContent(
     onHistory: (() -> Unit)? = null,
     inbox: ChatInbox? = null,
     updatePush: (suspend (ChatInbox.Edit) -> ChatInbox)? = null,
+    // What the agent acts as; null where roles are not offered.
+    role: SessionRole? = null,
 ) {
     val layout = SessionSettingsLayout.of(transcript)
     // The one setting row whose choices are open; tapping another closes it.
@@ -173,7 +181,7 @@ internal fun SessionSettingsContent(
 
         if (transcript.readOnly) return@Column
         val harnesses = transcript.harnesses?.takeIf { it.available.size > 1 }
-        if (layout.rows.isNotEmpty() || harnesses != null) {
+        if (layout.rows.isNotEmpty() || harnesses != null || role != null) {
             SectionLabel("Conversation")
             SettingsCard {
                 layout.rows.forEachIndexed { index, option ->
@@ -183,6 +191,10 @@ internal fun SessionSettingsContent(
                 harnesses?.let {
                     if (layout.rows.isNotEmpty()) RowDivider()
                     AgentRow(it, !transcript.answering, nextAgent, expanded == AGENT_ROW, { toggle(AGENT_ROW) }, onPickAgent)
+                }
+                role?.let {
+                    if (layout.rows.isNotEmpty() || harnesses != null) RowDivider()
+                    RoleRow(it)
                 }
             }
         }
@@ -498,6 +510,36 @@ private fun AgentRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 8.dp, top = 4.dp),
         )
+    }
+}
+
+/** The role the session sheet names, and what its row opens. */
+internal class SessionRole(val current: AgentRole?, val onOpen: () -> Unit)
+
+/** Opens the roles to pick from: the only way to a chat's first one, as its title has no badge yet. */
+@Composable
+private fun RoleRow(role: SessionRole) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = "Pick a role", onClick = role.onOpen)
+            .testTag("session-role")
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        role.current?.let { RoleBadge(it) } ?: RowIcon(Icons.Default.Person)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Role", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                role.current?.name ?: "None",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

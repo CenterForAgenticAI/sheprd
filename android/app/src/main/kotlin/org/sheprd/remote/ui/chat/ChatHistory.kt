@@ -27,6 +27,7 @@ import org.sheprd.model.ChatHistoryPage
 import org.sheprd.model.Entry
 import org.sheprd.model.FirstPrompt
 import org.sheprd.model.PaneKey
+import org.sheprd.model.Roles
 import org.sheprd.model.Transcript
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.net.RemoteStatusException
@@ -180,13 +181,14 @@ internal fun rememberChatRows(
     oldest: Long?,
     headerCount: Int,
     openedRuns: MutableState<Set<Long>>,
+    roles: Roles? = null,
 ): List<ChatListItem> {
     // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
     // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
-    val rendered by produceState<Pair<List<ChatListItem>, Long?>>(emptyList<ChatListItem>() to null, displayed, promptsOnly, oldest, openedRuns.value) {
+    val rendered by produceState<Pair<List<ChatListItem>, Long?>>(emptyList<ChatListItem>() to null, displayed, promptsOnly, oldest, openedRuns.value, roles) {
         val opened = openedRuns.value
         val rows = withContext(Dispatchers.Default) {
-            flattenChatTurns(displayed, promptsOnly, opened) { AutomaticUpdates.of(it.text)?.digest }
+            flattenChatTurns(displayed, promptsOnly, opened, roles) { AutomaticUpdates.of(it.text)?.digest }
         }
         value = rows to oldest
     }

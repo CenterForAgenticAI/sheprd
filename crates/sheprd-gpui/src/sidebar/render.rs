@@ -143,9 +143,14 @@ impl SheprdWindow {
         // A hidden field keeps whatever it held, but never filters the list.
         let searchable = self.config.show_sidebar_search && !devices;
         let tree_search = self.config.show_sidebar_search && devices;
-        let search = (searchable && self.sidebar_search.query().is_some()).then(|| {
-            self.sidebar_search_results(self.sidebar_search_hits(cx), indicators, look, cx)
-        });
+        let attention = self.sidebar_attention(cx);
+        let search = if self.sidebar_search.attention.is_some() {
+            Some(self.sidebar_search_results(attention.hits, indicators, look, cx))
+        } else if searchable && self.sidebar_search.query().is_some() {
+            Some(self.sidebar_search_results(self.sidebar_search_hits(cx), indicators, look, cx))
+        } else {
+            None
+        };
         let mut spaces = div()
             .id("spaces-scroll")
             .debug_selector(|| "spaces-scroll".into())
@@ -258,7 +263,14 @@ impl SheprdWindow {
             let mark = host_mark(endpoint, selected);
             if headed {
                 host_rows.push((endpoint_index, space_rows));
-                let header = self.host_row(endpoint, (selected, mark), look, width, false, cx);
+                let header = self.host_row(
+                    endpoint,
+                    (selected, mark),
+                    look,
+                    width,
+                    (false, attention.counts[endpoint_index]),
+                    cx,
+                );
                 spaces = self.place_host_row(
                     spaces,
                     header,
@@ -954,7 +966,7 @@ impl SheprdWindow {
         }
         let pinned_host = sticky::pinned(&headers)
             .filter(|_| device_plan.is_none() && !unfolding)
-            .and_then(|pinned| self.pinned_host_row(pinned, look, width, cx));
+            .and_then(|pinned| self.pinned_host_row(pinned, look, width, &attention.counts, cx));
         self.reveal_sidebar_row(0, highlighted, cover, headed, window);
         let spaces = self.spaces_section(
             header::SpacesFrame {
@@ -963,6 +975,7 @@ impl SheprdWindow {
                 searchable,
                 tree_search,
                 hosted_header,
+                attention: self.attention_filter(&attention.counts, searchable, cx),
                 look,
             },
             spaces,

@@ -151,11 +151,11 @@ impl SheprdWindow {
         });
         let opened = existing.or_else(|| {
             Store::update(cx, |store| {
-                store.open(scope, &workspace, Some(Location::Devices), None)
+                store.open(scope.clone(), &workspace, Some(Location::Devices), None)
             })
         });
         let Some(id) = opened else {
-            self.show_flash(Flash::warning(fl!("devices-overview-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return;
         };
         self.dismiss_menu(window, cx);

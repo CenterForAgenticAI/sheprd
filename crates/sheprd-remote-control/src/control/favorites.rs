@@ -21,7 +21,9 @@ pub const MAX_PANE_BYTES: usize = 256;
 /// What prefixes a herdr-core pane's id.
 const CORE_PREFIX: &str = "core:";
 /// What prefixes the ids of a named Herdr 1 session's panes.
-const SESSION_PREFIX: &str = "herdr:";
+pub(crate) const SESSION_PREFIX: &str = "herdr:";
+/// What prefixes the ids of the native Sheprd daemon's terminals.
+pub(crate) const SHEPRD_PREFIX: &str = "sheprd:";
 
 /// A computer's favorite agents, by pane, the oldest first.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -102,6 +104,16 @@ pub(crate) fn primary_pane(pane: &str) -> bool {
     !pane.starts_with(CORE_PREFIX)
         && !pane.starts_with(SESSION_PREFIX)
         && !pane.starts_with("tmux:")
+}
+
+/// The pane `pane` of the named Herdr 1 session `session`, beside the primary.
+pub fn session_pane(session: &str, pane: &str) -> String {
+    format!("{SESSION_PREFIX}{session}:{pane}")
+}
+
+/// The native Sheprd daemon's terminal at `address`.
+pub fn sheprd_pane(address: &str) -> String {
+    format!("{SHEPRD_PREFIX}{address}")
 }
 
 /// Managed tmux terminals keep the same UUID across server and host restarts.

@@ -187,6 +187,7 @@ fn inactive_compact_tab_draws_lock_badge_and_matches_measured_width(cx: &mut Tes
             .unwrap();
         let shape = TabShape {
             lead: herdr_mark(snapshot, tab).lead(),
+            role: false,
             zoomed: tab.zoomed,
             muted: false,
             locked: true,

@@ -18,11 +18,13 @@ fn a_cancelled_call_gets_no_answer_and_the_next_one_does() {
     let server = Running::start();
     server.initialize();
     server.request(1, "tools/call", json!({ "name": "block" }));
-    server.started.recv_timeout(WAIT).unwrap();
+    let cancellation = server.started.recv_timeout(WAIT).unwrap();
+    assert!(!cancellation.load(std::sync::atomic::Ordering::Relaxed));
     server.send(json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } }));
     // The reader handles messages in order, so the ping's answer shows the
     // cancellation was recorded before the call is let go.
     server.ask(2, "ping", json!({}));
+    assert!(cancellation.load(std::sync::atomic::Ordering::Relaxed));
     server.go.send(()).unwrap();
     let next = server.ask(3, "tools/call", json!({ "name": "echo" }));
     assert_eq!(next["result"]["content"][0]["text"], json!("echoed"));
@@ -120,6 +122,7 @@ fn a_failed_write_stops_the_server_with_its_cause() {
     }
     let (calls, _) = mpsc::channel();
     let handler = Echo {
+        cancelled: Arc::default(),
         started: None,
         go: None,
         calls,

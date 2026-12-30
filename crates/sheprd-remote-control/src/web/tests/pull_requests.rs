@@ -51,6 +51,7 @@ async fn desktop_pr_changes_update_an_open_mobile_list_and_stale_identities_are_
             chats: Vec::new(),
             terminals: vec![crate::hub::layout_terminal("t1", "Shell")],
         }],
+        ..Layout::default()
     });
     let state = state_with(dir.path(), hub);
     let (_, token) = signed_in(&state, 3);

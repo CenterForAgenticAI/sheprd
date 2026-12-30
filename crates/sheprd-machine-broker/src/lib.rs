@@ -13,6 +13,8 @@ pub mod auth;
 pub mod backend;
 pub mod engine;
 mod error;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod guest_io;
 mod history;
 pub mod install;
 pub mod mcp;

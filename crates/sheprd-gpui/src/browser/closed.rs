@@ -13,9 +13,8 @@ use super::{
     Location, Pick, Scope, Store, Tab, TabId,
     view::{scope, store},
 };
+use crate::SheprdWindow;
 use crate::chat::{Chats, chats::ChatPane, resume::ClosedChat};
-use crate::i18n::fl;
-use crate::{SheprdWindow, window::Flash};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 use sheprd_client::{
@@ -463,7 +462,7 @@ impl SheprdWindow {
                 };
                 let Some(id) = Store::update(cx, |store| store.reopen_page(page.clone())) else {
                     Store::update(cx, |store| store.record_closed_page(page));
-                    self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx);
+                    self.flash_tabs_full(&scope, cx);
                     return;
                 };
                 self.poll_reviews(cx);

@@ -54,6 +54,7 @@ impl MockBackend {
         machines.insert(
             "dev-mac".into(),
             BackendMachine {
+                network: Default::default(),
                 name: "dev-mac".into(),
                 guest_os: GuestOs::Macos,
                 state: MachineState::Stopped,
@@ -153,6 +154,7 @@ impl Backend for MockBackend {
             return Err(Error::NotFound(image.as_str().into()));
         }
         let machine = BackendMachine {
+            network: Default::default(),
             name: name.as_str().into(),
             guest_os: GuestOs::Macos,
             state: MachineState::Stopped,

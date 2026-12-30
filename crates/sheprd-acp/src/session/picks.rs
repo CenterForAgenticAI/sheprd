@@ -13,7 +13,8 @@
 use std::path::PathBuf;
 
 use sheprd_chat_protocol::{
-    Change, ConfigOption, OptionCategory, OptionKind, OptionValue, Setting, Settings, Transcript,
+    Change, ConfigOption, OptionCategory, OptionKind, OptionValue, Rejection, Setting, Settings,
+    Transcript,
 };
 
 use super::{Session, Update};
@@ -32,6 +33,12 @@ pub(super) struct Picks {
     carries_choice: bool,
     /// Where the picks are kept; `None` keeps none.
     dir: Option<PathBuf>,
+    /// The model setting a role chose, which is not the person's pick for
+    /// their next chat.
+    pub(super) role_model: Option<Setting>,
+    /// The latest role boundary still awaits an owner prompt. A delivered
+    /// prompt may fall out of the bounded transcript while its replies remain.
+    pub(super) role_pending: bool,
     /// The picks applied once the agent starting now opens its session.
     pending: Option<Settings>,
 }
@@ -76,6 +83,24 @@ pub(super) fn show_model(options: &mut [ConfigOption], requested: &str) {
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// An explicit choice replaces a temporary role choice, even when the
+    /// person returns to the same model later.
+    pub(super) fn pick_option(&mut self, id: String, value: &OptionValue) -> Result<(), Rejection> {
+        if self.ready && self.carrying() {
+            return self.defer_option(id, value.clone());
+        }
+        let explicit_model = self
+            .picks
+            .role_model
+            .as_ref()
+            .is_some_and(|model| model.id == id);
+        self.set_option(id, value)?;
+        if explicit_model {
+            self.picks.role_model = None;
+        }
+        Ok(())
+    }
+
     /// Keeps the person's picks in `dir`, and applies those of the agent
     /// the chat starts with, unless the chat continues a session or was
     /// given settings of its own.
@@ -191,7 +216,22 @@ impl<R: FnMut(Update)> Session<R> {
         if picked.options.is_empty() {
             return;
         }
-        if crate::known::picked(dir, agent).as_ref() == Some(&picked) {
+        let kept = crate::known::picked(dir, agent);
+        if let Some(of_role) = &self.picks.role_model
+            && let Some(at) = picked.options.iter().position(|one| one == of_role)
+        {
+            let own = kept
+                .iter()
+                .flat_map(|kept| &kept.options)
+                .find(|one| one.id == of_role.id);
+            match own {
+                Some(own) => picked.options[at] = own.clone(),
+                None => {
+                    picked.options.remove(at);
+                }
+            }
+        }
+        if kept.as_ref() == Some(&picked) {
             return;
         }
         if let Err(error) = crate::known::save_picked(dir, agent, &picked) {
