@@ -284,17 +284,38 @@ fn a_main_checkout_keeps_its_name(cx: &mut TestAppContext) {
     test.assert_not_renamed();
 }
 
-/// After a restart the app has only the chat to tell who named the space.
+/// The agent is told the name, so repeating it proves nothing.
 #[gpui::test]
-fn a_title_is_known_again_from_the_chat_that_gave_it(cx: &mut TestAppContext) {
-    let mut test = Fixture::new(cx, true, "Fix login", true);
-    assert_eq!(test.space(), named("Fix login"));
-    test.title("Fix login", None);
-    assert_eq!(test.space(), titled("Fix login"));
+fn an_agent_cannot_claim_a_name_the_person_gave(cx: &mut TestAppContext) {
+    let mut test = Fixture::new(cx, true, "My space", true);
+    for over in [None, Some("My space")] {
+        test.title("My space", over);
+        assert_eq!(test.space(), named("My space"));
+    }
+    test.title("Fix login", Some("My space"));
+    assert!(test.offered().is_some());
     test.assert_not_renamed();
 }
 
-/// Even when the chat that gave it is gone, as another agent's may be.
+#[gpui::test]
+fn a_title_that_cannot_be_given_yet_is_given_later(cx: &mut TestAppContext) {
+    let mut test = Fixture::new(cx, true, "worktree-green-meadow-54ab", false);
+    let handle = test.view.update(test.cx, |view, _| {
+        view.endpoints[0].connection.handle.take()
+    });
+    test.title("Fix login", None);
+    test.view.update(test.cx, |view, _| {
+        view.endpoints[0].connection.handle = handle;
+    });
+    test.cx.executor().advance_clock(Duration::from_secs(6));
+    test.tick();
+    test.assert_renamed("Fix login");
+    // Once only.
+    test.tick();
+    test.assert_not_renamed();
+}
+
+/// Whatever its chats say, as the one that gave it may be gone.
 #[gpui::test]
 fn an_agents_name_is_known_after_a_restart_without_its_chat(cx: &mut TestAppContext) {
     let mut test = Fixture::new(cx, true, "worktree-green-meadow-54ab", false);

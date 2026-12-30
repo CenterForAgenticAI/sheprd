@@ -51,13 +51,12 @@ pub fn title_line(line: &str) -> Option<&str> {
     next_step::directive_text(line, "::title")
 }
 
-/// `text`, a [`title_line`]'s, as a space's title: without the quotes and
-/// control characters around its words, at most [`MAX_TITLE_WORDS`] of them
+/// `text`, a [`title_line`]'s, as a space's title: without the quotes around
+/// its words or characters that change how text shows, at most [`MAX_TITLE_WORDS`] of them
 /// and [`naming::MAX_CHARS`] characters. `None` when nothing is left, and
 /// for a name made up for a worktree.
 pub fn title(text: &str) -> Option<String> {
-    let text: String = text.chars().filter(|c| !c.is_control()).collect();
-    let naming::SpaceName::Name(name) = naming::space_title_from(&text) else {
+    let naming::SpaceName::Name(name) = naming::space_title_from(text) else {
         return None;
     };
     let words: Vec<&str> = name.split(' ').take(MAX_TITLE_WORDS).collect();
@@ -92,6 +91,8 @@ mod tests {
             ("\"Fix login.\"", Some("Fix login")),
             ("One two three four five", Some("One two three four")),
             ("Fix\u{1b} login", Some("Fix login")),
+            ("\u{202e}Fix \u{2066}login\u{200f}", Some("Fix login")),
+            ("\u{202e}", None),
             ("", None),
             ("none", None),
             ("worktree-green-meadow-54ab", None),

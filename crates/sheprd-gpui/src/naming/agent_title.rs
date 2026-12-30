@@ -4,8 +4,8 @@
 //!
 //! Only a name Sheprd gave is replaced: one made up for the worktree, taken
 //! from the first prompt, or given by an agent. After a restart, the names
-//! agents gave are read back ([`super::known`]), and the chats' own
-//! transcripts tell the rest. For a name the person gave, the title is
+//! agents gave are read back ([`super::known`]), and the chats' first
+//! prompts tell the rest. For a name the person gave, the title is
 //! offered in the chat instead (`chat/view/space_offer.rs`), until they
 //! refuse one. A main checkout's name always stays.
 
@@ -16,20 +16,27 @@ use super::{
 use crate::{SheprdWindow, browser::Store, chat::first_prompt_label, i18n::Localize};
 use gpui::{App, Context};
 use sheprd_chat_protocol::{Space, SpaceTitle, naming::generated_workspace, space};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 /// The most titles taken for one space while the app runs.
 const MAX_TITLES: usize = 64;
+/// How long after a space could not be renamed it is tried again.
+const RETRY: Duration = Duration::from_secs(5);
 
-/// What was last read of a chat to tell who named its space: the name, the
-/// agent's title, and whether it had a prompt.
-type Read = (String, Option<String>, bool);
+/// What was last read of a chat to tell who named its space: the name, and
+/// whether it had a prompt.
+type Read = (String, bool);
 
 /// The chats read so far, by pane.
 #[derive(Default)]
 pub(super) struct Titles {
     read: HashMap<String, Read>,
     offers: HashMap<String, Offer>,
+    /// When to try again after a space could not be renamed.
+    retry_at: Option<Instant>,
 }
 
 /// An agent's title for a space the person named.
@@ -85,17 +92,21 @@ impl AutoRenameClaims {
 
     /// Whether `given` should name the space `key` at `standing`, which it
     /// is asked once: two chats naming each other's title would not end.
-    fn takes(&mut self, key: &SpaceKey, standing: &Space, given: &SpaceTitle) -> bool {
+    fn takes(&self, key: &SpaceKey, standing: &Space, given: &SpaceTitle) -> bool {
         let fits = match standing {
             Space::Unnamed => true,
             Space::Titled { title } => *title != given.title && given.over.as_ref() == Some(title),
             Space::Named { .. } | Space::Kept => false,
         };
-        if !fits {
-            return false;
-        }
-        let taken = self.taken.entry(key.clone()).or_default();
-        taken.len() < MAX_TITLES && taken.insert(given.clone())
+        fits && self
+            .taken
+            .get(key)
+            .is_none_or(|taken| taken.len() < MAX_TITLES && !taken.contains(given))
+    }
+
+    /// Records that the space `key` was asked to take `given`.
+    fn took(&mut self, key: &SpaceKey, given: SpaceTitle) {
+        self.taken.entry(key.clone()).or_default().insert(given);
     }
 
     /// `given` as an offer for the space `key` at `standing`, when the
@@ -168,9 +179,9 @@ impl SheprdWindow {
             return;
         }
         // Every chat of a space tells who named it before any is answered.
-        for (pane, key, shown, given) in &chats {
+        for (pane, key, shown, _) in &chats {
             self.recall_refusal(key, shown, cx);
-            self.trace_name(pane, key, shown, given.as_ref(), cx);
+            self.trace_name(pane, key, shown, cx);
         }
         let mut offers = HashMap::new();
         for (pane, key, shown, given) in chats {
@@ -178,9 +189,7 @@ impl SheprdWindow {
             let standing = claims.standing(&key, &shown);
             if let Some(given) = given {
                 if claims.takes(&key, &standing, &given) {
-                    if let Err(error) = self.rename_space(&key, &given.title, cx) {
-                        tracing::info!(%error, "Cannot give a space its agent's title");
-                    }
+                    self.give_title(&key, given, cx);
                 } else if let Some(offer) = claims.offers(&key, &standing, given) {
                     offers.insert(pane.clone(), offer);
                 }
@@ -192,6 +201,24 @@ impl SheprdWindow {
         if self.auto_rename.titles.offers != offers {
             self.auto_rename.titles.offers = offers;
             cx.notify();
+        }
+    }
+
+    /// Calls the space `key` the title its agent gave. One that cannot be
+    /// asked for now, as while a connection is lost, is tried again.
+    fn give_title(&mut self, key: &SpaceKey, given: SpaceTitle, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let titles = &mut self.auto_rename.titles;
+        if titles.retry_at.is_some_and(|at| now < at) {
+            return;
+        }
+        titles.retry_at = None;
+        match self.rename_space(key, &given.title, cx) {
+            Ok(()) => cx.default_global::<AutoRenameClaims>().took(key, given),
+            Err(error) => {
+                tracing::info!(%error, "Cannot give a space its agent's title yet");
+                self.auto_rename.titles.retry_at = Some(now + RETRY);
+            }
         }
     }
 
@@ -215,8 +242,7 @@ impl SheprdWindow {
         }
         let claims = cx.default_global::<AutoRenameClaims>();
         claims.manual.remove(&offer.space);
-        let taken = claims.taken.entry(offer.space.clone()).or_default();
-        taken.insert(offer.given.clone());
+        claims.took(&offer.space, offer.given.clone());
         self.close_space_offers(&offer.space);
     }
 
@@ -338,36 +364,21 @@ impl SheprdWindow {
     }
 
     /// Records that an agent or the chat's first prompt gave its space the
-    /// name it shows, when this run does not know who did.
-    fn trace_name(
-        &mut self,
-        pane: &str,
-        key: &SpaceKey,
-        shown: &Shown,
-        given: Option<&SpaceTitle>,
-        cx: &mut App,
-    ) {
+    /// name it shows, when the app does not know who did. A title of the
+    /// chat's that matches the name proves nothing: the agent is told the
+    /// name, and may repeat one the person gave.
+    fn trace_name(&mut self, pane: &str, key: &SpaceKey, shown: &Shown, cx: &mut App) {
         let Some(chat) = self.chats.pane(pane) else {
             return;
         };
         let transcript = chat.session.transcript();
-        let title = given.map(|given| given.title.as_str());
-        let prompted = !transcript.entries.is_empty();
-        if self
-            .auto_rename
-            .titles
-            .read
-            .get(pane)
-            .is_some_and(|(label, known, had)| {
-                *label == shown.label && known.as_deref() == title && *had == prompted
-            })
-        {
+        let read = (shown.label.clone(), !transcript.entries.is_empty());
+        if self.auto_rename.titles.read.get(pane) == Some(&read) {
             return;
         }
         let saved = self
             .known_space(key, &shown.label)
             .is_some_and(|space| KnownNames::holds(List::Titled, &space, cx));
-        let read = (shown.label.clone(), title.map(str::to_owned), prompted);
         self.auto_rename.titles.read.insert(pane.to_owned(), read);
         let claims = cx.default_global::<AutoRenameClaims>();
         if claims.manual.contains(key)
@@ -375,7 +386,7 @@ impl SheprdWindow {
         {
             return;
         }
-        if saved || title == Some(shown.label.as_str()) {
+        if saved {
             claims.titled.insert(key.clone(), shown.label.clone());
         } else if first_prompt_label(transcript).as_ref() == Some(&shown.label) {
             claims.from_prompt.insert(key.clone(), shown.label.clone());

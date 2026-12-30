@@ -1676,6 +1676,9 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   the first prompt, or given by an agent, and only the title the agent was
   asked to replace. It remembers the names agents gave across restarts
   (`naming/known.rs`), whether or not the chat that gave one is still open.
+  A chat's title that matches the name does not make it an agent's, since
+  the agent is told the name. A computer that did not see the agent name the
+  space therefore offers its titles, as for a name the person gave.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any
