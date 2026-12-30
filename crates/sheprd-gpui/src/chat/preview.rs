@@ -108,6 +108,7 @@ impl Options {
                 | "updates"
                 | "updates-open"
                 | "updates-closed"
+                | "updates-running"
                 | "sign-in"
                 | "sign-in-before"
                 | "sign-in-progress"
@@ -144,6 +145,8 @@ impl Options {
                 | "pull-requests-auto"
                 | "pull-requests-getting-ready"
                 | "pull-requests-getting-ready-folded"
+                | "pull-requests-description"
+                | "pull-requests-tab"
                 | "rail-panels"
                 | "rail-panels-checks"
                 | "rail-panels-checks-running"
@@ -178,7 +181,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, board, board-strip, board-strip-open, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, board, board-strip, board-strip-open, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, pull-requests-description, pull-requests-tab, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -316,6 +319,13 @@ async fn run(
         })?;
         // Past the viewer's motion, so the capture shows it in place.
         timer.timer(crate::motion::ENTER * 3).await;
+    }
+    #[cfg(feature = "mockup")]
+    if options.case == "pull-requests-description" {
+        handle.update(cx, |view, window, cx| {
+            pull_requests::open(view, PANE, window, cx);
+        })?;
+        timer.timer(Duration::from_millis(1_500)).await;
     }
     if options.case.starts_with("scroll-") {
         scroll::run(handle, cx).await?;
@@ -547,6 +557,9 @@ fn install(
         } else {
             updates::entries()
         };
+        if options.case == "updates-running" {
+            updates::run(&mut transcript);
+        }
     }
     if options.case.starts_with("sign-in") {
         sign_in::apply(&mut transcript, &options.case);
@@ -749,7 +762,7 @@ fn install(
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
-        pull_requests::seed(view, PANE, &options.case);
+        pull_requests::seed(view, PANE, &options.case, cx);
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("rail-panels") {

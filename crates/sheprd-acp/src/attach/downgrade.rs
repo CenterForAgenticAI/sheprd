@@ -54,6 +54,8 @@ const RAIL_TABS: u32 = 19;
 const ASLEEP: u32 = 20;
 /// The revision that added `Change::ReportsTo`.
 const REPORTS_TO: u32 = 21;
+/// The revision that added roles: `Transcript::roles` and `Change::Roles`.
+const ROLES: u32 = 22;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -68,6 +70,7 @@ pub(crate) struct Downgrade {
     lazy_media: bool,
     /// The client asked for `Change::ReportsTo` whatever its revision.
     pub(super) reports: bool,
+    pub(super) roles: bool,
     revision: u32,
     /// The client asked for pull requests only read whatever its revision.
     viewed: bool,
@@ -82,6 +85,7 @@ impl Downgrade {
             drafts: drafts || revision >= DRAFTS,
             lazy_media: false,
             reports: false,
+            roles: false,
             revision,
             viewed: viewed || revision >= VIEWED,
         }
@@ -150,6 +154,9 @@ impl Downgrade {
                 if self.revision < RAIL_TABS {
                     transcript.rail_tabs = sheprd_chat_protocol::RailTabs::default();
                 }
+                if self.revision < ROLES && !self.roles {
+                    transcript.roles = None;
+                }
                 if !self.viewed {
                     transcript.pull_requests.retain_mut(without_viewed);
                 }
@@ -176,6 +183,7 @@ impl Downgrade {
                     change @ Change::Draft { .. } if self.drafts => change,
                     change @ Change::Auth { .. } if self.auth => change,
                     change @ Change::ReportsTo { .. } if self.reports => change,
+                    change @ Change::Roles { .. } if self.roles => change,
                     change if self.revision < since(&change) => Change::Clients {
                         count: self.clients?,
                     },
@@ -231,6 +239,7 @@ fn since(change: &Change) -> u32 {
         | Change::RailTabsOn { .. } => RAIL_TABS,
         Change::Asleep { .. } | Change::IdleSleep { .. } => ASLEEP,
         Change::ReportsTo { .. } => REPORTS_TO,
+        Change::Roles { .. } => ROLES,
         _ => 0,
     }
 }

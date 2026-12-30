@@ -257,7 +257,8 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
     private let iconLayer = makeStaticLayer()
     private let nameLabel = UILabel()
     private let statusIconLayer = makeStaticLayer()
-    private let waitingPillLayer = makeStaticLayer()
+    private let waitingButton = UIButton(type: .custom)
+    private var onAttention: (() -> Void)?
     private let banLabel = UILabel()
     private var spinner: UIActivityIndicatorView?
     private let menuButton = UIButton(type: .system)
@@ -294,7 +295,7 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
         for track in [cpuTrack, cpuFill, memTrack, memFill] {
             track.cornerRadius = 2.5
         }
-        for layer in [chevronLayer, iconLayer, statusIconLayer, waitingPillLayer, cpuTrack, cpuFill, memTrack, memFill] {
+        for layer in [chevronLayer, iconLayer, statusIconLayer, cpuTrack, cpuFill, memTrack, memFill] {
             contentView.layer.addSublayer(layer)
         }
         for view in [nameLabel, banLabel, cpuTitle, cpuValue, memTitle, memValue, heldLabel] {
@@ -306,8 +307,11 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
         menuButton.tintColor = .label
         menuButton.showsMenuAsPrimaryAction = true
         contentView.addSubview(menuButton)
+        waitingButton.addTarget(self, action: #selector(showWaiting), for: .touchUpInside)
+        contentView.addSubview(waitingButton)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
         contentView.addGestureRecognizer(tap)
         contentView.addInteraction(UIContextMenuInteraction(delegate: self))
     }
@@ -319,8 +323,10 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
         _ data: MachineHeaderData,
         style: WorkspacesStyle,
         toggle: @escaping () -> Void,
+        showAttention: @escaping () -> Void,
         menu: @escaping () -> UIMenu
     ) {
+        onAttention = showAttention
         onToggle = toggle
         makeMenu = menu
         menuButton.menu = menu()
@@ -331,7 +337,7 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
         guard changed else { return }
 
         let scale = traitCollection.displayScale
-        for layer in [chevronLayer, iconLayer, statusIconLayer, waitingPillLayer] + tagLayers {
+        for layer in [chevronLayer, iconLayer, statusIconLayer] + tagLayers {
             layer.contentsScale = scale
         }
 
@@ -342,7 +348,7 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
 
         // Status
         statusIconLayer.isHidden = true
-        waitingPillLayer.isHidden = true
+        waitingButton.isHidden = true
         banLabel.isHidden = true
         spinner?.stopAnimating()
         spinner?.isHidden = true
@@ -351,8 +357,10 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
             statusIconLayer.contents = style.onlineDot.cgImage
             statusIconLayer.isHidden = false
             if data.waiting > 0 {
-                waitingPillLayer.contents = style.waitingPill(data.waiting).cgImage
-                waitingPillLayer.isHidden = false
+                waitingButton.setImage(style.waitingPill(data.waiting), for: .normal)
+                waitingButton.accessibilityLabel = "Needs you on \(data.displayName), \(data.waiting)"
+                waitingButton.accessibilityHint = "Shows requests and unread replies"
+                waitingButton.isHidden = false
             }
         case .connecting:
             if spinner == nil {
@@ -422,8 +430,11 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
         setNeedsLayout()
     }
 
+    @objc private func showWaiting() { onAttention?() }
+
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: contentView)
+        if !waitingButton.isHidden, waitingButton.frame.contains(point) { return }
         if menuButton.frame.insetBy(dx: -8, dy: -8).contains(point) { return }
         onToggle?()
     }
@@ -475,7 +486,8 @@ final class WorkspacesMachineHeaderView: UITableViewHeaderFooterView, UIContextM
             if data.waiting > 0 {
                 let ps = style.waitingPill(data.waiting).size
                 statusX -= 6 + ps.width
-                waitingPillLayer.frame = CGRect(x: statusX, y: floor(line1Mid - ps.height / 2), width: ps.width, height: ps.height)
+                let height = max(ps.height, Tokens.Size.tapTargetIOS)
+                waitingButton.frame = CGRect(x: statusX, y: max(0, floor(line1Mid - height / 2)), width: ps.width, height: height)
             }
             statusX -= 8
         case .connecting:

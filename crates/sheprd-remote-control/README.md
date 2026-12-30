@@ -18,6 +18,37 @@ without Herdr 1 (below).
 paired requests, operation receipts and the separate `--github-publish`
 permission. Enabling GitHub CLI reads alone never enables publishing.
 
+## Diagnosing phone worktree creation
+
+On the computer that received the request, run the following from the
+Sheprd repository. The helper reads the last 16 MiB of the phone daemon
+log locally and prints the latest event for each attempt in UTC.
+
+```sh
+python3 scripts/phone_worktrees.py --limit 20
+python3 scripts/phone_worktrees.py --failed --json
+```
+
+On Linux it reads the last 100,000 messages of the
+`herdr-remote-control.service` user unit from the systemd journal,
+within the same 16 MiB. The Windows scheduled task saves no log, so
+there pass `--log` with output captured from a daemon run by hand.
+Use `--log FILE` for a saved log. Compare the folder and branch tags on
+retries. They refer to the requested directory and branch within one
+daemon run and change on restart. The route is how the request reached
+the daemon (such as LAN, relay or Tailscale). It cannot tell whether
+the phone used Wi-Fi or cellular data. The backend is the requested
+choice, or `default` when omitted.
+
+Each accepted `POST /api/v2/creations` logs its start, changes of stage
+and outcome. A last event of `started` or `running` means no completion
+was seen. The hint is a category such as `lfs_missing`, `branch_in_use`
+or `disk_full`. Git messages vary by version and language, so a hint can
+be wrong or unknown. Older logs only identify elapsed time and outcome.
+The helper never joins requests by proximity or prints raw error text.
+For a request rejected before acceptance, check the HTTP status in the
+daemon request log separately.
+
 ## Single-chat moves
 
 [Continue on another computer](../../docs/chat-continuation.md) describes the authenticated chat move API, fleet transfer, limits and recovery.

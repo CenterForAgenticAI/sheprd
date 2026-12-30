@@ -3,7 +3,8 @@
 //! A snapshot does at once. A client that resumes may instead get the changes
 //! it missed one by one, and nothing marks the last of them. The program
 //! answers a command only after them, so the answer to a harmless one is the
-//! mark. It is asked for only when something needs current settings.
+//! mark. A resumed connection asks for it at once, as entries it missed must
+//! not take the time they came.
 use sheprd_chat_protocol::{ClientMessage, Command, CommandId, EntryId};
 
 #[derive(Debug, Default)]

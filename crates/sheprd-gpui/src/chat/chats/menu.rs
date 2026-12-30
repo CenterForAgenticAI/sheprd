@@ -9,6 +9,8 @@ pub(crate) enum Menu {
     HomeModes,
     /// The agent's older list of session modes.
     Modes,
+    /// What the agent acts as.
+    Role,
     /// The choices of one setting, by id.
     Setting(String),
     /// Every setting the header has no button for.

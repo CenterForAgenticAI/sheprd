@@ -32,6 +32,7 @@ fn host_requests_have_a_stable_wire_form() {
         },
         HostOp::Pr,
         HostOp::PrComments,
+        HostOp::PrDescription,
         HostOp::PrOpen,
         HostOp::Ports,
         HostOp::Unforward { port: 1 },

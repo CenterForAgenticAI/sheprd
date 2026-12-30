@@ -180,8 +180,8 @@ moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "
 # GPUI `view` on the desktop, its SVG export on phones through
 # `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "86b5087e5febcaf08d3cae5201828e53275ad053" }
-moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "86b5087e5febcaf08d3cae5201828e53275ad053" }
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "a27247c0efb8c86b9abf482aef887d49eaf478db" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "a27247c0efb8c86b9abf482aef887d49eaf478db" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
@@ -193,7 +193,7 @@ objc                 = "0.2"
 # The Secret Service client GPUI's Linux platform links, with its async-io backend.
 oo7                  = { default-features = false, features = ["async-std", "native_crypto"], version = "0.6" }
 objc2                = "0.6.4"
-objc2-app-kit        = { default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation", "std"], version = "0.3.2" }
+objc2-app-kit        = { default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace", "block2", "libc", "objc2-core-foundation", "std"], version = "0.3.2" }
 objc2-foundation     = { default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSBundle", "NSData", "NSError", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "block2", "std"], version = "0.3.2" }
 # The WebKit snapshot behind page annotation screenshots and the popups pages
 # open, at the versions wry uses.

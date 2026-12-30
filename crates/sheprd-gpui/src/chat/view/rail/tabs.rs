@@ -26,7 +26,8 @@ const MIN_TAB: f32 = 56.;
 const CLOSE: f32 = 16.;
 
 impl SheprdWindow {
-    /// Context, the agent's tabs, the empty tab, and **+**.
+    /// Context, the branch's pull request, the Board, the agent's tabs, the
+    /// empty tab, and **+**.
     pub(super) fn render_chat_rail_tab_row(
         &self,
         chat: &ChatPane,
@@ -39,9 +40,15 @@ impl SheprdWindow {
         let ui = &chat.rail_state.tabs;
         let pane = chat.target.pane_id.clone();
         let board = self.render_chat_rail_board_chip(chat, cx);
-        // Without a chat left on it, the Board gives way to the Context.
-        let on_context =
-            ui.front == Front::Context || (ui.front == Front::Board && board.is_none());
+        let pull = self.render_rail_description_chip(chat, cx);
+        // Without a chat left on it, the Board gives way to the Context, as
+        // the pull request does without one.
+        let on_context = match ui.front {
+            Front::Context => true,
+            Front::Board => board.is_none(),
+            Front::PullRequest => pull.is_none(),
+            Front::Blank | Front::Tab(_) => false,
+        };
         let context = self
             .rail_tab_chip("chat-rail-tab-context", on_context, cx)
             .child(fl!("chat-rail-context"))
@@ -74,7 +81,14 @@ impl SheprdWindow {
             .then(|| self.render_rail_tab_add(chat, cx).flex_none());
         // The tabs scroll between Context and +, so both stay in reach
         // however narrow the rail is, and follow the one in front.
-        ui.follow(tabs);
+        let lead: Vec<Front> = [
+            pull.is_some().then_some(Front::PullRequest),
+            board.is_some().then_some(Front::Board),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        ui.follow(&lead, tabs);
         let scroller = div()
             .id("chat-rail-tabs-scroll")
             .flex()
@@ -84,6 +98,8 @@ impl SheprdWindow {
             .gap(px(2.))
             .overflow_x_scroll()
             .track_scroll(&ui.scroll)
+            .children(pull)
+            .children(board)
             .children(agent_tabs)
             .children(blank);
         div()
@@ -94,7 +110,6 @@ impl SheprdWindow {
             .gap(px(2.))
             .overflow_hidden()
             .child(context.flex_none())
-            .children(board)
             .child(scroller)
             .children(add)
     }
@@ -153,6 +168,7 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_tab_body(
         &self,
         chat: &ChatPane,
+        width: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let theme = &self.theme;
@@ -169,6 +185,7 @@ impl SheprdWindow {
             Front::Board => self
                 .render_chat_rail_board(chat, cx)
                 .map(IntoElement::into_any_element),
+            Front::PullRequest => self.render_rail_description(chat, width, cx),
             Front::Blank => Some(self.render_rail_blank_body(chat).into_any_element()),
             Front::Tab(id) => {
                 let tab = chat

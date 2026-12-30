@@ -3,7 +3,7 @@
 
 use super::{
     Lead, TabContext, TabFace, TabLayout, TabShape, TabState, close_button, lead_mark, lock_mark,
-    mute_mark, zoom_mark,
+    mute_mark, role_mark, role_width, zoom_mark,
 };
 use crate::{
     config::{FontConfig, Theme},
@@ -60,7 +60,7 @@ impl TabLayout for Classic {
             Lead::Status => indicators.width(font) + DOT_GAP,
             Lead::Icon => ICON + DOT_GAP,
         };
-        let zoom = shape.marks_width();
+        let zoom = shape.marks_width() + role_width(shape, DOT_GAP);
         (pad + mark + title + zoom + gap + CLOSE + PAD_RIGHT + RULE).max(crate::TAB_WIDTH)
     }
 
@@ -112,6 +112,7 @@ impl TabLayout for Classic {
                     .items_center()
                     .gap(px(DOT_GAP))
                     .children(lead_mark(&mark, &probe, ICON, text, cx))
+                    .children(role_mark(&mark, &probe, cx))
                     .child(label)
                     .children(zoom_mark(zoomed, &probe, text, cx))
                     .children(mute_mark(muted, &probe, text, cx))

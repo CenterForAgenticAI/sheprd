@@ -270,9 +270,10 @@ fn the_timeline_shows_every_prompt_and_a_tick_pages_back_to_one(cx: &mut TestApp
     let program = Program::new();
     let mut stream = outlined(&view, &program, None, cx);
     let shown = turns(&view, cx);
-    assert_eq!(shown["entries"][0]["label"], "1/4 · prompt 1");
-    assert_eq!(shown["entries"][0]["summary"], "reply 1");
-    assert_eq!(shown["entries"][3]["label"], "4/4 · newest");
+    assert_eq!(shown["entries"][0]["label"], "1/4");
+    assert_eq!(shown["entries"][0]["summary"], "prompt 1");
+    assert_eq!(shown["entries"][3]["label"], "4/4");
+    assert_eq!(shown["entries"][3]["summary"], "newest");
     assert_eq!(shown["selected"], "100");
 
     // At once: the tick is marked, and the header says it is loading.
@@ -353,12 +354,15 @@ fn the_marker_of_deleted_prompts_counts_them_and_goes_to_the_next_one(cx: &mut T
     };
     let mut stream = outlined(&view, &program, Some(gap), cx);
     let shown = turns(&view, cx);
-    assert_eq!(shown["entries"][0]["label"], "1/10 · prompt 1");
+    assert_eq!(shown["entries"][0]["label"], "1/10");
+    assert_eq!(shown["entries"][0]["summary"], "prompt 1");
     assert_eq!(shown["entries"][1]["id"], "2");
     assert!(shown["entries"][1]["day"].is_string());
     assert!(shown["entries"][1]["summary"].is_string());
-    assert_eq!(shown["entries"][2]["label"], "8/10 · prompt 20");
-    assert_eq!(shown["entries"][4]["label"], "10/10 · newest");
+    assert_eq!(shown["entries"][2]["label"], "8/10");
+    assert_eq!(shown["entries"][2]["summary"], "prompt 20");
+    assert_eq!(shown["entries"][4]["label"], "10/10");
+    assert_eq!(shown["entries"][4]["summary"], "newest");
 
     // Nothing is left to show there: the first prompt after it is.
     click(&view, 2, cx);

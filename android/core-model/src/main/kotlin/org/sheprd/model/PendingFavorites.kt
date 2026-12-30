@@ -171,7 +171,7 @@ data class PendingFavorites<K>(
 fun Home.favoriteState(pane: String): Boolean? {
     for (ws in workspaces) {
         ws.chats.firstOrNull { it.pane == pane }?.let { return it.favorite == true }
-        ws.terminals.firstOrNull { it.agent?.pane == pane }?.let { return it.agent?.favorite == true }
+        ws.terminals.firstNotNullOfOrNull { it.agentFor(pane) }?.let { return it.favorite == true }
     }
     return null
 }
@@ -181,8 +181,11 @@ fun Home.withFavorite(pane: String, favorite: Boolean): Home = copy(
     workspaces = workspaces.map { ws ->
         ws.copy(
             chats = ws.chats.map { c -> if (c.pane == pane) c.copy(favorite = favorite) else c },
-            terminals = ws.terminals.map { t ->
-                if (t.agent?.pane == pane) t.copy(agent = t.agent.copy(favorite = favorite)) else t
+            terminals = ws.terminals.map tab@{ t ->
+                val agent = t.agentFor(pane) ?: return@tab t
+                val updated = agent.copy(favorite = favorite)
+                if (t.agent?.pane == pane) t.copy(agent = updated)
+                else t.copy(panes = t.panes.map { if (it.pane == pane) it.copy(agent = updated) else it })
             },
         )
     },

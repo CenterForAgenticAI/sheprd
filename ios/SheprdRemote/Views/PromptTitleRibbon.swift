@@ -21,6 +21,8 @@ struct PromptTitleRibbon: View {
     /// Whether `title` is the chat's first prompt, which the line under it says.
     var namesFirst = false
     let subtitle: String
+    /// What the agent acts as; nil where roles are off or not kept.
+    var role: RibbonRole? = nil
     /// The latest prompt, whole.
     let prompt: String
     /// The first prompt, whole, unless it is also the latest.
@@ -61,14 +63,19 @@ struct PromptTitleRibbon: View {
     }
 
     private var header: some View {
+        HStack(spacing: 0) {
+            if let role { RibbonRoleBadge(held: role).padding(.leading, 14) }
+            titleButton
+        }
+    }
+
+    private var titleButton: some View {
         Button(action: toggle) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     // Open, the panel's session row says it.
-                    if !caption.isEmpty, !open {
-                        Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    if !open { RibbonSubtitle(held: role, subtitle: caption) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.down")
@@ -76,14 +83,15 @@ struct PromptTitleRibbon: View {
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, role == nil ? 14 : 10)
+            .padding(.trailing, 14)
             .padding(.vertical, 8)
             .frame(minHeight: Tokens.Size.tapTargetIOS)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-prompt-title")
-        .accessibilityLabel(caption.isEmpty ? title : "\(title), \(caption)")
+        .accessibilityLabel(ChatTitleRibbon.sessionLabel(title: title, subtitle: RibbonSubtitle.words(role, caption), fallback: title))
         .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed"))
         .accessibilityHint(open ? "Hides the prompt" : "Shows the whole prompt")
     }
@@ -192,6 +200,7 @@ struct PromptPanelScrim: View {
 struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
+    var role: RibbonRole? = nil
     let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
@@ -199,6 +208,7 @@ struct ChatTitleRibbon: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            if let role { RibbonRoleBadge(held: role) }
             session
             if let favorite {
                 Button(action: toggleFavorite) {
@@ -235,19 +245,14 @@ struct ChatTitleRibbon: View {
         Button(action: openSession) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                RibbonSubtitle(held: role, subtitle: subtitle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-session-title")
-        .accessibilityLabel(Self.sessionLabel(title: title, subtitle: subtitle, fallback: title))
+        .accessibilityLabel(Self.sessionLabel(title: title, subtitle: RibbonSubtitle.words(role, subtitle), fallback: title))
         .disabled(!canOpenSession)
         .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
     }

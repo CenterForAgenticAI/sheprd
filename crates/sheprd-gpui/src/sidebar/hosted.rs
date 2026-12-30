@@ -583,9 +583,9 @@ impl SheprdWindow {
                     .agents
                     .shows_status_text(agent.identity());
                 let host = multi.then_some(endpoint.label.as_str());
-                let unread = agent
-                    .favorite_key()
-                    .is_some_and(|key| self.agent_read.contains(&endpoint.id, &key));
+                let unread = self
+                    .read_agent(index, &agent)
+                    .is_some_and(|agent| self.agent_read.contains(&agent.endpoint, &agent.key));
                 let drafted = self.drafted(index, &agent);
                 let favorite = self.favorite_agent(index, &agent);
                 let recency = match &agent {

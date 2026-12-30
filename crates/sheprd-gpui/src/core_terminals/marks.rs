@@ -22,6 +22,11 @@ pub(crate) struct CoreFace {
 }
 
 impl CoreFace {
+    /// Whether a role's badge leads it too.
+    pub(crate) fn role(&self) -> bool {
+        self.mark.as_ref().and_then(Mark::role).is_some()
+    }
+
     /// What leads the tab's title.
     pub(crate) fn lead(&self) -> Lead {
         self.mark.as_ref().map_or(Lead::Icon, Mark::lead)
@@ -58,6 +63,7 @@ impl SheprdWindow {
             status,
             mark: drawn,
             agent: self.core_agent_icon(&host, active, &panes.terminals()),
+            role: self.core_tab_role(&host, active, &panes.terminals()),
         });
         Some(CoreFace {
             mark,

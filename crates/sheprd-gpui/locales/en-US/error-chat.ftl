@@ -129,6 +129,7 @@ error-chat-rejection-hidden-text = the guest's prompt holds control, invisible, 
 error-chat-rejection-not-creator = only the chat that started that one can message it
 error-chat-rejection-stopped-by-person = the person stopped that chat; it takes no messages until they write to it
 error-chat-rejection-invalid-command = the command is empty, too long, or holds hidden characters
+error-chat-rejection-invalid-role = the role needs a short plain name and instructions of at most 32 KiB
 error-chat-rejection-too-many-commands = too many commands are running; wait for one to end
 error-chat-rejection-other = the program refused the command
 

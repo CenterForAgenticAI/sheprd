@@ -1,5 +1,6 @@
 //! `chat`: list the window's chat panes, or show a chat view or its terminal.
 mod comments;
+mod roles;
 
 use super::{Context, Output, unexpected};
 use crate::{
@@ -117,6 +118,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             }
         }
         ChatCommand::Commands { pane } => ChatOp::Commands { pane },
+        ChatCommand::Role { pane, role } => ChatOp::Role { pane, role },
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
         ChatCommand::Suggestions { pane } => ChatOp::Suggestions { pane },
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
@@ -179,6 +181,9 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             let text: Vec<String> = chats.iter().map(describe).collect();
             Output::data(text.join("\n"), &json)
         }
+        Response::Chat {
+            reply: reply @ Reply::Roles { .. },
+        } => roles::format(&reply),
         Response::Chat {
             reply:
                 Reply::Commands {

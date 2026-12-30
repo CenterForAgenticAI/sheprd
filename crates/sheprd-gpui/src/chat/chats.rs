@@ -18,6 +18,7 @@ mod origin_pull;
 mod remeasure;
 mod reroute;
 mod retry;
+mod role;
 mod room;
 mod schedule;
 mod selected_route;
@@ -535,6 +536,9 @@ impl ChatPane {
         let failed = end.or(polled.end);
         if failed.is_none() && self.session.live() {
             self.note_live(now);
+            // Entries are dated only once what was missed has come, on
+            // every host's chats and not only those on screen.
+            self.caught_up();
             self.syncing = false;
             self.loading_since = None;
             if let Some((at, snapshots)) = self.dialed.take() {

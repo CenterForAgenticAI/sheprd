@@ -4,6 +4,7 @@
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
+    roles::{AgentMark, Badge},
     sidebar::{
         Indicators, Listed,
         agents::status_text,
@@ -289,6 +290,11 @@ impl SheprdWindow {
         } else {
             spoken
         };
+        let role = self.listed_role(index, &agent);
+        let spoken = match role {
+            Some(role) => fl!("role-agent-row", role = role.name.as_str(), row = spoken),
+            None => spoken,
+        };
         let focused = selected && agent.focused();
         let star = self.agent_star(index, &agent, cx);
         let unread = self.unread_dot(index, &agent, cx);
@@ -326,7 +332,11 @@ impl SheprdWindow {
             RowData::Agent(AgentRow {
                 key: format!("agent-{id}"),
                 name,
-                icon,
+                icon: AgentMark {
+                    icon,
+                    role: role.map(Badge::from),
+                },
+                role: role.map(|role| crate::roles::short_name(&role.name)),
                 status: shown,
                 place,
                 pane,

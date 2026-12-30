@@ -13,6 +13,8 @@
 //! the failure already sent to the agent.
 //! `pull-requests-getting-ready` has the agent getting that one and another
 //! ready, and `-folded` the same with the section folded.
+//! `pull-requests-description` reads its description over the chat, and
+//! `pull-requests-tab` in the rail's own tab.
 
 use sheprd_chat_protocol::{
     Entry, EntryId, EntryKind, PullRequest, PullRequestAction, RailAction, RailBadge,
@@ -160,7 +162,13 @@ fn getting_ready() -> RailPanel {
 /// with failed CI and its jobs' steps, one merged, and one a draft; and for
 /// `pull-requests-ci`, the default branch's CI.
 #[cfg(feature = "mockup")]
-pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
+pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str, cx: &mut gpui::App) {
+    seed_description(cx);
+    if case == "pull-requests-tab"
+        && let Some(chat) = view.chats.pane_mut(pane)
+    {
+        chat.rail_state.tabs.front = crate::chat::rail_tabs::Front::PullRequest;
+    }
     if case == "pull-requests-ci" {
         seed_main_ci(&mut view.main_ci);
     }
@@ -182,7 +190,11 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
     ];
     let now = std::time::Instant::now();
     for (number, title, state, draft) in known {
-        let pr = if number == 1455 && case == "pull-requests-ready" {
+        let pr = if number == 1455
+            && matches!(
+                case,
+                "pull-requests-ready" | "pull-requests-description" | "pull-requests-tab"
+            ) {
             crate::pull_request::green_fixture()
         } else if state == State::Open && !draft {
             ci_fixture()
@@ -201,7 +213,10 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
             if case == "pull-requests-auto" {
                 view.rail_merge.seed_preview_auto(pane, &pr);
             }
-            if case != "pull-requests-ready" {
+            if matches!(
+                case,
+                "pull-requests" | "pull-requests-auto" | "pull-requests-ci"
+            ) {
                 pr.review_decision = crate::pull_request::ReviewDecision::ChangesRequested;
                 pr.review_threads_unresolved = 2;
                 view.seed_rail_reviewers(&pr.url);
@@ -252,4 +267,58 @@ fn seed_main_ci(ci: &mut crate::chat::main_ci::MainCi) {
         ],
     );
     ci.seed(MAIN_CHECKOUT, checks);
+}
+
+/// The pull request the previews read the description of.
+#[cfg(feature = "mockup")]
+const DESCRIBED: u64 = 1455;
+
+/// Its description, with two pictures made here: nothing is fetched.
+#[cfg(feature = "mockup")]
+fn seed_description(cx: &mut gpui::App) {
+    use crate::chat::pr_descriptions::Descriptions;
+    // i18n: data
+    const BODY: &str = include_str!("pull_requests/description.md");
+    let url = PullRequest::url_of(REPO, DESCRIBED);
+    Descriptions::seed(&url, BODY, cx);
+    for (name, wide) in [("before", false), ("after", true)] {
+        let src = format!("https://github.com/{REPO}/raw/preview/{name}.png");
+        Descriptions::seed_picture(&url, &src, &screenshot(wide), cx);
+    }
+}
+
+/// Opens the description over the chat, as a click on its title does.
+#[cfg(feature = "mockup")]
+pub(super) fn open(
+    view: &mut crate::SheprdWindow,
+    pane: &str,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<crate::SheprdWindow>,
+) {
+    let url = PullRequest::url_of(REPO, DESCRIBED);
+    view.open_pr_description(pane, &url, window, cx);
+}
+
+/// A drawing of a chat window as PNG, its rail listing pull requests or not.
+#[cfg(feature = "mockup")]
+fn screenshot(rail: bool) -> Vec<u8> {
+    const SIZE: (u32, u32) = (1_200, 720);
+    let ink = |x: u32, y: u32| {
+        let line = |from: u32, to: u32, every: u32| x > from && x < to && y > 60 && y % every < 10;
+        match (x, y) {
+            (_, 0..40) => [224, 226, 232],
+            (0..220, _) if line(24, 180, 34) => [150, 155, 168],
+            (0..220, _) => [238, 239, 243],
+            (900.., _) if rail && line(924, 1_160, 44) => [38, 139, 130],
+            (900.., _) if rail => [244, 245, 248],
+            _ if line(260, if rail { 860 } else { 1_120 }, 40) => [96, 102, 118],
+            _ => [255, 255, 255],
+        }
+    };
+    let pixels = image::RgbImage::from_fn(SIZE.0, SIZE.1, |x, y| image::Rgb(ink(x, y)));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    if let Err(error) = pixels.write_to(&mut bytes, image::ImageFormat::Png) {
+        tracing::warn!(%error, "Cannot draw a preview picture");
+    }
+    bytes.into_inner()
 }
