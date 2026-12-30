@@ -364,7 +364,8 @@ class ReleaseTests(unittest.TestCase):
             "Contents/Helpers/SheprdVM.app/Contents/Info.plist",
             "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS/sheprd-vm-menubar",
             "Contents/Helpers/SheprdVMMenuBar.app/Contents/Info.plist",
-            "Contents/Helpers/SheprdVMMenuBar.app/Contents/Resources/Sheprd.icns",
+            "Contents/Helpers/SheprdVMMenuBar.app/Contents/Resources/SheprdVM.icns",
+            "Contents/Helpers/SheprdVM.app/Contents/Resources/SheprdVM.icns",
             "Contents/Info.plist", "Contents/Resources/Sheprd.icns",
             "Contents/Resources/Assets.car",
             "Contents/Resources/LICENSE-APACHE", "Contents/Resources/NOTICE.md",
@@ -424,6 +425,7 @@ class ReleaseTests(unittest.TestCase):
                      "scripts/release/org.sheprd.Sheprd.desktop",
                      "scripts/release/org.sheprd.SheprdVM.desktop", "assets/macos/Info.plist",
                      "assets/macos/SheprdVM-Info.plist", "assets/macos/SheprdVMMenuBar-Info.plist",
+                     "assets/icons/SheprdVM.icns",
                       "LICENSE", "NOTICE", "assets/icons/LICENSE-octicons",
                       "crates/sheprd-gpui/SOUND-NOTICE.md",
                      "crates/sheprd-protocol/LICENSE-APACHE", "crates/sheprd-protocol/NOTICE.md"]:

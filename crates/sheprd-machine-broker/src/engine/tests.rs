@@ -2,6 +2,8 @@ mod concurrency;
 mod hand_back;
 mod install;
 mod manage;
+#[cfg(unix)]
+pub(crate) mod offline;
 mod rules;
 
 pub(crate) use suite::FakeBackend;

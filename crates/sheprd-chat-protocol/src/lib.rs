@@ -54,6 +54,7 @@ pub mod screen;
 mod settings;
 pub mod sharing;
 pub mod shortcut_hint;
+pub mod space;
 pub mod state_layout;
 pub mod thread;
 pub mod watch;
@@ -108,6 +109,7 @@ pub use role::{
 };
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
+pub use space::{Space, SpaceTitle};
 pub use wire::*;
 pub use worker::{
     AgentClosed, MAX_WORKER_TEXT, StartedChat, StartedWorktree, WorkerMessage, WorkerReport,

@@ -76,6 +76,11 @@ impl SheprdWindow {
                 next: Some(Side::Agent),
                 last: false,
                 update: None,
+                time: crate::chat::text::prompt_time(
+                    chat.session.transcript(),
+                    index,
+                    &chat.session.seen,
+                ),
                 agent: chat.session.agent(),
                 role: None,
                 live: false,

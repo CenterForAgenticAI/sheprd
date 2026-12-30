@@ -453,6 +453,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.context
             .running(crate::context::Running::of(&self.transcript));
         self.context.shared(self.shared());
+        let thread = self.transcript.thread.as_ref();
+        self.context
+            .titled(thread.and_then(|thread| thread.space_title.clone()));
         self.context.rail_tabs(super::rail_tabs::note(
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),

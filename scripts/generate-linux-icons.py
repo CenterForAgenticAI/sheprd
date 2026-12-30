@@ -81,6 +81,28 @@ def ember_artwork(source):
     return ET.tostring(icon, encoding="unicode") + "\n"
 
 
+def vm_artwork(source):
+    """Sheprd VM's tile: the paw on a display, on slate so it is never taken for Sheprd."""
+    icon = ET.fromstring(artwork(source, "tile"))
+    icon.find(f"{SVG}title").text = "Sheprd VM"
+    icon.find(f"{SVG}desc").text = "Orange paw on a computer display, on a slate blue gradient."
+    for stop, color in zip(icon.iter(f"{SVG}stop"), ("#4a6785", "#1f3147"), strict=True):
+        stop.set("stop-color", color)
+    paw = icon.find(f"{SVG}g")
+    icon.remove(paw)
+    # The display is drawn on a 100-unit canvas whose tile spans 10 to 90.
+    display = ET.SubElement(icon, f"{SVG}g", fill="#fff8f0", transform="translate(-48 -48) scale(11.2)")
+    ET.SubElement(display, f"{SVG}path", d="M44 66 H56 L58 75 H42 Z")
+    ET.SubElement(display, f"{SVG}rect", x="35", y="73.5", width="30", height="4", rx="2")
+    ET.SubElement(display, f"{SVG}rect", x="21", y="23", width="58", height="45", rx="6")
+    ET.SubElement(display, f"{SVG}rect", x="25", y="27", width="50", height="37", rx="3", fill="#1b2a3d")
+    paw.set("fill", "#f39a5a")
+    paw.set("transform", "translate(24 19.24) scale(0.52)")
+    display.append(paw)
+    ET.indent(icon, space="  ")
+    return ET.tostring(icon, encoding="unicode") + "\n"
+
+
 def main():
     source = (ASSETS / "sheprd-avatar.svg").read_text()
     variants = {
@@ -97,6 +119,8 @@ def main():
         print(f"Generated assets/icons/{name}")
     (ASSETS / "sheprd-ember.svg").write_text(ember_artwork(source))
     print("Generated assets/icons/sheprd-ember.svg")
+    (ASSETS / "sheprd-vm.svg").write_text(vm_artwork(source))
+    print("Generated assets/icons/sheprd-vm.svg")
 
 
 if __name__ == "__main__":

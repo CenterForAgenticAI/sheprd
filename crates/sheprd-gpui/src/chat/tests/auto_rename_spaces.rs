@@ -437,7 +437,7 @@ fn turning_off_setting_cancels_in_flight_rename(cx: &mut TestAppContext) {
     assert!(seen_cancelled.load(Ordering::Acquire));
 }
 
-fn setup_kept_space_with_core_chat(
+pub(super) fn setup_kept_space_with_core_chat(
     view: &Entity<SheprdWindow>,
     tid: &sheprd_backend::TerminalId,
     endpoint: &str,

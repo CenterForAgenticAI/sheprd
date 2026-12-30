@@ -249,7 +249,8 @@ bundle profile="release" features="":
     # Virtualization refuses a process without the entitlement.
     vm="$app/Contents/Helpers/SheprdVM.app"
     rm -rf "$vm"
-    mkdir -p "$vm/Contents/MacOS"
+    mkdir -p "$vm/Contents/MacOS" "$vm/Contents/Resources"
+    cp assets/icons/SheprdVM.icns "$vm/Contents/Resources/"
     cp target/{{profile}}/sheprd-vm "$vm/Contents/MacOS/sheprd-vm"
     cp assets/macos/SheprdVM-Info.plist "$vm/Contents/Info.plist"
     plutil -replace CFBundleIdentifier -string so.pen.herdr-gpui.dev.vm "$vm/Contents/Info.plist"
@@ -258,7 +259,8 @@ bundle profile="release" features="":
     # reuses Sheprd.app's SheprdVM.app and sheprd-machine-broker.
     menubar="$app/Contents/Helpers/SheprdVMMenuBar.app"
     rm -rf "$menubar"
-    mkdir -p "$menubar/Contents/MacOS"
+    mkdir -p "$menubar/Contents/MacOS" "$menubar/Contents/Resources"
+    cp assets/icons/SheprdVM.icns "$menubar/Contents/Resources/"
     cp target/{{profile}}/sheprd-vm-menubar "$menubar/Contents/MacOS/sheprd-vm-menubar"
     cp assets/macos/SheprdVMMenuBar-Info.plist "$menubar/Contents/Info.plist"
     codesign --force --sign - "$menubar"

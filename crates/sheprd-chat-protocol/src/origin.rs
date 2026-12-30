@@ -37,6 +37,10 @@ pub struct Origin {
     /// none that way, as older clients do (`crate::shortcut_hint`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shortcuts: Vec<crate::ShortcutHint>,
+    /// What the desktop app knows of the name of the chat's space
+    /// ([`crate::space`]). Other clients and older ones omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<crate::Space>,
 }
 
 impl Origin {
@@ -50,6 +54,7 @@ impl Origin {
             spoken: false,
             suggests: false,
             shortcuts: Vec::new(),
+            space: None,
         }
     }
 

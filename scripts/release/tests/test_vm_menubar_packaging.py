@@ -116,7 +116,9 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
             self.assertTrue((app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").is_file())
             self.assertTrue((app / "Contents/Resources/LICENSE").is_file())
             self.assertTrue((app / "Contents/Resources/NOTICE").is_file())
-            self.assertTrue((app / "Contents/Resources/Sheprd.icns").is_file())
+            icon = (ROOT / "assets/icons/SheprdVM.icns").read_bytes()
+            for bundle in (app, app / "Contents/Helpers/SheprdVM.app"):
+                self.assertEqual((bundle / "Contents/Resources/SheprdVM.icns").read_bytes(), icon)
             self.assertEqual((app / "Contents/Resources/MachineAgent.img").read_bytes(), b"disk")
 
             def plist_get(plist_path: Path, key: str) -> str:
