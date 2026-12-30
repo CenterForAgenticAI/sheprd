@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-"""Serialize macOS Actions jobs after acquisition, before their first step.
+"""Serialize a shared machine's Actions jobs before their first step.
 
-Installed as ~/.local/bin/mf-job-slot.py. The hook returns to let the job run,
+Installed as ~/.local/bin/mf-job-slot.py on Macs (macos/install-job-slot.sh)
+and x86_64 Linux VMs (libvirt/mf-runner-scaler). The hook returns to let the job run,
 so its process cannot hold the slot. Runner.Worker lasts through post-job
 cleanup and exits even when a job was cancelled. Track its PID and start time.
 """
@@ -21,8 +22,31 @@ LOCAL = Path(__file__).resolve().parents[1]
 STATE = LOCAL / "state" / "mf-job-slot"
 
 
+def linux_processes():
+    parents = {}
+    workers = {}
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if process.stat().st_uid != os.getuid():
+                continue
+            # The name, in parentheses, may itself hold spaces and parentheses.
+            fields = (process / "stat").read_text(errors="replace").rpartition(")")[2].split()
+            pid = int(process.name)
+            parents[pid] = int(fields[1])
+            exe = os.readlink(process / "exe").removesuffix(" (deleted)")
+        except OSError:  # it ended meanwhile, or is not ours to inspect
+            continue
+        # Runner updates can change bin into bin.<version> during a job.
+        if (exe.endswith("/Runner.Worker")
+                and exe.startswith(str(LOCAL.parent / "actions-runner"))):
+            workers[pid] = fields[19]  # its start, in clock ticks since boot
+    return parents, workers
+
+
 def processes():
     """Read process identity and ancestry without reading command arguments."""
+    if sys.platform == "linux":
+        return linux_processes()
     output = subprocess.check_output(
         ["/bin/ps", "-axww", "-o", "pid=,ppid=,uid=,lstart=,comm="],
         env={"LC_ALL": "C", "TZ": "UTC"}, text=True, errors="replace",
@@ -78,6 +102,17 @@ def enqueue(seed):
 
 
 def wait_for_exit(pid, start):
+    if sys.platform == "linux":
+        try:
+            process = os.pidfd_open(pid)
+        except ProcessLookupError:
+            return
+        try:
+            if processes()[1].get(pid) == start:
+                select.select([process], [], [])
+        finally:
+            os.close(process)
+        return
     # Subscribe before rechecking identity, including the race where the
     # preceding worker exited between reading the queue and registering.
     with closing(select.kqueue()) as events:
@@ -102,10 +137,10 @@ def main():
     live, mine = enqueue(False)
     ahead = live[:next(i for i, entry in enumerate(live) if entry[0] == mine)]
     if ahead:
-        print("Waiting for the preceding Actions job on this Mac.", flush=True)
+        print("Waiting for the preceding Actions job on this machine.", flush=True)
     for worker in ahead:
         wait_for_exit(*worker)
-    print("Acquired the shared Mac build slot.")
+    print("Acquired the shared build slot.")
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ mkdir -p "$HOME/.local/bin" "$state"
 backup=$(mktemp -d "$state/backup.XXXXXXXX")
 echo "Saving the previous hooks in $backup"
 if [[ -e "$gate" ]]; then cp -p "$gate" "$backup/"; fi
-install -m 700 "$here/job-slot.py" "$gate.new"
+install -m 700 "$here/../job-slot.py" "$gate.new"
 mv "$gate.new" "$gate"
 /usr/bin/python3 -IS "$gate" --seed
 for dir in "${dirs[@]}"; do
