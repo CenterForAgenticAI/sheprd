@@ -81,6 +81,7 @@ settings-machines-host-sharing = Share this Mac
 settings-machines-host-sharing-description = Let agents you allow read app windows, or see or control the main display. Nothing is shared until you start it in its own window.
 settings-machines-host-sharing-missing = This copy of Sheprd does not include the app that shares this Mac.
 settings-machines-host-sharing-open = Open…
+settings-machines-host-sharing-opening = Opening…
 settings-machines-external-broker = Local MCP broker service
 settings-machines-external-broker-description = Run sheprd-machine-broker in the background on 127.0.0.1:7475 so external MCP clients can drive VMs. Sheprd.app keeps using direct XPC and never touches VM files on uninstall.
 settings-machines-external-broker-running = Running on { $addr } for external MCP clients. Sheprd.app keeps using direct XPC.

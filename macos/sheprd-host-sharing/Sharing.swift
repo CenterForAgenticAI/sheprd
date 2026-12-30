@@ -86,6 +86,7 @@ final class Sharing: ObservableObject {
         key = nil
     }
     private var issuer = Issuer()
+    private let openedWith = Bundled.stamp(of: Bundled.broker(for: Bundle.main.bundleURL))
     private var process: Process?
     private var lastFrame: (Principal, Geometry)?
     private var cancellation = InputGate()
@@ -239,6 +240,11 @@ final class Sharing: ObservableObject {
 
     func start() {
         guard loaded, revoking.isEmpty, !busy, process == nil, !policy.grants.isEmpty, key == nil, unlocked() else { return }
+        // The broker talks to this app in a private protocol of its release.
+        guard Bundled.stamp(of: Bundled.broker(for: Bundle.main.bundleURL)) == openedWith else {
+            status = "Sheprd was updated. Quit and reopen this app to share."
+            return
+        }
         guard CGPreflightScreenCaptureAccess() else {
             status = "Allow Screen Recording and reopen the app"
             CGRequestScreenCaptureAccess()

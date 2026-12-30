@@ -20,4 +20,19 @@ enum Bundled {
         }
         return places.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
+
+    /// Which file a program is. An update of Sheprd puts another at the same
+    /// path while this app still runs the code it was opened with.
+    struct Stamp: Equatable {
+        let file: Int
+        let modified: Date
+    }
+
+    static func stamp(of program: URL?) -> Stamp? {
+        guard let program,
+              let found = try? FileManager.default.attributesOfItem(atPath: program.path),
+              let file = found[.systemFileNumber] as? Int, let modified = found[.modificationDate] as? Date
+        else { return nil }
+        return Stamp(file: file, modified: modified)
+    }
 }

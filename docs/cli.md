@@ -883,7 +883,9 @@ Virtual machines. Opening it shares nothing yet.
 
 To build it on its own, use Apple silicon with macOS 14 or later and choose a new output path.
 The development build is ad hoc signed. macOS may require fresh permissions
-after a rebuild.
+after a rebuild. It has its own ID, so its permissions and saved keys, in
+`~/Library/Application Support/so.pen.sheprd.host-sharing.dev/`, are separate
+from the installed app's.
 
 ```sh
 cargo build --locked -p sheprd-machine-broker

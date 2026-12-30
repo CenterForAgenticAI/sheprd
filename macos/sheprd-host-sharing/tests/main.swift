@@ -163,6 +163,15 @@ let inside = try program("Sheprd.app/Contents/Helpers/SheprdHostSharing.app/Cont
 precondition(Bundled.broker(for: bundled)?.path == inside.path)
 print("The broker comes from this app or the Sheprd.app that holds it.")
 
+let opened = Bundled.stamp(of: inside)
+precondition(opened != nil && Bundled.stamp(of: inside) == opened)
+let replacement = try program("Update/sheprd-machine-broker")
+try FileManager.default.removeItem(at: inside)
+precondition(Bundled.stamp(of: inside) == nil && Bundled.stamp(of: nil) == nil)
+try FileManager.default.moveItem(at: replacement, to: inside)
+precondition(Bundled.stamp(of: inside) != nil && Bundled.stamp(of: inside) != opened)
+print("A broker replaced by an update is noticed.")
+
 precondition(Bundled.keys(for: "so.pen.sheprd.host-sharing").lastPathComponent == "so.pen.sheprd.host-sharing")
 precondition(Bundled.keys(for: nil) == Bundled.keys(for: "so.pen.sheprd.host-sharing"))
 precondition(Bundled.keys(for: "so.pen.sheprd.host-sharing.dev") != Bundled.keys(for: nil))

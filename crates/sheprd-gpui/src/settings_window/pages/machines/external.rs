@@ -29,6 +29,11 @@ pub(in crate::settings_window) struct ExternalMcpState {
     pub(super) status: ExternalStatus,
     #[cfg(target_os = "macos")]
     pub(super) busy_menubar: bool,
+    #[cfg(target_os = "macos")]
+    pub(super) opening_host_sharing: bool,
+    /// Whether `status` was read yet, so nothing is called missing before.
+    #[cfg(target_os = "macos")]
+    pub(super) probed: bool,
     pub(super) busy_broker: bool,
     pub(super) busy_token: bool,
     #[cfg(target_os = "macos")]
@@ -55,6 +60,10 @@ impl SettingsWindow {
                     return;
                 }
                 this.machines.external.status = status;
+                #[cfg(target_os = "macos")]
+                {
+                    this.machines.external.probed = true;
+                }
                 cx.notify();
             });
         })
