@@ -175,15 +175,16 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # GPUI `view` on the desktop, its SVG export on phones through
 # `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "a27247c0efb8c86b9abf482aef887d49eaf478db" }
-moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "a27247c0efb8c86b9abf482aef887d49eaf478db" }
-# Keep the shared Moonkit crates at one revision. flake.nix uses one source hash.
-moonkit-agents       = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
-moonkit-host         = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
-moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
-moonkit-machine      = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
-moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
-moonkit-voice        = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "0607acfd394a8d6a8408741654961e01d8e26dfa" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "0607acfd394a8d6a8408741654961e01d8e26dfa" }
+# On the branch Moonframe follows, so that both share one copy; Cargo.lock pins
+# the commit, and flake.nix its hash.
+moonkit-agents       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-host         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-luau         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-machine      = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-memory       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-voice        = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
@@ -360,3 +361,8 @@ accesskit_macos = { git = "https://github.com/sheprd-labs/accesskit", rev = "d79
 # which would clash with Herdr's (crates/sheprd-gpui/windows.manifest); this
 # no-op stands in for it. See crates/embed-resource.
 embed-resource = { path = "crates/embed-resource" }
+
+# Moonframe's chats use this repository's own protocol crate from Git: build it
+# from this checkout, so the app holds one copy.
+[patch."https://github.com/penso/herdr-gpui"]
+sheprd-chat-protocol = { path = "crates/sheprd-chat-protocol" }

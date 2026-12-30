@@ -77,11 +77,11 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHashRev = "a27247c0efb8c86b9abf482aef887d49eaf478db";
+          moonframeHashRev = "0607acfd394a8d6a8408741654961e01d8e26dfa";
           moonframeHash =
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
-            "sha256-sg4kCZRDlk59nMhKDSZi+xlISobB88bod0P8rFt9LYM=";
+            "sha256-WYo9RdFlySZbgTgz7xSS8XZOq1pWZw8nVyeEwz52hvM=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -123,8 +123,8 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # Moonkit, pinned in Cargo.toml: change this with its revision.
-            outputHashes."moonkit-luau-0.1.0" = "sha256-GvfoionkU+Qz3o/gejUYsDPiDvchJrTZx5/pc/R+15I=";
+            # Moonkit, pinned in Cargo.lock: change this with its revision.
+            outputHashes."moonkit-luau-0.1.0" = "sha256-tAxWAFiMj++TmFOSlmGaPERuvdSjYCWrjzi5gWzVTYc=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
@@ -141,7 +141,7 @@
               [ -e "$vendorDir/gpui" ] || ln -s "$(basename "$gpui")" "$vendorDir/gpui"
             done
             moonframeRoot="$(dirname "$vendorDir")"
-            for entry in .claude app assets examples patterns rust-toolchain.toml types wit; do
+            for entry in .claude app apps assets examples patterns rust-toolchain.toml types wit; do
               if [ -e "${moonframeSrc}/$entry" ]; then
                 cp -R --no-preserve=mode "${moonframeSrc}/$entry" "$moonframeRoot/$entry"
               fi
