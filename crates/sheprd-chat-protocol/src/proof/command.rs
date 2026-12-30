@@ -7,7 +7,14 @@
 use super::{
     Check, is_prose,
     shell::{self, Part, Then, Write},
+    task, variables,
 };
+
+/// Words of the shell's own grammar, and its built-in commands, that a
+/// command follows.
+pub(super) const KEYWORDS: [&str; 12] = [
+    "!", "{", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while",
+];
 
 /// One thing a command did, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +22,11 @@ pub(super) enum Step {
     Check(Found),
     /// It changed code.
     Edit,
+    /// A check ran within another command, such as a loop or a subshell. How
+    /// it ended is not followed, but it may print how many tests passed.
+    Hidden,
+    /// As `Hidden`, and it may have changed code, by a flag in a variable.
+    HiddenOrEdit,
     /// What follows runs in this folder, when it says which.
     Move(Option<String>),
     /// It may have changed code.
@@ -30,6 +42,9 @@ pub(super) struct Found {
     pub(super) decides: bool,
     /// Whether nothing runs after it, so the command's failure is its own.
     pub(super) last: bool,
+    /// Whether it never prints how many tests passed, so that such a count
+    /// beside it is of another check.
+    pub(super) countless: bool,
     /// What it ran, to tell the same check run again from one of other code.
     pub(super) words: String,
 }
@@ -38,7 +53,7 @@ pub(super) struct Found {
 pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
     let inner = shell::wrapped(script);
     let script = inner.as_deref().unwrap_or(script);
-    let parts = shell::split(script);
+    let parts = variables::filled(script, shell::split(script));
     let pipefail = parts.first().is_some_and(sets_pipefail);
     let mut steps = Vec::new();
     for (index, part) in parts.iter().enumerate() {
@@ -51,7 +66,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
         let words = words(part);
         let sure = part.then != Then::Or && (index == 0 || parts[index - 1].then != Then::Or);
         steps.extend(moves(&words, sure));
-        if let Some(check) = classify(&words) {
+        if let Some(check) = classify(&words).filter(|_| !part.unsure) {
             // After a `||` it may never have run.
             let ran = parts[..index].iter().all(|part| part.then != Then::Or);
             let decides = !cut
@@ -65,6 +80,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
                 check,
                 decides,
                 last: !cut && index + 1 == parts.len(),
+                countless: countless(&words, check),
                 words: words.join(" "),
             }));
             // Its output lands there once it looked at the code.
@@ -77,7 +93,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
             continue;
         }
         if !words.is_empty() {
-            steps.extend(change(&words));
+            steps.extend(change_or_check(&words, part.unsure));
         }
         steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     }
@@ -112,8 +128,8 @@ fn moves(words: &[&str], sure: bool) -> Option<Step> {
     Some(Step::Move(folder.map(str::to_owned)))
 }
 
-/// The words of `part`, a quoted one whole, with its quotes.
-fn words(part: &Part) -> Vec<&str> {
+/// The words of `part`, a quoted one whole, with its quotes when they matter.
+pub(super) fn words(part: &Part) -> Vec<&str> {
     let mut quote = None;
     let mut escaped = false;
     part.text
@@ -132,7 +148,24 @@ fn words(part: &Part) -> Vec<&str> {
             false
         })
         .filter(|word| !word.is_empty())
+        .map(plain)
         .collect()
+}
+
+/// `word` without quotes around it that change nothing, as in `"--fix"`.
+fn plain(word: &str) -> &str {
+    ['\'', '"']
+        .into_iter()
+        .find_map(|quote| word.strip_prefix(quote)?.strip_suffix(quote))
+        .filter(|inner| {
+            // Quoted, `A=1` is a command's name and gives nothing.
+            !inner.is_empty()
+                && !assigns(inner)
+                && inner
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "%+,-./:=@_".contains(c))
+        })
+        .unwrap_or(word)
 }
 
 /// `set -o pipefail`, or flags that end in `o` such as `set -euo pipefail`.
@@ -152,8 +185,8 @@ fn changes(part: &Part) -> Vec<Step> {
         steps.push(Step::Unknown);
     }
     let words = words(part);
-    if !words.is_empty() && classify(&words).is_none() {
-        steps.extend(change(&words));
+    if !words.is_empty() {
+        steps.extend(change_or_check(&words, part.unsure));
     }
     steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     steps
@@ -165,35 +198,54 @@ fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-fn unquoted(word: &str) -> &str {
+pub(super) fn unquoted(word: &str) -> &str {
     word.trim_matches(['\'', '"'])
 }
 
 /// `NAME=value` ahead of a command.
-fn assigns(word: &str) -> bool {
+pub(super) fn assigns(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     })
 }
 
-/// What `words` checks, looking through what only wraps the command.
-fn classify(words: &[&str]) -> Option<Check> {
+/// The command in `words`, past what only wraps it.
+fn unwrapped<'a, 'w>(words: &'a [&'w str]) -> Option<&'a [&'w str]> {
     let (first, rest) = words.split_first()?;
     // An assignment ahead of the command, as in `RUST_LOG=debug cargo test`.
     if assigns(first) {
-        return classify(rest);
+        return unwrapped(rest);
     }
-    let program = program(first);
-    match program {
-        "time" | "nice" | "command" | "exec" | "npx" | "bunx" | "env" => return classify(rest),
-        "timeout" | "gtimeout" => return classify(timed(rest)),
+    match program(first) {
+        "time" | "nice" | "command" | "exec" | "npx" | "bunx" | "env" => unwrapped(rest),
+        "timeout" | "gtimeout" => unwrapped(timed(rest)),
         // `sheprd chat rail run --name Tests -- cargo test`
         "sheprd" | "herdr-gpui" => {
             let at = rest.iter().position(|word| *word == "--")?;
-            return classify(&rest[at + 1..]);
+            unwrapped(&rest[at + 1..])
         }
-        _ => {}
+        _ => Some(words),
     }
+}
+
+/// Whether the `check` in `words` never prints a count of passed tests. A
+/// repository's own task, whatever its name, may run some.
+fn countless(words: &[&str], check: Check) -> bool {
+    matches!(check, Check::Build | Check::Lint)
+        && unwrapped(words)
+            .and_then(<[_]>::first)
+            .is_some_and(|first| {
+                matches!(
+                    program(first),
+                    "cargo" | "eslint" | "oxlint" | "rustfmt" | "tsc" | "tsrs"
+                )
+            })
+}
+
+/// What `words` checks, looking through what only wraps the command.
+fn classify(words: &[&str]) -> Option<Check> {
+    let (first, rest) = unwrapped(words)?.split_first()?;
+    let program = program(first);
     if rest.iter().any(|word| checks_nothing(unquoted(word))) {
         return None;
     }
@@ -203,7 +255,7 @@ fn classify(words: &[&str]) -> Option<Check> {
                 Some((toolchain, rest)) if toolchain.starts_with('+') => rest,
                 _ => rest,
             };
-            match *rest.first()? {
+            match unquoted(rest.first()?) {
                 "nextest" if rest.get(1) != Some(&"run") => None,
                 // Compiles the tests without running them.
                 "test" | "nextest" | "t" if rest.contains(&"--no-run") => Some(Check::Build),
@@ -214,26 +266,13 @@ fn classify(words: &[&str]) -> Option<Check> {
                 _ => None,
             }
         }
-        "just" | "make" | "npm" | "pnpm" | "yarn" | "bun" => {
-            if rest.iter().any(|word| matches!(*word, "-n" | "--dry-run")) {
-                return None;
-            }
-            let names = || {
-                rest.iter()
-                    .filter(|word| !word.starts_with('-') && **word != "run")
-            };
-            if names().any(|word| rewrites(word)) {
-                return None;
-            }
-            names().find_map(|word| task(word))
-        }
+        "just" | "make" | "npm" | "pnpm" | "yarn" | "bun" => task::checked(program, rest),
         "gradle" | "gradlew" => gradle(rest),
         "go" | "swift" | "deno" | "dotnet" | "mix" | "mvn" => {
             if rest.get(1) == Some(&"list") {
                 return None;
             }
-            let task = rest.first()?;
-            match *task {
+            match unquoted(rest.first()?) {
                 // `go test -c` only compiles them.
                 "test" if program == "go" && rest.contains(&"-c") => Some(Check::Build),
                 "test" => Some(Check::Tests),
@@ -257,7 +296,38 @@ fn classify(words: &[&str]) -> Option<Check> {
         "eslint" | "ruff" | "biome" | "clippy-driver" | "swiftlint" | "shellcheck" => {
             Some(Check::Lint)
         }
-        "tsc" | "mypy" | "pyright" => Some(Check::Build),
+        "oxlint" => {
+            let other = rest.iter().any(|word| {
+                let word = unquoted(word);
+                word.starts_with("--fix")
+                    || word.starts_with("--debug")
+                    || matches!(word, "--lsp" | "--print-config" | "--rules" | "-V")
+            });
+            (!other).then_some(Check::Lint)
+        }
+        // They read their flags in any case.
+        "tsc" | "tsrs" => {
+            let any = |flags: &[&str]| {
+                rest.iter().any(|word| {
+                    flags
+                        .iter()
+                        .any(|flag| unquoted(word).eq_ignore_ascii_case(flag))
+                })
+            };
+            // Only the first word asks for a build.
+            let builds = rest.first().is_some_and(|word| {
+                ["-b", "--build"]
+                    .iter()
+                    .any(|flag| unquoted(word).eq_ignore_ascii_case(flag))
+            });
+            let other = any(&["--clean", "--dry", "--listFilesOnly", "--showConfig"])
+                // `--dry` in a build, and `--declaration` elsewhere.
+                || builds && any(&["-d"])
+                // `--verbose` in a build, and `--version` elsewhere.
+                || !builds && any(&["-v"]);
+            (!other).then_some(Check::Build)
+        }
+        "mypy" | "pyright" => Some(Check::Build),
         _ => None,
     }
 }
@@ -366,53 +436,27 @@ fn checks_nothing(flag: &str) -> bool {
     )
 }
 
-/// What a repository's own task checks, by its name.
-fn task(name: &str) -> Option<Check> {
-    let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
-    if has("test") || has("tests") {
-        return Some(Check::Tests);
-    }
-    if has("lint") || has("clippy") {
-        return Some(Check::Lint);
-    }
-    if has("typecheck") || has("build") {
-        return Some(Check::Build);
-    }
-    (has("ci") || has("check") || has("verify")).then_some(Check::Checks)
-}
-
-/// Whether a repository's own task changes code, by its name.
-fn rewrites(name: &str) -> bool {
-    let has = |word: &str| name.split([':', '-', '_', '.']).any(|part| part == word);
-    has("bless")
-        || has("fix")
-        || has("generate")
-        || has("update")
-        || has("write")
-        || ((has("fmt") || has("format")) && !has("check"))
-}
-
 /// What a command that checks nothing may have changed.
-fn change(words: &[&str]) -> Option<Step> {
+fn change(words: &[&str], unsure_words: bool) -> Option<Step> {
     let (first, rest) = words.split_first()?;
     if assigns(first) {
-        return change(rest);
+        return change(rest, unsure_words);
     }
     let any = |flags: &[&str]| rest.iter().any(|word| flags.contains(word));
     let program = program(first);
     match program {
         // What only wraps a command, or a part of the shell's own grammar.
         "time" | "builtin" | "command" | "exec" | "npx" | "env" | "if" | "then" | "else"
-        | "elif" | "do" | "while" | "until" | "!" | "{" => change_or_check(rest),
+        | "elif" | "do" | "while" | "until" | "!" | "{" => change_or_check(rest, unsure_words),
         "sheprd" | "herdr-gpui" => {
             let at = rest.iter().position(|word| *word == "--")?;
-            change_or_check(&rest[at + 1..])
+            change_or_check(&rest[at + 1..], unsure_words)
         }
         "timeout" | "gtimeout" => match timed(rest) {
             [] => Some(Step::Unknown),
-            timed => change_or_check(timed),
+            timed => change_or_check(timed, unsure_words),
         },
-        "xargs" => change_or_check(rest),
+        "xargs" => change_or_check(rest, unsure_words),
         "()" | "}" | "fi" | "done" | "for" | ":" | "[" | "[[" | "basename" | "break" | "cat"
         | "cd" | "cmp" | "continue" | "cut" | "date" | "df" | "diff" | "dirname" | "du"
         | "echo" | "egrep" | "exit" | "export" | "false" | "file" | "grep" | "head"
@@ -441,6 +485,7 @@ fn change(words: &[&str]) -> Option<Step> {
         "sed" | "perl" if in_place(rest) => Some(Step::Edit),
         "sed" => None,
         "patch" => Some(Step::Edit),
+        "mktemp" => (!makes_scratch(words)).then_some(Step::Unknown),
         "tee" => rest
             .iter()
             .filter(|word| !word.starts_with('-'))
@@ -472,16 +517,36 @@ fn change(words: &[&str]) -> Option<Step> {
     }
 }
 
+/// Whether `words` only make a new file or folder where scratch ones go.
+pub(super) fn makes_scratch(words: &[&str]) -> bool {
+    let Some((&"mktemp", rest)) = words.split_first() else {
+        return false;
+    };
+    let rest = match rest {
+        ["-d" | "-q", rest @ ..] => rest,
+        rest => rest,
+    };
+    match rest {
+        [] => true,
+        ["-t", name] => !name.contains(['/', '$', '`']),
+        [path] => is_scratch(unquoted(path)),
+        _ => false,
+    }
+}
+
 fn unsure(_: Step) -> Step {
     Step::Unknown
 }
 
-/// What a wrapped command changes; a check changes nothing.
-fn change_or_check(words: &[&str]) -> Option<Step> {
-    if classify(words).is_some() {
-        return None;
+/// What a wrapped command changes. A check changes nothing, but one that may
+/// print how many tests passed is told of.
+fn change_or_check(words: &[&str], unsure: bool) -> Option<Step> {
+    match classify(words) {
+        Some(check) if countless(words, check) => unsure.then_some(Step::Unknown),
+        Some(_) if unsure => Some(Step::HiddenOrEdit),
+        Some(_) => Some(Step::Hidden),
+        None => change(words, unsure),
     }
-    change(words)
 }
 
 /// Whether `sed` or `perl` was told to edit its files.
@@ -540,11 +605,9 @@ fn is_report(write: &Write) -> bool {
         })
 }
 
-/// What writing to `path` changes: nothing for prose, logs, and scratch
-/// files, and there is no saying where a variable points.
-fn written(path: &str) -> Option<Step> {
-    let path = unquoted(path);
-    let scratch = !path.contains("..")
+/// Whether `path` is in a folder for scratch files.
+fn is_scratch(path: &str) -> bool {
+    !path.contains("..")
         && [
             "/dev/",
             "/tmp/",
@@ -554,8 +617,14 @@ fn written(path: &str) -> Option<Step> {
             "${TMPDIR}/",
         ]
         .iter()
-        .any(|folder| path.starts_with(folder));
-    if scratch || is_prose(path) || path.ends_with(".log") {
+        .any(|folder| path.starts_with(folder))
+}
+
+/// What writing to `path` changes: nothing for prose, logs, and scratch
+/// files, and there is no saying where a variable points.
+fn written(path: &str) -> Option<Step> {
+    let path = unquoted(path);
+    if is_scratch(path) || is_prose(path) || path.ends_with(".log") {
         return None;
     }
     Some(if path.contains('$') || path.is_empty() {
