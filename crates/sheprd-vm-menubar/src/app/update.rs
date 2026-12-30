@@ -5,7 +5,7 @@ use super::{
     Running,
     settings_page::setting,
     sheets::Sheet,
-    shell::AppView,
+    shell::{AppView, Page},
     theme::{CARD_RADIUS, Palette},
     widgets::{Weight, button, icon, section, tip},
     windows,
@@ -50,7 +50,7 @@ struct Line {
 enum Press {
     /// Open the sheet.
     Ask,
-    /// Start over after a failure.
+    /// Start over after a failure, from the sheet or by looking again.
     Retry,
     Stop,
     Dismiss,
@@ -66,7 +66,11 @@ fn line(status: &Status) -> Option<Line> {
         press,
     };
     Some(match status {
-        Status::Bundled | Status::Off(_) | Status::Checking | Status::Current => return None,
+        Status::Bundled
+        | Status::Off(_)
+        | Status::Checking
+        | Status::Unchecked(_)
+        | Status::Current => return None,
         Status::ReadOnly => plain(
             "Move to Applications",
             "Sheprd VM cannot update itself from here.".to_owned(),
@@ -156,6 +160,22 @@ impl AppView {
         }
     }
 
+    /// Restarting needs a yes in the sheet each time: agents may have begun
+    /// something since. Without an offer to show there, looks for one.
+    fn retry_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let offered = cx
+            .try_global::<Running>()
+            .is_some_and(|running| running.updates.offer().is_some());
+        if !offered {
+            self.with_updates(Updates::check, cx);
+        } else if matches!(self.page, Page::Settings(_)) {
+            // The sheet belongs to the main window.
+            cx.defer(windows::open_update);
+        } else {
+            self.ask_update(window, cx);
+        }
+    }
+
     /// Opens the sheet in the main window, as it opens.
     pub(super) fn arrive_at_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_update(cx);
@@ -208,7 +228,7 @@ impl AppView {
                     button("update-press", None, label, Weight::Plain, true, colors).on_click(
                         cx.listener(move |view, _: &ClickEvent, window, cx| match press {
                             Press::Ask => view.ask_update(window, cx),
-                            Press::Retry => view.start_update(cx),
+                            Press::Retry => view.retry_update(window, cx),
                             Press::Stop => view.with_updates(Updates::stop, cx),
                             Press::Dismiss => view.with_updates(Updates::dismiss, cx),
                         }),
@@ -332,6 +352,10 @@ impl AppView {
                 (!asked).then_some(("Update…", Some(Press::Ask))),
             ),
             Status::Installing => ("Installing the update…".to_owned(), None),
+            Status::Unchecked(reason) => (
+                format!("Could not look for updates. {reason}"),
+                Some(("Try again", None)),
+            ),
             Status::Failed(reason) => (
                 format!("The last update failed. {reason}"),
                 Some(("Try again", Some(Press::Retry))),
@@ -340,11 +364,11 @@ impl AppView {
         };
         let control = div().children(press.map(|(label, press)| {
             button("update-setting", None, label, Weight::Plain, true, colors).on_click(
-                cx.listener(move |view, _: &ClickEvent, _, cx| match press {
+                cx.listener(move |view, _: &ClickEvent, window, cx| match press {
                     // The sheet belongs to the main window.
                     Some(Press::Ask) => cx.defer(windows::open_update),
                     Some(Press::Stop) => view.with_updates(Updates::stop, cx),
-                    Some(Press::Retry) => view.start_update(cx),
+                    Some(Press::Retry) => view.retry_update(window, cx),
                     Some(Press::Dismiss) => view.with_updates(Updates::dismiss, cx),
                     None => view.with_updates(Updates::check, cx),
                 }),

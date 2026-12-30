@@ -13,6 +13,7 @@ fn nothing_shows_while_there_is_nothing_to_do() {
         Status::Bundled,
         Status::Off("why".into()),
         Status::Checking,
+        Status::Unchecked("why".into()),
         Status::Current,
     ] {
         assert!(line(&status).is_none(), "{status:?}");

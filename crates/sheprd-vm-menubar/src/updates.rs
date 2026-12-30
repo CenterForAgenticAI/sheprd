@@ -59,6 +59,9 @@ pub enum Status {
     },
     Installing,
     Failed(String),
+    /// Could not look for updates, and why. Nothing was on offer, so this is
+    /// no news: an app that starts offline is not one that failed.
+    Unchecked(String),
     /// The restart before this one brought this version.
     Updated,
 }
@@ -217,7 +220,14 @@ impl Updates {
             | State::Restart { .. }
             | State::Restarting
             | State::Homebrew { .. } => Status::Installing,
-            State::Error(failure) => Status::Failed(sentence(&failure.to_string())),
+            State::Error(failure) => {
+                let reason = sentence(&failure.to_string());
+                if inner.offer.is_some() {
+                    Status::Failed(reason)
+                } else {
+                    Status::Unchecked(reason)
+                }
+            }
         }
     }
 
@@ -232,7 +242,8 @@ impl Updates {
         inner.updater.check();
     }
 
-    /// Updates now, as the person asked. After a failure it starts over.
+    /// Updates now, as the person asked in the sheet, which says what that
+    /// costs. After a failure it starts over.
     pub fn update(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.asked = true;
