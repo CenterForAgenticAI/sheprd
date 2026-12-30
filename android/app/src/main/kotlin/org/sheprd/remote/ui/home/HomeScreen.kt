@@ -838,7 +838,7 @@ fun HomeScreen(
                                         onClick = { expandedCallers = if (caller in expandedCallers) expandedCallers - caller else expandedCallers + caller },
                                         shape = position.shape,
                                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                        modifier = Modifier.animateItem().padding(bottom = position.gap),
+                                        modifier = Modifier.animateItem().agentDivider(position),
                                     )
                                 }
                                 val row = (entry as? HomeEntry.Row)?.row ?: return@itemsIndexed

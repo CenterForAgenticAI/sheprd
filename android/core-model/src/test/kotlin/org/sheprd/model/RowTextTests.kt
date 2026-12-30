@@ -1,7 +1,9 @@
 package org.sheprd.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RowTextTests {
@@ -217,6 +219,16 @@ class RowTextTests {
 
         val hidden = RowText.placeParts("Studio", workspace(label = "ship"), showsWorkspace = false, showsComputer = false)
         assertEquals(emptyList<PlacePart>(), hidden)
+    }
+
+    @Test
+    fun agentRowsOmitGeneratedWorktreesButKeepNamedSpacesAndMainCheckouts() {
+        val generated = workspace("worktree-pale-arch-4153")
+        val tree = Home.Worktree("repo", "pale-arch-4153", linked = true)
+        assertFalse(RowText.showsWorktree(generated))
+        assertFalse(RowText.showsWorktree(workspace("repo/pale-arch-4ab3").copy(worktree = tree)))
+        assertTrue(RowText.showsWorktree(generated.copy(worktree = tree.copy(linked = false))))
+        assertTrue(RowText.showsWorktree(workspace("Review pale-arch-4153")))
     }
 
     @Test

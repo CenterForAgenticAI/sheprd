@@ -51,8 +51,8 @@ internal enum class RowEdge(val radius: Dp) {
     /** The end of a group. */
     OUTER(20.dp),
 
-    /** Another row of the group, across a hairline gap. */
-    NEAR(4.dp),
+    /** Two agents in the same group share a flat edge with an inset divider. */
+    DIVIDER(0.dp),
 
     /** A caller and its lines, which are one card. */
     JOINED(0.dp),
@@ -61,9 +61,6 @@ internal enum class RowEdge(val radius: Dp) {
 internal data class GroupRowShape(val top: RowEdge, val bottom: RowEdge) {
     val shape: RoundedCornerShape
         get() = RoundedCornerShape(topStart = top.radius, topEnd = top.radius, bottomStart = bottom.radius, bottomEnd = bottom.radius)
-
-    /** The room under the card. */
-    val gap: Dp get() = if (bottom == RowEdge.NEAR) 2.dp else 0.dp
 }
 
 internal fun groupRowShape(entries: List<HomeEntry>, index: Int) =
@@ -72,7 +69,7 @@ internal fun groupRowShape(entries: List<HomeEntry>, index: Int) =
 private fun edge(above: HomeEntry?, below: HomeEntry?): RowEdge = when {
     above == null || below == null || above.isQuestion || below.isQuestion -> RowEdge.OUTER
     below !is HomeEntry.Row -> RowEdge.JOINED
-    else -> RowEdge.NEAR
+    else -> RowEdge.DIVIDER
 }
 
 /** A question's card stands apart from the group. */

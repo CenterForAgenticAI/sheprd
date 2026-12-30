@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.home
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.sheprd.model.AgentSort
@@ -25,11 +26,19 @@ class HomeEntriesTests {
             listOf(
                 GroupRowShape(RowEdge.OUTER, RowEdge.JOINED),
                 GroupRowShape(RowEdge.JOINED, RowEdge.JOINED),
-                GroupRowShape(RowEdge.JOINED, RowEdge.NEAR),
-                GroupRowShape(RowEdge.NEAR, RowEdge.OUTER),
+                GroupRowShape(RowEdge.JOINED, RowEdge.DIVIDER),
+                GroupRowShape(RowEdge.DIVIDER, RowEdge.OUTER),
             ),
             entries.indices.map { groupRowShape(entries, it) },
         )
+    }
+
+    @Test
+    fun `a folded group has a flat divider only after the fold`() {
+        val entries = homeEntries(listOf(caller(5), next))
+        val edges = entries.indices.map { groupRowShape(entries, it).bottom }
+        assertEquals(listOf(entries.lastIndex - 1), entries.indices.filter { edges[it] == RowEdge.DIVIDER })
+        assertEquals(0.dp, RowEdge.DIVIDER.radius)
     }
 
     @Test

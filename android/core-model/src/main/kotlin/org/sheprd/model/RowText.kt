@@ -143,6 +143,12 @@ object RowText {
         return PlaceVisibility(showsWorkspace = showsWorkspace, showsComputer = showsComputer)
     }
 
+    private val generatedWorktree = Regex("(?:worktree-)?[a-z]+-[a-z]+-[0-9a-f]{4}")
+
+    /** Home hides generated worktree names, but a main checkout can have the same name. */
+    fun showsWorktree(workspace: Home.Workspace): Boolean =
+        workspace.worktree?.linked == false || !generatedWorktree.matches(workspace.label.substringAfterLast('/'))
+
     /** Worktree and host parts for a row's metadata footer (empty when hidden). */
     fun placeParts(
         computerName: String,

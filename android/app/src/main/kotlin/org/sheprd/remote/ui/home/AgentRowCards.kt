@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -120,6 +122,19 @@ internal fun AgentSectionHeader(
     }
 }
 
+/** Keep the hairline fixed while the card slides to reveal its actions. */
+@Composable
+internal fun Modifier.agentDivider(position: GroupRowShape): Modifier {
+    if (position.bottom != RowEdge.DIVIDER) return this
+    val color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    return drawWithContent {
+        drawContent()
+        val inset = Tokens.Space.xl.toPx()
+        val y = size.height - 0.5f
+        drawLine(color, Offset(inset, y), Offset(size.width - inset, y))
+    }
+}
+
 @Composable
 internal fun ChatListCard(
     item: ChatItem,
@@ -145,7 +160,7 @@ internal fun ChatListCard(
         leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
         trailing = trailingSwipeActions(HomeRow.Chat(item).closeRequest, onAskClose),
         shape = shape,
-        modifier = Modifier.padding(bottom = position.gap),
+        modifier = Modifier.agentDivider(position),
     ) { actionsModifier ->
         ChatAgentRow(
             item = item,
@@ -193,7 +208,7 @@ internal fun AgentTerminalCard(
         leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
         trailing = trailingSwipeActions(HomeRow.AgentTerminal(item).closeRequest, onAskClose),
         shape = shape,
-        modifier = Modifier.padding(bottom = position.gap),
+        modifier = Modifier.agentDivider(position),
     ) { actionsModifier ->
         TerminalAgentRow(
             item = item,
@@ -237,7 +252,7 @@ internal fun WorkerCard(
         leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
         trailing = trailingSwipeActions(HomeRow.Chat(item).closeRequest, onAskClose),
         shape = shape,
-        modifier = Modifier.padding(bottom = position.gap),
+        modifier = Modifier.agentDivider(position),
     ) { actionsModifier ->
         var menuOpen by remember(item.key) { mutableStateOf(false) }
         Box {
