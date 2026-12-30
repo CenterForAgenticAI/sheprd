@@ -4,6 +4,9 @@
 use super::release::Format;
 use std::{path::Path, time::Duration};
 
+pub(crate) const MINUTE: Duration = Duration::from_secs(60);
+pub(crate) const HOUR: Duration = Duration::from_secs(60 * 60);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Product {
     #[default]
@@ -76,11 +79,10 @@ impl Product {
     /// Sheprd VM is released with nearly every change to it, often several
     /// times a day, so a daily look is as often as anyone wants to hear of it.
     pub(crate) fn check_interval(self) -> Duration {
-        const HOUR: u64 = 60 * 60;
-        Duration::from_secs(match self {
+        match self {
             Self::Sheprd => HOUR,
-            Self::Vm => 24 * HOUR,
-        })
+            Self::Vm => HOUR * 24,
+        }
     }
 }
 

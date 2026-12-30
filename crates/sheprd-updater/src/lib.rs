@@ -13,6 +13,7 @@ mod product;
 mod progress;
 mod quota;
 mod reason;
+mod schedule;
 pub use authorize::Credential;
 pub use channel::UpdateChannel;
 pub use error::{Error, Result};
@@ -60,7 +61,6 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
-    time::Instant,
 };
 
 /// The macOS bundle identifier, also the Windows AppUserModelID. The Homebrew
@@ -239,7 +239,9 @@ pub struct Updater {
     restart: Option<RestartGuard>,
     relaunched: bool,
     committed: bool,
-    next_check: Instant,
+    next_check: schedule::Schedule,
+    /// What the state is about.
+    last: Option<Operation>,
     auto_update: bool,
     channel: UpdateChannel,
     /// The channel of the last queued check, which produced any current offer.
@@ -262,7 +264,8 @@ impl Default for Updater {
             restart: None,
             relaunched: false,
             committed: false,
-            next_check: Instant::now() + Product::Sheprd.check_interval(),
+            next_check: schedule::Schedule::new(Product::Sheprd),
+            last: None,
             auto_update: false,
             channel: UpdateChannel::default(),
             checked: UpdateChannel::default(),
@@ -294,6 +297,7 @@ impl Updater {
     fn start_for(product: Product, channel: UpdateChannel) -> Self {
         let mut updater = Self::default();
         updater.product = product;
+        updater.next_check = schedule::Schedule::new(product);
         updater.channel = channel;
         if cfg!(feature = "mas") {
             updater.state = State::Disabled(Disabled::AppStore);
@@ -350,7 +354,7 @@ impl Updater {
         }
         self.channel = channel;
         if self.commands.is_some() {
-            self.next_check = Instant::now();
+            self.next_check.hurry();
         }
     }
 
@@ -404,7 +408,8 @@ impl Updater {
             Ok(()) => {
                 self.generation = generation;
                 self.state = state;
-                self.next_check = Instant::now() + self.product.check_interval();
+                self.last = Some(operation);
+                self.next_check.restart();
                 if let Operation::Check(channel) = operation {
                     self.checked = channel;
                 }
@@ -521,7 +526,7 @@ impl Updater {
     pub fn poll(&mut self) -> bool {
         self.authorizer.expire();
         // Scheduling shares the UI-side generation/cancellation path with manual checks.
-        let scheduled = if self.commands.is_some() && Instant::now() >= self.next_check {
+        let scheduled = if self.commands.is_some() && self.next_check.due() {
             let before = self.state.clone();
             self.check();
             before != self.state
@@ -546,6 +551,13 @@ impl Updater {
                 State::Current => self.latest_version = Some(APP_VERSION.into()),
                 _ => (),
             }
+            if matches!(self.last, Some(Operation::Check(_))) {
+                match &self.state {
+                    State::Error(error) => self.next_check.failed(error),
+                    State::Checking => (),
+                    _ => self.next_check.succeeded(),
+                }
+            }
             self.restart = message.restart;
             self.relaunched |= message.relaunched;
         }
@@ -557,6 +569,12 @@ impl Updater {
     /// [`Self::commit_restart`] must announce as the last thing before.
     pub fn restart_ready(&self) -> bool {
         self.restart.is_some()
+    }
+
+    /// Whether the error it shows is about looking for a release, not about
+    /// getting one or putting it in place.
+    pub fn check_failed(&self) -> bool {
+        matches!(self.state, State::Error(_)) && matches!(self.last, Some(Operation::Check(_)))
     }
 
     /// Whether canceling now would stop the operation under way.
