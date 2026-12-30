@@ -136,7 +136,7 @@ impl<R: FnMut(Update)> Session<R> {
                     .map(|choice| (option.id.clone(), choice.id.clone()))
             })
         {
-            return self.set_option(option_id, &OptionValue::Choice { id: choice_id });
+            return self.pick_option(option_id, &OptionValue::Choice { id: choice_id });
         }
         if !self.ready
             && self.transcript.status == Status::Starting
@@ -385,6 +385,8 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.idle_sleep = self.transcript.idle_sleep;
         transcript.runs_commands = self.transcript.runs_commands;
         transcript.named_model = named;
+        // The role is the person's choice, whichever agent acts in it.
+        transcript.roles = self.transcript.roles.take();
         self.inbox = super::inbox::Local::default();
         transcript.inbox = Some(
             self.transcript
@@ -434,9 +436,11 @@ impl<R: FnMut(Update)> Session<R> {
         super::picks::show_named(&mut transcript);
         self.transcript = transcript;
         self.projector = self.projector.restart();
-        // Settings carried into the chat were for the agent it started with.
+        // A restart can resume on the role's temporary model. Only a
+        // different agent should forget which model the role chose.
         if !restart {
             self.config.settings = None;
+            self.picks.role_model = None;
         }
 
         self.replace_snapshot();

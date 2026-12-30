@@ -534,6 +534,9 @@ public struct Home: Codable, Hashable, Sendable {
         /// What the chat's agent said of where it stands when the person
         /// asked; absent until then, and from older computers.
         public var rowSummary: RowSummary? = nil
+        /// What the agent acts as now; absent when nothing, and from older
+        /// computers.
+        public var role: AgentRole? = nil
         public var turnStartedMs: UInt64?
         /// When the latest turn ended; absent from older computers.
         public var lastTurnEndedMs: UInt64?
@@ -548,7 +551,7 @@ public struct Home: Codable, Hashable, Sendable {
         public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, standing, question, questions, running, inbox, epoch, update
+            case connected, status, standing, question, questions, running, inbox, epoch, update, role
             case threadID = "thread_id"
             case lastText = "last_text"
             case firstPrompt = "first_prompt"

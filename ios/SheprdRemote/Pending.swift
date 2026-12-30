@@ -135,6 +135,7 @@ extension Expected {
         case .unqueue: "Removing a queued prompt"
         case .agent: "Switching agent"
         case .restart: "Restarting the agent"
+        case .role: "Switching role"
         }
     }
 }

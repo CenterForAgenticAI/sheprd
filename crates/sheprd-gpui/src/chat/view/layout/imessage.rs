@@ -221,7 +221,9 @@ impl ChatLayout for IMessage {
             .flex_col()
             .rounded(px(18.))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 22)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 22))))
             .children(parts.chips)
             .child(
                 div()

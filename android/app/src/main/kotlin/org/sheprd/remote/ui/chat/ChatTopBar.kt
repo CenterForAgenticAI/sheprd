@@ -81,6 +81,7 @@ internal fun ChatTopBar(
     onOpenSession: (() -> Unit)? = null,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    role: RibbonRole? = null,
     overflowActions: List<ChatBarAction> = emptyList(),
     pinnedActionCount: Int = 0,
     belowBar: @Composable () -> Unit = {},
@@ -195,6 +196,7 @@ internal fun ChatTopBar(
                             subtitle = subtitle,
                             answering = answering,
                             running = running,
+                            role = role,
                         )
                     } else {
                         ChatTitleRibbon(
@@ -205,6 +207,7 @@ internal fun ChatTopBar(
                             onOpenSession = onOpenSession,
                             isFavorite = isFavorite,
                             onToggleFavorite = onToggleFavorite,
+                            role = role,
                         )
                     }
                 }

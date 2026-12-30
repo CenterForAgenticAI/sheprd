@@ -95,6 +95,12 @@ impl RowLayout for Herdr {
 
     fn agent(&self, agent: AgentRow<'_>, state: RowState, cx: &RowContext<'_>) -> Div {
         let (name, detail) = agent_labels(agent.name, agent.place, cx.host, agent.pane.as_deref());
+        let named = agent
+            .role
+            .as_ref()
+            .filter(|_| !detail.is_empty())
+            .map(|role| format!("{role} \u{b7} {detail}"));
+        let detail = named.as_deref().unwrap_or(detail);
         super::super::row::row(
             &agent.key,
             &name,

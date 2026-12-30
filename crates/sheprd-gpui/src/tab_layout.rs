@@ -27,6 +27,7 @@ use crate::{
     config::{FontConfig, TabLayoutMode, Theme},
     i18n::fl,
     icons::AgentIcon,
+    roles::Badge,
     sidebar::{Indicators, status_indicator},
 };
 use gpui::{prelude::*, *};
@@ -49,6 +50,8 @@ pub(crate) enum Lead {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TabShape {
     pub(crate) lead: Lead,
+    /// Its agent acts in a role, whose badge may take room of its own.
+    pub(crate) role: bool,
     pub(crate) zoomed: bool,
     /// The user muted the tab's notifications, or its workspace's.
     pub(crate) muted: bool,
@@ -76,6 +79,9 @@ pub(crate) enum Mark {
         /// Drawn in place of the status's own mark, for a chat that says more.
         mark: Option<crate::sidebar::ChatMark>,
         agent: Option<AgentIcon>,
+        /// The role the tab's agent acts in, which its badge says in place
+        /// of the logo, or beside the status where no logo shows.
+        role: Option<Badge>,
     },
     /// A browser tab's kind: a globe, a diff, a file, or an editor's mark.
     Icon(&'static str),
@@ -95,6 +101,21 @@ impl Mark {
             Self::Herdr { .. } => Lead::Status,
             Self::Icon(_) | Self::Favicon(_) => Lead::Icon,
         }
+    }
+
+    /// The badge a Herdr tab leads with, when its agent acts in a role.
+    pub(crate) fn role(&self) -> Option<Badge> {
+        match self {
+            Self::Herdr { role, .. } => *role,
+            Self::Icon(_) | Self::Favicon(_) => None,
+        }
+    }
+
+    pub(crate) fn with_role(mut self, badge: Option<Badge>) -> Self {
+        if let Self::Herdr { role, .. } = &mut self {
+            *role = badge;
+        }
+        self
     }
 
     /// A Herdr tab's mark showing `shown` instead.
@@ -121,6 +142,14 @@ impl Probe {
         let name = match self {
             Self::Herdr(id) => format!("tab-status-{id}"),
             Self::Page(id) => format!("browser-tab-status-{id}"),
+        };
+        move || slot.selector(&name)
+    }
+
+    fn role(&self, slot: Slot) -> impl Fn() -> String + 'static {
+        let name = match self {
+            Self::Herdr(id) => format!("tab-role-{id}"),
+            Self::Page(id) => format!("browser-tab-role-{id}"),
         };
         move || slot.selector(&name)
     }
@@ -443,6 +472,9 @@ fn lead_mark(
 /// Herdr tab, a browser tab's own icon otherwise.
 fn kind_icon(mark: &Mark, probe: &Probe, size: f32, text: u32, cx: &TabContext<'_>) -> AnyElement {
     match mark {
+        Mark::Herdr {
+            role: Some(role), ..
+        } => role.element(size).into_any_element(),
         Mark::Herdr { agent, .. } => icon(
             agent.map_or("icons/terminal.svg", |agent| agent.path()),
             size,
@@ -452,6 +484,23 @@ fn kind_icon(mark: &Mark, probe: &Probe, size: f32, text: u32, cx: &TabContext<'
             lead_mark(mark, probe, size, text, cx).unwrap_or_else(|| div().into_any_element())
         }
     }
+}
+
+/// A role's badge beside a title, before the gap after it.
+const ROLE: f32 = 15.;
+
+/// The role's badge, for layouts that lead with a status and no logo.
+fn role_mark(mark: &Mark, probe: &Probe, cx: &TabContext<'_>) -> Option<AnyElement> {
+    mark.role().map(|role| {
+        role.element(ROLE)
+            .debug_selector(probe.role(cx.slot))
+            .into_any_element()
+    })
+}
+
+/// The room [`role_mark`] takes with the `gap` after it.
+fn role_width(shape: TabShape, gap: f32) -> f32 {
+    if shape.role { ROLE + gap } else { 0. }
 }
 
 /// A Herdr tab's status, for layouts that lead with what runs in the tab

@@ -73,7 +73,7 @@ class CoreModelFixtureTests {
 
     @Test
     fun reducerMatchesAllRustAcceptanceFixtures() {
-        for (name in listOf("entries", "permissions", "session")) {
+        for (name in listOf("entries", "permissions", "session", "roles")) {
             val fixture = SheprdJson.decodeFromString<ReducerFixture>(v2Fixture("reducer/$name.json").readText())
             var current = fixture.start
             for (change in fixture.changes) {

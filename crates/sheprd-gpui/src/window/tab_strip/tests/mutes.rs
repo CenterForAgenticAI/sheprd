@@ -59,6 +59,7 @@ fn every_layout_draws_a_muted_tab_as_wide_as_it_measures_it(cx: &mut TestAppCont
                 .map(|tab| {
                     let shape = TabShape {
                         lead: herdr_mark(snapshot, tab).lead(),
+                        role: false,
                         zoomed: tab.zoomed,
                         muted: tab.tab_id != "plain",
                         locked: false,

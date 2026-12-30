@@ -53,6 +53,7 @@ mod pull_requests;
 mod recent_workspace;
 mod relay_share;
 mod rename;
+mod roles;
 mod routes;
 mod service_worker;
 mod share;

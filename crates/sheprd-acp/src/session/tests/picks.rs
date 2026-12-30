@@ -492,6 +492,66 @@ fn naming_only_a_model_keeps_the_picked_thinking() {
 }
 
 #[test]
+fn a_roles_model_stays_temporary_when_its_agent_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let usual = picked("claude", "opus", "low");
+    crate::known::save_picked(root.path(), Agent::Claude, &usual).unwrap();
+    let mut harness = opened(
+        root.path(),
+        Config {
+            choices: Some(vec![Agent::Claude, Agent::Codex]),
+            ..config()
+        },
+    );
+    let mut role = roles::auditor();
+    role.model = Some("sonnet".into());
+    harness.command(
+        0,
+        Command::SetRole {
+            role: Some(Box::new(role)),
+        },
+    );
+    assert_eq!(
+        accept(&mut harness, "sonnet", "low"),
+        ("model".into(), "sonnet".into())
+    );
+    let turn = prompt(&mut harness, 0, "check this");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    harness.session.restart();
+    let (agent, open) = threads::start(&mut harness, 1, json!({"loadSession": true}));
+    assert_eq!(open["method"], "session/load");
+    answer(
+        &mut harness,
+        1,
+        open["id"].as_i64().unwrap(),
+        json!({"configOptions": options("sonnet", "low")}),
+    );
+
+    // Only the new thinking level should follow the person to another chat.
+    harness.command(
+        0,
+        Command::SetOption {
+            id: "effort".into(),
+            value: OptionValue::Choice { id: "high".into() },
+        },
+    );
+    let request = requests(&agent).remove(0);
+    assert_eq!(request["params"]["configId"], "effort");
+    answer(
+        &mut harness,
+        1,
+        request["id"].as_i64().unwrap(),
+        json!({"configOptions": options("sonnet", "high")}),
+    );
+    assert_eq!(
+        crate::known::picked(root.path(), Agent::Claude),
+        Some(picked("claude", "opus", "high"))
+    );
+    set_agent(&mut harness, Agent::Codex);
+    assert!(harness.session.picks.role_model.is_none());
+}
+
+#[test]
 fn a_named_model_outlives_a_restart_before_the_session_opened() {
     let mut harness = harness_with(Config {
         settings: Some(named("sonnet")),

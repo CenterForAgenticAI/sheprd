@@ -21,6 +21,7 @@ fn a_greeting_from_before_revisions_reads_as_revision_zero() {
             lazy_media: false,
             viewed: false,
             reports: false,
+            roles: false,
         }
     );
 }

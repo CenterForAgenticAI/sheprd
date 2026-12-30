@@ -69,6 +69,7 @@ impl Localize for Error {
             // Records are read and written only off the UI thread and never
             // shown; one message covers their failures.
             Self::Restore(_) => fl!("error-chat-protocol-restore"),
+            Self::Roles => fl!("error-chat-protocol-roles"),
             Self::SettingsLimit { len } => fl!("error-chat-protocol-settings-limit", bytes = *len),
             // A thread a chat program sent out of bounds; its details stay
             // in the log.

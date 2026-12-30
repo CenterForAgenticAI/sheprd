@@ -49,6 +49,7 @@ pub(crate) use queue::QueueOpen;
 pub(crate) mod rail;
 mod resume;
 mod rich;
+mod roles;
 pub(crate) mod running;
 pub(super) mod scrollbar;
 pub(crate) mod selection;

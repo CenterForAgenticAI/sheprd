@@ -96,7 +96,9 @@ impl ChatLayout for Document {
             .py(px(10.))
             .rounded(px(corners::CONTROL))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 24)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 24))))
             .children(parts.chips.map(|chips| chips.px_0().pt_0()))
             .child(parts.draft)
             .child(super::composer_foot(

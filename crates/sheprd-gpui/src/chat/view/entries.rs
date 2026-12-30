@@ -304,6 +304,10 @@ impl SheprdWindow {
             last,
             update: chat.updates.line(entry.id),
             agent: chat.session.agent(),
+            role: transcript
+                .roles
+                .as_ref()
+                .and_then(|roles| super::roles::acting(roles, entries, index)),
             live: index + 1 == entries.len()
                 && transcript.status == sheprd_chat_protocol::Status::Working,
             current,
@@ -328,7 +332,8 @@ impl SheprdWindow {
         };
         let row = self.with_chat_spoken(entry, row);
         let row = self.with_chat_sender(entry, row);
-        self.with_chat_sent_note(chat, entry, row, cx)
+        let row = self.with_chat_sent_note(chat, entry, row, cx);
+        self.with_chat_role(chat, index, entry, row)
     }
 
     fn render_chat_thought(

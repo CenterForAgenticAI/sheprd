@@ -49,7 +49,9 @@ impl ChatLayout for Bubbles {
             .flex_col()
             .rounded(px(corners::PANEL + 4.))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 24)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 24))))
             .bg(rgb(mix(theme.background, theme.foreground, 4)))
             .children(parts.chips)
             .child(

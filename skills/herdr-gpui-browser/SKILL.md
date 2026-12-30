@@ -712,6 +712,7 @@ what Sheprd shows or keeps.
 | See the processes under a pane, with CPU and memory | `sheprd processes` |
 | Start a chat as the only tab of a new background space | `sheprd chat new [AGENT] --new-space NAME --json` |
 | Start another agent like yourself, in a chat (see [Starting another agent](#starting-another-agent)) | `sheprd chat new --pane ID` from a chat, then `sheprd chat` for its status |
+| See the roles an agent can act in, such as reviewer or security auditor, or switch a chat to one | `sheprd chat role`; `sheprd chat role reviewer --pane ID`; `sheprd chat role none` |
 | Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
 | Start a chat on a given model without changing the person's usual one | `sheprd chat new [AGENT] --model MODEL --pane ID` |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |

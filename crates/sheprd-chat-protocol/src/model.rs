@@ -143,6 +143,10 @@ pub struct Transcript {
     /// Tabs the agent opened in the chat right sidebar (revision 19).
     #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
     pub rail_tabs: crate::RailTabs,
+    /// What the person has the agent act as, and since when; `None` from
+    /// programs that take no roles (revision 22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roles: Option<crate::Roles>,
     /// Prompts waiting for the current turn to end, oldest first.
     #[serde(default)]
     pub queued: Vec<Queued>,

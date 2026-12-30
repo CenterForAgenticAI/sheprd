@@ -107,6 +107,11 @@ def load(path: Path = SOURCE) -> dict:
     agents = tokens["colors"]["agent"]
     for key in names(agents, "colors.agent"):
         hex_value(agents[key], f"colors.agent.{key}")
+    roles = tokens["colors"]["role"]
+    for key in names(roles, "colors.role"):
+        hex_value(roles[key], f"colors.role.{key}")
+    if names(roles, "colors.role") != [key for key, _, _ in themed(tokens, "roleInk")]:
+        raise TokenError("colors.role and colors.roleInk: need the same names")
     fills, inks = palette(tokens, "repo"), palette(tokens, "repoInk")
     if not fills or len(fills) != len(inks):
         raise TokenError("colors.repo and colors.repoInk: need the same number of colors, at least one")
@@ -140,6 +145,14 @@ def swift(tokens: dict) -> str:
     lines.append("    static let agent: [String: Color] = [")
     for key in names(agents, "colors.agent"):
         lines.append(f'        "{key}": Tokens.rgb(0x{hex_value(agents[key], key)}),')
+    lines.append("    ]")
+    roles = tokens["colors"]["role"]
+    lines += ["", "    /// Role badges by color name, under a white mark; others draw as slate.", "    static let role: [String: Color] = ["]
+    for key in names(roles, "colors.role"):
+        lines.append(f'        "{key}": Tokens.rgb(0x{hex_value(roles[key], key)}),')
+    lines += ["    ]", "", "    /// The same hues for a role's name as text.", "    static let roleInk: [String: Color] = ["]
+    for key, light, dark in themed(tokens, "roleInk"):
+        lines.append(f'        "{key}": Tokens.adaptive(light: 0x{light}, dark: 0x{dark}),')
     lines.append("    ]")
     for name, doc, source, solid in REPO:
         lines += ["", f"    /// {doc}", f"    static let {name}: [Color] = ["]
@@ -246,6 +259,14 @@ def kotlin(tokens: dict) -> str:
     lines += ["    /** Brand tiles by agent name; agents not listed draw on a neutral fill. */", "    val agent: Map<String, Color> = mapOf("]
     for key in names(agents, "colors.agent"):
         lines.append(f'        "{key}" to Color(0xFF{hex_value(agents[key], key)}),')
+    lines.append("    )")
+    roles = tokens["colors"]["role"]
+    lines += ["", "    /** Role badges by color name, under a white mark; others draw as slate. */", "    val role: Map<String, Color> = mapOf("]
+    for key in names(roles, "colors.role"):
+        lines.append(f'        "{key}" to Color(0xFF{hex_value(roles[key], key)}),')
+    lines += ["    )", "", "    /** The same hues for a role's name as text. */", "    val roleInk: Map<String, ThemedColor> = mapOf("]
+    for key, light, dark in themed(tokens, "roleInk"):
+        lines.append(f'        "{key}" to ThemedColor(Color(0xFF{light}), Color(0xFF{dark})),')
     lines.append("    )")
     for name, doc, source, solid in REPO:
         kind = "Color" if solid else "ThemedColor"
