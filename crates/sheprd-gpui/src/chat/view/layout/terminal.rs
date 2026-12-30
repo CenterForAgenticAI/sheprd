@@ -25,6 +25,10 @@ fn prompt_fill(look: &Look<'_>) -> u32 {
 }
 
 impl ChatLayout for Terminal {
+    fn inset(&self, look: &Look<'_>) -> f32 {
+        14. + f32::from(gutter(look))
+    }
+
     fn ground(&self, side: Side, look: &Look<'_>) -> Option<u32> {
         Some(match side {
             Side::User => prompt_fill(look),

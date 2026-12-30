@@ -29,6 +29,7 @@ mod header;
 mod history;
 mod home;
 mod jump;
+mod latest;
 mod layout;
 mod live_screen;
 mod loading;

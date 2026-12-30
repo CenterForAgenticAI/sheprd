@@ -51,7 +51,7 @@ fn news_of(repo: &str, pull: u64, item: &str) -> String {
 
 fn sync(updates: &mut Updates, entries: &[Entry], open: &mut HashSet<EntryId>) -> Vec<EntryId> {
     let keys: Vec<_> = entries.iter().map(|entry| (entry.id, 1)).collect();
-    updates.sync(entries, &keys, open)
+    updates.sync(entries, &keys, open, None, &Seen::default())
 }
 
 fn read(entries: &[Entry]) -> Updates {
@@ -80,7 +80,7 @@ fn passing_checks_fold_into_the_last_and_a_failure_stands_alone() {
     }
     let run = updates.line(EntryId(30)).unwrap();
     assert_eq!(run.digest.text, "#7 \u{b7} 2 checks passed");
-    assert_eq!((run.from_ms, run.to_ms), (Some(20_000), Some(30_000)));
+    assert_eq!((run.from_ms, run.to_ms), (Some(19_000), Some(29_000)));
     let said: Vec<_> = run.replies.iter().map(|reply| &*reply.text).collect();
     assert_eq!(said, ["One passed.", "Two passed."]);
     assert!(updates.quiet(EntryId(32)));

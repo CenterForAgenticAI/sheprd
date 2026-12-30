@@ -45,6 +45,10 @@ fn note_text(look: &Look<'_>) -> f32 {
 }
 
 impl ChatLayout for IA {
+    fn inset(&self, look: &Look<'_>) -> f32 {
+        16. + look.text * GUTTER
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         let theme = look.theme;
         let em = look.text;

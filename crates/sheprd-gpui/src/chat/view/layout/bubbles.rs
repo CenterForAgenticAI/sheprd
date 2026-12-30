@@ -19,6 +19,14 @@ const SHAPE: Bubble = Bubble {
 pub(super) struct Bubbles;
 
 impl ChatLayout for Bubbles {
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        16.
+    }
+
+    fn prompts_right(&self) -> bool {
+        true
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         if row.side().is_none() {
             return summary_row(row, look, SHAPE.gap);

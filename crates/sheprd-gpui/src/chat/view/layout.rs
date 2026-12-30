@@ -363,6 +363,15 @@ pub(super) trait ChatLayout {
         false
     }
 
+    /// How far a row's words sit from the column's edge, which the last
+    /// one's time lines up with.
+    fn inset(&self, look: &Look<'_>) -> f32;
+
+    /// Whether the person's own prompts sit on the right.
+    fn prompts_right(&self) -> bool {
+        false
+    }
+
     /// Whether messages keep the row's terminal font rather than the
     /// interface's: by default they take the interface's.
     fn mono_prose(&self) -> bool {
