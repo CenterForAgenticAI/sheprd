@@ -12,6 +12,7 @@ use super::{
     daemon::Daemon,
     layout::{Layout, MAX_CHATS, Workspace},
 };
+use crate::control::favorites::{SESSION_PREFIX, session_pane};
 use serde_json::Value;
 use sheprd_client::{ConnectTarget, LocalSession, SessionState};
 use std::{
@@ -27,7 +28,6 @@ pub(super) use wsl::is_wsl;
 #[cfg(test)]
 pub(super) use wsl::{MAX_SESSIONS as MAX_WSL_SESSIONS, wanted as wsl_wanted};
 
-const PREFIX: &str = "herdr:";
 /// The request and answer fields that name a workspace, tab, or pane.
 pub(super) const ID_KEYS: [&str; 4] = ["pane_id", "tab_id", "target_pane_id", "workspace_id"];
 /// How often sessions are listed again, so one started or stopped after this
@@ -422,6 +422,9 @@ pub(super) fn merge(base: &Layout, sessions: &[(String, Arc<Layout>)]) -> Layout
                 workspace.chats.extend(shared.chats);
             }
         }
+        if layout.connected && !layout.boot.is_empty() {
+            merged.sessions.insert(layout.boot.clone(), name.clone());
+        }
         merged.connected |= layout.connected;
         merged.working += layout.working;
         merged.waiting += layout.waiting;
@@ -445,7 +448,7 @@ pub(crate) fn wsl_distribution(id: &str) -> Option<&str> {
 }
 
 fn tag(name: &str, id: &str) -> String {
-    format!("{PREFIX}{name}:{id}")
+    session_pane(name, id)
 }
 
 /// Puts `name`'s prefix on every id `layout` lists.
@@ -483,7 +486,7 @@ pub(super) fn prefix_layout(layout: &mut Layout, name: &str) {
 /// A phone-facing workspace id as its session and its own id: `None` for
 /// the primary's or the app's.
 pub(crate) fn split_id(id: &str) -> (Option<&str>, &str) {
-    id.strip_prefix(PREFIX)
+    id.strip_prefix(SESSION_PREFIX)
         .and_then(|rest| rest.split_once(':'))
         .filter(|(name, id)| !name.is_empty() && !id.is_empty())
         .map_or((None, id), |(name, id)| (Some(name), id))
@@ -491,7 +494,7 @@ pub(crate) fn split_id(id: &str) -> (Option<&str>, &str) {
 
 /// `id` of the session `name`, as a phone sees it.
 pub(super) fn join_id(name: Option<&str>, id: &str) -> String {
-    name.map_or_else(|| id.to_owned(), |name| format!("{PREFIX}{name}:{id}"))
+    name.map_or_else(|| id.to_owned(), |name| session_pane(name, id))
 }
 
 pub(super) fn owner(params: &Value) -> Result<Option<(String, Value)>> {
@@ -502,7 +505,7 @@ pub(super) fn owner(params: &Value) -> Result<Option<(String, Value)>> {
         let Some(id) = params[key].as_str() else {
             continue;
         };
-        let Some(rest) = id.strip_prefix(PREFIX) else {
+        let Some(rest) = id.strip_prefix(SESSION_PREFIX) else {
             primary = true;
             continue;
         };

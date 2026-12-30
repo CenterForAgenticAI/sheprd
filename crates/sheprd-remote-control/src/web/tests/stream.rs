@@ -79,6 +79,7 @@ async fn an_open_list_hears_when_a_phone_saw_a_finished_agent() {
                 convert: None,
             }],
         }],
+        ..Layout::default()
     });
     let state = state_with(dir.path(), hub);
     let (_, token) = signed_in(&state, 3);

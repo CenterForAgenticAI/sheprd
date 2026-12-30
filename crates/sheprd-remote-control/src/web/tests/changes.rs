@@ -28,6 +28,7 @@ fn with_workspace(dir: &std::path::Path) -> Shared {
                 chats: Vec::new(),
                 terminals: Vec::new(),
             }],
+            ..Layout::default()
         }),
     )
 }

@@ -4,6 +4,7 @@ use sheprd_chat_protocol::{Command, EndpointId};
 
 mod observed_identity;
 mod rest;
+mod roles;
 mod space_left;
 
 const A: &str = "0123456789abcdef0123456789abcdef";
@@ -426,4 +427,42 @@ fn welcome_then_next_poll_read_error_still_backs_off() {
     harness.now += Duration::from_millis(500);
     harness.reconcile(vec![target("p1", A)]);
     assert_eq!(harness.sinces.len(), 3);
+}
+
+#[test]
+fn a_chat_in_the_background_dates_messages_again_after_a_reconnect() {
+    let mut harness = Harness::new();
+    let mut away = target("p1", A);
+    away.route = Route::Ssh("elsewhere".into());
+    harness.chats.set_selected_route(Some(Route::Local));
+    harness.reconcile(vec![away.clone()]);
+    let (mut stream, _) = harness.program.accept();
+    send(&mut stream, &welcome());
+    send(&mut stream, &snapshot(cursor(1, 0), Vec::new()));
+    let held = |chats: &Chats| {
+        let pane = chats.all_panes().next()?;
+        Some((pane.session.transcript().entries.len(), pane.attached()))
+    };
+    harness.poll_until(|chats| held(chats) == Some((0, true)));
+    drop(stream);
+    harness.poll_until(|chats| held(chats) == Some((0, false)));
+    harness.later();
+    harness.reconcile(vec![away]);
+    let (mut stream, greeting) = harness.program.accept();
+    assert_eq!(greeting, hello(Some(cursor(1, 0))));
+    let push = |id| Change::Push {
+        entry: agent(id, "News"),
+    };
+    send(&mut stream, &welcome());
+    send(&mut stream, &change(push(1), cursor(1, 1)));
+    harness.poll_until(|chats| held(chats) == Some((1, true)));
+    let Some(ClientMessage::Command { id, .. }) = read(&mut stream) else {
+        panic!("it asks when it is current");
+    };
+    send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    send(&mut stream, &change(push(2), cursor(1, 2)));
+    harness.poll_until(|chats| held(chats) == Some((2, true)));
+    let seen = &harness.chats.all_panes().next().unwrap().session.seen;
+    assert_eq!(seen.at(EntryId(1)), None, "missed while away");
+    assert!(seen.at(EntryId(2)).is_some(), "came live");
 }

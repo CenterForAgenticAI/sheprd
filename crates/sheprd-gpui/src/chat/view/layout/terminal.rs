@@ -25,6 +25,10 @@ fn prompt_fill(look: &Look<'_>) -> u32 {
 }
 
 impl ChatLayout for Terminal {
+    fn inset(&self, look: &Look<'_>) -> f32 {
+        14. + f32::from(gutter(look))
+    }
+
     fn ground(&self, side: Side, look: &Look<'_>) -> Option<u32> {
         Some(match side {
             Side::User => prompt_fill(look),
@@ -131,7 +135,9 @@ impl ChatLayout for Terminal {
                     .py(px(6.))
                     .rounded(px(corners::SMALL))
                     .border_1()
-                    .border_color(rgb(mix(theme.background, theme.foreground, 30)))
+                    .border_color(rgb(parts
+                        .edge
+                        .unwrap_or_else(|| mix(theme.background, theme.foreground, 30))))
                     .child(
                         div()
                             .flex_none()

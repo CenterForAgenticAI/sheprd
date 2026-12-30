@@ -12,7 +12,9 @@ import org.sheprd.model.ComponentFence
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.model.MarkdownBlock
+import org.sheprd.model.PromptRole
 import org.sheprd.model.ResponsePoint
+import org.sheprd.model.Roles
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.Tool
 import org.sheprd.model.UpdateDigest
@@ -24,7 +26,14 @@ internal sealed class ChatListItem {
     abstract val key: String
     abstract val contentType: String
 
-    data class Prompt(val turnId: Long, val text: String, val guest: Boolean = false) : ChatListItem() {
+    data class Prompt(
+        val turnId: Long,
+        val text: String,
+        val guest: Boolean = false,
+        /** What roles show around it: a switch above, and who answers below once something does. */
+        val role: PromptRole? = null,
+        val answered: Boolean = false,
+    ) : ChatListItem() {
         override val key: String = "p:$turnId"
         override val contentType: String = "prompt"
     }
@@ -96,12 +105,14 @@ internal fun flattenChatTurns(
     promptsOnly: Boolean,
     /** Runs of updates shown in full, by the prompt of one of their turns. */
     opened: Set<Long> = emptySet(),
+    roles: Roles? = null,
     digest: (EntryKind.User) -> UpdateDigest? = { null },
 ): List<ChatListItem> {
     val points = ResponsePoint.points(entries)
     val updates = UpdateTurns(ChatTurns.split(entries), opened, folds = !promptsOnly, digest = digest)
     val turns = updates.turns
     if (turns.isEmpty()) return emptyList()
+    val acting = PromptRole.of(roles, turns.filter { it.id !in updates.lines }.mapNotNull { it.prompt?.id })
     return buildList(turns.size * 4) {
         // Steering prompts split display sections but only a response footer closes a turn.
         val steps = mutableListOf<Tool>()
@@ -112,7 +123,12 @@ internal fun flattenChatTurns(
                 if (line != null) {
                     add(ChatListItem.Update(turn.id, userText, line))
                 } else {
-                    add(ChatListItem.Prompt(turn.id, userText, guest = (p.kind as? EntryKind.User)?.guest != null))
+                    add(
+                        ChatListItem.Prompt(
+                            turn.id, userText, guest = (p.kind as? EntryKind.User)?.guest != null,
+                            role = acting[p.id], answered = !promptsOnly && turn.entries.isNotEmpty(),
+                        ),
+                    )
                 }
             }
             if (promptsOnly) {

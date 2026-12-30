@@ -44,13 +44,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.AgentRole
+import org.sheprd.remote.ui.design.RoleBadge
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.WorkingOrbit
+import org.sheprd.remote.ui.design.ink
 import org.sheprd.remote.ui.design.rememberReduceMotion
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -74,42 +81,48 @@ internal fun PromptTitle(
     subtitle: String = "",
     answering: Boolean = false,
     running: Int = 0,
+    /** The role the chat is in, before the title; null in none, which leaves the title as it is without roles. */
+    role: RibbonRole? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(Tokens.Radius.md),
         modifier = modifier.widthIn(max = 720.dp).fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClickLabel = if (open) "Hide the prompt" else "Show the prompt", role = Role.Button, onClick = onToggle)
-                .heightIn(min = Tokens.Size.tapTargetAndroid)
-                .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.s)
-                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
-                .testTag("chat-prompt-title"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                Text(
-                    title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                )
-                // Open, the panel's session row replaces the subtitle, while live work indicators stay visible.
-                val shownSubtitle = if (open) "" else subtitle
-                if (shownSubtitle.isNotEmpty() || answering || running > 0) {
-                    ChatRibbonSubtitle(subtitle = shownSubtitle, answering = answering, running = running)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            role?.let { RibbonBadge(it) }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClickLabel = if (open) "Hide the prompt" else "Show the prompt", role = Role.Button, onClick = onToggle)
+                    .heightIn(min = Tokens.Size.tapTargetAndroid)
+                    .padding(start = if (role != null) Tokens.Space.xs else Tokens.Space.l, end = Tokens.Space.l)
+                    .padding(vertical = Tokens.Space.s)
+                    .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                    .testTag("chat-prompt-title"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                    Text(
+                        title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                    // Open, the panel's session row replaces the subtitle, while live work indicators stay visible.
+                    val shownSubtitle = if (open) "" else subtitle
+                    if (shownSubtitle.isNotEmpty() || answering || running > 0) {
+                        ChatRibbonSubtitle(subtitle = shownSubtitle, answering = answering, running = running, role = role)
+                    }
                 }
+                Icon(
+                    Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(Tokens.Icon.md).rotate(if (open) 180f else 0f),
+                )
             }
-            Icon(
-                Icons.Default.ExpandMore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(Tokens.Icon.md).rotate(if (open) 180f else 0f),
-            )
         }
     }
 }
@@ -128,6 +141,8 @@ internal fun ChatTitleRibbon(
     onOpenSession: (() -> Unit)? = null,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    /** The role the chat is in, before the title; null in none, which leaves the title as it is without roles. */
+    role: RibbonRole? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -138,6 +153,7 @@ internal fun ChatTitleRibbon(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            role?.let { RibbonBadge(it) }
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -152,7 +168,7 @@ internal fun ChatTitleRibbon(
                     )
                     .heightIn(min = Tokens.Size.tapTargetAndroid)
                     .padding(
-                        start = Tokens.Space.l,
+                        start = if (role != null) Tokens.Space.xs else Tokens.Space.l,
                         end = if (onToggleFavorite != null) Tokens.Space.s else Tokens.Space.l,
                         top = Tokens.Space.s,
                         bottom = Tokens.Space.s,
@@ -166,7 +182,7 @@ internal fun ChatTitleRibbon(
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 )
                 if (subtitle.isNotEmpty() || answering || running > 0) {
-                    ChatRibbonSubtitle(subtitle = subtitle, answering = answering, running = running)
+                    ChatRibbonSubtitle(subtitle = subtitle, answering = answering, running = running, role = role)
                 }
             }
             if (onToggleFavorite != null) {
@@ -186,8 +202,29 @@ internal fun ChatTitleRibbon(
     }
 }
 
+/** The role a title ribbon leads with; [onPick] opens the role sheet, or is null when it cannot change. */
+internal data class RibbonRole(val role: AgentRole, val onPick: (() -> Unit)?)
+
 @Composable
-private fun ChatRibbonSubtitle(subtitle: String, answering: Boolean, running: Int) {
+private fun RibbonBadge(shown: RibbonRole) {
+    val press = shown.onPick?.let {
+        Modifier.clickable(role = Role.Button, onClickLabel = "Pick a role", onClick = it)
+    } ?: Modifier
+    Box(
+        Modifier
+            .size(Tokens.Size.tapTargetAndroid)
+            .then(press)
+            .semantics { contentDescription = "Role: ${shown.role.name}" }
+            .testTag("chat-role-badge"),
+        contentAlignment = Alignment.Center,
+    ) {
+        RoleBadge(shown.role)
+    }
+}
+
+@Composable
+private fun ChatRibbonSubtitle(subtitle: String, answering: Boolean, running: Int, role: RibbonRole? = null) {
+    val lead = role?.role?.let { it.name to it.ink }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
@@ -195,7 +232,13 @@ private fun ChatRibbonSubtitle(subtitle: String, answering: Boolean, running: In
         if (answering) WorkingOrbit(size = Tokens.Icon.badge, modifier = Modifier.testTag("chat-working-orbit"))
         if (subtitle.isNotEmpty()) {
             Text(
-                subtitle,
+                buildAnnotatedString {
+                    lead?.let { (name, ink) ->
+                        withStyle(SpanStyle(color = ink, fontWeight = FontWeight.SemiBold)) { append(name) }
+                        append(" · ")
+                    }
+                    append(subtitle)
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

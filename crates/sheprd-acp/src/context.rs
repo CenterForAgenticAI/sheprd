@@ -31,11 +31,11 @@
 //! words. The texts are templates the user may replace ([`prompts`]); the
 //! memory texts are Sheprd's own.
 
-use sheprd_chat_protocol::{Device, Origin, Via};
+use sheprd_chat_protocol::{Device, Origin, RoleBrief, Via};
 use std::path::{Path, PathBuf};
 
 pub(crate) use launch::Running;
-pub(crate) use note::{Place, Told, checksum, guest_of, hide, split};
+pub(crate) use note::{Place, Told, checkpoint_role, checksum, guest_of, hide, roles, split};
 pub(crate) use prompts::{Facts, Kind, Prompts};
 pub(crate) use recall::Recall;
 pub(crate) use starts::Starts;
@@ -224,6 +224,11 @@ pub(crate) struct Context {
     running: Running,
     /// What the agent should know of the rail's tabs now, if anything.
     rail_tabs: Option<String>,
+    /// The role block the agent should have heard last; `None` while it was
+    /// never given a role. See [`note::role`].
+    role: Option<String>,
+    /// The person picked the role here, so a replayed note is older.
+    role_picked: bool,
     /// What to say of how the agent's commits are signed, if anything.
     signing: Option<String>,
     /// Whether guests read the chat now, and if so whether they see its
@@ -252,6 +257,8 @@ impl Context {
     /// A conversation in which earlier notes told the agent `told`.
     pub(crate) fn new(prompts: Prompts, facts: Facts, told: Told) -> Self {
         Self {
+            role: told.role.clone(),
+            role_picked: false,
             direct: false,
             facts,
             find: None,
@@ -363,6 +370,62 @@ impl Context {
         self.shared = shared;
     }
 
+    /// What the person has the agent act as from now: the next note says so
+    /// unless the agent last heard this very role.
+    pub(crate) fn act_as(&mut self, role: Option<&RoleBrief>) {
+        self.role = Some(note::role(role));
+        self.role_picked = true;
+    }
+
+    /// Checkpoint entries can restore a role without replaying ACP messages.
+    pub(crate) fn restore_role(&mut self, block: &str) {
+        self.told.role = Some(block.to_owned());
+        if !self.role_picked {
+            self.role.clone_from(&self.told.role);
+        }
+    }
+
+    /// A returning agent resumes its own earlier conversation. Its replay
+    /// was skipped, so send the current role even when it is a clear.
+    pub(crate) fn resumed_agent(&mut self) {
+        self.told.role = Some(String::new());
+    }
+
+    /// Whether the person picked the role since this chat program started.
+    pub(crate) fn role_picked(&self) -> bool {
+        self.role_picked
+    }
+
+    /// The role block, when the agent has not heard it. An agent never given
+    /// a role hears nothing of its absence.
+    pub(crate) fn pending_role(&self) -> Option<&str> {
+        let block = self.role.as_ref()?;
+        if self.told.role.as_ref() == Some(block)
+            || (self.told.role.is_none() && *block == note::role(None))
+        {
+            return None;
+        }
+        Some(block)
+    }
+
+    fn role(&mut self) -> Option<String> {
+        let block = self.pending_role()?.to_owned();
+        self.told.role = Some(block.clone());
+        Some(block)
+    }
+
+    /// The agent summarized its conversation, which may have dropped its
+    /// role: the next prompt tells it again.
+    pub(crate) fn compacted(&mut self) {
+        // None means the agent never had a role. An earlier role may
+        // survive in the summary, so its pending end must still go out.
+        if let Some(heard) = &mut self.told.role
+            && *heard != note::role(None)
+        {
+            heard.clear();
+        }
+    }
+
     /// The sharing block, when the agent has not heard how things stand. An
     /// agent never told of sharing hears nothing of its absence.
     fn sharing(&mut self) -> Option<String> {
@@ -387,11 +450,18 @@ impl Context {
         if note.is_some_and(note::says_sharing) {
             self.told.sharing = Some(String::new());
         }
+        // Neither block: whichever way the role stands by then is said.
+        if note.is_some_and(note::says_role) {
+            self.told.role = Some(String::new());
+        }
     }
 
     /// Takes in a note the agent replayed from its saved conversation.
     pub(crate) fn heard(&mut self, note: &str) {
         self.told.heard(note);
+        if !self.role_picked {
+            self.role.clone_from(&self.told.role);
+        }
     }
 
     /// The agent dropped its conversation, notes included: the next prompt
@@ -406,6 +476,7 @@ impl Context {
     /// The chat switched to another agent, which the texts name from now.
     pub(crate) fn switched(&mut self, agent: &str) {
         agent.clone_into(&mut self.facts.agent);
+        self.told.role = None;
     }
 
     /// [`Self::before_prompt`] for a prompt that recalls nothing.
@@ -431,14 +502,24 @@ impl Context {
         pod: Option<&str>,
     ) -> Option<String> {
         let sharing = self.sharing();
+        // A guest's words arrive under the role the agent already has: a
+        // new one waits for the person's own prompt.
+        let guest_wrote = origin.as_ref().is_some_and(|origin| origin.guest.is_some());
+        let role = if guest_wrote { None } else { self.role() };
         if self.direct {
-            // A finder needs its guide, clients showing `::next` buttons
+            // A finder needs its guide, a role its instructions, clients showing `::next` buttons
             // need the suggestion prompt, and guests reading along call for
             // care, on every ACP agent, including Antigravity. Other Sheprd
             // notes stay out.
             let mut body = String::new();
             if let Some(find) = self.find.take() {
                 body.push_str(&note::find(&find));
+            }
+            if let Some(role) = &role {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(role);
             }
             if let Some(sharing) = &sharing {
                 if !body.is_empty() {
@@ -576,6 +657,7 @@ impl Context {
             && rail_tabs.is_none()
             && sharing.is_none()
             && space.is_none()
+            && role.is_none()
             && origin.is_none()
             && guest.is_none()
         {
@@ -586,6 +668,10 @@ impl Context {
             body.push_str("\nThe person's instructions for every chat:\n");
             body.push_str(&note::instructions(&instructions));
             self.told.instructions = Some(instructions);
+        }
+        if let Some(role) = role {
+            body.push('\n');
+            body.push_str(&role);
         }
         if let Some(chat) = chat {
             body.push('\n');

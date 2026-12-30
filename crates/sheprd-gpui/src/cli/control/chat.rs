@@ -67,6 +67,12 @@ pub enum ChatCommand {
     Commands {
         pane: Option<String>,
     },
+    /// The roles an agent can act in, or switch a chat to one.
+    Role {
+        pane: Option<String>,
+        /// Its id or name, or `none`.
+        role: Option<String>,
+    },
     /// The agent's previous prompt suggestions in this chat.
     Suggestions {
         pane: Option<String>,
@@ -249,6 +255,13 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("commands") => {
             return Ok(ChatCommand::Commands {
                 pane: args.text_option("--pane")?,
+            });
+        }
+        Some("role") => {
+            let pane = args.text_option("--pane")?;
+            return Ok(ChatCommand::Role {
+                pane,
+                role: args.optional_text()?,
             });
         }
         Some("suggestions") => {

@@ -58,6 +58,15 @@ data class TerminalItem(
     val unread: Boolean get() = agent?.unread == true
     val changedMs: Long get() = agent?.changedMs ?: 0L
     val opensAsChat: Boolean get() = agent?.opensAsChat == true
+
+    /** Chat screens reopen a pane by key, independently of the row that launched them. */
+    fun forAgent(key: PaneKey, pending: PendingFavorites<PaneKey>): TerminalItem? {
+        if (computer.device != key.device) return null
+        val selected = terminal.agentFor(key.pane) ?: return null
+        val favorite = pending.favorite(key, selected.favorite == true)
+        if (selected === agent && favorite == this.favorite) return this
+        return copy(terminal = terminal.copy(agent = selected.copy(favorite = favorite)))
+    }
 }
 
 /** Unified Home list entry (either an ACP chat or a terminal running a detected agent). */

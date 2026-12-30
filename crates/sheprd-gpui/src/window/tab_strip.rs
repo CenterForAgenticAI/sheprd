@@ -178,6 +178,7 @@ impl SheprdWindow {
                             lead: herdr_mark(snapshot, t)
                                 .with_status(self.herdr_tab_status(snapshot, t))
                                 .lead(),
+                            role: self.herdr_tab_role(snapshot, t).is_some(),
                             zoomed: t.zoomed,
                             muted: silenced.tab(&t.tab_id),
                             locked: self.herdr_tab_has_locks(snapshot, &t.tab_id, cx),
@@ -200,12 +201,13 @@ impl SheprdWindow {
                         .unwrap_or((None, false)),
                     _ => (None, false),
                 };
-                let (lead, zoomed, muted) = match face {
-                    Some(face) => (face.lead(), face.zoomed, face.muted),
-                    None => (Lead::Icon, false, false),
+                let (lead, role, zoomed, muted) = match face {
+                    Some(face) => (face.lead(), face.role(), face.zoomed, face.muted),
+                    None => (Lead::Icon, false, false, false),
                 };
                 let shape = TabShape {
                     lead,
+                    role,
                     zoomed,
                     muted,
                     locked,
@@ -280,6 +282,7 @@ impl SheprdWindow {
                 let face = TabFace {
                     label,
                     mark: herdr_mark(snapshot, tab)
+                        .with_role(self.herdr_tab_role(snapshot, tab))
                         .with_status(self.herdr_tab_status(snapshot, tab)),
                     zoomed: tab.zoomed,
                     muted,
@@ -954,6 +957,7 @@ fn herdr_mark(
         status: tab.agent_status,
         mark: None,
         agent,
+        role: None,
     }
 }
 

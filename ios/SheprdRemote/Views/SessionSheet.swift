@@ -17,7 +17,10 @@ struct SessionSheet: View {
     var credit: ChatCreditFeed?
     /// The chat's pane is gone; the chat screen leaves with the sheet.
     var history: (() -> Void)?
+    /// Opens the roles the agent may act as.
+    var pickRole: (() -> Void)?
     let onClosed: () -> Void
+    @AppStorage(RibbonRole.key) private var offersRoles = false
     @State private var problem: String?
     @State private var confirmingClose = false
     @State private var closing = false
@@ -63,6 +66,9 @@ struct SessionSheet: View {
                             if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
                                 // A prompt this phone sent starts a turn before its echo arrives.
                                 agentTiles(harnesses, in: transcript, idle: !transcript.answering && store.outgoing.isEmpty)
+                            }
+                            if let pickRole, let roles = transcript.roles, offersRoles || roles.current != nil {
+                                roleCard(roles.current, pick: pickRole)
                             }
                             let settings = SessionSettings(transcript)
                             if let mode = settings.mode { choiceCard(mode) }
@@ -185,6 +191,26 @@ struct SessionSheet: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .card()
+    }
+
+    /// Opens the roles to pick from: the only way to a chat's first one, as
+    /// its title has no badge yet.
+    private func roleCard(_ role: AgentRole?, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            HStack(spacing: Tokens.Space.l) {
+                if let role { RoleBadge(role: role) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Role").font(.headline)
+                    Text(verbatim: role?.name ?? String(localized: "None")).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("session-role")
         .card()
     }
 

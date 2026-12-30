@@ -43,7 +43,7 @@ pub(super) fn reopen(dir: &std::path::Path, id: ThreadId) -> ThreadStart {
 }
 
 /// [`kept`], opening with `history` from the agent's own log.
-fn kept_with(
+pub(super) fn kept_with(
     dir: &std::path::Path,
     id: ThreadId,
     load: Option<&str>,

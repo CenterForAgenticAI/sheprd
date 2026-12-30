@@ -477,6 +477,9 @@ impl SheprdWindow {
             attach,
             drafts: self.render_chat_drafts_button(chat, cx),
             settings,
+            edge: chat
+                .role()
+                .map(|role| crate::roles::Badge::from(role).fill()),
             usage: self.render_chat_usage(chat),
             send,
             place: transcript

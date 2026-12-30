@@ -84,6 +84,26 @@ object Tokens {
         "pi" to Color(0xFF8E4EC6),
     )
 
+    /** Role badges by color name, under a white mark; others draw as slate. */
+    val role: Map<String, Color> = mapOf(
+        "orange" to Color(0xFFB85418),
+        "blue" to Color(0xFF3B6FD4),
+        "teal" to Color(0xFF12807E),
+        "purple" to Color(0xFF7C4DCC),
+        "pink" to Color(0xFFC2407F),
+        "slate" to Color(0xFF5B6B80),
+    )
+
+    /** The same hues for a role's name as text. */
+    val roleInk: Map<String, ThemedColor> = mapOf(
+        "orange" to ThemedColor(Color(0xFF924213), Color(0xFFEB9562)),
+        "blue" to ThemedColor(Color(0xFF2755B0), Color(0xFF8DABE6)),
+        "teal" to ThemedColor(Color(0xFF0E6361), Color(0xFF1ABCB9)),
+        "purple" to ThemedColor(Color(0xFF6C38C5), Color(0xFFB9A0E4)),
+        "pink" to ThemedColor(Color(0xFF993163), Color(0xFFDD95B8)),
+        "slate" to ThemedColor(Color(0xFF4D5B6D), Color(0xFFA1ADBC)),
+    )
+
     /** Repository and tag tints for marks and pill backgrounds, picked by `repoTint`. */
     val repo: List<ThemedColor> = listOf(
         ThemedColor(Color(0xFF2B9556), Color(0xFF2E9E5B)),

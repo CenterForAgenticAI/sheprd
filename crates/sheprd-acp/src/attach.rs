@@ -142,6 +142,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
             initial_tail,
             lazy_media,
             reports,
+            roles,
             revision,
             since,
             version,
@@ -149,6 +150,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
             downgrade = Downgrade::new(revision, drafts, auth, viewed).with_lazy_media(lazy_media);
             downgrade.inbox = matches!(client, sheprd_chat_protocol::ClientKind::RemoteInbox);
             downgrade.reports = reports;
+            downgrade.roles = roles;
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
             let since = since.filter(|_| downgrade.current());

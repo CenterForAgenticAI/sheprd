@@ -14,7 +14,7 @@
 //! remember the primary session's boot, as favorites do, and drop its panes
 //! when another boot answers.
 
-use super::favorites::{primary_pane, valid_pane};
+use super::favorites::{primary_pane, session_pane, valid_pane};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,6 +74,34 @@ pub struct Change {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Unread {
     pub panes: BTreeSet<String>,
+    /// Agents waiting for input, even when the desktop has no transcript.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub requests: BTreeSet<String>,
+    /// Unread replies omitted from the phone badge (settled, snoozed or nested).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub deferred: BTreeSet<String>,
+    /// The boot of the session whose panes carry no prefix here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot: Option<String>,
+    /// The named Herdr 1 sessions by boot, whose panes carry their name
+    /// (`favorites::session_pane`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sessions: BTreeMap<String, String>,
+}
+
+impl Unread {
+    /// What the marks call `pane` of the Herdr 1 session at `boot`, or `None`
+    /// for a session this computer's daemon does not follow. A daemon too old
+    /// to name its sessions is taken to follow only that one.
+    pub fn herdr_pane(&self, boot: &str, pane: &str) -> Option<String> {
+        if let Some(session) = self.sessions.get(boot) {
+            return Some(session_pane(session, pane));
+        }
+        self.boot
+            .as_deref()
+            .is_none_or(|primary| primary == boot)
+            .then(|| pane.to_owned())
+    }
 }
 
 /// An agent's latest reply as marks see it.

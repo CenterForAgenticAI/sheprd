@@ -84,6 +84,7 @@ mod talk;
 pub(crate) mod team;
 mod terminal;
 mod text;
+mod times;
 mod tool_pane;
 mod tool_state;
 pub(crate) mod turns;

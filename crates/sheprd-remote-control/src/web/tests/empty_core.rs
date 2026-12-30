@@ -22,6 +22,7 @@ fn with_empty_core(dir: &std::path::Path, home: &str) -> Shared {
             terminals: Vec::new(),
             worktree: None,
         }],
+        ..Layout::default()
     };
     let state = Arc::try_unwrap(state(dir)).ok().unwrap();
     Arc::new(State {

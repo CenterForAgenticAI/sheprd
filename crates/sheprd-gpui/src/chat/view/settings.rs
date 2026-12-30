@@ -15,6 +15,7 @@ use sheprd_chat_protocol::{
 };
 
 mod agent;
+mod role;
 
 /// The settings the header shows a button for, in order.
 const AT_HAND: [OptionCategory; 3] = [
@@ -115,7 +116,10 @@ fn others(transcript: &Transcript) -> Vec<&ConfigOption> {
 
 impl SheprdWindow {
     fn chat_header_button(&self, id: SharedString) -> Stateful<Div> {
-        let theme = &self.theme;
+        self.chat_filled_button(id, self.theme.active, self.theme.foreground)
+    }
+
+    fn chat_filled_button(&self, id: SharedString, fill: u32, ink: u32) -> Stateful<Div> {
         let compact = layout_for(self.config.chat.layout).compact_settings();
         div()
             .id(id.clone())
@@ -127,15 +131,15 @@ impl SheprdWindow {
             .px(px(6.))
             .h(px(26.))
             .rounded(px(corners::CONTROL))
-            .bg(rgb(theme.active))
-            .text_color(rgb(theme.foreground))
+            .bg(rgb(fill))
+            .text_color(rgb(ink))
             .text_size(if compact {
                 px((self.config.terminal.size - 1.).max(10.))
             } else {
                 self.chat_small_text()
             })
             .cursor_pointer()
-            .hover(|button| button.bg(rgb(crate::config::mix(theme.active, theme.foreground, 12))))
+            .hover(move |button| button.bg(rgb(crate::config::mix(fill, ink, 12))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
 
@@ -205,6 +209,7 @@ impl SheprdWindow {
             | Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Modes
+            | Menu::Role
             | Menu::Settings
             | Menu::Automations => false,
         };
@@ -468,10 +473,9 @@ impl SheprdWindow {
                 .size(px(10.))
                 .text_color(rgb(theme.subtext()))
         };
-        let mut buttons: Vec<_> = self
-            .render_chat_agent_button(chat, cx)
-            .into_iter()
-            .collect();
+        let role = self.render_chat_role_button(chat, cx);
+        let agent = self.render_chat_agent_button(chat, cx);
+        let mut buttons: Vec<_> = role.into_iter().chain(agent).collect();
         let home_mode = chat.shows_home() && super::home::modes(transcript).next().is_some();
         for category in AT_HAND {
             if home_mode && category == OptionCategory::Mode {
@@ -711,6 +715,7 @@ impl SheprdWindow {
         let mut rows: Vec<AnyElement> = Vec::new();
         match menu {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
+            Menu::Role => rows.extend(self.chat_role_rows(chat, row, cx)),
             // These have their own popovers over the composer.
             Menu::HomeHosts
             | Menu::HomeModes

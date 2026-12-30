@@ -397,6 +397,7 @@ pub(super) const CORE: &[Entry] = &[
     // One per `[features]` flag; a test checks none is missing.
     // keep-sorted start
     feature(Feature::AcpChats),
+    feature(Feature::AgentRoles),
     #[cfg(feature = "diagram")]
     feature(Feature::ChatDiagrams),
     #[cfg(feature = "azure")]

@@ -78,6 +78,7 @@ struct CatalogIdentity: View {
                 }
             }
             CatalogStatusLine()
+            CatalogRoles()
             CatalogWorkers()
             CatalogSection(title: "Pills") {
                 EditableLabelPill(name: "Review", rename: {}, remove: {})
@@ -153,6 +154,11 @@ struct CatalogLists: View {
                 }
                     // Where Sign in would open the chat.
                     .environment(\.stackPush, StackPush { _ in })
+            }
+            Section("Agent rows · in a role") {
+                ForEach(CatalogSamples.roleRows) { item in
+                    WorkspaceRowLabel { ChatRowLabel(item: item) }
+                }
             }
             Section("Section headers") {
                 // Stacked on the list's background, as Home draws them

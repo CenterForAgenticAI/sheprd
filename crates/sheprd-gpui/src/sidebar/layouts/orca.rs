@@ -450,7 +450,7 @@ impl RowLayout for Orca {
                 inner(cx, 0.) - icon - GAP + room,
                 cx,
             );
-            let icon = parts::first_line(icon, parts::icon(agent.icon.path(), icon, color), cx);
+            let icon = parts::first_line(icon, agent.icon.element(icon, color), cx);
             return card(key, state, 0., 4., (theme, cx.mark))
                 .py(px(4.))
                 .items_start()
@@ -503,7 +503,7 @@ impl RowLayout for Orca {
                 parts::status(agent.status, false, false, cx),
                 cx,
             ))
-            .child(parts::icon(agent.icon.path(), icon, color))
+            .child(agent.icon.element(icon, color))
             .child(text.into_div())
     }
 }

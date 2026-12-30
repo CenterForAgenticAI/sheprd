@@ -27,10 +27,12 @@ fn hello(reader: &mut BufReader<impl std::io::Read>) -> Option<Cursor> {
         ClientMessage::Hello {
             client,
             reports,
+            roles,
             since,
             ..
         } => {
             assert_eq!(client, ClientKind::RemoteInbox);
+            assert!(roles, "capable phones need role snapshots and changes");
             assert!(reports, "a finished push waits for workers' reports");
             since
         }

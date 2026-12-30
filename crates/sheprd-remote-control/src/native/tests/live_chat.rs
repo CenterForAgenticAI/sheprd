@@ -89,6 +89,7 @@ fn chat(since: Option<Cursor>) -> ClientMessage {
         background: false,
         drafts: false,
         auth: false,
+        roles: false,
         rail: false,
         changes: false,
         view: View::Chat { pane: "p1".into() },
@@ -108,6 +109,7 @@ async fn a_chat_followed_in_the_background_is_not_opened_until_a_screen_shows_it
         background: true,
         drafts: false,
         auth: false,
+        roles: false,
         rail: false,
         changes: false,
         view,
@@ -198,6 +200,7 @@ async fn only_a_phone_that_reads_drafts_is_sent_them() {
         background: false,
         drafts: true,
         auth: false,
+        roles: false,
         rail: false,
         changes: false,
         view: View::Chat { pane: "p1".into() },
@@ -234,6 +237,43 @@ async fn only_a_phone_that_reads_drafts_is_sent_them() {
     };
     assert_eq!(changes[0].cursor.seq, current.seq + 1);
     assert!(matches!(changes[0].change, Change::Clients { .. }));
+}
+
+#[tokio::test]
+async fn only_a_phone_that_reads_roles_is_sent_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (mut session, burst) = linked(dir.path(), cursor).await;
+    let mut roles = sheprd_chat_protocol::Roles::default();
+    roles.switch(Some(fixtures::role()), None);
+    let picked = Change::Roles { roles };
+    let mut held = cursor;
+    for reads in [true, false] {
+        let subscribe = ClientMessage::Subscribe {
+            background: false,
+            drafts: false,
+            auth: false,
+            roles: reads,
+            rail: false,
+            changes: false,
+            view: View::Chat { pane: "p1".into() },
+            since: Some(held),
+            size: None,
+        };
+        session.send(subscribe).await;
+        assert!(matches!(
+            session.next().await,
+            ServerMessage::ChatResumed { .. }
+        ));
+        burst.send(vec![picked.clone()]).unwrap();
+        let ServerMessage::ChatChanges { changes, .. } = session.next().await else {
+            panic!("not changes");
+        };
+        assert_eq!(changes[0].cursor.seq, held.seq + 1);
+        assert_eq!(changes[0].change == picked, reads);
+        assert_eq!(matches!(changes[0].change, Change::Clients { .. }), !reads);
+        held = changes[0].cursor;
+    }
 }
 
 #[tokio::test]
