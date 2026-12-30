@@ -59,6 +59,8 @@ The app hands over to the helper only as its last act before exiting, and only
 when an update made it quit. It leaves `vm-app-update.json` beside its tokens, so
 that the next start can say whether the update worked and reopen the window.
 
+On Linux the app does not update itself: its releases carry a Mac app only.
+
 Copies released before this updater existed need one more manual download.
 
 ## Repository Configuration

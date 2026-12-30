@@ -180,6 +180,9 @@ impl Updates {
             _ => {}
         }
         match state {
+            State::Disabled(_) if !cfg!(target_os = "macos") => {
+                Status::Off("Update it the way you installed it.".to_owned())
+            }
             State::Disabled(Disabled::LocalBuild) => {
                 Status::Off("A local build, which does not update itself.".to_owned())
             }
@@ -292,7 +295,8 @@ impl Updates {
         ) {
             inner.asked = false;
         }
-        inner.held = held(snapshot, inner.asked);
+        let automatic = snapshot.prefs.auto_update && !inner.resting;
+        inner.held = held(snapshot, inner.asked, automatic);
         if inner.updater.restart_ready() {
             // Something began while the new version was being checked, and that
             // cannot be held for long: start over from the offer.
@@ -304,7 +308,7 @@ impl Updates {
             inner.restarting = Some(window_open);
             return true;
         }
-        if inner.asked || (snapshot.prefs.auto_update && !inner.resting) {
+        if inner.asked || automatic {
             match inner.updater.state() {
                 State::Available { .. } => inner.updater.download(),
                 State::Ready { .. } if inner.held.is_none() => inner.updater.install(),
@@ -355,7 +359,11 @@ fn names_of<'a>(machines: impl Iterator<Item = &'a MachineInfo>) -> Vec<String> 
 
 /// Why an update has to wait, if it does. One the person `asked` for waits
 /// only for work that a restart would break off half done.
-fn held(snapshot: &BrokerSnapshot, asked: bool) -> Option<String> {
+fn held(snapshot: &BrokerSnapshot, asked: bool, automatic: bool) -> Option<String> {
+    if !asked && !automatic {
+        // Automatic updates were turned off after it was downloaded.
+        return Some("Installs when you press Update.".to_owned());
+    }
     if let Some(install) = snapshot
         .install
         .as_ref()

@@ -38,29 +38,37 @@ fn snapshot(machines: Vec<MachineInfo>) -> BrokerSnapshot {
 
 #[test]
 fn an_automatic_update_waits_until_nobody_would_notice() {
-    assert_eq!(held(&snapshot(Vec::new()), false), None);
+    assert_eq!(held(&snapshot(Vec::new()), false, true), None);
     let stopped = machine("dev", MachineState::Stopped, false, false);
-    assert_eq!(held(&snapshot(vec![stopped]), false), None);
+    assert_eq!(held(&snapshot(vec![stopped]), false, true), None);
 
     let running = snapshot(vec![machine("dev", MachineState::Running, false, false)]);
     assert_eq!(
-        held(&running, false).as_deref(),
+        held(&running, false, true).as_deref(),
         Some("Installs once dev has stopped.")
     );
-    assert_eq!(held(&running, true), None);
+    assert_eq!(held(&running, true, true), None);
 
     let mut idle = snapshot(Vec::new());
     idle.mcp_http_sessions = 1;
-    assert!(held(&idle, false).is_some());
-    assert_eq!(held(&idle, true), None);
-    assert!(held(&BrokerSnapshot::default(), false).is_some());
+    assert!(held(&idle, false, true).is_some());
+    assert_eq!(held(&idle, true, true), None);
+    assert!(held(&BrokerSnapshot::default(), false, true).is_some());
+}
+
+/// Otherwise it would say it is installing for as long as the app runs.
+#[test]
+fn a_download_nobody_wants_installed_offers_the_button() {
+    let idle = snapshot(Vec::new());
+    assert!(held(&idle, false, false).is_some());
+    assert_eq!(held(&idle, true, false), None);
 }
 
 #[test]
 fn even_a_wanted_update_waits_for_a_machine_that_is_changing() {
     for state in [MachineState::Starting, MachineState::Saving] {
         let changing = snapshot(vec![machine("dev", state, false, false)]);
-        assert!(held(&changing, true).is_some());
+        assert!(held(&changing, true, true).is_some());
     }
 }
 
