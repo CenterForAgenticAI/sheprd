@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::Context as _;
+use std::time::Duration;
 
 mod app_store;
 mod auto_update;
@@ -85,10 +86,13 @@ fn only_a_waiting_release_marks_an_update_available() {
 
 #[test]
 fn scheduled_checks_run_hourly() {
-    assert_eq!(CHECK_INTERVAL, Duration::from_secs(60 * 60));
+    assert_eq!(
+        Product::Sheprd.check_interval(),
+        Duration::from_secs(60 * 60)
+    );
     let updater = Updater::default();
     assert!(updater.next_check > Instant::now());
-    assert!(updater.next_check <= Instant::now() + CHECK_INTERVAL);
+    assert!(updater.next_check <= Instant::now() + Product::Sheprd.check_interval());
 }
 
 #[test]

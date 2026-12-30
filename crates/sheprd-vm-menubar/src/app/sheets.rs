@@ -18,6 +18,7 @@ use gpui_kit::component::{
 use sheprd_vm_menubar::{
     model::{MenuAction, format_bytes},
     names,
+    updates::Offer,
 };
 
 /// A text field that belongs to a sheet.
@@ -82,6 +83,8 @@ pub(crate) enum Sheet {
         button: &'static str,
         action: MenuAction,
     },
+    /// The version on offer, and what moving to it costs.
+    Update(Offer),
     /// What to do with the machines that run before quitting.
     Quit {
         machines: Vec<String>,
@@ -93,7 +96,7 @@ impl Sheet {
         match self {
             Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
-            Self::Confirm { .. } | Self::Quit { .. } => None,
+            Self::Confirm { .. } | Self::Quit { .. } | Self::Update(_) => None,
         }
     }
 }
@@ -112,7 +115,7 @@ impl AppView {
         }
     }
 
-    fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         match sheet.field() {
             Some(field) => field.input.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -431,11 +434,16 @@ impl AppView {
                 .map(|(_, name)| MenuAction::ConnectAgent((*name).to_owned())),
             Sheet::Confirm { action, .. } => Some(action.clone()),
             Sheet::Quit { .. } => Some(MenuAction::QuitWith { suspend: true }),
+            // The updater does it, not the worker.
+            Sheet::Update(_) => None,
         }
     }
 
     pub(crate) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(action) = self.sheet_action(cx) {
+        if matches!(self.sheet, Some(Sheet::Update(_))) {
+            self.close_sheet(window, cx);
+            self.start_update(cx);
+        } else if let Some(action) = self.sheet_action(cx) {
             self.close_sheet(window, cx);
             self.act(action, cx);
         }
@@ -447,7 +455,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let sheet = self.sheet.as_ref()?;
-        let ready = self.sheet_action(cx).is_some();
+        let updating = matches!(sheet, Sheet::Update(_));
+        let ready = updating || self.sheet_action(cx).is_some();
         let (title, label, weight, wide) = match sheet {
             Sheet::New { .. } => ("New machine".to_owned(), "Create", Weight::Primary, true),
             Sheet::Name { title, button, .. } => (title.clone(), *button, Weight::Primary, false),
@@ -464,6 +473,12 @@ impl AppView {
                 Weight::Primary,
                 false,
             ),
+            Sheet::Update(_) => (
+                "Update Sheprd VM".to_owned(),
+                "Update and restart",
+                Weight::Primary,
+                true,
+            ),
         };
         let content = match sheet {
             Sheet::New { source, keep, name } => {
@@ -477,6 +492,7 @@ impl AppView {
             ],
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
+            Sheet::Update(offer) => self.update_details(offer, colors, cx),
             Sheet::Quit { machines } => {
                 vec![words(names::running(machines), colors).into_any_element()]
             }
@@ -511,13 +527,28 @@ impl AppView {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(px(8.))
                     .justify_end()
+                    .when(updating, |buttons| {
+                        buttons
+                            .child(self.automatic_updates(cx))
+                            .child(div().flex_1())
+                    })
                     .child(
-                        button("sheet-cancel", None, "Cancel", Weight::Plain, true, colors)
-                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                        button(
+                            "sheet-cancel",
+                            None,
+                            if updating { "Later" } else { "Cancel" },
+                            Weight::Plain,
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(
+                            |view, _: &ClickEvent, window, cx| {
                                 view.close_sheet(window, cx);
-                            })),
+                            },
+                        )),
                     )
                     .when(matches!(sheet, Sheet::Quit { .. }), |buttons| {
                         buttons.child(

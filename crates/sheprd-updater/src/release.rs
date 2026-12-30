@@ -1,7 +1,7 @@
 //! Blocking release transport and authentication. Run only on a worker thread.
 //! The caller supplies the compile-time HERDR_UPDATE_PUBLIC_KEY, never a secret.
 
-use super::UpdateChannel;
+use super::{Product, UpdateChannel};
 mod changelog;
 mod format;
 mod host;
@@ -9,8 +9,11 @@ mod host_agent;
 mod host_chat;
 mod packed;
 mod repository;
+mod vm;
 use super::error::{Error, Result};
-pub use changelog::{Change, ChangeKind, ReleaseChanges, is_newer, is_release, release_changes};
+pub use changelog::{
+    Change, ChangeKind, ReleaseChanges, is_newer, is_release, note_changes, release_changes,
+};
 pub(super) use format::Format;
 pub use host::{HOST_TARGETS, download_host_build};
 pub use host_agent::{AGENT_TARGETS, download_host_agent};
@@ -137,6 +140,16 @@ pub(super) fn target() -> Option<&'static str> {
     }
 }
 
+/// The target of this build's updates for `product`, if it has any here.
+pub(super) fn target_for(product: Product) -> Option<&'static str> {
+    match product {
+        Product::Sheprd => target(),
+        Product::Vm => {
+            cfg!(all(target_os = "macos", target_arch = "aarch64")).then_some(format::VM_TARGET)
+        }
+    }
+}
+
 fn hex32(value: &str) -> Result<[u8; 32]> {
     if value.len() != 64 {
         return Err(Error::InvalidHex);
@@ -172,6 +185,7 @@ fn validate_manifest(manifest: &Manifest) -> Result<()> {
         1 => (&[Format::Archive], 3),
         2 => (&[Format::Deb, Format::Rpm, Format::Arch], 6),
         3 => (&[Format::Installer], format::WINDOWS_TARGETS.len()),
+        schema if schema == Format::Vm.schema() => (&[Format::Vm], 1),
         host::SCHEMA => (&[], HOST_TARGETS.len()),
         schema if schema == host_chat::CHATS.schema => (&[], host_chat::CHATS.targets.len()),
         schema if schema == host_agent::AGENTS.schema => (&[], host_agent::AGENTS.targets.len()),
@@ -258,14 +272,19 @@ fn cancelled(cancel: &AtomicBool) -> Result<()> {
 /// must not choose the page this opens. Anything that is not a calendar version
 /// gets the release list instead of a guessed tag.
 pub fn release_page(version: &str) -> String {
+    release_page_of(Product::Sheprd, version)
+}
+
+/// [`release_page`] for a release of `product`.
+pub fn release_page_of(product: Product, version: &str) -> String {
     if parse_version(version).is_none() {
         return RELEASES_PAGE.into();
     }
-    format!("{RELEASES_PAGE}/tag/v{version}")
+    format!("{RELEASES_PAGE}/tag/{}{version}", product.tag_prefix())
 }
 
 fn release_url(version: &str, name: &str) -> String {
-    repository::Repository::Sheprd.asset(version, name)
+    repository::Repository::Sheprd.asset(Product::Sheprd, version, name)
 }
 
 fn allowed_url(value: &str) -> bool {
@@ -465,7 +484,7 @@ fn parse_release(bytes: &[u8]) -> Result<Release> {
         return Err(Error::MetadataLimit);
     }
     let release: Release = serde_json::from_slice(bytes).map_err(Error::ReleaseJson)?;
-    validate_release(release, UpdateChannel::Stable)
+    validate_release(release, Product::Sheprd, UpdateChannel::Stable)
 }
 
 /// The beta channel: the highest-versioned published release, beta or stable.
@@ -515,7 +534,7 @@ fn newest_release(mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>) -> Resu
         }
     }
     let (_, newest) = newest.ok_or(Error::NoPublishedRelease)?;
-    validate_release(newest, UpdateChannel::Beta)
+    validate_release(newest, Product::Sheprd, UpdateChannel::Beta)
 }
 
 /// The releases the grouped notes come from: pages until one reaches back past
@@ -625,10 +644,14 @@ fn history_notes(
     Ok(Some(notes))
 }
 
-fn validate_release(mut release: Release, channel: UpdateChannel) -> Result<Release> {
+fn validate_release(
+    mut release: Release,
+    product: Product,
+    channel: UpdateChannel,
+) -> Result<Release> {
     let version = release
         .version
-        .strip_prefix('v')
+        .strip_prefix(product.tag_prefix())
         .ok_or(Error::ReleaseVersion)?;
     if release.draft
         || (release.prerelease && channel == UpdateChannel::Stable)
@@ -652,7 +675,8 @@ fn validate_release(mut release: Release, channel: UpdateChannel) -> Result<Rele
             || asset.size == 0
             || asset.size > ARCHIVE_LIMIT
             || !repository::Repository::ALL.iter().any(|repository| {
-                asset.browser_download_url == repository.asset(&release.version, &asset.name)
+                asset.browser_download_url
+                    == repository.asset(product, &release.version, &asset.name)
             })
             || release.assets[..index]
                 .iter()
@@ -671,7 +695,8 @@ pub(super) fn check(
     format: Format,
     cancel: &AtomicBool,
 ) -> Result<Option<Offer>> {
-    let Some(target) = target() else {
+    let product = Product::of_schema(format.schema());
+    let Some(target) = target_for(product) else {
         return Ok(None);
     };
     check_with(
@@ -709,6 +734,10 @@ fn check_with(
     let current = parse_version(current_version).ok_or(Error::CurrentVersion)?;
     VerifyingKey::from_bytes(&hex32(key_hex)?).map_err(Error::PublicKey)?;
     let release = match channel {
+        _ if format == Format::Vm => match vm::newer(current, &mut fetch)? {
+            Some(release) => release,
+            None => return Ok(None),
+        },
         UpdateChannel::Stable => parse_release(&fetch(LATEST_URL, METADATA_LIMIT)?)?,
         UpdateChannel::Beta => newest_release(&mut fetch)?,
     };
@@ -722,7 +751,7 @@ fn check_with(
             .iter()
             .find(|asset| asset.name == name)
             .ok_or(match format {
-                Format::Archive => Error::MissingSignedMetadata,
+                Format::Archive | Format::Vm => Error::MissingSignedMetadata,
                 Format::Installer => Error::MissingInstallerMetadata,
                 Format::Deb | Format::Rpm | Format::Arch => Error::MissingPackageMetadata,
             })?;
@@ -749,14 +778,18 @@ fn check_with(
     // The grouped history is a nicety, so a listing that cannot be read — a
     // rate limit, a network blip, a body we did not expect — must never fail the
     // update: fall back to the target release's own notes.
-    let notes = history(current, &mut fetch)
-        .ok()
-        .and_then(|releases| {
-            history_notes(releases, current, &release.version, release.body.as_deref())
-                .ok()
-                .flatten()
-        })
-        .unwrap_or_else(|| release.body.clone().unwrap_or_default());
+    let notes = if format == Format::Vm {
+        vm::notes(current, &release, &mut fetch)
+    } else {
+        history(current, &mut fetch)
+            .ok()
+            .and_then(|releases| {
+                history_notes(releases, current, &release.version, release.body.as_deref())
+                    .ok()
+                    .flatten()
+            })
+            .unwrap_or_else(|| release.body.clone().unwrap_or_default())
+    };
     cancelled(cancel)?;
     Ok(Some(Offer {
         manifest,
@@ -835,13 +868,15 @@ pub(super) fn download(
 ) -> Result<()> {
     cancelled(cancel)?;
     validate_manifest(&offer.manifest)?;
+    // The signed schema, never the caller, says whose release this is.
+    let product = Product::of_schema(offer.manifest.schema);
     if !offer.manifest.assets.contains(&offer.asset)
-        || Some(offer.asset.target.as_str()) != target()
+        || Some(offer.asset.target.as_str()) != target_for(product)
     {
         return Err(Error::OfferAsset);
     }
     let response = request(
-        &release_url(&offer.manifest.version, &offer.asset.name),
+        &repository::Repository::Sheprd.asset(product, &offer.manifest.version, &offer.asset.name),
         RequestProfile::Archive,
         cancel,
     )?;

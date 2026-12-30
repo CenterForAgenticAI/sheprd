@@ -198,6 +198,12 @@ As built:
 - Sheprd still installs macOS in its own process. Both take one lock, so they
   never share a half-finished download.
 
+### 10. Updating itself (built)
+
+- The standalone app checks its own signed releases, offers one in a line above
+  the footer, and explains it in a sheet before restarting. See
+  [the updater](updating.md#the-sheprd-vm-app).
+
 ## Order
 
 ```

@@ -5,7 +5,7 @@
 //! never moves itself, as its receipt would go stale; the user reinstalls it
 //! from the current cask instead.
 use super::{Installation, Mode, bundle, io, location};
-use crate::{Error, Result, brew};
+use crate::{Error, Product, Result, brew};
 use std::{
     fs,
     io::ErrorKind,
@@ -52,7 +52,7 @@ impl Legacy {
             return None;
         }
         let executable = std::env::current_exe().ok()?;
-        let bundle = location::mac_bundle(&executable).ok()?;
+        let bundle = location::mac_bundle(Product::Sheprd, &executable).ok()?;
         Self::at(&bundle, brew::recording_cask)
     }
 
@@ -112,6 +112,7 @@ impl LegacyBundle {
     pub fn rename_and_relaunch(&self) -> Result<()> {
         let uid = location::effective_uid()?;
         let installation = Installation {
+            product: Product::Sheprd,
             mode: Mode::Mac,
             destination: self.bundle.clone(),
             executable: std::env::current_exe().map_err(io)?,
@@ -120,7 +121,7 @@ impl LegacyBundle {
         // An update replacing this bundle holds the same lock.
         let _lease = location::lock(&installation)?;
         self.rename()?;
-        bundle::executable(&self.renamed)
+        bundle::executable(Product::Sheprd, &self.renamed)
             .map_err(|_| Error::RelaunchMissing(self.renamed.join("Contents/MacOS")))?;
         brew::schedule_relaunch(
             std::process::id(),

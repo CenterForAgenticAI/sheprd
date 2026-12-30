@@ -1,5 +1,8 @@
 """Contract and packaging tests for the standalone Sheprd VM.app workflow."""
 
+import hashlib
+import importlib.util
+import json
 from pathlib import Path
 import platform
 import re
@@ -11,6 +14,71 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = (ROOT / ".github/workflows/vm-menubar.yml").read_text()
 SECTIONS = re.split(r"^  ([a-z-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1], flags=re.M)
 JOBS = dict(zip(SECTIONS[1::2], SECTIONS[2::2]))
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+manifest = load(ROOT / "scripts/update-manifest.py")
+release_notes = load(ROOT / "scripts/release/vm-release-notes.py")
+
+
+class VmUpdateTests(unittest.TestCase):
+    def test_the_update_archive_and_its_manifest_name_only_sheprd_vm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "Sheprd VM.app"
+            program = app / "Contents/MacOS/sheprd-vm-menubar"
+            program.parent.mkdir(parents=True)
+            program.write_bytes(b"program")
+            program.chmod(0o755)
+            archive = root / manifest.vm_name("20261230.9")
+            with self.assertRaises(ValueError):
+                manifest.package_macos(app, archive)
+            manifest.package_vm(app, archive)
+            listed = json.loads(manifest.create(root, "20261230.9", vm=True))
+            self.assertEqual(listed["schema"], 7)
+            self.assertEqual(listed["assets"], [{
+                "target": "aarch64-apple-darwin",
+                "name": "Sheprd-VM-20261230.9-arm64-apple-darwin.app.tar.gz",
+                "size": archive.stat().st_size,
+                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            }])
+            self.assertTrue((root / "vm-update-manifest.json").is_file())
+            with self.assertRaises(ValueError):
+                manifest.create(root, "20261230.9", hosts=True, vm=True)
+
+    def test_a_release_ships_what_installed_copies_update_from(self):
+        build, publish = JOBS["build"], JOBS["publish"]
+        # A pull request's build must never offer to replace itself.
+        self.assertIn("STAMP: ${{ github.event_name != 'pull_request' }}", build)
+        self.assertIn("HERDR_RELEASE_VERSION=", build)
+        self.assertIn("check-key", publish)
+        self.assertIn('create dist "$VERSION" --vm', publish)
+        self.assertIn("fetch-depth: 0", publish)
+        create = publish.split("gh release create", 1)[1]
+        for asset in (".app.tar.gz", "vm-update-manifest.json", "vm-update-manifest.sig"):
+            self.assertIn(asset, create)
+
+    def test_notes_follow_the_newest_earlier_tag_by_number(self):
+        tags = ["vm-menubar-v20261230.12", "vm-menubar-v20261230.9", "v20261230.99", "vm-menubar-vx"]
+        self.assertEqual(release_notes.previous(tags, "20261230.13"), "vm-menubar-v20261230.12")
+        self.assertEqual(release_notes.previous(tags, "20261230.12"), "vm-menubar-v20261230.9")
+        self.assertIsNone(release_notes.previous(tags, "20261230.9"))
+
+    def test_notes_list_what_a_person_notices(self):
+        self.assertEqual(
+            release_notes.notes([
+                "fix(vm): keep it running", "ci(vm): cache", "feat(vm)!: new screen", "words",
+                "fix(vm): keep it running", "fix(security): check the key", "test: more",
+            ]),
+            "### Added\n- **BREAKING:** [vm] New screen\n\n### Fixed\n- [vm] Keep it running\n\n"
+            "### Security\n- [security] Check the key",
+        )
 
 
 class VmMenuBarWorkflowTests(unittest.TestCase):

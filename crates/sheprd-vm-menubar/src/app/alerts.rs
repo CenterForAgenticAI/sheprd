@@ -92,6 +92,7 @@ fn say(tag: &str, title: &str, body: &str, cx: &App) {
 fn tick(controller: &MenuController, cx: &mut App) {
     let snapshot = controller.snapshot();
     hold_keys(snapshot.prefs.shortcut, cx);
+    super::update::advance(controller, &snapshot, cx);
 
     let alerts = cx.global_mut::<Alerts>();
     if let Some(ticket) = alerts.disconnecting

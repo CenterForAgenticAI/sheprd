@@ -1,6 +1,6 @@
 //! The two approved repository identities. A transfer changes location, never
 //! the version, asset, channel, or trust anchor of a request.
-use super::{Error, RELEASES_MAX_PAGES, Result, allowed_url, parse_version};
+use super::{Error, Product, RELEASES_MAX_PAGES, Result, allowed_url, parse_version};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Repository {
@@ -18,10 +18,31 @@ impl Repository {
         }
     }
 
-    pub(super) fn asset(self, version: &str, name: &str) -> String {
+    pub(super) fn asset(self, product: Product, version: &str, name: &str) -> String {
         format!(
-            "https://github.com/{}/releases/download/v{version}/{name}",
-            self.path()
+            "https://github.com/{}/releases/download/{}{version}/{name}",
+            self.path(),
+            product.tag_prefix()
+        )
+    }
+
+    /// Every tag of `product`, without its releases. Its own listing: the
+    /// releases of all products share one, and a rarely released product
+    /// would fall off the pages worth reading.
+    pub(super) fn tags(self, product: Product) -> String {
+        format!(
+            "https://api.github.com/repos/{}/git/matching-refs/tags/{}",
+            self.path(),
+            product.tag_prefix()
+        )
+    }
+
+    /// One published release of `product`.
+    pub(super) fn release(self, product: Product, version: &str) -> String {
+        format!(
+            "https://api.github.com/repos/{}/releases/tags/{}{version}",
+            self.path(),
+            product.tag_prefix()
         )
     }
 }
@@ -29,7 +50,12 @@ impl Repository {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Resource<'a> {
     Metadata(&'a str),
-    Asset { version: &'a str, name: &'a str },
+    Tags(Product),
+    Asset {
+        product: Product,
+        version: &'a str,
+        name: &'a str,
+    },
 }
 
 impl Resource<'_> {
@@ -41,7 +67,12 @@ impl Resource<'_> {
                     repository.path()
                 )
             }
-            Self::Asset { version, name } => repository.asset(version, name),
+            Self::Tags(product) => repository.tags(product),
+            Self::Asset {
+                product,
+                version,
+                name,
+            } => repository.asset(product, version, name),
         }
     }
 }
@@ -61,6 +92,14 @@ fn is_listing(suffix: &str) -> bool {
             .is_some_and(|page| (2..=RELEASES_MAX_PAGES).any(|known| page == known.to_string()))
 }
 
+/// The releases Sheprd VM's own listing leads to, one at a time.
+fn is_vm_release(suffix: &str) -> bool {
+    suffix
+        .strip_prefix("/tags/")
+        .and_then(|tag| tag.strip_prefix(Product::Vm.tag_prefix()))
+        .is_some_and(|version| parse_version(version).is_some())
+}
+
 fn resource(url: &str) -> Option<(Repository, Resource<'_>)> {
     if !allowed_url(url) {
         return None;
@@ -71,18 +110,27 @@ fn resource(url: &str) -> Option<(Repository, Resource<'_>)> {
             repository.path()
         );
         if let Some(suffix) = url.strip_prefix(&api)
-            && (suffix == "/latest" || is_listing(suffix))
+            && (suffix == "/latest" || is_listing(suffix) || is_vm_release(suffix))
         {
             return Some((repository, Resource::Metadata(suffix)));
         }
+        if url == repository.tags(Product::Vm) {
+            return Some((repository, Resource::Tags(Product::Vm)));
+        }
         let download = format!(
-            "https://github.com/{}/releases/download/v",
+            "https://github.com/{}/releases/download/",
             repository.path()
         );
-        if let Some((version, name)) = url
+        if let Some((tag, name)) = url
             .strip_prefix(&download)
             .and_then(|rest| rest.split_once('/'))
-            && parse_version(version).is_some()
+            && let Some((product, version)) =
+                [Product::Sheprd, Product::Vm]
+                    .into_iter()
+                    .find_map(|product| {
+                        let version = tag.strip_prefix(product.tag_prefix())?;
+                        parse_version(version).map(|_| (product, version))
+                    })
             && !name.is_empty()
             && name.len() <= 255
             && !matches!(name, "." | "..")
@@ -90,14 +138,24 @@ fn resource(url: &str) -> Option<(Repository, Resource<'_>)> {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
         {
-            return Some((repository, Resource::Asset { version, name }));
+            return Some((
+                repository,
+                Resource::Asset {
+                    product,
+                    version,
+                    name,
+                },
+            ));
         }
     }
     None
 }
 
 pub(super) fn is_metadata(url: &str) -> bool {
-    matches!(resource(url), Some((_, Resource::Metadata(_))))
+    matches!(
+        resource(url),
+        Some((_, Resource::Metadata(_) | Resource::Tags(_)))
+    )
 }
 
 /// No parallel feeds or error-driven downgrade: only absence at the old

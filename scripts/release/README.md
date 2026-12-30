@@ -438,6 +438,10 @@ exits cleanly so releases continue uninterrupted until the Store listing is live
 
 ## Updater Signing
 
+`vm-menubar.yml` signs the standalone VM app's `vm-update-manifest.json` with the
+same key; see [the Sheprd VM app](../../docs/updating.md#the-sheprd-vm-app).
+
+
 These scripts publish the exact Sheprd names accepted by the deployed
 [compatibility bridge](../../docs/updating.md#sheprd-compatibility-rollout).
 Ship that bridge before transferring the repository or publishing these renamed

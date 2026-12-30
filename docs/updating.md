@@ -32,6 +32,35 @@ without a screen there: its sidebar header offers the release, the user
 confirms here, and that app's own updater installs it with the same checks
 (see [Updating Sheprd on other machines](cli.md#updating-sheprd-on-other-machines)).
 
+## The Sheprd VM App
+
+`Sheprd VM.app`, downloaded on its own, updates itself through the same crate
+(`Updater::start_vm`), with the same key, digest, and code signature checks. The
+copy inside `Sheprd.app` never does: it is updated with Sheprd. `Placement`
+tells them apart by where the app runs from. A copy on a disk image, or one that
+macOS translocated, asks to be moved to Applications instead.
+
+Its releases are the `vm-menubar-v*` prereleases, separate from Sheprd's. The app
+lists those tags when it starts and once a day, and reads the newest one's
+`vm-update-manifest.json` and `vm-update-manifest.sig` (schema 7, one target,
+`aarch64-apple-darwin`). `vm-menubar.yml` packages the notarized app as
+`Sheprd-VM-VERSION-arm64-apple-darwin.app.tar.gz` and signs the manifest. Pull
+request builds carry no version or key, so they never update.
+
+A line above the sidebar's and the panel's footer offers the update. **Update**
+opens a sheet with the changes and what the restart costs. Machines keep running,
+but agents connected through the app lose their turns, and temporary machines they
+use can be deleted. **Settings > General > Update automatically** (off by default)
+therefore waits until no machine runs and no agent is connected. An update the
+person asked for waits only while a machine is installing, starting, or being
+saved.
+
+The app hands over to the helper only as its last act before exiting, and only
+when an update made it quit. It leaves `vm-app-update.json` beside its tokens, so
+that the next start can say whether the update worked and reopen the window.
+
+Copies released before this updater existed need one more manual download.
+
 ## Repository Configuration
 
 | Setting | Kind | Contents |

@@ -6,7 +6,10 @@ use super::{
     location::{detect, lock_file, no_links, owned},
     read_request,
 };
-use crate::error::{Error, Result};
+use crate::{
+    Product,
+    error::{Error, Result},
+};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -186,23 +189,25 @@ pub(super) fn remove_failed_linux_backup(
 
 /// Pass arguments excluding argv[0], before initializing GPUI. Recognized but
 /// malformed helper invocations fail closed rather than starting the GUI.
-pub(crate) fn run_helper(args: &[OsString]) -> Option<ExitCode> {
+pub(crate) fn run_helper(product: Product, args: &[OsString]) -> Option<ExitCode> {
     if args.first().is_none_or(|arg| arg != HELPER) {
         return None;
     }
-    Some(if args.len() == 2 && helper(Path::new(&args[1])).is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Some(
+        if args.len() == 2 && helper(product, Path::new(&args[1])).is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
-fn helper(stage: &Path) -> Result<()> {
+fn helper(product: Product, stage: &Path) -> Result<()> {
     // Capture the quitting app's PID before signaling READY, while it is still
     // waiting on this helper. Once it exits, macOS reparents us to PID 1.
     let parent = parent_id();
     let cancel = AtomicBool::new(false);
-    let installation = detect(&cancel)?;
+    let installation = detect(product, &cancel)?;
     no_links(stage)?;
     if stage.parent() != installation.destination.parent()
         || !stage
@@ -215,7 +220,7 @@ fn helper(stage: &Path) -> Result<()> {
         return Err(Error::StagePermissions);
     }
     let request = read_request(stage, installation.uid)?;
-    let offer = authenticate(&request)?;
+    let offer = authenticate(product, &request)?;
     let _handoff = lock_file(&installation, ".update-handoff")?;
     candidate(stage, &installation, &offer, &cancel)?;
     // Create once only after stage/request validation. Holding the descriptor
@@ -261,7 +266,7 @@ fn helper(stage: &Path) -> Result<()> {
                 Err(error) => return Err(error),
             }
         };
-        let fresh = detect(&cancel)?;
+        let fresh = detect(product, &cancel)?;
         if fresh.destination != installation.destination {
             return Err(Error::InstallationChanged);
         }
@@ -277,7 +282,7 @@ fn helper(stage: &Path) -> Result<()> {
             installation.mode,
             crate::brew::recorded,
         )?;
-        let executable = replacement_executable(&target, &candidate, installation.mode)?;
+        let executable = replacement_executable(&target, &candidate, (product, installation.mode))?;
         let result = replace(
             &installation.destination,
             &target,
@@ -286,7 +291,7 @@ fn helper(stage: &Path) -> Result<()> {
             installation.mode,
             || match installation.mode {
                 Mode::Linux => launch_linux(&executable, &args, &cwd),
-                Mode::Mac => launch_mac(&target, &args, &cwd, parent),
+                Mode::Mac => launch_mac(product, &target, &args, &cwd, parent),
             },
         );
         // Retain failed candidate as well as old installation for manual recovery.
@@ -309,12 +314,12 @@ fn helper(stage: &Path) -> Result<()> {
 pub(super) fn replacement_executable(
     destination: &Path,
     candidate: &Path,
-    mode: Mode,
+    (product, mode): (Product, Mode),
 ) -> Result<PathBuf> {
     match mode {
         Mode::Linux => Ok(destination.to_owned()),
         Mode::Mac => {
-            let executable = super::bundle::executable(candidate)?;
+            let executable = super::bundle::executable(product, candidate)?;
             let name = executable.file_name().ok_or(Error::BundleNotExecutable)?;
             Ok(destination.join("Contents/MacOS").join(name))
         }
@@ -351,9 +356,15 @@ pub(super) struct MacLaunch<'a> {
 /// privacy after an update even when the app remains enabled in System
 /// Settings. Waiting for the old instance to exit first lets a plain `open`
 /// reuse the pinned Dock tile unless another copy still holds the bundle ID.
-fn launch_mac(bundle: &Path, args: &[OsString], cwd: &Path, parent: u32) -> Result<()> {
+fn launch_mac(
+    product: Product,
+    bundle: &Path,
+    args: &[OsString],
+    cwd: &Path,
+    parent: u32,
+) -> Result<()> {
     let config = MacLaunch {
-        bundle_id: crate::APP_ID,
+        bundle_id: product.bundle_id(),
         open: Path::new(MAC_OPEN),
         lsappinfo: Path::new(MAC_LSAPPINFO),
         dock_release: MAC_DOCK_RELEASE,

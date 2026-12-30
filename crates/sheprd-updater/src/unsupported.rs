@@ -58,11 +58,12 @@ pub(super) mod install {
         Err(Error::UnsupportedTarget)
     }
 
-    pub(crate) fn mac_bundle(_executable: &Path) -> Result<PathBuf> {
+    pub(crate) fn mac_bundle(_product: crate::Product, _executable: &Path) -> Result<PathBuf> {
         Err(Error::NotHerdrBundle)
     }
 
     pub(crate) fn prepare(
+        _product: crate::Product,
         _offer: &release::Offer,
         _cancel: &AtomicBool,
         _progress: impl FnMut(u64, u64),
@@ -79,7 +80,7 @@ pub(super) mod install {
 
     /// The helper is spawned by the POSIX installer only, so nothing here
     /// recognizes its arguments and the GUI always starts normally.
-    pub(crate) fn run_helper(_args: &[OsString]) -> Option<ExitCode> {
+    pub(crate) fn run_helper(_product: crate::Product, _args: &[OsString]) -> Option<ExitCode> {
         None
     }
 }

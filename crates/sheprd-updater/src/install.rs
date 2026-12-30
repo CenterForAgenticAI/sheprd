@@ -6,7 +6,7 @@
 //! existing installation with that backup. No startup health ACK is assumed.
 
 use super::error::{Error, Result};
-use super::release;
+use super::{Product, release};
 use Error::Io as io;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -69,6 +69,7 @@ enum Mode {
 }
 
 struct Installation {
+    product: Product,
     mode: Mode,
     destination: PathBuf,
     executable: PathBuf,
@@ -167,7 +168,7 @@ pub(super) fn output(command: &mut Command, cancel: &AtomicBool) -> Result<Strin
     String::from_utf8(bytes).map_err(Error::ValidationEncoding)
 }
 
-fn authenticate(request: &Request) -> Result<release::Offer> {
+fn authenticate(product: Product, request: &Request) -> Result<release::Offer> {
     if request.current_version != crate::APP_VERSION
         || release::parse_version(crate::APP_VERSION).is_none()
         || release::parse_version(&request.version) <= release::parse_version(crate::APP_VERSION)
@@ -180,13 +181,15 @@ fn authenticate(request: &Request) -> Result<release::Offer> {
         option_env!("HERDR_UPDATE_PUBLIC_KEY").ok_or(Error::LocalBuild)?,
         &request.version,
     )?;
-    if manifest.schema != 1 {
+    if Product::of_schema(manifest.schema) != product
+        || manifest.schema != release::Format::standalone(product).schema()
+    {
         return Err(Error::ManifestSchema);
     }
     let asset = manifest
         .assets
         .iter()
-        .find(|asset| Some(asset.target.as_str()) == release::target())
+        .find(|asset| Some(asset.target.as_str()) == release::target_for(product))
         .ok_or(Error::MissingPlatformAsset)?
         .clone();
     Ok(release::Offer {
@@ -206,7 +209,7 @@ fn candidate(
     cancel: &AtomicBool,
 ) -> Result<(TempDir, PathBuf)> {
     candidate_with(stage, installation, offer, cancel, |bundle, version| {
-        identity(bundle, version, cancel)
+        identity(installation.product, bundle, version, cancel)
     })
 }
 
@@ -228,9 +231,23 @@ fn candidate_with(
         .name
         .strip_suffix("-update.tar.gz")
         .unwrap_or("");
-    let path = extract(&archive, tree.path(), installation.mode, name, cancel)?;
+    let path = extract(
+        &archive,
+        tree.path(),
+        (installation.product, installation.mode),
+        name,
+        cancel,
+    )?;
     if installation.mode == Mode::Mac {
-        if owned(&bundle::executable(&path)?, installation.uid, false)?.mode() & 0o111 == 0 {
+        if owned(
+            &bundle::executable(installation.product, &path)?,
+            installation.uid,
+            false,
+        )?
+        .mode()
+            & 0o111
+            == 0
+        {
             return Err(Error::BundleNotExecutable);
         }
         let old = identity(&installation.destination, crate::APP_VERSION)?;
@@ -242,12 +259,13 @@ fn candidate_with(
 }
 
 pub(super) fn prepare(
+    product: Product,
     offer: &release::Offer,
     cancel: &AtomicBool,
     progress: impl FnMut(u64, u64),
 ) -> Result<Prepared> {
     check(cancel)?;
-    let installation = detect(cancel)?;
+    let installation = detect(product, cancel)?;
     let lease = lock(&installation)?;
     let stage = private_directory(
         installation
@@ -269,7 +287,7 @@ pub(super) fn prepare(
         cwd: env::current_dir().map_err(io)?.into_os_string().into_vec(),
         token,
     };
-    let authenticated = authenticate(&request)?;
+    let authenticated = authenticate(product, &request)?;
     if !authenticated.same_signed_manifest(offer) {
         return Err(Error::UnauthenticatedOffer);
     }

@@ -210,6 +210,7 @@ fn real_executable_archive_installs_relaunches_and_rolls_back() -> anyhow::Resul
         let uid = fs::metadata(&destination)?.uid();
         linux_location(&destination, &parent, uid, false)?;
         let installation = Installation {
+            product: Product::Sheprd,
             mode: Mode::Linux,
             destination: destination.clone(),
             executable: destination.clone(),

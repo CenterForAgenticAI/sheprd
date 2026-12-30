@@ -49,6 +49,16 @@ pub fn free(base: &str, taken: &[&str]) -> String {
         .unwrap_or_else(|| base.to_owned())
 }
 
+/// `a`, `a and b`, or `a, b, and 3 more`.
+pub fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [first, second, more @ ..] => format!("{first}, {second}, and {} more", more.len()),
+    }
+}
+
 /// What quitting asks about: the machines called `names`, which run.
 pub fn running(names: &[String]) -> String {
     let (which, are) = match names {

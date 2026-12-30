@@ -83,6 +83,14 @@ fn main_window(arrange: Arrange, cx: &mut App) {
     );
 }
 
+/// Brings the main window forward with the sheet about the update on offer.
+pub(crate) fn open_update(cx: &mut App) {
+    main_window(
+        Box::new(|view, window, cx| view.arrive_at_update(window, cx)),
+        cx,
+    );
+}
+
 /// Runs `act` on the main window if it is open and currently active.
 pub(crate) fn with_active_main(
     cx: &mut App,
@@ -337,13 +345,18 @@ pub(crate) fn window_closed(id: WindowId, cx: &mut App) {
     settle(cx);
 }
 
+/// Whether the app shows a window, beside the panel.
+pub(crate) fn any_open(cx: &App) -> bool {
+    let windows = &cx.global::<Running>().windows;
+    windows.main.is_some() || windows.settings.is_some()
+}
+
 /// Without a window the app is only its menu bar item again.
 fn settle(cx: &mut App) {
-    let running = cx.global::<Running>();
-    if running.windows.main.is_some() || running.windows.settings.is_some() {
+    if any_open(cx) {
         return;
     }
-    running.controller.watch_history(false);
+    cx.global::<Running>().controller.watch_history(false);
     cx.set_activation_policy(ActivationPolicy::Accessory);
 }
 

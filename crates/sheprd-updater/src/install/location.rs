@@ -3,6 +3,7 @@
 //! keep two updaters off it at once.
 use super::{Installation, Mode, io, output, signing::identity};
 use crate::{
+    Product,
     error::{Error, Result},
     release,
 };
@@ -120,15 +121,16 @@ fn uid(cancel: &AtomicBool) -> Result<u32> {
 
 /// The bundle root of a running macOS installation. Defined once: brew
 /// delegation and standalone installation must agree on what "this app" is.
-pub(crate) fn mac_bundle(executable: &Path) -> Result<PathBuf> {
+pub(crate) fn mac_bundle(product: Product, executable: &Path) -> Result<PathBuf> {
     let root = executable.ancestors().nth(3).ok_or(Error::NotHerdrBundle)?;
-    if !super::bundle::ROOTS
+    if !product
+        .roots()
         .iter()
         .any(|name| root.file_name() == Some(name.as_ref()))
         || executable
             .file_name()
             .and_then(|name| name.to_str())
-            .is_none_or(|name| !super::bundle::accepts_executable(name))
+            .is_none_or(|name| !product.executables().contains(&name))
         || executable.parent() != Some(root.join("Contents/MacOS").as_path())
     {
         return Err(Error::NotHerdrBundle);
@@ -136,7 +138,7 @@ pub(crate) fn mac_bundle(executable: &Path) -> Result<PathBuf> {
     Ok(root.to_owned())
 }
 
-pub(super) fn detect(cancel: &AtomicBool) -> Result<Installation> {
+pub(super) fn detect(product: Product, cancel: &AtomicBool) -> Result<Installation> {
     if release::parse_version(crate::APP_VERSION).is_none()
         || option_env!("HERDR_UPDATE_PUBLIC_KEY").is_none()
     {
@@ -158,7 +160,7 @@ pub(super) fn detect(cancel: &AtomicBool) -> Result<Installation> {
         return Err(Error::UnsupportedPlatform);
     };
     let destination = match mode {
-        Mode::Mac => mac_bundle(&executable)?,
+        Mode::Mac => mac_bundle(product, &executable)?,
         Mode::Linux => {
             let packaged = ["APPIMAGE", "SNAP", "FLATPAK_ID"]
                 .iter()
@@ -191,9 +193,10 @@ pub(super) fn detect(cancel: &AtomicBool) -> Result<Installation> {
         return Err(Error::NotExecutable);
     }
     if mode == Mode::Mac {
-        identity(&destination, crate::APP_VERSION, cancel)?;
+        identity(product, &destination, crate::APP_VERSION, cancel)?;
     }
     Ok(Installation {
+        product,
         mode,
         destination,
         executable,

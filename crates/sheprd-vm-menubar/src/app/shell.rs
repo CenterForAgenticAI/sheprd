@@ -8,6 +8,7 @@ use super::{
     settings_page::Pane,
     sheets::Sheet,
     theme::Palette,
+    toast::Toast,
     widgets::{Weight, button, icon, icon_button, state_dot},
     windows,
 };
@@ -22,13 +23,13 @@ use sheprd_vm_menubar::{
     controller::{MenuController, Ticket},
     model::{BrokerSnapshot, MenuAction, install},
     overview::{self, Driving, MachineView, timeline::GroupBy},
+    updates::Status,
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How often the window looks for what the worker published.
@@ -37,11 +38,6 @@ const TICK: Duration = Duration::from_millis(150);
 const NOW_STEP_MS: u64 = 5_000;
 /// What a change of settings is pending as.
 const SETTINGS: &str = "settings/";
-const TOAST: Duration = Duration::from_secs(4);
-/// A capture toast offers a Finder button, so it stays a little longer.
-const CAPTURE_TOAST: Duration = Duration::from_secs(6);
-/// A failure takes longer to read.
-const FAILED_TOAST: Duration = Duration::from_secs(9);
 
 /// How the open running machine's screen fills the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,13 +82,6 @@ pub(crate) struct Pending {
 /// A live screen's status line and size.
 type LiveShown = (Option<&'static str>, Option<(u32, u32)>);
 
-struct Toast {
-    text: SharedString,
-    failed: bool,
-    reveal: Option<PathBuf>,
-    until: Instant,
-}
-
 pub(crate) struct AppView {
     controller: Option<Rc<MenuController>>,
     pub(crate) data: Data,
@@ -117,7 +106,9 @@ pub(crate) struct AppView {
     live_shown: Option<LiveShown>,
     /// By machine, or empty for actions about all of them.
     pending: HashMap<String, Pending>,
-    toast: Option<Toast>,
+    pub(super) toast: Option<Toast>,
+    /// What the updater is doing.
+    pub(crate) update: Status,
     /// What is open over the page.
     pub(crate) sheet: Option<Sheet>,
     /// Holds the keyboard while a sheet has no field of its own.
@@ -197,6 +188,7 @@ impl AppView {
             live_shown: None,
             pending: HashMap::new(),
             toast: None,
+            update: Status::Bundled,
             sheet: None,
             sheet_focus: cx.focus_handle(),
             asked: HashSet::new(),
@@ -224,6 +216,7 @@ impl AppView {
             self.data.snapshot = snapshot;
             cx.notify();
         }
+        self.follow_update(cx);
         let history = controller.history();
         let same = match (&history, &self.data.history) {
             (Some(new), Some(old)) => Arc::ptr_eq(new, old) || new == old,
@@ -272,14 +265,7 @@ impl AppView {
                 cx,
             );
         }
-        if self
-            .toast
-            .as_ref()
-            .is_some_and(|toast| toast.until <= Instant::now())
-        {
-            self.toast = None;
-            cx.notify();
-        }
+        self.expire_toast(cx);
 
         // A machine deleted while its page was open leaves nothing to show.
         if let Page::Machine(name) = &self.page
@@ -390,37 +376,6 @@ impl AppView {
                 makes,
             },
         );
-        cx.notify();
-    }
-
-    pub(crate) fn say(
-        &mut self,
-        text: impl Into<SharedString>,
-        failed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let lasts = if failed { FAILED_TOAST } else { TOAST };
-        self.toast = Some(Toast {
-            text: text.into(),
-            failed,
-            reveal: None,
-            until: Instant::now() + lasts,
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn say_capture(
-        &mut self,
-        text: impl Into<SharedString>,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        self.toast = Some(Toast {
-            text: text.into(),
-            failed: false,
-            reveal: Some(path),
-            until: Instant::now() + CAPTURE_TOAST,
-        });
         cx.notify();
     }
 
@@ -559,6 +514,7 @@ impl AppView {
                         }),
                     ),
             )
+            .children(self.update_line(colors, cx))
             .child(
                 div()
                     .flex()
@@ -866,67 +822,6 @@ impl AppView {
                 .into_any_element()
         })
         .collect()
-    }
-
-    fn toast(&self, colors: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let toast = self.toast.as_ref()?;
-        let reveal = toast.reveal.clone();
-        Some(
-            div()
-                .absolute()
-                .bottom(px(20.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("toast")
-                        .role(Role::Status)
-                        .aria_label(toast.text.clone())
-                        .occlude()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .max_w(px(640.))
-                        .px(px(14.))
-                        .py(px(9.))
-                        .rounded(px(8.))
-                        .shadow_lg()
-                        .bg(if toast.failed {
-                            colors.danger
-                        } else {
-                            colors.ink
-                        })
-                        .text_color(colors.window)
-                        .cursor_pointer()
-                        .child(toast.text.clone())
-                        .children(reveal.map(|path| {
-                            div()
-                                .id("toast-reveal")
-                                .role(Role::Button)
-                                .px(px(8.))
-                                .py(px(3.))
-                                .rounded(px(5.))
-                                .bg(colors.window.opacity(0.16))
-                                .hover(|style| style.bg(colors.window.opacity(0.26)))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .whitespace_nowrap()
-                                .child("Show in Finder")
-                                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.reveal_path(&path);
-                                    view.toast = None;
-                                    cx.notify();
-                                }))
-                        }))
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.toast = None;
-                            cx.notify();
-                        })),
-                ),
-        )
     }
 }
 

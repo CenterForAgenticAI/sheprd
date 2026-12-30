@@ -65,6 +65,7 @@ impl AppView {
                             .child(self.panel_machine(machine, colors, cx))
                     })),
             )
+            .children(self.update_line(colors, cx))
             .child(line())
             .child(self.panel_footer(colors, cx));
         div()

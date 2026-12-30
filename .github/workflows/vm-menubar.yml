@@ -14,6 +14,7 @@ on:
       - 'crates/sheprd-machine-broker-client/**'
       - 'crates/sheprd-machine-host/**'
       - 'crates/sheprd-mcp/**'
+      - 'crates/sheprd-updater/**'
       - 'crates/sheprd-vm/**'
       - 'crates/sheprd-vm-protocol/**'
       - 'assets/icons/Sheprd.icns'
@@ -26,6 +27,8 @@ on:
       - 'scripts/release/package-vm-menubar.sh'
       - 'scripts/release/sign-vm-menubar.sh'
       - 'scripts/release/tests/test_vm_menubar_packaging.py'
+      - 'scripts/release/vm-release-notes.py'
+      - 'scripts/update-manifest.py'
       - '.github/workflows/vm-menubar.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -38,6 +41,7 @@ on:
       - 'crates/sheprd-machine-broker-client/**'
       - 'crates/sheprd-machine-host/**'
       - 'crates/sheprd-mcp/**'
+      - 'crates/sheprd-updater/**'
       - 'crates/sheprd-vm/**'
       - 'crates/sheprd-vm-protocol/**'
       - 'assets/icons/Sheprd.icns'
@@ -50,6 +54,8 @@ on:
       - 'scripts/release/package-vm-menubar.sh'
       - 'scripts/release/sign-vm-menubar.sh'
       - 'scripts/release/tests/test_vm_menubar_packaging.py'
+      - 'scripts/release/vm-release-notes.py'
+      - 'scripts/update-manifest.py'
       - '.github/workflows/vm-menubar.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -105,7 +111,18 @@ jobs:
           key: vm-menubar-${{ env.TARGET }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build release binaries
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          UPDATE_KEY: ${{ vars.HERDR_UPDATE_PUBLIC_KEY }}
+          # A pull request's build is no release: without a version and key it
+          # never offers to replace itself with one.
+          STAMP: ${{ github.event_name != 'pull_request' }}
         run: |
+          set -euo pipefail
+          if [[ $STAMP == true ]]; then
+            export HERDR_RELEASE_VERSION="$VERSION" HERDR_UPDATE_PUBLIC_KEY="$UPDATE_KEY"
+            python3 scripts/update-manifest.py validate-public-key
+          fi
           cargo build --locked --release --target "$TARGET" \
             -p sheprd-vm-menubar \
             -p sheprd-machine-broker \
@@ -178,6 +195,8 @@ jobs:
         with:
           ref: ${{ needs.build.outputs.sha }}
           persist-credentials: false
+          # The release notes list the commits since the last release's tag.
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sheprd-vm-menubar-unsigned
@@ -207,9 +226,39 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/release/sign-vm-menubar.sh "$VERSION" "unsigned/Sheprd VM.app" dist
+      - name: Sign the update manifest
+        env:
+          HERDR_UPDATE_PUBLIC_KEY: ${{ vars.HERDR_UPDATE_PUBLIC_KEY }}
+          HERDR_UPDATE_SIGNING_KEY: ${{ secrets.HERDR_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          set +x
+          OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+          "$OPENSSL" version | grep '^OpenSSL 3\.' >/dev/null
+          umask 077
+          KEY_DIR="$(mktemp -d "$RUNNER_TEMP/update-key.XXXXXX")"
+          trap 'rm -rf "$KEY_DIR"' EXIT
+          test -n "$HERDR_UPDATE_SIGNING_KEY"
+          printf '%s' "$HERDR_UPDATE_SIGNING_KEY" > "$KEY_DIR/private.pem"
+          unset HERDR_UPDATE_SIGNING_KEY
+          python3 scripts/update-manifest.py check-key "$OPENSSL" "$KEY_DIR/private.pem"
+          python3 scripts/update-manifest.py create dist "$VERSION" --vm
+          "$OPENSSL" pkeyutl -sign -rawin -inkey "$KEY_DIR/private.pem" -passin pass: \
+            -in dist/vm-update-manifest.json -out dist/vm-update-manifest.sig
+          "$OPENSSL" pkey -in "$KEY_DIR/private.pem" -passin pass: -pubout -out "$KEY_DIR/public.pem"
+          "$OPENSSL" pkeyutl -verify -rawin -pubin -inkey "$KEY_DIR/public.pem" \
+            -in dist/vm-update-manifest.json -sigfile dist/vm-update-manifest.sig
+          test "$(wc -c < dist/vm-update-manifest.sig | tr -d ' ')" = 64
+          chmod 644 dist/vm-update-manifest.json dist/vm-update-manifest.sig
+      - name: Write checksums
+        run: |
+          set -euo pipefail
           (
             cd dist
             shasum -a 256 \
+              "Sheprd-VM-${VERSION}-arm64-apple-darwin.app.tar.gz" \
+              vm-update-manifest.json \
+              vm-update-manifest.sig \
               "Sheprd-VM-${VERSION}-arm64-apple-darwin.dmg" \
               "Sheprd-VM-${VERSION}-arm64-apple-darwin.zip" > SHA256SUMS
           )
@@ -220,6 +269,9 @@ jobs:
           subject-path: |
             dist/Sheprd-VM-${{ needs.build.outputs.version }}-arm64-apple-darwin.dmg
             dist/Sheprd-VM-${{ needs.build.outputs.version }}-arm64-apple-darwin.zip
+            dist/Sheprd-VM-${{ needs.build.outputs.version }}-arm64-apple-darwin.app.tar.gz
+            dist/vm-update-manifest.json
+            dist/vm-update-manifest.sig
       - name: Publish standalone GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -238,6 +290,8 @@ jobs:
             printf -- "- **Requirements:** Apple Silicon Mac, macOS 14.2 or newer. No host Accessibility or Screen Recording permissions required.\n"
             printf -- "- **Guide:** <https://sheprd.org/vm/>\n"
             printf -- "- **Verify:** Check \`SHA256SUMS\` or run \`gh attestation verify\` against \`sheprd-labs/sheprd\`.\n"
+            printf -- "- **Updates:** The app updates itself. \`.app.tar.gz\` and \`vm-update-manifest\` are for that, not for installing by hand.\n\n"
+            python3 scripts/release/vm-release-notes.py "$VERSION"
           } > "$notes"
           gh release create "$tag" \
             --target "$TARGET_SHA" \
@@ -248,6 +302,9 @@ jobs:
             --notes-file "$notes" \
             "dist/${dmg}" \
             "dist/${zip}" \
+            "dist/${zip%.zip}.app.tar.gz" \
+            dist/vm-update-manifest.json \
+            dist/vm-update-manifest.sig \
             dist/SHA256SUMS
           gh release edit "$tag" --draft=false
 

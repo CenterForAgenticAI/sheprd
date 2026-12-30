@@ -160,7 +160,8 @@ fn owned_bundle(prefix: &Path, token: &str, bundle: &Path) -> Option<PathBuf> {
         .filter_map(std::result::Result::ok)
         .flat_map(|entry| {
             let version = entry.path();
-            crate::install::bundle::ROOTS
+            crate::Product::Sheprd
+                .roots()
                 .iter()
                 .map(move |name| version.join(name))
         })
@@ -520,7 +521,7 @@ fn link_legacy(cask: &Cask) {
 /// Fail while this instance can still say so: once it quits, a missing app
 /// would leave the user with nothing running.
 fn runnable(bundle: &Path) -> Result<()> {
-    crate::install::bundle::executable(bundle)
+    crate::install::bundle::executable(crate::Product::Sheprd, bundle)
         .map(|_| ())
         .map_err(|_| Error::RelaunchMissing(bundle.join(EXECUTABLE)))
 }

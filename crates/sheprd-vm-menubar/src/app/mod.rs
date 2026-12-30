@@ -14,6 +14,8 @@ pub(crate) mod settings_page;
 pub(crate) mod sheets;
 pub(crate) mod shell;
 pub(crate) mod theme;
+pub(crate) mod toast;
+pub(crate) mod update;
 pub(crate) mod widgets;
 pub(crate) mod windows;
 
@@ -21,6 +23,7 @@ use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, WindowingRequest, actions}
 use sheprd_vm_menubar::{
     controller::{ControllerConfig, MenuController},
     macos::StatusBar,
+    updates::Updates,
 };
 use std::rc::Rc;
 
@@ -47,6 +50,7 @@ actions!(
 struct Running {
     controller: Rc<MenuController>,
     windows: windows::Windows,
+    updates: Rc<Updates>,
     _status_bar: Option<StatusBar>,
 }
 
@@ -65,7 +69,11 @@ pub(crate) fn run(config: ControllerConfig, show_window: bool) {
         theme::apply(cx.window_appearance(), cx);
         set_menus(cx);
 
+        let updates = Rc::new(Updates::start(&config.tokens_path));
+        // An update brings back the window it closed, and only that.
+        let show_window = updates.reopen().unwrap_or(show_window);
         let controller = Rc::new(MenuController::start(config));
+        let leaving = Rc::clone(&updates);
         // AppKit calls while GPUI may be busy, so presses wait here.
         let (requests, presses) = async_channel::unbounded();
         let status_bar = StatusBar::install(
@@ -73,10 +81,12 @@ pub(crate) fn run(config: ControllerConfig, show_window: bool) {
             Box::new(move |anchor| {
                 let _ = requests.try_send(anchor);
             }),
+            Box::new(move || leaving.finish()),
         );
         cx.set_global(Running {
             controller: Rc::clone(&controller),
             windows: windows::Windows::default(),
+            updates,
             _status_bar: status_bar,
         });
         cx.spawn(async move |cx| {
