@@ -407,11 +407,14 @@ impl SheprdWindow {
                     }
                     let mut origin = pane.target.origin(cx);
                     origin.spoken = true;
-                    let sent = pane.send(Command::Prompt {
+                    let prompt = Command::Prompt {
                         attachments: Vec::new(),
                         origin: Some(origin),
                         text,
-                    });
+                    };
+                    let sending = crate::day_journal::chat(pane, &prompt);
+                    let sent = pane.send(prompt);
+                    sending.sent(&sent);
                     if let Err(error) = sent {
                         let problem = error.localize();
                         if let Some(talk) = pane.voice.as_deref_mut() {

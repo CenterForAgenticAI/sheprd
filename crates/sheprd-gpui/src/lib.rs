@@ -75,6 +75,7 @@ mod control;
 mod copy_mode;
 mod core_terminals;
 mod daemon;
+mod day_journal;
 mod demo;
 mod device_tags;
 mod devices_overview;

@@ -204,6 +204,11 @@ impl CoreTerminalView {
         &self.id
     }
 
+    /// How far it is scrolled up from the newest output.
+    pub(crate) fn rows_above_end(&self) -> u64 {
+        u64::try_from(self.screen.history.offset).unwrap_or(u64::MAX)
+    }
+
     fn spawn_wake(link: &Link, cx: &mut Context<Self>) -> Task<()> {
         // GPUI's `TestScheduler` rejects waking a foreground task from an
         // OS thread; tests drive updates explicitly via `poll()`.

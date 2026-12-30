@@ -90,11 +90,15 @@ impl SheprdWindow {
             .collect();
         let origin = Some(pane.target.origin(cx));
         let home = pane.shows_home();
-        match pane.send(Command::Prompt {
+        let prompt = Command::Prompt {
             attachments,
             origin,
             text,
-        }) {
+        };
+        let sending = crate::day_journal::chat(pane, &prompt);
+        let result = pane.send(prompt);
+        sending.sent(&result);
+        match result {
             Ok(_) => {
                 if home {
                     pane.home_sent = Some(crate::motion::now());

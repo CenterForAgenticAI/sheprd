@@ -210,6 +210,10 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         if !demo {
             crate::habits::install(cx);
         }
+        // One app records the day: two would write each entry twice.
+        if !demo && primary {
+            crate::day_journal::install(cx);
+        }
         crate::library::service::Service::install(cx);
         crate::roles::Store::install(cx);
         crate::text_shortcuts::Store::install(cx);

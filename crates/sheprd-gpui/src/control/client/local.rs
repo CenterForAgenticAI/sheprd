@@ -1,5 +1,6 @@
 //! Commands this process answers from the app's files and its own code,
 //! whether or not Sheprd runs.
+mod day;
 mod demo;
 mod diagnostics;
 mod logs;
@@ -8,6 +9,7 @@ pub(super) mod processes;
 mod search;
 
 use super::Output;
+pub(super) use day::day;
 pub(super) use demo::demo;
 pub(super) use diagnostics::diagnostics;
 pub(super) use logs::logs;

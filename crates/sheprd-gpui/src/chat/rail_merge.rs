@@ -193,6 +193,7 @@ impl RailMerge {
         }
         self.actions.track(Some(target));
         self.url = Some(url.to_owned());
+        crate::day_journal::pull_action(&action, url);
         Ok(self.actions.start(action, allowed, token)?)
     }
 

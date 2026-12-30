@@ -576,7 +576,10 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        pane.error = pane.send(command).err().map(|error| error.localize());
+        let sending = crate::day_journal::chat(pane, &command);
+        let result = pane.send(command);
+        sending.sent(&result);
+        pane.error = result.err().map(|error| error.localize());
         cx.notify();
     }
 
@@ -600,7 +603,9 @@ impl SheprdWindow {
         else {
             return Err(super::Error::NotAttached);
         };
+        let sending = crate::day_journal::chat(pane, &command);
         let result = pane.send(command);
+        sending.sent(&result);
         pane.error = result.as_ref().err().map(|error| error.localize());
         cx.notify();
         result

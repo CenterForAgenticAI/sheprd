@@ -83,6 +83,7 @@ impl SheprdWindow {
                 QueueOp::Add => Action::Land(Landing::Queue),
                 QueueOp::Remove => Action::Dequeue,
             };
+            self.record_pr_action(&action);
             Ok(self.pr_actions.start(action, &[], token)?)
         })();
         match result {

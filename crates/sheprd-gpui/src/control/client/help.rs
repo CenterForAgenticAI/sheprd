@@ -236,6 +236,22 @@ sheprd traces runs [--days N] [--agent AGENT] [--host ID] [--remote]
     Both default to true. Re-enabling replication shares indexed history.
     `files`, `list`, and `runs` exit 4 when nothing matches."
         }
+        "day" => {
+            "sheprd day [DATE|today|yesterday] [--kind KIND]... [--limit N]
+    What the day journal recorded on DATE (YYYY-MM-DD, default today),
+    oldest first: where each window was, its layout, commands run, what was
+    sent to chats, and pull requests as they changed. --limit keeps the
+    newest N. JSON gives every entry's fields and time in Unix milliseconds.
+    Kinds: active, app, chat, command, place, pull, pull_action, scroll,
+    started, stopped, view. Exits 4 when nothing matches.
+sheprd day list
+    The days recorded, newest first, with each file's path and size.
+    The journal is off until you turn it on:
+    sheprd config set day_journal.enabled true
+    It keeps 90 days on this computer and sends them nowhere. It never holds
+    typed text, prompts, terminal output, or page addresses. Workspace names
+    and folders are kept. These run here; Sheprd need not run."
+        }
         "demo" => {
             "sheprd demo [status]\n    Every demo profile, newest first, and whether a demo runs in it.\nsheprd demo start [--preset starter|team|warrior|stress] [--scenario NAME|PATH] [--seed N] [--hosts N] [--agents N] [--tps N] [--clock auto|manual] [--bare] [--profile DIR] [--phone [--lan]]\n    Open a demo: a second Sheprd with made-up projects, terminals, chats,\n    PRs, issues, security alerts, Beads tasks, traces, memory, automations,\n    and a sample mod in a profile of its own. starter shows one computer,\n    two projects, and a chat beside a terminal agent; team (the default)\n    three hosts; warrior eight hosts and dozens of agents; stress twelve\n    hosts and ~300 agents. --scenario accepts a built-in name (tour,\n    pr-failing-checks) or a TOML scenario file. --clock manual holds the\n    clock until `sheprd demo tick`. --bare hides the demo banner for\n    screenshots. --profile reuses an explicit directory. --phone also serves\n    the demo to Sheprd mobile apps.\nsheprd demo stop\n    Ask every running demo to quit. Exits 4 when none runs.\nsheprd demo reset [--preset NAME] [start options...]\n    Stop running demos and open a fresh one, inheriting the newest demo's\n    options unless overridden.\nsheprd demo pair [--simulator|--emulator|--device]\n    Print a pairing link for the newest demo started with --phone and\n    approve the phone that claims it.\nsheprd demo journal [--lines N] [--follow] [--kind EFFECT]\n    What the newest demo's requests would have done instead of doing it:\n    commands run, prompts sent, keys typed, PR/Beads/automation actions\n    (default 50 entries). --follow streams new entries as they arrive.\nsheprd demo tick [N]\n    Advance the newest running demo's simulation clock by N ticks (default 1).\nsheprd demo set AGENT working|blocked|done|idle|failed\n    Force agents matching AGENT (terminal address, app name, or `all`) into\n    a deterministic state.\nsheprd demo stats [--json]\n    Print runtime metrics for the newest running demo (hosts, terminals,\n    agents, chats, streams in flight, ticks, events sent/missed, journal).\n    These run here; your own Sheprd need not run."
         }
