@@ -282,7 +282,10 @@ impl SheprdWindow {
             .as_ref()
             .is_some_and(|pull| self.chat_pull_merged(chat, pull));
         let live = chat.attached();
-        let reported = (!live).then(|| self.chat_reported_status(chat)).flatten();
+        let reported = (!live)
+            .then(|| self.chat_reported_status(chat))
+            .flatten()
+            .filter(|status| *status != AgentStatus::Unknown);
         let unchecked = match reported {
             Some(status) => Standing::reported(status, transcript, merged),
             None => Standing::unchecked(transcript, merged),

@@ -480,8 +480,13 @@ fn a_chat_without_a_connection_stands_as_the_daemon_says(cx: &mut TestAppContext
         let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
         let mut agent = snapshot.agents[0].clone();
         agent.pane_id = "quiet".into();
-        agent.agent_status = AgentStatus::Done;
+        agent.agent_status = AgentStatus::Unknown;
         snapshot.agents.push(agent);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.known), (Standing::Working, false));
+
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.agents.last_mut().unwrap().agent_status = AgentStatus::Done;
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
         assert_eq!((member.standing, member.live), (Standing::Done, false));
         assert!(member.known);
@@ -650,7 +655,7 @@ fn a_chat_that_is_not_ready_is_sent_back_once_with_what_is_missing(cx: &mut Test
     click(cx, "chat-team-send-back-board-quiet");
     // Its press shows at once, and a second one sends nothing more.
     click(cx, "chat-team-send-back-board-quiet");
-    view.update(cx, |view, _| {
+    view.update(cx, |view, cx| {
         let session = &mut view.chats.pane_mut("quiet").unwrap().session;
         assert!(session.sending_prompt());
         let sent: Vec<String> = session
@@ -666,7 +671,19 @@ fn a_chat_that_is_not_ready_is_sent_back_once_with_what_is_missing(cx: &mut Test
             .collect();
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert!(sent[0].contains("failed: tests."), "{sent:?}");
+
+        // Once detached, its proof may be stale, so it is not sent back.
+        view.chats
+            .pane_mut("quiet")
+            .unwrap()
+            .connected_for_test(false);
+        cx.notify();
     });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("chat-team-send-back-board-quiet").is_none(),
+        "detached chats are opened, not sent back"
+    );
 }
 
 #[gpui::test]
