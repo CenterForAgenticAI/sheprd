@@ -37,6 +37,11 @@ const SETTLE: Duration = Duration::from_secs(2);
 /// How long the target is gone before its waiting alert is forgotten: a list
 /// read as a host connects may not show everything yet.
 const FORGET_AFTER: Duration = Duration::from_secs(10);
+/// The longest between two readings that still count as one stretch. A window
+/// reads several times a second, so a longer gap means that the host did not
+/// answer, and the target may have done anything meanwhile. Timed rather than
+/// reset by the window that cannot read it, as another window may.
+const MAX_GAP: Duration = Duration::from_secs(1);
 
 /// What an alert waits for, on the device `endpoint`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -74,6 +79,14 @@ enum Seen {
     Gone,
 }
 
+/// An unbroken stretch of the same reading.
+#[derive(Clone, Copy, Debug)]
+struct Stretch {
+    seen: Seen,
+    since: Instant,
+    last: Instant,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Alert {
     target: Target,
@@ -88,10 +101,10 @@ pub(crate) struct Alert {
     title: String,
     detail: String,
     state: State,
-    /// What the windows last saw, and since when. In a cell, as it is noted
+    /// What the windows see, and for how long. In a cell, as it is noted
     /// on every tick without telling the app that its alerts changed.
     #[serde(skip)]
-    seen: Cell<Option<(Seen, Instant)>>,
+    seen: Cell<Option<Stretch>>,
 }
 
 impl Alert {
@@ -115,12 +128,19 @@ impl Alert {
     /// Notes what a window saw at `now`, and returns what that changes.
     fn note(&self, seen: Seen, now: Instant) -> Option<Change> {
         let since = match self.seen.get() {
-            Some((last, since)) if last == seen => since,
-            _ => {
-                self.seen.set(Some((seen, now)));
-                now
+            Some(stretch)
+                if stretch.seen == seen
+                    && now.saturating_duration_since(stretch.last) <= MAX_GAP =>
+            {
+                stretch.since
             }
+            _ => now,
         };
+        self.seen.set(Some(Stretch {
+            seen,
+            since,
+            last: now,
+        }));
         let held = now.saturating_duration_since(since);
         match (self.state, seen) {
             (State::Armed, Seen::Busy) => Some(Change::Started),

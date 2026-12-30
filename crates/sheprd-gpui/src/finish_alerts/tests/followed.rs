@@ -51,11 +51,12 @@ fn status(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, pane: &str, t
     });
 }
 
-/// Lets the window look at `now`, then once more after the settling time.
+/// Lets the window look from `now` until the settling time has passed.
 fn look(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, now: &mut Instant) {
-    for _ in 0..2 {
+    let step = SETTLE / 4;
+    for _ in 0..=4 {
         view.update(cx, |view, cx| view.see_finish_alerts(*now, cx));
-        *now += SETTLE;
+        *now += step;
     }
 }
 

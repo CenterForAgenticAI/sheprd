@@ -32,6 +32,7 @@ fn an_alert_fires_once_its_target_worked_and_rested() {
     assert_eq!(one.note(Seen::Resting, at(62_000)), None);
     assert_eq!(one.note(Seen::Busy, at(63_000)), None);
     assert_eq!(one.note(Seen::Resting, at(64_000)), None);
+    assert_eq!(one.note(Seen::Resting, at(65_000)), None);
     assert_eq!(one.note(Seen::Resting, at(65_999)), None);
     assert_eq!(one.note(Seen::Resting, at(66_000)), Some(Change::Finished));
     one.state = State::Finished;
@@ -49,10 +50,26 @@ fn a_closed_target_is_forgotten_only_once_it_stays_gone() {
     assert_eq!(one.note(Seen::Busy, start + SETTLE), None);
     let gone = start + SETTLE * 2;
     assert_eq!(one.note(Seen::Gone, gone), None);
+    for second in 1..FORGET_AFTER.as_secs() {
+        let now = gone + Duration::from_secs(second);
+        assert_eq!(one.note(Seen::Gone, now), None);
+    }
     assert_eq!(
         one.note(Seen::Gone, gone + FORGET_AFTER),
         Some(Change::Forgotten)
     );
+}
+
+#[test]
+fn time_the_target_was_not_read_is_no_rest() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let one = alert("p0", State::Working);
+    assert_eq!(one.note(Seen::Resting, at(0)), None);
+    // The host did not answer for a while; it may have worked meanwhile.
+    assert_eq!(one.note(Seen::Resting, at(30_000)), None);
+    assert_eq!(one.note(Seen::Resting, at(31_000)), None);
+    assert_eq!(one.note(Seen::Resting, at(32_000)), Some(Change::Finished));
 }
 
 #[test]

@@ -2,17 +2,28 @@
 
 use super::commands::{id, window_with_split};
 use crate::{
+    SheprdWindow,
     browser::scope,
-    core_terminals::menu::{Action, Target},
+    core_terminals::{
+        Host,
+        menu::{Action, Target},
+    },
     finish_alerts::{self, FinishAlerts},
 };
-use gpui::{TestAppContext, point, px};
+use gpui::{Context, TestAppContext, point, px};
 use sheprd_client::protocol::AgentStatus;
 use sheprd_session::{Agent, Session};
 use std::time::{Duration, Instant};
 
 /// A tmux terminal, whose agents need no core to answer.
 const TMUX: &str = "tmux-00000000-0000-4000-8000-000000000001";
+
+/// Lets the window look twice a second for `seconds` after `now`.
+fn look(view: &mut SheprdWindow, now: Instant, seconds: u32, cx: &mut Context<SheprdWindow>) {
+    for step in 1..=seconds * 2 {
+        view.see_finish_alerts(now + Duration::from_millis(500) * step, cx);
+    }
+}
 
 #[gpui::test]
 fn a_tab_menu_watches_the_agent_in_its_tab(cx: &mut TestAppContext) {
@@ -50,10 +61,57 @@ fn a_tab_menu_watches_the_agent_in_its_tab(cx: &mut TestAppContext) {
             view.set_core_session(local, session(AgentStatus::Idle));
             view.see_finish_alerts(now, cx);
             assert!(FinishAlerts::waits(cx, &agent), "not settled yet");
-            view.see_finish_alerts(now + Duration::from_secs(5), cx);
+            look(view, now, 3, cx);
             assert!(!FinishAlerts::waits(cx, &agent));
             view.poll_finish_alerts(cx);
             assert!(view.menu.finish_alerts, "its card shows");
+        });
+    });
+}
+
+#[gpui::test]
+fn a_lost_daemon_says_nothing_while_another_answers(cx: &mut TestAppContext) {
+    // `t1` runs in herdr-core, which does not answer here; tmux does.
+    let (view, cx, _) = window_with_split(cx, &["t1", TMUX]);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let local = scope(&view.endpoints[0]);
+            let (_, workspace) = view.browser_key().unwrap();
+            let session = |agents| Session {
+                focused: None,
+                workspaces: Vec::new(),
+                agents,
+            };
+            let agent = |status| Agent {
+                focused: false,
+                identity: Some("claude".into()),
+                name: "Claude".into(),
+                pane: id(TMUX).as_str().into(),
+                status,
+                tab: "1".into(),
+                workspace: workspace.clone(),
+            };
+            view.core_terminals.infos.set_tmux_available_for_test(true);
+            let host = Host::Local;
+            assert!(view.core_terminals.answers(&host));
+            assert!(view.core_terminals.answers_for(&host, &id(TMUX)));
+            assert!(!view.core_terminals.answers_for(&host, &id("t1")));
+
+            view.set_core_session(local.clone(), session(vec![agent(AgentStatus::Working)]));
+            let space = finish_alerts::Target {
+                endpoint: view.endpoints[0].id.clone(),
+                what: finish_alerts::What::Space(workspace.clone()),
+            };
+            assert!(view.set_finish_alert(space.clone(), true, cx));
+            let mut now = Instant::now();
+            // The agent that answers rests, then is gone; the one in the lost
+            // daemon may still work, so neither finishes nor forgets it.
+            for agents in [vec![agent(AgentStatus::Idle)], Vec::new()] {
+                view.set_core_session(local.clone(), session(agents));
+                look(view, now, 15, cx);
+                now += Duration::from_secs(15);
+                assert!(FinishAlerts::waits(cx, &space));
+            }
         });
     });
 }

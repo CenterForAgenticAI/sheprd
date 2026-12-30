@@ -4,8 +4,14 @@
 
 use super::{Alert, Change, FinishAlerts, MAX_FIELD_BYTES, Seen, State, Target, What};
 use crate::{
-    SheprdWindow, agent_favorites::Starred, browser::scope, core_terminals::Host, i18n::fl,
-    navigation::NavigationTarget, sidebar::Listed, window::Flash,
+    SheprdWindow,
+    agent_favorites::Starred,
+    browser::{Location, Scope, Store, scope},
+    core_terminals::Host,
+    i18n::fl,
+    navigation::NavigationTarget,
+    sidebar::Listed,
+    window::Flash,
 };
 use gpui::{App, Context, Window};
 use sheprd_backend::{AgentStatus, TerminalId};
@@ -208,12 +214,38 @@ impl SheprdWindow {
         })
     }
 
+    /// Whether every daemon that runs a terminal of the app's tabs in the
+    /// workspace `id` answers. One that does not lists no agents, so theirs
+    /// may still work.
+    fn space_answers(&self, scope: &Scope, host: &Host, id: &str, cx: &App) -> bool {
+        cx.try_global::<Store>().is_none_or(|store| {
+            store
+                .in_scope(scope)
+                .filter(|tab| tab.workspace_id == id)
+                .filter_map(|tab| match &tab.location {
+                    Some(Location::CoreTerminal {
+                        panes,
+                        observe: false,
+                        ..
+                    }) => Some(panes.terminals()),
+                    _ => None,
+                })
+                .flatten()
+                .all(|terminal| self.core_terminals.answers_for(host, terminal))
+        })
+    }
+
     /// What this window sees of `alert`'s target; `None` while its host or
     /// daemon does not answer, which says nothing about its agents.
-    fn see_target(&self, alert: &Alert) -> Option<Seen> {
+    fn see_target(&self, alert: &Alert, cx: &App) -> Option<Seen> {
         let index = self.endpoint_index(&alert.target.endpoint)?;
         let live = self.live_at(index);
-        let host = Host::of(&scope(&self.endpoints[index]));
+        let scope = scope(&self.endpoints[index]);
+        let host = Host::of(&scope);
+        let terminal = alert
+            .pane
+            .as_deref()
+            .and_then(|pane| TerminalId::new(pane).ok());
         let snapshot = match &alert.boot {
             Some(boot) => {
                 let snapshot = live
@@ -232,6 +264,17 @@ impl SheprdWindow {
         if agents.iter().any(|agent| self.agent_busy(index, agent)) {
             return Some(Seen::Busy);
         }
+        // Another daemon of the host answering says nothing about this one's.
+        let answers = match (&alert.target.what, snapshot) {
+            (What::Agent(_), Some(_)) => true,
+            (What::Agent(_), None) => terminal
+                .as_ref()
+                .is_none_or(|terminal| self.core_terminals.answers_for(&host, terminal)),
+            (What::Space(id), _) => self.space_answers(&scope, &host, id, cx),
+        };
+        if !answers {
+            return None;
+        }
         if !agents.is_empty() {
             return Some(Seen::Resting);
         }
@@ -241,10 +284,7 @@ impl SheprdWindow {
                 .panes
                 .iter()
                 .any(|pane| Some(&pane.pane_id) == alert.pane.as_ref()),
-            (What::Agent(_), None) => alert
-                .pane
-                .as_deref()
-                .and_then(|pane| TerminalId::new(pane).ok())
+            (What::Agent(_), None) => terminal
                 .and_then(|terminal| self.core_terminals.reported(&host, &terminal))
                 .is_some_and(|info| info.state == sheprd_backend::RunState::Running),
             (What::Space(id), Some(snapshot)) => {
@@ -252,7 +292,7 @@ impl SheprdWindow {
             }
             (What::Space(id), None) => self
                 .core_terminals
-                .session_of(&scope(&self.endpoints[index]))
+                .session_of(&scope)
                 .is_some_and(|session| session.workspace(id).is_some()),
         };
         Some(if stands { Seen::Resting } else { Seen::Gone })
@@ -269,7 +309,7 @@ impl SheprdWindow {
             .iter()
             .filter(|alert| alert.state != State::Finished)
             .filter_map(|alert| {
-                let change = alert.note(self.see_target(alert)?, now)?;
+                let change = alert.note(self.see_target(alert, cx)?, now)?;
                 Some((alert.target.clone(), change))
             })
             .collect();
