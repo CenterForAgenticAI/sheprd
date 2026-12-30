@@ -87,7 +87,7 @@ impl<B: Backend> BrokerEngine<B> {
         if !settings.agents.make_machines
             || (settings.agents.keep_slot_for_person && !state.settings.agents.keep_slot_for_person)
         {
-            while state.retire_idle().is_some() {}
+            state.retire_pool_for_rule_change();
         }
         state.settings = settings;
         state.settings_problem = None;

@@ -457,6 +457,15 @@ pub fn booted_settings(folder: &Path) -> Settings {
 /// down. Otherwise the user's choice, recorded for a later save.
 pub fn boot_settings(folder: &Path, supports_save_restore: bool) -> Result<Settings> {
     let _held = lock_settings_exclusive(folder)?;
+    // Both Linux launchers read settings before preparing their sockets.
+    // Preserve the live allocation if another process already runs this
+    // machine. Temporary installer folders need not have a machine name.
+    #[cfg(target_os = "linux")]
+    if let Some(name) = folder.file_name().and_then(|s| s.to_str())
+        && let Ok(name) = Name::try_from(name.to_owned())
+    {
+        ensure_stopped(&name, folder)?;
+    }
     let booted = folder.join(BOOTED);
     if supports_save_restore
         && folder.join(STATE).is_file()

@@ -7,7 +7,7 @@ use crate::engine::{
 };
 use sheprd_machine_broker_client::protocol::{
     CapacityInfo, ClaimTarget, GuestOs, ImageInfo, LeaseId, LeaseInfo, LeasePolicy, NetworkPolicy,
-    Owner, Reply, Request,
+    Owner, Reply, Request, SettingsChange,
 };
 use sheprd_machine_protocol::Request as AgentRequest;
 use std::{
@@ -21,6 +21,7 @@ struct Host {
     clones: AtomicUsize,
     fail_start: AtomicBool,
     fail_stop: AtomicBool,
+    reserve_during_boot: std::sync::OnceLock<std::sync::Weak<Engine>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     large: AtomicBool,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -84,6 +85,16 @@ impl Backend for Host {
 
     fn start(&self, name: &Name) -> Result<MachineState> {
         self.inner.start(name)?;
+        if let Some(engine) = self
+            .reserve_during_boot
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            engine.handle(Request::UpdateSettings {
+                owner: owner(OwnerKind::Human),
+                change: SettingsChange::KeepSlot { kept: true },
+            })?;
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if name.as_str().starts_with("desk") {
             self.desktop_booted_large.store(
@@ -194,6 +205,25 @@ fn start(engine: &Engine, id: &LeaseId) -> Result<Reply> {
 
 fn enable(engine: &Engine, value: &str) {
     engine.lock_state().pool.spec = Some(Spec::parse(value).expect("spec"));
+}
+
+#[test]
+fn reserving_a_slot_during_prewarm_retires_the_unpublished_guest() -> Result<()> {
+    let engine = Arc::new(engine(2));
+    let first = claim(&engine, "box")?;
+    start(&engine, &first.lease_id)?;
+    enable(&engine, "box:1");
+    engine
+        .backend
+        .reserve_during_boot
+        .set(Arc::downgrade(&engine))
+        .expect("first hook");
+    engine.prepare_one()?;
+    assert!(engine.lock_state().settings.agents.keep_slot_for_person);
+    assert!(engine.lock_state().pool.ready.is_empty());
+    assert_eq!(engine.backend.list_machines()?.len(), 1);
+    assert!(matches!(claim(&engine, "box"), Err(Error::CapacityFull(_))));
+    Ok(())
 }
 
 #[test]

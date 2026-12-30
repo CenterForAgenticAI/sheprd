@@ -36,6 +36,7 @@ fn a_machine_another_process_runs_is_not_deleted_renamed_or_saved() {
     let socket = display_socket(&name, &folder);
     let sockets = Sockets(socket.parent().unwrap().to_owned());
     fs::create_dir_all(&sockets.0).unwrap();
+    let booted = boot_settings(&folder, false).unwrap();
     let running = UnixListener::bind(&socket).unwrap();
 
     let images = root.path().join("images");
@@ -47,8 +48,19 @@ fn a_machine_another_process_runs_is_not_deleted_renamed_or_saved() {
     assert!(busy(save()));
     assert!(folder.join(DISK).is_file() && !images.join("base").exists());
 
+    // Another broker may configure the next boot, but trying to start it
+    // must not change the allocation charged to the running machine.
+    let next = Settings {
+        memory_gib: 2,
+        ..booted
+    };
+    write_settings(&folder, &next).unwrap();
+    assert!(busy(boot_settings(&folder, false).map(|_| ())));
+    assert_eq!(booted_settings(&folder), booted);
+
     // Its sockets left behind do not keep it.
     drop(running);
+    assert_eq!(boot_settings(&folder, false).unwrap(), next);
     save().unwrap();
     delete_in(root.path(), &name).unwrap();
     assert!(!folder.exists());

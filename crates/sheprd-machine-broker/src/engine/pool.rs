@@ -44,6 +44,8 @@ pub(super) struct Pool {
     /// persistent stop/delete errors cannot cause unbounded replacements.
     idle: HashSet<String>,
     ready: Vec<Name>,
+    /// A boot can outlast the retry delay after a rule change.
+    policy_revision: u64,
     retry_at: Option<Instant>,
     checked_out: HashSet<String>,
 }
@@ -82,6 +84,13 @@ fn running(name: &Name, machines: &[BackendMachine]) -> bool {
 }
 
 impl LeaseState {
+    /// Retire ready guests and prevent an in-flight boot admitted under
+    /// the previous rules from joining the pool after this point.
+    pub(super) fn retire_pool_for_rule_change(&mut self) {
+        self.pool.policy_revision = self.pool.policy_revision.wrapping_add(1);
+        while self.retire_idle().is_some() {}
+    }
+
     /// Evict a never-claimed guest to make room for a real request. Give
     /// the caller time to clone and start before another speculative boot.
     pub(super) fn retire_idle(&mut self) -> Option<Name> {
@@ -280,7 +289,7 @@ impl<B: Backend> BrokerEngine<B> {
             )));
         }
 
-        let name = {
+        let (name, policy_revision) = {
             let _capacity = self.lock_capacity();
             let machines = self.backend.list_machines()?;
             let mut state = self.lock_state();
@@ -316,7 +325,7 @@ impl<B: Backend> BrokerEngine<B> {
             let existing = machines.into_iter().map(|m| m.name).collect();
             let name = reserve_clone_name_locked(spec.image.as_str(), &existing, &mut state)?;
             state.pool.idle.insert(name.as_str().to_owned());
-            name
+            (name, state.pool.policy_revision)
         };
         if let Err(error) = self.backend.create_from_image(&name, &spec.image) {
             // A failed exclusive create never establishes ownership.
@@ -330,6 +339,7 @@ impl<B: Backend> BrokerEngine<B> {
         let key = name.as_str().to_owned();
         let publish = started.is_ok()
             && !state.pool.disabled()
+            && state.pool.policy_revision == policy_revision
             && !state.refuses_starts
             && state.settings.agents.make_machines
             && state

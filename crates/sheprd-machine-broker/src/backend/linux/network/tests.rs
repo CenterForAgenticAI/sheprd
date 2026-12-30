@@ -110,6 +110,28 @@ fn deny_mixed_answers_host_lan_and_special_ranges() {
 }
 
 #[test]
+fn query_only_downloads_use_the_root_path_and_validate_the_authority() {
+    let p = policy("restricted pypi.org");
+    let req = proxy::parse(
+        b"GET http://pypi.org?next=/a?b HTTP/1.1\r\nHost: pypi.org\r\n\r\n",
+        &p,
+    )
+    .unwrap();
+    assert_eq!(
+        req.http.unwrap(),
+        b"GET /?next=/a?b HTTP/1.1\r\nHost: pypi.org\r\nConnection: close\r\n\r\n"
+    );
+    assert!(proxy::parse(b"HEAD http://other.org?pypi.org HTTP/1.0\r\n\r\n", &p).is_none());
+    assert!(
+        proxy::parse(
+            b"GET http://pypi.org?x HTTP/1.1\r\nHost: other.org\r\n\r\n",
+            &p
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn rejects_ambiguous_proxy_requests_and_rebuilds_download() {
     let p = policy("restricted pypi.org");
     for headers in [

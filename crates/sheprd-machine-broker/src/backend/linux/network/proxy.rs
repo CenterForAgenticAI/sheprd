@@ -50,11 +50,11 @@ pub(super) fn parse(data: &[u8], policy: &Policy) -> Option<Request> {
             if rest.contains(['#', '\\']) {
                 return None;
             }
-            let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let (host, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
             if path.starts_with("//") {
                 return None;
             }
-            (host, Some(if path.is_empty() { "/" } else { path }))
+            (host, Some(path))
         }
         _ => return None,
     };
@@ -75,7 +75,8 @@ pub(super) fn parse(data: &[u8], policy: &Policy) -> Option<Request> {
     }
 
     let mut http = path.map(|path| {
-        format!("{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n")
+        let root = if path.starts_with('/') { "" } else { "/" };
+        format!("{method} {root}{path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n")
             .into_bytes()
     });
     let mut seen_host = false;
