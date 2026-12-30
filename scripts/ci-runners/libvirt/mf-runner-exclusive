@@ -9,12 +9,14 @@ moment one ends, and a runner that is just then leaving never answers: the
 job fails minutes later ("not acquired by Runner of type self-hosted").
 
 When the host needs this VM's memory back (/run/mf-draining, from
-mf-runner-scaler), each runner without a job stops, and the others stop as
-their jobs end. Paused while the host suspends the VM (/run/mf-suspending).
+mf-runner-scaler), each runner without a job stops, and the others stop the
+moment their job's process exits. Paused while the host suspends the VM (/run/mf-suspending).
 Runs as root (mf-runner-exclusive.service).
 """
 
 import json
+import os
+import select
 import subprocess
 import time
 from pathlib import Path
@@ -22,7 +24,6 @@ from pathlib import Path
 HOME = Path("/home/ghrunner")
 SUSPENDING = Path("/run/mf-suspending")
 DRAINING = Path("/run/mf-draining")
-DRAINING_SECONDS = 300  # an older request is ignored: the host stopped renewing it
 
 
 def plan(repos, busy, online, draining):
@@ -46,23 +47,31 @@ def runners():
     return found
 
 
-def busy_directories():
-    """The directories of the runners with a job."""
-    found = set()
+def workers():
+    """The directory of the runner each running job belongs to, by process."""
+    found = {}
     for process in Path("/proc").glob("[0-9]*"):
         try:
             if (process / "comm").read_text().strip() == "Runner.Worker":
-                found.add((process / "exe").resolve().parent.parent)
+                found[int(process.name)] = (process / "exe").resolve().parent.parent
         except OSError:  # it ended meanwhile
             continue
     return found
 
 
-def draining():
+def wait(pids, seconds):
+    """Sleep, but no longer than until one of the processes exits."""
+    watched = []
     try:
-        return time.time() - DRAINING.stat().st_mtime <= DRAINING_SECONDS
-    except OSError:
-        return False
+        for pid in pids:
+            try:
+                watched.append(os.pidfd_open(pid))
+            except ProcessLookupError:
+                return
+        select.select(watched, [], [], seconds)
+    finally:
+        for process in watched:
+            os.close(process)
 
 
 def online(unit):
@@ -72,19 +81,25 @@ def online(unit):
 
 
 def main():
+    jobs = {}
     while True:
-        time.sleep(1)
+        # A listener asks for its next job as soon as the last one ends.
+        if DRAINING.exists():
+            wait(jobs, 1)
+        else:
+            time.sleep(1)
         if SUSPENDING.exists():
             continue
         known = runners()
-        directories = busy_directories()
+        jobs = workers()
+        directories = set(jobs.values())
         busy = {repo for repo, (directory, _) in known.items()
                 if directory.resolve() in directories}
         up = {repo for repo, (_, unit) in known.items() if online(unit)}
-        start, stop = plan(list(known), busy, up, draining())
+        start, stop = plan(list(known), busy, up, DRAINING.exists())
         for repo in stop:
             directory, unit = known[repo]
-            if directory.resolve() in busy_directories():
+            if directory.resolve() in workers().values():
                 continue  # it took a job meanwhile
             print("stop", repo, flush=True)
             subprocess.run(["systemctl", "stop", unit])

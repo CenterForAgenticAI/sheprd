@@ -223,8 +223,8 @@ def guest(vm, script, timeout=60):
 
 
 # The VM's runner services. mf-runner-exclusive, in the VM, keeps them online
-# but for those without a job while /run/mf-draining is fresh, and leaves them
-# be while /run/mf-suspending exists.
+# but for those without a job while /run/mf-draining exists, and leaves them
+# be while /run/mf-suspending does.
 UNITS = "units=$(cd /etc/systemd/system && ls -d actions.runner.*.service)"
 PROBE = "if pgrep -x Runner.Worker >/dev/null; then echo busy; else echo idle; fi"
 DRAIN = "touch /run/mf-draining"
@@ -387,21 +387,22 @@ def tick(state):
     for vm, s in status.items():
         if s == "busy":
             state[vm] = now
-    try:
-        waiting = queued_jobs()
-    except Exception as error:
-        log("queue unavailable:", error)
-        waiting = None
     available = mem_available_gb()
     active, drain = partition_runners(status, available)
-    # Withhold the next job from every excess worker before any slow saves.
+    # Before anything slow, GitHub's answers and the saves included.
     for vm in drain:
         guest(vm, DRAIN, timeout=10)
+    for vm, probe in active.items():
+        if probe:
+            guest(vm, SERVE, timeout=10)
     for vm, probe in drain.items():
         if probe == "idle":
             suspend(vm)
-    if waiting is None:
-        # An unknown queue cannot justify a wake, reassignment or idle timeout.
+    try:
+        waiting = queued_jobs()
+    except Exception as error:
+        # An unknown queue cannot justify a wake or an idle timeout.
+        log("queue unavailable:", error)
         return
     queued = sum(waiting.values())
     keep, left = assign(waiting, active)
@@ -410,7 +411,6 @@ def tick(state):
             wake(vm, state)
         else:
             sync(vm)
-            guest(vm, SERVE, timeout=10)
     # A restored guest can take time to fault in its RAM. Charge its full
     # allocation now even if MemAvailable has not caught up yet.
     for vm in [vm for vm in vms if vm not in running]:

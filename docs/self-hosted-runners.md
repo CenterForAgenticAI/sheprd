@@ -260,8 +260,9 @@ On a workstation, set `max_awake`, `reserve_gb`, `vm_gb` and `idle_minutes` in
 `~/.config/mf-runner-scaler/config.json`, then restart the user service.
 The scaler reserves the full `vm_gb` for each wake in the same poll. If
 `MemAvailable` falls below the reserve or the awake cap drops, it drains the
-excess VMs, idle ones first: their runners stop as they run out of jobs, up to
-one of each repository, and the VM is saved, even with jobs queued.
+excess VMs, idle ones first: their runners stop as their jobs end, and the VM
+is then saved, even with jobs queued. A runner can still accept one more job as
+its last one ends. A drain lasts until the scaler lifts it.
 Unreachable VMs count toward the cap but cannot be saved
 until they answer. Running jobs can still consume memory until they finish.
 

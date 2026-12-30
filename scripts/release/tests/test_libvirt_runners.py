@@ -52,6 +52,29 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(self.plan(draining=True), ([], []))
 
 
+@unittest.skipUnless(sys.platform == "linux", "the runner VMs run Linux")
+class WaitTest(unittest.TestCase):
+    def test_it_returns_as_soon_as_a_job_exits(self):
+        wait = load("mf-runner-exclusive").wait
+        jobs = [subprocess.Popen(["sleep", seconds]) for seconds in ("0.2", "20")]
+        for job in jobs:
+            self.addCleanup(job.wait)
+            self.addCleanup(job.kill)
+        started = time.monotonic()
+        wait([job.pid for job in jobs], 10)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIsNotNone(jobs[0].poll())
+
+    def test_it_returns_at_once_for_a_job_already_gone_and_in_time_for_none(self):
+        wait = load("mf-runner-exclusive").wait
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        started = time.monotonic()
+        wait([gone.pid], 10)
+        wait([], 0.1)
+        self.assertLess(time.monotonic() - started, 5)
+
+
 @unittest.skipUnless(sys.platform == "linux", "macos/test-job-slot.sh covers Macs")
 class SlotTest(unittest.TestCase):
     """Real workers: copies of bash, as the slot knows one by its executable."""
@@ -346,7 +369,7 @@ class ScalerTest(unittest.TestCase):
                 self.scaler.wake.assert_not_called()
                 self.scaler.sync.assert_not_called()
                 self.scaler.guest.assert_any_call("b", self.scaler.DRAIN, timeout=10)
-                self.assertEqual(self.scaler.guest.call_count, 3)
+                self.assertEqual(self.scaler.guest.call_count, 4)
 
     def test_queue_failure_drains_busy_workers_without_suspending_them(self):
         self.tick({"a": "busy", "b": None}, maximum=1, queue_error=RuntimeError("offline"))
@@ -358,7 +381,16 @@ class ScalerTest(unittest.TestCase):
         self.tick({"a": "idle", "b": None}, maximum=4, state={"a": 0}, queue_error=TimeoutError())
         self.scaler.suspend.assert_not_called()
         self.scaler.wake.assert_not_called()
-        self.assertEqual(self.scaler.guest.call_count, 2)
+        self.assertEqual(self.scaler.guest.call_count, 3)
+        self.scaler.guest.assert_any_call("a", self.scaler.SERVE, timeout=10)
+
+    def test_a_drain_starts_before_github_is_asked(self):
+        def asked():
+            self.scaler.guest.assert_any_call("b", self.scaler.DRAIN, timeout=10)
+            self.scaler.guest.assert_any_call("a", self.scaler.SERVE, timeout=10)
+            raise TimeoutError
+        self.tick({"a": "busy", "b": "busy"}, maximum=1, queue_error=asked)
+        self.scaler.queued_jobs.assert_called_once()
 
     def test_wakes_charge_full_memory_before_the_kernel_reports_it(self):
         self.tick({}, available=48, maximum=4)
