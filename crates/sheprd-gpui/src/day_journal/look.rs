@@ -140,7 +140,7 @@ impl SheprdWindow {
             .shown(&key)
             .then(|| self.chats.pane(&key))
             .flatten()
-            .and_then(|chat| thread(chat))
+            .and_then(thread)
             .map_or((None, None), |(chat, session)| (Some(chat), session));
         Place {
             pane: Some(key),
@@ -204,8 +204,8 @@ pub(super) fn thread(chat: &ChatPane) -> Option<(String, Option<String>)> {
     ))
 }
 
-/// What the person did by sending `command`; `None` for what the app sends
-/// on its own account, such as drafts.
+/// What the person did by sending `command`; `None` for what only keeps the
+/// app in step, such as drafts.
 pub(super) fn chat_action(command: &Command) -> Option<&'static str> {
     Some(match command {
         Command::Prompt { .. } | Command::DeliverPrompt { .. } => "prompt",
@@ -214,10 +214,15 @@ pub(super) fn chat_action(command: &Command) -> Option<&'static str> {
         | Command::AnswerWithFile { .. } => "answer",
         Command::Cancel => "stop",
         Command::EditQueued { .. } => "edit_queued",
+        Command::RunCommand { .. } => "run_command",
         Command::SendNow { .. } => "send_now",
+        Command::SetAutoAccept { .. } => "set_auto_accept",
         Command::SetMode { .. } => "set_mode",
         Command::SetOption { .. } => "set_option",
+        Command::SetPrsReady { .. } => "set_prs_ready",
         Command::SetRole { .. } => "set_role",
+        Command::StopActivity { .. } => "stop_activity",
+        Command::SwitchAgent { .. } => "switch_agent",
         Command::Unqueue { .. } => "unqueue",
         _ => return None,
     })

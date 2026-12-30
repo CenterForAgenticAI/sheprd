@@ -1,7 +1,10 @@
+#![allow(clippy::unwrap_used)]
+
 use super::*;
 use sheprd_commands::Command;
 use sheprd_github::pr_actions::Action;
 
+mod chat;
 mod window;
 
 fn look(window: u64, name: &str) -> Look {
@@ -15,6 +18,19 @@ fn look(window: u64, name: &str) -> Look {
         view: View::default(),
         scroll: None,
     }
+}
+
+/// What `act` sent to chats, as the journal has it.
+pub(crate) fn chat_actions(act: impl FnOnce()) -> Vec<String> {
+    start();
+    act();
+    stop()
+        .into_iter()
+        .filter_map(|entry| match entry.event {
+            Event::Chat { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect()
 }
 
 fn take() -> Vec<Event> {
@@ -80,26 +96,52 @@ fn file_locks_and_comment_text_stay_out() {
 }
 
 #[test]
-fn a_command_that_was_not_sent_is_not_recorded() {
+fn a_new_day_opens_with_all_that_is_in_view() {
     start();
-    take();
-    let event = || {
-        Sending(Some(Event::Chat {
-            action: "prompt".into(),
-            pane: "p".into(),
-            chat: None,
-            session: None,
-        }))
+    let pull = || Pull {
+        url: "https://x/1".into(),
+        ..Pull::default()
     };
-    event().sent(&Err::<(), _>(()));
+    let see = |day: &str| {
+        let day = day.parse().unwrap();
+        with(|recorder| {
+            recorder.turn(day);
+            recorder.see(Some(1), vec![look(1, "usage")]);
+            recorder.see_pulls(1, std::iter::once(pull()));
+        });
+    };
+    let all = ["active", "view", "place", "pull"];
+    see("2026-03-01");
+    assert_eq!(kinds(&take())[1..], all);
+    see("2026-03-01");
     assert!(take().is_empty());
-    event().sent(&Ok::<_, ()>(()));
-    assert_eq!(kinds(&take()), ["chat"]);
+    // What waits for a write is kept over midnight.
+    command(Command::NewWorktree, gpui::WindowId::from(1));
+    see("2026-03-02");
+    let events = kinds(&take());
+    assert_eq!(events[0], "command");
+    assert_eq!(events[1..], all);
     stop();
 }
 
 #[test]
-fn what_the_app_sends_by_itself_is_no_action() {
+fn pull_requests_the_store_let_go_of_are_forgotten() {
+    let pull = |number: usize| Pull {
+        url: format!("https://x/{number}"),
+        ..Pull::default()
+    };
+    let mut recorder = Recorder::default();
+    recorder.see_pulls(1, (0..3).map(pull));
+    assert_eq!(recorder.pending.len(), 3);
+    recorder.see_pulls(2, (2..3).map(pull));
+    assert_eq!(recorder.pending.len(), 3);
+    // Seen afresh when they come back, which shows they were not kept.
+    recorder.see_pulls(3, (0..3).map(pull));
+    assert_eq!(recorder.pending.len(), 5);
+}
+
+#[test]
+fn what_only_keeps_the_app_in_step_is_no_action() {
     let prompt = ChatCommand::Prompt {
         text: "private words".into(),
         attachments: Vec::new(),
@@ -107,8 +149,11 @@ fn what_the_app_sends_by_itself_is_no_action() {
     };
     assert_eq!(look::chat_action(&prompt), Some("prompt"));
     assert_eq!(look::chat_action(&ChatCommand::Cancel), Some("stop"));
-    let auto = ChatCommand::SetAutoAccept { on: true };
-    assert_eq!(look::chat_action(&auto), None);
+    let run = ChatCommand::RunCommand {
+        line: "private words".into(),
+    };
+    assert_eq!(look::chat_action(&run), Some("run_command"));
+    assert_eq!(look::chat_action(&ChatCommand::UnwatchCpu), None);
 }
 
 #[test]

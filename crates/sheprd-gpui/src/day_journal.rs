@@ -10,15 +10,17 @@
 
 mod look;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-use crate::{control::protocol::events::EventKind, pull_request};
+use crate::{chat::chats::ChatPane, control::protocol::events::EventKind, pull_request};
+use chrono::NaiveDate;
 use gpui::{App, Global, Task};
 use look::Look;
-use sheprd_chat_protocol::Command as ChatCommand;
+use sheprd_chat_protocol::{Command as ChatCommand, CommandId};
 use sheprd_traces::day::{self, Change, Entry, Event, Place, Pull, Scroll, Settings, View};
 use std::{
     cell::RefCell,
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
         Mutex, PoisonError,
@@ -37,6 +39,8 @@ const MAX_PENDING: usize = 20_000;
 struct Recorder {
     pending: Vec<Entry>,
     dropped: usize,
+    /// The local day the fields below were last compared on.
+    day: Option<NaiveDate>,
     /// The front window, once looked at.
     active: Option<Option<u64>>,
     places: Change<u64, Place>,
@@ -57,6 +61,20 @@ impl Recorder {
             at: chrono::Utc::now().timestamp_millis(),
             event,
         });
+    }
+
+    /// Forgets what was seen before `today`, so each day's file opens with
+    /// all that is in view and reads without the one before it.
+    fn turn(&mut self, today: NaiveDate) {
+        if self.day == Some(today) {
+            return;
+        }
+        *self = Self {
+            pending: std::mem::take(&mut self.pending),
+            dropped: self.dropped,
+            day: Some(today),
+            ..Self::default()
+        };
     }
 
     /// Notes what changed since the last look at the windows.
@@ -91,13 +109,17 @@ impl Recorder {
         }
     }
 
-    fn see_pulls(&mut self, store: &pull_request::Store) {
-        if self.pulls_seen == Some(store.revision()) {
+    /// Notes the pull requests that changed, `held` being all the store has
+    /// at `revision`. Those it let go of are forgotten.
+    fn see_pulls(&mut self, revision: u64, held: impl Iterator<Item = Pull>) {
+        if self.pulls_seen == Some(revision) {
             return;
         }
-        self.pulls_seen = Some(store.revision());
-        for pr in store.each() {
-            let pull = look::pull(pr);
+        self.pulls_seen = Some(revision);
+        let held: Vec<Pull> = held.collect();
+        let urls: HashSet<&str> = held.iter().map(|pull| pull.url.as_str()).collect();
+        self.pulls.retain(|url| urls.contains(url.as_str()));
+        for pull in held {
             if self.pulls.see(pull.url.clone(), pull.clone()) {
                 self.push(Event::Pull(pull));
             }
@@ -157,37 +179,29 @@ pub(crate) fn pull_action(action: &sheprd_github::pr_actions::Action, url: &str)
     });
 }
 
-/// What sending a command to a chat is recorded as, held until it was sent.
-#[must_use]
-pub(crate) struct Sending(Option<Event>);
-
-impl Sending {
-    /// Records it if `sent` says it went out.
-    pub(crate) fn sent<T, E>(self, sent: &Result<T, E>) {
-        if sent.is_ok()
-            && let Some(event) = self.0
-        {
-            with(|recorder| recorder.push(event));
-        }
+/// Sends `command` to `chat` for the person, recording it once it went out.
+/// What the app sends unasked goes through [`ChatPane::send`] instead.
+pub(crate) fn send_chat(
+    chat: &mut ChatPane,
+    command: ChatCommand,
+) -> crate::chat::Result<CommandId> {
+    let event = recording()
+        .then(|| look::chat_action(&command))
+        .flatten()
+        .map(|action| {
+            let thread = look::thread(chat);
+            Event::Chat {
+                action: action.to_owned(),
+                pane: chat.target.pane_id.clone(),
+                session: thread.as_ref().and_then(|(_, session)| session.clone()),
+                chat: thread.map(|(id, _)| id),
+            }
+        });
+    let id = chat.send(command)?;
+    if let Some(event) = event {
+        with(|recorder| recorder.push(event));
     }
-}
-
-/// The person is about to send `command` to `chat`.
-pub(crate) fn chat(chat: &crate::chat::chats::ChatPane, command: &ChatCommand) -> Sending {
-    Sending(
-        recording()
-            .then(|| look::chat_action(command))
-            .flatten()
-            .map(|action| {
-                let thread = look::thread(chat);
-                Event::Chat {
-                    action: action.to_owned(),
-                    pane: chat.target.pane_id.clone(),
-                    session: thread.as_ref().and_then(|(_, session)| session.clone()),
-                    chat: thread.map(|(id, _)| id),
-                }
-            }),
-    )
+    Ok(id)
 }
 
 /// Keeps the sampling loop going; dropping it stops the loop.
@@ -259,18 +273,22 @@ fn stop() -> Vec<Entry> {
 
 fn follow(dir: PathBuf, cx: &App) -> Task<()> {
     cx.spawn(async move |cx| {
-        let pruned = dir.clone();
-        cx.background_executor()
-            .spawn(async move {
-                let today = chrono::Local::now().date_naive();
-                if let Err(error) = day::prune(&pruned, today) {
-                    tracing::warn!(%error, "Could not remove old day journals");
-                }
-            })
-            .await;
         let mut samples = 0;
+        let mut pruned = None;
         loop {
-            cx.update(sample);
+            let today = chrono::Local::now().date_naive();
+            if pruned != Some(today) {
+                pruned = Some(today);
+                let dir = dir.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(error) = day::prune(&dir, today) {
+                            tracing::warn!(%error, "Could not remove old day journals");
+                        }
+                    })
+                    .detach();
+            }
+            cx.update(|cx| sample(today, cx));
             samples += 1;
             if samples == WRITE_EVERY {
                 samples = 0;
@@ -292,10 +310,11 @@ fn follow(dir: PathBuf, cx: &App) -> Task<()> {
     })
 }
 
-fn sample(cx: &mut App) {
+fn sample(today: NaiveDate, cx: &mut App) {
     if !recording() {
         return;
     }
+    with(|recorder| recorder.turn(today));
     let active = cx.active_window().map(|window| window.window_id());
     let mut front = None;
     let mut looks = Vec::new();
@@ -312,7 +331,7 @@ fn sample(cx: &mut App) {
     if let Some(shared) = cx.try_global::<pull_request::Shared>()
         && let Ok(store) = shared.0.try_borrow()
     {
-        with(|recorder| recorder.see_pulls(&store));
+        with(|recorder| recorder.see_pulls(store.revision(), store.each().map(look::pull)));
     }
 }
 

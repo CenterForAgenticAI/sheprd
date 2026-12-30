@@ -350,9 +350,7 @@ impl Job {
             attachments: paths.into_iter().map(|path| Attachment { path }).collect(),
             origin: Some(pane.target.origin(cx)),
         };
-        let sending = crate::day_journal::chat(pane, &prompt);
-        let sent = pane.send(prompt);
-        sending.sent(&sent);
+        let sent = crate::day_journal::send_chat(pane, prompt);
         let id = sent.map_err(|error| error.localize())?;
         self.step = Step::Sending(endpoint.clone(), id);
         cx.notify();

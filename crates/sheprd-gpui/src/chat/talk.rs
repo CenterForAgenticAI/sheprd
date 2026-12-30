@@ -412,9 +412,7 @@ impl SheprdWindow {
                         origin: Some(origin),
                         text,
                     };
-                    let sending = crate::day_journal::chat(pane, &prompt);
-                    let sent = pane.send(prompt);
-                    sending.sent(&sent);
+                    let sent = crate::day_journal::send_chat(pane, prompt);
                     if let Err(error) = sent {
                         let problem = error.localize();
                         if let Some(talk) = pane.voice.as_deref_mut() {
@@ -423,8 +421,7 @@ impl SheprdWindow {
                     }
                 }
                 Action::Cancel => {
-                    pane.error = pane
-                        .send(Command::Cancel)
+                    pane.error = crate::day_journal::send_chat(pane, Command::Cancel)
                         .err()
                         .map(|error| error.localize());
                 }

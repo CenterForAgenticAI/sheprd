@@ -95,9 +95,7 @@ impl SheprdWindow {
             origin,
             text,
         };
-        let sending = crate::day_journal::chat(pane, &prompt);
-        let result = pane.send(prompt);
-        sending.sent(&result);
+        let result = crate::day_journal::send_chat(pane, prompt);
         match result {
             Ok(_) => {
                 if home {

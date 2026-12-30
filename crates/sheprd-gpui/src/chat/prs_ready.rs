@@ -105,10 +105,13 @@ impl SheprdWindow {
             return false;
         };
         let was = State::of(&pane.session.transcript().rail_panels);
-        let sent = pane.send(Command::SetPrsReady {
-            state,
-            urls: urls.clone(),
-        });
+        let sent = crate::day_journal::send_chat(
+            pane,
+            Command::SetPrsReady {
+                state,
+                urls: urls.clone(),
+            },
+        );
         pane.rail_state.prs_ready = sent.as_ref().ok().map(|id| Asked {
             at: Instant::now(),
             id: *id,

@@ -17,7 +17,9 @@ recording it will need, since a day that was not recorded cannot be recovered.
 
 One file per local day, `day-journal/YYYY-MM-DD.jsonl` in the app's state
 directory (`~/.local/state/sheprd/app` by default), readable only by you.
-Days are kept for 90 days, and a day stops at 32 MiB.
+Days are kept for 90 days, and a day stops at 32 MiB. At midnight the new file
+opens with everything in view then, so each day reads without the one before.
+Old days are removed when recording starts and at each midnight.
 
 It records which window, section, workspace, tab, pane, and chat you were
 looking at, layout and scroll position, the commands you ran by name, that you
@@ -45,9 +47,9 @@ Each line is a JSON object with `at` (Unix milliseconds) and `kind`:
 | `view` | `window` and `view`: `width`, `height`, `fullscreen`, `sidebar`, `sidebar_width`, `groups` with each one's `share` and `tab` |
 | `scroll` | `window` and `scroll`: `in` `chat` with its `pane` and the top `entry` (absent while following the end), or `in` `terminal` with its `pane` and `rows` up from the end |
 | `command` | `window`, `name` |
-| `chat` | `action` (`prompt`, `answer`, `stop`, `set_mode`, ...), `pane`, `chat`, `session`. A new chat's first prompt can lack the last two; the `place` entries for the same `pane` have them |
+| `chat` | `action` (`prompt`, `answer`, `stop`, `run_command`, `switch_agent`, `set_mode`, ...), `pane`, `chat`, `session`. A new chat's first prompt can lack the last two; the `place` entries for the same `pane` have them |
 | `pull_action` | `action` you confirmed (`merge`, `queue`, `comment`, ...), `url` |
-| `pull` | `url`, `state`, `draft`, `queued`, `checks`, `review`, when first seen and at each change |
+| `pull` | `url`, `state`, `draft`, `queued`, `checks`, `review`, when first seen, at each change, and at the start of a day |
 | `app` | `name`, `subject`, `detail`, as `sheprd events` reports them, without file locks |
 
 Readers must skip kinds they do not know.

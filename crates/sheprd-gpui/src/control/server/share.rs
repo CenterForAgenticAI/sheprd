@@ -669,11 +669,14 @@ fn send_to_existing_chat(
             return not_found(format!("Chat {pane_id} is no longer open"));
         };
         let origin = Some(pane.target.origin(cx));
-        if let Err(error) = pane.send(Command::Prompt {
-            text: prompt,
-            attachments,
-            origin,
-        }) {
+        if let Err(error) = crate::day_journal::send_chat(
+            pane,
+            Command::Prompt {
+                text: prompt,
+                attachments,
+                origin,
+            },
+        ) {
             return Response::error(ErrorCode::Failed, error.to_string());
         }
         if focus {
@@ -892,11 +895,14 @@ fn try_deliver_to_new_chat(
         }
         let pane_id = pane.target.pane_id.clone();
         let origin = Some(pane.target.origin(cx));
-        if let Err(error) = pane.send(Command::Prompt {
-            text: prompt,
-            attachments: resolved,
-            origin,
-        }) {
+        if let Err(error) = crate::day_journal::send_chat(
+            pane,
+            Command::Prompt {
+                text: prompt,
+                attachments: resolved,
+                origin,
+            },
+        ) {
             return Err(Response::error(ErrorCode::Failed, error.to_string()));
         }
         if focus {

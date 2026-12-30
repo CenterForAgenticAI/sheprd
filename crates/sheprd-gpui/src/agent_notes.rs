@@ -495,11 +495,14 @@ impl SheprdWindow {
             return false;
         }
         let origin = Some(chat.target.origin(cx));
-        match chat.send(Command::Prompt {
-            attachments: Vec::new(),
-            origin,
-            text: text.to_owned(),
-        }) {
+        match crate::day_journal::send_chat(
+            chat,
+            Command::Prompt {
+                attachments: Vec::new(),
+                origin,
+                text: text.to_owned(),
+            },
+        ) {
             Ok(_) => true,
             Err(error) => {
                 tracing::warn!(%error, "Could not send notes to the chat");

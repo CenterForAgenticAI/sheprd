@@ -429,9 +429,12 @@ fn a_chat_that_is_not_ready_is_sent_back_once_with_what_is_missing(cx: &mut Test
         cx.debug_bounds("chat-team-send-back-board-asks").is_none(),
         "a question is answered, not sent back"
     );
-    click(cx, "chat-team-send-back-board-quiet");
-    // Its press shows at once, and a second one sends nothing more.
-    click(cx, "chat-team-send-back-board-quiet");
+    let recorded = crate::day_journal::tests::chat_actions(|| {
+        click(cx, "chat-team-send-back-board-quiet");
+        // Its press shows at once, and a second one sends nothing more.
+        click(cx, "chat-team-send-back-board-quiet");
+    });
+    assert_eq!(recorded, ["prompt"]);
     view.update(cx, |view, _| {
         let session = &mut view.chats.pane_mut("quiet").unwrap().session;
         assert!(session.sending_prompt());
