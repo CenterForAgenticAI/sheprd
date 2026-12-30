@@ -117,6 +117,32 @@ fn the_newest_tag_is_offered_with_the_notes_of_those_skipped() -> anyhow::Result
     Ok(())
 }
 
+/// Publishing can fail after the tag was made.
+#[test]
+fn tags_without_a_published_release_are_passed_over() -> anyhow::Result<()> {
+    let newest = |status: u16| {
+        super::super::vm::newer((20260919, 40), &mut |url, _| {
+            if url == TAGS {
+                let tags = ["20260920.12", "20260920.9"];
+                let tags: Vec<_> = tags
+                    .iter()
+                    .map(|tag| serde_json::json!({ "ref": format!("refs/tags/vm-menubar-v{tag}") }))
+                    .collect();
+                Ok(serde_json::to_vec(&tags).map_err(Error::ReleaseJson)?)
+            } else if url.ends_with("/vm-menubar-v20260920.9") {
+                Ok(release_json("20260920.9", &[], ""))
+            } else {
+                Err(Error::HttpStatus(status))
+            }
+        })
+    };
+    let release = newest(404)?.context("the published release")?;
+    assert_eq!(release.version, "20260920.9");
+    // A server that fails says nothing about what is published.
+    assert!(matches!(newest(500), Err(Error::HttpStatus(500))));
+    Ok(())
+}
+
 #[test]
 fn a_current_copy_asks_only_for_the_tags() -> anyhow::Result<()> {
     let (offer, asked) = check("20260920.12", &vm_manifest())?;

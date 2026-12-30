@@ -16,6 +16,9 @@ struct Tag {
     name: String,
 }
 
+/// How many tags without a release are passed over to find the newest one.
+const MAX_UNPUBLISHED: usize = 5;
+
 type Version = (u64, u64);
 
 /// The versions tagged after `current`, newest first. Tags of any other shape
@@ -51,21 +54,25 @@ fn release(
     )
 }
 
-/// The newest release after `current`.
+/// The newest release after `current`. A tag exists before its release is
+/// published, and stays when publishing fails, so those without one are passed
+/// over. Any other failure ends the check, rather than offer an older version.
 pub(super) fn newer(
     current: Version,
     fetch: &mut impl FnMut(&str, usize) -> Result<Vec<u8>>,
 ) -> Result<Option<Release>> {
-    let newest = tagged(current, fetch)?.into_iter().next();
-    let Some(version) = newest else {
-        return Ok(None);
-    };
-    let release = release(version, fetch)?;
-    // The release asked for, whatever the answer calls itself.
-    if parse_version(&release.version) != Some(version) {
-        return Err(Error::ReleaseVersion);
+    for version in tagged(current, fetch)?.into_iter().take(MAX_UNPUBLISHED) {
+        let release = match release(version, fetch) {
+            Err(Error::HttpStatus(404)) => continue,
+            release => release?,
+        };
+        // The release asked for, whatever the answer calls itself.
+        if parse_version(&release.version) != Some(version) {
+            return Err(Error::ReleaseVersion);
+        }
+        return Ok(Some(release));
     }
-    Ok(Some(release))
+    Ok(None)
 }
 
 /// What `target` and the releases skipped before it changed. A release whose
