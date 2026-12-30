@@ -1,7 +1,10 @@
 # The chats a chat started: the strip above its message box, the Board tab
 # in its right pane, and the Overview's cards.
 chat-board-title = Board
-chat-board-now = Now
+# Headings over the chats in the Board tab, each followed by their number.
+chat-board-needs-you = Needs you
+chat-board-section-working = Working
+chat-board-section-planned = Planned
 # $count is how many chats this chat started.
 chat-board-started = { $count ->
     [one] { $count } chat started here
@@ -15,7 +18,6 @@ chat-board-not-ready = not ready
 chat-board-working = working
 chat-board-done = done
 chat-board-merged = merged
-chat-board-planned = planned
 # How many stand so, joined by dots.
 chat-board-count-asks = { $count ->
     [one] { $count } asks you
@@ -26,8 +28,7 @@ chat-board-count-ready = { $count } ready
 chat-board-count-not-ready = { $count } not ready
 chat-board-count-working = { $count } working
 chat-board-count-merged = { $count } merged
-chat-board-count-open = { $count } open
-chat-board-count-planned = { $count } planned
+chat-board-count-done = { $count } done
 # What a check looks at, after its ✓ or ✕.
 chat-board-check-build = build
 chat-board-check-checks = checks

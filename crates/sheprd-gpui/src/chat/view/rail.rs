@@ -675,7 +675,8 @@ impl SheprdWindow {
             body_children.push(self.render_chat_rail_empty(chat, cx).into_any_element());
         }
 
-        let moving = chat.rail_folds.moving(motion::now());
+        let now = motion::now();
+        let moving = chat.rail_folds.moving(now) || chat.team.over.moving(now);
         let topbar = self.render_chat_rail_topbar(chat, visible_count, cx);
         let tab_body = self.render_chat_rail_tab_body(chat, width, cx);
         let tab_footer = self.render_rail_description_footer(chat, cx);

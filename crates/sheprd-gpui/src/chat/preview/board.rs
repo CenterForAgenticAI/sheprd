@@ -1,4 +1,4 @@
-//! The `board`, `board-strip`, and `board-strip-open` cases: a chat that
+//! The `board`, `board-many`, `board-strip`, and `board-strip-open` cases: a chat that
 //! split its work over six others, one asking, one ready to merge, one with
 //! a failing check, one still running, and two merged, in the rail's Board
 //! and in the strip over the composer, folded and open.
@@ -159,6 +159,35 @@ fn children() -> Vec<(&'static str, Transcript)> {
     ]
 }
 
+/// More of them at work, for the `board-many` case.
+fn crowd() -> impl Iterator<Item = (&'static str, Transcript)> {
+    // i18n: data
+    [
+        ("Review worktree code (PR #430)", 2), // i18n: data
+        ("Forum plugin permissions", 8),       // i18n: data
+        ("Relay reconnect after sleep", 0),    // i18n: data
+        ("Windows installer signing", 14),     // i18n: data
+        ("Docs for chat pokes", 1),            // i18n: data
+        ("Metrics page unload", 3),            // i18n: data
+        ("Audit log columns", 21),             // i18n: data
+        ("Rename the ledger crate", 75),       // i18n: data
+    ]
+    .into_iter()
+    .map(|(name, minutes)| {
+        let mut transcript = Transcript {
+            agent: "Claude".into(), // i18n: data
+            status: Status::Working,
+            ..Transcript::default()
+        };
+        transcript.turn = Some(sheprd_chat_protocol::Turn {
+            started_ms: now_ms().saturating_sub(minutes * 60_000),
+            automated: false,
+            answered: false,
+        });
+        (name, transcript)
+    })
+}
+
 /// A pane observed rather than run by Sheprd, which needs no daemon's word.
 fn target(pane: &str) -> Target {
     Target {
@@ -203,7 +232,11 @@ pub(super) fn seed(view: &mut SheprdWindow, case: &str) -> anyhow::Result<()> {
         return Ok(());
     };
     let mut snapshot = view.live.snapshot.as_deref().cloned();
-    for (index, (name, mut transcript)) in children().into_iter().enumerate() {
+    let mut started = children();
+    if case == "board-many" {
+        started.extend(crowd());
+    }
+    for (index, (name, mut transcript)) in started.into_iter().enumerate() {
         let pane_id = format!("board-{index}");
         if let Some(snapshot) = &mut snapshot
             && let (Some(agent), Some(pane)) = (snapshot.agents.first(), snapshot.panes.first())
@@ -247,13 +280,13 @@ pub(super) fn seed(view: &mut SheprdWindow, case: &str) -> anyhow::Result<()> {
         chat.team
             .strip
             .set(case == "board-strip-open", crate::motion::now(), true);
-        if case == "board" {
+        if matches!(case, "board" | "board-many") {
             chat.rail = true;
             chat.rail_state.pinned_open = true;
             chat.rail_state.tabs.front = crate::chat::rail_tabs::Front::Board;
         }
     }
-    if case == "board" {
+    if matches!(case, "board" | "board-many") {
         view.chat_rail_width.restore(Some(400.));
     }
     Ok(())
