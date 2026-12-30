@@ -317,6 +317,14 @@ enum Then {
     Pipe,
 }
 
+/// A backslash after a drive letter or inside a rooted Windows path is
+/// a separator. Keep shell escapes for other words and command syntax.
+fn drive_separator(word: &str, next: Option<&char>) -> bool {
+    matches!(word.as_bytes(), [drive, b':'] | [drive, b':', b'/' | b'\\', ..]
+        if drive.is_ascii_alphabetic())
+        && !matches!(next, Some(';' | '&' | '|' | '(' | ')' | '\n' | '"' | '\''))
+}
+
 /// `command` in words, with quotes taken off and separators (`;`, `&`, `|`,
 /// a newline, or a parenthesis) between commands.
 fn words(command: String) -> Vec<Word> {
@@ -341,11 +349,13 @@ fn words(command: String) -> Vec<Word> {
                 while let Some(ch) = chars.next() {
                     match ch {
                         '"' => break,
+                        '\\' if drive_separator(&word, chars.peek()) => word.push(ch),
                         '\\' => word.extend(chars.next()),
                         ch => word.push(ch),
                     }
                 }
             }
+            '\\' if drive_separator(&word, chars.peek()) => word.push(ch),
             '\\' => {
                 started = true;
                 word.extend(chars.next().filter(|&ch| ch != '\n'));
