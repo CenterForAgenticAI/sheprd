@@ -175,7 +175,8 @@ pub(super) struct StartSlot<'a, B: Backend> {
 
 impl<B: Backend> Drop for StartSlot<'_, B> {
     fn drop(&mut self) {
-        let _capacity = self.engine.lock_capacity();
+        let mut allocations = self.engine.lock_capacity();
+        allocations.remove(&self.machine);
         self.engine
             .lock_state()
             .starting_machines
@@ -184,8 +185,7 @@ impl<B: Backend> Drop for StartSlot<'_, B> {
     }
 }
 
-/// Remember what each running machine booted with. A settings change while
-/// running applies to its next boot, so cannot free memory for another VM.
+/// Reservations for starts still in progress, until the boot record is ready.
 pub(super) type Allocations = HashMap<String, Resources>;
 
 impl<B: Backend> BrokerEngine<B> {
@@ -221,7 +221,7 @@ impl<B: Backend> BrokerEngine<B> {
                 ));
             }
             let host = self.backend.capacity()?;
-            let starting = {
+            {
                 let mut state = self.lock_state();
                 let cap = slots(host, &machines, &self.limits, item.sandbox, &state);
                 let available = state.check_slots(owner, item.sandbox, cap, &machines, warming);
@@ -236,24 +236,18 @@ impl<B: Backend> BrokerEngine<B> {
                     continue;
                 }
                 available?;
-                state.starting_machines.clone()
-            };
-            allocations.retain(|name, _| {
-                starting.contains(name)
-                    || machines
-                        .iter()
-                        .any(|m| m.name == *name && m.state.is_live())
-            });
-            for live in machines.iter().filter(|m| m.state.is_live()) {
-                if !allocations.contains_key(&live.name) {
-                    let settings = self.resources(&parse_name(&live.name)?, live)?;
-                    allocations.insert(live.name.clone(), settings);
-                }
             }
             let requested = self.resources(machine, item)?;
             let mut total = requested;
             for value in allocations.values() {
                 total.add(*value);
+            }
+            // The VM service can reboot a desktop between two broker starts.
+            // Read its current boot record unless a reservation already covers it.
+            for live in machines.iter().filter(|m| m.state.is_live()) {
+                if !allocations.contains_key(&live.name) {
+                    total.add(self.resources(&parse_name(&live.name)?, live)?);
+                }
             }
             let budget = &self.limits.budget;
             if total.cpus > budget.cpus || total.memory_gib > budget.memory_gib {

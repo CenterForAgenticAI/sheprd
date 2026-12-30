@@ -25,6 +25,8 @@ struct Host {
     large: AtomicBool,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     resume_large: AtomicBool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    desktop_booted_large: AtomicBool,
 }
 
 impl Backend for Host {
@@ -82,6 +84,13 @@ impl Backend for Host {
 
     fn start(&self, name: &Name) -> Result<MachineState> {
         self.inner.start(name)?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if name.as_str().starts_with("desk") {
+            self.desktop_booted_large.store(
+                self.large.load(Ordering::SeqCst) || self.resume_large.load(Ordering::SeqCst),
+                Ordering::SeqCst,
+            );
+        }
         if self.fail_start.load(Ordering::SeqCst) {
             return Err(Error::Busy("boot failed after spawning".into()));
         }
@@ -119,8 +128,14 @@ impl Backend for Host {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn booted_settings(&self, name: &Name) -> Result<sheprd_machine_host::Settings> {
         let mut settings = self.configure(name, sheprd_machine_host::Patch::default())?;
-        if name.as_str().starts_with("desk") && self.resume_large.load(Ordering::SeqCst) {
-            settings.memory_gib = 7;
+        if name.as_str().starts_with("desk") {
+            settings.memory_gib = if self.desktop_booted_large.load(Ordering::SeqCst)
+                || self.resume_large.load(Ordering::SeqCst)
+            {
+                7
+            } else {
+                2
+            };
         }
         Ok(settings)
     }
@@ -294,6 +309,47 @@ fn aggregate_memory_counts_boot_allocations_after_settings_change() -> Result<()
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
+fn external_desktop_reboot_changes_the_budget_between_broker_starts() -> Result<()> {
+    let engine = engine(3);
+    let desk = claim(&engine, "desk")?;
+    let sandbox = claim(&engine, "box")?;
+    start(&engine, &desk.lease_id)?;
+    let name = Name::try_from(desk.machine)?;
+    // The VM service restarts the desktop without a broker census in between.
+    engine.backend.stop(&name, true)?;
+    engine.backend.large.store(true, Ordering::SeqCst);
+    engine.backend.start(&name)?;
+    engine.backend.large.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        start(&engine, &sandbox.lease_id),
+        Err(Error::CapacityFull(_))
+    ));
+    engine.backend.stop(&name, true)?;
+    engine.backend.start(&name)?;
+    start(&engine, &sandbox.lease_id)?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn starting_desktop_keeps_its_reservation_until_boot_finishes() -> Result<()> {
+    let engine = engine(3);
+    let desk = Name::try_from(claim(&engine, "desk")?.machine)?;
+    let sandbox = claim(&engine, "box")?;
+    engine.backend.large.store(true, Ordering::SeqCst);
+    let _slot = engine.reserve_start(&desk, OwnerKind::Human, false)?;
+    engine.backend.large.store(false, Ordering::SeqCst);
+    // The desktop appears live before its new boot record is available.
+    engine.backend.inner.start(&desk)?;
+    assert!(matches!(
+        start(&engine, &sandbox.lease_id),
+        Err(Error::CapacityFull(_))
+    ));
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
 fn resume_and_rediscovered_running_guests_use_booted_memory() -> Result<()> {
     let engine = engine(3);
     let desk = claim(&engine, "desk")?;
@@ -305,8 +361,10 @@ fn resume_and_rediscovered_running_guests_use_booted_memory() -> Result<()> {
         start(&engine, &sandbox.lease_id),
         Err(Error::CapacityFull(_))
     ));
-    // A restarted broker has lost its cache and the save file is gone.
-    engine.lock_capacity().clear();
+    // Rediscover the desktop after a start outside the broker.
+    let name = Name::try_from(desk.machine)?;
+    engine.backend.stop(&name, true)?;
+    engine.backend.start(&name)?;
     assert!(matches!(
         start(&engine, &sandbox.lease_id),
         Err(Error::CapacityFull(_))
