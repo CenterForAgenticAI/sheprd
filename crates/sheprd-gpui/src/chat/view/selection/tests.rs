@@ -35,7 +35,7 @@ fn aligned_backgrounds_cover_the_actual_wrapped_unicode_rows(cx: &mut TestAppCon
         });
         view.read_with(cx, |view, _| {
             let layout = view.layout.as_ref().expect("painted text");
-            let all = background_rects(layout, align, &(0..WRAPPED.len()));
+            let all = background_rects(layout, align, &(0..WRAPPED.len()), None);
             assert!(all.len() > 1, "the text must wrap in this test");
             for rect in &all {
                 assert!(rect.size.width > px(0.));
@@ -46,11 +46,37 @@ fn aligned_backgrounds_cover_the_actual_wrapped_unicode_rows(cx: &mut TestAppCon
                 };
                 assert!((f32::from(actual - expected)).abs() < 0.01);
             }
-            let partial = background_rects(layout, align, &(0..WRAPPED.len() - 2));
+            let partial = background_rects(layout, align, &(0..WRAPPED.len() - 2), None);
             assert_eq!(partial.len(), all.len());
             assert!(partial.last().unwrap().size.width < all.last().unwrap().size.width);
         });
     }
+}
+
+#[gpui::test]
+fn chips_leave_out_the_spaces_a_row_wraps_at(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| AlignedText {
+        align: TextAlign::Left,
+        layout: None,
+    });
+    cx.update(|window, cx| {
+        crate::sidebar::layout_tests::full_draw(window, cx).clear(cx);
+    });
+    view.read_with(cx, |view, _| {
+        let layout = view.layout.as_ref().expect("painted text");
+        let range = 0..WRAPPED.len();
+        let whole = background_rects(layout, TextAlign::Left, &range, None);
+        let chips = background_rects(layout, TextAlign::Left, &range, Some(WRAPPED));
+        assert!(whole.len() > 1, "the text must wrap in this test");
+        assert_eq!(chips.len(), whole.len());
+        assert!(chips[0].size.width < whole[0].size.width);
+        // The last row ends at a word.
+        assert_eq!(chips.last(), whole.last());
+        // A space alone is no chip.
+        let space = WRAPPED.find(' ').unwrap();
+        let space = space..space + 1;
+        assert!(background_rects(layout, TextAlign::Left, &space, Some(WRAPPED)).is_empty());
+    });
 }
 
 #[test]

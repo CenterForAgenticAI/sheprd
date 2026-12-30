@@ -33,10 +33,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                 &[],
                 &visuals,
                 &selection,
-                Voice {
-                    side: Side::User,
-                    size: view.chat_text_size(),
-                },
+                Voice::message(Side::User, view.chat_text_size()),
                 cx,
             );
             assert_eq!(prose.text_style().color, None, "{name}: inherit bubble ink");
@@ -48,7 +45,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                 },
             ] {
                 assert_eq!(
-                    view.rich_style(&style, None).color,
+                    view.rich_style(&style, None, false).color,
                     None,
                     "{name}: prose/link ink"
                 );
@@ -59,6 +56,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                     ..Style::default()
                 },
                 None,
+                false,
             );
             let code = code_ink(&view.theme);
             assert_eq!(inline_code.color, Some(rgb(code).into()));
@@ -68,6 +66,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
             let (mut code, mut table) = {
                 let links = Links::new(view, "fixture", cx);
                 let mut context = RichContext {
+                    page: false,
                     pane_id: "fixture",
                     accents: None,
                     visuals: &visuals,
@@ -144,10 +143,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                 &[],
                 &visuals,
                 &selection,
-                Voice {
-                    side: Side::Agent,
-                    size: view.chat_text_size(),
-                },
+                Voice::message(Side::Agent, view.chat_text_size()),
                 cx,
             );
             assert_eq!(

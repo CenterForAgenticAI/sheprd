@@ -487,7 +487,7 @@ impl Fragment {
                         if let (Some(layout), Some(backgrounds)) = (&target.layout, &backgrounds) {
                             for background in backgrounds {
                                 for bounds in
-                                    background_rects(layout, target.align, &background.range)
+                                    background_rects(layout, target.align, &background.range, None)
                                 {
                                     window.paint_quad(fill(bounds, background.color));
                                 }
@@ -512,6 +512,33 @@ impl Fragment {
     }
 }
 
+/// Rounded fills under `ranges` of the text `layout` shapes at `size`: one
+/// for each row a range wraps over. It goes before the text, in its box.
+pub(crate) fn chips(
+    layout: TextLayout,
+    ranges: Vec<Range<usize>>,
+    size: f32,
+    color: Rgba,
+) -> impl IntoElement {
+    canvas(
+        |_, window, _| window.text_style().text_align,
+        move |_, align, window, _| {
+            let text = layout.text();
+            for range in &ranges {
+                for mut chip in background_rects(&layout, align, range, Some(&text)) {
+                    // Rows of chips keep the page between them.
+                    let height = px(size * 1.4).min(chip.size.height);
+                    chip.origin.y += (chip.size.height - height) * 0.5;
+                    chip.size.height = height;
+                    window.paint_quad(fill(chip, color).corner_radii(px(size * 0.3)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 #[derive(Clone)]
 struct Background {
     range: Range<usize>,
@@ -521,10 +548,12 @@ struct Background {
 /// One rectangle per selected wrapped row, including a partial final row.
 /// Glyph positions supply the widths, so Unicode, shaping and font overrides
 /// agree with the painted text. Alignment is applied separately on each row.
+/// Given the `text`, a row leaves out the spaces it wraps at.
 fn background_rects(
     layout: &TextLayout,
     align: TextAlign,
     range: &Range<usize>,
+    text: Option<&str>,
 ) -> Vec<Bounds<Pixels>> {
     let bounds = layout.bounds();
     let line_height = layout.line_height();
@@ -541,7 +570,14 @@ fn background_rects(
         let mut row_start = 0;
         for row_end in ends {
             let from = range.start.saturating_sub(line_start).max(row_start);
-            let to = range.end.saturating_sub(line_start).min(row_end);
+            let mut to = range.end.saturating_sub(line_start).min(row_end);
+            if let Some(row) = text.and_then(|text| text.get(line_start + from..line_start + to)) {
+                to = if row.trim().is_empty() {
+                    from
+                } else {
+                    from + row.trim_end_matches(' ').len()
+                };
+            }
             if from < to {
                 let row_x = unwrapped.x_for_index(row_start);
                 let row_width = unwrapped.x_for_index(row_end) - row_x;

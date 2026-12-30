@@ -21,7 +21,7 @@ fn prose_is_one_shaped_text_with_unicode_safe_font_and_link_ranges() {
             },
         ),
     ];
-    let Some(prose) = prose_spans(&content) else {
+    let Some(prose) = prose_spans(&content, "") else {
         panic!("plain text")
     };
     assert_eq!(prose.text, "বাংলা α let β\ndocs");
@@ -60,8 +60,36 @@ fn mixed_math_retains_inline_atom_layout_and_headings_have_hierarchy() {
         mode: crate::chat::rich::MathMode::Inline,
         scale: Scale::ONE,
     }];
-    assert!(prose_spans(&content).is_none());
+    assert!(prose_spans(&content, "").is_none());
     assert!(rhythm::heading_scale(HeadingLevel::H1) > rhythm::heading_scale(HeadingLevel::H2));
     assert!(rhythm::heading_scale(HeadingLevel::H2) > rhythm::heading_scale(HeadingLevel::H3));
     assert!(rhythm::heading_scale(HeadingLevel::H3) > rhythm::heading_scale(HeadingLevel::H4));
+}
+
+#[core::prelude::v1::test]
+fn a_page_pads_its_code_within_its_chip() {
+    let code = Style {
+        code: true,
+        ..Style::default()
+    };
+    let content = [
+        Inline::Text("run ".into(), Style::default()),
+        Inline::Text("β".into(), code.clone()),
+        Inline::Text(String::new(), code),
+        Inline::Text(", then".into(), Style::default()),
+    ];
+    let Some(prose) = prose_spans(&content, CHIP_PAD) else {
+        panic!("plain text")
+    };
+    assert_eq!(prose.text, format!("run {CHIP_PAD}β{CHIP_PAD}, then"));
+    let code: Vec<_> = prose
+        .spans
+        .iter()
+        .filter(|(_, style)| style.code)
+        .map(|(range, style)| {
+            let within = code_within(range, style, CHIP_PAD);
+            (&prose.text[range.clone()], &prose.text[within])
+        })
+        .collect();
+    assert_eq!(code, [(format!("{CHIP_PAD}β{CHIP_PAD}").as_str(), "β")]);
 }

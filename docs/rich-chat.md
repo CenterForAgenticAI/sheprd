@@ -911,7 +911,9 @@ in this chat, newest first.
 
 Under the branch's own pull request are the first lines of its description.
 Click them, **Read more**, or its title to read all of it over the chat, with
-its tables and screenshots; Escape closes it. The tab with its number beside
+its tables and screenshots; Escape closes it. It is set as a page, not as a
+message: text runs across the sheet, sections have ruled headings, and only
+links are colored. The tab with its number beside
 **Context** shows the same text in the pane, to read next to the conversation,
 and **Expand** opens it over the chat. To go to GitHub, click the number,
 Cmd-click (Ctrl-click) the title, or use **Open on GitHub**. A mentioned one's

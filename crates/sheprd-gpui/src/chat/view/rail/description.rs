@@ -14,12 +14,13 @@ use crate::{
         rich::Block,
         selection::{Document, Region, Selection},
         view::{
-            layout::{Side, Voice},
+            layout::Voice,
             rich::links,
             selection::{Geometry, Scope},
         },
     },
     config::corners,
+    fonts::StyledFont,
     github::Server,
     i18n::fl,
     notifications::safe_text,
@@ -164,14 +165,17 @@ impl SheprdWindow {
                         .font_weight(FontWeight::BOLD)
                         .child(title)
                 }))
-                .children(self.render_description_facts(&pull.url))
-                .child(self.render_description(
-                    &chat.target.pane_id,
-                    &pull.url,
-                    f32::from(width) - 2. * PADDING - 1.,
-                    true,
-                    cx,
-                ))
+                .children(self.render_description_facts(&pull.url, true))
+                .child(
+                    self.render_description(
+                        &chat.target.pane_id,
+                        &pull.url,
+                        f32::from(width) - 2. * PADDING - 1.,
+                        true,
+                        cx,
+                    )
+                    .pt(px(8.)),
+                )
                 .into_any_element(),
         )
     }
@@ -216,28 +220,62 @@ impl SheprdWindow {
     }
 
     /// Where the pull request stands, its branches, and its size, from the
-    /// status the app already follows.
-    pub(in crate::chat::view) fn render_description_facts(&self, url: &str) -> Option<Div> {
+    /// status the app already follows. `narrow` names its number here, which
+    /// the sheet has in its title.
+    pub(in crate::chat::view) fn render_description_facts(
+        &self,
+        url: &str,
+        narrow: bool,
+    ) -> Option<Div> {
         let pr = self.rail_pull_request(url)?;
         let theme = &self.theme;
         let small = self.chat_small_text();
         let reviewers = self.reviewers_for(&pr.url);
         let verdict = Verdict::of(&pr, &reviewers);
         let color = crate::pull_request::color(&pr, theme);
+        let branch = |name: String| {
+            div()
+                .min_w_0()
+                .truncate()
+                .px(px(5.))
+                .rounded(px(corners::SMALL))
+                .bg(rgb(theme.palette[4]).opacity(0.12))
+                .text_font(&self.config.terminal)
+                .text_size(small)
+                .text_color(rgb(theme.ink(theme.palette[4])))
+                .child(name)
+        };
+        let status = if narrow {
+            super::chat_rail_badge(
+                format!("#{} · {}", pr.number, verdict.headline()),
+                rgb(color),
+                small,
+            )
+        } else {
+            let ink = theme.text_on(color);
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .px(px(9.))
+                .py(px(2.))
+                .rounded_full()
+                .bg(rgb(color))
+                .text_color(rgb(ink))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(crate::icons::icon("icons/pull-request.svg", 11., ink))
+                .child(verdict.headline())
+        };
         let branches = (!pr.base_ref_name.is_empty() && !pr.head_ref_name.is_empty()).then(|| {
             div()
                 .flex()
                 .items_center()
                 .min_w_0()
                 .gap(px(5.))
-                .child(safe_text(&pr.base_ref_name, 80))
+                .child(branch(safe_text(&pr.base_ref_name, 80)).flex_none())
                 .child(crate::icons::icon("icons/arrow-left.svg", 10., theme.muted))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(safe_text(&pr.head_ref_name, 120)),
-                )
+                .child(branch(safe_text(&pr.head_ref_name, 120)))
         });
         let sizes = pr.has_details().then(|| {
             div()
@@ -267,11 +305,7 @@ impl SheprdWindow {
                 .gap_y(px(4.))
                 .text_size(small)
                 .text_color(rgb(theme.subtext()))
-                .child(super::chat_rail_badge(
-                    format!("#{} · {}", pr.number, verdict.headline()),
-                    rgb(color),
-                    small,
-                ))
+                .child(status)
                 .children(branches)
                 .children(sizes)
                 .children(detail(&pr, verdict, &reviewers)),
@@ -330,10 +364,7 @@ impl SheprdWindow {
         } else {
             self.chat_text_size()
         };
-        let voice = Voice {
-            side: Side::Agent,
-            size,
-        };
+        let voice = Voice::page(size);
         let parts: Vec<AnyElement> = page
             .parts
             .iter()
@@ -349,10 +380,7 @@ impl SheprdWindow {
                         cx,
                     ),
                     Part::Grid { head, rows } => {
-                        let voice = Voice {
-                            side: Side::Agent,
-                            size: f32::from(self.chat_small_text()),
-                        };
+                        let voice = Voice::page(f32::from(self.chat_small_text()));
                         let mut words = |blocks: &[Block]| {
                             self.render_chat_rich(
                                 (pane_id, links::Mode::Configured),
@@ -378,7 +406,7 @@ impl SheprdWindow {
             .debug_selector(|| "chat-pr-description".into())
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(size * 1.2))
             .children(parts)
     }
 
