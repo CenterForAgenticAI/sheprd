@@ -115,8 +115,8 @@ extension Fleet {
             if let chat = workspace.chats.first(where: { $0.pane == pane }) {
                 return chat.favorite == true
             }
-            if let terminal = workspace.terminals.first(where: { $0.agent?.pane == pane }) {
-                return terminal.agent?.favorite == true
+            if let agent = workspace.terminals.lazy.compactMap({ $0.agent(in: pane) }).first {
+                return agent.favorite == true
             }
         }
         return nil

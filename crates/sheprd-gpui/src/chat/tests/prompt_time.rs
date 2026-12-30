@@ -108,6 +108,10 @@ fn timeline_shows_prompt_time_on_the_right_for_completed_and_running_turns(
         cx.debug_bounds("chat-time-2").is_none(),
         "agent messages do not draw a prompt time"
     );
+    assert!(
+        cx.debug_bounds("chat-latest-time").is_none(),
+        "the last prompt already shows its time on the right in Timeline"
+    );
 }
 
 #[gpui::test]
@@ -133,4 +137,12 @@ fn document_layout_shows_prompt_time_on_the_right_of_user_label(cx: &mut TestApp
     assert!(time.left() > label.right());
     assert_eq!(time.right(), heading.right());
     assert!(cx.debug_bounds("chat-time-20").is_some());
+    assert!(cx.debug_bounds("chat-latest-time").is_none());
+
+    // Layouts without a prompt header keep the trailing latest-time line.
+    view.update(cx, |view, cx| {
+        view.set_chat_layout_with(ChatLayoutMode::Bubbles, |_| Ok(()), cx)
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-latest-time").is_some());
 }

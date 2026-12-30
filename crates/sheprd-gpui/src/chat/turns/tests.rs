@@ -47,16 +47,13 @@ fn entries() -> Vec<Entry> {
 }
 
 #[test]
-fn each_prompt_is_a_turn_with_the_start_of_its_reply() {
+fn each_prompt_is_a_turn() {
     let turns = turns(&entries());
     assert_eq!(turns.len(), 2);
     assert_eq!(turns[0].entry, EntryId(1));
     assert_eq!(turns[0].index, Some(1));
     assert_eq!(turns[0].label, "first second line");
-    assert_eq!(turns[0].summary, "The first reply.");
-    // No reply yet.
     assert_eq!(turns[1].index, Some(4));
-    assert_eq!(turns[1].summary, "");
 }
 
 #[test]
@@ -72,19 +69,22 @@ fn a_long_prompt_is_cut_and_its_attachments_left_out() {
         },
     };
     let turns = turns(&[user(1, &long), files]);
-    assert!(turns[0].label.chars().count() <= 80, "{}", turns[0].label);
+    assert_eq!(turns[0].label.chars().count(), MAX_CHARS);
     assert_eq!(turns[1].label, "look");
 }
 
 #[test]
 fn wide_characters_stay_under_the_timeline_s_limit() {
-    let turns = turns(&[user(1, "q"), agent(2, &"\u{1F600}".repeat(400))]);
-    assert!(
-        turns[0].summary.len() <= MAX_BYTES,
-        "{}",
-        turns[0].summary.len()
-    );
-    assert!(!turns[0].summary.is_empty());
+    let prompt = OutlineTurn {
+        personal: Some(true),
+        id: EntryId(1),
+        label: "\u{1F600}".repeat(400),
+        summary: String::new(),
+    };
+    let (turns, _) = rows([&prompt].into_iter(), &[], None);
+    let label = &turns[0].label;
+    assert!(label.len() <= MAX_BYTES, "{}", label.len());
+    assert!(!label.is_empty());
 }
 
 #[test]
@@ -128,6 +128,25 @@ fn the_ticks_stack_tightly_in_the_gutter_s_middle() {
     assert_eq!(placed(1000, 600.), (120., 360., MIN_SPACING));
     // A gutter shorter than a card is all there is.
     assert_eq!(placed(40, 60.), (0., 60., MIN_SPACING));
+}
+
+#[test]
+fn the_box_fits_a_whole_card_without_moving_the_ticks() {
+    // Three ticks in 600: the stack's 96 points grow to the card's 178.
+    assert_eq!(card_box(stack(3, 600.), 600.), (211., 178., 61.));
+    // Tall enough already.
+    assert_eq!(card_box(stack(40, 600.), 600.), (120., 360., 20.));
+    // No taller than the gutter.
+    assert_eq!(card_box(stack(3, 100.), 100.), (0., 100., 22.));
+    for height in [60., 333.3, 777.5] {
+        for count in 1..200 {
+            let stack = stack(count, height);
+            let (top, tall, inset) = card_box(stack, height);
+            assert!(top >= 0. && top + tall <= height + 1.);
+            // As many ticks fit as in the stack alone.
+            assert_eq!(tall - 2. * inset, stack.height.floor() - MARGINS);
+        }
+    }
 }
 
 #[test]
@@ -229,7 +248,7 @@ fn deleted_prompts_count_in_the_numbers_and_show_as_a_marker() {
 }
 
 #[test]
-fn only_personal_prompts_get_ticks_numbers_and_replies() {
+fn only_personal_prompts_get_ticks_and_numbers() {
     let update = format!(
         "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
         sheprd_chat_protocol::Automatic::PullRequests.header()
@@ -246,7 +265,6 @@ fn only_personal_prompts_get_ticks_numbers_and_replies() {
         let (rows, total) = rows(older.iter(), &entries[split..], None);
         assert_eq!((rows.len(), total), (2, 2));
         assert_eq!(rows[0].entry, EntryId(1));
-        assert!(rows[0].summary.is_empty());
         assert_eq!((rows[1].entry, rows[1].number), (EntryId(4), 2));
         assert_eq!(reading(&rows, 0, true), Some(&rows[1]));
     }

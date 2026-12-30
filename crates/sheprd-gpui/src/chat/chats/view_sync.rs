@@ -72,7 +72,16 @@ impl ChatPane {
                 }
             }
         }
+        // Only the last row says when it was posted.
+        let was_last = self
+            .list_keys
+            .last()
+            .map(|key| key.0)
+            .filter(|id| !history && keys.last().is_some_and(|key| key.0 != *id));
         self.list_keys = keys;
+        if let Some(id) = was_last {
+            self.remeasure(id);
+        }
         self.sync_tool_pane(history);
         // Entries the program dropped to keep its transcript bounded do not
         // come back, so neither does what was remembered of them.
@@ -80,9 +89,13 @@ impl ChatPane {
         self.expanded
             .retain(|id| entries.binary_search_by_key(id, |entry| entry.id).is_ok());
         let entries = &self.session.transcript().entries;
-        let redrawn = self
-            .updates
-            .sync(entries, &self.list_keys, &mut self.expanded);
+        let redrawn = self.updates.sync(
+            entries,
+            &self.list_keys,
+            &mut self.expanded,
+            self.session.transcript().turn,
+            &self.session.seen,
+        );
         // A list started over has measured no row yet.
         if !history {
             redrawn.into_iter().for_each(|id| self.remeasure(id));

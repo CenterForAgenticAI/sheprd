@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Hardware
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -122,6 +123,18 @@ internal fun ChatsSettingsPage(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        if (!shortcutsOnly) item(key = "roles") {
+            SettingsSectionHeader(title = "Agents")
+            SettingsSwitchRow(
+                icon = Icons.Rounded.Hardware,
+                tint = SettingsAccents.Chats,
+                title = "Agent Roles",
+                subtitle = "Pick what an agent acts as, such as reviewer or security auditor, from a chat's session settings. Edit the roles on your computer.",
+                checked = settings.agentRoles,
+                position = SettingsItemPosition.SINGLE,
+                onCheckedChange = { on -> onUpdate { it.copy(agentRoles = on) } },
+            )
+        }
         if (!shortcutsOnly) item(key = "density") {
             SettingsSectionHeader(title = "Row Density")
             AgentHighlighted(AgentHighlight.CHAT_ROWS) {

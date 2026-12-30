@@ -111,6 +111,18 @@ struct TerminalItem: Identifiable, Hashable {
     /// It finished since anyone last looked at it, on any device.
     var unread: Bool { agent?.unread == true }
 
+    /// Keep the tab available for replies on older computers that only
+    /// report the sibling's transcript. Never use another pane's star.
+    func selecting(_ key: PaneKey, pending: PendingFavorites<PaneKey>) -> TerminalItem? {
+        guard computer.device == key.device, terminal.panes.contains(where: { $0.pane == key.pane }) else { return nil }
+        var tab = terminal
+        tab.agent = terminal.agent(in: key.pane)
+        if let selected = tab.agent {
+            tab.agent?.favorite = pending.favorite(for: key, server: selected.favorite == true)
+        }
+        return TerminalItem(computer: computer, workspace: workspace, terminal: tab)
+    }
+
     /// Where a list opens it: an agent's conversation, when its computer
     /// shows it as a chat, else the agent's pane, else the focused one.
     var route: Route? {

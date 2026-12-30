@@ -31,6 +31,14 @@ const TAIL: f32 = 7.;
 pub(super) struct IMessage;
 
 impl ChatLayout for IMessage {
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        16.
+    }
+
+    fn prompts_right(&self) -> bool {
+        true
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         let Some(side) = row.side() else {
             return summary_row(row, look, GAP);
@@ -221,7 +229,9 @@ impl ChatLayout for IMessage {
             .flex_col()
             .rounded(px(18.))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 22)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 22))))
             .children(parts.chips)
             .child(
                 div()

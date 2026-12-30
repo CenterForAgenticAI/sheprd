@@ -17,6 +17,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use sheprd_chat_protocol::{Image, ImageType};
 mod gif;
 pub(crate) mod media_cache;
+pub(crate) mod reduced;
 mod remote;
 mod residency;
 pub(crate) mod thumbnail;

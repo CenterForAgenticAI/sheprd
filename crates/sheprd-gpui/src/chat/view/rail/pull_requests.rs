@@ -9,7 +9,7 @@ use super::{Heading, LINE, ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
     SheprdWindow,
     automations::{WebhookLink, ago, unix_now},
-    chat::{Surface, chats::ChatPane, rail_folds::RailSection},
+    chat::{Surface, chats::ChatPane, pr_descriptions, rail_folds::RailSection},
     config::corners,
     i18n::fl,
     notifications::safe_text,
@@ -235,6 +235,8 @@ impl SheprdWindow {
                 let (color, title_color) = row_colors(own, known.tone, theme);
                 let standing = known.tone.is_some();
                 let url = pull.url.clone();
+                let page = pull.url.clone();
+                let pane = chat.target.pane_id.clone();
                 let label = known.title.unwrap_or_else(|| pull.repo.clone());
                 let title_row = div()
                     .id(("chat-rail-pull-request", index))
@@ -286,13 +288,30 @@ impl SheprdWindow {
                     })
                     .child(
                         chat_rail_badge(format!("#{}", pull.number), rgb(color), small)
-                            .when(!standing, |badge| badge.bg(transparent_black())),
+                            .when(!standing, |badge| badge.bg(transparent_black()))
+                            .id(("chat-rail-pull-request-page", index))
+                            .debug_selector(move || format!("chat-rail-pull-request-page-{index}"))
+                            .hover(|badge| badge.underline())
+                            .on_click(move |_: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                cx.open_url(&page);
+                            }),
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        cx.open_url(&url);
-                    });
+                        // Another's description opens here once it was read;
+                        // until then its page does, as it always did.
+                        let here = own || pr_descriptions::here(&url, cx);
+                        if here && !event.modifiers().secondary(cx) {
+                            this.open_pr_description(&pane, &url, window, cx);
+                        } else {
+                            cx.open_url(&url);
+                        }
+                    }));
+                let summary = own
+                    .then(|| self.render_rail_description_lead(chat, &pull.url, cx))
+                    .flatten();
 
                 let details = cached
                     .as_deref()
@@ -303,6 +322,7 @@ impl SheprdWindow {
                     .flex_col()
                     .gap(px(6.))
                     .child(title_row)
+                    .children(summary)
                     .children(details)
                     .children(
                         own.then(|| self.render_rail_pull_freshness(&pull.repo))
@@ -320,7 +340,8 @@ impl SheprdWindow {
             rows.insert(usize::from(own.is_some()), heading.into_any_element());
         }
         // Enough for the status with every check and reviewer it can list.
-        let status_rows = if lead.is_some() { 24. } else { 0. };
+        // The description's first lines come with it.
+        let status_rows = if lead.is_some() { 28. } else { 0. };
         let body = div()
             .debug_selector(|| "chat-pull-requests".into())
             .flex()

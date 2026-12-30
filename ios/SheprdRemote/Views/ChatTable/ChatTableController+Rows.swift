@@ -29,6 +29,10 @@ extension ChatTableController {
         case truncated
         case divider
         case prompt(turnId: EntryId, text: String, isLatest: Bool, collapsedMeta: String?, spoken: Bool, brief: Brief?, peeked: Bool)
+        /// Over the prompt that switched roles.
+        case roleSwitch(PromptRole)
+        /// Over the answer to a prompt sent in a role.
+        case roleByline(AgentRole, agent: String)
         case update(turnId: EntryId, text: String, line: UpdateLine)
         case steps(turnId: EntryId, tools: [Tool], expanded: Bool)
         case tool(Tool)

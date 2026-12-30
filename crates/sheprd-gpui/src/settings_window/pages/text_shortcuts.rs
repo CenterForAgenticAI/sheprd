@@ -538,11 +538,11 @@ fn no_room_for(list: &[TextShortcut], id: &str) -> bool {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn open_prompt_path(path: PathBuf, cx: &mut App) {
+pub(super) fn open_prompt_path(path: PathBuf, cx: &mut App) {
     super::open_path(false, path, cx);
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn open_prompt_path(path: PathBuf, cx: &mut App) {
+pub(super) fn open_prompt_path(path: PathBuf, cx: &mut App) {
     cx.open_with_system(&path);
 }

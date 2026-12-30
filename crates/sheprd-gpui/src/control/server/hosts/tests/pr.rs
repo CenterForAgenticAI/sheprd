@@ -1,4 +1,4 @@
-use super::super::pr::{comment_info, pr_info, status};
+use super::super::pr::{comment_info, description, pr_info, status};
 use super::*;
 use crate::{
     control::protocol::hosts::CheckInfo,
@@ -115,6 +115,43 @@ fn the_callers_branch_reads_the_pull_request_cache(cx: &mut TestAppContext) {
             assert_eq!(pr.number, 8);
         })
     });
+}
+
+#[gpui::test]
+fn the_kept_description_is_answered_from_memory(cx: &mut TestAppContext) {
+    use crate::chat::pr_descriptions::Descriptions;
+    let (view, cx) = window(cx);
+    let ask = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| description(view.read(cx), &caller(Some("w3")), cx))
+    };
+    let pr = fixture().unwrap();
+    let url = pr.url.clone();
+    view.update(cx, |view, _| {
+        signed_in(view);
+        view.menu
+            .pr_cache
+            .seed(input(), pr, std::time::Instant::now());
+    });
+    let Response::Error { message, .. } = ask(cx) else {
+        panic!("not read yet");
+    };
+    assert!(message.contains("not read the description of #8 yet"));
+
+    // A long one is cut between characters, so its answer fits.
+    let long = "é".repeat(100 * 1024);
+    for (body, cut) in [("## Why\n\nBecause.", false), (long.as_str(), true)] {
+        cx.update(|_, cx| Descriptions::seed(&url, body, cx));
+        let Response::Host {
+            reply: Reply::PrDescription(info),
+        } = ask(cx)
+        else {
+            panic!("expected the description");
+        };
+        assert_eq!((info.number, info.truncated), (8, cut));
+        assert!(body.starts_with(&info.body) && !info.body.is_empty());
+        let answer = serde_json::to_vec(&info).unwrap();
+        assert!(answer.len() < crate::control::protocol::MAX_MESSAGE);
+    }
 }
 
 #[gpui::test]

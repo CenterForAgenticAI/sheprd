@@ -88,8 +88,14 @@ enum DemoFleet {
                 machines[machine].home = home
                 return
             }
-            if let terminal = home.workspaces[workspace].terminals.firstIndex(where: { $0.agent?.pane == key.pane }) {
-                home.workspaces[workspace].terminals[terminal].agent?.favorite = favorite
+            if let terminal = home.workspaces[workspace].terminals.firstIndex(where: { $0.agent(in: key.pane) != nil }) {
+                var tab = home.workspaces[workspace].terminals[terminal]
+                if tab.agent?.pane == key.pane {
+                    tab.agent?.favorite = favorite
+                } else if let pane = tab.panes.firstIndex(where: { $0.pane == key.pane }) {
+                    tab.panes[pane].agent?.favorite = favorite
+                }
+                home.workspaces[workspace].terminals[terminal] = tab
                 machines[machine].home = home
                 return
             }

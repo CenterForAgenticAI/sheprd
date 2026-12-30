@@ -1,0 +1,34 @@
+# Settings > Roles: what an agent can act as.
+settings-roles-section = Roles
+settings-roles-lead = What an agent can act as. A role’s instructions go with your next prompt, then again only when they change or the agent has summarized the conversation. They guide the agent and do not restrict it.
+settings-roles-add = New role
+settings-roles-add-description = Give an agent instructions, an icon and a color of your own.
+settings-roles-add-button = Add role
+settings-roles-list = Your roles
+settings-roles-folder = Role files
+settings-roles-folder-description = Roles you add or change are Markdown files you can also edit yourself.
+settings-roles-folder-open = Open folder
+settings-roles-folder-refresh = Refresh
+settings-roles-edited = Edited
+settings-roles-edit = Edit
+settings-roles-duplicate = Duplicate
+settings-roles-reset = Reset
+settings-roles-delete = Delete
+settings-roles-broken = Not readable as a role: { $files }
+# The name of a duplicated role; $name is the original's.
+settings-roles-copy = { $name } copy
+settings-roles-name = Name
+settings-roles-name-placeholder = Release manager
+settings-roles-icon = Icon
+settings-roles-color = Color
+settings-roles-instructions = Instructions
+settings-roles-instructions-placeholder = You are the release manager…
+settings-roles-model = Model (optional)
+settings-roles-model-placeholder = fable
+settings-roles-modes = Permission modes (optional), the first the agent offers
+settings-roles-modes-placeholder = plan, read-only
+settings-roles-invalid = A role needs a name of at most 40 characters without quotes or angle brackets, and instructions of at most 32 KB.
+settings-roles-failed = Could not save the role: { $error }
+settings-roles-cancel = Cancel
+settings-roles-save = Save
+settings-roles-saving = Saving role…

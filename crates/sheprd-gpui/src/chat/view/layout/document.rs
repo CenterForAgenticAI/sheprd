@@ -11,6 +11,14 @@ use sheprd_chat_protocol::EntryKind;
 pub(super) struct Document;
 
 impl ChatLayout for Document {
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        24.
+    }
+
+    fn dates_prompts(&self) -> bool {
+        true
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         let Some(side) = row.side() else {
             return summary_row(row, look, 10.);
@@ -110,7 +118,9 @@ impl ChatLayout for Document {
             .py(px(10.))
             .rounded(px(corners::CONTROL))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 24)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 24))))
             .children(parts.chips.map(|chips| chips.px_0().pt_0()))
             .child(parts.draft)
             .child(super::composer_foot(

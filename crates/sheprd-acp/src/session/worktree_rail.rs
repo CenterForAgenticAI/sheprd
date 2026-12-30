@@ -37,12 +37,7 @@ impl Watcher {
 
     /// Enables watching `base` for `cwd`'s resolved worktree root and returns
     /// the panels already stored there.
-    pub(super) fn enable(
-        &mut self,
-        base: PathBuf,
-        cwd: &Path,
-        now: Instant,
-    ) -> Vec<WorktreeRailPanel> {
+    fn enable(&mut self, base: PathBuf, cwd: &Path, now: Instant) -> Vec<WorktreeRailPanel> {
         let root = worktree_rail::resolve_worktree_root(cwd);
         let fingerprint = worktree_rail::fingerprint_in(&base, &root);
         let panels = worktree_rail::list_in(&base, &root).unwrap_or_default();
@@ -124,6 +119,18 @@ impl Watcher {
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// Loads and watches worktree-scoped right-sidebar panels stored under `dir`.
+    pub(crate) fn keep_worktree_rail(&mut self, dir: PathBuf) {
+        self.watches
+            .follow_nudges(&sheprd_chat_protocol::nudge::dir_beside(&dir));
+        let panels = self
+            .worktree_rail
+            .enable(dir, &self.config.cwd, Instant::now());
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
+        }
+    }
+
     pub(super) fn upsert_worktree_rail_panel(
         &mut self,
         panel: WorktreeRailPanel,

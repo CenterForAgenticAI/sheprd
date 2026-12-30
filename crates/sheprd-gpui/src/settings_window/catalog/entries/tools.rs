@@ -359,6 +359,18 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-voice-transcription-lead",
     ),
     entry(
+        Section::Roles,
+        "roles-add",
+        "settings-roles-add",
+        "settings-roles-add-description",
+    ),
+    entry(
+        Section::Roles,
+        "roles-folder",
+        "settings-roles-folder",
+        "settings-roles-folder-description",
+    ),
+    entry(
         Section::TextShortcuts,
         "text-shortcuts-add",
         "settings-text-shortcuts-add",

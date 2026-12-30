@@ -116,6 +116,7 @@ async fn chats_hear_of_a_space_the_phone_closed_and_not_of_a_refused_one() {
             workspace("w2", "/code/refused", Vec::new()),
             workspace("w3", "/code/closed", Vec::new()),
         ],
+        ..Layout::default()
     };
     let hub = Hub::offline_with_chats_and_api(
         layout,

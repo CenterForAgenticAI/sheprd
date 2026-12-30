@@ -508,6 +508,7 @@ impl ChatWorkerHandle {
             auth: false,
             viewed: false,
             reports: false,
+            roles: false,
             initial_tail: 64,
             lazy_media: false,
         };

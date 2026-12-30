@@ -89,6 +89,7 @@ impl SheprdWindow {
                 update: None,
                 time: None,
                 agent: &agent,
+                role: None,
                 live: false,
                 current: false,
                 expanded: false,

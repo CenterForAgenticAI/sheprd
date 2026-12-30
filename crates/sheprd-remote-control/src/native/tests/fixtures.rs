@@ -49,6 +49,16 @@ pub(super) fn cursor(seq: u64) -> Cursor {
     }
 }
 
+/// The role the fixtures' agent acts in.
+pub(super) fn role() -> sheprd_chat_protocol::Role {
+    sheprd_chat_protocol::Role {
+        id: "security-auditor".into(),
+        name: "Security auditor".into(),
+        icon: sheprd_chat_protocol::RoleIcon::Shield,
+        color: sheprd_chat_protocol::RoleColor::Teal,
+    }
+}
+
 fn transcript() -> Transcript {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Working;
@@ -146,6 +156,7 @@ pub(super) fn home() -> Home {
         last_turn_ended_ms: None,
         agent: "Claude".into(),
         usage_percent: Some(42),
+        role: Some(role()),
         running: 1,
     };
     let pull_requests = PullRequests {
@@ -393,6 +404,7 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: false,
             auth: false,
+            roles: false,
             rail: false,
             changes: false,
             view: View::Home,
@@ -406,6 +418,7 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: true,
             auth: true,
+            roles: true,
             rail: true,
             changes: false,
             view: View::Chat { pane: "p1".into() },
@@ -419,6 +432,7 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: false,
             auth: false,
+            roles: false,
             rail: false,
             changes: false,
             view: View::Term { pane: "p2".into() },
@@ -432,6 +446,7 @@ fn client_messages_match_the_swift_fixtures() {
             background: false,
             drafts: false,
             auth: false,
+            roles: false,
             rail: false,
             changes: false,
             view: View::Term { pane: "p2".into() },

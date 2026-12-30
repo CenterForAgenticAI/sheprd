@@ -31,6 +31,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var chatPictures: [GalleryPicture] = []
     private var promptAnchors: [(rowID: String, turnId: EntryId, text: String)] = []
     private var promptTextCache = PromptTextCache()
+    private let promptRoles = PromptRoleCache()
     /// Secrets commands asked for, kept once seen so an answered card shows
     /// its receipt until the chat is left.
     private var askedSecrets: [Home.Secret] = []
@@ -322,8 +323,20 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
         }
 
+        let roles = promptRoles.resolve(transcript.roles, turns: snapshot.turns) { Self.updateDigest($0) != nil }
+        // Who answers, over the answer's first row once there is one.
+        var answering: (turnId: EntryId, role: AgentRole)?
         var hasReview = false
         for row in snapshot.rows {
+            switch row.kind {
+            case .divider, .prompt, .update, .showFullHere: answering = nil
+            default:
+                if let (turnId, role) = answering {
+                    let signature = Self.roleBylineSignature(role, agent: transcript.agent)
+                    append("role/\(turnId)", .roleByline(role, agent: transcript.agent), signature: signature)
+                    answering = nil
+                }
+            }
             switch row.kind {
             case .divider:
                 hasReview = false
@@ -332,6 +345,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
                 let id = "prompt/\(turnId)"
                 let brief = transcript.brief(turnId)
+                if let held = roles[turnId], held.switched {
+                    // Its rule stands in for the turn's own.
+                    if let last = nextIDs.last, last.hasPrefix("div/") { nextRows[nextIDs.removeLast()] = nil }
+                    append("role-switch/\(turnId)", .roleSwitch(held), signature: held.hashValue)
+                }
+                answering = roles[turnId]?.role.map { (turnId: turnId, role: $0) }
                 if !config.filter.promptsOnly {
                     let pinned = cachedPrompt(text, brief: brief != nil).pinned
                     nextPromptAnchors.append((rowID: id, turnId: turnId, text: pinned))
@@ -563,6 +582,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 style: style
             )
             return cell
+
+        case let .roleSwitch(prompt):
+            return hostedCell(table, indexPath, id: id) { RoleSwitchLine(prompt: prompt) }
+
+        case let .roleByline(role, agent):
+            return hostedCell(table, indexPath, id: id, bottomPadding: 6) { RoleByline(role: role, agent: agent) }
 
         case let .update(turnId, text, line):
             let opening = updateOpening(turnId, id)

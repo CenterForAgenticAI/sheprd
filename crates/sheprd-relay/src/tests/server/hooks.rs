@@ -177,11 +177,13 @@ async fn only_well_formed_webhooks_are_handed_over_and_none_earns_a_ban() {
     ] {
         assert_eq!(send(&app, request).await, expected);
     }
+    // This computer's own allowance is spent; another's is not. Any one request
+    // may still pass, as the allowance refills every 100 ms.
+    let mut limited = false;
     for _ in 0..700 {
-        send(&app, post(&path, "text/html", Vec::new())).await;
+        limited |= send(&app, post(&path, "text/html", Vec::new())).await == 429;
     }
-    // This computer's own allowance is spent; another's is not.
-    assert_eq!(send(&app, post(&path, json, Vec::new())).await, 429);
+    assert!(limited);
     let second = RouteId::from_bytes([2; 32]);
     let _second = listening(&hub, second);
     let request = post(&address(&second), "text/html", Vec::new());

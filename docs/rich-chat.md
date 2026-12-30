@@ -99,8 +99,8 @@ With Moonframe tools on, click a tick to the left of the conversation to jump
 to its prompt. The accent follows your reading position. Hover over the timeline
 to spread nearby ticks and see green dots on turns with linked worktree changes.
 Ticks sit closer together as a conversation grows, so the timeline never takes
-more than about 60% of the height; past that, scroll over it to browse the rest. Hover over a tick to
-preview the prompt and reply, then use
+more than about 60% of the height; past that, scroll over it to browse the rest. Only prompts you
+sent get a tick. Hover over one to read what you typed, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).
@@ -182,6 +182,71 @@ to the other installed programs when the picked one is missing:
 ```sh
 sheprd config set chat.pi_program pi-bolt
 ```
+
+## Roles
+
+A role is what you have an agent act as: a name, a badge, and instructions.
+Roles are off by default: turn on **Agent roles** in **Settings > Roles** (also
+under Labs, or `agent_roles = true` under `[features]`). While they are off no
+role is offered, and a chat already in one keeps its badge and a button to end
+it.
+
+Pick one with the role button at the start of the composer's settings. The
+button, the composer's edge, the agent's tab, its row in the sidebar, and its
+replies then carry the role's badge, and a line in the conversation marks each
+switch.
+
+Sheprd ships Builder, Reviewer, Security auditor, Planner, and Debugger. Chats
+start with no role. **Settings > Roles** edits, duplicates, adds, and resets
+them. A role you add or change is a Markdown file in `~/.config/sheprd/roles/`
+on the computer the app runs on, named after its id:
+
+```markdown
+---
+name: Release manager
+icon: star
+color: purple
+model: fable
+modes: plan, read-only
+---
+You are the release manager. Check the changelog before anything else.
+```
+
+- `icon` is one of `hammer`, `eye`, `shield`, `map`, `bug`, `pencil`, `search`,
+  `lightbulb`, `chart`, and `star`. `color` is one of `orange`, `blue`, `teal`,
+  `purple`, `pink`, and `slate`.
+- `model` is optional: a model's id or name, or part of its name. The chat
+  switches to it when the agent offers it, without changing the model your next
+  chat starts with.
+- `modes` is optional: permission modes in order of preference. The chat
+  switches to the first one the agent offers. Ending the role does not switch
+  back.
+
+The instructions go with your next prompt, inside the note Sheprd adds ahead of
+it. Guest prompts and agent slash commands leave a pending switch for your
+next ordinary prompt. Sheprd sends the instructions again when you switch
+roles, edit the role in Settings, change agents, or when Claude or Pi
+summarizes the conversation. Sheprd does not notice when Codex does.
+
+Saving a role in Settings updates its badge and instructions in chats using it
+across desktop windows. Your current model and permission mode stay in place.
+To apply new defaults, select the role again.
+A disconnected chat gets the edit when it reconnects if it still has that
+role. The role travels with the chat to SSH hosts, whose `sheprd-acp` must be recent
+enough; the button is missing otherwise.
+
+Instructions guide an agent and do not restrict it. What it may do is up to its
+permission mode.
+
+`sheprd chat role` lists the roles or switches a chat to one.
+
+The iPhone and Android apps have their own switch, **Agent Roles**, off by
+default: **Settings > Chats** on iPhone, **Settings > Chats & Shortcuts** on
+Android. With it on, tap a chat's title to open its session settings, then
+**Role**, to pick from the roles of the computer the chat runs on. In a role, the
+chat's title starts with its badge, which opens the same list. The apps pick roles but do not edit them. A chat
+already in a role shows its badge with the switch off too. Update Sheprd on the
+computer first: an older one has no roles to offer.
 
 ## Chats in Herdr 2 panes
 
@@ -841,8 +906,23 @@ or change OpenCode configuration automatically.
 
 **Pull requests** shows the pull request of the branch the chat's workspace has
 out and, muted under **Mentioned**, every other one the agent worked on or read
-in this chat, newest first; a click opens it in Sheprd's Pull requests section
-when that lists it, else on GitHub.
+in this chat, newest first.
+
+Under the branch's own pull request are the first lines of its description.
+Click them, **Read more**, or its title to read all of it over the chat, with
+its tables and screenshots; Escape closes it. The tab with its number beside
+**Context** shows the same text in the pane, to read next to the conversation,
+and **Expand** opens it over the chat. To go to GitHub, click the number,
+Cmd-click (Ctrl-click) the title, or use **Open on GitHub**. A mentioned one's
+row opens its description too once Sheprd has read it, else its page.
+
+Opening a description never waits for the network. Sheprd reads it in the
+background when a pull request is opened or changes, and keeps it, with its
+GitHub-hosted pictures, in the app's private data folder
+(`pr-descriptions.json` and `pr-media-v1`), never in your checkout. A picture
+hosted anywhere but GitHub shows as a link, because fetching one would tell
+that site your address.
+
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 

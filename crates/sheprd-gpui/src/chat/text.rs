@@ -92,10 +92,14 @@ pub(super) fn clock(ms: u64) -> Option<String> {
     finished_at(ms).map(|at| at.with_timezone(&Local).format("%H:%M").to_string())
 }
 
-/// When the prompt at `index` was sent, in Unix milliseconds, from the turn
-/// it starts: its finished summary's start (`ended_ms - duration_ms`), or
-/// the running turn's `started_ms` when no turn summary has closed it yet.
-pub(super) fn prompt_time_ms(transcript: &Transcript, index: usize) -> Option<u64> {
+/// When the prompt at `index` was sent, in Unix milliseconds: as this window
+/// saw it arrive live, else from the turn it starts (its finished summary's
+/// start `ended_ms - duration_ms`, or the running turn's `started_ms`).
+pub(super) fn prompt_time_ms(
+    transcript: &Transcript,
+    index: usize,
+    seen: &super::times::Seen,
+) -> Option<u64> {
     let entry = transcript.entries.get(index)?;
     if !matches!(
         entry.kind,
@@ -106,6 +110,9 @@ pub(super) fn prompt_time_ms(transcript: &Transcript, index: usize) -> Option<u6
             }
     ) {
         return None;
+    }
+    if let Some(at) = seen.at(entry.id) {
+        return Some(at);
     }
     let mut saw_other = false;
     for next in &transcript.entries[index + 1..] {
@@ -131,8 +138,12 @@ pub(super) fn prompt_time_ms(transcript: &Transcript, index: usize) -> Option<u6
 }
 
 /// The local clock time (e.g. `17:39`) when the prompt at `index` was sent.
-pub(super) fn prompt_time(transcript: &Transcript, index: usize) -> Option<String> {
-    prompt_time_ms(transcript, index).and_then(clock)
+pub(super) fn prompt_time(
+    transcript: &Transcript,
+    index: usize,
+    seen: &super::times::Seen,
+) -> Option<String> {
+    prompt_time_ms(transcript, index, seen).and_then(clock)
 }
 
 /// The turn divider includes the local finish time when the transcript records it.

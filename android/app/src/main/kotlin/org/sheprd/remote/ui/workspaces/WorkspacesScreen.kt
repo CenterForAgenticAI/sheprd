@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Add
@@ -83,6 +84,7 @@ import org.sheprd.fleetlog.HostLink
 import org.sheprd.fleetlog.HostState
 import org.sheprd.model.Computer
 import org.sheprd.model.ComputerTags
+import org.sheprd.model.PaneKey
 import org.sheprd.model.Home
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.branchMatches
@@ -193,6 +195,8 @@ private sealed class WorkspaceListItem {
 @Composable
 internal fun WorkspacesScreen(
     fleet: FleetController,
+    onOpenChat: (PaneKey, String) -> Unit,
+    onOpenTerm: (PaneKey, String) -> Unit,
     scrollToTopTrigger: Int = 0,
     deploying: DeployingServerRow? = null,
     onOpenDeployServer: () -> Unit = {},
@@ -253,6 +257,21 @@ internal fun WorkspacesScreen(
     val machines = remember(state.machines, selectedTag) {
         if (selectedTag == null) state.machines
         else state.machines.filter { ComputerTags.matches(it.computer.tags, selectedTag) }
+    }
+
+    var attention by rememberSaveable { mutableStateOf(false) }
+    var attentionDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    if (attention) {
+        val device = attentionDevice
+        WorkspaceAttentionList(
+            state, settings,
+            machines.filter { device == null || it.computer.device == device }.mapTo(mutableSetOf()) { it.computer.device },
+            computer = machines.firstOrNull { it.computer.device == device }?.computer?.name,
+            onOpenChat = onOpenChat,
+            onOpenTerm = onOpenTerm,
+            onClear = { attention = false },
+        )
+        return
     }
 
     val allCollapsed = machines.isNotEmpty() && machines.all { it.computer.device in collapsed }
@@ -364,6 +383,11 @@ internal fun WorkspacesScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // Search pill (with Collapse/Expand All), then the account (or New Workspace, beside the rail)
         TabHeader {
+            if (query.isEmpty() && machines.isNotEmpty()) {
+                IconButton(onClick = { attentionDevice = null; attention = true }) {
+                    Icon(Icons.Rounded.FilterList, contentDescription = "Needs you")
+                }
+            }
             SearchPill(
                 query = query,
                 onQueryChange = { query = it },
@@ -508,6 +532,7 @@ internal fun WorkspacesScreen(
                                 collapsed = row.collapsed,
                                 isSingle = row.isSingle,
                                 cardBg = cardBg,
+                                onWaiting = { attentionDevice = dev; attention = true },
                                 onToggleCollapse = {
                                     setFolded(setOf(dev), fold = !row.collapsed)
                                 },
@@ -762,6 +787,7 @@ private fun MachineHeaderItem(
     collapsed: Boolean,
     isSingle: Boolean,
     cardBg: androidx.compose.ui.graphics.Color,
+    onWaiting: () -> Unit,
     onToggleCollapse: () -> Unit,
     onOpenComputer: () -> Unit,
     onOpenAutomations: () -> Unit,
@@ -807,7 +833,7 @@ private fun MachineHeaderItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            MachineStatusBadge(machine.presentedStatus, machine.home?.waiting ?: 0)
+            MachineStatusBadge(machine.presentedStatus, machine.home?.waiting ?: 0, onWaiting)
             Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Default.MoreVert, contentDescription = "Computer actions")

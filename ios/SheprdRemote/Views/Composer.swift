@@ -252,7 +252,7 @@ struct Composer: View {
                 trailingButton
             }
             .padding(2)
-            .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+            .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg)).roleEdge(transcript.roles?.current)
             if let shownCredit, !chrome.typing { CreditLine(credit: shownCredit).transition(.opacity) }
         }
         .padding(.horizontal, 16).padding(.bottom, 6)

@@ -61,6 +61,7 @@ mod rail_tabs;
 mod resets;
 mod restart;
 mod resume;
+mod roles;
 mod send_now;
 mod sent_notes;
 mod settings;

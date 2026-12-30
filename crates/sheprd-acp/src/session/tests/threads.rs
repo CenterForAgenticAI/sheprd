@@ -330,3 +330,24 @@ fn a_turn_the_agent_rejects_leaves_the_handoff_for_the_next_prompt() {
     let (_, blocks) = sent_prompt(&mut harness, &codex, "and again");
     assert_eq!(blocks, ["and again"]);
 }
+
+#[test]
+fn a_returning_agent_hears_that_its_role_ended_while_it_was_away() {
+    let mut h = choosing();
+    h.command(
+        1,
+        Command::SetRole {
+            role: Some(Box::new(roles::auditor())),
+        },
+    );
+    let codex = handed_to_codex(&mut h);
+    h.command(1, Command::SetRole { role: None });
+    let (turn, _) = sent_prompt(&mut h, &codex, "next");
+    respond_as(&mut h, 1, turn, json!({"stopReason": "end_turn"}));
+    set_agent(&mut h, Agent::Claude);
+    let (claude, open) = start(&mut h, 2, json!({"loadSession": true}));
+    assert_eq!(open["method"], "session/load");
+    respond_as(&mut h, 2, open["id"].as_i64().unwrap(), json!({}));
+    let (_, blocks) = sent_prompt(&mut h, &claude, "back");
+    assert!(blocks.iter().any(|block| block.contains("ended your role")));
+}

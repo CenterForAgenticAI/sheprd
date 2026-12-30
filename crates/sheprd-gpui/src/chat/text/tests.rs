@@ -171,14 +171,21 @@ fn prompt_time_reads_completed_and_running_turns_without_crossing_prompts() -> a
         answered: false,
     });
 
-    assert_eq!(prompt_time_ms(&transcript, 0), None);
-    assert_eq!(prompt_time_ms(&transcript, 1), None);
-    assert_eq!(prompt_time_ms(&transcript, 2), Some(ended_ms - 98_000));
-    assert_eq!(prompt_time(&transcript, 2).as_deref(), Some("14:05"));
-    assert_eq!(prompt_time_ms(&transcript, 4), None);
-    assert_eq!(prompt_time_ms(&transcript, 5), None);
-    assert_eq!(prompt_time_ms(&transcript, 6), None);
-    assert_eq!(prompt_time_ms(&transcript, 9), Some(ended_ms + 120_000));
-    assert_eq!(prompt_time(&transcript, 9).as_deref(), Some("14:09"));
+    let seen = crate::chat::times::Seen::default();
+    assert_eq!(prompt_time_ms(&transcript, 0, &seen), None);
+    assert_eq!(prompt_time_ms(&transcript, 1, &seen), None);
+    assert_eq!(
+        prompt_time_ms(&transcript, 2, &seen),
+        Some(ended_ms - 98_000)
+    );
+    assert_eq!(prompt_time(&transcript, 2, &seen).as_deref(), Some("14:05"));
+    assert_eq!(prompt_time_ms(&transcript, 4, &seen), None);
+    assert_eq!(prompt_time_ms(&transcript, 5, &seen), None);
+    assert_eq!(prompt_time_ms(&transcript, 6, &seen), None);
+    assert_eq!(
+        prompt_time_ms(&transcript, 9, &seen),
+        Some(ended_ms + 120_000)
+    );
+    assert_eq!(prompt_time(&transcript, 9, &seen).as_deref(), Some("14:09"));
     Ok(())
 }

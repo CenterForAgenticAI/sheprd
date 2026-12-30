@@ -11,13 +11,11 @@ import UIKit
 final class WorkspacesSummary {
     private(set) var machineIDs: [String] = []
     private(set) var hasMachines = false
-    private(set) var showsTagFilter = false
     private(set) var isEmpty = false
 
-    func update(machineIDs: [String], hasMachines: Bool, showsTagFilter: Bool, isEmpty: Bool) {
+    func update(machineIDs: [String], hasMachines: Bool, isEmpty: Bool) {
         if self.machineIDs != machineIDs { self.machineIDs = machineIDs }
         if self.hasMachines != hasMachines { self.hasMachines = hasMachines }
-        if self.showsTagFilter != showsTagFilter { self.showsTagFilter = showsTagFilter }
         if self.isEmpty != isEmpty { self.isEmpty = isEmpty }
     }
 }

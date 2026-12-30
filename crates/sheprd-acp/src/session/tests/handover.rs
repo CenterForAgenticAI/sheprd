@@ -102,6 +102,11 @@ fn an_updated_program_shows_the_same_chat_and_wakes_its_agent_with_the_next_prom
     chat.session.watches.clear();
     chat.session.emit(Change::AutoAccept { on: true });
     chat.session.transcript.named_model = Some("sonnet".into());
+    let temporary = sheprd_chat_protocol::Setting {
+        id: "model".into(),
+        value: sheprd_chat_protocol::OptionValue::Choice { id: "opus".into() },
+    };
+    chat.session.picks.role_model = Some(temporary.clone());
     sleep(&mut chat);
     let before = chat.transcript().clone();
     let shown = kinds(&chat);
@@ -111,6 +116,7 @@ fn an_updated_program_shows_the_same_chat_and_wakes_its_agent_with_the_next_prom
     assert_eq!(kinds(&chat), shown);
     let now = chat.transcript();
     assert_eq!(now.named_model, before.named_model);
+    assert_eq!(chat.session.picks.role_model, Some(temporary));
     assert_eq!(now.status, Status::Idle);
     assert_eq!(now.modes, before.modes);
     assert_eq!(now.pull_requests, before.pull_requests);
@@ -201,6 +207,55 @@ fn a_second_update_loses_nothing_and_writes_nothing_twice() {
     let chat = moved(chat, handover, dir.path(), id);
     assert_eq!(kinds(&chat), shown);
     assert_eq!(file(dir.path()), kept);
+}
+
+#[test]
+fn an_update_waits_for_a_sleeping_chats_new_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut chat = finished(dir.path(), ThreadId::random());
+    sleep(&mut chat);
+    chat.command(
+        1,
+        Command::SetRole {
+            role: Some(Box::new(roles::auditor())),
+        },
+    );
+    assert!(chat.transcript().asleep);
+    assert!(chat.session.hand_off().is_none());
+
+    // Undoing the pick before a prompt leaves nothing for the agent to hear.
+    chat.command(1, Command::SetRole { role: None });
+    assert!(chat.session.hand_off().is_some());
+}
+
+#[test]
+fn an_update_waits_for_edits_and_clears_of_a_delivered_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut chat = finished(dir.path(), ThreadId::random());
+    let mut role = roles::auditor();
+    chat.command(
+        1,
+        Command::SetRole {
+            role: Some(Box::new(role.clone())),
+        },
+    );
+    let turn = prompt(&mut chat, 1, "review this");
+    chat.respond(turn, json!({"stopReason": "end_turn"}));
+    sleep(&mut chat);
+    assert!(chat.session.hand_off().is_some());
+
+    // Editing instructions alone does not add a visible role boundary.
+    role.instructions = "Review the documentation.".into();
+    chat.command(
+        1,
+        Command::UpdateRole {
+            role: Box::new(role),
+        },
+    );
+    assert!(!chat.session.picks.role_pending);
+    assert!(chat.session.hand_off().is_none(), "edited instructions");
+    chat.command(1, Command::SetRole { role: None });
+    assert!(chat.session.hand_off().is_none(), "pending clear");
 }
 
 #[test]

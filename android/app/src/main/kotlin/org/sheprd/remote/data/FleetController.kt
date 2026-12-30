@@ -836,6 +836,13 @@ class FleetController(
         return error
     }
 
+    /** The roles of [device]'s person, or null when its Sheprd predates them. */
+    suspend fun roles(device: String): org.sheprd.model.RoleList? {
+        if (DemoData.owns(device)) return null
+        val (client, bearer) = sessionFor(device)
+        return client.roles(bearer)
+    }
+
     /** A prompt names the person's text shortcuts, so its agent can suggest one as the next message. */
     private fun withShortcutHints(command: ChatCommand): ChatCommand =
         if (command is ChatCommand.Prompt) command.copy(shortcuts = settings.value.shortcuts.hints()) else command
