@@ -885,9 +885,21 @@ Host sharing is off by default. The optional **Sheprd Host Sharing** app
 owns a separate loopback HTTPS endpoint, permission prompts and agent keys.
 Starting the VM broker never enables it. VM tokens have no host access.
 
-Build on Apple silicon with macOS 14 or later and choose a new output path.
+It comes with Sheprd: choose **Open…** beside **Share this Mac** in Settings >
+Virtual machines. Opening it shares nothing yet.
+
+To build it on its own, use Apple silicon with macOS 14 or later and choose a new output path.
 The development build is ad hoc signed. macOS may require fresh permissions
-after a rebuild.
+after a rebuild. It has its own ID, so its permissions and saved keys, in
+`~/Library/Application Support/so.pen.sheprd.host-sharing.dev/`, are separate
+from the installed app's.
+
+The app starts its broker without its own Screen Recording and Accessibility
+permissions. An installed copy also refuses a broker that Sheprd's own
+certificate did not sign, and has macOS enforce that as the broker starts. This
+needs macOS 14.4 or later, and System Integrity Protection for macOS to enforce
+it. A development build has no certificate, so it runs
+whichever broker it was built with.
 
 ```sh
 cargo build --locked -p sheprd-machine-broker
@@ -1018,7 +1030,7 @@ Mac is locked or the terminal lacks the two permissions.
 ```sh
 python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-broker
 testdir=$(mktemp -d)
-xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,tests/main}.swift -o "$testdir/policy"
+xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,Bundled,tests/main}.swift -o "$testdir/policy"
 "$testdir/policy"
 xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{AppRules,AppWindows,tests/ReadWindow}.swift -o "$testdir/read-window"
 "$testdir/read-window"
@@ -1026,6 +1038,8 @@ xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/shepr
 "$testdir/input-stop"
 xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
 "$testdir/pipe"
+xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{Broker,tests/BrokerTest}.swift -o "$testdir/broker"
+"$testdir/broker"
 cargo test --locked -p sheprd-remote-control --lib host_sharing
 ```
 

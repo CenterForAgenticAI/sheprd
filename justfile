@@ -263,6 +263,17 @@ bundle profile="release" features="":
     cp target/{{profile}}/sheprd-vm-menubar "$menubar/Contents/MacOS/sheprd-vm-menubar"
     cp assets/macos/SheprdVMMenuBar-Info.plist "$menubar/Contents/Info.plist"
     codesign --force --sign - "$menubar"
+    # Shares this Mac with agents; runs the sheprd-machine-broker above. An ID
+    # of its own keeps the installed one's permissions and keys.
+    sharing="$app/Contents/Helpers/SheprdHostSharing.app"
+    rm -rf "$sharing"
+    mkdir -p "$sharing/Contents/MacOS" "$sharing/Contents/Resources"
+    xcrun swiftc -O -swift-version 5 macos/sheprd-host-sharing/*.swift macos/sheprd-machine-agent/Input.swift \
+        -o "$sharing/Contents/MacOS/SheprdHostSharing"
+    cp macos/sheprd-host-sharing/Info.plist "$sharing/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string so.pen.sheprd.host-sharing.dev "$sharing/Contents/Info.plist"
+    cp assets/icons/Sheprd.icns "$sharing/Contents/Resources/AppIcon.icns"
+    codesign --force --sign - "$sharing"
     # Bluetooth pairing and presence run the Swift helper beside it; without
     # it the app pairs over the network only.
     xcrun swiftc -O -swift-version 6 macos/sheprd-nearby/main.swift macos/sheprd-nearby/Framing.swift \

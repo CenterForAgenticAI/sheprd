@@ -377,6 +377,13 @@ jobs:
           python3 -m unittest discover -s scripts/release/tests -v
           python3 scripts/release/test-release-security.py
           python3 assets/icons/test_artwork.py
+      # The Linux job of a pull request cannot build Swift. Elsewhere the step
+      # above already runs this.
+      - name: Test the Mac sharing helper
+        if: github.event_name == 'pull_request' && matrix.runner == 'macos-15' && matrix.features == 'default'
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s scripts/release/tests -p test_host_sharing.py -v
       # The signed update manifests' contract. Releases require this job, so
       # a manifest regression stops a release, not only the Updater workflow.
       - name: Test update manifest contracts
