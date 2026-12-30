@@ -1,6 +1,9 @@
 //! Asking for an alert when a Herdr 2 agent finishes, from its tab's menu.
 
-use super::commands::{id, window_with_split};
+use super::{
+    commands::{id, window_with_split},
+    reported_names::shell,
+};
 use crate::{
     SheprdWindow,
     browser::scope,
@@ -46,6 +49,7 @@ fn a_tab_menu_watches_the_agent_in_its_tab(cx: &mut TestAppContext) {
             let local = scope(&view.endpoints[0]);
             view.set_core_session(local.clone(), session(AgentStatus::Working));
             view.core_terminals.infos.set_tmux_available_for_test(true);
+            view.core_terminals.infos.list_for_test(vec![shell(TMUX)]);
             let menu = Target::Tab(tab);
             let agent = finish_alerts::Target::agent(&view.core_tab_favorite(tab).unwrap());
             for waits in [false, true, false] {
@@ -77,6 +81,8 @@ fn a_lost_daemon_says_nothing_while_another_answers(cx: &mut TestAppContext) {
         view.update(cx, |view, cx| {
             let local = scope(&view.endpoints[0]);
             let (_, workspace) = view.browser_key().unwrap();
+            // The space is one the app keeps, with no Herdr 1 beside it.
+            view.live.snapshot = None;
             let session = |agents| Session {
                 focused: None,
                 workspaces: Vec::new(),
