@@ -144,6 +144,7 @@ pub(super) fn show(
         view.select_section(section, window, cx);
         view.nav_back.clear();
         view.sync_places(cx);
+        view.focus_search(window, cx);
     });
 }
 
@@ -167,8 +168,7 @@ fn attach(
         weak.update(cx, |view, cx| view.should_close(window, cx))
             .unwrap_or(true)
     });
-    let focus = model.read(cx).focus.clone();
-    window.focus(&focus, cx);
+    model.update(cx, |view, cx| view.focus_search(window, cx));
     cx.default_global::<SettingsWindowHandle>().model = Some(model.downgrade());
 }
 
@@ -183,6 +183,7 @@ fn open_settled(
             .update(cx, |view, window, cx| {
                 view.retarget_source(source.clone(), cx);
                 view.request_place(place.clone(), view.section, window, cx);
+                view.focus_search(window, cx);
                 window.activate_window();
             })
             .is_ok()

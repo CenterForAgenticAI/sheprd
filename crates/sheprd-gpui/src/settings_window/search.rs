@@ -159,6 +159,20 @@ impl SettingsWindow {
         self.nav_search.update(cx, |input, cx| input.clear(cx));
     }
 
+    /// Moves focus into the sidebar search box so typing searches right away,
+    /// selecting any existing query so fresh typing replaces it.
+    pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dropdown = None;
+        self.dismiss_control_font_picker(window, cx);
+        let focus = self.nav_search.update(cx, |input, cx| {
+            if !input.text().is_empty() {
+                input.select_all(cx);
+            }
+            input.focus.clone()
+        });
+        window.focus(&focus, cx);
+    }
+
     /// Enter opens the first result and Escape clears the query, while the
     /// search box has focus. Returns whether the key was used.
     pub(super) fn search_key(

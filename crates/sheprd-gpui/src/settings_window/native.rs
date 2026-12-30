@@ -137,9 +137,11 @@ pub(crate) async fn verify_native(
             .timer(Duration::from_millis(10))
             .await;
     };
-    settings.update(cx, |view, window, _| -> Result<()> {
+    settings.update(cx, |view, window, cx| -> Result<()> {
         ensure!(
-            view.error.is_none() && !view.saving && view.focus.is_focused(window),
+            view.error.is_none()
+                && !view.saving
+                && view.nav_search.read(cx).focus.is_focused(window),
             "Settings load/focus mismatch: {:?}",
             view.error
         );
