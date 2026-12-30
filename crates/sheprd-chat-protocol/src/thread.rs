@@ -120,6 +120,9 @@ pub struct Thread {
     pub id: ThreadId,
     /// Oldest first; never empty in a thread a program sent.
     pub segments: Vec<Segment>,
+    /// The title its agent last gave the chat's space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_title: Option<crate::SpaceTitle>,
 }
 
 impl Thread {
@@ -130,6 +133,7 @@ impl Thread {
             parent: None,
             codex_points: Vec::new(),
             segments: vec![Segment::new(agent, None)],
+            space_title: None,
         }
     }
 

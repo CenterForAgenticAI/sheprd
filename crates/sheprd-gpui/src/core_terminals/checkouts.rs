@@ -492,14 +492,20 @@ fn home_on(target: &sheprd_client::ConnectTarget, deadline: Instant) -> Option<S
 impl super::CoreTerminals {
     /// Whether `cwd` on `scope`'s host is known to be a linked Git worktree.
     pub(crate) fn is_linked_worktree(&self, scope: &crate::browser::Scope, cwd: &str) -> bool {
+        self.linked_worktree(scope, cwd).unwrap_or_default()
+    }
+
+    /// [`Self::is_linked_worktree`], or `None` until Git answered.
+    pub(crate) fn linked_worktree(&self, scope: &crate::browser::Scope, cwd: &str) -> Option<bool> {
         let checkouts = if scope.is_local() {
             Some(&self.checkouts)
         } else {
             self.remote.get(scope).map(|remote| &remote.checkouts)
-        };
-        checkouts
-            .and_then(|checkouts| checkouts.get(cwd))
-            .is_some_and(|checkout| checkout.linked)
+        }?;
+        match checkouts.get(cwd) {
+            Some(checkout) => Some(checkout.linked),
+            None => checkouts.answered(cwd).then_some(false),
+        }
     }
 }
 

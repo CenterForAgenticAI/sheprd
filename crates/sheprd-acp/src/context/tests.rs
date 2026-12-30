@@ -11,6 +11,7 @@ mod phone_app;
 mod role;
 mod sharing;
 mod signing;
+mod space;
 mod spoken;
 mod starts;
 mod suggest;

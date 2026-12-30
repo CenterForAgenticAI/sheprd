@@ -34,7 +34,7 @@ use crate::{
 };
 use gpui::{App, Context, Global};
 use sheprd_chat_protocol::{
-    excerpt,
+    SpaceTitle, excerpt,
     naming::{
         AUTO_RENAME_MAX_ROUND_TRIPS, AUTO_RENAME_MIN_ROUND_TRIPS, SpaceName, completed_round_trips,
     },
@@ -75,7 +75,7 @@ struct Deferred {
 
 /// Process-wide auto-rename claims shared across all windows in the app.
 #[derive(Default)]
-struct AutoRenameClaims {
+pub(super) struct AutoRenameClaims {
     /// Active background jobs across all windows: `space -> (request, cancelled)`.
     active: HashMap<SpaceKey, (u64, Arc<AtomicBool>)>,
     /// Spaces waiting for another round trip after a `NONE` answer.
@@ -84,10 +84,17 @@ struct AutoRenameClaims {
     settled: HashSet<SpaceKey>,
     /// Spaces manually renamed in any window, even before Herdr 1's snapshot
     /// updates `custom_label`.
-    manual: HashSet<SpaceKey>,
-    /// Kept spaces Sheprd named from their first prompt, and that name. One
+    pub(super) manual: HashSet<SpaceKey>,
+    /// Spaces Sheprd named from their first prompt, and that name. One
     /// still holding it may be renamed; any other name is the person's.
-    from_prompt: HashMap<SpaceKey, String>,
+    pub(super) from_prompt: HashMap<SpaceKey, String>,
+    /// Spaces an agent named, and that name ([`super::agent_title`]).
+    pub(super) titled: HashMap<SpaceKey, String>,
+    /// The titles from chats already used for each space.
+    pub(super) taken: HashMap<SpaceKey, HashSet<SpaceTitle>>,
+    /// Spaces whose person refused an agent's title. No other is offered,
+    /// whatever they call the space later.
+    pub(super) refused: HashSet<SpaceKey>,
 }
 
 impl Global for AutoRenameClaims {}
@@ -181,6 +188,9 @@ impl AutoRenameClaims {
             .retain(|key| self.active.contains_key(key) || keep(key));
         self.manual.retain(|key| keep(key));
         self.from_prompt.retain(|key, _| keep(key));
+        self.titled.retain(|key, _| keep(key));
+        self.taken.retain(|key, _| keep(key));
+        self.refused.retain(|key| keep(key));
     }
 }
 
@@ -213,6 +223,8 @@ pub(crate) struct AutoRename {
     settled: HashSet<SpaceKey>,
     /// The single background rename currently running in this window, if any.
     in_flight: Option<InFlight>,
+    /// The names agents give spaces in their chats, whatever the setting.
+    pub(super) titles: super::agent_title::Titles,
     #[cfg(test)]
     runner: Option<Runner>,
 }
@@ -248,6 +260,13 @@ impl AutoRename {
     #[cfg(test)]
     pub(crate) fn set_runner_for_test(&mut self, runner: Runner) {
         self.runner = Some(runner);
+    }
+
+    /// Whether any window still remembers a title an agent gave.
+    #[cfg(test)]
+    pub(crate) fn knows_titles_for_test(cx: &App) -> bool {
+        cx.try_global::<AutoRenameClaims>()
+            .is_some_and(|claims| !claims.titled.is_empty() || !claims.taken.is_empty())
     }
 
     #[cfg(test)]
@@ -349,6 +368,7 @@ impl SheprdWindow {
         }
         self.auto_rename.seen.insert(key.clone());
         self.auto_rename.settled.insert(key.clone());
+        self.forget_agent_name(&key, cx);
         cx.default_global::<AutoRenameClaims>().note_manual(key);
     }
 
@@ -356,12 +376,16 @@ impl SheprdWindow {
     /// unnamed spaces and kicks off a background space rename once one reaches
     /// its next round-trip threshold (starting at 1, and retrying up to 3 when
     /// the background agent replies `NONE` for insufficient context).
+    ///
+    /// The titles agents give in their own chats come first
+    /// ([`Self::poll_space_titles`]), with the setting on or off.
     pub(crate) fn poll_auto_rename_spaces(&mut self, cx: &mut Context<Self>) {
+        self.poll_space_titles(cx);
+        self.prune_auto_rename(cx);
         if !self.config.features.acp_chats || !self.config.chat.auto_rename_spaces {
             self.auto_rename.reset(cx);
             return;
         }
-        self.prune_auto_rename(cx);
         let mut order: Vec<SpaceKey> = Vec::new();
         let mut by_space: HashMap<SpaceKey, PendingSpace> = HashMap::new();
         let mut newly_named: Vec<SpaceKey> = Vec::new();
@@ -531,7 +555,7 @@ impl SheprdWindow {
 
     /// Resolves `target` to the space it belongs to and whether that space is
     /// still unnamed (neither manually named nor already auto-renamed).
-    fn auto_rename_space_of(
+    pub(super) fn auto_rename_space_of(
         &self,
         target: &crate::chat::Target,
         cx: &App,
@@ -726,23 +750,36 @@ impl SheprdWindow {
         if label.is_empty() {
             return;
         }
-        match &key {
+        let unnamed = self.shown_space(&key, cx).is_some_and(|shown| {
+            !shown.custom
+                || matches!(key, SpaceKey::Kept { .. }) && named_from_prompt(&key, &shown.label, cx)
+        });
+        if unnamed && let Err(error) = self.rename_space(&key, label, cx) {
+            tracing::info!(%error, "Automatic space rename request failed");
+        }
+    }
+
+    /// Calls the space `key` `label`, a name an agent gave it.
+    pub(super) fn rename_space(
+        &mut self,
+        key: &SpaceKey,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> crate::Result<()> {
+        match key {
             SpaceKey::Kept {
                 scope,
                 workspace_id,
             } => {
-                let unnamed = cx.try_global::<Store>().is_some_and(|store| {
-                    store.kept_workspace(scope, workspace_id).is_some_and(|w| {
-                        (!w.custom || named_from_prompt(&key, &w.label, cx))
-                            && !crate::browser::is_herdr_app(&w.id)
-                    })
-                });
-                if !unnamed {
-                    return;
+                if !Store::update(cx, |store| store.rename_kept(scope, workspace_id, label)) {
+                    return Ok(());
                 }
-                if Store::update(cx, |store| store.rename_kept(scope, workspace_id, label)) {
-                    self.refresh_core_session(cx);
-                    cx.notify();
+                // As the store keeps it, which may have cleaned it.
+                let kept = self.shown_space(key, cx).map(|shown| shown.label);
+                self.refresh_core_session(cx);
+                cx.notify();
+                if let Some(kept) = kept {
+                    self.note_agent_name(key, kept, cx);
                 }
             }
             SpaceKey::Herdr {
@@ -750,43 +787,24 @@ impl SheprdWindow {
                 boot_id,
                 workspace_id,
             } => {
-                let Some(index) = self
+                let handle = self
                     .endpoints
                     .iter()
-                    .position(|endpoint| endpoint.id == *endpoint_id)
-                else {
-                    return;
-                };
-                let live = if index == self.selected_endpoint {
-                    &self.live
-                } else {
-                    &self.endpoints[index].live
-                };
-                if !live.status.is_connected() {
-                    return;
-                }
-                let unnamed = live.snapshot.as_deref().is_some_and(|snapshot| {
-                    snapshot.boot_id == *boot_id
-                        && snapshot
-                            .workspaces
-                            .iter()
-                            .any(|w| w.workspace_id == *workspace_id && !w.custom_label)
-                });
-                if !unnamed {
-                    return;
-                }
-                let Some(handle) = self.endpoints[index].connection.handle.as_ref() else {
-                    return;
-                };
+                    .find(|endpoint| endpoint.id == *endpoint_id)
+                    .and_then(|endpoint| endpoint.connection.handle.as_ref())
+                    .ok_or(crate::Error::NotConnected)?;
                 let params = serde_json::json!({
                     "workspace_id": workspace_id,
                     "label": label,
                 });
-                if let Err(error) = handle.request(boot_id, Method::WorkspaceRename, params) {
-                    tracing::info!(%error, "Automatic space rename request failed");
-                }
+                let method = Method::WorkspaceRename;
+                handle
+                    .request(boot_id, method, params)
+                    .map_err(|source| crate::Error::Request { method, source })?;
+                self.note_agent_name(key, label.to_owned(), cx);
             }
         }
+        Ok(())
     }
 }
 

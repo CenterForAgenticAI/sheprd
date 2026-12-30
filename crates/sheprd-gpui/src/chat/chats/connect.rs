@@ -4,7 +4,7 @@ use crate::chat::{
     Error, Result, Target,
     link::{Dial, Link},
 };
-use sheprd_chat_protocol::{ClientMessage, Cursor};
+use sheprd_chat_protocol::{ClientMessage, Command, Cursor};
 
 /// The connector the app uses: the program's endpoint by the id its pane
 /// reported, a socket in this user's private directory or a named pipe, or
@@ -90,6 +90,19 @@ impl super::ChatPane {
         {
             self.session.sync_pods(on, |message| link.send(message));
         }
+    }
+
+    /// `command`, saying what the chat's space is called if the person
+    /// typed it.
+    pub(super) fn with_space(&self, mut command: Command) -> Command {
+        if let Command::Prompt {
+            origin: Some(origin),
+            ..
+        } = &mut command
+        {
+            origin.space.clone_from(&self.space);
+        }
+        command
     }
 
     pub(in crate::chat) fn sync_idle(&mut self, minutes: u32, engaged: bool) {
