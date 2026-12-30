@@ -46,6 +46,9 @@ fn a_line_says_when_it_leaves_text_out() {
     // Past what is read, though what is left of it is short.
     let sparse = format!("a{}b", " ".repeat(READ));
     assert_eq!(line(&sparse, 5), "a…");
+    // Whitespace at the end leaves nothing out, as far as it is read.
+    assert_eq!(line(&format!("a{}", "\n".repeat(READ)), 5), "a");
+    assert_eq!(line(&format!("a{}", "\n".repeat(3 * READ)), 5), "a…");
 }
 
 #[test]

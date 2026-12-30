@@ -86,8 +86,10 @@ impl OutlineGap {
 /// The start of `text` on one running line, at most `max` characters, the
 /// last an ellipsis when any were left out.
 fn line(text: &str, max: usize) -> String {
-    let text = text.trim();
-    let start = &text[..text.floor_char_boundary(READ)];
+    let text = text.trim_start();
+    let (start, rest) = text.split_at(text.floor_char_boundary(READ));
+    // Whitespace alone leaves nothing out, but only as much is read again.
+    let more = rest.len() > READ || !rest.trim_start().is_empty();
     let mut line: String = start
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -96,7 +98,7 @@ fn line(text: &str, max: usize) -> String {
         .filter(|character| !character.is_control())
         .take(max + 1)
         .collect();
-    if start.len() < text.len() || line.chars().count() > max {
+    if more || line.chars().count() > max {
         let kept = line
             .char_indices()
             .nth(max.saturating_sub(1))
