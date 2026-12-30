@@ -4,7 +4,7 @@
 //! A name is not followed when anything else in the script may give it a
 //! value, wherever that stands, nor when it comes from outside the script.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{
     command::{KEYWORDS, assigns, makes_scratch, unquoted, words},
@@ -64,7 +64,22 @@ pub(super) struct Variables(HashMap<String, Variable>);
 /// The top-level commands of `script`, `parts`, with the variables that are
 /// certain filled in. A command one names may set another, as `$C` does after
 /// `C=source`, so what they became is read once more before it is trusted.
+/// Those given one of the others are marked as [`Part::unsure`].
 pub(super) fn filled(script: &str, parts: Vec<Part>) -> Vec<Part> {
+    let mut names = HashSet::new();
+    for part in &parts {
+        name_given(part, &mut names);
+    }
+    let mut parts = followed(script, parts);
+    if !names.is_empty() {
+        for part in &mut parts {
+            mark_unsure(part, &names);
+        }
+    }
+    parts
+}
+
+fn followed(script: &str, parts: Vec<Part>) -> Vec<Part> {
     let variables = Variables::of(script, &parts);
     if variables.0.is_empty() {
         return parts;
@@ -240,6 +255,61 @@ fn given(part: &Part) -> Option<(&str, String)> {
             .chars()
             .all(|c| c == ' ' || c.is_ascii_alphanumeric() || "%+,-./:@_".contains(c)))
     .then(|| (name, literal.to_owned()))
+}
+
+/// Adds to `names` those `part` gives a value that may be a flag or a task.
+/// A path is neither, and what a command prints is as unknown as a variable
+/// from outside the script.
+fn name_given(part: &Part, names: &mut HashSet<String>) {
+    for word in words(part) {
+        let Some((name, value)) = unquoted(word).split_once('=') else {
+            continue;
+        };
+        let name = name.strip_suffix('+').unwrap_or(name);
+        let named = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let harmless = unquoted(value)
+            .split_whitespace()
+            .all(|word| word == "$()" || word.contains('/') && !word.starts_with('-'));
+        if named && !harmless {
+            names.insert(name.to_owned());
+        }
+    }
+    for inner in &part.inner {
+        name_given(inner, names);
+    }
+}
+
+fn mark_unsure(part: &mut Part, names: &HashSet<String>) {
+    part.unsure = uses(&part.text, names);
+    for inner in &mut part.inner {
+        mark_unsure(inner, names);
+    }
+}
+
+/// Whether the shell fills one of `names` in where `text` has it.
+fn uses(text: &str, names: &HashSet<String>) -> bool {
+    let mut quote = None;
+    let mut rest = text.chars();
+    while let Some(c) = rest.next() {
+        match c {
+            '\\' if quote != Some('\'') => {
+                rest.next();
+            }
+            '$' if quote != Some('\'') => {
+                let name = rest.as_str().trim_start_matches(['{', '!', '#']);
+                let end = name
+                    .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .unwrap_or(name.len());
+                if names.contains(&name[..end]) {
+                    return true;
+                }
+            }
+            '\'' | '"' if quote.is_none() => quote = Some(c),
+            _ if quote == Some(c) => quote = None,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Counts in `touched` the words of `part` that may give each name a value:

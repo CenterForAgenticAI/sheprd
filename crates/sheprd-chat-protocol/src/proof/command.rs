@@ -64,7 +64,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
         let words = words(part);
         let sure = part.then != Then::Or && (index == 0 || parts[index - 1].then != Then::Or);
         steps.extend(moves(&words, sure));
-        if let Some(check) = classify(&words) {
+        if let Some(check) = classify(&words).filter(|_| !part.unsure) {
             // After a `||` it may never have run.
             let ran = parts[..index].iter().all(|part| part.then != Then::Or);
             let decides = !cut
@@ -91,7 +91,7 @@ pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
             continue;
         }
         if !words.is_empty() {
-            steps.extend(change(&words));
+            steps.extend(change(&words, part.unsure));
         }
         steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     }
@@ -184,7 +184,7 @@ fn changes(part: &Part) -> Vec<Step> {
     }
     let words = words(part);
     if !words.is_empty() {
-        steps.extend(change_or_check(&words));
+        steps.extend(change_or_check(&words, part.unsure));
     }
     steps.extend(part.writes.iter().filter_map(|write| written(&write.path)));
     steps
@@ -435,26 +435,26 @@ fn checks_nothing(flag: &str) -> bool {
 }
 
 /// What a command that checks nothing may have changed.
-fn change(words: &[&str]) -> Option<Step> {
+fn change(words: &[&str], unsure_words: bool) -> Option<Step> {
     let (first, rest) = words.split_first()?;
     if assigns(first) {
-        return change(rest);
+        return change(rest, unsure_words);
     }
     let any = |flags: &[&str]| rest.iter().any(|word| flags.contains(word));
     let program = program(first);
     match program {
         // What only wraps a command, or a part of the shell's own grammar.
         "time" | "builtin" | "command" | "exec" | "npx" | "env" | "if" | "then" | "else"
-        | "elif" | "do" | "while" | "until" | "!" | "{" => change_or_check(rest),
+        | "elif" | "do" | "while" | "until" | "!" | "{" => change_or_check(rest, unsure_words),
         "sheprd" | "herdr-gpui" => {
             let at = rest.iter().position(|word| *word == "--")?;
-            change_or_check(&rest[at + 1..])
+            change_or_check(&rest[at + 1..], unsure_words)
         }
         "timeout" | "gtimeout" => match timed(rest) {
             [] => Some(Step::Unknown),
-            timed => change_or_check(timed),
+            timed => change_or_check(timed, unsure_words),
         },
-        "xargs" => change_or_check(rest),
+        "xargs" => change_or_check(rest, unsure_words),
         "()" | "}" | "fi" | "done" | "for" | ":" | "[" | "[[" | "basename" | "break" | "cat"
         | "cd" | "cmp" | "continue" | "cut" | "date" | "df" | "diff" | "dirname" | "du"
         | "echo" | "egrep" | "exit" | "export" | "false" | "file" | "grep" | "head"
@@ -538,10 +538,11 @@ fn unsure(_: Step) -> Step {
 
 /// What a wrapped command changes. A check changes nothing, but one that may
 /// print how many tests passed is told of.
-fn change_or_check(words: &[&str]) -> Option<Step> {
+fn change_or_check(words: &[&str], unsure: bool) -> Option<Step> {
     match classify(words) {
+        Some(_) if unsure => Some(Step::Unknown),
         Some(check) => (!countless(words, check)).then_some(Step::Hidden),
-        None => change(words),
+        None => change(words, unsure),
     }
 }
 

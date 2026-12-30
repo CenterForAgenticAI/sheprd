@@ -34,6 +34,9 @@ pub(super) struct Part {
     pub(super) inner: Vec<Part>,
     /// It runs something this does not read, such as a backtick command.
     pub(super) unread: bool,
+    /// It is given a variable whose value the script gives, but not for
+    /// certain: this may be a flag such as `--fix`.
+    pub(super) unsure: bool,
 }
 
 impl Part {
@@ -44,6 +47,7 @@ impl Part {
             writes: Vec::new(),
             inner: Vec::new(),
             unread: false,
+            unsure: false,
         }
     }
 

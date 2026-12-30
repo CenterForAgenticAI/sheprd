@@ -270,6 +270,42 @@ fn a_variable_a_filled_in_command_may_set_is_not_followed() {
     }
 }
 
+/// The script itself says what these hold, but not which of it for certain.
+#[test]
+fn a_check_given_a_flag_a_variable_may_hold_is_none() {
+    for command in [
+        "F=--fix; $C; oxlint $F src",
+        "F=--fix; $C; eslint \"$F\" src",
+        "F=--fix; eval \"$X\"; eslint ${F} src",
+        "F=src; F=--fix; eslint $F",
+        "F=src; F+=' --fix'; eslint $F",
+        "F=(--fix src); eslint \"${F[@]}\"",
+        "export F=--fix; eslint $F src",
+        "true && F=--fix; eslint ${F:-src}",
+        "A=1; F=\"$(cat files) --fix\"; eslint $F",
+        "F=--fix; $C; npx eslint $F src",
+        "T=a; T=test:fix; make test $T",
+        "F=--fix; $C; if eslint $F src; then echo a; fi",
+        "F=--fix; $C; (eslint $F src)",
+    ] {
+        assert!(proof_of(command).checks.is_empty(), "{command}");
+        assert!(!kept_after(command), "{command}");
+    }
+    for command in [
+        // As unknown as it is without the script.
+        "eslint $F",
+        "F=$(git diff --name-only); eslint $F",
+        // No flag.
+        "F=~/a/b.ts; eslint $F",
+        "F=\"$HOME/a.ts $HOME/b.ts\"; eslint $F",
+        "F=--fix; $C; eslint src",
+        "F=--fix; $C; eslint '$F'",
+    ] {
+        let checks = proof_of(command).checks;
+        assert_eq!(checks, [(Check::Lint, Outcome::Passed)], "{command}");
+    }
+}
+
 fn proof_of(command: &str) -> Proof {
     Proof::of(&transcript(vec![edit("a.rs"), run(command, OK)]))
 }
