@@ -11,6 +11,14 @@ pub const MAX_CLIENT_NAME: usize = 64;
 /// What a server offers: its tools and what calling one does. Each binary
 /// serving MCP implements it once; tests implement it to drive the server.
 pub trait Handler {
+    /// Stdio runs one request at a time. Long operations can check this
+    /// signal between steps. Each request gets a fresh flag, even on ID reuse.
+    fn begin_request(&mut self, _cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>) {}
+
+    /// Stdio has closed the cancellation window. A handler can now release
+    /// resources allocated for a response that will be suppressed.
+    fn end_request(&mut self) {}
+
     /// Guidance `initialize` gives the client's model, such as how to turn
     /// the tools on while they are off.
     fn instructions(&mut self) -> Option<String> {

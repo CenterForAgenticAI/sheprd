@@ -90,7 +90,6 @@ review-note-sent = { $place } · sent
 # Flashes.
 review-no-checkout = No local checkout to review
 review-no-workspace = Open a workspace first
-review-too-many-tabs = Too many tabs are open
 review-notes-full = Clear sent notes or remove some before adding more
 review-note-empty = Write what should change first
 review-send-pending = The previous notes are still pending delivery

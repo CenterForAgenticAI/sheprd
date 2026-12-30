@@ -133,7 +133,8 @@ pub(crate) enum Placed {
         workspace_id: String,
         placement: Placement,
     },
-    Full,
+    /// Not opened: the limit reached, or `None` for another reason.
+    Full(Option<crate::browser::TabsFull>),
 }
 
 /// Identifiers a request carries are compared, never interpreted, but they

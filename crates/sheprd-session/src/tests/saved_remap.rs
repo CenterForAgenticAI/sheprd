@@ -54,3 +54,17 @@ fn a_recovered_selected_pane_stays_selected() {
     saved.remap("s", &map());
     assert_eq!(saved.tab_active("s", 1).map(TerminalId::as_str), Some("t9"));
 }
+
+/// Tabs past the first ones are in `more_tabs`, and recover like the others.
+#[test]
+fn a_tab_past_the_first_ones_is_remapped_too() {
+    let tab = |id: u64, terminal: &str| {
+        json!({"id": id, "scope": "s", "workspace_id": "w", "title": "",
+            "location": {"kind": "core_terminal", "panes": terminal}})
+    };
+    let file = json!({"tabs": [tab(1, "t2")], "more_tabs": [tab(2, "t1")]});
+    let bytes = edit::remap(&serde_json::to_vec(&file).unwrap(), "s", &map()).unwrap();
+    let saved: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved["tabs"], file["tabs"]);
+    assert_eq!(saved["more_tabs"][0]["location"]["panes"], "t9");
+}

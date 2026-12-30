@@ -207,7 +207,10 @@ impl Transcript {
                 }
                 self.drop_briefs_before(*before);
             }
-            Change::Status { status } => self.status = status.clone(),
+            Change::Status { status } => {
+                self.status = status.clone();
+                self.settle_named_model();
+            }
             Change::PermissionAsked { permission } => {
                 if self
                     .permissions
@@ -235,7 +238,10 @@ impl Transcript {
                     .current
                     .clone_from(id);
             }
-            Change::Options { options } => self.options.clone_from(options),
+            Change::Options { options } => {
+                self.options.clone_from(options);
+                self.settle_named_model();
+            }
             Change::Turn { turn } => self.turn = *turn,
             Change::Queue { queued } => self.queued.clone_from(queued),
             Change::Clients { count } => self.clients = *count,

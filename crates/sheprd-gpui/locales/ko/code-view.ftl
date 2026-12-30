@@ -5,7 +5,6 @@ code-view-hide-outline = 개요 숨기기
 code-view-open-in-editor = 편집기에서 열기
 code-view-reading = 파일을 읽는 중…
 code-view-no-workspace = 먼저 워크스페이스를 여세요
-code-view-too-many-tabs = 열린 탭이 너무 많습니다
 code-view-kind-function = 함수
 code-view-kind-method = 메서드
 code-view-kind-type = 타입

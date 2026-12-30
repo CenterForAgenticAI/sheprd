@@ -33,6 +33,8 @@ fn watching(outcome: &Arc<Mutex<CheckOutcome>>) -> Harness {
     let outcome = Arc::clone(outcome);
     harness.session.watches = Watches::new(Arc::new(
         move |_: &PullRequest, _: &Path, _: Option<&[String]>, _: u64| {
+            // As a look on a busy computer: never back within one tick.
+            std::thread::sleep(Duration::from_millis(30));
             Ok(checks(&outcome.lock().unwrap()))
         },
     ));
@@ -50,15 +52,14 @@ fn create_call(harness: &mut Harness) {
 
 /// Ticks at `at` until the looks it starts have answered.
 fn tick(harness: &mut Harness, at: Instant) {
-    for _ in 0..200 {
+    for _ in 0..2000 {
         harness.session.tick(at);
-        std::thread::sleep(Duration::from_millis(5));
-        harness.session.tick(at);
-        let listed = watch::listed(&harness.transcript().rail_panels);
-        if listed.iter().all(|row| row.status != "looking…") {
+        if !harness.session.watches.looking() {
             return;
         }
+        std::thread::sleep(Duration::from_millis(5));
     }
+    panic!("a look never answered");
 }
 
 fn prompts(harness: &Harness) -> Vec<String> {
@@ -305,8 +306,9 @@ fn free_disk_space_the_chat_waits_for_wakes_the_agent_once() {
     assert_eq!(listed(&harness).unwrap().free_gb, 50, "listed at once");
     harness.command(1, Command::UnwatchDisk);
     assert_eq!(listed(&harness), None);
-    harness.command(1, Command::WatchDisk { free_gb: 50 });
     harness.sent();
+    // The first watch's reading may end during this and be told at once.
+    harness.command(1, Command::WatchDisk { free_gb: 50 });
     let start = Instant::now();
     let mut later = start;
     while listed(&harness).is_some() {

@@ -1,6 +1,7 @@
 //! One repository's memory, open: the schema, writes, and the three reads
 //! (listing, search, and the index an agent sees before it starts).
 use crate::{Added, Entry, Error, Index, Kind, New, Result, Scope, safety};
+use moonkit_memory::{Keywords, Query};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
 };
@@ -482,18 +483,10 @@ impl Memory {
         limit: usize,
         touch: Option<i64>,
     ) -> Result<Vec<Entry>> {
-        let words = words(query);
-        if words.is_empty() {
+        let Some(query) = Query::new(query) else {
             return Ok(Vec::new());
-        }
-        let found = {
-            let read_tx = read_transaction(&self.connection)?;
-            let mut found = matching(&read_tx, scope, &words.join(" AND "), limit)?;
-            if found.is_empty() && words.len() > 1 {
-                found = matching(&read_tx, scope, &words.join(" OR "), limit)?;
-            }
-            found
         };
+        let found = self.lookup(scope, &query, limit)?;
         if let Some(now) = touch
             && !found.is_empty()
         {
@@ -506,6 +499,19 @@ impl Memory {
             transaction.commit()?;
         }
         Ok(found)
+    }
+
+    /// The entries `scope` sees that hold every word of `query`, else those
+    /// holding one, from one snapshot.
+    fn lookup(&self, scope: Scope<'_>, query: &Query, limit: usize) -> Result<Vec<Entry>> {
+        let read_tx = read_transaction(&self.connection)?;
+        for expression in query.tries() {
+            let found = matching(&read_tx, scope, &expression, limit)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        Ok(Vec::new())
     }
 
     /// What an agent on `branch` should see before it starts, within
@@ -554,15 +560,16 @@ impl Memory {
     /// two of the prompt's other words (or its only one), so a long prompt
     /// does not match everything.
     pub fn recall(&mut self, scope: Scope<'_>, prompt: &str, limit: usize) -> Result<Vec<Entry>> {
-        let keywords = crate::recall::keywords(prompt);
-        if keywords.is_empty() {
+        let Some(keywords) = Keywords::new(prompt) else {
             return Ok(Vec::new());
-        }
-        let found = self.search(scope, &keywords.join(" "), limit.saturating_mul(4), None)?;
-        let needed = keywords.len().min(2);
+        };
+        let found = self.lookup(scope, &keywords.query(), limit.saturating_mul(4))?;
         Ok(found
             .into_iter()
-            .filter(|entry| crate::recall::matched(entry, &keywords) >= needed)
+            .filter(|entry| {
+                let fields = [&entry.name, &entry.details].into_iter().flatten();
+                keywords.bear(fields.chain([&entry.text]).map(String::as_str))
+            })
             .take(limit)
             .collect())
     }
@@ -750,17 +757,6 @@ fn scope_params(scope: Scope<'_>) -> (bool, Option<&str>) {
         Scope::All => (true, None),
         Scope::Here { branch } => (false, branch),
     }
-}
-
-/// Each word of `query` quoted as an FTS5 prefix term, so operators and
-/// punctuation in it are only text.
-fn words(query: &str) -> Vec<String> {
-    query
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|word| !word.is_empty())
-        .take(32)
-        .map(|word| format!("\"{word}\"*"))
-        .collect()
 }
 
 fn entry(row: &Row<'_>) -> rusqlite::Result<Entry> {

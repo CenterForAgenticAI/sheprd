@@ -61,7 +61,7 @@ impl ArchivingHerdr {
 pub(crate) const MAX_HOST_WORKSPACES: usize = 64;
 /// The most workspaces the app keeps across every host: as many as the
 /// saved file, which holds only the app's own, may carry.
-pub(crate) const MAX_WORKSPACES: usize = sheprd_session::saved::MAX_SAVED_TABS;
+pub(crate) const MAX_WORKSPACES: usize = sheprd_session::MAX_SAVED_WORKSPACES;
 /// How long an explicit Herdr 1 workspace close or a promotion stays remembered
 /// in memory so other windows reconcile the same snapshot consistently.
 /// Exceeds remote-control's worktree-removal wait (70s) so slow phone removals

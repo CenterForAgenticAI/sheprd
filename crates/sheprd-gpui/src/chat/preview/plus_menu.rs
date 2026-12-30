@@ -54,14 +54,14 @@ pub(super) fn apply(transcript: &mut Transcript, cx: &mut App) {
                 shortcut(
                     "sheprd-default-review-agent",
                     "Review agent", // i18n: data
-                    "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.", // i18n: data
+                    "$ sheprd chat new --prompt 'Read and follow review.md from the Sheprd prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.'", // i18n: data
                     18,
                     true,
                 ),
                 shortcut(
                     "sheprd-default-security-review",
                     "Security review", // i18n: data
-                    "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow security-review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.", // i18n: data
+                    "$ sheprd chat new --prompt 'Read and follow security-review.md from the Sheprd prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.'", // i18n: data
                     12,
                     false,
                 ),

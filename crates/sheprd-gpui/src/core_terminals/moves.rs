@@ -224,9 +224,9 @@ impl SheprdWindow {
                 };
                 let location = Location::core_terminal(Panes::single(terminal.clone()), false);
                 let Some(id) = Store::update(cx, |store| {
-                    store.open(scope, &workspace, Some(location), None)
+                    store.open(scope.clone(), &workspace, Some(location), None)
                 }) else {
-                    self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+                    self.flash_tabs_full(&scope, cx);
                     return;
                 };
                 id

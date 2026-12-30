@@ -3,7 +3,7 @@
 
 use super::{BrokerEngine, Clock, OWNERSHIP_WAIT_TIMEOUT, parse_name};
 use crate::{Error, Result, backend::Backend, history::RENAMED_FROM};
-use sheprd_machine_broker_client::protocol::{Owner, OwnerKind, Reply};
+use sheprd_machine_broker_client::protocol::{NetworkPolicy, Owner, OwnerKind, Reply};
 use sheprd_machine_host::Name;
 
 /// Keeps a machine's names away from every claim while its folder changes.
@@ -95,8 +95,12 @@ impl<B: Backend> BrokerEngine<B> {
     pub(super) fn keep_machine(&self, owner: Owner, machine: &str, clock: Clock) -> Result<Reply> {
         only_a_person(&owner, "keep a temporary machine")?;
         let name = parse_name(machine)?;
+        let _gate = self.acquire_machine_gate(name.as_str(), Some(OWNERSHIP_WAIT_TIMEOUT))?;
         let name = name.as_str();
         let info = self.machine_info(name, clock.now())?;
+        if info.network == NetworkPolicy::Offline {
+            return Err(Error::Unsupported("offline clones cannot be kept".into()));
+        }
         {
             let mut guard = self.lock_state();
             let state = &mut *guard;
@@ -221,6 +225,11 @@ impl<B: Backend> BrokerEngine<B> {
             .ok_or_else(|| Error::NotFound(format!("machine {machine}")))?;
         if current.state.is_live() {
             return Err(Error::MachineRunning(machine.to_owned()));
+        }
+        // After a broker restart an absent cache entry cannot authorize
+        // removal or renaming of an offline disk.
+        if current.network == NetworkPolicy::Offline {
+            self.backend.confirm_stopped(name)?;
         }
         Ok(reserved)
     }
