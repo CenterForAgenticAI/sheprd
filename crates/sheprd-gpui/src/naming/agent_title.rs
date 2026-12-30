@@ -135,6 +135,7 @@ impl SheprdWindow {
         if !self.config.features.acp_chats {
             return;
         }
+        self.recall_refusals(cx);
         let mut chats = Vec::new();
         let mut unknown = Vec::new();
         for pane in self.chats.panes() {
@@ -180,7 +181,6 @@ impl SheprdWindow {
         }
         // Every chat of a space tells who named it before any is answered.
         for (pane, key, shown, _) in &chats {
-            self.recall_refusal(key, shown, cx);
             self.trace_name(pane, key, shown, cx);
         }
         let mut offers = HashMap::new();
@@ -343,24 +343,79 @@ impl SheprdWindow {
         }
     }
 
-    /// Takes up a refusal from an earlier run, and keeps the saved one under
-    /// the name the space has now.
-    fn recall_refusal(&self, key: &SpaceKey, shown: &Shown, cx: &mut App) {
-        let refused = |cx: &App| {
-            cx.try_global::<AutoRenameClaims>()
-                .is_some_and(|claims| claims.refused.contains(key))
-        };
-        if !refused(cx) && !cx.has_global::<KnownNames>() {
-            return;
+    /// Takes up the refusals from earlier runs, and keeps the saved ones
+    /// under the names their spaces have now, whether or not a chat of
+    /// theirs is open.
+    fn recall_refusals(&self, cx: &mut App) {
+        let mut recalled = Vec::new();
+        let mut renamed = Vec::new();
+        {
+            let Some(names) = cx.try_global::<KnownNames>() else {
+                return;
+            };
+            if names.refused().is_empty() {
+                return;
+            }
+            let claims = cx.try_global::<AutoRenameClaims>();
+            let known = |key: &SpaceKey| claims.is_some_and(|claims| claims.refused.contains(key));
+            let store = cx.try_global::<Store>();
+            for space in names.refused().iter().filter(|space| space.label.is_none()) {
+                let key = SpaceKey::Kept {
+                    scope: space.scope.clone(),
+                    workspace_id: space.id.clone(),
+                };
+                let open =
+                    store.is_some_and(|s| s.kept_workspace(&space.scope, &space.id).is_some());
+                if open && !known(&key) {
+                    recalled.push(key);
+                }
+            }
+            for (index, endpoint) in self.endpoints.iter().enumerate() {
+                let live = if index == self.selected_endpoint {
+                    &self.live
+                } else {
+                    &endpoint.live
+                };
+                let Some(snapshot) = live
+                    .snapshot
+                    .as_deref()
+                    .filter(|_| live.status.is_connected())
+                else {
+                    continue;
+                };
+                let scope = crate::browser::scope(endpoint);
+                for space in names.refused().iter().filter(|space| space.scope == scope) {
+                    let shown = snapshot
+                        .workspaces
+                        .iter()
+                        .find(|workspace| workspace.workspace_id == space.id);
+                    let (Some(shown), Some(label)) = (shown, &space.label) else {
+                        continue;
+                    };
+                    let key = SpaceKey::Herdr {
+                        endpoint_id: endpoint.id.clone(),
+                        boot_id: snapshot.boot_id.clone(),
+                        workspace_id: space.id.clone(),
+                    };
+                    // One not known this run under another name is another
+                    // space, which took the ID after the daemon restarted.
+                    match (known(&key), *label == shown.label) {
+                        (true, false) => renamed.push(KnownSpace {
+                            label: Some(shown.label.clone()),
+                            ..space.clone()
+                        }),
+                        (false, true) => recalled.push(key),
+                        _ => {}
+                    }
+                }
+            }
         }
-        let Some(refusal) = self.refusal(key, &shown.label) else {
-            return;
-        };
-        if refused(cx) {
-            KnownNames::record(List::Refused, refusal, cx);
-        } else if KnownNames::holds(List::Refused, &refusal, cx) {
+        for space in renamed {
+            KnownNames::record(List::Refused, space, cx);
+        }
+        if !recalled.is_empty() {
             let claims = cx.default_global::<AutoRenameClaims>();
-            claims.refused.insert(key.clone());
+            claims.refused.extend(recalled);
         }
     }
 

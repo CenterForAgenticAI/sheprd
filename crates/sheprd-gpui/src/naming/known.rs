@@ -142,6 +142,11 @@ impl KnownNames {
         .detach();
     }
 
+    /// The spaces whose person refused an agent's title.
+    pub(super) fn refused(&self) -> &[KnownSpace] {
+        &self.saved.refused
+    }
+
     pub(super) fn holds(list: List, space: &KnownSpace, cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|names| names.saved.list(list).contains(space))

@@ -243,6 +243,33 @@ fn a_refused_offer_is_the_last_one(cx: &mut TestAppContext) {
     test.assert_not_renamed();
 }
 
+/// A space renamed while none of its chats is open keeps its refusal.
+#[gpui::test]
+fn a_refusal_follows_a_rename_without_a_chat(cx: &mut TestAppContext) {
+    let mut test = Fixture::new(cx, true, "My space", true);
+    test.title("Fix login", Some("My space"));
+    test.click("chat-space-offer-keep");
+    let rename = |test: &mut Fixture<'_>, label: &str| {
+        test.view.update(test.cx, |view, cx| {
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.workspaces[0].label = label.into();
+            let chats = std::mem::take(&mut view.chats);
+            view.poll_auto_rename_spaces(cx);
+            view.chats = chats;
+        });
+    };
+    rename(&mut test, "Closed and renamed");
+    test.view
+        .update(test.cx, |view, cx| view.restart_naming_for_test(cx));
+    // Again after the restart, before a chat of it opens.
+    rename(&mut test, "Closed and renamed");
+    rename(&mut test, "Renamed again");
+    test.view
+        .update(test.cx, |view, cx| view.restart_naming_for_test(cx));
+    test.tick();
+    assert_eq!(test.space(), Some(Space::Kept));
+}
+
 #[gpui::test]
 fn an_offer_stays_when_the_space_cannot_be_renamed(cx: &mut TestAppContext) {
     let mut test = Fixture::new(cx, true, "My space", true);
