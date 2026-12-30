@@ -27,6 +27,7 @@ fn what_agents_log_is_read_while_a_page_shows_it() {
         embed_broker_if_offline: true,
         mcp_http_bind: None,
         login: None,
+        machines_end_with_app: false,
     };
     let controller = MenuController::start_with_backend(config, EmptyBackend::default);
     until("no broker", || {
