@@ -74,6 +74,19 @@ class WaitTest(unittest.TestCase):
         wait([], 0.1)
         self.assertLess(time.monotonic() - started, 5)
 
+    def test_only_a_drain_watches_the_jobs_and_not_while_suspending(self):
+        # A job that is gone would otherwise keep the loop from ever sleeping.
+        exclusive = load("mf-runner-exclusive")
+        for draining, suspending, watched in ((True, False, True), (True, True, False),
+                                              (False, False, False), (False, True, False)):
+            with self.subTest(draining=draining, suspending=suspending), \
+                    mock.patch.object(exclusive, "DRAINING", mock.Mock(**{"exists.return_value": draining})), \
+                    mock.patch.object(exclusive, "SUSPENDING", mock.Mock(**{"exists.return_value": suspending})), \
+                    mock.patch.object(exclusive, "wait") as wait, \
+                    mock.patch.object(exclusive.time, "sleep") as sleep:
+                exclusive.pause({1: "runner"})
+                self.assertEqual((wait.called, sleep.called), (watched, not watched))
+
 
 @unittest.skipUnless(sys.platform == "linux", "macos/test-job-slot.sh covers Macs")
 class SlotTest(unittest.TestCase):

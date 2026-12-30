@@ -75,6 +75,16 @@ def wait(pids, seconds):
             os.close(process)
 
 
+def pause(jobs):
+    """Until the next look: while draining, no later than a job's exit, as its
+    listener asks for the next one at once. While suspending `jobs` is not
+    read again, and one already gone would end every wait."""
+    if DRAINING.exists() and not SUSPENDING.exists():
+        wait(jobs, 1)
+    else:
+        time.sleep(1)
+
+
 def online(unit):
     """Whether the unit runs, or is starting or stopping."""
     state = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True)
@@ -84,11 +94,7 @@ def online(unit):
 def main():
     jobs = {}
     while True:
-        # A listener asks for its next job as soon as the last one ends.
-        if DRAINING.exists():
-            wait(jobs, 1)
-        else:
-            time.sleep(1)
+        pause(jobs)
         if SUSPENDING.exists():
             continue
         known = runners()
