@@ -2,9 +2,12 @@
 
 use super::{super::overlay::open_advertising, *};
 use crate::{
+    SheprdWindow,
     chat::{brief, shortcuts::run, start::Program as ChatProgram},
     text_shortcuts::approved::Approved,
+    window::MockPeer,
 };
+use gpui::Entity;
 use sheprd_chat_protocol::{
     Agent, Choice, ConfigOption, OptionCategory, OptionKind, SETTINGS_ENV, Settings,
 };
