@@ -180,3 +180,32 @@ fn a_huge_table_with_a_picture_stays_markdown() {
         .sum();
     assert_eq!(shots, MAX_PICTURES);
 }
+
+#[test]
+fn one_long_link_used_in_every_row_does_not_multiply() {
+    // The parser stops resolving references once they add up to about the
+    // body's own size, before a cell or a piece copies where they lead.
+    let long = format!("[l]: https://e/{}\n", "x".repeat(30_000));
+    let rows = "|[a][l]|\n".repeat(3_800);
+    for body in [
+        format!("|a|\n|-|\n{rows}\n{long}"),
+        format!("|a|\n|-|\n|![](p.png)|\n{rows}\n{long}"),
+        format!("{}\n{long}", "[a][l]\n\n".repeat(4_300)),
+    ] {
+        let resolved: usize = Parser::new_ext(&body, options())
+            .filter_map(|event| match event {
+                Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.len()),
+                _ => None,
+            })
+            .sum();
+        assert!(resolved <= 2 * body.len(), "{resolved}");
+        let kept: usize = split(&body)
+            .iter()
+            .map(|piece| match piece {
+                Piece::Prose(text) => text.len(),
+                Piece::Grid { rows, .. } => rows.iter().flatten().map(|cell| cell.text.len()).sum(),
+            })
+            .sum();
+        assert!(kept <= 2 * body.len(), "{kept}");
+    }
+}
