@@ -85,7 +85,7 @@ pub(crate) struct Word {
 
 /// How long a turn has run, by the minute: the sidebar is cached, and a
 /// second hand would rebuild it every second.
-fn running_for(ms: u64) -> String {
+pub(crate) fn running_for(ms: u64) -> String {
     match ms / 60_000 {
         0 => fl!("sidebar-word-under-minute"),
         minutes @ 1..60 => fl!("sidebar-word-minutes", count = minutes),
@@ -99,7 +99,7 @@ fn running_for(ms: u64) -> String {
 
 /// How long ago a chat answered, as short as the phones say it: the names
 /// beside it need the room.
-fn age(ms: u64) -> String {
+pub(crate) fn age(ms: u64) -> String {
     match ms / 60_000 {
         0 => fl!("sidebar-word-now"),
         minutes @ 1..60 => fl!("sidebar-word-minutes", count = minutes),

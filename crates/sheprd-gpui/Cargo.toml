@@ -74,6 +74,7 @@ if-addrs.workspace             = true
 image                          = { features = ["bmp", "tiff"], workspace = true }
 keepawake.workspace            = true
 mdns-sd.workspace              = true
+moonkit-voice.workspace        = true
 nucleo-matcher.workspace       = true
 percent-encoding.workspace     = true
 pulldown-cmark.workspace       = true

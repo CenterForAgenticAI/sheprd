@@ -157,7 +157,7 @@ enum Answer {
 /// Sends a speech request for `words` with the provider's quickest model
 /// and returns the audio as it arrives.
 fn request_speech(account: &Account, words: &str, agent: &ureq::Agent) -> Result<Audio, Error> {
-    if !account.valid() || words.is_empty() || words.len() > 8000 {
+    if !account.valid() || words.is_empty() || words.len() > chunks::MAX_SPEECH_BYTES {
         return Err(Error::Invalid);
     }
     let (url, body, answer) = speech_request(account, words)?;

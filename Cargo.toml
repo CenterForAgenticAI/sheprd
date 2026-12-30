@@ -170,11 +170,6 @@ keepawake            = { default-features = false, version = "0.6.1" }
 image                = { default-features = false, features = ["gif", "jpeg", "png", "webp"], version = "0.25.10" }
 # The sandboxed Luau interpreter behind automation scripts, built from source.
 mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
-# The sandbox scripts and mods run in, shared with Moonframe.
-moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
-# How notes are searched and which text is safe to keep, shared with Moonframe
-# and Moltis. Keep Moonkit's crates at one revision: `flake.nix` has one hash.
-moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
 # The `moonframe` feature of `sheprd-gpui` lays out the window in Luau, and
 # `moonframe-diagram` renders Mermaid and DOT fences in chat answers (its
 # GPUI `view` on the desktop, its SVG export on phones through
@@ -185,6 +180,13 @@ moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "
 # Builds fetch it from there, so keep that branch until the pin moves to main.
 moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
 moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
+# Keep the shared Moonkit crates at one revision. flake.nix uses one source hash.
+moonkit-agents       = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-host         = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-machine      = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
+moonkit-voice        = { git = "https://github.com/moonframehq/moonkit", rev = "bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
