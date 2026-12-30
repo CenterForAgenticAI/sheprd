@@ -598,12 +598,28 @@ impl<B: Backend> BrokerEngine<B> {
         // can only address that boot. Revalidate before writing any bytes and
         // again before returning a reply, without blocking revocation on I/O.
         let check = || {
-            self.lock_state()
-                .find_lease_mut(lease_id)?
-                .check_guest(generation, clock.now())
+            let mut state = self.lock_state();
+            let lease = state.find_lease_mut(lease_id)?;
+            let now = clock.now();
+            lease.check_guest(generation, now)?;
+            Ok::<_, Error>((now, lease.expires_at))
         };
-        check()?;
-        let reply = crate::guest_io::request(name, socket, request);
+        // Connecting can consume part of the lease. Reserve the full command
+        // timeout even if the guest stalls halfway through reading the frame.
+        let (now, expiry) = check()?;
+        let write_by = if let AgentRequest::Exec { timeout_ms, .. } = request {
+            let deadline = expiry.checked_sub(Duration::from_millis(*timeout_ms));
+            let Some(deadline) = deadline.filter(|deadline| *deadline > now) else {
+                return Err(Error::InvalidRequest(format!(
+                    "Command not started. The offline lease has {} ms left. Use a shorter timeout or request a longer lease with ttl_seconds.",
+                    expiry.saturating_duration_since(now).as_millis()
+                )));
+            };
+            Some(deadline)
+        } else {
+            None
+        };
+        let reply = crate::guest_io::request_until(name, socket, request, write_by);
         check()?;
         reply
     }
@@ -726,14 +742,9 @@ mod tests {
     use crate::{
         Error, Result,
         backend::HostBackend,
-        engine::{
-            BrokerEngine, Clock, parse_name,
-            state::{ActiveLease, LeaseLocator},
-        },
+        engine::{BrokerEngine, Clock, parse_name, tests::offline},
     };
-    use sheprd_machine_broker_client::protocol::{
-        LeaseId, LeaseRole, NetworkPolicy, Owner, OwnerKind,
-    };
+    use sheprd_machine_broker_client::protocol::{LeaseId, OwnerKind};
     use sheprd_machine_protocol::Request;
     use std::{
         io::{Read, Write},
@@ -748,36 +759,7 @@ mod tests {
         kind: OwnerKind,
         key: &str,
     ) -> std::result::Result<LeaseId, Box<dyn std::error::Error>> {
-        let id = LeaseId::new(key);
-        let ttl = Duration::from_secs(30);
-        let machine = String::from("sandbox");
-        {
-            let mut state = engine.lock_state();
-            state.drivers.insert(
-                machine.clone(),
-                ActiveLease {
-                    id: id.clone(),
-                    machine: machine.clone(),
-                    owner: Owner::new(key, "Test", kind)?,
-                    role: LeaseRole::Driver,
-                    disposable: true,
-                    source_image: None,
-                    network: NetworkPolicy::Offline,
-                    ttl,
-                    expires_at: now + ttl,
-                    guest: Default::default(),
-                    paused_for_human: None,
-                },
-            );
-            state.by_id.insert(
-                id.clone(),
-                LeaseLocator {
-                    machine: machine.clone(),
-                    role: LeaseRole::Driver,
-                },
-            );
-        }
-        Ok(id)
+        Ok(offline::driver(engine, now, kind, key, "sandbox", 30)?.lease_id)
     }
 
     #[cfg(target_os = "macos")]
@@ -818,6 +800,65 @@ mod tests {
                 .viewer
                 .is_none()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn offline_exec_must_fit_the_remaining_lease_before_sending()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let engine = BrokerEngine::new(HostBackend::new());
+        let now = Instant::now();
+        let name = parse_name("sandbox")?;
+        let id = driver(&engine, now, OwnerKind::Agent, "driver")?;
+        // Connecting consumed ten seconds of the thirty-second lease.
+        let clock = Clock::Fixed(now + Duration::from_secs(10));
+        let generation = engine.lock_state().find_lease_mut(&id)?.guest.generation;
+        for timeout_ms in [360_000, 20_000, 19_000] {
+            let request = Request::Exec {
+                argv: vec!["true".into()],
+                cwd: None,
+                timeout_ms,
+            };
+            let (socket, mut peer) = UnixStream::pair()?;
+            if timeout_ms < 20_000 {
+                peer.write_all(b"\0\0\0\x02{}")?;
+            }
+            peer.shutdown(Shutdown::Write)?;
+            let result = engine.exchange_offline(&id, generation, clock, &name, socket, &request);
+            if timeout_ms < 20_000 {
+                assert_eq!(result?, serde_json::json!({}));
+                assert_eq!(
+                    sheprd_machine_protocol::read_reply(peer)?,
+                    serde_json::to_vec(&request)?
+                );
+            } else {
+                assert!(matches!(result, Err(Error::InvalidRequest(_))));
+                assert_eq!(peer.read(&mut [0])?, 0);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn offline_exec_stops_writing_when_only_the_command_timeout_remains()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let engine = BrokerEngine::new(HostBackend::new());
+        // The initial check sees 20s left. By the first write there are
+        // only 18s left, so even a writable socket must receive no bytes.
+        let start = Instant::now() - Duration::from_secs(12);
+        let id = driver(&engine, start, OwnerKind::Agent, "driver")?;
+        let clock = Clock::Fixed(start + Duration::from_secs(10));
+        let request = Request::Exec {
+            argv: vec!["true".into()],
+            cwd: None,
+            timeout_ms: 19_000,
+        };
+        let (socket, mut peer) = UnixStream::pair()?;
+        peer.shutdown(Shutdown::Write)?;
+        let result =
+            engine.exchange_offline(&id, 0, clock, &parse_name("sandbox")?, socket, &request);
+        assert!(matches!(result, Err(Error::AgentUnreachable { .. })));
+        assert_eq!(peer.read(&mut [0])?, 0);
         Ok(())
     }
 
