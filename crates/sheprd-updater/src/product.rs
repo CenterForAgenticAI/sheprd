@@ -14,7 +14,6 @@ pub enum Product {
 }
 
 /// What `CFBundleIdentifier` and the code signature of Sheprd VM say.
-#[cfg_attr(not(unix), allow(dead_code))]
 const VM_ID: &str = "so.pen.sheprd.vm-menubar";
 const VM_BUNDLE: &str = "Sheprd VM.app";
 
@@ -25,7 +24,14 @@ impl Product {
         name == "--socket" || (self == Self::Vm && (name == "--tokens" || name == "--broker-bin"))
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// What an error calls the app that should have been there.
+    pub(crate) fn expected_app(self) -> &'static str {
+        match self {
+            Self::Sheprd => "Sheprd or legacy Herdr app",
+            Self::Vm => "Sheprd VM app, which updates only under the name Sheprd VM.app",
+        }
+    }
+
     pub(crate) fn bundle_id(self) -> &'static str {
         match self {
             Self::Sheprd => super::APP_ID,
@@ -124,6 +130,21 @@ mod tests {
 
     #[test]
     fn only_an_app_of_its_own_updates_itself() {
+    #[test]
+    fn errors_name_the_app_they_are_about() {
+        for error in [
+            crate::Error::NotAppBundle(Product::Vm),
+            crate::Error::BundleIdentifier(Product::Vm),
+        ] {
+            let said = error.to_string();
+            assert!(!said.contains("erdr"), "{said}");
+        }
+        assert_eq!(
+            crate::Error::NotAppBundle(Product::Sheprd).to_string(),
+            "Not an installed Sheprd or legacy Herdr app"
+        );
+    }
+
         let program = "Contents/MacOS/sheprd-vm-menubar";
         for (folder, expected) in [
             ("/Applications/Sheprd VM.app", Placement::Standalone),

@@ -80,7 +80,7 @@ pub(super) fn signing_identity(product: Product, text: &str) -> Result<(String, 
     let team = field("TeamIdentifier=")?;
     let identifier = field("Identifier=")?;
     if identifier != product.bundle_id() {
-        return Err(Error::BundleIdentifier);
+        return Err(Error::BundleIdentifier(product));
     }
     Ok((team, identifier))
 }

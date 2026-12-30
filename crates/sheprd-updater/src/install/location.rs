@@ -122,7 +122,10 @@ fn uid(cancel: &AtomicBool) -> Result<u32> {
 /// The bundle root of a running macOS installation. Defined once: brew
 /// delegation and standalone installation must agree on what "this app" is.
 pub(crate) fn mac_bundle(product: Product, executable: &Path) -> Result<PathBuf> {
-    let root = executable.ancestors().nth(3).ok_or(Error::NotHerdrBundle)?;
+    let root = executable
+        .ancestors()
+        .nth(3)
+        .ok_or(Error::NotAppBundle(product))?;
     if !product
         .roots()
         .iter()
@@ -133,7 +136,7 @@ pub(crate) fn mac_bundle(product: Product, executable: &Path) -> Result<PathBuf>
             .is_none_or(|name| !product.executables().contains(&name))
         || executable.parent() != Some(root.join("Contents/MacOS").as_path())
     {
-        return Err(Error::NotHerdrBundle);
+        return Err(Error::NotAppBundle(product));
     }
     Ok(root.to_owned())
 }

@@ -198,7 +198,7 @@ fn changed_team_failed_validation_and_cancel_leave_old_bundle_usable() -> anyhow
             Product::Sheprd,
             "Identifier=org.sheprd.app\nTeamIdentifier=TEAM123\n"
         ),
-        Err(Error::BundleIdentifier)
+        Err(Error::BundleIdentifier(Product::Sheprd))
     ));
     Ok(())
 }

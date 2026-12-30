@@ -264,8 +264,8 @@ pub(crate) fn effective_uid() -> Result<u32> {
     Err(crate::Error::UnsupportedTarget)
 }
 
-pub(crate) fn mac_bundle(_product: crate::Product, _executable: &Path) -> Result<PathBuf> {
-    Err(crate::Error::NotHerdrBundle)
+pub(crate) fn mac_bundle(product: crate::Product, _executable: &Path) -> Result<PathBuf> {
+    Err(crate::Error::NotAppBundle(product))
 }
 
 /// Setup itself replaces the files, so no helper mode exists here.
