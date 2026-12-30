@@ -147,6 +147,45 @@ fn notes_do_not_push_out_what_was_destroyed() {
 }
 
 #[test]
+fn a_flood_pushes_out_only_its_own_writers_entries() {
+    let dir = crate::test_dir::private_dir();
+    let mut store = Store::open(&dir.path().join("log.sqlite3"), 0).unwrap();
+    let mut write = |owner, command: &str| {
+        let entry = LogEntry {
+            id: 0,
+            at_ms: 1,
+            owner: agent(owner),
+            sent_from: None,
+            note: note(LogLevel::Destructive, command),
+            result: None,
+            finished_ms: None,
+        };
+        store.write(entry).unwrap();
+    };
+    write("quiet", "drop table a");
+    write("quiet", "drop table b");
+    for n in 0..20 {
+        write("loud", &format!("rm {n}"));
+    }
+    store.prune(5).unwrap();
+    let query = LogQuery::default();
+    let kept = store.read(query, 100).unwrap().entries;
+    let commands: Vec<&str> = kept
+        .iter()
+        .filter_map(|entry| entry.note.command.as_deref())
+        .collect();
+    let expected = ["rm 19", "rm 18", "rm 17", "drop table b", "drop table a"];
+    assert_eq!(commands, expected);
+
+    // Reading goes on where the last reply stopped.
+    let older = LogQuery {
+        before_id: Some(kept[2].id),
+        ..query
+    };
+    assert_eq!(store.read(older, 1).unwrap().entries, kept[3..4]);
+}
+
+#[test]
 fn a_damaged_log_is_set_aside_and_an_unusable_one_says_so() {
     let dir = crate::test_dir::private_dir();
     let path = dir.path().join("log.sqlite3");

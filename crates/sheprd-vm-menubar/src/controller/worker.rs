@@ -5,7 +5,7 @@ use crate::controller::{
     ControllerConfig, Feedback, SharedState, Ticket,
     agent_log::Watch,
     lock,
-    machine_ops::{self, Caller, HUMAN_LEASE_TTL_SECONDS, human_owner},
+    machine_ops::{self, CallError, Caller, HUMAN_LEASE_TTL_SECONDS, human_owner},
 };
 use crate::{
     clock::now_ms,
@@ -228,6 +228,10 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         self.caller().call(request)
     }
 
+    pub(super) fn try_call_broker(&self, request: Request) -> Result<Reply, CallError> {
+        self.caller().try_call(request)
+    }
+
     fn refresh(&mut self, shared: &Mutex<SharedState>) {
         self.ensure_broker();
 
@@ -322,7 +326,10 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
             .watching_log
             .get()
             .filter(|_| snapshot.connected)
-            .map(|level| Arc::new(self.read_agent_log(level)));
+            .map(|view| {
+                let before = lock(shared).agent_log.clone();
+                Arc::new(self.read_agent_log(view, before.as_deref()))
+            });
         let mut shared = lock(shared);
         shared.snapshot = snapshot;
         if agent_log.is_some() {

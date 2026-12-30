@@ -11,7 +11,7 @@ use sheprd_machine_broker_client::{
 };
 
 pub(crate) const USAGE: &str = "\
-  sheprd-machine-broker log [list] [--level info|change|destructive] [--limit N] [--json]\n\
+  sheprd-machine-broker log [list] [--level info|change|destructive] [--limit N] [--before ID] [--json]\n\
   sheprd-machine-broker log write --level LEVEL --message TEXT [--command TEXT --host NAME] [--folder PATH] [--task TEXT] [--owner-label NAME] [--project NAME [--worktree NAME]] [--json]\n\
   sheprd-machine-broker log finish ID (--ok | --failed) [--exit-code N] [--message TEXT] [--json]\n\
   sheprd-machine-broker log prompt [--computer SSH_HOST]\n\
@@ -27,6 +27,7 @@ const OWNER: &str = "agent-log-cli";
 /// The options only these commands have.
 #[derive(Default)]
 struct LogOptions {
+    before: Option<i64>,
     command: Option<String>,
     computer: Option<String>,
     exit_code: Option<i32>,
@@ -47,6 +48,13 @@ fn parse(args: &[String]) -> Result<(LogOptions, Options), String> {
         let text = |i: &mut usize| next_value(args, i, &args[*i].clone()).map(str::to_owned);
         match args[i].as_str() {
             // keep-sorted start block=yes
+            "--before" => {
+                let raw = text(&mut i)?;
+                log.before = Some(
+                    raw.parse()
+                        .map_err(|_| format!("invalid --before value: {raw}"))?,
+                );
+            }
             "--command" => log.command = Some(text(&mut i)?),
             "--computer" => log.computer = Some(text(&mut i)?),
             "--exit-code" => {
@@ -132,6 +140,7 @@ fn list(log: &LogOptions, common: &Options) -> Result<(), String> {
         .log_read(LogQuery {
             since_ms: None,
             level: log.level,
+            before_id: log.before,
             limit: common.limit,
         })
         .map_err(|error| error.to_string())?;
@@ -147,6 +156,12 @@ fn list(log: &LogOptions, common: &Options) -> Result<(), String> {
     // Oldest first, as a terminal scrolls.
     for entry in found.entries.iter().rev() {
         println!("{}", line(entry));
+    }
+    if let Some(oldest) = found.entries.last().filter(|_| found.truncated) {
+        eprintln!(
+            "There are older entries. Add --before {} to read them.",
+            oldest.id
+        );
     }
     Ok(())
 }

@@ -30,6 +30,7 @@ const LAST_RETRY: Duration = Duration::from_secs(60);
 /// tries for an attack.
 const SLOW_RETRY: Duration = Duration::from_secs(10 * 60);
 const MAX_STDERR: u64 = 16 * 1024;
+const ID_BYTES: usize = 8;
 
 /// What agents elsewhere are led to: a port here, open while this is kept.
 pub(crate) struct Listener {
@@ -43,6 +44,21 @@ type Listen = Box<dyn Fn() -> Result<Listener> + Send>;
 struct Saved {
     host: String,
     port: u16,
+    /// Names this connection on the other computer, where another person's
+    /// may use the same account and port.
+    #[serde(default)]
+    id: String,
+}
+
+impl Saved {
+    /// Edited by hand, it must not become an option of `ssh`, nor a command
+    /// on the other computer.
+    fn is_valid(&self) -> bool {
+        validate_ssh_host(&self.host).is_ok()
+            && self.port >= 1024
+            && self.id.len() == ID_BYTES * 2
+            && self.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
 }
 
 pub(crate) struct Computers {
@@ -120,11 +136,7 @@ impl Computers {
         }
         let saved: Vec<Saved> = serde_json::from_slice(&std::fs::read(&self.path)?)
             .map_err(|error| Error::Internal(error.to_string()))?;
-        // Edited by hand, it must not become an option of `ssh`.
-        Ok(saved
-            .into_iter()
-            .filter(|saved| validate_ssh_host(&saved.host).is_ok() && saved.port >= 1024)
-            .collect())
+        Ok(saved.into_iter().filter(Saved::is_valid).collect())
     }
 
     fn save(&self, state: &State) -> Result<()> {
@@ -155,6 +167,7 @@ impl Computers {
         let saved = Saved {
             host: host.to_owned(),
             port: random_port(&state.links)?,
+            id: random_id()?,
         };
         self.start(&mut state, saved)?;
         if let Err(error) = self.save(&state) {
@@ -230,6 +243,7 @@ impl Computers {
             program: self.ssh.clone(),
             host: saved.host.clone(),
             port: saved.port,
+            id: saved.id.clone(),
             local,
         };
         let theirs = Arc::clone(&shared);
@@ -377,7 +391,7 @@ impl Failure {
             }
             Self::Other(line) => line.clone(),
             Self::PortTaken => {
-                "The port on that computer is still in use. Trying again.".to_owned()
+                "The port on that computer is in use. Trying again. If this stays, disconnect that computer and set it up again.".to_owned()
             }
             Self::SignIn => {
                 format!("SSH could not sign in to {host}. It must work without typing a password.")
@@ -392,6 +406,7 @@ struct Ssh {
     host: String,
     /// On the other computer.
     port: u16,
+    id: String,
     /// Here.
     local: u16,
 }
@@ -423,7 +438,7 @@ impl Ssh {
 
     /// Names the process that holds the port on the other computer.
     fn marker(&self) -> String {
-        format!("sheprd-agent-log-{}", self.port)
+        format!("sheprd-agent-log-{}", self.id)
     }
 
     /// Opens the port there and keeps it open. Returns how it ended, or
@@ -477,7 +492,7 @@ impl Ssh {
 
     /// Ends this computer's last connection on the other one, which holds the
     /// port when a network change cut it off. Only a process that bears this
-    /// port's name, and the `sshd` it belongs to, are ended.
+    /// connection's own name, and the `sshd` it belongs to, are ended.
     fn free_port(&self, shared: &Shared) {
         // The brackets keep the search from finding itself.
         let marker = self.marker().replacen('s', "[s]", 1);
@@ -596,6 +611,12 @@ fn random_port(links: &[Link]) -> Result<u16> {
         }
     }
     Err(Error::Internal("no free port was found".into()))
+}
+
+fn random_id() -> Result<String> {
+    let mut bytes = [0u8; ID_BYTES];
+    getrandom::fill(&mut bytes).map_err(|error| Error::Randomness(error.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 #[cfg(all(test, unix))]

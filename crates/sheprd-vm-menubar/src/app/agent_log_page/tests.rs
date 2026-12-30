@@ -34,7 +34,8 @@ fn open(cx: &mut TestAppContext, entries: Vec<LogEntry>) -> gpui::WindowHandle<A
                     entries,
                     ..AgentLog::default()
                 },
-                computers: Vec::new(),
+                reach: 1,
+                ..Shown::default()
             })),
             now_ms: 10_000,
         };
@@ -83,6 +84,44 @@ fn every_state_of_the_page_draws(cx: &mut TestAppContext) {
                 .unwrap();
             cx.run_until_parked();
         }
+    }
+}
+
+#[gpui::test]
+fn a_cut_off_log_and_one_that_cannot_be_read_draw(cx: &mut TestAppContext) {
+    let window = open(cx, vec![entry()]);
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    window
+        .update(&mut cx, |view, _, cx| {
+            let mut shown = view.data.agent_log.as_deref().cloned().unwrap();
+            shown.log.truncated = true;
+            shown.reach = view.log.reach;
+            view.data.agent_log = Some(Arc::new(shown));
+            // Nothing matches among what was read.
+            view.log.filter.host = Some("elsewhere".into());
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |view, _, cx| {
+            let before = view.log.reach;
+            view.look_further_back(cx);
+            assert!(view.log.reach > before);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    for entries in [vec![entry()], Vec::new()] {
+        window
+            .update(&mut cx, |view, _, cx| {
+                let mut shown = view.data.agent_log.as_deref().cloned().unwrap();
+                shown.log.entries = entries;
+                shown.trouble = Some("database is locked".into());
+                view.data.agent_log = Some(Arc::new(shown));
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
     }
 }
 

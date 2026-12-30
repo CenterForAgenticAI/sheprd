@@ -92,12 +92,43 @@ fn a_failure_says_what_to_do_and_a_retry_does_not_wait() {
 #[test]
 fn hosts_that_are_options_are_refused_wherever_they_come_from() {
     let dir = crate::test_dir::private_dir();
-    let saved = r#"[{"host":"-oProxyCommand=x","port":20001},{"host":"ok","port":20002}]"#;
+    let saved = r#"[
+        {"host":"-oProxyCommand=x","port":20001,"id":"0123456789abcdef"},
+        {"host":"command","port":20003,"id":"'; reboot; '0000"},
+        {"host":"ok","port":20002,"id":"0123456789abcdef"}
+    ]"#;
     std::fs::write(dir.path().join("computers.json"), saved).unwrap();
     let computers = computers(&dir, WORKS);
     assert!(computers.add("-oProxyCommand=x").is_err());
     let hosts: Vec<String> = computers.list().into_iter().map(|c| c.host).collect();
     assert_eq!(hosts, ["ok"]);
+}
+
+#[test]
+fn only_its_own_last_connection_is_ended_to_free_the_port() {
+    let port_taken = "echo 'Error: remote port forwarding failed for listen port' >&2; exit 255";
+    let marker = |calls: &str| {
+        let (_, rest) = calls.split_once("cat >/dev/null; :' ").unwrap();
+        rest.lines().next().unwrap().to_owned()
+    };
+    let mut markers = Vec::new();
+    for _ in 0..2 {
+        let dir = crate::test_dir::private_dir();
+        let computers = computers(&dir, port_taken);
+        computers.add("db-01").unwrap();
+        wait_for(&computers, |link| matches!(link, LogLink::Failed { .. }));
+        drop(computers);
+        let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+        let marker = marker(&calls);
+        let search = format!(
+            "pgrep -u \"$(id -u)\" -f \"{}\\$\"",
+            marker.replacen('s', "[s]", 1)
+        );
+        assert!(calls.contains(&search), "{calls}");
+        markers.push(marker);
+    }
+    // The same account on the same computer, reached from two computers.
+    assert_ne!(markers[0], markers[1]);
 }
 
 #[test]

@@ -149,6 +149,14 @@ mod capture {
                 view.page = Page::AgentLog;
                 view.log.by_task = true;
             }),
+            ("agent-log-cutoff", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::AgentLog;
+                let mut shown = view.data.agent_log.as_deref().cloned().unwrap_or_default();
+                shown.log.truncated = true;
+                shown.reach = view.log.reach;
+                shown.trouble = Some("database is locked".into());
+                view.data.agent_log = Some(Arc::new(shown));
+            }),
             (
                 "agent-log-welcome",
                 WindowAppearance::Light,
@@ -475,6 +483,7 @@ mod capture {
                     },
                 ),
             ],
+            ..Shown::default()
         }
     }
 

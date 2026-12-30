@@ -9,7 +9,7 @@ mod resources;
 mod worker;
 
 use crate::{
-    agent_log::Shown,
+    agent_log::{Shown, View},
     model::{BrokerSnapshot, MenuAction},
     prefs::LoginItem,
     viewer::HumanLeases,
@@ -17,7 +17,7 @@ use crate::{
 use agent_log::Watch;
 pub(crate) use machine_ops::HUMAN_LEASE_TTL_SECONDS;
 use sheprd_machine_broker::{Backend, HostBackend};
-use sheprd_machine_broker_client::protocol::{History, LogLevel};
+use sheprd_machine_broker_client::protocol::History;
 use std::{
     collections::BTreeSet,
     net::SocketAddr,
@@ -274,9 +274,9 @@ impl MenuController {
     }
 
     /// Reads the agent log with each refresh while a page shows it. `shown` is
-    /// the least level that page lists, so that notes never crowd out what
-    /// was destructive.
-    pub fn watch_log(&self, shown: Option<Option<LogLevel>>) {
+    /// what that page lists, so that notes never crowd out what was
+    /// destructive.
+    pub fn watch_log(&self, shown: Option<View>) {
         if self.watching_log.set(shown) {
             let _ = self.tx.send(Message::Refresh);
         }

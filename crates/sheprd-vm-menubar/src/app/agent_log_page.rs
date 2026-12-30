@@ -19,12 +19,14 @@ use gpui_kit::component::{
 };
 use sheprd_machine_broker_client::protocol::LogLevel;
 use sheprd_vm_menubar::{
-    agent_log::{self, Filter, Group, Row, Status},
+    agent_log::{self, Filter, Group, Row, Shown, Status, View},
     controller::MenuController,
 };
 
 /// How many entries show at first, and with each press of "Show more".
 const STEP: usize = 200;
+/// How much further back each press of "Look further back" reads.
+const FURTHER: usize = 4;
 const LEVELS: [(Option<LogLevel>, &str); 3] = [
     (None, "All"),
     (Some(LogLevel::Change), "Changes"),
@@ -38,6 +40,8 @@ pub(crate) struct LogPage {
     /// The entry whose details show.
     pub(crate) selected: Option<i64>,
     limit: usize,
+    /// How many of the newest entries to read.
+    pub(crate) reach: usize,
     search: Option<Field>,
 }
 
@@ -48,6 +52,7 @@ impl Default for LogPage {
             by_task: false,
             selected: None,
             limit: STEP,
+            reach: View::default().reach,
             search: None,
         }
     }
@@ -68,7 +73,10 @@ impl AppView {
             return;
         }
         let shows = self.page == Page::AgentLog;
-        controller.watch_log(shows.then_some(self.log.filter.level));
+        controller.watch_log(shows.then_some(View {
+            level: self.log.filter.level,
+            reach: self.log.reach,
+        }));
         if !shows {
             return;
         }
@@ -102,11 +110,11 @@ impl AppView {
     /// Whether agents have logged nothing at all yet.
     fn log_is_new(&self) -> bool {
         !self.log.filter.is_on()
-            && self
-                .data
-                .agent_log
-                .as_ref()
-                .is_some_and(|shown| shown.log.entries.is_empty() && shown.log.problem.is_none())
+            && self.data.agent_log.as_ref().is_some_and(|shown| {
+                shown.log.entries.is_empty()
+                    && shown.log.problem.is_none()
+                    && shown.trouble.is_none()
+            })
     }
 
     /// What goes beside the title.
@@ -170,6 +178,14 @@ impl AppView {
                 .child(empty(format!("Nothing is logged now. {problem}."), colors))
                 .into_any_element();
         }
+        let page = page.children(shown.trouble.as_ref().map(|trouble| {
+            div().pb(px(12.)).text_color(colors.danger).child(format!(
+                "Cannot read the agent log: {trouble}. Trying again."
+            ))
+        }));
+        if shown.trouble.is_some() && shown.log.entries.is_empty() {
+            return page.into_any_element();
+        }
         if self.log_is_new() {
             return page.child(self.log_welcome(colors, cx)).into_any_element();
         }
@@ -202,29 +218,79 @@ impl AppView {
                     .flex()
                     .items_start()
                     .gap(px(14.))
-                    .child(div().flex_1().min_w_0().child(list).when(more > 0, |list| {
-                        list.child(
-                            div().flex().justify_center().pt(px(12.)).child(
-                                button(
-                                    "log-more",
-                                    None,
-                                    format!("Show more ({more})"),
-                                    Weight::Plain,
-                                    true,
-                                    colors,
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(list)
+                            .when(more > 0, |list| {
+                                list.child(
+                                    div().flex().justify_center().pt(px(12.)).child(
+                                        button(
+                                            "log-more",
+                                            None,
+                                            format!("Show more ({more})"),
+                                            Weight::Plain,
+                                            true,
+                                            colors,
+                                        )
+                                        .on_click(
+                                            cx.listener(|view, _: &ClickEvent, _, cx| {
+                                                view.log.limit += STEP;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
                                 )
-                                .on_click(cx.listener(
-                                    |view, _: &ClickEvent, _, cx| {
-                                        view.log.limit += STEP;
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                        )
-                    }))
+                            })
+                            .when(more == 0 && shown.log.truncated, |list| {
+                                list.child(self.log_cutoff(shown, colors, cx))
+                            }),
+                    )
                     .children(details),
             )
             .into_any_element()
+    }
+
+    /// Says that older entries were not read, so that a search which finds
+    /// nothing is not taken for an answer about all of them.
+    fn log_cutoff(&self, shown: &Shown, colors: &Palette, cx: &mut Context<Self>) -> Div {
+        let looking = self.log.reach > shown.reach;
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .pt(px(12.))
+            .text_color(colors.sub)
+            .child(format!(
+                "Only the newest {} entries were read. There are older ones.",
+                shown.log.entries.len()
+            ))
+            .child(
+                button(
+                    "log-further",
+                    None,
+                    if looking {
+                        "Looking…"
+                    } else {
+                        "Look further back"
+                    },
+                    Weight::Plain,
+                    !looking,
+                    colors,
+                )
+                .when(!looking, |button| {
+                    button.on_click(
+                        cx.listener(|view, _: &ClickEvent, _, cx| view.look_further_back(cx)),
+                    )
+                }),
+            )
+    }
+
+    pub(super) fn look_further_back(&mut self, cx: &mut Context<Self>) {
+        self.log.reach = self.log.reach.saturating_mul(FURTHER);
+        cx.notify();
     }
 
     fn log_filters(&self, colors: &Palette, cx: &mut Context<Self>) -> Div {
@@ -244,6 +310,7 @@ impl AppView {
                     let _ = view.update(cx, |view, cx| {
                         view.log.filter.level = level;
                         view.log.limit = STEP;
+                        view.log.reach = View::default().reach;
                         cx.notify();
                     });
                 },

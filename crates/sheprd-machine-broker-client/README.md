@@ -39,7 +39,8 @@ These are names, never paths, and grant nothing.
 
 `log_write` keeps what an agent is about to run, on any computer, and returns
 the entry once it is on disk. `log_finish` adds how it went, once, and only for
-the owner that wrote it. `log_read` lists the entries, newest first. The broker
+the owner that wrote it. `log_read` lists the entries, newest first;
+`before_id` reads on from the last one of a reply. The broker
 runs and checks none of it. Show people whose words these are.
 
 `log_connect` and `log_disconnect` decide which other computers may write to it

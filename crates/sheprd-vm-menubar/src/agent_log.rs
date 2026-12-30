@@ -12,7 +12,9 @@ use chrono::TimeZone;
 use sheprd_machine_broker::agent_log::prompt::{Server, setup};
 use sheprd_machine_broker_client::{
     paths,
-    protocol::{AgentLog, LogComputer, LogEntry, LogLevel, LogLink, validate_ssh_host},
+    protocol::{
+        AgentLog, LogComputer, LogEntry, LogLevel, LogLink, MAX_LOG_LIMIT, validate_ssh_host,
+    },
 };
 use std::path::Path;
 
@@ -31,6 +33,28 @@ pub const NO_TASK: &str = "No task given";
 pub struct Shown {
     pub log: AgentLog,
     pub computers: Vec<LogComputer>,
+    /// How far back this was read, as [`View::reach`].
+    pub reach: usize,
+    /// Why the last read failed. The entries are from the one before it.
+    pub trouble: Option<String>,
+}
+
+/// What a page asks the worker to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    /// This level and those above it.
+    pub level: Option<LogLevel>,
+    /// How many of the newest entries.
+    pub reach: usize,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            level: None,
+            reach: MAX_LOG_LIMIT as usize,
+        }
+    }
 }
 
 /// Which entries the person wants to see.

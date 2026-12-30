@@ -1,6 +1,7 @@
 //! The agent log, through the controller to an embedded broker.
 
 use super::*;
+use crate::agent_log::View;
 use sheprd_machine_broker_client::{
     Client,
     protocol::{LogLevel, LogNote, Owner, OwnerKind},
@@ -59,9 +60,12 @@ fn what_agents_log_is_read_while_a_page_shows_it() {
                 .filter(|shown| shown.log.entries.len() == count)
         })
     };
-    controller.watch_log(Some(None));
+    controller.watch_log(Some(View::default()));
     assert_eq!(entries(2).log.problem, None);
-    controller.watch_log(Some(Some(LogLevel::Destructive)));
+    controller.watch_log(Some(View {
+        level: Some(LogLevel::Destructive),
+        ..View::default()
+    }));
     assert_eq!(entries(1).log.entries[0].note.level, LogLevel::Destructive);
 
     let done = |action| {

@@ -67,8 +67,10 @@ impl Prompt<'_> {
         format!(
             "{task}
 
-1. If you already have the {tool} tool, skip to step 4.
+1. If you have the {tool} tool from a server with exactly the settings in step 2, key
+   included, skip to step 4.
 2. Add this MCP server to your own user-level settings, so it works in every project.
+   If you have one named {name} with other settings, replace it: its key may no longer work.
    Keep my other servers as they are.
    name: {name}
 {settings}3. If new tools only load after a restart, ask me to restart you and paste this again.
@@ -132,6 +134,9 @@ mod tests {
         for prompt in [&here, &other] {
             assert!(!prompt.contains("Bearer"));
         }
+        // One set up before may hold a key that was revoked since.
+        assert!(keyed.contains("exactly the settings in step 2, key\n   included, skip"));
+        assert!(keyed.contains("named sheprd-vm with other settings, replace it"));
         // A tool the agent is told to call must exist under that name.
         let known: Vec<String> = crate::mcp::tool_names();
         for word in here

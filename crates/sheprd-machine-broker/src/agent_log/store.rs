@@ -34,7 +34,8 @@ CREATE INDEX entries_level ON entries (level, id);
 const COLUMNS: &str = "id, at_ms, level, owner_id, owner_label, owner_kind, project, worktree,
     sent_from, message, command, host, folder, task, finished_ms, ok, exit_code, report";
 /// Entries kept of each level. Counted apart, so that no amount of notes
-/// pushes out what an agent destroyed.
+/// pushes out what an agent destroyed. Once a level is full, whoever wrote the
+/// most of it loses their oldest, so nobody can push out another's entries.
 pub(super) const MAX_ROWS: i64 = 10_000;
 const PRUNE_EVERY: u32 = 200;
 
@@ -183,13 +184,14 @@ impl Store {
         let mut entries = self
             .db
             .prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM entries WHERE at_ms >= ?1 AND level >= ?2
-                 ORDER BY id DESC LIMIT ?3"
+                "SELECT {COLUMNS} FROM entries WHERE at_ms >= ?1 AND level >= ?2 AND id < ?3
+                 ORDER BY id DESC LIMIT ?4"
             ))?
             .query_map(
                 params![
                     integer(query.since_ms.unwrap_or(0)),
                     query.level.map_or(0, rank),
+                    query.before_id.unwrap_or(i64::MAX),
                     fetch
                 ],
                 entry,
@@ -206,9 +208,15 @@ impl Store {
 
     pub(super) fn prune(&self, keep: i64) -> Result<()> {
         for level in [LogLevel::Info, LogLevel::Change, LogLevel::Destructive] {
+            // Every writer's newest entry comes first, then every writer's
+            // second newest, and so on, until `keep` are kept.
             self.db.execute(
-                "DELETE FROM entries WHERE level = ?1 AND id <= (SELECT id FROM entries
-                    WHERE level = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+                "DELETE FROM entries WHERE id IN (
+                    SELECT id FROM (
+                        SELECT id, ROW_NUMBER() OVER (
+                            PARTITION BY owner_id ORDER BY id DESC) AS place
+                        FROM entries WHERE level = ?1)
+                    ORDER BY place, id DESC LIMIT -1 OFFSET ?2)",
                 params![rank(level), keep],
             )?;
         }

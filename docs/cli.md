@@ -906,7 +906,7 @@ sheprd-machine-broker log prompt --computer me@server # agents on another one
 
 | Command | Result |
 | --- | --- |
-| `log [list]` | Entries, newest first. Add `--json` for scripts. |
+| `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
 | `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
 | `log finish ID` | Adds how it went. A result is final. |
 | `log prompt [--computer SSH_HOST]` | Prints a setup prompt. |
@@ -928,8 +928,9 @@ Any user of that computer who has the key can write entries.
 
 Known shapes of passwords and tokens are masked before an entry is stored. That
 is a safety net, not a guarantee, so the rule also asks agents to leave secrets
-out. The newest 10,000 entries of each level are kept in
-`machine-broker-agent-log.sqlite3` beside the access keys.
+out. Up to 10,000 entries of each level are kept in
+`machine-broker-agent-log.sqlite3` beside the access keys. When a level is full,
+whoever wrote the most of it loses their oldest entries first.
 
 <a id="sandboxes-on-linux"></a>
 
