@@ -888,8 +888,10 @@ after a rebuild. It has its own ID, so its permissions and saved keys, in
 from the installed app's.
 
 The app starts its broker without its own Screen Recording and Accessibility
-permissions. An installed copy also has macOS refuse a broker that Sheprd's own
-certificate did not sign, which needs macOS 14.4 or later. A development build has no certificate, so it runs
+permissions. An installed copy also refuses a broker that Sheprd's own
+certificate did not sign, and has macOS enforce that as the broker starts. This
+needs macOS 14.4 or later, and System Integrity Protection for macOS to enforce
+it. A development build has no certificate, so it runs
 whichever broker it was built with.
 
 ```sh

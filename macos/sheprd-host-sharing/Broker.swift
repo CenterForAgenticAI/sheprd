@@ -17,9 +17,7 @@ enum Broker {
     static let team = Result { try ownTeam() }
 
     /// A broker that will not act with this app's permissions and, given a
-    /// team, that macOS kills before its first instruction unless that team
-    /// signed it. Checking it once started is too late: another program could
-    /// have let it run by then, and have it turn into the real one.
+    /// team, that this team signed.
     static func process(_ executable: URL, _ arguments: [String], team: String?) throws -> Process {
         let process = Process()
         process.executableURL = executable
@@ -30,18 +28,51 @@ enum Broker {
         guard process.responds(to: NSSelectorFromString("setSpawnedProcessDisclaimed:"))
         else { throw BrokerRefused(reason: "This macOS cannot withhold this app's permissions from the broker.") }
         process.setValue(true, forKey: "spawnedProcessDisclaimed")
-        guard let team else { return process }
+        if let team {
+            try verify(executable, team: team)
+            try require(team, of: process)
+        }
+        return process
+    }
+
+    /// Refuses a file without the team's certificate, also on a Mac without
+    /// System Integrity Protection, which starts what `require` forbids.
+    static func verify(_ executable: URL, team: String) throws {
+        var file: SecStaticCode?
+        let all = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
+        guard SecStaticCodeCreateWithPath(executable as CFURL, [], &file) == errSecSuccess, let file,
+              SecStaticCodeCheckValidity(file, all, try requirement(signed(by: team) + " and identifier \"\(name)\"")) == errSecSuccess
+        else { throw BrokerRefused.unverified }
+    }
+
+    /// Has macOS kill it before its first instruction unless the team signed
+    /// it: the file may be another by the time it starts. Checking it once
+    /// started is too late, as another program could have let it run by then,
+    /// and have it turn into the real one.
+    static func require(_ team: String, of process: Process) throws {
         guard #available(macOS 14.4, *) else { throw BrokerRefused(reason: "Update to macOS 14.4 or later to share this Mac.") }
         process.launchRequirement = try .allOf {
             TeamIdentifier(team)
-            SigningIdentifier("sheprd-machine-broker")
+            SigningIdentifier(name)
         }
-        return process
     }
 
     /// Whether macOS killed it, as it does one the team did not sign.
     static func refused(_ ended: Process) -> Bool {
         ended.terminationReason == .uncaughtSignal && ended.terminationStatus == SIGKILL
+    }
+
+    private static let name = "sheprd-machine-broker"
+
+    private static func signed(by team: String) -> String {
+        "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
+    private static func requirement(_ words: String) throws -> SecRequirement {
+        var parsed: SecRequirement?
+        guard SecRequirementCreateWithString(words as CFString, [], &parsed) == errSecSuccess, let parsed
+        else { throw BrokerRefused.unverified }
+        return parsed
     }
 
     private static func ownTeam() throws -> String? {
@@ -59,12 +90,9 @@ enum Broker {
         if let team {
             guard !team.isEmpty, team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) })
             else { throw BrokerRefused.unverified }
-            words = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+            words = signed(by: team)
         }
-        var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(words as CFString, [], &requirement) == errSecSuccess, let requirement,
-              SecCodeCheckValidity(code, [], requirement) == errSecSuccess
-        else { throw BrokerRefused.unverified }
+        guard SecCodeCheckValidity(code, [], try requirement(words)) == errSecSuccess else { throw BrokerRefused.unverified }
         return team
     }
 }

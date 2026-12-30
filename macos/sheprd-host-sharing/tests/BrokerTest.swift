@@ -41,22 +41,15 @@ func responsible(for process: pid_t) -> pid_t {
 
     /// Whether System Integrity Protection is off, as in some CI virtual Macs.
     static func unprotected() throws -> Bool {
-        let output = Pipe()
-        let status = Process()
-        status.executableURL = URL(fileURLWithPath: "/usr/bin/csrutil")
-        status.arguments = ["status"]
-        status.standardOutput = output
-        try status.run()
-        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        status.waitUntilExit()
+        let text = try finish("/usr/bin/csrutil", ["status"])
         print(text, terminator: "")
         return text.contains("status: disabled")
     }
 
     static func test() throws {
         setvbuf(stdout, nil, _IOLBF, 0)
-        let team = try Broker.team.get()
-        precondition(team == nil)
+        let own = try Broker.team.get()
+        precondition(own == nil)
         print("A build without a certificate knows it has none.")
 
         let parent = try Broker.process(me, ["answer"], team: nil)
@@ -67,31 +60,50 @@ func responsible(for process: pid_t) -> pid_t {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        // Someone else's program under the broker's name, signed with its ID.
+        // Someone else's program under the broker's name and the team's ID.
         let forged = folder.appendingPathComponent("sheprd-machine-broker")
         try FileManager.default.copyItem(at: me, to: forged)
-        let sign = Process()
-        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        sign.arguments = ["--force", "--sign", "-", "--identifier", "sheprd-machine-broker", forged.path]
-        sign.standardError = FileHandle.nullDevice
-        try sign.run()
-        sign.waitUntilExit()
-        precondition(sign.terminationStatus == 0)
-        for (team, runs) in [(nil, true), ("ABCDE12345", false)] as [(String?, Bool)] {
-            let made = folder.appendingPathComponent("made-\(runs)")
-            let child = try Broker.process(forged, ["touch", made.path], team: team)
-            try child.run()
-            child.waitUntilExit()
-            let ran = FileManager.default.fileExists(atPath: made.path)
-            // macOS does not hold programs to a launch requirement without it.
-            if !runs, ran, try unprotected() {
-                print("NOT CHECKED: this Mac has no System Integrity Protection to refuse a forged broker.")
-                return
-            }
-            let ended = "ran \(ran), reason \(child.terminationReason.rawValue), status \(child.terminationStatus)"
-            precondition(ran == runs, "Forged broker, team \(team ?? "none"): \(ended)")
-            precondition(Broker.refused(child) != runs, "Forged broker, team \(team ?? "none"): \(ended)")
+        let team = "ABCDE12345"
+        try finish("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", "sheprd-machine-broker",
+                                         "--team-identifier", team, forged.path])
+        do {
+            _ = try Broker.process(forged, [], team: team)
+            preconditionFailure("A forged broker was accepted")
+        } catch let refused as BrokerRefused {
+            precondition(refused.reason == BrokerRefused.unverified.reason)
         }
-        print("A program the team did not sign never runs.")
+        print("A program without the team's certificate is refused, whatever it claims.")
+
+        // One that replaced the broker after that. This one claims no team, as
+        // macOS never starts one that lies about it, with or without a rule.
+        try finish("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", "sheprd-machine-broker", forged.path])
+        let made = folder.appendingPathComponent("made")
+        let late = try Broker.process(forged, ["touch", made.path], team: nil)
+        try Broker.require(team, of: late)
+        try late.run()
+        late.waitUntilExit()
+        let ran = FileManager.default.fileExists(atPath: made.path)
+        // macOS does not hold programs to a launch requirement without it.
+        if ran, try unprotected() {
+            print("NOT CHECKED: this Mac has no System Integrity Protection to refuse a forged broker.")
+            return
+        }
+        let ended = "ran \(ran), reason \(late.terminationReason.rawValue), status \(late.terminationStatus)"
+        precondition(!ran && Broker.refused(late), "Forged broker: \(ended)")
+        print("macOS itself refuses one that replaced the broker.")
+    }
+
+    @discardableResult
+    static func finish(_ program: String, _ arguments: [String]) throws -> String {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: program)
+        process.arguments = arguments
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let said = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        precondition(process.terminationStatus == 0)
+        return String(decoding: said, as: UTF8.self)
     }
 }
