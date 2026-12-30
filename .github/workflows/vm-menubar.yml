@@ -71,7 +71,10 @@ jobs:
       github.event.pull_request.draft != true &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui')
     name: Build Sheprd VM.app (arm64)
-    runs-on: macos-15
+    # Members' PR builds run on our own Macs when CI_MACOS_RUNNER names them;
+    # main/dispatched release builds (signed and published) and fork/bot PRs
+    # stay on ephemeral hosted macos-15.
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) && vars.CI_MACOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -85,6 +88,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-self-hosted.sh
       - name: Compute build version
         id: meta
         env:
@@ -101,6 +108,7 @@ jobs:
           rustup show
           rustup target add "$TARGET"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: runner.environment != 'self-hosted'
         with:
           key: vm-menubar-${{ env.TARGET }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
