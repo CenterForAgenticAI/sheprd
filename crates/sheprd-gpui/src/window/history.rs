@@ -6,7 +6,7 @@
 pub(crate) mod describe;
 pub(crate) mod menu;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub(crate) mod trail;
 
 pub(crate) use describe::StopSummary;

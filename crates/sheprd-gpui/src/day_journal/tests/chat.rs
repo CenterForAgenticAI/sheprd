@@ -50,18 +50,22 @@ fn with_chat(view: &mut SheprdWindow) {
         .unwrap();
 }
 
-#[test]
-fn only_what_went_out_is_recorded() {
-    let mut chat = ChatPane::new(target());
-    let mut went = 0;
-    let recorded = chat_actions(|| {
-        // Unanswered commands fill the chat's queue, which then refuses.
-        while send_chat(&mut chat, ChatCommand::Cancel).is_ok() {
-            went += 1;
-        }
+#[gpui::test]
+fn only_what_went_out_is_recorded(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, _| {
+        with_chat(view);
+        let chat = view.chats.pane_mut("w0:p1").unwrap();
+        let mut went = 0;
+        let recorded = chat_actions(|| {
+            // Unanswered commands fill the chat's queue, which then refuses.
+            while send_chat(chat, ChatCommand::Cancel).is_ok() {
+                went += 1;
+            }
+        });
+        assert!(went > 0);
+        assert_eq!(recorded.len(), went);
     });
-    assert!(went > 0);
-    assert_eq!(recorded.len(), went);
 }
 
 #[gpui::test]

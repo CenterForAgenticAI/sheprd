@@ -3,25 +3,12 @@ use crate::{
     SheprdWindow,
     browser::{Location, Store},
     sidebar::ActivityPanel,
-    titlebar::tests::header_window,
+    window::history::tests::setup,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 fn look(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Look {
     cx.update(|window, cx| view.read(cx).day_look(window, cx))
-}
-
-fn setup(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
-    let (view, cx) = cx.add_window_view(header_window);
-    cx.update(|_, cx| {
-        if !cx.has_global::<Store>() {
-            cx.set_global(Store::default());
-        }
-        view.update(cx, |view, _| {
-            view.config.sidebar_style.activity_bar = true;
-        });
-    });
-    (view, cx)
 }
 
 #[gpui::test]
