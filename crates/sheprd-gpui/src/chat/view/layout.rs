@@ -170,6 +170,8 @@ pub(super) struct Row<'a> {
     pub(super) last: bool,
     /// Its line, when Sheprd sent it.
     pub(super) update: Option<&'a crate::chat::updates::UpdateLine>,
+    /// The entry's local clock time (e.g. `17:39`), when its turn records one.
+    pub(super) time: Option<String>,
     /// The agent's display name, as the program reports it.
     pub(super) agent: &'a str,
     /// The role the agent acted in when it said this.
@@ -218,6 +220,21 @@ impl Row<'_> {
     pub(super) fn user_name(&self) -> String {
         self.sender()
             .map_or_else(|| crate::i18n::fl!("chat-you"), Sender::name)
+    }
+
+    /// The prompt's clock time on the right of its speaker heading, styled
+    /// like an automatic update's time.
+    pub(super) fn time_label(&self, look: &Look<'_>) -> Option<Div> {
+        let id = self.entry.id.0;
+        let time = self.time.as_deref()?;
+        Some(
+            div()
+                .debug_selector(move || format!("chat-time-{id}"))
+                .flex_none()
+                .text_size(px((look.text - 1.).max(10.)))
+                .text_color(rgb(look.theme.subtext()))
+                .child(time.to_owned()),
+        )
     }
 }
 
@@ -369,6 +386,11 @@ pub(super) trait ChatLayout {
 
     /// Whether the person's own prompts sit on the right.
     fn prompts_right(&self) -> bool {
+        false
+    }
+
+    /// Whether [`Self::row`] shows a user prompt's clock time in its own header.
+    fn dates_prompts(&self) -> bool {
         false
     }
 

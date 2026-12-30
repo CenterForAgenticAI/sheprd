@@ -72,21 +72,36 @@ impl ChatLayout for Timeline {
             let color = color.or_else(|| role.map(|role| Badge::from(role).text(theme)));
             let agent = role.map(|_| {
                 div()
+                    .flex_none()
                     .font_weight(FontWeight::NORMAL)
                     .text_color(rgb(theme.muted))
                     .child(format!("\u{b7} {}", safe_text(row.agent, 80)))
             });
-            div()
+            let speaker_name = div()
                 .debug_selector(move || selector.clone())
+                .min_w_0()
                 .flex()
                 .gap(px(5.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .when_some(color, |name, color| name.text_color(rgb(color)))
                         .child(name),
                 )
-                .children(agent)
+                .children(agent);
+            let time = (this_side == Side::User)
+                .then(|| row.time_label(look))
+                .flatten();
+            div()
+                .min_h(px(GUTTER))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
+                .child(speaker_name)
+                .when_some(time, |row, time| row.child(div().flex_1()).child(time))
         });
         look.column(
             div()
@@ -113,6 +128,10 @@ impl ChatLayout for Timeline {
     }
 
     fn places_updates(&self) -> bool {
+        true
+    }
+
+    fn dates_prompts(&self) -> bool {
         true
     }
 
