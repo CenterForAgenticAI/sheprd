@@ -33,6 +33,7 @@ pub(super) fn target(id: &str) -> Target {
 
 fn hold(view: &mut SheprdWindow, pane: &str, transcript: Transcript) {
     let chat = view.chats.pane_mut(pane).unwrap();
+    chat.connected_for_test(pane != PARENT);
     chat.session.receive(super::welcome()).unwrap();
     chat.session
         .receive(ServerMessage::Snapshot {
@@ -47,6 +48,21 @@ fn idle() -> Transcript {
     transcript.status = Status::Idle;
     transcript.entries = vec![super::agent(1, "Done.")];
     transcript
+}
+
+/// A background shell that still runs.
+fn shell() -> Activity {
+    Activity {
+        call_id: "shell".into(),
+        detail: None,
+        finished_ms: None,
+        hidden_steps: Vec::new(),
+        kind: ActivityKind::Shell,
+        label: "npm run dev".into(),
+        started_ms: 1,
+        state: ActivityState::Running,
+        stoppable: false,
+    }
 }
 
 /// A parent, a chat of its that asks, a quiet one, and a stranger.
@@ -343,17 +359,7 @@ fn only_a_chat_with_nothing_left_folds_away(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| {
         let quiet = view.chats.pane("quiet").unwrap();
         let mut transcript = quiet.session.transcript().clone();
-        transcript.activities = vec![Activity {
-            call_id: "shell".into(),
-            detail: None,
-            finished_ms: None,
-            hidden_steps: Vec::new(),
-            kind: ActivityKind::Shell,
-            label: "npm run dev".into(),
-            started_ms: 1,
-            state: ActivityState::Running,
-            stoppable: false,
-        }];
+        transcript.activities = vec![shell()];
         hold(view, "quiet", transcript);
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
         assert_eq!((member.standing, member.running), (Standing::Working, 1));
@@ -377,6 +383,7 @@ fn a_row_tells_the_time_only_while_its_chat_is_live(cx: &mut TestAppContext) {
         let ago = |minutes: u64| crate::chat::now_ms().saturating_sub(minutes * 60_000 + 30_000);
         let time = |view: &SheprdWindow, cx: &gpui::App| {
             SheprdWindow::board_time(&view.chat_member(view.chats.pane("quiet").unwrap(), cx))
+                .map(|text| text.replace(['\u{2068}', '\u{2069}'], ""))
         };
         let quiet = view.chats.pane("quiet").unwrap();
         let mut ended = quiet.session.transcript().clone();
@@ -402,6 +409,9 @@ fn a_row_tells_the_time_only_while_its_chat_is_live(cx: &mut TestAppContext) {
         hold(view, "quiet", running);
         assert_eq!(time(view, cx).as_deref(), Some("1h 15m"));
 
+        let quiet = view.chats.pane_mut("quiet").unwrap();
+        quiet.connected_for_test(false);
+        assert_eq!(time(view, cx), None, "nothing keeps the time current");
         let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
         let mut agent = snapshot.agents[0].clone();
         agent.pane_id = "quiet".into();
@@ -413,18 +423,59 @@ fn a_row_tells_the_time_only_while_its_chat_is_live(cx: &mut TestAppContext) {
     });
 }
 
+/// Merged work does not hide what still runs, while a chat to merge or send
+/// back keeps its place and its buttons and only says how much does.
+#[gpui::test]
+fn work_left_running_outlasts_a_merge_but_not_the_buttons(cx: &mut TestAppContext) {
+    const URL: &str = "https://github.com/acme/ledger/pull/418";
+    let (view, _peer, cx) = family(cx);
+    view.update(cx, |view, cx| {
+        let creator = view.chats.pane(PARENT).unwrap().chat_target.clone();
+        let mut transcript = tested(creator, URL);
+        transcript.activities = vec![shell()];
+        hold(view, "quiet", transcript.clone());
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.running), (Standing::Ready, 1));
+        let time = SheprdWindow::board_time(&member).unwrap();
+        assert!(time.contains("running"), "{time}");
+
+        transcript.pull_requests[0]
+            .actions
+            .push(PullRequestAction::Merged);
+        hold(view, "quiet", transcript.clone());
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.running), (Standing::Working, 1));
+
+        transcript.activities.clear();
+        hold(view, "quiet", transcript);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!(member.standing, Standing::Merged);
+    });
+}
+
 /// A chat set aside keeps the transcript it had: the daemon knows better.
 #[gpui::test]
 fn a_chat_without_a_connection_stands_as_the_daemon_says(cx: &mut TestAppContext) {
     let (view, _peer, cx) = family(cx);
     view.update(cx, |view, cx| {
         let quiet = view.chats.pane("quiet").unwrap();
-        assert!(!quiet.attached());
         let mut transcript = quiet.session.transcript().clone();
+        transcript.activities = vec![shell()];
+        hold(view, "quiet", transcript.clone());
+        let quiet = view.chats.pane_mut("quiet").unwrap();
+        quiet.connected_for_test(false);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.running), (Standing::Done, 0));
+        assert!(!member.known, "neither the chat nor the daemon says");
+
         transcript.status = Status::Working;
         hold(view, "quiet", transcript);
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
         assert_eq!((member.standing, member.live), (Standing::Working, true));
+        let quiet = view.chats.pane_mut("quiet").unwrap();
+        quiet.connected_for_test(false);
+        let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
+        assert_eq!((member.standing, member.known), (Standing::Working, false));
 
         let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
         let mut agent = snapshot.agents[0].clone();
@@ -433,6 +484,19 @@ fn a_chat_without_a_connection_stands_as_the_daemon_says(cx: &mut TestAppContext
         snapshot.agents.push(agent);
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
         assert_eq!((member.standing, member.live), (Standing::Done, false));
+        assert!(member.known);
+
+        // A detached blocked chat does not show a stale permission's buttons.
+        let chat = view.chats.pane_mut("asks").unwrap();
+        chat.connected_for_test(false);
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let mut asks = snapshot.agents[0].clone();
+        asks.pane_id = "asks".into();
+        asks.agent_status = AgentStatus::Blocked;
+        snapshot.agents.push(asks);
+        let member = view.chat_member(view.chats.pane("asks").unwrap(), cx);
+        assert_eq!((member.standing, member.live), (Standing::Asks, false));
+        assert!(member.request.is_none());
     });
 }
 

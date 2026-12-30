@@ -68,8 +68,15 @@ fn the_daemon_outweighs_a_transcript_that_stopped() {
         message: String::new(),
         restarts: false,
     });
+    let exited = transcript(Status::Exited {
+        message: String::new(),
+        restarts: false,
+    });
     let reported = Standing::reported;
     assert_eq!(reported(AgentStatus::Done, &working, false), None);
+    assert_eq!(reported(AgentStatus::Done, &failed, false), None);
+    assert_eq!(reported(AgentStatus::Idle, &failed, false), None);
+    assert_eq!(reported(AgentStatus::Done, &exited, false), None);
     assert_eq!(
         reported(AgentStatus::Idle, &working, true),
         Some(Standing::Merged)
@@ -78,6 +85,8 @@ fn the_daemon_outweighs_a_transcript_that_stopped() {
         (AgentStatus::Working, &idle, Standing::Working),
         (AgentStatus::Blocked, &idle, Standing::Asks),
         (AgentStatus::Blocked, &failed, Standing::Failed),
+        (AgentStatus::Blocked, &exited, Standing::Asks),
+        (AgentStatus::Idle, &exited, Standing::Failed),
         (AgentStatus::Unknown, &working, Standing::Working),
     ] {
         assert_eq!(reported(status, transcript, false), Some(standing));

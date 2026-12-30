@@ -186,7 +186,15 @@ impl SheprdWindow {
     /// The sidebar's mark for `member`, or `None` when it rests.
     pub(super) fn chat_standing_mark(&self, member: &Member<'_>, cx: &App) -> Option<Div> {
         let mark = (member.running > 0).then_some(ChatMark::Background);
-        live_status(member.standing).map(|status| self.chat_status_mark_as(status, mark, cx))
+        // Nothing says that it still moves.
+        let status = |status| {
+            if member.known {
+                status
+            } else {
+                AgentStatus::Unknown
+            }
+        };
+        live_status(member.standing).map(|live| self.chat_status_mark_as(status(live), mark, cx))
     }
 
     /// The strip, unless the Board is in front beside it, saying the same.

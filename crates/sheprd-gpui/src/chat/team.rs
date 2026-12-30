@@ -73,14 +73,19 @@ impl Standing {
     /// `transcript` stopped at some point, and the daemon still says `status`.
     fn reported(status: AgentStatus, transcript: &Transcript, merged: bool) -> Option<Self> {
         let known = Self::unchecked(transcript, merged);
+        let failed = matches!(transcript.status, Status::Failed { .. });
         match status {
             AgentStatus::Working => Some(Self::Working),
             // The daemon calls a failed chat blocked as well.
             AgentStatus::Blocked => known
-                .filter(|known| *known == Self::Failed)
+                .filter(|known| *known == Self::Failed && failed)
                 .or(Some(Self::Asks)),
-            AgentStatus::Done | AgentStatus::Idle => match known {
+            AgentStatus::Done => merged.then_some(Self::Merged),
+            AgentStatus::Idle => match known {
                 Some(Self::Asks | Self::Working) => merged.then_some(Self::Merged),
+                // A failed chat reports blocked, so idle means it recovered;
+                // an exited one still reports idle.
+                Some(Self::Failed) if failed => merged.then_some(Self::Merged),
                 known => known,
             },
             AgentStatus::Unknown => known,
@@ -118,6 +123,9 @@ pub(crate) struct Member<'a> {
     pub(crate) chat: &'a ChatPane,
     /// What it runs now, while it works.
     pub(crate) doing: Option<String>,
+    /// Whether `standing` is current, from its own connection or else the
+    /// daemon, rather than where it stood when both were lost.
+    pub(crate) known: bool,
     /// Whether its transcript is up to date, so the times in it count.
     pub(crate) live: bool,
     /// Whether `pull` is its own checkout's, the only one its checks speak
@@ -127,7 +135,7 @@ pub(crate) struct Member<'a> {
     pub(crate) proof: Proof,
     pub(crate) pull: Option<PullRequest>,
     pub(crate) request: Option<Request>,
-    /// How much it left running past its turn, when only that is at work.
+    /// How much it left running past its turn, unless it failed or asks.
     pub(crate) running: usize,
     pub(crate) standing: Standing,
     pub(crate) title: String,
@@ -273,9 +281,8 @@ impl SheprdWindow {
         let merged = pull
             .as_ref()
             .is_some_and(|pull| self.chat_pull_merged(chat, pull));
-        let reported = (!chat.attached())
-            .then(|| self.chat_reported_status(chat))
-            .flatten();
+        let live = chat.attached();
+        let reported = (!live).then(|| self.chat_reported_status(chat)).flatten();
         let unchecked = match reported {
             Some(status) => Standing::reported(status, transcript, merged),
             None => Standing::unchecked(transcript, merged),
@@ -286,12 +293,14 @@ impl SheprdWindow {
             None | Some(Standing::Failed) => chat.proof(),
             Some(_) => Proof::default(),
         };
-        let live = reported.is_none();
         let mut standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
         let mut running = 0;
-        if live && standing == Standing::Done {
+        let rests = matches!(standing, Standing::Ready | Standing::NotReady);
+        if live && (rests || standing.is_over()) {
             running = transcript.still_running();
-            if running > 0 {
+            // One to merge or send back stays with its buttons: that work
+            // may be a server that never ends.
+            if running > 0 && standing.is_over() {
                 standing = Standing::Working;
             }
         }
@@ -303,11 +312,12 @@ impl SheprdWindow {
         Member {
             chat,
             doing,
+            known: live || reported.is_some(),
             live,
             own_pull,
             proof,
             pull,
-            request: (standing == Standing::Asks)
+            request: (live && standing == Standing::Asks)
                 .then(|| Request::of(chat))
                 .flatten(),
             running,
