@@ -62,12 +62,27 @@ impl DesktopAlertKind {
     }
 }
 
+/// Maximum delayed chat alerts buffered awaiting `delay_seconds`.
+const MAX_DELAYED_CHAT: usize = 32;
+
+/// One chat alert held for the configured `delay_seconds` before re-checking
+/// whether it still applies (still pending / not muted / not focused).
+#[derive(Clone, Debug)]
+pub(crate) struct DelayedChatAlert {
+    pub(crate) ready_at: Instant,
+    pub(crate) alert: DesktopAlert,
+    pub(crate) chat_key: String,
+    pub(crate) target: Box<crate::chat::Target>,
+    /// For `Question` alerts, the exact permission id that must still be pending.
+    pub(crate) permission_id: Option<sheprd_chat_protocol::PermissionId>,
+}
+
 /// Where clicking a desktop alert navigates.
 #[derive(Clone, Debug)]
 pub(crate) enum DesktopAlertTarget {
     Chat {
         chat_key: String,
-        target: crate::chat::Target,
+        target: Box<crate::chat::Target>,
     },
     CoreTerminal {
         host: crate::core_terminals::Host,
@@ -171,6 +186,7 @@ pub(crate) struct DesktopHistoryEntry {
 pub(crate) struct DesktopAlerts {
     active: VecDeque<DesktopAlert>,
     history: VecDeque<DesktopHistoryEntry>,
+    delayed_chat: VecDeque<DelayedChatAlert>,
     hovered: Option<u64>,
     next_id: u64,
     revision: u64,
@@ -182,17 +198,43 @@ pub(crate) struct DesktopAlerts {
 impl Global for DesktopAlerts {}
 
 impl DesktopAlerts {
+    /// Allocates a strictly unique nonzero alert ID (1, 2, 3, ...).
     pub(crate) fn alloc_id(&mut self) -> u64 {
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        id
+        self.next_id = self.next_id.saturating_add(1).max(1);
+        self.next_id
+    }
+
+    /// Buffers a chat alert until `ready_at`, replacing any older delayed
+    /// alert with the same tag.
+    pub(crate) fn delay_chat(&mut self, delayed: DelayedChatAlert) {
+        self.delayed_chat
+            .retain(|old| old.alert.tag != delayed.alert.tag);
+        if self.delayed_chat.len() >= MAX_DELAYED_CHAT {
+            self.delayed_chat.pop_front();
+        }
+        self.delayed_chat.push_back(delayed);
+    }
+
+    /// Removes and returns all delayed chat alerts whose `ready_at <= now`.
+    pub(crate) fn take_due_chat(&mut self, now: Instant) -> Vec<DelayedChatAlert> {
+        let mut due = Vec::new();
+        let mut remaining = VecDeque::with_capacity(self.delayed_chat.len());
+        while let Some(item) = self.delayed_chat.pop_front() {
+            if item.ready_at <= now {
+                due.push(item);
+            } else {
+                remaining.push_back(item);
+            }
+        }
+        self.delayed_chat = remaining;
+        due
     }
 
     /// Shows `alert` in the in-app stack, replacing any existing card with the
     /// same `tag` in place so repeated updates for one chat stay tidy.
     pub(crate) fn push_active(&mut self, mut alert: DesktopAlert, now: Instant) {
         if alert.id == 0 {
-            alert.id = self.alloc_id().max(1);
+            alert.id = self.alloc_id();
         }
         alert.expires_at = now + alert.kind.lifetime();
         alert.paused_remaining = None;
@@ -265,7 +307,7 @@ impl DesktopAlerts {
     }
 
     pub(crate) fn dismiss_tag(&mut self, tag: &str) -> bool {
-        let before = self.active.len();
+        let before_active = self.active.len();
         let hovered = self.hovered;
         self.active.retain(|alert| {
             let keep = alert.tag != tag;
@@ -274,7 +316,10 @@ impl DesktopAlerts {
             }
             keep
         });
-        let removed = self.active.len() != before;
+        let before_delayed = self.delayed_chat.len();
+        self.delayed_chat.retain(|item| item.alert.tag != tag);
+        let removed =
+            self.active.len() != before_active || self.delayed_chat.len() != before_delayed;
         if removed {
             self.revision = self.revision.saturating_add(1);
         }
@@ -282,11 +327,12 @@ impl DesktopAlerts {
     }
 
     pub(crate) fn clear_all(&mut self) {
-        if self.active.is_empty() && self.history.is_empty() {
+        if self.active.is_empty() && self.history.is_empty() && self.delayed_chat.is_empty() {
             return;
         }
         self.active.clear();
         self.history.clear();
+        self.delayed_chat.clear();
         self.hovered = None;
         for heard in self.remote_heard.values_mut() {
             heard.forget_posts();
@@ -349,4 +395,5 @@ impl DesktopAlerts {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;

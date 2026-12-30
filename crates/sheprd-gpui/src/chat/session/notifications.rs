@@ -43,8 +43,15 @@ impl Tracker {
     /// Evaluates one live `change` against the transcript `before` applying it.
     pub(super) fn observe(&mut self, agent: &str, before: &Transcript, change: &Change) {
         let pr = self.turn_pull.step(change);
+        let fallback;
+        let agent = if agent.is_empty() {
+            fallback = crate::i18n::fl!("core-notifications-agent");
+            fallback.as_str()
+        } else {
+            agent
+        };
         let chat = Chat {
-            agent: if agent.is_empty() { "Agent" } else { agent },
+            agent,
             pane: &self.context.pane,
             title: &self.context.title,
             workspace: &self.context.workspace,

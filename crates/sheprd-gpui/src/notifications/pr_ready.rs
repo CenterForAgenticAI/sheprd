@@ -115,7 +115,7 @@ impl SheprdWindow {
                     continue;
                 };
                 let workspace_id = url_to_workspace.get(&url).cloned();
-                let id = cx.default_global::<DesktopAlerts>().alloc_id().max(1);
+                let id = cx.default_global::<DesktopAlerts>().alloc_id();
                 pending.push(DesktopAlert {
                     id,
                     tag: format!("pr:{url}"),

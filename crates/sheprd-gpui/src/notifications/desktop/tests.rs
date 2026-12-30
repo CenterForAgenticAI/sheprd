@@ -335,3 +335,117 @@ fn live_session_changes_emit_pr_watch_permission_clear_error_and_wizz() {
     assert_eq!(notes[0].kind, Kind::Error);
     assert_eq!(session.transcript().status, Status::Starting);
 }
+
+#[test]
+fn alloc_id_returns_strictly_unique_nonzero_ids() {
+    let mut store = DesktopAlerts::default();
+    let a = store.alloc_id();
+    let b = store.alloc_id();
+    let c = store.alloc_id();
+    assert_eq!((a, b, c), (1, 2, 3));
+}
+
+#[test]
+fn delay_chat_holds_replaces_cancels_on_dismiss_and_releases_when_due() {
+    let mut store = DesktopAlerts::default();
+    let start = Instant::now();
+    let target = Box::new(crate::chat::Target {
+        endpoint: sheprd_chat_protocol::EndpointId::random(),
+        existing: None,
+        pane_id: "pane-1".into(),
+        route: crate::chat::Route::Local,
+        surface: crate::chat::Surface::Herdr,
+    });
+    store.delay_chat(DelayedChatAlert {
+        ready_at: start + Duration::from_secs(3),
+        alert: sample_alert(
+            "chat:local:pane-1",
+            DesktopAlertKind::Question,
+            "First",
+            start,
+        ),
+        chat_key: "pane-1".into(),
+        target: target.clone(),
+        permission_id: Some(PermissionId(1)),
+    });
+    // Not due yet at t+2s.
+    assert!(
+        store
+            .take_due_chat(start + Duration::from_secs(2))
+            .is_empty()
+    );
+    // Dismissing the tag cancels the delayed alert before it fires.
+    assert!(store.dismiss_tag("chat:local:pane-1"));
+    assert!(
+        store
+            .take_due_chat(start + Duration::from_secs(5))
+            .is_empty()
+    );
+
+    // Queueing again and advancing past ready_at releases it.
+    store.delay_chat(DelayedChatAlert {
+        ready_at: start + Duration::from_secs(2),
+        alert: sample_alert(
+            "chat:local:pane-1",
+            DesktopAlertKind::Finished,
+            "Done",
+            start,
+        ),
+        chat_key: "pane-1".into(),
+        target,
+        permission_id: None,
+    });
+    let due = store.take_due_chat(start + Duration::from_secs(2));
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].alert.title, "Done");
+}
+
+#[test]
+fn request_for_permission_targets_exact_permission_when_multiple_are_pending() {
+    use crate::window::system_notifications::answers::Request;
+
+    let perm_a = Permission {
+        id: PermissionId(10),
+        title: "Read file".into(),
+        call_id: None,
+        options: vec![PermissionOption {
+            id: "allow-a".into(),
+            name: "Allow A".into(),
+            kind: PermissionKind::AllowOnce,
+        }],
+        question: None,
+        guest: None,
+    };
+    let perm_b = Permission {
+        id: PermissionId(20),
+        title: "Run deploy".into(),
+        call_id: None,
+        options: vec![PermissionOption {
+            id: "allow-b".into(),
+            name: "Allow B".into(),
+            kind: PermissionKind::AllowOnce,
+        }],
+        question: None,
+        guest: None,
+    };
+    let mut transcript = Transcript::default();
+    transcript.permissions.push(perm_a.clone());
+    transcript.permissions.push(perm_b.clone());
+    let target = crate::chat::Target {
+        endpoint: sheprd_chat_protocol::EndpointId::random(),
+        existing: None,
+        pane_id: "pane-1".into(),
+        route: crate::chat::Route::Local,
+        surface: crate::chat::Surface::Herdr,
+    };
+    let req = Request::for_permission(
+        "pane-1",
+        &target,
+        Some(Uuid::new_v4()),
+        &transcript,
+        &perm_b,
+    )
+    .unwrap();
+    assert_eq!(req.permission, PermissionId(20));
+    assert_eq!(req.answers[0].label, "Allow B");
+}

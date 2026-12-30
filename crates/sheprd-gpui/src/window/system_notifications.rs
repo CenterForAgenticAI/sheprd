@@ -64,6 +64,11 @@ struct Posted {
     /// The notification daemon's id, once its reply arrives.
     #[cfg(target_os = "linux")]
     bus_id: Option<u32>,
+    /// Dismissal epoch inherited across overlapping replacements for the same
+    /// tag, so an in-flight Linux reply updates an overlapping post while a
+    /// reply from before `dismiss_tag` still closes its late bus id.
+    #[cfg(target_os = "linux")]
+    dismiss_epoch: u64,
 }
 
 /// Where a click on a posted notification leads.
@@ -80,7 +85,7 @@ enum Target {
     /// The agent in a herdr-core terminal on this computer.
     Core(TerminalId),
     /// A unified desktop alert (local/remote chat, remote terminal, PR, automation).
-    Desktop(crate::notifications::desktop::DesktopAlertTarget),
+    Desktop(Box<crate::notifications::desktop::DesktopAlertTarget>),
 }
 
 #[derive(Default)]
@@ -100,6 +105,10 @@ pub(crate) struct Registry {
     /// answered after it is closed, and its id never reaches a newer post.
     #[cfg(target_os = "linux")]
     withdrawals: u64,
+    /// Counts single-tag [`dismiss_tag`] calls on Linux so an in-flight Notify
+    /// from before a dismiss closes even if the same tag is posted again.
+    #[cfg(target_os = "linux")]
+    dismissals: u64,
     /// What the shell offers, once known; until then GPUI posts.
     #[cfg(windows)]
     shell: Option<toast::Shell>,
@@ -123,10 +132,16 @@ impl Registry {
 
     fn record(&mut self, posted: Posted) {
         #[cfg(target_os = "linux")]
-        let posted = Posted {
-            // A replacement remains clickable while its Notify reply is pending.
-            bus_id: self.find(&posted.tag).and_then(|old| old.bus_id),
-            ..posted
+        let posted = {
+            let existing = self.find(&posted.tag);
+            let bus_id = existing.and_then(|old| old.bus_id);
+            let dismiss_epoch = existing.map_or(self.dismissals, |old| old.dismiss_epoch);
+            Posted {
+                // A replacement remains clickable while its Notify reply is pending.
+                bus_id,
+                dismiss_epoch,
+                ..posted
+            }
         };
         remember(&mut self.delivered, posted.tag.clone());
         self.posted.retain(|old| old.tag != posted.tag);
@@ -384,12 +399,14 @@ pub(crate) fn post_desktop_alert(
     cx.global_mut::<Registry>().record(Posted {
         tag,
         window: handle,
-        target: Target::Desktop(alert.target),
+        target: Target::Desktop(Box::new(alert.target)),
         request: alert.request,
         pr_url: alert.pr_url,
         at: now,
         #[cfg(target_os = "linux")]
         bus_id: None,
+        #[cfg(target_os = "linux")]
+        dismiss_epoch: 0,
     });
     deliver(notification, cx);
 }
@@ -403,6 +420,8 @@ pub(crate) fn dismiss_tag(tag: &str, cx: &mut App) {
     #[cfg(target_os = "linux")]
     let bus_id = {
         let registry = cx.global_mut::<Registry>();
+        registry.dismissals = registry.dismissals.wrapping_add(1);
+        registry.outbox.cancel_pending(tag);
         let id = registry.find(tag).and_then(|p| p.bus_id);
         registry.posted.retain(|p| p.tag != tag);
         registry.delivered.retain(|t| t != tag);
@@ -503,6 +522,17 @@ fn deliver(notification: SystemNotification, cx: &mut App) {
 impl SheprdWindow {
     /// Posts what the last tick made ready. Runs from the poll loop only.
     pub(crate) fn post_system_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Expire in-app desktop cards on the regular poll tick so cards never
+        // outlive their timer while the window is otherwise idle.
+        if cx
+            .try_global::<crate::notifications::desktop::DesktopAlerts>()
+            .is_some_and(|store| store.active_len() > 0)
+            && cx
+                .global_mut::<crate::notifications::desktop::DesktopAlerts>()
+                .tick(Instant::now())
+        {
+            cx.notify();
+        }
         self.poll_pr_ready_notifications(window, cx);
         let posts =
             crate::notifications::take_system(&mut self.endpoints, self.config.notifications);
@@ -569,6 +599,8 @@ impl SheprdWindow {
             at: now,
             #[cfg(target_os = "linux")]
             bus_id: None,
+            #[cfg(target_os = "linux")]
+            dismiss_epoch: 0,
         });
         deliver(notification, cx);
     }

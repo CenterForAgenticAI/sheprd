@@ -118,7 +118,7 @@ impl SheprdWindow {
             } else {
                 DesktopAlertKind::Automation
             };
-            let id = cx.default_global::<DesktopAlerts>().alloc_id().max(1);
+            let id = cx.default_global::<DesktopAlerts>().alloc_id();
             let alert = DesktopAlert {
                 id,
                 tag: format!("auto:{}:{}", notice.host, notice.title),

@@ -119,6 +119,8 @@ impl SheprdWindow {
             at: Instant::now(),
             #[cfg(target_os = "linux")]
             bus_id: None,
+            #[cfg(target_os = "linux")]
+            dismiss_epoch: 0,
         });
         deliver(notification, cx);
     }

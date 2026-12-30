@@ -59,6 +59,40 @@ pub(super) fn next_nonce() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+impl Request {
+    /// Builds answer buttons for a specific `permission` named by a live
+    /// notification, only when that exact permission is still pending on
+    /// `transcript` and the chat may be answered from outside.
+    pub(crate) fn for_permission(
+        chat: &str,
+        target: &ChatTarget,
+        epoch: Option<Uuid>,
+        transcript: &Transcript,
+        permission: &Permission,
+    ) -> Option<Self> {
+        if transcript.read_only || permission.guest.is_some() {
+            return None;
+        }
+        let epoch = epoch?;
+        let live = transcript
+            .permissions
+            .iter()
+            .find(|pending| pending.id == permission.id)?;
+        if live.guest.is_some() {
+            return None;
+        }
+        let answers = answers(live);
+        (!answers.is_empty()).then(|| Self {
+            nonce: next_nonce(),
+            chat: chat.to_owned(),
+            target: target.clone(),
+            epoch,
+            permission: live.id,
+            answers,
+        })
+    }
+}
+
 /// What a waiting chat asks of the user, for the notification's text and
 /// buttons.
 pub(crate) struct Pending {

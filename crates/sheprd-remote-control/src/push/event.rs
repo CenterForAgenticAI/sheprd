@@ -16,7 +16,7 @@ impl EventId {
     }
 
     /// A fixed id, for fixtures the phone's tests read.
-    #[cfg(test)]
+    #[cfg(all(feature = "server", test))]
     pub(crate) fn fixed(id: &str) -> Self {
         Self(id.to_owned())
     }

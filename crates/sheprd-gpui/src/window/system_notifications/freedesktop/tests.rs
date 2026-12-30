@@ -17,6 +17,7 @@ pub(super) fn posted(tag: &str) -> Posted {
         pr_url: None,
         at: Instant::now(),
         bus_id: None,
+        dismiss_epoch: 0,
     }
 }
 

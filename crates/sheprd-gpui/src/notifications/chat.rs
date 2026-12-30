@@ -10,18 +10,29 @@ use crate::{
     i18n::fl,
     icons::AgentIcon,
     notifications::{
-        desktop::{DesktopAlert, DesktopAlertKind, DesktopAlertTarget, DesktopAlerts},
+        desktop::{
+            DelayedChatAlert, DesktopAlert, DesktopAlertKind, DesktopAlertTarget, DesktopAlerts,
+        },
         safe_text,
     },
     window::{
         main_window::MainWindow,
-        system_notifications::{self, answers::Pending},
+        system_notifications::{self, answers::Request as AnswerRequest},
     },
 };
 use gpui::{App, Context, Window};
-use sheprd_chat_protocol::{Command, PullRequest};
+use sheprd_chat_protocol::{Command, PullRequest, Status};
 use sheprd_remote_control::push::{Kind, Notification};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+/// One chat pane's drained notifications plus metadata captured before mutating window state.
+struct DrainedChat {
+    key: String,
+    target: crate::chat::Target,
+    agent_name: String,
+    epoch: Option<uuid::Uuid>,
+    notes: Vec<Notification>,
+}
 
 /// Stable tag for one chat pane across windows, scoped by route + pane id.
 pub(crate) fn chat_tag(target: &crate::chat::Target) -> String {
@@ -234,45 +245,53 @@ impl SheprdWindow {
             .is_some_and(|pane| pane.session.live())
     }
 
-    /// Drains live chat notification decisions across every local and remote
-    /// chat pane and routes them through the unified desktop alert pipeline.
-    pub(crate) fn process_chat_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let shortcuts = crate::text_shortcuts::Store::current(cx);
-        let active_window = window.is_window_active();
-        let focused_pane = self
+    /// Whether `key` is actively visible and focused on screen in this window.
+    fn chat_is_in_front(&self, key: &str, window: &Window, cx: &App) -> bool {
+        if !window.is_window_active() {
+            return false;
+        }
+        let on_screen = self.on_screen_chat_panes(cx);
+        if !on_screen.iter().any(|pane| pane == key) {
+            return false;
+        }
+        let focused = self
             .focused_core_key(window, cx)
             .or_else(|| self.live.snapshot.as_ref()?.focused_pane_id.clone());
-        let mut drained: Vec<(
-            String,
-            crate::chat::Target,
-            String,
-            Option<Pending>,
-            Vec<Notification>,
-        )> = Vec::new();
+        focused.as_deref() == Some(key)
+    }
+
+    /// Drains live chat notification decisions across every local and remote
+    /// chat pane, holds ordinary alerts for `delay_seconds`, and flushes due
+    /// alerts through the unified desktop alert pipeline.
+    pub(crate) fn process_chat_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let shortcuts = crate::text_shortcuts::Store::current(cx);
+        let mut drained: Vec<DrainedChat> = Vec::new();
         for pane in self.chats.all_panes_mut() {
             let notes = pane.session.take_notifications();
             if notes.is_empty() {
                 continue;
             }
-            let key = pane.target.pane_id.clone();
-            let target = pane.target.clone();
-            let agent = pane.session.agent().to_owned();
-            let pending = Pending::of(
-                &key,
-                &target,
-                pane.session.since().map(|c| c.epoch),
-                pane.session.transcript(),
-            );
-            drained.push((key, target, agent, pending, notes));
-        }
-        if drained.is_empty() {
-            return;
+            drained.push(DrainedChat {
+                key: pane.target.pane_id.clone(),
+                target: pane.target.clone(),
+                agent_name: pane.session.agent().to_owned(),
+                epoch: pane.session.since().map(|c| c.epoch),
+                notes,
+            });
         }
         let now = Instant::now();
-        for (key, target, agent_name, pending, notes) in drained {
+        let delay = Duration::from_secs(self.config.notifications.delay_seconds);
+        for item in drained {
+            let DrainedChat {
+                key,
+                target,
+                agent_name,
+                epoch,
+                notes,
+            } = item;
             let tag = chat_tag(&target);
             let silenced = self.chat_is_silenced(&key, &target, cx);
-            let in_front = active_window && focused_pane.as_deref() == Some(key.as_str());
+            let in_front = self.chat_is_in_front(&key, window, cx);
             let host_label = self.host_label_for_route(&target.route);
             let agent_icon = {
                 let icon = AgentIcon::from_identity(Some(&agent_name.to_ascii_lowercase()));
@@ -305,8 +324,8 @@ impl SheprdWindow {
                 {
                     continue;
                 }
-                // Suppress when the user is actively looking at this exact chat,
-                // unless the agent explicitly called `::wizz`.
+                // Suppress when the user is actively looking at this exact
+                // visible chat, unless the agent explicitly called `::wizz`.
                 if in_front && !note.wizz {
                     continue;
                 }
@@ -337,13 +356,25 @@ impl SheprdWindow {
                     DesktopAlertKind::PrReady => Some(fl!("notifications-category-pr-ready")),
                     _ => pr_pill(None, note.pr.as_deref()),
                 };
+                // Build approval buttons strictly for the exact permission this
+                // notification describes (never an unrelated earlier permission).
+                let permission_id = note.permission.as_ref().map(|p| p.id);
                 let request = if kind == DesktopAlertKind::Question {
-                    pending.as_ref().and_then(|p| p.request.clone())
+                    note.permission.as_ref().and_then(|permission| {
+                        let pane = self.chats.pane(&key)?;
+                        AnswerRequest::for_permission(
+                            &key,
+                            &target,
+                            epoch,
+                            pane.session.transcript(),
+                            permission,
+                        )
+                    })
                 } else {
                     None
                 };
                 let next_step = note.next.first().cloned();
-                let id = cx.default_global::<DesktopAlerts>().alloc_id().max(1);
+                let id = cx.default_global::<DesktopAlerts>().alloc_id();
                 let digest_line = digest_line
                     .map(|d| safe_text(&d, 160))
                     .filter(|d| !d.trim().is_empty());
@@ -363,7 +394,7 @@ impl SheprdWindow {
                     wizz: note.wizz,
                     target: DesktopAlertTarget::Chat {
                         chat_key: key.clone(),
-                        target: target.clone(),
+                        target: Box::new(target.clone()),
                     },
                     request,
                     pr_url: note.pr.clone(),
@@ -372,8 +403,59 @@ impl SheprdWindow {
                     expires_at: now + kind.lifetime(),
                     paused_remaining: None,
                 };
-                self.dispatch_desktop_alert(alert, window, cx);
+                if delay > Duration::ZERO && !note.wizz {
+                    cx.default_global::<DesktopAlerts>()
+                        .delay_chat(DelayedChatAlert {
+                            ready_at: now + delay,
+                            alert,
+                            chat_key: key.clone(),
+                            target: Box::new(target.clone()),
+                            permission_id,
+                        });
+                } else {
+                    self.dispatch_desktop_alert(alert, window, cx);
+                }
             }
+        }
+        self.flush_delayed_chat_notifications(now, window, cx);
+    }
+
+    /// Dispatches any delayed chat alerts whose `delay_seconds` elapsed,
+    /// re-checking mutes, on-screen focus, pending permission, and turn state.
+    fn flush_delayed_chat_notifications(
+        &mut self,
+        now: Instant,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let due = if cx.has_global::<DesktopAlerts>() {
+            cx.global_mut::<DesktopAlerts>().take_due_chat(now)
+        } else {
+            return;
+        };
+        for item in due {
+            if self.chat_is_silenced(&item.chat_key, &item.target, cx) {
+                continue;
+            }
+            if self.chat_is_in_front(&item.chat_key, window, cx) && !item.alert.wizz {
+                continue;
+            }
+            if let Some(pane) = self.chats.pane(&item.chat_key) {
+                let transcript = pane.session.transcript();
+                if let Some(perm_id) = item.permission_id
+                    && !transcript.permissions.iter().any(|p| p.id == perm_id)
+                {
+                    continue;
+                }
+                if matches!(
+                    item.alert.kind,
+                    DesktopAlertKind::Finished | DesktopAlertKind::PrWatch
+                ) && transcript.status == Status::Working
+                {
+                    continue;
+                }
+            }
+            self.dispatch_desktop_alert(item.alert, window, cx);
         }
     }
 
@@ -557,7 +639,7 @@ impl SheprdWindow {
     ) {
         if let DesktopAlertTarget::Chat { chat_key, target } = target
             && let Some(pane) = self.chats.pane_mut(chat_key)
-            && pane.target == *target
+            && pane.target == **target
             && let Some(inbox) = pane.session.transcript().inbox
         {
             let _ = pane.send(Command::Inbox {

@@ -78,6 +78,8 @@ impl SheprdWindow {
     /// Hears what changed in the latest list of the window's terminals.
     /// Call when the list changed.
     pub(super) fn hear_core_agents(&mut self, cx: &mut Context<Self>) {
+        // Always hear remote hosts even if the local core has not reported yet.
+        self.hear_remote_core_agents(cx);
         let Some(read) = self.core_terminals.infos.read_at() else {
             return;
         };
@@ -113,7 +115,6 @@ impl SheprdWindow {
         crate::window::system_notifications::hold_posting(cx);
         // A click on the daemon's notification may wait for this list.
         cx.defer(crate::window::system_notifications::open_waiting_click);
-        self.hear_remote_core_agents(cx);
     }
 
     /// Hears status transitions for agents in remote hosts' `herdr-core` tabs.
@@ -208,6 +209,11 @@ impl SheprdWindow {
     /// `core_terminals.shown` is current. A window that lost the core
     /// counts, shows, and plays nothing, as what it last heard is stale.
     pub(super) fn tell_core_agents(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.tell_local_core_agents(window, cx);
+        self.tell_remote_core_agents(window, cx);
+    }
+
+    fn tell_local_core_agents(&mut self, window: &Window, cx: &mut Context<Self>) {
         let id = window.window_handle().window_id();
         let connected = self.core_terminals.hub.backend().is_some();
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -291,7 +297,6 @@ impl SheprdWindow {
                 }
             }
         }
-        self.tell_remote_core_agents(window, cx);
     }
 
     /// Plays sound and dispatches desktop notifications for plain-terminal
@@ -424,7 +429,7 @@ impl SheprdWindow {
             .collect::<Vec<_>>()
             .join(" · ");
         let host_label = self.host_label_for_host(host);
-        let id = cx.default_global::<DesktopAlerts>().alloc_id().max(1);
+        let id = cx.default_global::<DesktopAlerts>().alloc_id();
         let now = Instant::now();
         DesktopAlert {
             id,
