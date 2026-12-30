@@ -321,6 +321,11 @@ impl SheprdWindow {
         let post_delay = Duration::from_secs(self.config.notifications.delay_seconds);
         let mut to_post: Vec<(super::Host, TerminalId, News)> = Vec::new();
         for host in hosts {
+            // Only windows connected to `host` serve its alerts; another window
+            // without a connection to `host` must never cancel shared queues.
+            if !self.core_terminals.answers(&host) {
+                continue;
+            }
             let page = self.core_terminals.shown.as_ref().map(|(tab, _)| {
                 self.core_terminals
                     .tabs
@@ -341,10 +346,9 @@ impl SheprdWindow {
                 }
                 heard.waiting().cloned().collect()
             };
-            let connected = self.core_terminals.answers(&host);
             let muted: HashSet<TerminalId> = waiting
                 .into_iter()
-                .filter(|terminal| !connected || self.core_terminal_silenced(&host, terminal, cx))
+                .filter(|terminal| self.core_terminal_silenced(&host, terminal, cx))
                 .collect();
             let (due_sounds, posts) = {
                 let sound_filter = self.sound.notification_filter();

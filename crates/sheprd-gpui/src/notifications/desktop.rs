@@ -69,6 +69,7 @@ const MAX_DELAYED_CHAT: usize = 32;
 /// whether it still applies (still pending / not muted / not focused).
 #[derive(Clone, Debug)]
 pub(crate) struct DelayedChatAlert {
+    pub(crate) window_id: WindowId,
     pub(crate) ready_at: Instant,
     pub(crate) alert: DesktopAlert,
     pub(crate) chat_key: String,
@@ -215,12 +216,22 @@ impl DesktopAlerts {
         self.delayed_chat.push_back(delayed);
     }
 
-    /// Removes and returns all delayed chat alerts whose `ready_at <= now`.
-    pub(crate) fn take_due_chat(&mut self, now: Instant) -> Vec<DelayedChatAlert> {
+    /// Removes and returns delayed chat alerts belonging to `window_id` whose
+    /// `ready_at <= now`, and prunes alerts whose owning window is no longer
+    /// open so another window never consumes or checks the wrong chat.
+    pub(crate) fn take_due_chat(
+        &mut self,
+        window_id: WindowId,
+        now: Instant,
+        is_open: impl Fn(WindowId) -> bool,
+    ) -> Vec<DelayedChatAlert> {
         let mut due = Vec::new();
         let mut remaining = VecDeque::with_capacity(self.delayed_chat.len());
         while let Some(item) = self.delayed_chat.pop_front() {
-            if item.ready_at <= now {
+            if !is_open(item.window_id) {
+                continue;
+            }
+            if item.window_id == window_id && item.ready_at <= now {
                 due.push(item);
             } else {
                 remaining.push_back(item);
@@ -327,6 +338,11 @@ impl DesktopAlerts {
     }
 
     pub(crate) fn clear_all(&mut self) {
+        // Always drop pending remote-host posts even when no active cards,
+        // history entries, or delayed chat alerts exist yet.
+        for heard in self.remote_heard.values_mut() {
+            heard.forget_posts();
+        }
         if self.active.is_empty() && self.history.is_empty() && self.delayed_chat.is_empty() {
             return;
         }
@@ -334,9 +350,6 @@ impl DesktopAlerts {
         self.history.clear();
         self.delayed_chat.clear();
         self.hovered = None;
-        for heard in self.remote_heard.values_mut() {
-            heard.forget_posts();
-        }
         self.revision = self.revision.saturating_add(1);
     }
 

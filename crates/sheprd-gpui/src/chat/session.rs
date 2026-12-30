@@ -763,7 +763,12 @@ impl Session {
                     // in flight so the returning page joins without a gap.
                     self.transcript.truncated = true;
                 } else {
-                    self.notify.observe(&self.agent, &self.transcript, &change);
+                    self.notify.observe(
+                        &self.agent,
+                        &self.transcript,
+                        &change,
+                        self.catch_up.current(),
+                    );
                     if let Change::Truncate { before } = &change {
                         self.outline.keep(&self.transcript, *before);
                     }

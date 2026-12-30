@@ -406,6 +406,7 @@ impl SheprdWindow {
                 if delay > Duration::ZERO && !note.wizz {
                     cx.default_global::<DesktopAlerts>()
                         .delay_chat(DelayedChatAlert {
+                            window_id: window.window_handle().window_id(),
                             ready_at: now + delay,
                             alert,
                             chat_key: key.clone(),
@@ -420,40 +421,52 @@ impl SheprdWindow {
         self.flush_delayed_chat_notifications(now, window, cx);
     }
 
-    /// Dispatches any delayed chat alerts whose `delay_seconds` elapsed,
-    /// re-checking mutes, on-screen focus, pending permission, and turn state.
+    /// Dispatches any delayed chat alerts owned by this window whose
+    /// `delay_seconds` elapsed, re-checking mutes, on-screen focus, pending
+    /// permission, and turn state.
     fn flush_delayed_chat_notifications(
         &mut self,
         now: Instant,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let window_id = window.window_handle().window_id();
+        let open: std::collections::HashSet<gpui::WindowId> = cx
+            .windows()
+            .iter()
+            .map(|handle| handle.window_id())
+            .collect();
         let due = if cx.has_global::<DesktopAlerts>() {
-            cx.global_mut::<DesktopAlerts>().take_due_chat(now)
+            cx.global_mut::<DesktopAlerts>()
+                .take_due_chat(window_id, now, |id| open.contains(&id))
         } else {
             return;
         };
         for item in due {
+            let Some(pane) = self.chats.pane(&item.chat_key) else {
+                continue;
+            };
+            if pane.target != *item.target {
+                continue;
+            }
+            let transcript = pane.session.transcript();
+            if let Some(perm_id) = item.permission_id
+                && !transcript.permissions.iter().any(|p| p.id == perm_id)
+            {
+                continue;
+            }
+            if matches!(
+                item.alert.kind,
+                DesktopAlertKind::Finished | DesktopAlertKind::PrWatch
+            ) && transcript.status == Status::Working
+            {
+                continue;
+            }
             if self.chat_is_silenced(&item.chat_key, &item.target, cx) {
                 continue;
             }
             if self.chat_is_in_front(&item.chat_key, window, cx) && !item.alert.wizz {
                 continue;
-            }
-            if let Some(pane) = self.chats.pane(&item.chat_key) {
-                let transcript = pane.session.transcript();
-                if let Some(perm_id) = item.permission_id
-                    && !transcript.permissions.iter().any(|p| p.id == perm_id)
-                {
-                    continue;
-                }
-                if matches!(
-                    item.alert.kind,
-                    DesktopAlertKind::Finished | DesktopAlertKind::PrWatch
-                ) && transcript.status == Status::Working
-                {
-                    continue;
-                }
             }
             self.dispatch_desktop_alert(item.alert, window, cx);
         }

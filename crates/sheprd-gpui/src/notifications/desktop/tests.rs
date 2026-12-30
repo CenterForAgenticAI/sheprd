@@ -349,6 +349,8 @@ fn alloc_id_returns_strictly_unique_nonzero_ids() {
 fn delay_chat_holds_replaces_cancels_on_dismiss_and_releases_when_due() {
     let mut store = DesktopAlerts::default();
     let start = Instant::now();
+    let win_a = WindowId::from(1);
+    let win_b = WindowId::from(2);
     let target = Box::new(crate::chat::Target {
         endpoint: sheprd_chat_protocol::EndpointId::random(),
         existing: None,
@@ -357,6 +359,7 @@ fn delay_chat_holds_replaces_cancels_on_dismiss_and_releases_when_due() {
         surface: crate::chat::Surface::Herdr,
     });
     store.delay_chat(DelayedChatAlert {
+        window_id: win_a,
         ready_at: start + Duration::from_secs(3),
         alert: sample_alert(
             "chat:local:pane-1",
@@ -371,19 +374,26 @@ fn delay_chat_holds_replaces_cancels_on_dismiss_and_releases_when_due() {
     // Not due yet at t+2s.
     assert!(
         store
-            .take_due_chat(start + Duration::from_secs(2))
+            .take_due_chat(win_a, start + Duration::from_secs(2), |_| true)
+            .is_empty()
+    );
+    // Another window cannot consume win_a's delayed alert even once due.
+    assert!(
+        store
+            .take_due_chat(win_b, start + Duration::from_secs(5), |_| true)
             .is_empty()
     );
     // Dismissing the tag cancels the delayed alert before it fires.
     assert!(store.dismiss_tag("chat:local:pane-1"));
     assert!(
         store
-            .take_due_chat(start + Duration::from_secs(5))
+            .take_due_chat(win_a, start + Duration::from_secs(5), |_| true)
             .is_empty()
     );
 
-    // Queueing again and advancing past ready_at releases it.
+    // Queueing again and advancing past ready_at releases it only to win_a.
     store.delay_chat(DelayedChatAlert {
+        window_id: win_a,
         ready_at: start + Duration::from_secs(2),
         alert: sample_alert(
             "chat:local:pane-1",
@@ -395,9 +405,89 @@ fn delay_chat_holds_replaces_cancels_on_dismiss_and_releases_when_due() {
         target,
         permission_id: None,
     });
-    let due = store.take_due_chat(start + Duration::from_secs(2));
+    let due = store.take_due_chat(win_a, start + Duration::from_secs(2), |_| true);
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].alert.title, "Done");
+}
+
+#[test]
+fn clear_all_forgets_remote_pending_posts_even_when_presentation_queues_empty() {
+    let mut store = DesktopAlerts::default();
+    let host = crate::core_terminals::Host::Remote(crate::browser::Scope::endpoint("framework"));
+    let start = Instant::now();
+    let term = TerminalId::new("t-remote").unwrap();
+    let heard = store.remote_heard.entry(host.clone()).or_default();
+    heard.hear(
+        start,
+        [(&term, sheprd_backend::AgentStatus::Working, None)],
+        |_| true,
+    );
+    for (t, news) in heard.hear(
+        start + Duration::from_millis(10),
+        [(&term, sheprd_backend::AgentStatus::Done, None)],
+        |_| true,
+    ) {
+        heard.push(start + Duration::from_millis(10), t, news);
+    }
+    // Presentation queues are empty, yet clear_all must still drop pending remote posts.
+    assert_eq!(store.active_len(), 0);
+    store.clear_all();
+    let posts = store
+        .remote_heard
+        .get_mut(&host)
+        .unwrap()
+        .take_posts(start + Duration::from_secs(5), Duration::from_secs(1));
+    assert!(posts.is_empty());
+}
+
+#[test]
+fn reconnect_catch_up_replays_emit_no_notifications_but_keep_turn_pull() {
+    use crate::chat::session::Session;
+
+    let epoch = Uuid::new_v4();
+    let mut session = Session::default();
+    session.set_notify_context("pane-1".into(), "Review".into(), "tinyASR".into());
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "Claude".into(),
+            pane: Some("pane-1".into()),
+            version: VERSION,
+        })
+        .unwrap();
+    // Initial snapshot brings session current; then begin() simulates a reconnect
+    // where catch_up resets to Behind until catch-up completes.
+    session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor { epoch, seq: 1 },
+            transcript: Box::new(Transcript::default()),
+        })
+        .unwrap();
+    session.begin();
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "Claude".into(),
+            pane: Some("pane-1".into()),
+            version: VERSION,
+        })
+        .unwrap();
+    // Replayed error during catch-up must NOT emit a fresh notification.
+    session
+        .receive(ServerMessage::Change {
+            cursor: Cursor { epoch, seq: 2 },
+            change: Change::Push {
+                entry: Entry {
+                    id: EntryId(1),
+                    kind: EntryKind::Notice {
+                        level: NoticeLevel::Error,
+                        text: "Old replayed error".into(),
+                        details: None,
+                        answers: Vec::new(),
+                    },
+                },
+            },
+        })
+        .unwrap();
+    assert!(session.take_notifications().is_empty());
 }
 
 #[test]

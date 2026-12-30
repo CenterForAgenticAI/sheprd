@@ -40,9 +40,21 @@ impl Tracker {
         self.turn_pull = current.carried(before, after);
     }
 
-    /// Evaluates one live `change` against the transcript `before` applying it.
-    pub(super) fn observe(&mut self, agent: &str, before: &Transcript, change: &Change) {
+    /// Evaluates one `change` against the transcript `before` applying it.
+    /// Always steps `TurnPull` so running-turn PR state stays accurate across
+    /// reconnect catch-up, while emitting notifications only once `live` is
+    /// true (`CatchUp::Current`).
+    pub(super) fn observe(
+        &mut self,
+        agent: &str,
+        before: &Transcript,
+        change: &Change,
+        live: bool,
+    ) {
         let pr = self.turn_pull.step(change);
+        if !live {
+            return;
+        }
         let fallback;
         let agent = if agent.is_empty() {
             fallback = crate::i18n::fl!("core-notifications-agent");
