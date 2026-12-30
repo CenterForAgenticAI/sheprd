@@ -19,25 +19,39 @@ impl ChatLayout for Document {
         let speaker = row.speaker();
         let id = row.entry.id.0;
         let body = match (side, &row.entry.kind) {
-            (Side::User, _) if speaker => div()
-                .debug_selector(move || format!("chat-heading-{id}"))
-                .mt(px(18.))
-                .pl(px(10.))
-                .border_l_2()
-                .border_color(rgb(row
-                    .sender()
-                    .map_or_else(|| theme.primary(), |sender| sender.color(theme))))
-                .font_weight(FontWeight::NORMAL)
-                .text_size(px(look.text))
-                .child(match row.sender() {
-                    Some(sender) => sender.heading(id, look).mb(px(6.)),
+            (Side::User, _) if speaker => {
+                let heading = match row.sender() {
+                    Some(sender) => sender.heading(id, look),
                     None => div()
                         .debug_selector(|| "chat-user-label".into())
+                        .min_w_0()
+                        .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .mb(px(6.))
                         .child(row.user_name()),
-                })
-                .child(row.content),
+                };
+                let time = row.time_label(look);
+                div()
+                    .debug_selector(move || format!("chat-heading-{id}"))
+                    .mt(px(18.))
+                    .pl(px(10.))
+                    .border_l_2()
+                    .border_color(rgb(row
+                        .sender()
+                        .map_or_else(|| theme.primary(), |sender| sender.color(theme))))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_size(px(look.text))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .mb(px(6.))
+                            .child(heading)
+                            .when_some(time, |row, time| row.child(div().flex_1()).child(time)),
+                    )
+                    .child(row.content)
+            }
             (Side::User, _) => div()
                 .mt(px(4.))
                 .pl(px(12.))

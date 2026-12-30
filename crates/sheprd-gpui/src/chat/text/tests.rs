@@ -99,3 +99,86 @@ fn visible_ages_share_a_deadline_and_catch_up_after_sleep() {
     }
     assert!(!clock.refresh_due(u64::MAX));
 }
+
+#[test]
+fn prompt_time_reads_completed_and_running_turns_without_crossing_prompts() -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use chrono::TimeZone;
+    use sheprd_chat_protocol::{Entry, EntryId, Image, ImageType, Turn};
+
+    let at = Local
+        .with_ymd_and_hms(2025, 2, 12, 14, 7, 36)
+        .single()
+        .context("expected a unique local time")?;
+    let ended_ms = at.timestamp_millis() as u64;
+    let user = |id, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            guest: None,
+            text: text.into(),
+            files: 0,
+            note: None,
+        },
+    };
+    let agent = |id, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Agent { text: text.into() },
+    };
+    let image = |id, author| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Image {
+            author,
+            image: Image {
+                data: String::new(),
+                kind: ImageType::Png,
+                id: None,
+                byte_len: None,
+            },
+            caption: None,
+        },
+    };
+    let ended = |id, duration_ms, ended_ms| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Turn(TurnSummary {
+            patch: None,
+            duration_ms,
+            ended_ms,
+            end: TurnEnd::Done,
+            tokens: None,
+        }),
+    };
+
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![
+        // Replayed earlier turn without a TurnSummary must not borrow a later turn's time.
+        user(1, "Earlier"),
+        agent(2, "Reply"),
+        // Completed turn with an attached user picture.
+        user(3, "Look"),
+        image(4, Author::User),
+        agent(5, "Seen"),
+        ended(6, 98_000, Some(ended_ms)),
+        // Image-only user turn with corrupt duration > ended_ms.
+        image(7, Author::User),
+        agent(8, "Hmm"),
+        ended(9, 10_000, Some(5_000)),
+        // Running turn started at `ended_ms + 120_000`.
+        user(10, "Fix all findings"),
+    ];
+    transcript.turn = Some(Turn {
+        started_ms: ended_ms + 120_000,
+        automated: false,
+        answered: false,
+    });
+
+    assert_eq!(prompt_time_ms(&transcript, 0), None);
+    assert_eq!(prompt_time_ms(&transcript, 1), None);
+    assert_eq!(prompt_time_ms(&transcript, 2), Some(ended_ms - 98_000));
+    assert_eq!(prompt_time(&transcript, 2).as_deref(), Some("14:05"));
+    assert_eq!(prompt_time_ms(&transcript, 4), None);
+    assert_eq!(prompt_time_ms(&transcript, 5), None);
+    assert_eq!(prompt_time_ms(&transcript, 6), None);
+    assert_eq!(prompt_time_ms(&transcript, 9), Some(ended_ms + 120_000));
+    assert_eq!(prompt_time(&transcript, 9).as_deref(), Some("14:09"));
+    Ok(())
+}

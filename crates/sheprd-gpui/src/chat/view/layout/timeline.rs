@@ -66,11 +66,24 @@ impl ChatLayout for Timeline {
                 Side::User => row.user_name(),
                 Side::Agent => safe_text(row.agent, 80),
             };
-            div()
+            let name = div()
                 .debug_selector(move || selector.clone())
+                .min_w_0()
+                .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .when_some(color, |name, color| name.text_color(rgb(color)))
+                .child(name);
+            let time = (this_side == Side::User)
+                .then(|| row.time_label(look))
+                .flatten();
+            div()
+                .min_h(px(GUTTER))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .min_w_0()
                 .child(name)
+                .when_some(time, |row, time| row.child(div().flex_1()).child(time))
         });
         look.column(
             div()

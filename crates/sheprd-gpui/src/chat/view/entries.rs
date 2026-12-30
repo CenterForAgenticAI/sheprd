@@ -303,6 +303,7 @@ impl SheprdWindow {
             next: next.and_then(|e| side(&e.kind)),
             last,
             update: chat.updates.line(entry.id),
+            time: crate::chat::text::prompt_time(transcript, index),
             agent: chat.session.agent(),
             live: index + 1 == entries.len()
                 && transcript.status == sheprd_chat_protocol::Status::Working,

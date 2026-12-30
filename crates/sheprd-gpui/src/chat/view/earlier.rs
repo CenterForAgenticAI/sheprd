@@ -180,6 +180,7 @@ impl SheprdWindow {
                 next: Some(Side::User),
                 last: false,
                 update: None,
+                time: None,
                 agent: &agent,
                 live: false,
                 current: false,
