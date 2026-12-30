@@ -1,9 +1,11 @@
 package org.sheprd.remote.ui.design.catalog
 
+import org.sheprd.model.AgentRole
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Computer
 import org.sheprd.model.DemoData
 import org.sheprd.model.Home
+import org.sheprd.model.RoleBrief
 import org.sheprd.model.TranscriptStatus
 
 /**
@@ -59,6 +61,22 @@ internal object CatalogSamples {
         row("Docs pass", "Updated the README sections.", Home.AgentStatus.IDLE, summary = "Rewrote the pairing guide and fixed two links.", nowMs = nowMs),
         row("Explore tokens", "Read the design tokens file.", Home.AgentStatus.UNKNOWN, tone = Home.PullRequest.Tone.MERGED, nowMs = nowMs),
     )
+
+    /** The roles Sheprd ships, as a computer lists them. */
+    val roles: List<RoleBrief> = listOf(
+        RoleBrief("builder", "Builder", "hammer", "orange", "You are the builder: you turn what is asked into working, tested code."),
+        RoleBrief("reviewer", "Reviewer", "eye", "blue", "You are the reviewer: you find what is wrong with a change before it ships.", modes = listOf("read-only")),
+        RoleBrief("security-auditor", "Security auditor", "shield", "teal", "You are the security auditor: you look for ways this code could be abused, so that they can be fixed.", modes = listOf("read-only")),
+        RoleBrief("planner", "Planner", "map", "purple", "You are the planner: you work out how something should be done before anyone builds it.", modes = listOf("plan")),
+        RoleBrief("debugger", "Debugger", "bug", "pink", "You are the debugger: you find out why something fails, then fix the cause."),
+    )
+    val auditor: AgentRole = roles[2].role
+
+    /** Rows of agents acting in a role. */
+    fun roleRows(nowMs: Long = System.currentTimeMillis()): List<ChatItem> = listOf(
+        row("Rate limits for login", "Reading the login handler…", Home.AgentStatus.WORKING, working = nowMs - 62_000L, nowMs = nowMs) to roles[2],
+        row("Move to the new router", "Three steps, each on its own branch.", Home.AgentStatus.IDLE, unread = true, nowMs = nowMs) to roles[3],
+    ).map { (item, brief) -> item.copy(chat = item.chat.copy(summary = item.chat.summary?.copy(role = brief.role))) }
 
     /** One chat for each way its row's status line reads. */
     fun statusRows(nowMs: Long = System.currentTimeMillis()): List<ChatItem> {

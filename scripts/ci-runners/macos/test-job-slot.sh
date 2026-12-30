@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 root=$(cd "$root" && pwd -P)
 mkdir -p "$root/.local/bin" "$root/actions-runner/bin" "$root/actions-runner/bin.2.338.2"
-cp "$here/job-slot.py" "$root/.local/bin/"
+cp "$here/../job-slot.py" "$root/.local/bin/"
 cd "$root"
 # A worker remains alive after its child hook has returned. Give it the
 # actual executable basename so ps exercises the same ancestry lookup.

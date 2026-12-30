@@ -322,3 +322,19 @@ fn chat_auto_parses_like_the_other_switches() {
     );
     assert!(parse(&["chat", "auto", "maybe"]).is_err());
 }
+
+#[test]
+fn a_role_is_listed_or_switched_for_one_chat() {
+    let role = |pane: Option<&str>, role: Option<&str>| {
+        ControlCommand::Chat(ChatCommand::Role {
+            pane: pane.map(str::to_owned),
+            role: role.map(str::to_owned),
+        })
+    };
+    assert_eq!(command(&["chat", "role"]), role(None, None));
+    assert_eq!(
+        command(&["chat", "role", "security-auditor", "--pane", "core:t7"]),
+        role(Some("core:t7"), Some("security-auditor"))
+    );
+    assert_eq!(command(&["chat", "role", "none"]), role(None, Some("none")));
+}

@@ -62,12 +62,13 @@ fn personal_prompts_are_identified_before_truncation() {
         user(2, &format!("{update}\nMy own question")),
         user(3, WorkerMessage::HEADER),
     ]);
-    assert_eq!(rows[0].label, rows[1].label);
     assert!(!rows[0].is_personal());
     assert!(rows[1].is_personal());
     assert!(!rows[2].is_personal());
     for row in &mut rows {
         row.personal = None;
+        // As an older program cut it.
+        row.label.truncate(OLD_LABEL);
         assert!(!row.is_personal());
     }
 }

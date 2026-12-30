@@ -96,6 +96,12 @@ fn save_in(source: &Path, machine: &Name, root: &Path, image: &Name) -> Result<(
         return Err(Error::NotInstalled(source.to_owned()));
     }
     let guest = metadata::read_in(source)?;
+    if guest.offline {
+        return Err(Error::UnsupportedCapability {
+            name: machine.clone(),
+            capability: "saving an offline clone as an image",
+        });
+    }
     // Its disk only makes sense with the memory saved beside it.
     if guest.capabilities().save_restore && source.join(STATE).is_file() {
         return Err(Error::Suspended(machine.clone()));
@@ -108,22 +114,68 @@ fn save_in(source: &Path, machine: &Name, root: &Path, image: &Name) -> Result<(
 /// one saved before Sheprd kept that note opens its guide once the agent
 /// says it is needed ([`crate::guide::Opening::Quiet`]).
 pub fn create(name: &Name, image: &Name) -> Result<()> {
+    create_with_network(name, image, false)
+}
+
+/// Set the network restriction before the atomic rename publishes the clone.
+pub fn create_with_network(name: &Name, image: &Name, offline: bool) -> Result<()> {
     let source = root()?.join(image.as_str());
     if !source.join(DISK).is_file() {
         return Err(Error::ImageNotFound(image.clone()));
     }
     let guest = metadata::read_in(&source)?;
     let identity = new_identity_for(&guest.boot);
-    create_in(&source, image, &store::root()?, name, &identity)
+    create_configured(&source, image, &store::root()?, name, &identity, offline)
 }
 
 fn create_in(source: &Path, image: &Name, root: &Path, name: &Name, identity: &[u8]) -> Result<()> {
+    create_configured(source, image, root, name, identity, false)
+}
+
+fn create_configured(
+    source: &Path,
+    image: &Name,
+    root: &Path,
+    name: &Name,
+    identity: &[u8],
+    offline: bool,
+) -> Result<()> {
     if !source.join(DISK).is_file() {
         return Err(Error::ImageNotFound(image.clone()));
     }
     let guest = metadata::read_in(source)?;
+    if guest.offline {
+        return Err(Error::UnsupportedCapability {
+            name: image.clone(),
+            capability: "cloning an offline machine",
+        });
+    }
+    if offline {
+        let native = match guest.boot {
+            BootMetadata::AppleLinuxEfi { .. } => {
+                cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            }
+            BootMetadata::LinuxKvm {
+                profile: KvmProfile::LinuxDesktop,
+                agent_transport: metadata::AgentTransport::VirtioSerial,
+                ..
+            } => cfg!(target_os = "linux"),
+            _ => false,
+        };
+        if !native {
+            return Err(Error::Framework(
+                "offline needs a native Linux image with vsock (Apple silicon) or virtio serial (KVM)".into(),
+            ));
+        }
+    }
     let ready = source.join(READY).is_file();
     clone_as(source, &guest, root, name, |staging| {
+        if offline {
+            let mut restricted = guest.clone();
+            restricted.version = metadata::OFFLINE_VERSION;
+            restricted.offline = true;
+            metadata::write_in(staging, &restricted)?;
+        }
         let path = staging.join(IDENTITY);
         fs::write(&path, identity).map_err(|source| store::write_error(&path, source))?;
         if matches!(
@@ -135,7 +187,7 @@ fn create_in(source: &Path, image: &Name, root: &Path, name: &Name, identity: &[
                 }
         ) {
             let seed_path = staging.join(SEED_ISO);
-            seed::write_clone_iso(&seed_path, name, identity)
+            seed::write_clone_iso(&seed_path, name, identity, offline)
                 .map_err(|source| store::write_error(&seed_path, source))?;
         }
         if ready || guest.os != GuestOs::Macos {

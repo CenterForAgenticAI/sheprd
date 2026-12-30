@@ -94,14 +94,14 @@ fn rows_weight_and_dim_their_text_like_upstream() {
     // earns bold only while focused, and hands its branch the accent then.
     for (kind, focused, weight, name, detail) in [
         (
-            RowKind::Agent(crate::icons::AgentIcon::Generic),
+            RowKind::Agent(crate::icons::AgentIcon::Generic.into()),
             false,
             FontWeight::BOLD,
             theme.subtext(),
             theme.muted,
         ),
         (
-            RowKind::Agent(crate::icons::AgentIcon::Generic),
+            RowKind::Agent(crate::icons::AgentIcon::Generic.into()),
             true,
             FontWeight::BOLD,
             theme.foreground,
@@ -195,7 +195,8 @@ fn cells_hand_their_state_and_data_to_the_layout() {
         RowData::Agent(AgentRow {
             key: "agent-p0".into(),
             name: "Claude Code",
-            icon: crate::icons::AgentIcon::Generic,
+            icon: crate::icons::AgentIcon::Generic.into(),
+            role: None,
             status: AgentStatus::Working,
             place: None,
             pane: None,

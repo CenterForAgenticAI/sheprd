@@ -252,36 +252,55 @@ pub fn write_provision_iso(path: &Path, name: &Name, identity: &[u8]) -> io::Res
 }
 
 /// Writes a NoCloud `cidata` ISO for cloning a saved Linux image as `name`.
-pub fn write_clone_iso(path: &Path, name: &Name, identity: &[u8]) -> io::Result<()> {
-    let meta = meta_data(name, identity);
-    let user = clone_user_data(name);
-    let iso = build_cidata_iso(meta.as_bytes(), user.as_bytes());
+pub fn write_clone_iso(path: &Path, name: &Name, identity: &[u8], offline: bool) -> io::Result<()> {
+    let mut meta = meta_data(name, identity);
+    let mut user = clone_user_data(name);
+    if offline {
+        // Run cloud-init locally so the guest does not wait for an absent NIC.
+        meta.push_str("dsmode: local\n");
+        user.push_str(
+            "bootcmd:\n  - [systemctl, --no-block, stop, systemd-networkd-wait-online.service]\n",
+        );
+    }
+    let iso = cidata(meta.as_bytes(), user.as_bytes(), offline);
     fs::write(path, iso)
 }
 
 /// Builds a minimal ECMA-119 ISO 9660 + Joliet (UCS-2 Level 3) image with
 /// volume label `cidata` containing `meta-data` and `user-data` in its root.
 pub fn build_cidata_iso(meta_bytes: &[u8], user_bytes: &[u8]) -> Vec<u8> {
+    cidata(meta_bytes, user_bytes, false)
+}
+
+fn cidata(meta_bytes: &[u8], user_bytes: &[u8], offline: bool) -> Vec<u8> {
+    // Replace the source image's DHCP configuration so network-online.target
+    // does not wait for an absent NIC. Isolation is enforced by the hypervisor.
+    const NETWORK: &[u8] = b"version: 2\nethernets: {}\n";
     let meta_sectors = sectors_for(meta_bytes.len());
     let user_sectors = sectors_for(user_bytes.len());
     let meta_lba = FIRST_DATA_LBA;
     let user_lba = meta_lba + meta_sectors;
-    let total_sectors = user_lba + user_sectors;
-
-    let pvd_root = build_directory(
-        PVD_ROOT_LBA,
-        &[
-            (b"META_DAT.;1".to_vec(), meta_lba, meta_bytes.len()),
-            (b"USER_DAT.;1".to_vec(), user_lba, user_bytes.len()),
-        ],
-    );
-    let svd_root = build_directory(
-        SVD_ROOT_LBA,
-        &[
-            (utf16be("meta-data;1"), meta_lba, meta_bytes.len()),
-            (utf16be("user-data;1"), user_lba, user_bytes.len()),
-        ],
-    );
+    let network_lba = user_lba + user_sectors;
+    let total_sectors = network_lba
+        + if offline {
+            sectors_for(NETWORK.len())
+        } else {
+            0
+        };
+    let mut primary = vec![
+        (b"META_DAT.;1".to_vec(), meta_lba, meta_bytes.len()),
+        (b"USER_DAT.;1".to_vec(), user_lba, user_bytes.len()),
+    ];
+    let mut joliet = vec![
+        (utf16be("meta-data;1"), meta_lba, meta_bytes.len()),
+        (utf16be("user-data;1"), user_lba, user_bytes.len()),
+    ];
+    if offline {
+        primary.push((b"NET_CONF.;1".to_vec(), network_lba, NETWORK.len()));
+        joliet.push((utf16be("network-config;1"), network_lba, NETWORK.len()));
+    }
+    let pvd_root = build_directory(PVD_ROOT_LBA, &primary);
+    let svd_root = build_directory(SVD_ROOT_LBA, &joliet);
 
     let mut image = vec![0u8; total_sectors as usize * SECTOR_SIZE];
 
@@ -334,6 +353,9 @@ pub fn build_cidata_iso(meta_bytes: &[u8], user_bytes: &[u8]) -> Vec<u8> {
     // File extents
     write_extent(&mut image, meta_lba, meta_bytes);
     write_extent(&mut image, user_lba, user_bytes);
+    if offline {
+        write_extent(&mut image, network_lba, NETWORK);
+    }
 
     image
 }

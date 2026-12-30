@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Agent, ByeReason, EndpointId, EntryId, EntryKind, ServerMessage, Transcript,
+    Agent, ByeReason, EndpointId, EntryId, EntryKind, ServerMessage, Setting, Transcript,
 };
 
 use super::{Session, Update, thread};
@@ -22,6 +22,9 @@ pub(crate) struct Handover {
     /// The agent's session, which the next prompt continues.
     session: String,
     transcript: Transcript,
+    /// A model chosen by the role stays temporary when the chat wakes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role_model: Option<Setting>,
     thread: thread::Carried,
     /// Whether the notice under a continued conversation was decided.
     divided: bool,
@@ -85,6 +88,10 @@ impl<R: FnMut(Update)> Session<R> {
                 .is_none_or(|draft| draft.text.trim().is_empty())
             && self.deferred.is_empty()
             && self.pending_model.is_none()
+            // The successor recovers roles from prompt notes. Even an edit
+            // with no visible role change may still need its first prompt.
+            && !self.picks.role_pending
+            && self.context.pending_role().is_none()
             && self.watches.is_empty()
             && self.briefs.settled()
             // Snoozed, or waiting for a limit to reset: only this program knows.
@@ -122,6 +129,7 @@ impl<R: FnMut(Update)> Session<R> {
             agent,
             session,
             transcript: self.transcript.clone(),
+            role_model: self.picks.role_model.clone(),
             thread: self.thread.carried(|id| keep.saved_id(id)),
             divided: self.divider.is_some(),
             parent: self.briefs.parent.as_ref().map(|p| p.endpoint().clone()),
@@ -206,6 +214,7 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.rail_tabs = rail_tabs;
         transcript.session = info;
         transcript.status = sheprd_chat_protocol::Status::Idle;
+        self.picks.role_model = handover.role_model;
         self.divider = handover.divided.then_some(continued);
         self.thread.carry(handover.thread);
         self.briefs.parent = handover.parent.map(super::pull_requests::Parent::new);

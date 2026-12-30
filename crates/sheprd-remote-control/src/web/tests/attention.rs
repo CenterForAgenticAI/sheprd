@@ -108,6 +108,8 @@ fn finished_blocked_and_asking_agents_count_once_each() {
             _ => 0,
         },
     };
+    let reply = Opened::default().seen(&layout, questions).into_read_reply();
+    assert_eq!(reply.requests, panes(["asking", "both", "term-blocked"]));
     assert_eq!(
         Opened::default().needing(&layout, questions),
         panes(["asking", "both", "done", "term-blocked", "term-done"])
@@ -229,6 +231,9 @@ fn inbox_defer_keeps_unread_without_badging_and_never_hides_questions() {
     });
     assert_eq!(seen.unread, panes(["p"]));
     assert!(seen.needing.is_empty());
+    let answer = seen.into_read_reply();
+    assert_eq!(answer.deferred, panes(["p"]));
+    assert!(answer.requests.is_empty());
     assert_eq!(
         opened.needing(&home, |_| ChatFacts {
             deferred: true,
@@ -262,7 +267,13 @@ fn a_nested_chat_is_on_the_badge_only_while_it_needs_an_answer() {
     // It still counts for the alerts it closes, and shows unread.
     assert_eq!(seen.needing, panes(["caller", "worker"]));
     assert_eq!(seen.unread, panes(["caller", "worker"]));
-    assert_eq!(opened.seen(&home, facts(1)).badge, 2);
+    assert_eq!(seen.into_read_reply().deferred, panes(["worker"]));
+
+    let asking = opened.seen(&home, facts(1));
+    assert_eq!(asking.badge, 2);
+    let reply = asking.into_read_reply();
+    assert_eq!(reply.requests, panes(["worker"]));
+    assert!(reply.deferred.is_empty());
 }
 
 #[test]
@@ -293,8 +304,22 @@ fn a_chat_nests_only_under_a_caller_that_is_listed() {
         }),
         ..Summary::default()
     };
-    let put_away = vec![managed.clone(), ("caller".to_owned(), away)];
+    let put_away = vec![managed.clone(), ("caller".to_owned(), away.clone())];
     assert_eq!(list(&both, put_away), panes([]));
+    // One put away that needs an answer is listed again, its worker under it.
+    let asking = Summary {
+        questions: 1,
+        ..away.clone()
+    };
+    let asks = vec![managed.clone(), ("caller".to_owned(), asking)];
+    assert_eq!(list(&both, asks), panes(["worker"]));
+    let stopped = ChatRow {
+        status: AgentStatus::Blocked,
+        ..caller.clone()
+    };
+    let blocked = layout(vec![stopped, worker.clone()], Vec::new());
+    let stuck = vec![managed.clone(), ("caller".to_owned(), away.clone())];
+    assert_eq!(list(&blocked, stuck), panes(["worker"]));
     let circle = vec![managed, ("caller".to_owned(), run_by(&worker))];
     assert_eq!(list(&both, circle), panes([]));
 }

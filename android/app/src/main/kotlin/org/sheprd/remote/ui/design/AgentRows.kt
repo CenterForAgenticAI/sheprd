@@ -214,8 +214,15 @@ private fun IconPrefixedPreview(
     maxLines: Int,
     spokenPrefix: String? = null,
     markdown: Boolean = false,
+    /** Words before the text in a color of their own, such as the agent's role. */
+    lead: Pair<String, Color>? = null,
 ) {
-    val shown = if (markdown) rememberRowMarkdown(text) else AnnotatedString(text)
+    val words = if (markdown) rememberRowMarkdown(text) else AnnotatedString(text)
+    val shown = if (lead == null) words else buildAnnotatedString {
+        withStyle(SpanStyle(color = lead.second, fontWeight = FontWeight.SemiBold)) { append(lead.first) }
+        if (words.isNotEmpty()) append(" · ")
+        append(words)
+    }
     val modifier = if (spokenPrefix != null) {
         Modifier.fillMaxWidth().semantics { contentDescription = "$spokenPrefix: ${shown.text}" }
     } else {
@@ -389,6 +396,7 @@ fun ChatAgentRow(
     val hasMenu = onSelect != null || onManageLabels != null || onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
     // Only the line's words follow the clock, and it reads that itself.
     val status = remember(item.chat) { ChatRowStatus.of(item.chat, System.currentTimeMillis()) }
+    val role = item.chat.summary?.role
     val detail = RowText.chatDetail(item)
     val detailIcon = when (detail.kind) {
         ChatDetailKind.SUMMARY -> Icons.Rounded.AutoAwesome
@@ -413,6 +421,7 @@ fun ChatAgentRow(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                role?.let { RoleBadge(it, size = Tokens.Size.agentIconSmall) }
                 Text(
                     text = rememberRowMarkdown(RowText.title(item)),
                     style = MaterialTheme.typography.titleSmall.copy(
@@ -460,6 +469,7 @@ fun ChatAgentRow(
                 color = previewColor,
                 maxLines = detailLines,
                 markdown = true,
+                lead = role?.let { it.name to it.ink },
             )
 
             AgentRowFooter(

@@ -23,7 +23,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, WorkerMessage,
+    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, Role, WorkerMessage,
 };
 
 /// Who sent a prompt the person did not type.
@@ -170,8 +170,12 @@ pub(super) struct Row<'a> {
     pub(super) last: bool,
     /// Its line, when Sheprd sent it.
     pub(super) update: Option<&'a crate::chat::updates::UpdateLine>,
+    /// The entry's local clock time (e.g. `17:39`), when its turn records one.
+    pub(super) time: Option<String>,
     /// The agent's display name, as the program reports it.
     pub(super) agent: &'a str,
+    /// The role the agent acted in when it said this.
+    pub(super) role: Option<&'a Role>,
     /// The entry is the last while a turn runs, so it may still grow.
     pub(super) live: bool,
     /// The entry belongs to the turn since the user's latest prompt.
@@ -216,6 +220,21 @@ impl Row<'_> {
     pub(super) fn user_name(&self) -> String {
         self.sender()
             .map_or_else(|| crate::i18n::fl!("chat-you"), Sender::name)
+    }
+
+    /// The prompt's clock time on the right of its speaker heading, styled
+    /// like an automatic update's time.
+    pub(super) fn time_label(&self, look: &Look<'_>) -> Option<Div> {
+        let id = self.entry.id.0;
+        let time = self.time.as_deref()?;
+        Some(
+            div()
+                .debug_selector(move || format!("chat-time-{id}"))
+                .flex_none()
+                .text_size(px((look.text - 1.).max(10.)))
+                .text_color(rgb(look.theme.subtext()))
+                .child(time.to_owned()),
+        )
     }
 }
 
@@ -313,6 +332,8 @@ pub(super) struct ComposerParts {
     pub(super) drafts: Stateful<Div>,
     /// The session's settings and the auto-accept switch.
     pub(super) settings: Vec<AnyElement>,
+    /// The color of the role the agent acts in, for the card's edge.
+    pub(super) edge: Option<u32>,
     /// Context use, once the agent reports them.
     pub(super) usage: Option<Div>,
     pub(super) send: Stateful<Div>,
@@ -356,6 +377,20 @@ pub(super) trait ChatLayout {
     /// Whether [`Self::row`] marks an update Sheprd sent in a gutter of its
     /// own: by default its news divides one turn from the next.
     fn places_updates(&self) -> bool {
+        false
+    }
+
+    /// How far a row's words sit from the column's edge, which the last
+    /// one's time lines up with.
+    fn inset(&self, look: &Look<'_>) -> f32;
+
+    /// Whether the person's own prompts sit on the right.
+    fn prompts_right(&self) -> bool {
+        false
+    }
+
+    /// Whether [`Self::row`] shows a user prompt's clock time in its own header.
+    fn dates_prompts(&self) -> bool {
         false
     }
 

@@ -2,9 +2,12 @@
 
 use super::{super::overlay::open_advertising, *};
 use crate::{
+    SheprdWindow,
     chat::{brief, shortcuts::run, start::Program as ChatProgram},
     text_shortcuts::approved::Approved,
+    window::MockPeer,
 };
+use gpui::Entity;
 use sheprd_chat_protocol::{
     Agent, Choice, ConfigOption, OptionCategory, OptionKind, SETTINGS_ENV, Settings,
 };
@@ -24,6 +27,12 @@ fn hold_unapproved(cx: &mut TestAppContext, text: &str) {
         cx.set_global(Approved::default());
         Store::hold(cx, list(text));
     });
+}
+
+/// The host has Claude, whatever this computer has installed.
+fn has_claude(view: &mut SheprdWindow) {
+    let host = view.endpoints[0].id.clone();
+    view.chats.agents.record(&host, vec![Agent::Claude]);
 }
 
 fn list(text: &str) -> TextShortcuts {
@@ -67,6 +76,19 @@ fn said(text: &str, runs_commands: bool) -> ServerMessage {
         cursor: cursor(1, 0),
         transcript: Box::new(transcript),
     }
+}
+
+/// A window whose host has Claude, whatever this machine has: a real
+/// `sheprd-acp` beside the tests would otherwise be asked, and answer for it.
+fn open_with_claude(
+    cx: &mut TestAppContext,
+) -> (Entity<SheprdWindow>, MockPeer, &mut VisualTestContext) {
+    let (view, peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    view.update(cx, |view, _| {
+        let id = view.endpoints[view.selected_endpoint].id.clone();
+        view.chats.agents.record(&id, vec![Agent::Claude]);
+    });
+    (view, peer, cx)
 }
 
 fn uses(cx: &mut VisualTestContext) -> u64 {
@@ -144,13 +166,14 @@ fn staging_a_command_shortcut_puts_it_in_the_draft_to_edit(cx: &mut TestAppConte
 #[gpui::test]
 fn a_chat_shortcut_starts_its_agent_and_model_and_keeps_the_usual_one(cx: &mut TestAppContext) {
     hold(cx, REVIEW);
-    let (view, mut peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let (view, mut peer, cx) = open_with_claude(cx);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
     // Set once the window's own look for the program has settled.
     view.update(cx, |view, _| {
+        has_claude(view);
         view.chats.program = ChatProgram::Found("/opt/herdr-acp".into());
         view.chats.program_briefs = true;
         view.chats.last_started = Some(Agent::Codex);
@@ -183,13 +206,14 @@ fn a_chat_shortcut_starts_its_agent_and_model_and_keeps_the_usual_one(cx: &mut T
 #[gpui::test]
 fn a_chat_that_cannot_start_says_so(cx: &mut TestAppContext) {
     hold(cx, REVIEW);
-    let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let (view, _peer, cx) = open_with_claude(cx);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
     // Set once the window's own look for the program has settled.
     view.update(cx, |view, _| {
+        has_claude(view);
         view.chats.program = ChatProgram::Missing;
         view.chats.last_started = None;
     });
@@ -232,7 +256,7 @@ fn a_suggested_chat_that_cannot_start_is_offered_again(cx: &mut TestAppContext) 
     // One fails as it is picked, one once its prompt is written.
     for text in ["$ sheprd chat new claude", REVIEW] {
         hold(cx, text);
-        let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+        let (view, _peer, cx) = open_with_claude(cx);
         let program = Program::new();
         let offered = said("Done.\n::next shortcut:run", true);
         let _stream = attach_with(&view, &program, offered, cx);
@@ -270,7 +294,7 @@ fn a_command_is_shown_as_it_runs_and_a_long_prompt_cut() {
 #[gpui::test]
 fn a_chat_does_not_start_elsewhere_once_its_pane_closed(cx: &mut TestAppContext) {
     hold(cx, REVIEW);
-    let (view, _peer, cx) = open_advertising(cx, ConnectTarget::Local, &["tab.create"]);
+    let (view, _peer, cx) = open_with_claude(cx);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");

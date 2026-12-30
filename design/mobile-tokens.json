@@ -115,6 +115,40 @@
       "opencode": "#1D9A6C",
       "pi": "#8E4EC6"
     },
+    "role": {
+      "orange": "#B85418",
+      "blue": "#3B6FD4",
+      "teal": "#12807E",
+      "purple": "#7C4DCC",
+      "pink": "#C2407F",
+      "slate": "#5B6B80"
+    },
+    "roleInk": {
+      "orange": {
+        "light": "#924213",
+        "dark": "#EB9562"
+      },
+      "blue": {
+        "light": "#2755B0",
+        "dark": "#8DABE6"
+      },
+      "teal": {
+        "light": "#0E6361",
+        "dark": "#1ABCB9"
+      },
+      "purple": {
+        "light": "#6C38C5",
+        "dark": "#B9A0E4"
+      },
+      "pink": {
+        "light": "#993163",
+        "dark": "#DD95B8"
+      },
+      "slate": {
+        "light": "#4D5B6D",
+        "dark": "#A1ADBC"
+      }
+    },
     "repo": [
       {
         "light": "#2B9556",

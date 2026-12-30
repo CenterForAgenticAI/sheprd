@@ -418,36 +418,33 @@ fn os_sandbox_restricts_network_to_proxy_port_only() {
         return;
     }
 
-    let allowed = TcpListener::bind("127.0.0.1:0").unwrap();
-    let allowed_port = allowed.local_addr().unwrap().port();
-    thread::spawn(move || {
-        if let Ok((mut stream, _)) = allowed.accept() {
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
-            );
-            let _ = stream.flush();
-        }
-    });
-
+    // The proxy reads the request before replying. A one-shot listener that
+    // writes and closes immediately can race curl's connect on macOS.
+    // No token is sent, so the proxy must reply locally without forwarding.
     let blocked = TcpListener::bind("127.0.0.1:0").unwrap();
     let blocked_port = blocked.local_addr().unwrap().port();
-    thread::spawn(move || {
-        let _ = blocked.accept();
-    });
+    let allowed = AuthProxy::start_test(
+        "/openai",
+        format!("http://127.0.0.1:{blocked_port}"),
+        "Authorization",
+        "Bearer ",
+        SecretString::from("unused".to_owned()),
+        Backend::Openai,
+    )
+    .unwrap();
 
     let sb = sandbox::TurnSandbox::create().unwrap();
     let script = format!(
         concat!(
             "set -e\n",
-            "out=$(/usr/bin/curl -fsS --max-time 2 http://127.0.0.1:{allowed_port}/)\n",
-            "[ \"$out\" = \"OK\" ]\n",
+            "out=$(/usr/bin/curl -sS -o /dev/null -w '%{{http_code}}' --max-time 2 http://127.0.0.1:{allowed_port}/openai/v1/responses)\n",
+            "[ \"$out\" = \"401\" ]\n",
             "if /usr/bin/curl -fsS --max-time 1 http://127.0.0.1:{blocked_port}/ >/dev/null 2>&1; then exit 91; fi\n",
             "if /usr/bin/curl -fsS --max-time 1 http://169.254.169.254/latest/meta-data/ >/dev/null 2>&1; then exit 92; fi\n",
             "if /usr/bin/curl -fsS --max-time 1 https://1.1.1.1/ >/dev/null 2>&1; then exit 93; fi\n",
             "printf 'NET_OK\\n'\n",
         ),
-        allowed_port = allowed_port,
+        allowed_port = allowed.addr().port(),
         blocked_port = blocked_port,
     );
     let args = vec![OsString::from("-c"), OsString::from(script)];
@@ -460,16 +457,23 @@ fn os_sandbox_restricts_network_to_proxy_port_only() {
         &[],
         false,
         false,
-        sandbox::NetworkPolicy::LoopbackPortOnly(allowed_port),
+        sandbox::NetworkPolicy::LoopbackPortOnly(allowed.addr().port()),
         true,
         true,
     )
     .unwrap();
-    let out = cmd.output().unwrap();
+    let out = cmd.stderr(std::process::Stdio::piped()).output().unwrap();
     assert!(
         out.status.success(),
-        "sandboxed curl failed: {:?}",
-        out.status
+        "sandboxed curl failed: {}: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // An HTTP timeout alone cannot prove that the connection was denied.
+    blocked.set_nonblocking(true).unwrap();
+    assert_eq!(
+        blocked.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "NET_OK");
 }

@@ -54,7 +54,7 @@ impl SheprdWindow {
         (selected, mark): (bool, wash::HostMark),
         look: SidebarLook,
         width: f32,
-        pinned: bool,
+        (pinned, count): (bool, usize),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let font = &self.config.sidebar;
@@ -115,6 +115,14 @@ impl SheprdWindow {
         let muted =
             crate::notification_mutes::Mutes::any(cx).is_some_and(|mutes| mutes.host(&endpoint.id));
         let muted_size = (line_height(font) * 0.75).round();
+        let attention = (count > 0 && self.sidebar_search.attention.is_none()).then(|| {
+            self.attention_pill(
+                count,
+                super::search::attention::Scope::Host(endpoint.id.clone()),
+                prefix,
+                cx,
+            )
+        });
         let update = self.update_pill(endpoint, prefix, font, cx);
         // The removal pulse, the count, the mute mark, the update pill, and
         // the gauges take their room from the label, not from the status.
@@ -127,6 +135,7 @@ impl SheprdWindow {
                 0.
             }
             - update.as_ref().map_or(0., |(width, _)| width + host_gap)
+            - attention.as_ref().map_or(0., |(width, _)| width + host_gap)
             - working_width)
             .max(0.);
         // The layout decides whether headers have a mark; the setting turns it off.
@@ -376,6 +385,7 @@ impl SheprdWindow {
                             )
                         },
                     )
+                    .when_some(attention, |row, (_, pill)| row.child(pill))
                     .when_some(update, |row, (_, pill)| row.child(pill))
                     .when_some(drop_controls, |row, (_, controls)| row.child(controls))
                     .when(muted, |row| {
@@ -621,6 +631,7 @@ impl SheprdWindow {
         pinned: HostHeader,
         look: SidebarLook,
         width: f32,
+        counts: &[usize],
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let endpoint = self.endpoints.get(pinned.host)?;
@@ -631,7 +642,7 @@ impl SheprdWindow {
             (selected, host_mark(endpoint, selected)),
             look,
             width,
-            true,
+            (true, counts[pinned.host]),
             cx,
         );
         Some(

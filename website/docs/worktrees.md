@@ -39,6 +39,14 @@ Right-click a workspace or worktree row to open its popover. Double-click a row 
 - a **Pull request** card for the branch, when you are signed in to GitHub
 - **Delete worktree checkout**, last, for linked worktrees
 
+### Titles from the agent
+
+A new worktree's space takes the start of your first prompt as its name. When the agent replies, it gives the space a short title for what you are working on, 4 words at most. The title never shows in the conversation. If you later move on to something very different in the same space, the agent gives it a new one.
+
+A name you type yourself is never replaced without asking. When it no longer fits what you are doing, Sheprd on the desktop offers the agent's title above the message box. Choose **Rename** to take it, or **Keep name** to keep yours. After **Keep name**, Sheprd suggests no other name for that space. If you choose **Rename**, the agent may update the title later as your work changes.
+
+The name of a main checkout always stays.
+
 ### Naming with an agent
 
 In a workspace or tab’s **Rename** dialog, choose **Name with** followed by the agent’s name. Sheprd runs a separate session on this computer with a short excerpt of recent chats and terminal output. A busy agent can keep working. The naming prompt and reply stay out of your conversation.

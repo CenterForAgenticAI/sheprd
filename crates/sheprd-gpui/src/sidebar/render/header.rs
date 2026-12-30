@@ -40,6 +40,7 @@ pub(super) struct SpacesFrame {
     pub(super) searchable: bool,
     pub(super) tree_search: bool,
     pub(super) hosted_header: bool,
+    pub(super) attention: Option<Div>,
     pub(super) look: SidebarLook,
 }
 
@@ -146,6 +147,7 @@ impl SheprdWindow {
             .when(frame.searchable, |section| {
                 section.children(self.search_heading(Heading::Spaces, frame.look, window, cx))
             })
+            .children(frame.attention)
             .children(frame.headed.then(|| self.tag_switch(cx)).flatten())
             // The wrapper clips the pinned header as the next host's
             // pushes it up, so it never paints over the title above.

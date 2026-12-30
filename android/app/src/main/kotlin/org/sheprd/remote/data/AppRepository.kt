@@ -70,6 +70,8 @@ data class UserSettings(
     val effectSounds: Boolean = true,
     val haptics: Boolean = true,
     val voiceSpeaks: Boolean = true,
+    /** Whether chats offer a role for their agent (`AgentRole`). */
+    val agentRoles: Boolean = false,
     val voiceConfirms: Boolean = false,
     val voicePhoneLanguage: Boolean = false,
     val requireBiometricLock: Boolean = false,
@@ -174,6 +176,7 @@ class AppRepository(private val context: Context) {
             effectSounds = p[KEY_SOUNDS] ?: true,
             haptics = p[KEY_HAPTICS] ?: true,
             voiceSpeaks = p[KEY_VOICE_SPEAKS] ?: true,
+            agentRoles = p[KEY_AGENT_ROLES] ?: false,
             voiceConfirms = p[KEY_VOICE_CONFIRMS] ?: false,
             voicePhoneLanguage = p[KEY_VOICE_LANG] ?: false,
             requireBiometricLock = p[KEY_BIOMETRIC_LOCK] ?: false,
@@ -216,6 +219,7 @@ class AppRepository(private val context: Context) {
                 effectSounds = p[KEY_SOUNDS] ?: true,
                 haptics = p[KEY_HAPTICS] ?: true,
                 voiceSpeaks = p[KEY_VOICE_SPEAKS] ?: true,
+                agentRoles = p[KEY_AGENT_ROLES] ?: false,
                 voiceConfirms = p[KEY_VOICE_CONFIRMS] ?: false,
                 voicePhoneLanguage = p[KEY_VOICE_LANG] ?: false,
                 requireBiometricLock = p[KEY_BIOMETRIC_LOCK] ?: false,
@@ -254,6 +258,7 @@ class AppRepository(private val context: Context) {
             p[KEY_SOUNDS] = next.effectSounds
             p[KEY_HAPTICS] = next.haptics
             p[KEY_VOICE_SPEAKS] = next.voiceSpeaks
+            p[KEY_AGENT_ROLES] = next.agentRoles
             p[KEY_VOICE_CONFIRMS] = next.voiceConfirms
             p[KEY_VOICE_LANG] = next.voicePhoneLanguage
             p[KEY_BIOMETRIC_LOCK] = next.requireBiometricLock
@@ -420,6 +425,7 @@ class AppRepository(private val context: Context) {
         private val KEY_SOUNDS = booleanPreferencesKey("effect_sounds")
         private val KEY_HAPTICS = booleanPreferencesKey("haptics")
         private val KEY_VOICE_SPEAKS = booleanPreferencesKey("voice_speaks")
+        private val KEY_AGENT_ROLES = booleanPreferencesKey("agent_roles")
         private val KEY_VOICE_CONFIRMS = booleanPreferencesKey("voice_confirms")
         private val KEY_VOICE_LANG = booleanPreferencesKey("voice_lang")
         private val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")

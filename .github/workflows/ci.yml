@@ -346,8 +346,9 @@ jobs:
     # they follow CI_LINUX_ARM_RUNNER.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && (github.event_name == 'pull_request' && vars.CI_LINUX_PR_RUNNER || vars.CI_LINUX_ARM_RUNNER) || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}
     # A fork's macOS leg starts cold on a hosted runner: compiling alone took
-    # 94 minutes, and a green run 118.
-    timeout-minutes: ${{ matrix.runner == 'macos-15' && 180 || (startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}
+    # 94 minutes, and a green run 118. On our Linux VMs a job may first wait
+    # half an hour for the one before it (docs/self-hosted-runners.md).
+    timeout-minutes: ${{ matrix.runner == 'macos-15' && 180 || startsWith(matrix.runner, 'ubuntu-') && 90 || 60 }}
     permissions:
       contents: read
     env:
@@ -879,7 +880,8 @@ jobs:
         exclude: ${{ fromJSON(needs.commits.outputs.full != 'true' && '[{"runner":"macos-15"},{"runner":"ubuntu-24.04-arm"}]' || '[]') }}
     # Our own machines for members' macOS and Linux legs, as in the checks job.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER || matrix.runner == 'ubuntu-24.04' && vars.CI_LINUX_RUNNER) || toJSON(matrix.runner)) }}
-    timeout-minutes: 30
+    # Mostly the wait for the job before it on the same machine.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
