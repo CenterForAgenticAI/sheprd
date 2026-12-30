@@ -35,8 +35,8 @@ type Read = (String, bool);
 pub(super) struct Titles {
     read: HashMap<String, Read>,
     offers: HashMap<String, Offer>,
-    /// When to try again after a space could not be renamed.
-    retry_at: Option<Instant>,
+    /// When to try again the spaces that could not be renamed.
+    retry_at: HashMap<SpaceKey, Instant>,
 }
 
 /// An agent's title for a space the person named.
@@ -208,16 +208,17 @@ impl SheprdWindow {
     /// asked for now, as while a connection is lost, is tried again.
     fn give_title(&mut self, key: &SpaceKey, given: SpaceTitle, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let titles = &mut self.auto_rename.titles;
-        if titles.retry_at.is_some_and(|at| now < at) {
+        let retry_at = &mut self.auto_rename.titles.retry_at;
+        retry_at.retain(|_, at| now < *at);
+        if retry_at.contains_key(key) {
             return;
         }
-        titles.retry_at = None;
         match self.rename_space(key, &given.title, cx) {
             Ok(()) => cx.default_global::<AutoRenameClaims>().took(key, given),
             Err(error) => {
                 tracing::info!(%error, "Cannot give a space its agent's title yet");
-                self.auto_rename.titles.retry_at = Some(now + RETRY);
+                let retry_at = &mut self.auto_rename.titles.retry_at;
+                retry_at.insert(key.clone(), now + RETRY);
             }
         }
     }

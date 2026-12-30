@@ -396,7 +396,13 @@ fn a_kept_worktree_takes_its_agents_titles(cx: &mut TestAppContext) {
     use crate::browser::Store;
     use sheprd_vcs::git::Identity;
 
-    let Fixture { view, cx, .. } = Fixture::new(cx, true, "repo", false);
+    let mut test = Fixture::new(cx, true, "repo", false);
+    // A Herdr 1 space that cannot be renamed holds up no other.
+    test.view.update(test.cx, |view, _| {
+        view.endpoints[0].connection.handle = None;
+    });
+    test.title("Never given", None);
+    let Fixture { view, cx, .. } = test;
     let terminal = sheprd_backend::TerminalId::new("t-title").unwrap();
     let (scope, space) = auto_rename_spaces::setup_kept_space_with_core_chat(
         &view,
