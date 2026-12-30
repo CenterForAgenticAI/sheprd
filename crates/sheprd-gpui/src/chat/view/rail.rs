@@ -13,6 +13,7 @@ pub(super) mod checks;
 mod chrome;
 mod components;
 mod controls;
+mod description;
 mod live_buttons;
 mod main_ci;
 mod marks;
@@ -163,6 +164,11 @@ impl SheprdWindow {
             && self
                 .chat_own_pull_request(chat)
                 .is_some_and(|pr| pr.url == url)
+    }
+
+    /// How wide the rail is in a pane of `bounds`.
+    fn chat_rail_room(&self, bounds: Bounds<Pixels>) -> Pixels {
+        px(self.chat_rail_width.width(self.viewport_width)).min(bounds.size.width * MAX_SHARE)
     }
 
     fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
@@ -396,14 +402,14 @@ impl SheprdWindow {
         let rail = if self.chat_rail_uses_luau() {
             self.render_luau_chat_rail(chat, cx)?
         } else {
-            self.render_native_chat_rail(chat, cx)?
+            let width = self.chat_rail_room(bounds);
+            self.render_native_chat_rail(chat, width, cx)?
         };
         // Let the composer follow its new center as the rail slides in.
         Some(rail.when_some(
             docking.filter(|_| !chat.rail_state.pinned_open),
             |rail, progress| {
-                let width = px(self.chat_rail_width.width(self.viewport_width))
-                    .min(bounds.size.width * MAX_SHARE);
+                let width = self.chat_rail_room(bounds);
                 rail.mr(width * (progress - 1.)).opacity(progress)
             },
         ))
@@ -513,6 +519,7 @@ impl SheprdWindow {
     fn render_native_chat_rail(
         &self,
         chat: &ChatPane,
+        width: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let theme = &self.theme;
@@ -670,7 +677,8 @@ impl SheprdWindow {
 
         let moving = chat.rail_folds.moving(motion::now());
         let topbar = self.render_chat_rail_topbar(chat, visible_count, cx);
-        let tab_body = self.render_chat_rail_tab_body(chat, cx);
+        let tab_body = self.render_chat_rail_tab_body(chat, width, cx);
+        let tab_footer = self.render_rail_description_footer(chat, cx);
         let customize = (chat.rail_state.customize_open && tab_body.is_none())
             .then(|| self.render_chat_rail_customize(chat, cx));
         let tab_notes = self.render_chat_rail_tab_notes(chat, cx);
@@ -704,6 +712,7 @@ impl SheprdWindow {
                     .overflow_y_scroll()
                     .children(body_children),
             )
+            .children(tab_footer)
             .when(moving, |rail| {
                 rail.child(
                     canvas(

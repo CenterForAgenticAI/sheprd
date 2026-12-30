@@ -9,9 +9,8 @@ Runs on a libvirt host as its user (in the libvirt group). Each tick it:
 - suspends to disk (`virsh managedsave`) a VM whose runners have run no
   job for idle_minutes, after stopping its runner services, so its RAM and
   CPU go back to the host and its disk (and warm target/) stays;
-- tells each awake VM which repositories to serve (`assign`), so its runners
-  take turns (mf-runner-exclusive), and keeps the VM's copy of the files in
-  ~/.local/share/mf-runners current.
+- has a VM over those limits take no more jobs (mf-runner-exclusive), and
+  keeps each VM's copy of the files in ~/.local/share/mf-runners current.
 
 Config: ~/.config/mf-runner-scaler/config.json. Its `apps` names the GitHub
 App to read each owner's repositories as, whose private key is beside it in
@@ -223,12 +222,14 @@ def guest(vm, script, timeout=60):
     return None
 
 
-# The VM's runner services. mf-runner-exclusive, in the VM, starts and stops
-# them by turns; it leaves them be while /run/mf-suspending exists.
+# The VM's runner services. mf-runner-exclusive, in the VM, keeps them online
+# but for those without a job while /run/mf-draining exists, and leaves them
+# be while /run/mf-suspending does.
 UNITS = "units=$(cd /etc/systemd/system && ls -d actions.runner.*.service)"
-# "busy", or "idle" and the units that are up.
-PROBE = (f"{UNITS}; if pgrep -x Runner.Worker >/dev/null; then echo busy; else "
-         'echo idle $(for u in $units; do systemctl is-active -q $u && echo $u; done); fi')
+PROBE = "if pgrep -x Runner.Worker >/dev/null; then echo busy; else echo idle; fi"
+DRAIN = "touch /run/mf-draining"
+SERVE = "rm -f /run/mf-suspending /run/mf-draining"
+GUEST_HOME = "/home/ghrunner"
 
 
 def mem_available_gb():
@@ -250,61 +251,51 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state))
 
 
-def match_listeners(waiting, status):
-    """Reserve existing listeners up to this host's share of each queue."""
-    left = {repo: math.ceil(count * CONFIG.get("share", 1.0)) for repo, count in waiting.items()}
-    listeners = {}
-    for vm, probe in status.items():
-        if not probe or probe == "busy":
-            continue
-        for repo in left:
-            if left[repo] > 0 and f"actions.runner.{repo.replace('/', '-')}." in probe:
-                listeners[vm] = repo
-                left[repo] -= 1
-                break
-    return listeners, left
-
-
 def assign(waiting, status):
-    """The repositories each awake VM should serve, and how many more VMs
-    this host should wake. `waiting` counts the jobs queued by repository,
-    and `status` has each VM's PROBE.
-
-    A busy VM learns every repository with jobs, for its next turn. An idle
-    one gets a single repository, no more of them than this host's share of
-    its jobs: a runner started for a job another took would only sit there.
-    One already listening for a repository keeps it."""
-    listeners, left = match_listeners(waiting, status)
-    serve = {vm: [] for vm in status}
+    """The idle VMs to keep awake for a waiting job, and how many more this
+    host should wake, by repository. `waiting` counts the jobs queued by
+    repository, and `status` has each VM's PROBE. An idle VM takes a job of
+    any repository; this host counts on no more than its share of them."""
+    left = {repo: math.ceil(count * CONFIG.get("share", 1.0)) for repo, count in waiting.items()}
+    keep = set()
     for vm, probe in status.items():
-        if probe == "busy":
-            serve[vm] = sorted(waiting)
-            continue
-        if vm in listeners:
-            serve[vm] = [listeners[vm]]
-            continue
         repo = max(left, key=left.get, default=None)
-        if repo and left[repo] > 0:
-            serve[vm] = [repo]
+        if probe != "busy" and repo and left[repo] > 0:
+            keep.add(vm)
             left[repo] -= 1
     # A host kept for overflow, such as a laptop, wakes VMs only for a
     # backlog of `min_queued` jobs; the VMs it has awake still take jobs.
     if sum(waiting.values()) < CONFIG.get("min_queued", 1):
         left = {}
-    return serve, {repo: count for repo, count in left.items() if count > 0}
+    return keep, {repo: count for repo, count in left.items() if count > 0}
 
 
-def tell(waiting):
-    """A script that writes the repositories the VM should serve."""
-    return (f"printf '%s\\n' {shlex.join(sorted(waiting))} > /run/mf-waiting.new "
-            "&& mv /run/mf-waiting.new /run/mf-waiting")
+# Every runner's start hook ends by waiting for the VM's one build slot, with
+# the lines install-job-slot.sh adds on a Mac: Moonframe's CI accepts no others.
+# A runner without a hook fails the update, as its jobs would not wait.
+# Jobs already running are registered before the first hook can ask for the
+# slot, and again after the last, for those that started in between.
+SLOT_SCRIPT = f"""set -euo pipefail
+gate={GUEST_HOME}/.local/bin/mf-job-slot.py
+/usr/bin/python3 -IS "$gate" --seed >/dev/null
+for dir in {GUEST_HOME}/actions-runner-*/; do
+  hook=$(sed -n 's/^ACTIONS_RUNNER_HOOK_JOB_STARTED=//p' "$dir/.env")
+  [[ -f $hook && -x $hook ]]
+  touch "$dir/.shared-mac-slot"
+  grep -qF mf-job-slot.py "$hook" && continue
+  cp -p "$hook" "$hook.new"
+  printf '\\n# Serialize jobs only after the repository checks above pass.\\n/usr/bin/python3 -IS %q\\n' "$gate" >> "$hook.new"
+  bash -n "$hook.new"
+  mv "$hook.new" "$hook"
+done
+/usr/bin/python3 -IS "$gate" --seed >/dev/null"""
 
 
 def sync_script():
     """A script that installs the VM's files where they differ. It restarts
-    only mf-runner-exclusive: a runner picks its files up at its next start,
-    so no job is touched. /var/tmp/mf-pending lasts until every step worked,
-    so a failed update is tried again although its files match."""
+    only mf-runner-exclusive, so no job is touched, and only once the hooks
+    hold jobs back from each other. /var/tmp/mf-pending lasts until every step
+    worked, so a failed update is tried again although its files match."""
     script = ["set -e", "put() { base64 -d > /run/mf-new; "
               "cmp -s /run/mf-new \"$2\" || { touch /var/tmp/mf-pending; mkdir -p \"${2%/*}\"; "
               "install -m \"$1\" /run/mf-new \"$2.new\"; mv \"$2.new\" \"$2\"; }; }", UNITS]
@@ -313,13 +304,20 @@ def sync_script():
         data = base64.b64encode((GUEST_FILES / name).read_bytes()).decode()
         return f'put {mode} "{path}" <<< {data}'
 
+    local = f"{GUEST_HOME}/.local"
     script += [
-        put("mf-runner-once", 755, "/usr/local/sbin/mf-runner-once"),
+        put("job-slot.py", 755, f"{local}/bin/mf-job-slot.py"),
+        f"mkdir -p {local}/state",
+        f"chown ghrunner:ghrunner {local} {local}/bin {local}/state {local}/bin/mf-job-slot.py",
+        f"runuser -u ghrunner -- bash -c {shlex.quote(SLOT_SCRIPT)}",
         put("mf-runner-exclusive", 755, "/usr/local/sbin/mf-runner-exclusive"),
         put("mf-runner-exclusive.service", 644, "/etc/systemd/system/mf-runner-exclusive.service"),
+        # An older version ran each runner for a single job.
         "for unit in $units; do",
-        put("mf-runner-once.conf", 644, "/etc/systemd/system/$unit.d/once.conf"),
+        "once=/etc/systemd/system/$unit.d/once.conf",
+        "[ ! -e $once ] || { touch /var/tmp/mf-pending; rm $once; }",
         "done",
+        "rm -f /usr/local/sbin/mf-runner-once /run/mf-waiting",
         'if [ -e /var/tmp/mf-pending ]; then systemctl daemon-reload; '
         "systemctl enable -q mf-runner-exclusive; systemctl restart mf-runner-exclusive; "
         "rm /var/tmp/mf-pending; echo updated; else echo current; fi",
@@ -337,7 +335,7 @@ def sync(vm):
     log("files", vm, out or "not updated; retrying next tick")
 
 
-def wake(vm, state, waiting):
+def wake(vm, state):
     log("resume", vm)
     if virsh("domstate", vm, check=False) != "running":
         virsh("start", vm, check=False)
@@ -345,8 +343,7 @@ def wake(vm, state, waiting):
     synced.discard(vm)
     for _ in range(10):
         # A restored guest's clock is where it was suspended.
-        if guest(vm, f"date -s @{int(time.time())} >/dev/null; {tell(waiting)}; "
-                     "rm -f /run/mf-suspending; echo ok", timeout=10) == "ok":
+        if guest(vm, f"date -s @{int(time.time())} >/dev/null; {SERVE}; echo ok", timeout=10) == "ok":
             sync(vm)
             return
         time.sleep(2)
@@ -369,21 +366,16 @@ def suspend(vm):
     virsh("managedsave", vm, "--bypass-cache", check=False)
 
 
-def partition_runners(status, available, waiting):
-    """Silent VMs still consume capacity but cannot release it safely.
-    Keep busy workers next, then listeners that can take queued jobs."""
+def partition_runners(status, available):
+    """The VMs to keep, and those to drain. Silent VMs still consume capacity
+    but cannot release it safely. Keep busy workers first."""
     deficit = max(0, CONFIG["reserve_gb"] - available)
     excess = max(len(status) - CONFIG["max_awake"], math.ceil(deficit / CONFIG["vm_gb"]))
     if not excess:
         return status, {}
     # Charge every running VM above, but only act on confirmed probes.
-    reachable = {vm: probe for vm, probe in status.items() if probe}
-    if waiting is None:
-        # Without a queue snapshot, prefer to leave any listener online.
-        listeners = {vm for vm, probe in reachable.items() if "actions.runner." in probe}
-    else:
-        listeners, _ = match_listeners(waiting, reachable)
-    ordered = sorted(reachable.items(), key=lambda item: (item[1] != "busy", item[0] not in listeners))
+    ordered = sorted(((vm, probe) for vm, probe in status.items() if probe),
+                     key=lambda item: item[1] != "busy")
     return dict(ordered[:-excess]), dict(ordered[-excess:])
 
 
@@ -395,30 +387,30 @@ def tick(state):
     for vm, s in status.items():
         if s == "busy":
             state[vm] = now
+    available = mem_available_gb()
+    active, drain = partition_runners(status, available)
+    # Before anything slow, GitHub's answers and the saves included.
+    for vm in drain:
+        guest(vm, DRAIN, timeout=10)
+    for vm, probe in active.items():
+        if probe:
+            guest(vm, SERVE, timeout=10)
+    for vm, probe in drain.items():
+        if probe == "idle":
+            suspend(vm)
     try:
         waiting = queued_jobs()
     except Exception as error:
+        # An unknown queue cannot justify a wake or an idle timeout.
         log("queue unavailable:", error)
-        waiting = None
-    available = mem_available_gb()
-    active, drain = partition_runners(status, available, waiting)
-    # Withhold the next job from every excess worker before any slow saves.
-    for vm in drain:
-        guest(vm, tell([]), timeout=10)
-    for vm, probe in drain.items():
-        if probe.startswith("idle"):
-            suspend(vm)
-    if waiting is None:
-        # An unknown queue cannot justify a wake, reassignment or idle timeout.
         return
     queued = sum(waiting.values())
-    serve, left = assign(waiting, active)
+    keep, left = assign(waiting, active)
     for vm, probe in active.items():
         if probe is None:
-            wake(vm, state, serve[vm])
+            wake(vm, state)
         else:
             sync(vm)
-            guest(vm, f"rm -f /run/mf-suspending; {tell(serve[vm])}", timeout=10)
     # A restored guest can take time to fault in its RAM. Charge its full
     # allocation now even if MemAvailable has not caught up yet.
     for vm in [vm for vm in vms if vm not in running]:
@@ -435,12 +427,12 @@ def tick(state):
             del left[repo]
         running.append(vm)
         available -= CONFIG["vm_gb"]
-        wake(vm, state, [repo])
+        wake(vm, state)
     idle = CONFIG["idle_minutes"] * 60
     for vm, probe in active.items():
-        if not probe or not probe.startswith("idle"):
+        if probe != "idle":
             continue
-        if not serve[vm] and now - state.setdefault(vm, now) > idle:
+        if vm not in keep and now - state.setdefault(vm, now) > idle:
             suspend(vm)
     busy = sum(s == "busy" for s in status.values())
     silent = sum(not s for s in status.values())

@@ -10,6 +10,9 @@
 //! <chat>
 //! what the agent runs as, and how to start another like it
 //! </chat>
+//! <role id="…" name="…" icon="…" color="…">
+//! what the person has the agent act as
+//! </role>
 //! <memory>
 //! how to keep and search Sheprd's repository memory, and what it holds
 //! </memory>
@@ -35,7 +38,9 @@
 //! so a message the person wrote that merely starts with the tag stays as
 //! written; it guards against accidents, not forgery.
 
-use sheprd_chat_protocol::{Device, EntryKind, Guest, Origin, Transcript};
+use sheprd_chat_protocol::{
+    Device, Entry, EntryKind, Guest, Origin, Role, RoleBrief, Roles, Transcript,
+};
 
 const OPEN: &str = "<sheprd";
 const CLOSE: &str = "</sheprd>";
@@ -43,6 +48,8 @@ const INSTRUCTIONS: &str = "<instructions>\n";
 const INSTRUCTIONS_END: &str = "\n</instructions>";
 const CHAT: &str = "<chat>\n";
 const CHAT_END: &str = "</chat>\n";
+const ROLE: &str = "<role";
+const ROLE_END: &str = "\n</role>\n";
 const MEMORY: &str = "<memory>\n";
 const MEMORY_END: &str = "</memory>\n";
 const RECALLED: &str = "<recalled>\n";
@@ -85,6 +92,8 @@ pub(crate) struct Told {
     pub(crate) instructions: Option<String>,
     /// What the agent was told it runs as, see [`escape`].
     pub(crate) chat: Option<String>,
+    /// The role block as the note wrote it, see [`role`].
+    pub(crate) role: Option<String>,
     /// Whether a note explained Sheprd's repository memory.
     pub(crate) memory: bool,
     /// The text shortcuts block as the note wrote it, see [`shortcuts`].
@@ -106,6 +115,9 @@ impl Told {
         }
         if let Some(chat) = chat_of(note) {
             self.chat = Some(chat.to_owned());
+        }
+        if let Some(role) = role_of(note) {
+            self.role = Some(role.to_owned());
         }
         self.memory |= note.contains(MEMORY);
         if let Some(shortcuts) = shortcuts_of(note) {
@@ -162,6 +174,91 @@ pub(super) fn chat(guide: &str) -> String {
     format!("{CHAT}{guide}{CHAT_END}")
 }
 
+/// The role block for `brief`, whose names are valid and so quote as they
+/// are; or the block saying the person ended the role.
+pub(super) fn role(brief: Option<&RoleBrief>) -> String {
+    let Some(brief) = brief else {
+        return format!(
+            "{ROLE}>\nThe person ended your role: act as yourself again, and drop the \
+             role's instructions.{ROLE_END}"
+        );
+    };
+    let Role {
+        id,
+        name,
+        icon,
+        color,
+    } = &brief.role;
+    format!(
+        "{ROLE} id=\"{id}\" name=\"{name}\" icon=\"{}\" color=\"{}\">\n\
+         The person has you act as their {name} from this message on. This replaces any \
+         earlier role and holds until another one does. Their instructions for it:\n\n\
+         {}{ROLE_END}",
+        icon.name(),
+        color.name(),
+        escape(brief.instructions.trim()),
+    )
+}
+
+fn role_of(note: &str) -> Option<&str> {
+    let start = note.find("<role>\n").or_else(|| note.find("<role id=\""))?;
+    let end = start + note[start..].find(ROLE_END)? + ROLE_END.len();
+    Some(&note[start..end])
+}
+
+/// Which role a note's block began, or `None` for one that ended it.
+fn role_in(block: &str) -> Option<Role> {
+    let tag = &block[..block.find(">\n")?];
+    let role = Role {
+        id: attribute(tag, "id")?.to_owned(),
+        name: attribute(tag, "name")?.to_owned(),
+        icon: attribute(tag, "icon")?.into(),
+        color: attribute(tag, "color")?.into(),
+    };
+    role.is_valid().then_some(role)
+}
+
+fn entry_role(entry: &Entry) -> Option<&str> {
+    let EntryKind::User {
+        note: Some(note), ..
+    } = &entry.kind
+    else {
+        return None;
+    };
+    role_of(split(note)?.0)
+}
+
+/// Keep only the last role block of the dropped prefix, including a clear.
+/// The rest of the prompt and its private context can be forgotten.
+pub(crate) fn checkpoint_role(dropped: &[Entry]) -> Option<String> {
+    let block = dropped.iter().rev().find_map(entry_role)?;
+    Some(wrap(None, None, false, block))
+}
+
+/// Start with the role carried over from discarded entries. Later notes
+/// override it at their new entry IDs, including an explicit end of role.
+pub(crate) fn roles<'a>(entries: &'a [Entry], before: Option<&'a str>) -> (Roles, Option<&'a str>) {
+    let mut latest = before.and_then(split).and_then(|(note, _)| role_of(note));
+    let mut roles = Roles::default();
+    if let Some(block) = latest {
+        roles.switch(role_in(block), None);
+    }
+    let mut previous = None;
+    for entry in entries {
+        if let Some(block) = entry_role(entry) {
+            latest = Some(block);
+            roles.switch(role_in(block), previous);
+        }
+        previous = Some(entry.id);
+    }
+    (roles, latest)
+}
+
+/// Whether `note` tells the agent of its role.
+pub(super) fn says_role(note: &str) -> bool {
+    role_of(note).is_some()
+}
+
 /// The memory block for `guide`, which Sheprd writes itself.
 pub(super) fn memory(guide: &str) -> String {
     format!("{MEMORY}{guide}{MEMORY_END}")
@@ -201,6 +298,8 @@ pub(super) fn escape(text: &str) -> String {
         .replace(CHAT.trim_end(), "< chat>")
         .replace("</instructions>", "</ instructions>")
         .replace("<instructions>", "< instructions>")
+        .replace(ROLE_END.trim_end(), "</ role>")
+        .replace(ROLE, "< role")
         .replace("</memory>", "</ memory>")
         .replace(MEMORY.trim_end(), "< memory>")
         .replace("</recalled>", "</ recalled>")

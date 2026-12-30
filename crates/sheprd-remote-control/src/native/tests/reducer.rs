@@ -345,6 +345,16 @@ fn session() -> Vector {
 }
 
 /// A transcript with an agent entry 1, a tool entry 2, and permission 1.
+fn roles() -> Vector {
+    let mut roles = sheprd_chat_protocol::Roles::default();
+    roles.switch(Some(super::fixtures::role()), Some(EntryId(1)));
+    let picked = Change::Roles {
+        roles: roles.clone(),
+    };
+    roles.switch(None, Some(EntryId(2)));
+    vector(base(), vec![picked, Change::Roles { roles }], false)
+}
+
 fn base() -> Transcript {
     let mut transcript = Transcript::new("Claude");
     transcript.entries = vec![
@@ -360,6 +370,7 @@ fn reducer_vectors_match_the_swift_fixtures() {
     check("reducer/entries", &entries());
     check("reducer/permissions", &permissions());
     check("reducer/session", &session());
+    check("reducer/roles", &roles());
     let rejected = [
         (
             "unknown_entry",

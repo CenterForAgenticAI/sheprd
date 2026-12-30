@@ -110,6 +110,8 @@ pub(crate) struct Session {
     /// the entries that did.
     revisions: HashMap<EntryId, EntryRevision>,
     revision: u64,
+    /// When entries last grew while this connection was live.
+    pub(super) seen: super::times::Seen,
     /// Snapshots applied, so the view starts its list over after one.
     snapshots: u64,
     /// Bumped only when the agent's visible title or live activity summary may
@@ -615,7 +617,9 @@ impl Session {
                 self.last_activity_ms = (transcript.status
                     == sheprd_chat_protocol::Status::Working)
                     .then(super::now_ms);
+                let same_epoch = self.cursor.is_some_and(|held| held.epoch == cursor.epoch);
                 let preserved = self.preserve_loaded_history(cursor, &mut transcript);
+                self.seen.carry(&self.transcript, &transcript, same_epoch);
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
                 self.catch_up = super::catch_up::CatchUp::Current;
@@ -673,6 +677,7 @@ impl Session {
                 }
                 self.revision += 1;
                 for entry in &delta.entries {
+                    self.seen.forget(entry.id);
                     if self
                         .transcript
                         .entries
@@ -757,6 +762,9 @@ impl Session {
                 }
                 self.cursor = Some(cursor);
                 self.record_activity(&change);
+                let current = self.catch_up.current();
+                self.seen
+                    .record(&change, &self.transcript, current, super::now_ms());
                 self.touch(&change, origin);
                 Ok(true)
             }

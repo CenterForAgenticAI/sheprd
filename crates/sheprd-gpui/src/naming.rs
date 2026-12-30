@@ -1,8 +1,10 @@
 //! Name a workspace or tab in a separate session using bounded excerpts.
 //! Closing the dialog cancels the work. A manual edit wins over a late answer.
 
+mod agent_title;
 mod auto_rename;
 mod error;
+mod known;
 mod pending;
 mod prompt;
 mod render;
@@ -11,6 +13,7 @@ mod work;
 
 pub(crate) use auto_rename::AutoRename;
 pub(crate) use error::Error;
+pub(crate) use known::KnownNames;
 pub(crate) use pending::{HerdrSpace, PendingNames};
 
 use crate::{

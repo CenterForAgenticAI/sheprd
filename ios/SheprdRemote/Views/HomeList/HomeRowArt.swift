@@ -21,6 +21,7 @@ final class HomeRowArt {
     private var pills: [PillKey: UIImage] = [:]
     private var symbols: [String: UIImage] = [:]
     private var glyphs: [String: UIImage] = [:]
+    private var roles: [String: UIImage] = [:]
 
     init(traits: UITraitCollection) {
         self.traits = traits
@@ -57,6 +58,26 @@ final class HomeRowArt {
             logo.withTintColor(ink, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: origin, size: size))
         }
         tiles[key] = image
+        return image
+    }
+
+    /// What an agent acts as, as `RoleBadge` draws it.
+    func role(_ role: AgentRole, side: CGFloat) -> UIImage {
+        let key = "\(role.icon)/\(role.color)/\(side)"
+        if let badge = roles[key] { return badge }
+        let fill = UIColor(role.fill).resolvedColor(with: traits)
+        let glyph = UIImage(systemName: role.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: side, weight: .semibold))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            fill.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * Tokens.Ratio.tileRadius).fill()
+            guard let glyph, glyph.size.width > 0, glyph.size.height > 0 else { return }
+            let box = side * Tokens.Ratio.tileGlyph
+            let scale = min(box / glyph.size.width, box / glyph.size.height)
+            let size = CGSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
+            let origin = CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2)
+            glyph.withTintColor(.white, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: origin, size: size))
+        }
+        roles[key] = image
         return image
     }
 

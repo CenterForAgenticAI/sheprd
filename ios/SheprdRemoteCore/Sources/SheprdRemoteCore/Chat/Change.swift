@@ -34,10 +34,12 @@ public enum Change: Codable, Hashable, Sendable {
     case draft(Draft)
     /// Agent sign-in state changed (revision 9).
     case auth(AuthPrompt?)
+    /// The person gave the agent another role, or none (revision 22).
+    case roles(Roles)
 
     enum CodingKeys: String, CodingKey {
         case change, entry, id, text, before, status, permission, plan, modes, options, turn, queued, count
-        case session, commands, usage, on, activity, harnesses, brief, draft, auth
+        case session, commands, usage, on, activity, harnesses, brief, draft, auth, roles
         case pullRequest = "pull_request"
     }
 
@@ -68,6 +70,7 @@ public enum Change: Codable, Hashable, Sendable {
         case "brief": self = .brief(try c.decode(Brief.self, forKey: .brief))
         case "draft": self = .draft(try c.decode(Draft.self, forKey: .draft))
         case "auth": self = .auth(try c.decodeIfPresent(AuthPrompt.self, forKey: .auth))
+        case "roles": self = .roles(try c.decode(Roles.self, forKey: .roles))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .change, in: c, debugDescription: "unknown change \(other)")
         }
@@ -102,6 +105,7 @@ public enum Change: Codable, Hashable, Sendable {
         case let .brief(brief): try c.encode("brief", forKey: .change); try c.encode(brief, forKey: .brief)
         case let .draft(draft): try c.encode("draft", forKey: .change); try c.encode(draft, forKey: .draft)
         case let .auth(auth): try c.encode("auth", forKey: .change); try c.encode(auth, forKey: .auth)
+        case let .roles(roles): try c.encode("roles", forKey: .change); try c.encode(roles, forKey: .roles)
         }
     }
 }
@@ -179,6 +183,7 @@ extension Transcript {
         case let .brief(brief): try add(brief)
         case let .draft(draft): self.draft = draft
         case let .auth(auth): self.auth = auth
+        case let .roles(roles): self.roles = roles
         }
     }
 }

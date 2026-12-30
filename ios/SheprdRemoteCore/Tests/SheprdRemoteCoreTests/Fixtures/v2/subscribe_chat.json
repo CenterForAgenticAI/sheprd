@@ -8,5 +8,6 @@
   },
   "drafts": true,
   "auth": true,
+  "roles": true,
   "rail": true
 }

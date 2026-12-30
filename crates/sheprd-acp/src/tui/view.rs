@@ -18,6 +18,10 @@ use sheprd_chat_protocol::assist::{self, History};
 const TYPED_HERE: Origin = Origin::new(Device::Terminal, Via::Local);
 
 /// What the view asks the program to do.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one at a time, taken apart as soon as a key makes it"
+)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Out {
     Command(Command),

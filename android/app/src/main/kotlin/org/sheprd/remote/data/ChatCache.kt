@@ -75,10 +75,14 @@ internal class ChatCache(private val root: File, private val scope: CoroutineSco
     }
 
     fun read(key: PaneKey): ChatSnapshot? = runCatching {
-        val file = file(key)
+        val current = file(key)
+        val file = current.takeIf { it.exists() } ?: olderFile(key)
         if (file.length() !in 1L..MAX_FILE) return null
         cacheJson.decodeFromString(ChatSnapshot.serializer(), file.readText())
             .takeIf { it.pane == key.pane }
+            // The computer sent an app without roles something else in their
+            // place, so what it saved shows but cannot be followed on from.
+            ?.let { if (file == current) it else it.copy(cursor = null) }
     }.getOrNull()
 
     @Synchronized
@@ -93,7 +97,10 @@ internal class ChatCache(private val root: File, private val scope: CoroutineSco
         }
     }
 
-    private fun file(key: PaneKey) = File(root, "${hash(key.device)}.${hash(key.pane)}.json")
+    private fun file(key: PaneKey) = File(root, "${hash(key.device)}.${hash(key.pane)}.roles.json")
+
+    /** Where apps before roles kept it. */
+    private fun olderFile(key: PaneKey) = File(root, "${hash(key.device)}.${hash(key.pane)}.json")
     private fun hash(value: String) = Base64Url.encode(MessageDigest.getInstance("SHA-256").digest(value.toByteArray()))
 
     private companion object {

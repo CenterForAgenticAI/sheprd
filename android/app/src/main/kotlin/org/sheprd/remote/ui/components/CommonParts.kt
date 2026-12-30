@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -99,12 +100,18 @@ fun LoadGauge(label: String, percent: Int) {
 }
 
 @Composable
-fun MachineStatusBadge(status: MachineLinkState, waiting: Int = 0) {
+fun MachineStatusBadge(status: MachineLinkState, waiting: Int = 0, onWaiting: (() -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         when (status) {
             MachineLinkState.ONLINE -> {
                 if (waiting > 0) {
-                    Surface(color = SheprdColors.StatusBlocked, shape = RoundedCornerShape(50)) {
+                    Surface(
+                        color = SheprdColors.StatusBlocked,
+                        shape = RoundedCornerShape(50),
+                        modifier = if (onWaiting == null) Modifier else Modifier.clickable(
+                            onClickLabel = "Show requests and unread replies", onClick = onWaiting,
+                        ),
+                    ) {
                         Text(
                             text = if (waiting == 1) "1 needs you" else "$waiting need you",
                             color = Color.White,

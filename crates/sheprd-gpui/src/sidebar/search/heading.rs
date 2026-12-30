@@ -285,6 +285,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if heading == Heading::Spaces {
+            self.sidebar_search.attention = None;
+        }
         if let Some(input) = self.heading_input(heading) {
             input.update(cx, |input, cx| input.clear(cx));
         }

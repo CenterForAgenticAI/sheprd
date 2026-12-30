@@ -105,6 +105,72 @@ fn steer_pop_discovers_hook_steering_and_delivers_without_cancelling_turn() {
 }
 
 #[test]
+fn a_delayed_steer_keeps_its_prepared_role_and_the_next_pick_waits() {
+    use sheprd_chat_protocol::{Role, RoleBrief};
+    let brief = |name: &str| RoleBrief {
+        role: Role {
+            id: name.to_lowercase(),
+            name: name.into(),
+            ..Role::default()
+        },
+        instructions: format!("Act as {name}."),
+        ..RoleBrief::default()
+    };
+    let pick = |h: &mut Harness, role: Option<RoleBrief>| {
+        h.command(
+            0,
+            Command::SetRole {
+                role: role.map(Box::new),
+            },
+        );
+    };
+    for (prepared, later) in [
+        (None, Some(brief("Reviewer"))),
+        (Some(brief("Builder")), Some(brief("Reviewer"))),
+        (Some(brief("Builder")), None),
+    ] {
+        let mut h = antigravity_ready();
+        let turn = prompt(&mut h, 0, "start");
+        let first = h.transcript().last_entry_id().unwrap();
+        assert!(steer_pop_delivered(&mut h, Some(SESSION)).is_empty());
+        pick(&mut h, prepared.clone());
+        let id = typed(&mut h, "delayed");
+        h.command(0, Command::SendNow { id });
+        pick(&mut h, later.clone());
+        let delivered = steer_pop_delivered(&mut h, Some(SESSION));
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].contains("Act as Builder."), prepared.is_some());
+        let delayed = h.transcript().last_entry_id().unwrap();
+        let roles = h.transcript().roles.as_ref().unwrap();
+        assert_eq!(roles.at(first), None);
+        assert_eq!(roles.at(delayed), prepared.as_ref().map(|b| &b.role));
+        assert_eq!(roles.current(), later.as_ref().map(|b| &b.role));
+        assert!(h.session.picks.role_pending);
+
+        h.respond(turn, json!({"stopReason": "end_turn"}));
+        prompt(&mut h, 0, "next");
+        let t = h.transcript();
+        let roles = t.roles.as_ref().unwrap();
+        assert_eq!(
+            roles.at(t.last_entry_id().unwrap()),
+            later.as_ref().map(|b| &b.role)
+        );
+        let EntryKind::User {
+            note: Some(note), ..
+        } = &t.entries.last().unwrap().kind
+        else {
+            panic!("missing role note");
+        };
+        assert!(note.contains(if later.is_some() {
+            "Act as Reviewer."
+        } else {
+            "ended your role"
+        }));
+        assert!(!h.session.picks.role_pending);
+    }
+}
+
+#[test]
 fn a_sharing_note_dropped_with_its_prompt_goes_with_the_next() {
     let mut harness = antigravity_ready();
     let first = prompt(&mut harness, 0, "work");

@@ -49,6 +49,7 @@ pub mod prompts;
 mod queue;
 pub mod relay_host;
 mod remote_host;
+pub mod roles;
 mod script;
 pub mod scrollback;
 mod session;

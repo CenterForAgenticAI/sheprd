@@ -320,6 +320,8 @@ data class Home(
         @SerialName("turn_started_ms") val turnStartedMs: Long? = null,
         @SerialName("last_turn_ended_ms") val lastTurnEndedMs: Long? = null,
         @SerialName("usage_percent") val usagePercent: Int? = null,
+        /** What the person has the agent act as. */
+        val role: AgentRole? = null,
         /** Work its agent started that runs on past its turn, such as a background shell. */
         val running: Int = 0,
         val epoch: String? = null,
@@ -387,6 +389,12 @@ data class Home(
         val firstPane: Pane? get() = panes.firstOrNull { it.focused } ?: panes.firstOrNull()
         val agentPane: Pane? get() = agent?.pane?.let { id -> panes.firstOrNull { it.pane == id } } ?: firstPane
 
+        /** Resolve the selected pane even if another agent now represents its tab. */
+        fun agentFor(pane: String): DetectedAgent? {
+            if (agent?.pane == pane) return agent
+            return panes.firstOrNull { it.pane == pane }?.agent?.takeIf { it.pane == pane }
+        }
+
         fun offers(action: String): Boolean = actions?.contains(action) ?: true
 
         @Serializable
@@ -402,6 +410,8 @@ data class Home(
             val cwd: String? = null,
             val focused: Boolean = false,
             val job: Job? = null,
+            /** Split agent other than the primary one on the tab. */
+            val agent: DetectedAgent? = null,
         )
 
         @Serializable(with = Job.Serializer::class)

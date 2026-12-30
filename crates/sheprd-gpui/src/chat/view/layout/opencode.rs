@@ -55,6 +55,10 @@ fn block(look: &Look<'_>, bar: u32, fill: u32, body: Div) -> Div {
 }
 
 impl ChatLayout for OpenCode {
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        10. + INSET
+    }
+
     fn ground(&self, side: Side, look: &Look<'_>) -> Option<u32> {
         Some(match side {
             Side::User => tint(look.theme, PROMPT_TINT),
@@ -185,7 +189,7 @@ impl ChatLayout for OpenCode {
             .children(parts.chips)
             .child(block(
                 look,
-                theme.primary(),
+                parts.edge.unwrap_or_else(|| theme.primary()),
                 tint(theme, COMPOSER_TINT),
                 div()
                     .flex()

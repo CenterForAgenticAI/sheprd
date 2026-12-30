@@ -18,6 +18,9 @@ final class HomeRowContent {
     struct Face: Equatable {
         var title: String
         var unread: Bool
+        /// What the agent acts as: a badge before the title, its name
+        /// before the preview.
+        var role: AgentRole?
         var boldTitle: Bool? = nil
         /// The unread marker, colored by status.
         var rail: Home.AgentStatus?
@@ -183,7 +186,7 @@ final class HomeRowContent {
         }
         let tags = item.workspace.rowLabels(agent: item.chat.labels)
         var face = Face(
-            title: title, unread: item.unread, rail: (line.rail ?? .idle).unreadRail(unread: item.unread),
+            title: title, unread: item.unread, role: item.chat.summary?.role, rail: (line.rail ?? .idle).unreadRail(unread: item.unread),
             dashedRail: item.unread && line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, update: RowText.update(of: item), symbol: symbol, detail: detail, place: place,
             hostname: item.computer.name, offline: offline, detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
@@ -226,6 +229,7 @@ final class HomeRowContent {
         var words: [String] = []
         if face.unread { words.append(String(localized: "Unread")) }
         words.append(face.markdown ? RowMarkdown.plain(face.title) : face.title)
+        if let role = face.role { words.append(role.name) }
         if let status { words.append(status) }
         if face.drafted { words.append(String(localized: "Draft not sent")) }
         if case .time = face.trailing, let lastAnswer {
@@ -256,16 +260,32 @@ final class HomeRowContent {
             return (title, NSAttributedString(), NSAttributedString())
         }
         let titleFont = (face.boldTitle ?? face.unread) ? style.titleBold : style.title
-        let title = face.markdown
+        var title: NSAttributedString = face.markdown
             ? RowMarkdownText.attributed(face.title, font: titleFont, color: .label)
             : NSAttributedString(string: face.title, attributes: [.font: titleFont, .foregroundColor: UIColor.label])
+        if let role = face.role {
+            // Within the line's own height, so the row stays as tall.
+            let side = ceil(titleFont.lineHeight * 0.88)
+            let badge = NSTextAttachment(image: style.art.role(role, side: side))
+            badge.bounds = CGRect(x: 0, y: (titleFont.capHeight - side) / 2, width: side, height: side)
+            let led = NSMutableAttributedString(attachment: badge)
+            led.append(NSAttributedString(string: " "))
+            led.addAttributes([.font: titleFont], range: NSRange(location: 0, length: led.length))
+            led.append(title)
+            title = led
+        }
         let color: UIColor = face.detailPrimary ? .label : .secondaryLabel
         let detailBase: [NSAttributedString.Key: Any] = [.font: style.detail, .foregroundColor: color]
         let detail = NSMutableAttributedString()
+        if let role = face.role {
+            detail.append(NSAttributedString(string: role.name, attributes: [.font: style.detail, .foregroundColor: UIColor(role.ink)]))
+            detail.append(NSAttributedString(string: " · ", attributes: detailBase))
+        }
         if let symbol = face.symbol, let image = style.art.symbol(symbol, font: style.detail) {
+            let start = detail.length
             detail.append(NSAttributedString(attachment: NSTextAttachment(image: image.withTintColor(color))))
             detail.append(NSAttributedString(string: " ", attributes: detailBase))
-            detail.addAttributes([.font: style.detail], range: NSRange(location: 0, length: detail.length))
+            detail.addAttributes([.font: style.detail], range: NSRange(location: start, length: detail.length - start))
         }
         detail.append(face.markdown
             ? RowMarkdownText.attributed(face.detail, font: style.detail, color: color)

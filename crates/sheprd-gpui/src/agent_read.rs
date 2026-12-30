@@ -44,7 +44,7 @@ pub(crate) struct Agent {
 /// Every device's unread agents as this app shows them, by endpoint ID.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Sets {
-    devices: BTreeMap<String, BTreeSet<String>>,
+    devices: BTreeMap<String, Unread>,
 }
 
 impl Sets {
@@ -53,14 +53,50 @@ impl Sets {
     pub(crate) fn contains(&self, device: &str, pane: &str) -> bool {
         self.devices
             .get(device)
-            .is_some_and(|panes| panes.contains(pane))
+            .is_some_and(|marks| marks.panes.contains(pane))
+    }
+
+    /// What `device`'s marks call `pane` of its Herdr 1 session at `boot`;
+    /// `None` for a session its daemon does not follow.
+    pub(crate) fn herdr_pane(&self, device: &str, boot: &str, pane: &str) -> Option<String> {
+        self.devices.get(device).map_or_else(
+            || Some(pane.to_owned()),
+            |marks| marks.herdr_pane(boot, pane),
+        )
+    }
+
+    /// `marks` as `device`'s daemon answered, for tests of what draws them.
+    #[cfg(test)]
+    pub(crate) fn answered(device: &str, marks: Unread) -> Self {
+        Self {
+            devices: BTreeMap::from([(device.to_owned(), marks)]),
+        }
+    }
+
+    /// Skip building per-pane keys in the common case of an empty inbox.
+    pub(crate) fn has_attention(&self, device: &str) -> bool {
+        self.devices
+            .get(device)
+            .is_some_and(|marks| !marks.requests.is_empty() || !marks.panes.is_empty())
+    }
+
+    pub(crate) fn requests_input(&self, device: &str, pane: &str) -> bool {
+        self.devices
+            .get(device)
+            .is_some_and(|marks| marks.requests.contains(pane))
+    }
+
+    pub(crate) fn active_reply(&self, device: &str, pane: &str) -> bool {
+        self.devices
+            .get(device)
+            .is_some_and(|marks| marks.panes.contains(pane) && !marks.deferred.contains(pane))
     }
 
     /// Whether the device `device` has any unread agent.
     pub(crate) fn any(&self, device: &str) -> bool {
         self.devices
             .get(device)
-            .is_some_and(|panes| !panes.is_empty())
+            .is_some_and(|marks| !marks.panes.is_empty())
     }
 
     /// `records` as their daemons answered, for tests of what draws them.
@@ -70,14 +106,20 @@ impl Sets {
             .iter()
             .map(|(device, panes)| {
                 let panes = panes.iter().map(|pane| (*pane).to_owned()).collect();
-                ((*device).to_owned(), panes)
+                (
+                    (*device).to_owned(),
+                    Unread {
+                        panes,
+                        ..Unread::default()
+                    },
+                )
             })
             .collect();
         Self { devices }
     }
 
     /// Replaces a device's unread agents. Returns whether anything changed.
-    fn replace(&mut self, device: &str, panes: Option<BTreeSet<String>>) -> bool {
+    fn replace(&mut self, device: &str, panes: Option<Unread>) -> bool {
         match panes {
             Some(panes) if self.devices.get(device) != Some(&panes) => {
                 self.devices.insert(device.to_owned(), panes);
@@ -186,8 +228,8 @@ impl AgentRead {
                 }
             }
             let device = agent.endpoint.as_str();
-            let current = this.sets.devices.get(device).cloned().unwrap_or_default();
-            let next = with_pending(current, [&change]);
+            let mut next = this.sets.devices.get(device).cloned().unwrap_or_default();
+            next.panes = with_pending(next.panes, [&change]);
             let link = this.links.entry(device.to_owned()).or_default();
             if link.pending.len() == MAX_PENDING {
                 link.pending.pop_front();
@@ -314,7 +356,10 @@ impl AgentRead {
                     if sent.is_some() && link.pending.front() == sent {
                         link.pending.pop_front();
                     }
-                    Some(with_pending(stood.panes, &link.pending))
+                    Some(Unread {
+                        panes: with_pending(stood.panes, &link.pending),
+                        ..stood
+                    })
                 }
             };
             let more = !link.pending.is_empty();

@@ -47,6 +47,8 @@ pub enum Error {
     RailTab,
     #[error(transparent)]
     Restore(#[from] crate::restore::Error),
+    #[error("the chat's roles are malformed or too many")]
+    Roles,
     #[error("chat settings of {len} bytes exceed the limit")]
     SettingsLimit { len: usize },
     #[error(transparent)]

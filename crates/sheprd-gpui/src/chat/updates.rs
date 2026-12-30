@@ -6,8 +6,9 @@
 //! Folded entries keep their rows, drawn empty, as [`super::earlier`]'s do,
 //! so an entry's index stays its row's.
 
+use super::times::{Seen, posted};
 use sheprd_chat_protocol::{
-    Automatic, Digest, Entry, EntryId, EntryKind, Mark, ToolContent, ToolKind, TurnEnd,
+    Automatic, Digest, Entry, EntryId, EntryKind, Mark, ToolContent, ToolKind, Turn, TurnEnd,
     excerpt::one_line,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -28,7 +29,7 @@ pub(crate) struct UpdateLine {
     pub(crate) digest: Digest,
     /// Each turn's reply, oldest first, when the line stands for several.
     pub(crate) replies: Vec<Reply>,
-    /// When the first and the last of its turns ended.
+    /// When the first and the last of its updates were posted.
     pub(crate) from_ms: Option<u64>,
     pub(crate) to_ms: Option<u64>,
 }
@@ -96,6 +97,8 @@ impl Updates {
         entries: &[Entry],
         keys: &[(EntryId, u64)],
         expanded: &mut HashSet<EntryId>,
+        live: Option<Turn>,
+        seen: &Seen,
     ) -> Vec<EntryId> {
         let mut digests = HashMap::new();
         for (entry, &(id, revision)) in entries.iter().zip(keys) {
@@ -115,7 +118,7 @@ impl Updates {
         let lines = std::mem::take(&mut self.lines);
         let folded = std::mem::take(&mut self.folded);
         let quiet = std::mem::take(&mut self.quiet);
-        self.read(entries);
+        self.read(entries, live, seen);
         for (id, line) in &self.folded {
             // A folded tool call or thought may be open too: only a line's
             // own opening passes on.
@@ -142,7 +145,7 @@ impl Updates {
         changed
     }
 
-    fn read(&mut self, entries: &[Entry]) {
+    fn read(&mut self, entries: &[Entry], live: Option<Turn>, seen: &Seen) {
         let is_prompt = |entry: &Entry| matches!(entry.kind, EntryKind::User { .. });
         let mut run: Option<Run<'_>> = None;
         // Whether the turn before ended, so the next prompt starts one of
@@ -154,8 +157,8 @@ impl Updates {
                 .iter()
                 .position(is_prompt)
                 .map_or(entries.len(), |next| start + 1 + next);
-            let turn = &entries[start..end];
-            start = end;
+            let index = std::mem::replace(&mut start, end);
+            let turn = &entries[index..end];
             let starts = ended;
             ended = turn
                 .iter()
@@ -170,14 +173,14 @@ impl Updates {
                 continue;
             };
             let passing = digest.passing.clone();
-            let to_ms = ended_ms(turn);
+            let at = posted(entries, index, starts, live, seen);
             self.lines.insert(
                 prompt,
                 UpdateLine {
                     digest,
                     replies: Vec::new(),
-                    from_ms: to_ms,
-                    to_ms,
+                    from_ms: at,
+                    to_ms: at,
                 },
             );
             let plain = starts && is_plain(turn);
@@ -223,6 +226,9 @@ impl Updates {
             .filter_map(|turn| self.lines.get(&turn[0].id)?.digest.passing.as_ref())
             .map(|passing| passing.count)
             .sum();
+        let from_ms = turns
+            .iter()
+            .find_map(|turn| self.lines.get(&turn[0].id)?.from_ms);
         for turn in earlier {
             self.lines.remove(&turn[0].id);
             for entry in *turn {
@@ -235,8 +241,7 @@ impl Updates {
                 passing.count = count;
                 line.digest.text = passing.line();
             }
-            line.from_ms = turns.iter().find_map(|turn| ended_ms(turn));
-            line.to_ms = turns.iter().rev().find_map(|turn| ended_ms(turn));
+            line.from_ms = from_ms;
             line.replies = turns
                 .iter()
                 .map(|turn| Reply {
@@ -249,7 +254,7 @@ impl Updates {
 }
 
 impl UpdateLine {
-    /// `17:57`, or `17:42 – 17:52` for several.
+    /// When it was posted: `17:57`, or `17:42 – 17:52` for several.
     pub(crate) fn time(&self) -> Option<String> {
         let to = super::text::clock(self.to_ms?)?;
         Some(match self.from_ms.and_then(super::text::clock) {

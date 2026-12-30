@@ -8,15 +8,16 @@ cd "$(dirname "$0")"
 [[ $# -gt 0 ]] || { echo "usage: $0 HOST..." >&2; exit 2; }
 for host; do
   echo "== $host"
-  COPYFILE_DISABLE=1 tar --no-xattrs -cf - mf-runner-* | ssh "$host" '
+  COPYFILE_DISABLE=1 tar --no-xattrs -cf - mf-runner-* -C .. job-slot.py | ssh "$host" '
     set -eu
     test -f ~/.config/mf-runner-scaler/config.json
     new=$(mktemp -d); trap "rm -rf $new" EXIT
     tar -xf - -C "$new"
     mkdir -p ~/.local/share/mf-runners ~/.local/bin ~/.config/systemd/user
-    for file in mf-runner-exclusive mf-runner-exclusive.service mf-runner-once mf-runner-once.conf; do
+    for file in job-slot.py mf-runner-exclusive mf-runner-exclusive.service; do
       install -m 644 "$new/$file" ~/.local/share/mf-runners/
     done
+    rm -f ~/.local/share/mf-runners/mf-runner-once ~/.local/share/mf-runners/mf-runner-once.conf
     [ ! -f ~/.local/bin/mf-runner-scaler ] || cp -p ~/.local/bin/mf-runner-scaler ~/.local/share/mf-runners/mf-runner-scaler.previous
     install -m 755 "$new/mf-runner-scaler" ~/.local/bin/
     install -m 644 "$new/mf-runner-scaler.service" ~/.config/systemd/user/

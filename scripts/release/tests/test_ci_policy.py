@@ -396,7 +396,7 @@ class CiPolicy(unittest.TestCase):
         checks = JOBS["checks"]
         self.assertIn(
             "timeout-minutes: ${{ matrix.runner == 'macos-15' && 180 || "
-            "(startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}",
+            "startsWith(matrix.runner, 'ubuntu-') && 90 || 60 }}",
             checks,
         )
         self.assertIn(

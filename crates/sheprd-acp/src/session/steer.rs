@@ -504,6 +504,7 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.sent,
             outgoing.images,
             outgoing.guest,
+            outgoing.role,
         );
         self.report_prompt(&outgoing.shown, outgoing.files, guest);
     }

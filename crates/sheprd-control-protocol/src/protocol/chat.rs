@@ -55,6 +55,15 @@ pub enum ChatOp {
     },
     /// The person's text shortcuts, which every chat's composer offers.
     Shortcuts,
+    /// The roles an agent can act in, and the one this pane's chat does,
+    /// after switching it to `role` when named.
+    Role {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        /// A role's id or name, or [`NO_ROLE`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
     /// Slash commands advertised by the active agent in this pane.
     Commands {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +147,19 @@ pub enum ChatOp {
 
 /// The longest model identifier or name `chat switch --model` takes, in bytes.
 pub const MAX_MODEL_NAME: usize = 256;
+
+/// What `chat role` calls acting in no role.
+pub const NO_ROLE: &str = "none";
+
+/// A role an agent can act in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleInfo {
+    pub id: String,
+    pub name: String,
+    /// One Sheprd ships, and whether the person changed it.
+    pub builtin: bool,
+    pub edited: bool,
+}
 
 /// Whether `model` is a valid non-empty, bounded model selector.
 pub fn valid_model(model: &str) -> bool {
@@ -313,6 +335,14 @@ pub enum Reply {
         pane_id: String,
         commands: Vec<sheprd_remote_control::control::SlashCommand>,
         complete: bool,
+    },
+    Roles {
+        pane_id: String,
+        /// The id of the role the agent acts in from its next prompt on.
+        current: Option<String>,
+        /// Whether the request switched it.
+        changed: bool,
+        roles: Vec<RoleInfo>,
     },
     Suggestions {
         pane_id: String,

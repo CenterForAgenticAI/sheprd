@@ -38,7 +38,7 @@ extension ChatTableController {
             brief == nil ? ChatPromptCell.reuseID : Self.hostedID
         case .steps:
             ChatStepsCell.reuseID
-        case .tool, .update, .agentMessage, .showFullHere, .loadMore, .truncated, .secret, .queued, .outgoing:
+        case .tool, .update, .roleSwitch, .roleByline, .agentMessage, .showFullHere, .loadMore, .truncated, .secret, .queued, .outgoing:
             Self.hostedID
         case let .markdownBlock(block):
             switch block {
