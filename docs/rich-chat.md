@@ -99,8 +99,8 @@ With Moonframe tools on, click a tick to the left of the conversation to jump
 to its prompt. The accent follows your reading position. Hover over the timeline
 to spread nearby ticks and see green dots on turns with linked worktree changes.
 Ticks sit closer together as a conversation grows, so the timeline never takes
-more than about 60% of the height; past that, scroll over it to browse the rest. Hover over a tick to
-preview the prompt and reply, then use
+more than about 60% of the height; past that, scroll over it to browse the rest. Only prompts you
+sent get a tick. Hover over one to read what you typed, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).
@@ -906,8 +906,23 @@ or change OpenCode configuration automatically.
 
 **Pull requests** shows the pull request of the branch the chat's workspace has
 out and, muted under **Mentioned**, every other one the agent worked on or read
-in this chat, newest first; a click opens it in Sheprd's Pull requests section
-when that lists it, else on GitHub.
+in this chat, newest first.
+
+Under the branch's own pull request are the first lines of its description.
+Click them, **Read more**, or its title to read all of it over the chat, with
+its tables and screenshots; Escape closes it. The tab with its number beside
+**Context** shows the same text in the pane, to read next to the conversation,
+and **Expand** opens it over the chat. To go to GitHub, click the number,
+Cmd-click (Ctrl-click) the title, or use **Open on GitHub**. A mentioned one's
+row opens its description too once Sheprd has read it, else its page.
+
+Opening a description never waits for the network. Sheprd reads it in the
+background when a pull request is opened or changes, and keeps it, with its
+GitHub-hosted pictures, in the app's private data folder
+(`pr-descriptions.json` and `pr-media-v1`), never in your checkout. A picture
+hosted anywhere but GitHub shows as a link, because fetching one would tell
+that site your address.
+
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 

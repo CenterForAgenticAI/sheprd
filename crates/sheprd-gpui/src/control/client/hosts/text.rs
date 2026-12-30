@@ -3,8 +3,8 @@
 use crate::control::protocol::{
     app::HostInfo,
     hosts::{
-        CheckInfo, CommentInfo, LoadInfo, LocalPorts, Ports, PrInfo, Reply, RoomState,
-        UpdateSkipped, UpdateTarget, UsagePick,
+        CheckInfo, CommentInfo, DescriptionInfo, LoadInfo, LocalPorts, Ports, PrInfo, Reply,
+        RoomState, UpdateSkipped, UpdateTarget, UsagePick,
     },
 };
 use std::fmt::Write as _;
@@ -106,6 +106,18 @@ pub(super) fn checks(checks: &[CheckInfo]) -> String {
         .map(|check| format!("{:<8} {}", check.outcome, check.name))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub(super) fn description(description: &DescriptionInfo) -> String {
+    let mut text = format!("#{} {}\n\n", description.number, description.title);
+    text.push_str(match description.body.trim() {
+        "" => "No description",
+        body => body,
+    });
+    if description.truncated {
+        let _ = write!(text, "\n\nCut here; the rest is at {}", description.url);
+    }
+    text
 }
 
 pub(super) fn comments(comments: &[CommentInfo]) -> String {

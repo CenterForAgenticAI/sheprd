@@ -4,6 +4,7 @@
 //! Clicking the backdrop or picture, or pressing Escape, closes the viewer.
 
 pub(crate) mod assets;
+mod description;
 mod shared;
 
 pub(crate) use shared::Reading;
@@ -56,6 +57,8 @@ pub(crate) fn picture_caption(chat: &ChatPane, picture: Picture) -> Option<Strin
 enum Showing {
     /// The conversation's own.
     Chat(Picture),
+    /// No picture: a pull request's description.
+    Description(Box<description::Sheet>),
     /// A linked file, decoded with the same limits as a transcript picture.
     File(std::path::PathBuf, Drawn),
     /// The rail's Shared here section.
@@ -106,6 +109,8 @@ impl Viewer {
     fn frame<'a>(&'a self, chat: &'a ChatPane) -> Option<Frame<'a>> {
         let picture = match &self.showing {
             Showing::Chat(picture) => *picture,
+            // Not a picture: drawn by `render_description_sheet`.
+            Showing::Description(_) => return None,
             Showing::Shared(gallery) => return Some(gallery.frame()),
             Showing::File(path, drawn) => {
                 return Some(Frame {
@@ -146,7 +151,7 @@ impl Viewer {
     /// may have drawn, as it goes away.
     pub(in crate::chat) fn into_released(self) -> (Vec<Arc<RenderImage>>, Vec<shared::Thumb>) {
         match self.showing {
-            Showing::Chat(_) => (Vec::new(), Vec::new()),
+            Showing::Chat(_) | Showing::Description(_) => (Vec::new(), Vec::new()),
             Showing::File(_, drawn) => (vec![drawn.texture], Vec::new()),
             Showing::Shared(gallery) => gallery.into_released(),
         }
@@ -232,6 +237,7 @@ impl SheprdWindow {
             return;
         };
         match &viewer.showing {
+            Showing::Description(sheet) => cx.open_url(sheet.url()),
             Showing::File(path, _) => self.open_in_system_app(path.clone(), cx),
             Showing::Shared(_) => self.open_shared_outside(pane_id, window, cx),
             Showing::Chat(_) => {
@@ -351,7 +357,7 @@ impl SheprdWindow {
         };
         let current = match &mut viewer.showing {
             Showing::Chat(picture) => *picture,
-            Showing::File(..) => return,
+            Showing::Description(_) | Showing::File(..) => return,
             Showing::Shared(gallery) => {
                 if gallery.step(forward) {
                     self.load_shared_picture(pane_id, cx);
@@ -377,6 +383,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.description_sheet_key(pane_id, event, cx) {
+            return;
+        }
         if !event.keystroke.modifiers.modified() {
             match event.keystroke.key.as_str() {
                 "escape" => {
@@ -425,6 +434,9 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let viewer = chat.viewer.as_ref()?;
+        if let Showing::Description(sheet) = &viewer.showing {
+            return Some(self.render_description_sheet(chat, viewer, sheet, bounds, cx));
+        }
         let frame = viewer.frame(chat)?;
         let theme = &self.theme;
         let caption_parts = frame.caption.as_deref().and_then(assets::split_caption);
@@ -710,7 +722,7 @@ impl SheprdWindow {
             .child(text)
     }
 
-    fn viewer_icon_button(
+    pub(super) fn viewer_icon_button(
         &self,
         name: &'static str,
         icon: &'static str,

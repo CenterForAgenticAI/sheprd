@@ -13,6 +13,7 @@ use sheprd_chat_protocol::{
 use sheprd_client::ConnectTarget;
 
 mod cli;
+mod description;
 
 const URL: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1446";
 
@@ -388,7 +389,11 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
     let heading = cx.debug_bounds("chat-rail-mentioned").expect("heading");
     let other = cx.debug_bounds("chat-rail-pull-request-1").expect("row");
     assert!(own.top() < heading.top() && heading.top() < other.top());
-    assert_eq!(opens("chat-rail-pull-request-0", cx).as_deref(), Some(OWN));
+    // Its title opens its description here; its number, its page.
+    assert_eq!(
+        opens("chat-rail-pull-request-page-0", cx).as_deref(),
+        Some(OWN)
+    );
     assert_eq!(opens("chat-rail-pull-request-1", cx).as_deref(), Some(URL));
     assert!(cx.debug_bounds("chat-rail-pr-lines").is_some());
     view.read_with(cx, |view, cx| {
