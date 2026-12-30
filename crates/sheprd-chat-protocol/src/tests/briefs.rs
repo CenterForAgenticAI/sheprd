@@ -149,3 +149,105 @@ fn creator_survives_follow_up_and_delta_without_leaking_the_socket_name() {
     restored.apply_meta(serde_json::from_str(&json).unwrap());
     assert_eq!(restored.creator, Some(endpoint.chat_target()));
 }
+
+#[test]
+fn automatic_follow_up_survives_truncation_and_reconnect() {
+    let mut chat = Transcript::new("Claude");
+    chat.creator = Some("caller".into());
+    chat.apply(&Change::Push {
+        entry: user(1, "Review"),
+    })
+    .unwrap();
+    mark(&mut chat, 1, None).unwrap();
+    let update = format!(
+        "{}\n\nacme/app#662 (https://github.com/acme/app/pull/662):\n- A check failed.",
+        Automatic::PullRequests.header()
+    );
+    chat.apply(&Change::Push {
+        entry: user(2, &update),
+    })
+    .unwrap();
+    chat.apply(&Change::Truncate { before: EntryId(2) })
+        .unwrap();
+    assert_eq!(chat.agent_prompt_history(1), Some(EntryId(2)));
+    chat.apply(&Change::Truncate { before: EntryId(3) })
+        .unwrap();
+    let mut restored = Transcript::new("Claude");
+    restored
+        .apply_meta(serde_json::from_value(serde_json::to_value(chat.meta()).unwrap()).unwrap());
+    assert_eq!(restored.agent_prompt_history(0), Some(EntryId(2)));
+    // An unmarked prompt ends nesting even after it leaves the transcript.
+    restored
+        .apply(&Change::Push {
+            entry: user(3, "My question"),
+        })
+        .unwrap();
+    assert_eq!(restored.agent_prompt_history(1), None);
+    restored
+        .apply(&Change::Truncate { before: EntryId(4) })
+        .unwrap();
+    restored
+        .apply(&Change::Push {
+            entry: user(4, "Another brief"),
+        })
+        .unwrap();
+    mark(&mut restored, 4, None).unwrap();
+    assert_eq!(restored.agent_prompt_history(1), None);
+}
+
+#[test]
+fn evicting_brief_marks_does_not_lose_or_invent_agent_ownership() {
+    for person in [false, true] {
+        let mut chat = Transcript::new("Claude");
+        chat.creator = Some("caller".into());
+        for id in 1..=MAX_BRIEFS as u64 + 5 {
+            chat.apply(&Change::Push {
+                entry: user(id, "Review"),
+            })
+            .unwrap();
+            if person && id == 2 {
+                continue;
+            }
+            chat.make_room_for_brief();
+            mark(&mut chat, id, None).unwrap();
+        }
+        assert_eq!(chat.briefs.len(), MAX_BRIEFS);
+        assert_eq!(
+            chat.agent_prompt_history(chat.entries.len()).is_some(),
+            !person
+        );
+        chat.apply(&Change::Truncate { before: EntryId(8) })
+            .unwrap();
+        assert_eq!(
+            chat.agent_prompt_history(chat.entries.len()).is_some(),
+            !person
+        );
+    }
+}
+
+#[test]
+fn dropping_startup_messages_preserves_a_brief_but_never_a_guests_prompt() {
+    let mut chat = Transcript::new("Claude");
+    chat.creator = Some("caller".into());
+    chat.apply(&Change::Push {
+        entry: agent(1, "Ready"),
+    })
+    .unwrap();
+    chat.apply(&Change::Push {
+        entry: user(2, "Brief"),
+    })
+    .unwrap();
+    mark(&mut chat, 2, None).unwrap();
+    chat.apply(&Change::Truncate { before: EntryId(2) })
+        .unwrap();
+    assert_eq!(chat.agent_prompt_history(1), Some(EntryId(2)));
+    let mut entry = user(3, "Brief");
+    if let EntryKind::User { guest, .. } = &mut entry.kind {
+        *guest = Some(Guest::new("Sam", "chat"));
+    }
+    chat.apply(&Change::Push { entry }).unwrap();
+    mark(&mut chat, 3, None).unwrap();
+    chat.apply(&Change::Truncate { before: EntryId(4) })
+        .unwrap();
+    assert!(chat.agent_prompt_history(0).is_none());
+}

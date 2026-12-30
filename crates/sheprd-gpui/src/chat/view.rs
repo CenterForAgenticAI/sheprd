@@ -72,6 +72,7 @@ mod working;
 #[cfg(test)]
 pub(super) use drafts::badge_label as draft_badge_label;
 pub(super) use settings::matching;
+pub(super) use shortcuts::one_line;
 #[cfg(test)]
 pub(super) use shortcuts::shortcut_mark;
 mod visuals;

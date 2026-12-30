@@ -16,7 +16,7 @@ use super::{
 };
 use crate::cache::{Cache, Kind};
 use chrono::{DateTime, Utc};
-use sheprd_client::ConnectTarget;
+use sheprd_client::{ConnectTarget, nudge};
 use sheprd_github::Tokens;
 use sheprd_remote::teleport::{AgentKind, Host};
 use sources::{recognize, replaced_by, statuses};
@@ -277,7 +277,14 @@ impl Service {
             .is_ok()
     }
     pub fn start(request: Request) -> std::io::Result<Self> {
-        let (service, worker, receiver) = Self::prepare(request);
+        Self::start_nudged(request, nudge::Reader::default())
+    }
+
+    /// [`Self::start`], reading GitHub less often while `nudges` say when
+    /// the repository changes.
+    pub fn start_nudged(request: Request, nudges: nudge::Reader) -> std::io::Result<Self> {
+        let (service, mut worker, receiver) = Self::prepare(request);
+        worker.nudges = nudges;
         std::thread::Builder::new()
             .name("herdr-orchestrator".into())
             .spawn(move || worker.run(receiver))?;
@@ -322,6 +329,9 @@ impl Service {
             checks: HashMap::new(),
             remembered: HashMap::new(),
             failures: HashMap::new(),
+            nudges: nudge::Reader::default(),
+            nudged: HashSet::new(),
+            github_read: HashMap::new(),
         };
         let service = Self {
             commands,
@@ -457,6 +467,13 @@ struct Worker {
     remembered: HashMap<SourceKey, github_source::Remembered>,
     /// Each source's failures in a row, which lengthen its wait.
     failures: HashMap<SourceKey, u32>,
+    /// What webhooks say changed on GitHub.
+    nudges: nudge::Reader,
+    /// The repositories (`owner/name`, lowercase) they named since each was
+    /// last read.
+    nudged: HashSet<String>,
+    /// When each GitHub source was last read.
+    github_read: HashMap<SourceKey, Instant>,
 }
 
 impl Worker {
@@ -474,6 +491,7 @@ impl Worker {
         let Timing { reload, sync } = self.request.timing;
         let mut last_sync = Instant::now();
         while !self.cancelled() {
+            self.take_nudges();
             let visible = self.visible.load(Ordering::Relaxed);
             let next_sync = last_sync + schedule::period(sync, visible);
             let wait = reload.min(next_sync.saturating_duration_since(Instant::now()));
@@ -533,7 +551,7 @@ impl Worker {
                 }
                 Err(RecvTimeoutError::Timeout) if Instant::now() >= next_sync => {
                     let token = self.request.token.clone();
-                    self.sync(token.as_ref());
+                    self.sync_due(token.as_ref());
                     last_sync = Instant::now();
                 }
                 Err(RecvTimeoutError::Timeout) => {

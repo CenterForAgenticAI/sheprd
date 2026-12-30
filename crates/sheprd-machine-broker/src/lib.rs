@@ -13,6 +13,8 @@ pub mod auth;
 pub mod backend;
 pub mod engine;
 mod error;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod guest_io;
 mod history;
 pub mod install;
 pub mod mcp;
@@ -27,6 +29,12 @@ pub use engine::BrokerEngine;
 pub use error::{Error, Result};
 pub use mcp::http::{HttpMcpConfig, HttpMcpHandle};
 pub use server::ServerHandle;
+
+/// Release version stamped by CI (`HERDR_RELEASE_VERSION`), falling back to
+/// the crate version in local builds.
+pub fn version() -> &'static str {
+    option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
 
 #[cfg(test)]
 mod test_dir;

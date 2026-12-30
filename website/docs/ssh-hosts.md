@@ -107,17 +107,21 @@ The device picker lists **All Devices**, **Local**, and your saved devices. `Cmd
 
 ### Devices overview
 
-**View > Devices Overview**, the activity card at the top of the device picker, or **Devices Overview** in the command palette opens a tab listing every device the window connects to:
+**View > Devices Overview**, the activity card at the top of the device picker, or **Devices Overview** in the command palette opens **Usage > Machines**, which lists every device the window connects to:
 
-- agent activity for the last two hours, working and blocked, per device;
+- agents working and waiting for you on every machine together, over the last hour to 90 days, or the last two hours per device until one has a history;
 - totals of working, blocked, and idle agents, and how many devices are online;
 - one row per device with CPU, memory, free disk space in the home volume, and uptime.
 
 **Table | Map** above the devices switches the rows for a host map: this computer on the left, then each way it reaches other devices (local sessions, SSH, relays, WSL, cloud), then the devices themselves, each with its agents or why it is not connected. A line through relays is dashed, one to a cloud machine dotted; an offline device and its line are red, one connecting amber, a disabled one grey.
 
-The history starts empty each time the window opens; nothing is saved. `sheprd devices` opens the same tab.
+**Each machine over time**, below the devices, charts each one's agents, CPU and memory over the range picked at the top, and says whether it needs replacing. Click a machine for its full charts. `sheprd metrics` prints the same numbers.
 
-With two or more other devices, the status bar's **Devices** item shows a dot for each, green when connected, amber while connecting, red when offline and grey when disabled, and how many are connected. Clicking it lists the devices that are not, with why. Clicking an unreachable one shows that device and its reconnect card, leaving any activity page; clicking a paused one resumes it. **Devices overview** opens the tab. Turn it off with **Devices** in **Settings > Status bar**, or:
+Each machine's Sheprd remote control service records its own agents, also while your window is closed, so there is no Grafana or Prometheus to set up. A machine whose Sheprd is too old, or has no such service, says so in its row. **Network** and **Pairing & Fleet** show how the devices reach each other.
+
+The two-hour view starts empty each time the window opens; the rest is saved. With the activity bar off or in zen mode, the overview opens in a tab instead. `sheprd devices` always opens it in a tab, in the background.
+
+With two or more other devices, the status bar's **Devices** item shows a dot for each, green when connected, amber while connecting, red when offline and grey when disabled, and how many are connected. Clicking it lists the devices that are not, with why. Clicking an unreachable one shows that device and its reconnect card, leaving any activity page; clicking a paused one resumes it. **Devices overview** opens Usage > Machines. Turn it off with **Devices** in **Settings > Status bar**, or:
 
 ```toml
 [status_bar]

@@ -25,6 +25,8 @@ mod reviews;
 mod secret;
 mod settings;
 mod share;
+mod signing;
+mod simulator;
 mod spaces;
 mod suggest;
 mod tabs;
@@ -649,11 +651,13 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::UsagePick => hosts::usage_pick(context),
         ControlCommand::System => hosts::system(context),
         ControlCommand::Capacity { range } => hosts::capacity(context, range),
+        ControlCommand::Metrics { range } => hosts::metrics(context, range),
         ControlCommand::Security(command) => hosts::security(command, context),
         ControlCommand::Automation(command) => hosts::automation(command, context),
         ControlCommand::Remote(command) => remote::remote(command, context),
         ControlCommand::Fleet(command) => fleet::fleet(command, context),
         ControlCommand::Secret(op) => secret::secret(op, context),
+        ControlCommand::Signing(op) => signing::signing(op, context),
         ControlCommand::Phone(command) => phone::phone(command, context),
         ControlCommand::Share(command) => share::run(command, context),
         ControlCommand::Mod(command) => mods::run(command, context),
@@ -682,6 +686,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Logs { path, lines } => local::logs(path, lines),
         ControlCommand::Demo(command) => local::demo(command),
         ControlCommand::Display(command) => display::display(command, context),
+        ControlCommand::Simulator(command) => simulator::run(command, context),
         ControlCommand::Suggest(command) => suggest::run(command, context),
         ControlCommand::Update(command) => settings::update(command, context),
         ControlCommand::Diagnostics { output } => local::diagnostics(&output),

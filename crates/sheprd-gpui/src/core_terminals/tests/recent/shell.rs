@@ -92,6 +92,41 @@ fn explicit_shell_selection_survives_the_kept_workspace_reveal(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_shell_link_reveals_its_workspace_before_focusing_it(cx: &mut TestAppContext) {
+    let (view, cx, tab) = shell(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            // The fixture moved the shell out of the split. Save that removal
+            // so the link can only resolve to the stand-in shell.
+            view.core_terminals.tabs.get_mut(&tab).unwrap().unsaved = true;
+            view.save_core_panes(cx);
+            view.show_browser_tab(tab, window, cx);
+            let scope = crate::browser::scope(&view.endpoints[0]);
+            let other = Store::update(cx, |store| {
+                store.keep_workspace(&scope, "other", "", false).unwrap()
+            });
+            view.refresh_core_session(cx);
+            assert!(view.focus_kept_workspace(&other, cx));
+            let target = crate::chat::screen_link::target("sheprd://term/core:shell").unwrap();
+            view.open_place(None, &target, window, cx);
+            view.reveal_kept_workspace(window, cx);
+            assert_eq!(view.kept_in_front(), Some(WORKSPACE));
+            assert_eq!(
+                view.group_shown(view.active_group().unwrap(), cx),
+                Shown::Terminal
+            );
+            assert!(
+                view.core_fallback_view()
+                    .unwrap()
+                    .read(cx)
+                    .focus_handle()
+                    .is_focused(window)
+            );
+        })
+    });
+}
+
+#[gpui::test]
 fn a_shell_destination_activates_its_primary_group(cx: &mut TestAppContext) {
     let (view, cx, tab) = shell(cx);
     let primary = cx.update(|window, cx| {

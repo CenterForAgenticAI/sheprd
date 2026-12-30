@@ -4,7 +4,7 @@
 
 use super::{
     Shown,
-    items::{Item, Kind, gather},
+    items::{Item, Kind, Step, gather},
 };
 use crate::{
     agent_answers::{Given, Outbox, Request},
@@ -289,15 +289,19 @@ impl Panel {
             Kind::Asks(request) if !request.answers.is_empty() => {
                 self.answer(&item, request, index, cx)
             }
-            Kind::Finished(Some(steps)) => self
-                .main(&item, cx)
-                .and_then(|main| {
-                    main.update(cx, |view, _, cx| view.send_inbox_step(steps, index, cx))
-                        .ok()
-                })
-                .unwrap_or(false)
-                .then_some(())
-                .ok_or_else(|| fl!("inbox-moved-on")),
+            Kind::Finished(Some(steps)) => {
+                let step = self.main(&item, cx).and_then(|main| {
+                    main.update(cx, |view, window, cx| {
+                        view.send_inbox_step(steps, index, window, cx)
+                    })
+                    .ok()
+                });
+                match step {
+                    Some(Step::Sent) => Ok(()),
+                    Some(Step::InChat) => return self.open(window, cx),
+                    Some(Step::MovedOn) | None => Err(fl!("inbox-moved-on")),
+                }
+            }
             _ => return self.open(window, cx),
         };
         match sent {

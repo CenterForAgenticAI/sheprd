@@ -42,7 +42,10 @@ pub const VERSION: u32 = 1;
 /// Revision 20 adds sleeping agents: `Transcript::asleep`,
 /// `Transcript::idle_sleep`, `Change::Asleep`, `Change::IdleSleep`,
 /// `Command::Wake`, and `Command::SetIdleSleep`.
-pub const REVISION: u32 = 20;
+/// Revision 21 adds the chat a worker still owes a report:
+/// `Transcript::reports_to` and `Change::ReportsTo`, which an earlier client
+/// may ask for with `reports`.
+pub const REVISION: u32 = 21;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -121,6 +124,11 @@ pub enum ClientMessage {
         /// its revision: the remote control daemon shows them on phones.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         viewed: bool,
+        /// Changes to [`Transcript::reports_to`] are sent to this client
+        /// whatever its revision: the remote control daemon reads them to
+        /// send one finished push once every worker has reported.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reports: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.
@@ -147,6 +155,10 @@ pub enum Command {
         endpoint: crate::EndpointId,
         key: String,
         idle_only: bool,
+        /// The person started the automation themselves. Older automation
+        /// daemons omit it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
         text: String,
     },
     /// Only sent to a program advertising Transcript::prompt_delivery_v1.
@@ -234,6 +246,12 @@ pub enum Command {
     SendNow {
         id: CommandId,
     },
+    /// Try to steer a queued prompt into the current turn. Leave it queued
+    /// if that is not possible. A distinct command keeps older programs
+    /// from falling back to the interrupting behavior of `SendNow`.
+    SteerIfReady {
+        id: CommandId,
+    },
     /// Answers permission requests with their allow option from now on,
     /// including those waiting, or goes back to asking.
     SetAutoAccept {
@@ -302,6 +320,47 @@ pub enum Command {
     MessageWorker {
         message: Box<crate::WorkerMessage>,
     },
+    /// This chat's agent started the sender, which holds the connection for as
+    /// long as it runs: when it ends, the agent is told the chat was closed.
+    /// The connection gets nothing more, and an answer only when refused.
+    /// Sent only over the local attach socket; programs before it refuse it
+    /// as [`Rejection::Unsupported`].
+    HoldStartedChat {
+        chat: Box<crate::StartedChat>,
+    },
+    /// This chat's agent made a worktree on this computer: tells the agent
+    /// when it is deleted. Sent only over the local attach socket; programs
+    /// before it refuse it as [`Rejection::Unsupported`].
+    WatchWorktree {
+        worktree: crate::StartedWorktree,
+    },
+    /// Sheprd closed the space in `folder`, or deleted its worktree: tells
+    /// the agent when this chat made it, and is ignored otherwise. Sent by
+    /// the app and the remote control daemon, never by a phone itself;
+    /// programs before it refuse it as [`Rejection::Unsupported`].
+    SpaceLeft {
+        folder: std::path::PathBuf,
+        /// The folders of the host's other open spaces: a worktree with one
+        /// left still has its space.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        open: Vec<std::path::PathBuf>,
+        /// The space, as its host names it, when no other there may have
+        /// the same ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
+    },
+    /// This chat's agent closed these itself, so it is told nothing of them.
+    /// Sent by the `sheprd` command it ran, only over the local attach
+    /// socket; programs before it refuse it as [`Rejection::Unsupported`].
+    AgentClosed {
+        closed: crate::AgentClosed,
+    },
+    /// This chat goes on on another computer, and is about to be closed here.
+    /// Refused as [`Rejection::NotReady`] until the chat that started it
+    /// knows, so it is asked again before the closing.
+    /// Sent only over the local attach socket; programs before it refuse it
+    /// as [`Rejection::Unsupported`].
+    MovedAway,
     /// How the automatic move this chat's agent asked for ended: wakes the
     /// agent to go on. Sent only over the local attach socket; programs
     /// before it refuse it as [`Rejection::Unsupported`].
@@ -351,6 +410,15 @@ pub enum Command {
     UnwatchPullRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+    },
+    /// Shows the Get PRs ready panel ([`crate::prs_ready`]). Turning it on watches
+    /// the pull requests at `urls` and those the agent opened or pushed to;
+    /// ending it stops watching them. Programs before it, and static builds,
+    /// refuse it as [`Rejection::Unsupported`].
+    SetPrsReady {
+        state: crate::prs_ready::State,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        urls: Vec<String>,
     },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with

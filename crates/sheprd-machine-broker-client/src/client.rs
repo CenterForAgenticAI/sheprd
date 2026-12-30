@@ -74,6 +74,19 @@ impl Client {
         Err(Error::Unsupported)
     }
 
+    /// Kernel-reported PID of this connection's peer, independent of its replies.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn peer_pid(&self) -> Option<u32> {
+        use nix::sys::socket::{getsockopt, sockopt};
+        #[cfg(target_os = "macos")]
+        let pid = getsockopt(&self.stream, sockopt::LocalPeerPid).ok()?;
+        #[cfg(target_os = "linux")]
+        let pid = getsockopt(&self.stream, sockopt::PeerCredentials)
+            .ok()?
+            .pid();
+        u32::try_from(pid).ok().filter(|pid| *pid > 0)
+    }
+
     /// Overrides the default I/O timeouts for subsequent calls.
     #[cfg(unix)]
     pub fn set_timeouts(&mut self, write: Duration, read: Duration) -> Result<()> {
@@ -305,9 +318,9 @@ impl Client {
         self.take_over_with_options(machine, owner, ttl_seconds, false, true)
     }
 
-    /// Preempts any active driver on `machine` as a human caller and promotes
-    /// any broker-created disposable clone to persistent so lease expiry or
-    /// release will never delete its disk or saved state.
+    /// Takes over as a person and keeps the machine after release or
+    /// expiry. Offline clones always remain disposable, including after
+    /// broker recovery.
     pub fn take_over_preserving(
         &mut self,
         machine: impl Into<String>,
@@ -317,8 +330,8 @@ impl Client {
         self.take_over_with_options(machine, owner, ttl_seconds, true, false)
     }
 
-    /// Takes `machine` over, saying what stands: `keep_machine` makes a
-    /// temporary clone permanent, `keep_driver` lets an agent wait for it.
+    /// Takes over as a person. `keep_machine` makes a temporary clone
+    /// permanent unless offline. `keep_driver` lets an agent wait for it.
     pub fn take_over_with_options(
         &mut self,
         machine: impl Into<String>,
@@ -706,6 +719,7 @@ fn request_timeout(request: &Request) -> Duration {
             extra + WAIT_SLACK
         }
         Request::Start { .. }
+        | Request::StartProject { .. }
         | Request::Suspend { .. }
         | Request::Stop { .. }
         | Request::Snapshot { .. }

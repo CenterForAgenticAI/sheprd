@@ -61,8 +61,8 @@ wait_up() {
 
 copy_in() {
   local file
-  for file in guest-setup.sh guest-warm.sh guest-job-started.sh; do
-    tart exec -i "$1" /bin/bash -c "cat > /tmp/$file" < "$here/$file"
+  for file in guest-setup.sh guest-warm.sh guest-job-started.sh guest-cache.sh sccache-wrap.sh; do
+    tart exec -i "$1" /bin/bash -c "cat > /tmp/$file" < "$here/$file" || return 1
   done
 }
 
@@ -96,6 +96,32 @@ setup() {
   tart exec "$1" /bin/bash /tmp/guest-setup.sh </dev/null 2>&1 | tail -1 | awk -v vm="$1" '{print vm ": " $0}'
 }
 
+# The cache's settings, keys included: the host's own file, else those of the
+# first VM that has them, so the keys never leave the host.
+cache_settings() {
+  local vm file="$HOME/.config/sccache-runners.env"
+  if [[ -r "$file" ]]; then
+    cat "$file"
+    return
+  fi
+  for vm in $(vms); do
+    # Over stdin: the VM may not have the script yet.
+    tart exec -i "$vm" /bin/bash -c 'f="$(mktemp)" && cat >"$f" && /bin/bash "$f" export; s=$?; rm -f "$f"; exit "$s"' \
+      <"$here/guest-cache.sh" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+cache() {
+  if [[ ! -s "$settings" ]]; then
+    echo "$1: no cache settings on this host, builds go without the cache"
+    return 1
+  fi
+  wait_up "$1" || return 1
+  copy_in "$1" || return 1
+  tart exec -i "$1" /bin/bash /tmp/guest-cache.sh apply <"$settings" 2>&1 | sed "s/^/$1: /"
+}
+
 warm() {
   local vm="$1"
   wait_up "$vm"
@@ -110,7 +136,7 @@ warm() {
 }
 
 status() {
-  local vm="$1" size runner last log
+  local vm="$1" size runner last log cache
   size="$(tart get "$vm" | awk 'NR == 2 { print $2 " cpu, " $3 " MB, " $4 " GB, " $NF }')"
   # Reading a log must not end the script under `set -e`: none may exist yet.
   log="$(warm_log "$vm")"
@@ -146,7 +172,17 @@ status() {
     last="$(grep -l "job-started\.sh" _diag/Worker_*.log 2>/dev/null | tail -1)"
     last="${last##*Worker_}"
     echo "$state${last:+, last ran ${last%.log}}"' 2>/dev/null || echo "job hook unknown")"
-  echo "$vm: $size; runner $runner; $hook; $last"
+  # A runner without the cache still builds, only slower, so say so here.
+  cache="$(tart exec "$vm" /bin/bash -c '
+    without="" found=""
+    for runner in ~/actions-runner*; do
+      [[ -f "$runner/.runner" ]] || continue
+      found=1
+      grep -qs "^RUSTC_WRAPPER=.*/sccache$" "$runner/.env" || without+=" ${runner##*/}"
+    done
+    if [[ -n "$found" && -z "$without" ]]; then echo "cache on"; else echo "NO cache:$without"; fi' \
+    2>/dev/null || echo "cache unknown")"
+  echo "$vm: $size; runner $runner; $hook; $cache; $last"
 }
 
 # A VM skipped because it was warming stays skipped for the later actions
@@ -156,6 +192,11 @@ result=0
 for action in "$@"; do
   pids=()
   guests=()
+  if [[ "$action" == cache ]]; then
+    settings="$(umask 077; mktemp)"
+    trap 'rm -f "$settings"' EXIT
+    cache_settings >"$settings" || : >"$settings"
+  fi
   for vm in $(vms); do
     if [[ "$action" != status && "$action" != wait ]]; then
       [[ "$skipped" == *" $vm "* ]] && continue
@@ -171,6 +212,8 @@ for action in "$@"; do
         pids+=("$!")
         guests+=("$vm")
         ;;
+      # A VM whose cache fails still builds, so it is warmed all the same.
+      cache) cache "$vm" || { echo "$vm: cache failed" >&2; result=1; } ;;
       warm) warm "$vm" ;;
       status) status "$vm" ;;
       wait) while warming "$vm"; do sleep 30; done ;;

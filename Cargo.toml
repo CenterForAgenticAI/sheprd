@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/embed-resource", "crates/sheprd-*"]
 # Plain workspace builds omit opt-in adapters (tmux, rex).
-default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-bots", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-daemon", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-machine-broker", "crates/sheprd-machine-broker-client", "crates/sheprd-machine-host", "crates/sheprd-machine-protocol", "crates/sheprd-machine-screen", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-ssh", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs", "crates/sheprd-vm", "crates/sheprd-vm-menubar"]
+default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-bots", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-daemon", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-machine-broker", "crates/sheprd-machine-broker-client", "crates/sheprd-machine-host", "crates/sheprd-machine-protocol", "crates/sheprd-machine-screen", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-share", "crates/sheprd-ssh", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs", "crates/sheprd-vm", "crates/sheprd-vm-menubar"]
 resolver = "2"
 
 [workspace.package]
@@ -126,7 +126,6 @@ sheprd-diagnostics    = { path = "crates/sheprd-diagnostics" }
 sheprd-github         = { path = "crates/sheprd-github" }
 sheprd-review       = { path = "crates/sheprd-review" }
 sheprd-i18n           = { path = "crates/sheprd-i18n" }
-sheprd-luau           = { path = "crates/sheprd-luau" }
 sheprd-machine-broker        = { path = "crates/sheprd-machine-broker" }
 sheprd-machine-broker-client = { path = "crates/sheprd-machine-broker-client" }
 sheprd-machine-host          = { path = "crates/sheprd-machine-host" }
@@ -147,6 +146,7 @@ sheprd-relay-directory = { path = "crates/sheprd-relay-directory" }
 sheprd-remote-control         = { default-features = false, path = "crates/sheprd-remote-control" }
 sheprd-rex            = { path = "crates/sheprd-rex" }
 sheprd-session        = { path = "crates/sheprd-session" }
+sheprd-share          = { path = "crates/sheprd-share" }
 sheprd-share-viewer   = { path = "crates/sheprd-share-viewer" }
 sheprd-t3             = { path = "crates/sheprd-t3" }
 sheprd-terminal       = { path = "crates/sheprd-terminal" }
@@ -170,6 +170,11 @@ keepawake            = { default-features = false, version = "0.6.1" }
 image                = { default-features = false, features = ["gif", "jpeg", "png", "webp"], version = "0.25.10" }
 # The sandboxed Luau interpreter behind automation scripts, built from source.
 mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
+# The sandbox scripts and mods run in, shared with Moonframe.
+moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
+# How notes are searched and which text is safe to keep, shared with Moonframe
+# and Moltis. Keep Moonkit's crates at one revision: `flake.nix` has one hash.
+moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
 # The `moonframe` feature of `sheprd-gpui` lays out the window in Luau, and
 # `moonframe-diagram` renders Mermaid and DOT fences in chat answers (its
 # GPUI `view` on the desktop, its SVG export on phones through

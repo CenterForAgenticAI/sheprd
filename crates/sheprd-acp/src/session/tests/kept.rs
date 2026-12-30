@@ -17,7 +17,7 @@ mod space_title;
 
 /// A chat that may switch between Claude and Codex, keeping thread `id` in
 /// `dir`, whose agent opened session `s1`; `load` continues a session.
-fn kept(dir: &std::path::Path, id: ThreadId, load: Option<&str>) -> Harness {
+pub(super) fn kept(dir: &std::path::Path, id: ThreadId, load: Option<&str>) -> Harness {
     kept_with(dir, id, load, None)
 }
 

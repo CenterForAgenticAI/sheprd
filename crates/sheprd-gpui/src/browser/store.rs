@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 mod closed_projects;
 mod herdr_app;
 mod kept;
+mod limits;
 mod load;
 mod mixed;
 pub(crate) mod spaces;
@@ -24,11 +25,11 @@ pub(crate) use herdr_app::{
 pub(crate) use kept::{
     MAX_HOST_WORKSPACES, MAX_WORKSPACES, Refused, WorkspacePromotion, is_kept_id,
 };
+pub(crate) use limits::{MAX_HOST_TABS, MAX_TABS, Room, TabsFull};
 use load::own;
 #[cfg(test)]
 use load::parse;
 
-const MAX_TABS: usize = 256;
 /// As large as any reader of the saved tabs reads, so the workspaces the
 /// app's caps allow always read back after a restart.
 const MAX_FILE_BYTES: u64 = sheprd_session::MAX_SAVED_BYTES as u64;
@@ -220,6 +221,10 @@ impl Tab {
 #[derive(Serialize, Deserialize)]
 struct Saved {
     tabs: Vec<Tab>,
+    /// The tabs past the first [`sheprd_session::MAX_FIRST_TABS`], apart so
+    /// an older version still reads the first ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    more_tabs: Vec<Tab>,
     /// The workspaces the app keeps for Herdr 2 terminals; files from before
     /// them have none.
     #[serde(
@@ -450,11 +455,14 @@ impl Store {
     /// What the file holds: all but the Herdr desktop app's spaces and
     /// tabs, which are that app's and read again each run.
     fn saved(&self) -> Saved {
+        let mut own = (self.tabs.iter())
+            .filter(|tab| !tab.is_herdr_app())
+            .cloned();
         Saved {
-            tabs: (self.tabs.iter())
-                .filter(|tab| !tab.is_herdr_app())
-                .cloned()
+            tabs: (own.by_ref())
+                .take(sheprd_session::MAX_FIRST_TABS)
                 .collect(),
+            more_tabs: own.collect(),
             workspaces: (self.workspaces.iter())
                 .filter(|workspace| !is_herdr_app(&workspace.id))
                 .cloned()
@@ -540,8 +548,8 @@ impl Store {
             .or_else(|| self.open(scope, workspace, Some(location), None))
     }
 
-    /// Opens a tab for the strips, or returns `None` when the app already
-    /// holds the most it keeps.
+    /// Opens a tab for the strips, or returns `None` when the host or the
+    /// app already holds the most it keeps ([`Self::tabs_full`]).
     pub(crate) fn open(
         &mut self,
         scope: Scope,
@@ -577,13 +585,8 @@ impl Store {
         })
     }
 
-    /// How many more tabs the app can hold.
-    pub(crate) fn room(&self) -> usize {
-        MAX_TABS.saturating_sub(self.tabs.len())
-    }
-
     pub(super) fn restore_tab(&mut self, mut tab: Tab) -> Option<TabId> {
-        if self.tabs.len() >= MAX_TABS {
+        if self.tabs_full(&tab.scope).is_some() {
             return None;
         }
         let id = TabId(self.next);
@@ -611,7 +614,10 @@ impl Store {
                     && &tab.scope == scope
                     && tab.workspace_id == workspace_id
                     && tab.origin.as_deref() == origin
-                    && tab.location.as_ref() == Some(location)
+                    && tab
+                        .location
+                        .as_ref()
+                        .is_some_and(|shown| shown.same_page(location))
             })
             .map(|tab| tab.id)
     }

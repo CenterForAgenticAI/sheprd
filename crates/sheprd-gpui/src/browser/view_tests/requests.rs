@@ -35,6 +35,26 @@ fn request(
     })
 }
 
+/// A refused request says which limit stopped it, for the command's answer.
+#[gpui::test]
+fn a_request_on_a_full_host_says_which_limit_is_reached(cx: &mut gpui::TestAppContext) {
+    use crate::browser::{MAX_HOST_TABS, MAX_TABS, TabsFull};
+    let (view, cx) = window(cx);
+    let host = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
+    cx.update(|_, cx| Store::update(cx, |store| store.crowd_for_test(&host, MAX_HOST_TABS)));
+    assert!(matches!(
+        request(&view, cx, None, None, true),
+        Some(Placed::Full(Some(TabsFull::Host {
+            open: MAX_HOST_TABS
+        })))
+    ));
+    cx.update(|_, cx| Store::update(cx, |store| store.fill_for_test(0)));
+    assert!(matches!(
+        request(&view, cx, None, None, true),
+        Some(Placed::Full(Some(TabsFull::All { open: MAX_TABS })))
+    ));
+}
+
 #[gpui::test]
 fn requests_open_tabs_only_in_a_workspace_the_window_shows(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx);

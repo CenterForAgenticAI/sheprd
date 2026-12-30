@@ -63,16 +63,14 @@ object PushMessageHandler {
                 val alert = opened.alert
                 if (coordinator.seenAlerts.recordAndCheckDuplicate(alert.event)) return
                 alert.test?.let { coordinator.recordTestReceipt(it) }
+                val computer = pairedComputers.firstOrNull { it.device == opened.deviceId } ?: return
                 if (alert.clear) {
-                    SheprdNotifications.cancelChatAlert(context, opened.deviceId, alert.pane)
+                    SheprdNotifications.cancelChatAlert(context, computer, alert.pane)
                     return
                 }
-                val computer = pairedComputers.firstOrNull { it.device == opened.deviceId }
                 SheprdNotifications.postSealedAlert(
                     context = context,
-                    deviceId = opened.deviceId,
-                    computerName = computer?.name ?: "Computer",
-                    computerFingerprintShort = computer?.fingerprint?.hex?.take(16) ?: alert.computer.take(16),
+                    computer = computer,
                     alert = alert,
                     liveStyle = liveStyle,
                 )

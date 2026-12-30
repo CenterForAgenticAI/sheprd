@@ -1,17 +1,20 @@
 //! One seam for every remote connection (`docs/hosts-without-ssh-plan.md`,
 //! One connection seam): a feature reaches a host through its [`Link`] and
 //! never names a transport. SSH, WSL, and this machine share one shell
-//! implementation ([`ShellLink`]); the relay API without SSH is another, and
+//! implementation ([`ShellLink`]), as do cloud machines through their
+//! provider's command ([`CommandLink`]); the relay API without SSH is another, and
 //! a future transport is one more implementation of the same trait.
 //!
 //! Operations are typed ([`Operation`]), defined once here and shared by
 //! this client and the host's daemon, whose one registry runs them whichever
 //! transport carried the request.
 
+mod command;
 mod error;
 pub mod ops;
 mod shell;
 
+pub use command::{CommandLink, Run};
 pub use error::{Error, Refusal, RefusalKind};
 pub use shell::ShellLink;
 
@@ -27,6 +30,8 @@ pub enum Via {
     Ssh(String),
     /// A WSL distribution on this Windows machine.
     Wsl(String),
+    /// A cloud machine, by a name for logs.
+    Cloud(String),
 }
 
 /// Bounds for one operation's run on the host.
@@ -71,7 +76,10 @@ pub enum Reply<T> {
 pub trait LinkExt: Link {
     /// Runs `operation` on the host and reads its answer. Blocking.
     fn call<O: Operation>(&self, operation: &O) -> Result<O::Answer, Error> {
-        let request = serde_json::to_vec(operation).map_err(Error::Encode)?;
+        // One may carry a signing key, so it is wiped, and has the room that
+        // keeps growing it from leaving copies.
+        let mut request = zeroize::Zeroizing::new(Vec::with_capacity(4096));
+        serde_json::to_writer(&mut *request, operation).map_err(Error::Encode)?;
         let reply = self.call_raw(O::NAME, &request, O::LIMITS)?;
         match serde_json::from_slice(&reply).map_err(Error::Decode)? {
             Reply::Ok(answer) => Ok(answer),

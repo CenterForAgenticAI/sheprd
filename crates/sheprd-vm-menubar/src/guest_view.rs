@@ -15,7 +15,10 @@ use crate::viewer::{
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, rc::Retained};
 use sheprd_machine_broker::vm_service;
-use sheprd_machine_broker_client::protocol::LeaseId;
+use sheprd_machine_broker_client::{
+    Client as BrokerClient,
+    protocol::{LeaseId, Reply, Request as BrokerRequest},
+};
 use sheprd_vm::{
     client::{Client, News},
     protocol::{Event, Input, Pointer, Request},
@@ -27,7 +30,10 @@ use std::{
     path::PathBuf,
     ptr::NonNull,
     rc::{Rc, Weak},
-    sync::{Arc, mpsc::Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
@@ -146,9 +152,56 @@ impl Host for Screen {
     }
 }
 
+/// The same guest can change hands while its page stays open. Never reuse
+/// an offline XPC connection or its queued input across human leases.
+struct OfflineScreen {
+    lease: Option<LeaseId>,
+    broker: PathBuf,
+    waiting: RefCell<Option<Receiver<String>>>,
+}
+
+impl OfflineScreen {
+    /// Called by the window tick. Keep the broker round trip off the UI thread.
+    fn ticket(&self, retry: bool) -> Option<String> {
+        let lease_id = self.lease.as_ref()?;
+        let mut waiting = self.waiting.borrow_mut();
+        if let Some(receiver) = waiting.as_ref() {
+            let result = receiver.try_recv();
+            if matches!(result, Err(TryRecvError::Empty)) {
+                return None;
+            }
+            waiting.take();
+            return result.ok();
+        }
+        if retry {
+            let socket = self.broker.clone();
+            let lease_id = lease_id.clone();
+            let (send, receive) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("vm-offline-view".into())
+                .spawn(move || {
+                    let answer = BrokerClient::connect(socket).and_then(|mut client| {
+                        client.call(&BrokerRequest::OpenOfflineViewer { lease_id })
+                    });
+                    match answer {
+                        Ok(Reply::OfflineViewer { ticket }) => {
+                            let _ = send.send(ticket);
+                        }
+                        Err(error) => tracing::debug!(%error, "Cannot open offline screen"),
+                        _ => {}
+                    }
+                })
+                .ok()?;
+            *waiting = Some(receive);
+        }
+        None
+    }
+}
+
 /// A machine's live screen as an `NSView`, to embed in a window. Dropping it
 /// stops the frames.
 pub struct GuestView {
+    offline: Option<OfflineScreen>,
     link: Rc<Link>,
     view: Retained<MachineView>,
 }
@@ -157,7 +210,17 @@ impl GuestView {
     /// Starts showing `machine`. Input reaches it only while `leases` holds
     /// the person's lease on it, and the broker at `broker` honours it. `None`
     /// off the main thread.
-    pub fn open(machine: &str, leases: HumanLeases, broker: PathBuf) -> Option<Self> {
+    pub fn open(
+        machine: &str,
+        offline: bool,
+        leases: HumanLeases,
+        broker: PathBuf,
+    ) -> Option<Self> {
+        let offline = offline.then(|| OfflineScreen {
+            lease: leases.get(machine),
+            broker: broker.clone(),
+            waiting: RefCell::default(),
+        });
         let mtm = MainThreadMarker::new()?;
         let link = Rc::new(Link {
             machine: machine.to_owned(),
@@ -182,9 +245,21 @@ impl GuestView {
         });
         link.asks.replace(asks);
         let view = MachineView::new(machine.to_owned(), Box::new(Screen(Rc::clone(&link))))?;
-        let this = Self { link, view };
+        let this = Self {
+            link,
+            view,
+            offline,
+        };
         this.keep_up();
         Some(this)
+    }
+
+    /// When this changes the window drops the old view and its last frame.
+    pub fn current(&self, offline: bool) -> bool {
+        match &self.offline {
+            None => !offline,
+            Some(screen) => offline && screen.lease == self.link.leases.get(&self.link.machine),
+        }
     }
 
     /// Asks for the screen until it shows, and lets go of the guest's
@@ -196,17 +271,31 @@ impl GuestView {
         self.view.settle_focus();
         let link = &self.link;
         let waited = link.asked.get().is_none_or(|asked| asked.elapsed() > RETRY);
-        if self.view.screen().is_some() || !waited {
+        if self.view.screen().is_some() {
             return;
         }
-        link.asked.set(Some(Instant::now()));
+        if waited {
+            link.asked.set(Some(Instant::now()));
+        }
+        let ticket = match &self.offline {
+            Some(screen) => match screen.ticket(waited) {
+                Some(ticket) => Some(ticket),
+                None => return,
+            },
+            None if !waited => return,
+            None => None,
+        };
         if link.client.borrow().is_none() {
             let client = connect(&link.machine, Rc::downgrade(link), &self.view);
             link.client.replace(client);
         }
         // Greeted, it also says when the machine ends.
         link.send(&Request::Hello);
-        self.view.attach(false);
+        if let Some(ticket) = ticket {
+            self.view.attach_offline(ticket);
+        } else {
+            self.view.attach(false);
+        }
     }
 
     pub fn machine(&self) -> &str {
@@ -223,9 +312,18 @@ impl GuestView {
         self.view.screen()
     }
 
+    /// Retains the latest full-size `IOSurface` shown by the view, for
+    /// off-thread rendering to a screenshot.
+    pub fn snapshot_frame(&self) -> Option<sheprd_vm::capture::SurfaceFrame> {
+        self.view.snapshot_frame()
+    }
+
     /// What to say over the picture, if anything.
     pub fn status(&self) -> Option<&'static str> {
         let link = &self.link;
+        if self.offline.is_some() && !link.driving() {
+            return Some("Take over to view and control this sandbox");
+        }
         let waited = self.view.screen().is_none().then(|| link.opened.elapsed());
         let hinted = link.hint.get().map(|hint| hint.elapsed());
         status_line(link.driving(), waited, hinted)

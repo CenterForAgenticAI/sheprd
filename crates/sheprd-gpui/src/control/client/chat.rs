@@ -63,9 +63,11 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::New {
             agent,
             pane,
+            model,
             brief,
             no_push,
         } => ChatOp::New {
+            model,
             agent: agent.map(|agent| agent.name().to_owned()),
             pane,
             no_push,
@@ -74,10 +76,12 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::NewSpace {
             agent,
             label,
+            model,
             brief,
             no_push,
             host,
         } => ChatOp::NewSpace {
+            model,
             agent: agent.map(|agent| agent.name().to_owned()),
             label,
             no_push,
@@ -545,7 +549,7 @@ fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Re
     Output::data(
         format!(
             "{pane} has your message. Do not wait or poll: this chat is woken when it \
-             finishes, fails, is stopped, or waits for the person"
+             finishes, fails, is stopped or closed, or waits for the person"
         ),
         &serde_json::json!({ "sent": true, "pane": pane }),
     )

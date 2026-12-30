@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,7 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,7 +69,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.repeatOnLifecycle
 import java.io.IOException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -81,10 +78,9 @@ import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatCreditTrigger
 import org.sheprd.model.FileLink
 import org.sheprd.model.Home
+import org.sheprd.model.ComposerChoice
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
-import org.sheprd.model.OptionCategory
-import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.ScreenLink
@@ -265,7 +261,7 @@ fun ChatScreen(
     val contexts = ChatDrafts[key].context
 
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
-    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onSent: () -> Unit) {
+    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onFailed: () -> Unit = {}, onSent: () -> Unit) {
         if (sending) return
         if (transcript?.readOnly == true && terminal == null) return
         if (!includeContext && text.trim() == "/resume" && uris.isEmpty() && transcript?.readOnly == false && workspace != null) {
@@ -327,6 +323,7 @@ fun ChatScreen(
                 onSent()
             } else {
                 sendError = err
+                onFailed()
             }
             ClipboardPictures.discard(context, uris - pickedImages.toSet())
             sending = false
@@ -442,13 +439,7 @@ fun ChatScreen(
     val stickyPrompt by remember(flatItems, headerCount) {
         derivedStateOf { ChatTitle.stickyPrompt(flatItems, listState.firstVisibleItemIndex - headerCount) }
     }
-    val ribbonLine = transcript?.let { tr ->
-        val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
-            (opt.kind as? OptionKind.Select)?.let { sel -> sel.choices.firstOrNull { it.id == sel.current }?.name ?: sel.current }
-        }
-        val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
-        listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
-    }
+    val ribbonLine = transcript?.ribbonLine
     // Read from the transcript, not the rows still being laid out, so the bar opens settled.
     val latestPrompt = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
     val firstPrompt = rememberFirstPrompt(key, chatState.cursor?.epoch, transcript, historyEnabled) { fleet.firstPrompt(key, it) }
@@ -473,7 +464,7 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
-            val hasActivityPanel = transcript?.hasActivityPanel == true
+            val hasActivityPanel = transcript?.hasActivityPanel == true || (transcript != null && !chatState.rail.isEmpty)
             ChatTopBar(
                 title = promptRibbon?.title ?: title,
                 promptOpen = showPromptPanel.takeIf { promptRibbon != null },
@@ -604,14 +595,7 @@ fun ChatScreen(
                             }
                             if (flatItems.isEmpty() && transcript.entries.isEmpty() && transcript.permissions.isEmpty() && transcript.queued.isEmpty()) {
                                 item(key = "chat-empty", contentType = "empty") {
-                                    EmptyStateView(
-                                        title = "Start the conversation",
-                                        subtitle = "Send a prompt below to get this agent working.",
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        accent = MaterialTheme.colorScheme.primary,
-                                        compact = true,
-                                        modifier = Modifier.padding(top = 36.dp),
-                                    )
+                                    EmptyChat()
                                 }
                             }
                             items(flatItems, key = { it.key }, contentType = { it.contentType }) { row ->
@@ -658,15 +642,7 @@ fun ChatScreen(
                                         openedPicture = row.picture.entryId
                                     }
 
-                                    is ChatListItem.NoticeRow -> {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            shape = MaterialTheme.shapes.medium,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(row.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
-                                        }
-                                    }
+                                    is ChatListItem.NoticeRow -> ChatNotice(row.text)
 
                                     is ChatListItem.TurnFooter -> {
                                         if (review != null && row.summary.end == org.sheprd.model.TurnEnd.DONE) {
@@ -740,6 +716,36 @@ fun ChatScreen(
                 }
             }
 
+            fun dismissNext(entry: Long) =
+                NextStepDismissals.dismiss(key, entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
+
+            fun sendNext(step: NextSuggestion, entry: Long) {
+                if (settings.haptics) {
+                    view.performHapticFeedback(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                        else HapticFeedbackConstants.VIRTUAL_KEY,
+                    )
+                }
+                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
+                    fleet.runCommand(key, line)
+                    dismissNext(entry)
+                    return
+                }
+                // A shortcut counts as used, as when picked in the composer.
+                step.shortcut?.let { id ->
+                    scope.launch {
+                        fleet.repository.updateSettings { s ->
+                            s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
+                        }
+                    }
+                }
+                submit(step.text, emptyList()) { dismissNext(entry) }
+            }
+
+            // What the chat offers whether or not its card was dismissed, to find again under +.
+            val offeredNow = remember(transcript, liveSteps, settings.shortcuts) {
+                ComposerChoice.current(transcript, liveSteps, settings.shortcuts)
+            }
             val canSendShortcut = !sending && !dictation.active && transcript != null &&
                 (!transcript.readOnly || terminal != null)
             val browse = composerActions(
@@ -756,6 +762,13 @@ fun ChatScreen(
                 onSendShortcut = if (!canSendShortcut) null else { text ->
                     draft = text
                     submit(text, emptyList()) { draft = draft.removePrefix(text) }
+                },
+                suggestions = transcript?.takeUnless { it.readOnly }?.let { chat ->
+                    SuggestionActions(
+                        rows = { ComposerChoice.suggestions(chat, liveSteps, settings.shortcuts, history?.entries.orEmpty()) },
+                        offered = offeredNow?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty(),
+                        send = { step -> offeredNow?.let { sendNext(step, it.entry) } },
+                    )
                 },
                 onText = { text, focus ->
                     dictation.cancel()
@@ -804,35 +817,13 @@ fun ChatScreen(
                         ?.let { NextCard(it, nextSuggestions, adding != null) }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
-                        val dismiss = {
-                            NextStepDismissals.dismiss(key, shownNext.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
-                        }
                         NextStepSuggestions(
                             suggestions = card.suggestions,
                             adding = card.adding,
                             runs = transcript?.runsCommands == true,
                             onSend = { step ->
                                 if (draft.isNotBlank() || sending) return@NextStepSuggestions
-                                if (settings.haptics) {
-                                    view.performHapticFeedback(
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
-                                        else HapticFeedbackConstants.VIRTUAL_KEY,
-                                    )
-                                }
-                                step.run?.takeIf { transcript?.runsCommands == true }?.let { line ->
-                                    fleet.runCommand(key, line)
-                                    dismiss()
-                                    return@NextStepSuggestions
-                                }
-                                // A shortcut counts as used, as when picked in the composer.
-                                step.shortcut?.let { id ->
-                                    scope.launch {
-                                        fleet.repository.updateSettings { s ->
-                                            s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
-                                        }
-                                    }
-                                }
-                                submit(step.text, emptyList()) { dismiss() }
+                                sendNext(step, shownNext.entry)
                             },
                             onEdit = { choices ->
                                 val unchanged = adding?.let { it.text == draft } ?: draft.isBlank()
@@ -843,7 +834,7 @@ fun ChatScreen(
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
-                            onDismiss = dismiss,
+                            onDismiss = { dismissNext(shownNext.entry) },
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
@@ -995,38 +986,34 @@ fun ChatScreen(
         )
     }
 
+    fun addToDraft(text: String) {
+        dictation.cancel()
+        draft = if (draft.isBlank()) text else "${draft.trimEnd()}\n\n$text"
+    }
     if (showActivityPanel && transcript != null) {
-        val knownPulls by remember(fleet) {
-            fleet.state.map { it.knownPulls }.distinctUntilChanged()
-        }.collectAsState(initial = fleet.state.value.knownPulls)
-        val branchPull = workspace?.pullRequest?.url
-        val listedPulls = remember(transcript.pullRequests, branchPull) { transcript.withPullRequest(branchPull).pullRequests }
-        LaunchedEffect(listedPulls, lifecycle) {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                while (true) {
-                    fleet.refreshMentionedPulls(listedPulls.mapNotNull { it.summary(fleet.state.value.knownPulls) })
-                    kotlinx.coroutines.delay(FleetController.MENTIONED_PULLS_REFRESH_MS)
-                }
-            }
-        }
-        AgentActivitySheet(
+        ChatActivityPanel(
+            fleet = fleet,
+            key = key,
             transcript = transcript,
-            branchPullRequest = branchPull,
-            knownPulls = knownPulls,
+            rail = chatState.rail,
+            branch = workspace?.pullRequest,
+            scope = scope,
             onDismiss = { showActivityPanel = false },
-            onWatch = { showActivityPanel = false; onWatch(it) },
-            onOpenPullRequest = { pull ->
-                showActivityPanel = false
-                onOpenPullRequest(pull)
+            onWatch = onWatch,
+            onOpenPullRequest = onOpenPullRequest,
+            onOpenLink = { openWebLink(context, it, settings.linkOpening) },
+            onDraft = if (transcript.readOnly) null else { text ->
+                addToDraft(text)
+                composerFocus.requestFocus()
             },
-            // Awaited in the chat's scope, so a failure still shows once the sheet is closed.
-            onStopActivity = { callId ->
-                scope.async {
-                    fleet.stopActivity(key, callId).also { error ->
-                        if (error != null && !showActivityPanel) sendError = error
-                    }
-                }.await()
+            onSend = if (transcript.readOnly) null else { text ->
+                // One that is not sent goes to the composer, with the reason.
+                if (sending) {
+                    sendError = "Wait for the last message to send, then try again."
+                    addToDraft(text)
+                } else submit(text, emptyList(), onFailed = { addToDraft(text) }) {}
             },
+            onProblem = { error -> if (!showActivityPanel) sendError = error },
         )
     }
 

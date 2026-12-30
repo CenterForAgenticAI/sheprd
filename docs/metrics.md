@@ -20,6 +20,28 @@ Counts start at zero when a service starts; use `rate()` or `increase()`,
 which expect that. A scrape reads counters in memory and asks no database,
 host or provider, so every 15 to 30 seconds is fine.
 
+## Agent history without Prometheus
+
+The app's **Usage > Machines** page charts agents working and waiting for you,
+CPU and memory on every connected computer, over 1 hour to 90 days, with
+nothing to set up. `sheprd metrics` prints the same.
+
+The Sheprd remote control service on each computer takes a reading every five
+seconds, also while the app is closed. It keeps each minute for a day in
+`metrics-minutes.jsonl` and each half hour for about 90 days in
+`metrics-history.json`, in its state directory. A service started with another
+`--state-dir` is found too. They hold counts and a random
+ID for the computer, no name, path or command. The app reads them over the
+connection it already has, once a minute while the page shows. A computer whose
+Sheprd is older, or whose remote control service never ran, says so in its row.
+A cloud machine is asked through its provider's command, every five
+minutes while it is connected and the page shows. From 24 hours up, CPU and
+memory are each half hour's busy peak, without its briefest 5%.
+A Windows computer leaves out agents in its WSL distributions: each one is a
+device of its own, whose service records them.
+A device reached by a socket path (`--socket`) has no history: the socket may
+lead to any computer.
+
 ## Turning it on
 
 ### App
@@ -260,12 +282,17 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
 | `relay_backpressure_events_total` | counter | `direction`: `from_dialer`, `from_listener` |  | Frames whose write waited for the receiving peer to read. |
 | `relay_dropped_frames_total` | counter | `reason`: `peer_gone`, `protocol` |  | Frames read from one peer and not delivered to the other, by reason. |
 | `relay_refusals_total` | counter | `reason`: `banned`, `buffer_full`, `connections_per_address`, `connections_total`, `listener_queue_full`, `listener_unavailable`, `listeners_per_address`, `listeners_total`, `rate_limited`, `sessions_per_address`, `sessions_per_key`, `sessions_per_route`, `sessions_total` |  | Connections, listeners, dials and visits refused by a limit or a ban, by reason. |
-| `relay_rate_limited_total` | counter | `reason`: `connect`, `dial`, `dns_lookup`, `listen`, `listener_message`, `metrics_auth`, `static_share`, `web_visit` |  | Requests refused by a rate limit, by which. |
+| `relay_rate_limited_total` | counter | `reason`: `connect`, `dial`, `dns_lookup`, `listen`, `listener_message`, `metrics_auth`, `static_share`, `web_visit`, `webhook` |  | Requests refused by a rate limit, by which. |
 | `relay_auth_failures_total` | counter | `reason`: `dashboard_token`, `delete_token`, `dial_key`, `dial_proof`, `listen_proof`, `listen_token`, `metrics_token` |  | Missing or wrong credentials, by which. |
 | `relay_timeouts_total` | counter | `stage`: `accept`, `handshake`, `listener_silence`, `request`, `session_idle`, `static_upload`, `web_fallback`, `web_hello` |  | Waits that ran out, by what was waited for. |
 | `relay_errors_total` | counter | `kind`: `accept`, `config_reload`, `random`, `web_fallback` |  | Failures of the relay itself, by kind. |
 | `relay_web_bytes_total` | counter | `direction`: `from_dialer`, `from_listener` | bytes | Bytes of web shares, by direction: from_dialer is from the browser. Also in relay_bytes_total. |
 | `relay_web_sessions` | gauge |  |  | Browsers' connections to web shares open now, also in relay_sessions. |
+| `relay_webhooks_forwarded_total` | counter |  |  | Webhooks forwarded to a listening computer. |
+| `relay_webhook_hosts` | gauge |  |  | Distinct hosts webhooks were forwarded to since the relay started. |
+| `relay_webhook_active_hosts` | gauge | `window`: `24h`, `7d` |  | Distinct hosts webhooks were forwarded to within the window, since the relay started. |
+| `relay_webhook_repositories` | gauge |  |  | Distinct repositories webhooks were forwarded for since the relay started. |
+| `relay_webhook_active_repositories` | gauge | `window`: `24h`, `7d` |  | Distinct repositories webhooks were forwarded for within the window, since the relay started. |
 | `relay_banned` | gauge |  |  | Addresses banned automatically now. |
 | `relay_web_hosts` | gauge |  |  | Listeners with web shares on. |
 | `relay_web_blocked_hosts` | gauge |  |  | Hosts whose web shares the operator turned off. |
@@ -283,6 +310,15 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
 - `relay_refusals_total` gathers refusals the older `relay_dials_total`,
   `relay_listens_total` and `relay_refused_connections_total` also count by
   outcome; do not add them together.
+- `relay_webhooks_forwarded_total`, `relay_webhook_hosts`,
+  `relay_webhook_repositories`, and their active window counts cover webhooks
+  forwarded at the relay's own name (`--webhooks on`) and accepted by their
+  listener (200 or 202); webhooks sent through a web zone stay inside TLS and
+  are counted only in `relay_web_*`. The distinct host and repository counts
+  start again at each restart, hold at most 131,072 entries as keyed hashes in
+  memory, and never expose a route or repository name. A repository is told
+  apart by its server and ID, so a rename does not count it again; one sent
+  without an ID goes by its name.
 
 ### Push relay metrics
 

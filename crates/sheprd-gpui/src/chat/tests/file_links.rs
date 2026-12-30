@@ -72,6 +72,53 @@ fn explicit_document_targets_reuse_path_and_line_rules_without_unsafe_schemes() 
 }
 
 #[gpui::test]
+fn clicking_a_bare_chat_link_shows_the_named_core_tab(cx: &mut TestAppContext) {
+    use crate::{
+        browser::{Location, Shown, Store},
+        core_terminals::panes::Panes,
+    };
+
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(
+            cursor(1, 0),
+            vec![agent(1, "[B · Usage analytics](sheprd://chat/t13d)")],
+        ),
+        cx,
+    );
+    cx.run_until_parked();
+    let (workspace, tab) = view.update(cx, |view, cx| {
+        let scope = crate::browser::scope(&view.endpoints[0]);
+        let panes = Panes::single(sheprd_backend::TerminalId::new("t13d").unwrap());
+        let (workspace, tab) = Store::update(cx, |store| {
+            let workspace = store.keep_workspace(&scope, "project", "", false).unwrap();
+            let location = Location::core_terminal(panes.clone(), false);
+            let tab = store.open(scope, &workspace, Some(location), None).unwrap();
+            (workspace, tab)
+        });
+        view.core_terminals.show_for_test(tab, panes, false, vec![]);
+        view.refresh_core_session(cx);
+        (workspace, tab)
+    });
+    let prose = cx.debug_bounds("chat-prose").unwrap();
+    cx.simulate_click(
+        point(prose.origin.x + px(8.), prose.center().y),
+        Modifiers::default(),
+    );
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.kept_in_front(), Some(workspace.as_str()));
+        assert_eq!(
+            view.group_shown(view.active_group().unwrap(), cx),
+            Shown::Page(tab)
+        );
+        assert!(view.pending_navigation.is_none());
+    });
+}
+
+#[gpui::test]
 fn local_rich_document_link_opens_only_on_click_and_keeps_original_copy(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("notes.docx");

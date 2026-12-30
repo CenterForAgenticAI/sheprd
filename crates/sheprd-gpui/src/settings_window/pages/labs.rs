@@ -16,7 +16,7 @@ impl SettingsWindow {
             .copied()
             .filter(|feature| !feature.is_cloud())
             .collect();
-        let mcp_row = self.mcp_rows(cx);
+        let mcp_row = self.host.is_none().then(|| self.mcp_rows(cx)).flatten();
         let total = flags.len() + usize::from(mcp_row.is_some());
         let mut card = ui::card(theme);
         for (index, feature) in flags.into_iter().enumerate() {

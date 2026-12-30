@@ -34,10 +34,14 @@ impl SheprdWindow {
             return;
         }
         let opened = Store::update(cx, |store| {
-            store.open_location(scope, &workspace, Location::Machine { name: name.clone() })
+            store.open_location(
+                scope.clone(),
+                &workspace,
+                Location::Machine { name: name.clone() },
+            )
         });
         let Some(id) = opened else {
-            self.show_flash(Flash::warning(fl!("machine-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return;
         };
         self.dismiss_menu(window, cx);

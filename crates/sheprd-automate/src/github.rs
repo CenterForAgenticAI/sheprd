@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 use sheprd_automation::IssueSort;
+use sheprd_chat_protocol::github_calls;
 use sheprd_core_client::agent::Until;
 use std::{
     collections::HashSet,
@@ -325,15 +326,29 @@ fn run_gh(
     keep: Keep,
     until: Until<'_>,
 ) -> Result<Vec<u8>> {
-    run(
+    let answer = run(
         &find_gh(gh),
         repo,
         &format!("gh {command}"),
         args,
         keep,
         until,
-    )
+    );
+    match &answer {
+        Err(Error::Command { message, .. }) if command == GRAPHQL => {
+            github_calls::record_gh_failure("automation", message);
+        }
+        Err(Error::Command { message, .. }) => github_calls::record_gh_rest(command, Some(message)),
+        // The GraphQL caller logs a successful answer with its cost.
+        Ok(_) if command != GRAPHQL => github_calls::record_gh_rest(command, None),
+        _ => {}
+    }
+    answer
 }
+
+/// The one `gh` command whose answers can say what they cost, so whoever
+/// reads one logs it.
+const GRAPHQL: &str = "api graphql";
 
 /// Runs `program` in `cwd` as [`run_gh`] does `gh`.
 pub fn run(
@@ -401,7 +416,7 @@ fn graphql(
         "api".to_owned(),
         "graphql".to_owned(),
         "-f".to_owned(),
-        format!("query={query}"),
+        format!("query={}", github_calls::metered(query)),
         "-F".to_owned(),
         format!("owner={owner}"),
         "-F".to_owned(),
@@ -411,8 +426,10 @@ fn graphql(
         args.push("-F".to_owned());
         args.push(format!("{key}={value}"));
     }
-    let stdout = run_gh(repo, gh, "api graphql", &args, Keep::Start, until)?;
-    let body: Value = serde_json::from_slice(&stdout)?;
+    let stdout = run_gh(repo, gh, GRAPHQL, &args, Keep::Start, until)?;
+    let mut body: Value = serde_json::from_slice(&stdout)?;
+    // A failed one is logged by `run_gh`.
+    github_calls::record_gh("automation", &mut body);
     if let Some(errors) = body.get("errors").and_then(Value::as_array)
         && !errors.is_empty()
     {

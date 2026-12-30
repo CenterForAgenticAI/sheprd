@@ -13,7 +13,7 @@ use crate::{
             work::{WorkOp, remote::Request},
         },
         server::{
-            chat,
+            chat, signing,
             tabs::finished::{REMOTE_BUDGET, SpaceCaller, close_finished_in_space, list_in_space},
         },
     },
@@ -316,6 +316,7 @@ impl SheprdWindow {
             WorkOp::KeptOpen {} => {
                 worktrees::dialog(self, source, worktrees::Dialog::Open, window, cx)
             }
+            WorkOp::SigningOpen {} => signing::open_from_host(cx),
             WorkOp::KeptDelete {} => {
                 worktrees::dialog(self, source, worktrees::Dialog::Delete, window, cx)
             }

@@ -17,6 +17,7 @@ use sheprd_client::ConnectTarget;
 
 fn settings() -> Settings {
     Settings {
+        model: None,
         agent: "claude".into(),
         auto_accept: false,
         mode: Some("plan".into()),

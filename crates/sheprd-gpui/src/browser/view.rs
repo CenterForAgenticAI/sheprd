@@ -3,7 +3,7 @@
 //! open one.
 use super::Annotations;
 use super::{
-    Location, Scope, Store, TabId, WebUrl,
+    Location, Scope, Store, TabId, TabsFull, WebUrl,
     groups::{GroupId, GroupIds, Layout, Pick, SavedLayout},
 };
 use crate::i18n::fl;
@@ -54,6 +54,9 @@ pub(crate) struct Browser {
     /// Where each group drew last frame, so a carried tab knows the group
     /// it is over.
     pub(crate) group_bounds: std::rc::Rc<std::cell::RefCell<HashMap<GroupId, Bounds<Pixels>>>>,
+    /// Where the leftmost strip drew the window's controls this frame, for
+    /// the stepped card to step around.
+    pub(crate) card_controls: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Each group's address field, and the tab whose address it last showed.
     pub(super) addresses: HashMap<GroupId, (Entity<SearchInput>, Option<TabId>)>,
     /// The group whose "+" asked for a new Herdr tab, which it picks once
@@ -134,6 +137,7 @@ impl Browser {
             closing: None,
             undo: Default::default(),
             group_bounds: Default::default(),
+            card_controls: Default::default(),
             addresses: HashMap::new(),
             new_tab_group: None,
             terminals: Default::default(),
@@ -201,8 +205,8 @@ pub(crate) enum PageOpened {
     Tab,
     /// In the system browser, on a build without page tabs.
     SystemBrowser,
-    /// Not opened: too many tabs are open.
-    Full,
+    /// Not opened: the limit reached, or `None` for another reason.
+    Full(Option<TabsFull>),
     /// Not opened: the window has no such host, or cannot go to the workspace.
     Unreachable,
 }
@@ -313,9 +317,11 @@ impl SheprdWindow {
             return;
         };
         let location = url.map(|url| Location::Web { url });
-        match Store::update(cx, |store| store.open(scope, &workspace, location, None)) {
+        match Store::update(cx, |store| {
+            store.open(scope.clone(), &workspace, location, None)
+        }) {
             Some(id) => self.show_browser_tab(id, window, cx),
-            None => self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx),
+            None => self.flash_tabs_full(&scope, cx),
         }
     }
 
@@ -341,10 +347,12 @@ impl SheprdWindow {
         };
         let scope = scope(&self.endpoints[index]);
         let location = Location::Web { url };
-        let opened = Store::update(cx, |store| store.open_location(scope, workspace, location));
+        let opened = Store::update(cx, |store| {
+            store.open_location(scope.clone(), workspace, location)
+        });
         let Some(id) = opened else {
-            self.show_flash(Flash::warning(fl!("browser-too-many-tabs")), cx);
-            return PageOpened::Full;
+            self.flash_tabs_full(&scope, cx);
+            return PageOpened::Full(store(cx).and_then(|store| store.tabs_full(&scope)));
         };
         if !focus {
             cx.notify();
@@ -442,6 +450,7 @@ impl SheprdWindow {
                         Store::update(cx, |store| store.visited(id, Some(location), None));
                     }
                     self.page_loaded(id);
+                    self.browser.pages.script(id, super::FORGET_SIGN_IN);
                     self.browser.pages.script(id, &super::favicon::script());
                 }
                 // A chat's page has no tab to show an icon on or notes.

@@ -184,6 +184,9 @@ final class AppModel {
     /// Something to tell the person once, such as a first prompt that
     /// did not go; the root view shows it and clears it.
     var notice: String?
+    /// IDs of the rows the person confirmed closing, until each row leaves
+    /// the lists or its computer refuses (`close`).
+    var closing: Set<CloseTarget.ID> = []
     /// New workspaces computers are making in the background.
     var creations: [PendingCreation] = []
     var unsentIssuePrompts: [UnsentIssuePrompt] = []
@@ -198,6 +201,22 @@ final class AppModel {
     /// until they come back, for as long as the app runs.
     var draftContext: [PaneKey: [DraftContext]] = [:]
     @ObservationIgnored var drafts: [PaneKey: ComposerDraft] = [:]
+
+    /// Puts a prompt that was not sent back in its chat's message box, with
+    /// the reason. Once no screen shows the chat, it joins the saved draft,
+    /// which outlives the chat's store and the app.
+    func giveBack(_ text: String, to store: ChatStore, because failure: String) {
+        let key = store.key
+        guard fleet.chatViewers[key] == nil, !fleet.demo else {
+            store.components.offer(text, because: failure)
+            return
+        }
+        var saved = fleet.cache.draft(key.device, pane: key.pane) ?? Cache.Draft(text: "", pictures: [])
+        saved.text = [drafts[key]?.text ?? saved.text, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        drafts[key]?.text = saved.text
+        fleet.save(draft: saved, for: key)
+    }
+
     /// The agent message whose suggested next message (`NextStep`) each
     /// chat's composer no longer offers: dismissed, edited, or sent. Kept
     /// for as long as the app runs.
@@ -718,23 +737,28 @@ final class AppModel {
         guard let link = ChatLink(url: url) else { return }
         // The test activity this phone started on itself opens no chat.
         guard link.computerId != SelfTestPush.sender else { return }
-        guard let fingerprint = link.fingerprint,
-              let computer = computers.first(where: { $0.fingerprint == fingerprint })
-        else {
+        guard let route = Self.route(for: link, computers: computers, terminals: fleet.terminalItems, chats: fleet.chatItems) else {
             message = "\(link.computer.isEmpty ? "That computer" : link.computer) is not paired with this phone."
             return
         }
-        // An agent in a plain terminal alerts too, and opens its terminal,
-        // even before this phone has heard of a new one. When the computer
-        // shows its conversation as a chat, links open the chat view even if
-        // an older daemon's alert or Live Activity carried `terminal: true`.
-        let terminal = fleet.terminalItems.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
-        let chat = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }
-        let route = Self.route(for: link, device: computer.device, terminal: terminal, chat: chat)
         if case let .chat(key, _) = route, let question {
             fleet.seedQuestion(question, for: key)
         }
         pendingRoute = route
+    }
+
+    /// Resolve against all pairings even when the inbox hides the target computer.
+    static func route(for link: ChatLink, computers: [Computer], terminals: [TerminalItem], chats: [ChatItem]) -> Route? {
+        guard let fingerprint = link.fingerprint,
+              let computer = computers.first(where: { $0.fingerprint == fingerprint })
+        else { return nil }
+        // An agent in a plain terminal alerts too, and opens its terminal,
+        // even before this phone has heard of a new one. When the computer
+        // shows its conversation as a chat, links open the chat view even if
+        // an older daemon's alert or Live Activity carried `terminal: true`.
+        let terminal = terminals.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
+        let chat = chats.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }
+        return Self.route(for: link, device: computer.device, terminal: terminal, chat: chat)
     }
 
     static func route(for link: ChatLink, device: String, terminal: TerminalItem?, chat: ChatItem?) -> Route {

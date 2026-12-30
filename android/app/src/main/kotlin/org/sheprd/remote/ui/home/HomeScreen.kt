@@ -76,6 +76,8 @@ import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import org.sheprd.github.GitHubPullSummary
+import org.sheprd.model.nested
+import org.sheprd.model.unreadPanes
 import org.sheprd.model.AgentSort
 import org.sheprd.model.InboxFolder
 import org.sheprd.model.inboxFolder
@@ -117,6 +119,7 @@ import org.sheprd.remote.ui.design.MorningBulb
 import org.sheprd.remote.ui.design.SearchPill
 import org.sheprd.remote.ui.design.TabHeader
 import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.WorkerFoldRow
 
 @Serializable
 private sealed class AgentFilterScope {
@@ -228,6 +231,10 @@ fun HomeScreen(
     var collapsedSections by rememberSaveable(stateSaver = jsonSaver(SetSerializer(String.serializer()))) {
         mutableStateOf(setOf<String>())
     }
+    // Callers whose folded workers are shown.
+    var expandedCallers by rememberSaveable(stateSaver = jsonSaver(SetSerializer(String.serializer()))) {
+        mutableStateOf(setOf<String>())
+    }
     var showSortMenu by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf<CloseRequest?>(null) }
     closing?.let { request ->
@@ -246,11 +253,20 @@ fun HomeScreen(
 
     val offlineDevices = remember(state.machines) { state.offlineDevices() }
     val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
+    LaunchedEffect(state.machines, selectedTag, selectedDevice) {
+        selectedTag = ComputerTags.active(allTags, selectedTag)
+        val selected = state.machines.firstOrNull { it.computer.device == selectedDevice }
+        if (selected == null || !ComputerTags.matches(selected.computer.tags, selectedTag)) selectedDevice = null
+    }
+    fun toggleDevice(computer: org.sheprd.model.Computer) {
+        if (!ComputerTags.matches(computer.tags, selectedTag)) selectedTag = null
+        selectedDevice = computer.device.takeUnless { it == selectedDevice }
+    }
     val repoChoices = remember(state.machines, selectedTag, selectedDevice) {
         val map = linkedMapOf<String, MutableList<Triple<String, String, String>>>()
         val labels = mutableMapOf<String, String>()
         for (m in state.machines) {
-            if (selectedTag != null && selectedTag !in m.computer.tags) continue
+            if (!ComputerTags.matches(m.computer.tags, selectedTag)) continue
             if (selectedDevice != null && m.computer.device != selectedDevice) continue
             for (group in m.home?.sessionGroups().orEmpty()) {
                 for (repo in group.repositories) {
@@ -281,7 +297,7 @@ fun HomeScreen(
     }
 
     fun matchesFilters(device: String, tags: List<String>, workspaceId: String): Boolean {
-        if (selectedTag != null && selectedTag !in tags) return false
+        if (!ComputerTags.matches(tags, selectedTag)) return false
         if (selectedDevice != null && device != selectedDevice) return false
         return when (val s = selectedScope) {
             null -> true
@@ -297,7 +313,13 @@ fun HomeScreen(
                 item.workspace.matchesAgentLabel(agentLabel, item.chat.labels) && item.matchesSearch(query)
         }
     }
-    val filteredChats = scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE && (!settings.unreadOnly || it.unread) }
+    // Managed agents list under their caller, which answers for them.
+    val activeChats = remember(scopedChats) {
+        scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE }.nested()
+    }
+    val filteredChats = remember(activeChats, settings.unreadOnly) {
+        if (settings.unreadOnly) activeChats.filter { it.listsAsUnread } else activeChats
+    }
     val filteredAgents = remember(listing.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
         listing.agentTerminals.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
@@ -310,13 +332,16 @@ fun HomeScreen(
         AgentSort.organize(settings.agentSort, filteredChats, filteredAgents)
     }
 
-    val unreadCount = remember(listing.chatItems, listing.agentTerminals) {
-        listing.chatItems.count { it.unread && it.inboxFolder == InboxFolder.ACTIVE } + listing.agentTerminals.count { it.unread }
+    // Mark exactly the panes the menu counts, including a worker shown on
+    // its own when the current filter leaves its caller out.
+    val unreadPanes = remember(activeChats, filteredAgents) {
+        unreadPanes(activeChats, filteredAgents)
     }
+    val unreadCount = unreadPanes.values.sumOf { it.size }
 
     inbox?.let { request ->
         val groups = if (request.folder == InboxFolder.ACTIVE) {
-            sections.filterNot { "${settings.agentSort.name}/${it.id}" in collapsedSections }
+            sections.filterNot { "${settings.agentSort.name}/${it.id}" in collapsedSections }.map { it.unnested() }
         } else {
             AgentSort.organize(settings.agentSort, scopedChats.filter { it.inboxFolder == request.folder }, emptyList())
         }
@@ -449,9 +474,7 @@ fun HomeScreen(
                                     leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = {
                                         showFilterMenu = false
-                                        listing.chatItems.filter { it.unread && it.inboxFolder == InboxFolder.ACTIVE }.groupBy { it.computer.device }.forEach { (dev, list) ->
-                                            fleet.setRead(dev, list.map { it.chat.pane }, true)
-                                        }
+                                        unreadPanes.forEach { (device, panes) -> fleet.setRead(device, panes, true) }
                                     },
                                 )
                             }
@@ -484,7 +507,7 @@ fun HomeScreen(
                                         },
                                         onClick = {
                                             showFilterMenu = false
-                                            selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device
+                                            toggleDevice(m.computer)
                                         },
                                     )
                                 }
@@ -556,8 +579,10 @@ fun HomeScreen(
         val showAnnouncement = announcement.displayed != null
         val leadingItems = listOf(showAnnouncement, showFilterChips, showFleetOffer, showNearby).count { it }
         val showRecap = recap != null && !hasActiveFilter && !searching && query.isBlank()
-        val index = remember(settings.agentSort, sections, collapsedSections, leadingItems, showRecap) {
-            HomeIndex(sections, { "${settings.agentSort.name}/${it.id}" in collapsedSections }, leadingItems, showRecap)
+        val entries = remember(sections, expandedCallers) { sections.associate { it.id to homeEntries(it.items, expandedCallers) } }
+        val arriving = rememberArrivals(remember(entries) { entries.values.flatten() })
+        val index = remember(settings.agentSort, entries, collapsedSections, leadingItems, showRecap) {
+            HomeIndex(sections, { "${settings.agentSort.name}/${it.id}" in collapsedSections }, leadingItems, showRecap) { entries.getValue(it.id) }
         }
 
         val pullState = rememberPullToRefreshState()
@@ -672,7 +697,7 @@ fun HomeScreen(
                                 items(listing.machines, key = { "host:${it.computer.device}" }) { m ->
                                     FilterChip(
                                         selected = selectedDevice == m.computer.device,
-                                        onClick = { selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device },
+                                        onClick = { toggleDevice(m.computer) },
                                         label = { Text(m.computer.name) },
                                         leadingIcon = if (m.computer.device in offlineDevices) {
                                             { MachineStatusBadge(MachineLinkState.OFFLINE) }
@@ -775,17 +800,48 @@ fun HomeScreen(
                         }
 
                         if (!isFolded) {
-                            val rows = section.items
+                            val rows = entries.getValue(section.id)
                             itemsIndexed(
                                 items = rows,
-                                key = { _, row -> row.id },
-                                contentType = { _, row ->
-                                    when (row) {
+                                key = { _, entry -> entry.key },
+                                contentType = { _, entry ->
+                                    when (val row = (entry as? HomeEntry.Row)?.row) {
+                                        null -> "worker"
                                         is HomeRow.Chat -> if (row.item.question != null) "answer_card" else "chat_card"
                                         is HomeRow.AgentTerminal -> "agent_terminal_card"
                                     }
                                 },
-                            ) { idx, row ->
+                            ) { idx, entry ->
+                                val position = groupRowShape(rows, idx)
+                                if (entry is HomeEntry.Worker) {
+                                    Box(Modifier.animateItem()) {
+                                        WorkerCard(
+                                            entry = entry,
+                                            position = position,
+                                            arrives = entry.key in arriving,
+                                            offline = entry.item.computer.device in offlineDevices,
+                                            onSelect = { inbox = InboxRequest(InboxFolder.ACTIVE, entry.item.key) },
+                                            onSummarize = { fleet.summarizeChat(entry.item.key) },
+                                            onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(entry.item.computer.device, entry.item.workspace.id)) },
+                                            onClick = { onOpenChat(entry.item.key, entry.item.chat.title) },
+                                            onManageLabels = { manageLabels(HomeRow.Chat(entry.item)) },
+                                            onToggleFavorite = { fleet.setFavorite(entry.item.key, !entry.item.favorite) },
+                                            onToggleRead = { fleet.setRead(entry.item.computer.device, listOf(entry.item.chat.pane), entry.item.unread) },
+                                            onAskClose = { closing = it },
+                                        )
+                                    }
+                                }
+                                if (entry is HomeEntry.Fold) {
+                                    val caller = entry.caller.id
+                                    WorkerFoldRow(
+                                        hidden = entry.hidden,
+                                        onClick = { expandedCallers = if (caller in expandedCallers) expandedCallers - caller else expandedCallers + caller },
+                                        shape = position.shape,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        modifier = Modifier.animateItem().padding(bottom = position.gap),
+                                    )
+                                }
+                                val row = (entry as? HomeEntry.Row)?.row ?: return@itemsIndexed
                                 val placeVisibility = RowText.placeVisibility(
                                     sort = settings.agentSort,
                                     machineCount = state.machines.size,
@@ -798,14 +854,6 @@ fun HomeScreen(
                                     selectedDevice == null && state.machines.size > 1
                                 } else {
                                     placeVisibility.showsComputer
-                                }
-                                val prevRegular = idx > 0 && !(rows[idx - 1] is HomeRow.Chat && (rows[idx - 1] as HomeRow.Chat).item.question != null)
-                                val nextRegular = idx < rows.lastIndex && !(rows[idx + 1] is HomeRow.Chat && (rows[idx + 1] as HomeRow.Chat).item.question != null)
-                                val position = when {
-                                    !prevRegular && !nextRegular -> GroupRowPosition.SINGLE
-                                    !prevRegular -> GroupRowPosition.FIRST
-                                    !nextRegular -> GroupRowPosition.LAST
-                                    else -> GroupRowPosition.MIDDLE
                                 }
                                 // Rows slide to their new place when the list reorders, and fade
                                 // in and out as they come and go, as iOS's table animates its moves.

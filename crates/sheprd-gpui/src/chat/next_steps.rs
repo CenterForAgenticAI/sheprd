@@ -96,6 +96,18 @@ pub(crate) struct Chip {
     pub(crate) run: Option<String>,
 }
 
+impl Chip {
+    /// What a click runs in the chat `transcript` shows, for the person to
+    /// read first: the suggestion's own command, or that of the text
+    /// shortcut it names.
+    pub(crate) fn runs(&self, transcript: &Transcript) -> Option<String> {
+        self.run.clone().or_else(|| {
+            self.shortcut.as_ref()?;
+            super::shortcuts::run::command(&self.text, transcript)
+        })
+    }
+}
+
 /// `steps` as chips: one in words as it is, one naming a text shortcut
 /// (`::next shortcut:ID`) as that shortcut in `shortcuts`, its title shown
 /// and its whole text sent, and left out when this app holds no such

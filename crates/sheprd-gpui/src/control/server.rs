@@ -21,10 +21,12 @@ mod remote;
 mod secret;
 mod settings;
 mod share;
+mod signing;
 mod suggest;
 mod tabs;
 mod work;
 
+pub(crate) use hosts::named as named_host;
 pub(crate) use work::{RemoteAsking, RemoteCreation, RemoteServed};
 
 use super::{
@@ -341,6 +343,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Modal(call) => call.caller.window,
         Request::Fleet(call) => call.caller.window,
         Request::Secret(call) => call.caller.window,
+        Request::Signing(call) => call.caller.window,
         Request::Phone(call) => call.caller.window,
         Request::Demo(call) => call.caller.window,
         Request::Share(call) => call.caller.window,
@@ -362,6 +365,10 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Remote(_)
             | Request::Fleet(_)
             | Request::Secret(_)
+            | Request::Signing(super::protocol::Call {
+                op: super::protocol::signing::SigningOp::Create,
+                ..
+            })
             | Request::Phone(_)
             | Request::Share(_)
             | Request::Display(_)
@@ -424,6 +431,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Remote(call) => remote::serve(call, incoming, &mut state.watches, cx),
         Request::Fleet(call) => fleet::serve(call, incoming, &mut state.watches, cx),
         Request::Secret(call) => secret::serve(call, incoming, &mut state.watches, cx),
+        Request::Signing(call) => signing::serve(call, incoming, &mut state.watches, cx),
         Request::Phone(call) => phone::serve(call, incoming, &mut state.watches, cx),
         Request::Share(call) => share::serve(call, incoming, &mut state.watches, cx),
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),

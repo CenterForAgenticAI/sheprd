@@ -459,7 +459,12 @@ fn run_repository(
     // The work runs on the destination now; a source pane that will not
     // close, or a chat that went on here meanwhile, is only worth a warning.
     match confirm_chat(origin, review, last, &AtomicBool::new(false)) {
-        Ok(_) => retire(origin, &mut warnings, &mut report),
+        Ok(_) => {
+            if let Work::Chat(chat) = &review.work {
+                chat::leave(&origin.place, chat.endpoint(), &AtomicBool::new(false));
+            }
+            retire(origin, &mut warnings, &mut report);
+        }
         Err(source) => warnings.push(Warning::SourcePaneOpen { source }),
     }
 

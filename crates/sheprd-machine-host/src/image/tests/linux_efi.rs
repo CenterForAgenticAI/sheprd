@@ -66,3 +66,61 @@ fn linux_efi_image_clones_efi_vars_and_metadata_without_macos_guide() {
         crate::configuration::mac_address(b"new-id-2"),
     );
 }
+
+#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))]
+#[test]
+fn offline_clone_cannot_boot_through_a_default_reader() {
+    let root = tempfile::tempdir().unwrap();
+    let image = root.path().join("base");
+    fs::create_dir(&image).unwrap();
+    for file in [DISK, EFI_VARS] {
+        fs::write(image.join(file), file).unwrap();
+    }
+    #[cfg(target_os = "macos")]
+    let guest = GuestMetadata::linux_apple_efi(None, false);
+    #[cfg(target_os = "linux")]
+    let guest = GuestMetadata::linux_kvm(metadata::GuestArch::X86_64, None, false);
+    write_in(&image, &guest).unwrap();
+    let machines = root.path().join("machines");
+    create_configured(
+        &image,
+        &name("base"),
+        &machines,
+        &name("test"),
+        b"offline-id",
+        true,
+    )
+    .unwrap();
+    let clone = machines.join("test");
+    assert!(metadata::read_in(&clone).unwrap().offline);
+    assert_eq!(metadata::read_in(&image).unwrap(), guest);
+    assert!(matches!(
+        crate::configuration::Bundle::read_in(&clone, false),
+        Err(Error::Framework(_))
+    ));
+    let snapshots = root.path().join("images");
+    assert!(matches!(
+        save_in(&clone, &name("test"), &snapshots, &name("snapshot")),
+        Err(Error::UnsupportedCapability { .. })
+    ));
+    assert!(!snapshots.exists());
+    for offline in [false, true] {
+        assert!(matches!(
+            create_configured(
+                &clone,
+                &name("test"),
+                &machines,
+                &name("fork"),
+                b"id",
+                offline
+            ),
+            Err(Error::UnsupportedCapability { .. })
+        ));
+        assert!(!machines.join("fork").exists());
+    }
+    write_in(&image, &GuestMetadata::macos_default()).unwrap();
+    assert!(
+        create_configured(&image, &name("base"), &machines, &name("bad"), b"id", true).is_err()
+    );
+    assert!(!machines.join("bad").exists());
+}

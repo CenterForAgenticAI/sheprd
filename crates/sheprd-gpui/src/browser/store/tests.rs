@@ -136,6 +136,7 @@ fn saved_tabs_round_trip_and_invalid_files_are_rejected() {
         )
         .unwrap();
     let bytes = serde_json::to_vec(&Saved {
+        more_tabs: Vec::new(),
         synced: Default::default(),
         mixed: Default::default(),
         tabs: store.tabs.clone(),
@@ -183,6 +184,30 @@ fn an_agent_reopening_its_page_reuses_the_tab() {
     );
     let ids: Vec<_> = store.opened_by("w_1:p1").map(|tab| tab.id).collect();
     assert_eq!(ids, [mine]);
+}
+
+#[test]
+fn opening_a_signed_in_page_again_reuses_its_tab() {
+    let mut store = Store::default();
+    let scope = Scope::endpoint("local");
+    let address = WebUrl::signing_in("http://127.0.0.1:4100/", "token=secret");
+    let page = url(&address);
+    let tab = store
+        .open(scope.clone(), "w_1", page.clone(), Some("w_1:p1".into()))
+        .unwrap();
+    // Its page loaded, and the address lost the sign-in.
+    let loaded = page.as_ref().unwrap().visited(&address);
+    assert_eq!(loaded, url("http://127.0.0.1:4100/"));
+    assert!(store.visited(tab, loaded, None));
+    assert_eq!(
+        store.opened_before(&scope, "w_1", Some("w_1:p1"), &page.unwrap()),
+        Some(tab)
+    );
+    let other = url("http://127.0.0.1:4101/").unwrap();
+    assert_eq!(
+        store.opened_before(&scope, "w_1", Some("w_1:p1"), &other),
+        None
+    );
 }
 
 /// A workspace's VS Code tab is listed in its strips like any tab, and is
@@ -252,6 +277,7 @@ fn saved_vs_code_tabs_round_trip_and_older_places_still_read() {
         )
         .unwrap();
     let bytes = serde_json::to_vec(&Saved {
+        more_tabs: Vec::new(),
         synced: Default::default(),
         mixed: Default::default(),
         tabs: store.tabs.clone(),
@@ -285,18 +311,57 @@ fn saved_vs_code_tabs_round_trip_and_older_places_still_read() {
 #[test]
 fn the_store_is_bounded() {
     let mut store = Store::default();
-    for _ in 0..MAX_TABS {
-        assert!(
-            store
-                .open(Scope::endpoint("local"), "w", url("https://a.test/"), None)
-                .is_some()
-        );
+    let (busy, other) = (Scope::endpoint("busy"), Scope::endpoint("other"));
+    let open = |store: &mut Store, scope: &Scope| {
+        store.open(scope.clone(), "w", url("https://a.test/"), None)
+    };
+    for _ in 0..MAX_HOST_TABS {
+        assert!(open(&mut store, &busy).is_some());
     }
-    assert!(
-        store
-            .open(Scope::endpoint("local"), "w", url("https://a.test/"), None)
-            .is_none()
+    assert!(open(&mut store, &busy).is_none());
+    let full = TabsFull::Host {
+        open: MAX_HOST_TABS,
+    };
+    assert_eq!(store.tabs_full(&busy), Some(full));
+    // One busy host never takes another's room.
+    let first = open(&mut store, &other).unwrap();
+
+    store.fill_for_test(0);
+    assert!(open(&mut store, &other).is_none());
+    assert_eq!(
+        store.tabs_full(&other),
+        Some(TabsFull::All { open: MAX_TABS })
     );
+    store.close(first);
+    assert!(open(&mut store, &other).is_some());
+}
+
+/// Versions that kept 256 tabs refuse a longer `tabs` and start empty, so
+/// the others are saved apart, and every reader of this version joins them.
+#[test]
+fn tabs_past_the_first_are_saved_where_older_versions_pass_over_them() {
+    let mut store = Store::default();
+    let all = store.fill_for_test(MAX_TABS - 300);
+    assert_eq!(all.len(), 300);
+    let bytes = serde_json::to_vec(&store.saved()).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(file["tabs"].as_array().unwrap().len(), 256);
+    assert_eq!(file["more_tabs"].as_array().unwrap().len(), 44);
+    let read: Vec<TabId> = (parse(&bytes).unwrap().tabs.iter())
+        .map(|tab| tab.id)
+        .collect();
+    assert_eq!(read, all);
+    assert!(sheprd_session::SavedTabs::parse(&bytes).is_ok());
+}
+
+#[test]
+fn a_file_with_too_many_tabs_keeps_the_first_ones() {
+    let mut store = Store::default();
+    store.fill_for_test(0);
+    let mut saved = store.saved();
+    saved.more_tabs.push(saved.tabs[0].clone());
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    assert_eq!(parse(&bytes).unwrap().tabs.len(), MAX_TABS);
 }
 
 /// A title differs only once cleaned as [`Store::visited`] cleans it, so a
@@ -316,4 +381,21 @@ fn retitles_compares_the_cleaned_title() {
     assert!(!store.retitles(id, " Docs\u{7}\n "));
     assert!(!store.retitles(id, ""));
     assert!(store.retitles(id, "Other"));
+}
+
+/// A shared document can take a host past its limit; closing tabs there
+/// make no room until it is back under.
+#[test]
+fn closing_tabs_make_no_room_on_a_host_still_past_its_limit() {
+    let mut store = Store::default();
+    let host = Scope::endpoint("crowded");
+    store.crowd_for_test(&host, MAX_HOST_TABS + 1);
+    let room = store.room(&host);
+    assert!(!room.host_fits(1, 1));
+    assert!(room.host_fits(1, 2));
+    assert!(
+        room.host_fits(0, 0),
+        "a move that opens none there still goes"
+    );
+    assert!(room.all_fit(1, 0));
 }

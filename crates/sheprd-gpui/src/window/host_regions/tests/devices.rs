@@ -31,6 +31,8 @@ fn specialized_sidebars_mount_one_complete_panel(cx: &mut TestAppContext) {
     view.update_in(cx, |view, window, _| {
         view.config.sidebar_style.device_footer = DeviceFooter::Always;
         assert!(!view.region_sizes(window).sidebar_region);
+        view.config.sidebar_style.device_footer = DeviceFooter::Never;
+        assert!(!view.region_sizes(window).sidebar_region);
         view.config.layout.mode = LayoutMode::Devices;
         assert!(view.region_sizes(window).sidebar_region);
         view.config.layout.mode = LayoutMode::Orca;
@@ -40,5 +42,18 @@ fn specialized_sidebars_mount_one_complete_panel(cx: &mut TestAppContext) {
         view.config.agents_placement = AgentsPlacement::Panel;
         view.sidebar_visible = false;
         assert!(view.region_sizes(window).sidebar_region);
+    });
+}
+
+#[gpui::test]
+fn hiding_the_sidebar_gives_the_host_its_room_at_once(cx: &mut TestAppContext) {
+    let (view, cx) = hosted(cx);
+    view.update(cx, |view, _| {
+        view.sidebar_slide.live = true;
+        view.toggle_sidebar();
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(view.read(cx).region_sizes(window).left, 64.);
     });
 }

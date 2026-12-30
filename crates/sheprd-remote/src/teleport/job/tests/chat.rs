@@ -10,7 +10,8 @@ pub(super) const ENDPOINT: &str = "cb957801fc8043e793ea58ff40fc18b1";
 const CHAT: &str = r#"#!/bin/sh
 set -eu
 case "$1" in
-  --help) echo 'sheprd-acp chat-import THREAD FOLDER'; [ -f "$HOME/older" ] || echo 'chat-tell';;
+  --help) echo 'sheprd-acp chat-import THREAD FOLDER'; [ -f "$HOME/older" ] || printf 'chat-tell\nchat-moved\n';;
+  chat-moved) printf '%s' "$2" > "$HOME/moved";;
   chat-tell) printf '%s\n' "$2 $3" >> "$HOME/told"; cat > "$HOME/news"; [ -f "$HOME/answered" ] || { : > "$HOME/answered"; exit 1; };;
   chat-state) cat "$HOME/state";;
   chat-export)
@@ -83,6 +84,8 @@ fn a_chat_moves_with_its_thread_and_session() {
     let outcome = start(&fixture).unwrap();
     assert!(outcome.source_retired, "{:?}", outcome.warnings);
     assert!(fixture.source_stopped());
+    let moved = fs::read_to_string(fixture.source_home.join("moved"));
+    assert_eq!(moved.unwrap(), ENDPOINT, "it was told that it moved");
 
     let Landed::New { checkout, .. } = &outcome.workspace else {
         panic!("expected a new worktree");

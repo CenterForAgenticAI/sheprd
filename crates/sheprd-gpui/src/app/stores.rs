@@ -103,6 +103,15 @@ impl Stores {
         self.window_state.as_ref().map_or(1, |state| state.count())
     }
 
+    /// Hands the classic main window's place to a host's own `file`; see
+    /// [`crate::window_state::WindowState::carry_over`].
+    #[cfg(feature = "moonframe")]
+    pub(crate) fn carry_window(&self, file: &std::path::Path) -> crate::Result<bool> {
+        self.window_state
+            .as_ref()
+            .map_or(Ok(false), |state| state.carry_over(file))
+    }
+
     pub(crate) fn install(self, cx: &mut App) {
         if let Some(state) = self.window_state {
             state.install(cx);

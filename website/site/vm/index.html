@@ -7,17 +7,22 @@
 <meta name="description" content="See which agent uses which virtual Mac, take over at any time, and let any MCP client drive them, without installing Sheprd.">
 <meta property="og:title" content="Sheprd VM · Drive macOS VMs, never your Mac">
 <meta property="og:description" content="A standalone Mac app and MCP server for up to 2 isolated macOS VMs. No Sheprd installation or host permissions required.">
-<meta property="og:image" content="https://sheprd.org/assets/sheprd-social-preview.png?v=3">
+<meta property="og:image" content="https://sheprd.org/assets/vm-social.png?v=1">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="600">
+<meta property="og:image:alt" content="Sheprd VM. A virtual Mac for your agent. Codex and Claude Code each control a separate Mac.">
 <meta property="og:site_name" content="Sheprd">
 <meta property="og:url" content="https://sheprd.org/vm/">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://sheprd.org/assets/sheprd-social-preview.png?v=3">
+<meta name="twitter:image" content="https://sheprd.org/assets/vm-social.png?v=1">
+<meta name="twitter:image:alt" content="Sheprd VM. A virtual Mac for your agent. Codex and Claude Code each control a separate Mac.">
 <link rel="canonical" href="https://sheprd.org/vm/">
 <link rel="icon" href="/assets/paw.svg">
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="stylesheet" href="/assets/vm.css">
+<script src="/assets/download.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -42,19 +47,20 @@
     <h1 id="vm-h">Drive macOS VMs, never your Mac.</h1>
     <p class="dek">Give Claude Code, Codex, Cursor, or any MCP client its own virtual Mac to click, type, and test in. See which agent uses each one and for which project, and take over whenever you want. You do not need the Sheprd app.</p>
     <p class="cta ins-dl-row">
-      <a class="btn ins-dl" href="/download/vm"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>Download for Mac <span class="dl-ext">.dmg</span></a>
-      <a class="btn btn-ghost" href="/download/vm-zip">Download <span class="dl-ext">.zip</span></a>
+      <a class="btn ins-dl" href="/download/vm"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg><span class="dl-label">Download for Mac</span> <span class="dl-ext">.dmg</span></a>
+      <a class="btn btn-ghost" href="/download/vm-zip"><span class="dl-label">Download</span> <span class="dl-ext">.zip</span></a>
     </p>
     <p class="note">Apple silicon Mac with macOS 14.2 or newer. Signed, and notarized by Apple. There is no Windows version.</p>
     <p class="tf-phone"><a href="#film">Watch it</a> · <a href="#install">Install</a> · <a href="#mcp">MCP setup</a> · <a href="#security">Security</a> · <a href="#crates">Rust crates</a> · <a href="https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar">Releases</a></p>
   </section>
 
   <figure class="vm-film" id="film">
-    <video controls muted playsinline preload="none" width="1920" height="1080" poster="/assets/shots/vm-poster.webp" aria-label="Screen recording of Sheprd VM, 29 seconds, no sound" aria-describedby="vm-film-text">
+    <video controls playsinline preload="none" width="1920" height="1080" poster="/assets/shots/vm-poster.webp" aria-label="Screen recording of Sheprd VM, 29 seconds, narrated in English" aria-describedby="vm-film-text">
       <source src="/assets/shots/sheprd-vm.mp4" type="video/mp4">
+      <track kind="captions" src="/assets/shots/sheprd-vm.en.vtt" srclang="en" label="English">
       <a href="/assets/shots/sheprd-vm.mp4">Watch the 29-second recording</a>
     </video>
-    <figcaption id="vm-film-text">See what each agent did today, take over a machine and hand it back, connect an agent, make a machine, and check on everything from the menu bar. 29 seconds, no sound, recorded in the app with sample machines.</figcaption>
+    <figcaption id="vm-film-text">See what each agent did today, take over a machine and hand it back, connect an agent, make a machine, and check on everything from the menu bar. 29 seconds, with sound and optional captions, recorded in the app with sample machines.</figcaption>
   </figure>
 
   <section class="vm-features" aria-label="What you can do">
@@ -85,8 +91,8 @@
     <h2 id="install-h">Install Sheprd VM</h2>
     <p><code>Sheprd VM.app</code> is built, signed, notarized, and attested in its own <a href="https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml">VM Menu Bar workflow</a>. No <code>Sheprd.app</code> installation is required.</p>
     <p class="cta ins-dl-row">
-      <a class="btn ins-dl" href="/download/vm"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>Download for Mac <span class="dl-ext">.dmg</span></a>
-      <a class="btn btn-ghost" href="/download/vm-zip">Download <span class="dl-ext">.zip</span></a>
+      <a class="btn ins-dl" href="/download/vm"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg><span class="dl-label">Download for Mac</span> <span class="dl-ext">.dmg</span></a>
+      <a class="btn btn-ghost" href="/download/vm-zip"><span class="dl-label">Download</span> <span class="dl-ext">.zip</span></a>
       <a class="btn btn-ghost" href="https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml">View CI builds</a>
     </p>
   </section>

@@ -204,18 +204,20 @@ impl SheprdWindow {
         let lead = own
             .as_ref()
             .and_then(|pull| self.rail_pull_request(&pull.url));
-        // Folded, the section still says where the branch's own one stands.
-        let step = lead
-            .as_deref()
-            .filter(|_| {
-                !self
-                    .chat_rail_fold(chat, RailSection::PullRequests)
-                    .is_open()
-            })
-            .map(|pr| {
-                let reviewers = self.rail_reviewers.get(&pr.url);
-                super::verdict::Verdict::of(pr, reviewers).headline()
-            });
+        let folded = lead.as_deref().filter(|_| {
+            !self
+                .chat_rail_fold(chat, RailSection::PullRequests)
+                .is_open()
+        });
+        // Folded, the section still stops what runs, or says where the
+        // branch's own one stands: there is no room for both.
+        let stop = folded
+            .filter(|pr| self.prs_ready_runs(chat, pr))
+            .map(|_| self.render_prs_ready_stop(chat, "chat-rail-ready-stop-folded", cx));
+        let step = folded.filter(|_| stop.is_none()).map(|pr| {
+            let reviewers = self.reviewers_for(&pr.url);
+            super::verdict::Verdict::of(pr, &reviewers).headline()
+        });
         if count == 0 {
             return None;
         }
@@ -331,7 +333,7 @@ impl SheprdWindow {
             RailSection::PullRequests,
             Heading {
                 badge_color: rgb(theme.muted),
-                action: None,
+                action: stop,
                 below_header: None,
                 full: chat_section_rows(count) * LINE * 2.5 + status_rows * LINE,
                 step,

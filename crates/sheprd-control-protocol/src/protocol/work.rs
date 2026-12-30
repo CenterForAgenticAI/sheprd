@@ -60,6 +60,10 @@ pub enum WorkOp {
     KeptOpen {},
     /// Open the caller's checkout deletion dialog.
     KeptDelete {},
+    /// Open Settings > Vault at the agents' commit signing key, from a
+    /// terminal on another host ([`remote`]): the person makes or copies the
+    /// key there, as it goes to every computer of their fleet.
+    SigningOpen {},
     /// The closed spaces the window's hosts keep, filtered by `filter`.
     ClosedList {
         #[serde(default, skip_serializing_if = "ClosedFilter::is_empty")]
@@ -331,6 +335,11 @@ pub struct SpaceCloseInfo {
     /// The terminals whose agents kept it open: working or blocked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub busy: Vec<String>,
+    /// Its folder and terminals, once it is closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panes: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

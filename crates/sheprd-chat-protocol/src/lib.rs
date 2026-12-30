@@ -23,6 +23,7 @@ pub mod excerpt;
 mod file_marker;
 pub mod find;
 mod frame;
+pub mod github_calls;
 mod guest;
 pub mod handoff;
 mod harnesses;
@@ -41,7 +42,9 @@ pub mod outline;
 pub mod picks;
 mod private;
 pub mod proof;
+pub mod prs_ready;
 mod pull_author;
+pub mod pull_looks;
 pub mod rail;
 pub mod rail_tab;
 pub mod restore;
@@ -103,7 +106,10 @@ pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use space::{Space, SpaceTitle};
 pub use wire::*;
-pub use worker::{MAX_WORKER_TEXT, WorkerMessage, WorkerReport, WorkerState};
+pub use worker::{
+    AgentClosed, MAX_WORKER_TEXT, StartedChat, StartedWorktree, WorkerMessage, WorkerReport,
+    WorkerState,
+};
 
 #[cfg(test)]
 mod tests;

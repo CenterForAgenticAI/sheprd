@@ -67,6 +67,11 @@ impl Commands {
         });
     }
 
+    /// The whole command call `call_id` ran, if it is still kept.
+    pub(super) fn command(&self, call_id: &str) -> Option<&str> {
+        self.get(call_id).map(|kept| kept.command.as_str())
+    }
+
     fn get(&self, call_id: &str) -> Option<&Kept> {
         self.0.iter().find(|kept| kept.call == call_id)
     }
@@ -206,6 +211,7 @@ impl<R: FnMut(Update)> Session<R> {
         let EntryKind::Tool(tool) = &entry.kind else {
             return;
         };
+        self.note_closings(tool);
         // A call's command stays kept after it ends, as a later update of
         // the same call reads it again; the oldest make room.
         let kept = self.commands.get(&tool.call_id);

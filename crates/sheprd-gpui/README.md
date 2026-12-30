@@ -1095,6 +1095,21 @@ explicitly with `HERDR_CONFIG_PATH` when needed. These are local preferences,
 not a remote daemon's configuration: a socket does not expose the daemon's config
 path or effective settings. General displays the shared file and reload control.
 
+Settings can also edit the files saved **on another host**: choose its tab above
+the pages (hosts that do not fit are listed under **more**), or **Settings…** in
+a host header's right-click menu, or run `sheprd ui settings --host HOST`. The pages then show
+that host's own `config-gpui.local.toml` and `config.toml`, read over SSH (or `wsl`),
+and each change is written back to them. The window edits a private copy, so
+controls answer at once; the footer says when the change reached the host. A
+file someone changed on the host meanwhile is never overwritten: the window
+shows the host's version and says the change was not saved. Changing Herdr's
+file asks the host's daemon to reload it. Quitting waits for a change on its
+way; quitting again leaves at once. A theme that is a file on the host keeps its
+name but has no preview here. `--host` refuses a paused host. Nothing here changes how this app
+looks or behaves. Pages about this computer, such as Providers and Remote
+control, are left out, and hosts reached through a cloud provider are not
+offered.
+
 This follows Herdr's own client/server split, which `herdr --remote` uses too.
 Selecting a different device does not change which settings apply:
 
@@ -1120,7 +1135,8 @@ Keybindings stay local on an SSH device, as with Herdr's default
 `--remote-keybindings local`. **Use server keybindings** in a device's
 right-click menu is the equivalent of `--remote-keybindings server`: that
 device's published `[keys]` profile applies while it is selected (see
-Supported below). The GUI never reads a remote host's `config.toml`.
+Supported below). The GUI applies nothing from a remote host's `config.toml`;
+it reads the file only to show it in Settings.
 
 Shared saves preserve comments and unknown keys, reject conflicting external
 edits and unsafe paths, and run off the UI thread. A symlinked `config.toml`, or
@@ -2158,7 +2174,7 @@ Herdr 1 tabs, and nothing moves from one to the other.
 - **Look:** a split takes the style of the tab layout: Classic gives each
   pane a header row, Curved draws panes as rounded cards, Pills floats a label
   in each pane's corner, and Underline ends each pane in a status line. Cards,
-  Outline, and Compact use the closest of these.
+  Outline, Stepped, and Compact use the closest of these.
 - **Mouse:** the wheel scrolls history; a program that reads the mouse gets
   its clicks, drags, and wheel instead, unless Shift is held. Drag to select,
   double-click for a word, triple-click for a line, and Cmd-C copies.
@@ -3022,15 +3038,25 @@ The Usage section's **Machines** page (the switch beside its title, next to
 **Plans**) draws the history three ways, picked at its top right with the
 range, and remembered:
 
-- **Table:** a row per device with bars for CPU and memory, the busy peak of
-  the range, and the verdict.
+- **Table:** a row per device with its agents working and waiting, bars for
+  CPU and memory, the busy peak of the range, and the verdict. Click a row for
+  its full charts.
 - **Lines:** a CPU chart and a memory chart with a line per device and the
   80% mark dashed. Easiest for comparing a few devices.
 - **Heatmap:** a cell per step, a CPU strip and a memory strip per device.
   The densest, for many devices.
 
+Above the devices, **Agents on every machine** adds up the agents working and
+waiting for you over the range. Each device's Sheprd remote control service
+records its own agents, CPU and memory, also while this app is closed, and the
+page asks the connected ones once a minute, or at once with **Refresh**. Its
+CPU and memory replace this app's samples in the charts; the verdict still
+reads this app's. The 1 and 6 hour ranges come from the services alone. A
+device reached under two names counts once in the sums. `sheprd metrics` prints
+the same numbers.
+
 Each bar, point, or cell is one step, sized to the range so that a row never
-holds more than 48: 30 minutes over 24 hours, 4 hours over 7 days, a day
+holds more than 72: a minute over 1 hour, 5 minutes over 6 hours, 30 minutes over 24 hours, 4 hours over 7 days, a day
 over 30 days, and 2 days over 90 days. A step shows its busiest half hour.
 
 The verdict reads each day's busiest half hour. **Time to upgrade** means the
@@ -3487,7 +3513,8 @@ the daemon exposes to clients:
   the first switch moves the sidebar to the configured rows, in your row
   style. With `[usage] inline = false` the section says the switches only
   change the terminal client and offers a switch that turns `inline` back on.
-  The switches are read-only on Windows, where shared settings are. Herdr offers clients no
+  The switches are read-only on Windows, where this computer's shared settings are; a
+  host's can be changed from there. Herdr offers clients no
   way to list, enable, or disable plugins or read their logs, and the snapshot
   does not say which plugin reported a value.
 - **Clipboard.** A plugin terminal that copies with OSC 52 reaches this machine's
@@ -3668,6 +3695,13 @@ them. Every window lists the same tabs for a workspace, and each window has its
 own page for each one. Tabs are saved in
 `$XDG_STATE_HOME/sheprd/app/browser-tabs.json` (default `~/.local/state/`) and
 come back after a restart; closing a workspace in Herdr removes its tabs.
+
+Sheprd opens up to 256 tabs on one host and holds up to 2,048 across all of
+them. Herdr 2 terminals, pages, reviews, and files count; Herdr 1's own tabs do
+not. When a tab does not open, the message says which limit is reached and how
+many tabs are open. The file keeps the first 256 tabs in `tabs` and the rest in
+`more_tabs`, so an older version, which refuses more than 256, still restores
+the first ones.
 
 **Linux on Wayland.** Enable **Settings → General → Browser tabs on Wayland**
 or run `sheprd config set use_xwayland true`, then quit and reopen Sheprd.

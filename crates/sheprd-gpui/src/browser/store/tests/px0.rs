@@ -34,6 +34,7 @@ fn px0_is_a_separate_singleton_per_daemon_and_workspace() {
         .unwrap();
     assert_eq!(store.reopen_page(closed), Some(second));
     let saved = serde_json::to_vec(&Saved {
+        more_tabs: Vec::new(),
         synced: Default::default(),
         mixed: Default::default(),
         tabs: store.tabs.clone(),

@@ -204,9 +204,8 @@ fn only_a_read_someone_asked_for_downloads_missing_objects() {
     let url = format!("file://{}", origin.display());
     let into = clone.display().to_string();
     let partial = ["clone", "--no-checkout", "--filter=blob:none", &url, &into];
-    // Not through `git`, whose time limit a busy machine can exceed here.
+    // Not through `git`, whose time limit a clone can pass on a busy machine.
     let cloned = sheprd_client::new_command("git")
-        .current_dir(dir.path())
         .args(partial)
         .output()
         .unwrap();

@@ -271,11 +271,13 @@ impl SheprdWindow {
             return None;
         };
         let shown = location.clone();
-        let tab = Store::update(cx, |store| store.open(scope, &id, Some(shown), None));
+        let tab = Store::update(cx, |store| {
+            store.open(scope.clone(), &id, Some(shown), None)
+        });
         let Some(tab) = tab else {
             self.close_kept_workspace(&id, window, cx);
             self.end_location(&host, &location);
-            self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return None;
         };
         self.sync_core_views(cx);
@@ -519,7 +521,7 @@ impl SheprdWindow {
             Store::update(cx, |store| store.forget_kept(&scope, &id));
             self.refresh_core_session(cx);
             self.end_location(&Host::Local, &location);
-            self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+            self.flash_tabs_full(&scope, cx);
             return None;
         }
         self.sync_core_views(cx);
@@ -661,6 +663,18 @@ impl SheprdWindow {
     ) {
         self.forget_kept_removal(scope, id);
         let host = Host::of(scope);
+        let folder = cx
+            .try_global::<Store>()
+            .and_then(|store| store.kept_workspace(scope, id))
+            .map(|workspace| workspace.cwd.clone());
+        // The space is this app's own, so its host is known, also when the
+        // Herdr daemon beside it is behind a socket given by path.
+        if let Some(folder) = folder
+            && let Some(route) = self.core_chat_route(&host)
+        {
+            let open = self.open_folders(&route, id, cx);
+            self.chats.space_left(&route, &folder, Some(id), &open);
+        }
         let tabs = Store::update(cx, |store| store.forget_kept(scope, id));
         let closed: Vec<String> = tabs.iter().map(|tab| tab.id.to_string()).collect();
         crate::notification_mutes::Mutes::update(cx, |mutes| {

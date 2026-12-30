@@ -26,6 +26,7 @@ const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 fn main() -> ExitCode {
     // Before anything opens a file in the state directory.
     let migration = sheprd_client::state_migration::migrate_state();
+    sheprd_client::github_calls::install("phone");
     let options = match server::parse(std::env::args_os()) {
         Ok(Invocation::Serve(options)) => *options,
         Ok(Invocation::Secret(command)) => return command.run(),
@@ -363,7 +364,8 @@ fn fail(error: &dyn std::error::Error) -> ExitCode {
 /// `call NAME`: one operation for a client's `Link`. The reply, an answer or
 /// a refusal, is always printed; only a broken pipe fails the command.
 fn call(name: &str) -> ExitCode {
-    let mut request = Vec::new();
+    // It may carry a signing key.
+    let mut request = zeroize::Zeroizing::new(Vec::with_capacity(4096));
     if std::io::stdin()
         .take(sheprd_remote_control::ops::MAX_REQUEST)
         .read_to_end(&mut request)

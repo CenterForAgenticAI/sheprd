@@ -242,6 +242,8 @@ fn moved(arg: &str, from: &str, to: &str) -> String {
 /// of those that can also tell a chat how an automatic move ended.
 const CARRIES: &str = "chat-import";
 const TELLS: &str = "chat-tell";
+/// The subcommand of one that can tell a chat that it goes on elsewhere.
+const LEAVES: &str = "chat-moved";
 
 /// Finds this host's `sheprd-acp` that knows the subcommand `able` and runs
 /// `command` with it as `$chat`; exits 127 without one.
@@ -338,6 +340,16 @@ pub(super) fn tell(
         id.0
     );
     call_able(place, Step::Launch, TELLS, &command, &input, cancelled).map(drop)
+}
+
+/// Tells the chat at `endpoint` that it goes on on another computer, so that
+/// the chat that started it does not take its end here for its closing. An
+/// older `sheprd-acp` cannot, which costs nothing else.
+pub(super) fn leave(place: &Place, endpoint: &EndpointId, cancelled: &AtomicBool) {
+    let command = format!("exec \"$chat\" {LEAVES} {}", shell_quote(endpoint.as_str()));
+    if let Err(error) = call_able(place, Step::Launch, LEAVES, &command, &[], cancelled) {
+        tracing::debug!(%error, "a chat that moved did not take that it did");
+    }
 }
 
 pub(super) fn live(

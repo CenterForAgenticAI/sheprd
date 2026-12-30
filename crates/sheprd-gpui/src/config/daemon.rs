@@ -1,7 +1,11 @@
 //! The daemon's own `config.toml`: where herdr keeps it, and the few keys the
 //! app honors from it.
 
-use std::{fs, path::Path};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use super::{ClipboardToast, DaemonKeys, SidebarLayout};
 
@@ -9,8 +13,11 @@ use super::{ClipboardToast, DaemonKeys, SidebarLayout};
 /// than any hand-written config is skipped rather than parsed on every load.
 pub(super) const MAX_DAEMON_CONFIG_BYTES: u64 = 1 << 20;
 
-/// The daemon's own config file, resolved exactly as herdr resolves it.
-pub(crate) use sheprd_client::local_path::herdr_config_path as daemon_config_path;
+/// The daemon's own config file, resolved exactly as herdr resolves it, or
+/// the copy of another host's while Settings edits that host.
+pub(crate) fn daemon_config_path(get: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    super::elsewhere::herdr().unwrap_or_else(|| sheprd_client::local_path::herdr_config_path(get))
+}
 
 /// What the GUI honors from the daemon's own config.
 #[derive(Clone, Debug, Default)]

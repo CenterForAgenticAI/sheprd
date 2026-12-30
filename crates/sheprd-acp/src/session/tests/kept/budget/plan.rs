@@ -383,6 +383,20 @@ fn long_turn(service: &Service) -> (tempfile::TempDir, Harness, CommandId) {
 }
 
 #[test]
+fn a_non_interrupting_steer_never_schedules_a_send_now_after_a_plan_check() {
+    let service = Service::new(usage(10., 10.));
+    let (_dir, mut h, queued) = long_turn(&service);
+    h.command(1, Command::SteerIfReady { id: queued });
+    assert!(!h.session.budget.plan.sends(queued));
+    h.session.can_steer = false;
+    settle(&mut h);
+    assert!(h.session.turn.is_some());
+    assert!(h.sent().is_empty());
+    let row = &h.transcript().queued[0];
+    assert!(!row.held && !row.steered);
+}
+
+#[test]
 fn send_now_during_a_long_turn_waits_for_a_reading_before_it_steers() {
     let service = Service::new(usage(10., 10.));
     let (_dir, mut h, queued) = long_turn(&service);

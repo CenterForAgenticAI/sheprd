@@ -21,6 +21,8 @@ pub(super) fn for_phone(entry: &mut Entry) {
 impl State {
     pub(super) fn phone_snapshot(&mut self, transcript: &mut Transcript) {
         self.thread = transcript.thread.take();
+        self.take_rail(transcript);
+        self.reports_to = transcript.reports_to.take();
         for queued in &mut transcript.queued {
             name_guest(&mut queued.text, &mut queued.guest);
         }
@@ -33,6 +35,20 @@ impl State {
         match &mut change {
             Change::Thread { thread } => {
                 self.thread = thread.validate().is_ok().then(|| thread.clone());
+                Change::Clients {
+                    count: self.transcript.clients,
+                }
+            }
+            change if super::rail::changes_rail(change) => {
+                if let Err(error) = self.rail.apply(change) {
+                    tracing::warn!(%error, "a right pane change did not apply");
+                }
+                Change::Clients {
+                    count: self.transcript.clients,
+                }
+            }
+            Change::ReportsTo { target } => {
+                self.reports_to = target.take();
                 Change::Clients {
                     count: self.transcript.clients,
                 }
@@ -55,6 +71,13 @@ impl State {
 impl Chat {
     pub(crate) fn thread_id(&self) -> Option<ThreadId> {
         lock(&self.state).thread.as_ref().map(|t| t.id)
+    }
+
+    /// Whether the chat known as `target` still waits for this one's report.
+    /// A program that is gone sends none.
+    pub(crate) fn reports_to(&self, target: &str) -> bool {
+        let state = lock(&self.state);
+        state.connected && state.reports_to.as_deref() == Some(target)
     }
 
     /// Match the recorder's session at the cursor the phone displayed.
@@ -94,6 +117,37 @@ impl Chat {
 mod tests {
     use crate::hub::chat::continuation::*;
     use sheprd_chat_protocol::{Agent, Cursor, EntryId, HandedOver, ServerMessage, thread::Thread};
+
+    #[test]
+    fn a_sent_report_ends_the_wait_and_phones_are_told_nothing() {
+        let chat = Chat::dummy_for_test("core:worker");
+        let (_, mut events) = chat.subscribe();
+        let start = Cursor::new_epoch();
+        let mut transcript = Transcript::new("Codex");
+        transcript.reports_to = Some("parent".into());
+        assert!(chat.receive(
+            ServerMessage::Snapshot {
+                cursor: start,
+                transcript: Box::new(transcript),
+            },
+            &chat.all
+        ));
+        assert!(!chat.reports_to("parent"), "its program is not connected");
+        lock(&chat.state).connected = true;
+        assert!(chat.reports_to("parent") && !chat.reports_to("other"));
+        assert!(chat.receive(
+            ServerMessage::Change {
+                cursor: Cursor { seq: 1, ..start },
+                change: Change::ReportsTo { target: None },
+            },
+            &chat.all
+        ));
+        assert!(!chat.reports_to("parent"));
+        assert!(matches!(events.try_recv(),
+            Ok(crate::hub::chat::Event::Reset { transcript, .. }) if transcript.reports_to.is_none()));
+        assert!(matches!(events.try_recv(),
+            Ok(crate::hub::chat::Event::Change { change, .. }) if matches!(*change, Change::Clients { .. })));
+    }
 
     #[test]
     fn library_session_checks_the_visible_reply_and_epoch() {

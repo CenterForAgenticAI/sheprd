@@ -27,6 +27,112 @@ impl Operation for Capabilities {
     type Answer = Known;
 }
 
+/// How far back [`MetricsHistory`] reaches.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum MetricsRange {
+    #[serde(rename = "1h")]
+    Hour,
+    #[serde(rename = "6h")]
+    SixHours,
+    #[serde(rename = "24h")]
+    Day,
+    #[serde(rename = "7d")]
+    Week,
+    #[serde(rename = "30d")]
+    Month,
+    #[serde(rename = "90d")]
+    Quarter,
+}
+
+impl MetricsRange {
+    pub const ALL: [Self; 6] = [
+        Self::Hour,
+        Self::SixHours,
+        Self::Day,
+        Self::Week,
+        Self::Month,
+        Self::Quarter,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hour => "1h",
+            Self::SixHours => "6h",
+            Self::Day => "24h",
+            Self::Week => "7d",
+            Self::Month => "30d",
+            Self::Quarter => "90d",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|range| range.name() == text)
+    }
+
+    pub fn minutes(self) -> u32 {
+        const DAY: u32 = 24 * 60;
+        match self {
+            Self::Hour => 60,
+            Self::SixHours => 6 * 60,
+            Self::Day => DAY,
+            Self::Week => 7 * DAY,
+            Self::Month => 30 * DAY,
+            Self::Quarter => 90 * DAY,
+        }
+    }
+
+    /// Minutes in a step. Steps start at whole multiples of it since the
+    /// Unix epoch, so every host's line up.
+    pub fn step(self) -> u32 {
+        match self {
+            Self::Hour => 1,
+            Self::SixHours => 5,
+            Self::Day => 30,
+            Self::Week => 4 * 60,
+            Self::Month => 24 * 60,
+            Self::Quarter => 2 * 24 * 60,
+        }
+    }
+
+    pub fn steps(self) -> usize {
+        (self.minutes() / self.step()) as usize
+    }
+}
+
+/// What the host's remote control service recorded over `range`: its load
+/// and its own agents.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MetricsHistory {
+    pub range: MetricsRange,
+}
+
+/// One entry per step, oldest first, each the most seen at once in it; None
+/// where the host was off or its service not running.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Metrics {
+    /// Random, made once per host, so one reached two ways counts once.
+    /// Empty when the service never recorded, and then so are its agents.
+    pub machine: String,
+    /// The last step, in steps since the Unix epoch.
+    pub last_step: u32,
+    /// Percent of all cores, and of memory.
+    pub cpu: Vec<Option<u8>>,
+    pub memory: Vec<Option<u8>>,
+    pub working: Vec<Option<u16>>,
+    /// Agents that waited for the person.
+    pub waiting: Vec<Option<u16>>,
+    /// Time agents spent in each during the step, summed over agents.
+    pub working_seconds: Vec<Option<u32>>,
+    pub waiting_seconds: Vec<Option<u32>>,
+}
+
+impl Operation for MetricsHistory {
+    const NAME: &'static str = "metrics.history";
+    const LIMITS: CallLimits = QUICK;
+    type Answer = Metrics;
+}
+
 /// A checkout on the host, found by its repository's common Git folder and
 /// its checked-out branch, as checkpoints name it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -111,4 +217,89 @@ impl Operation for CheckpointRestore {
     const NAME: &'static str = "checkpoint.restore";
     const LIMITS: CallLimits = CHECKPOINT;
     type Answer = CheckpointRestored;
+}
+
+/// What keeps a private key on a computer from being copied off it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protection {
+    // keep-sorted start
+    CredentialManager,
+    Keychain,
+    /// The Linux desktop's (Secret Service), encrypted with the login
+    /// password. It opens only while the person's session has it unlocked.
+    Keyring,
+    Tpm,
+    // keep-sorted end
+}
+
+/// A TPM may be slow, and is asked a few times.
+const KEY: CallLimits = CallLimits {
+    output: 16 * 1024,
+    idle: Duration::from_secs(90),
+};
+
+/// Asks a computer about the key this person's agents sign commits with
+/// (`crate::commit_key`), and whether it could protect one.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CommitKeyStatus {}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommitKeyStanding {
+    /// `None` when it was never offered one, or cannot open it any more.
+    pub held: Option<CommitKeyHeld>,
+    /// `None` when nothing there protects a key: never send it one.
+    pub can: Option<Protection>,
+}
+
+impl Operation for CommitKeyStatus {
+    const NAME: &'static str = "commit-key.status";
+    const LIMITS: CallLimits = KEY;
+    type Answer = CommitKeyStanding;
+}
+
+/// Offers a computer the key, its public half alone, or its removal.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CommitKeyOffer {
+    /// When the key last changed, Unix milliseconds: the latest wins.
+    pub updated_ms: u64,
+    pub public: Option<String>,
+    /// The private half, standard base64: only for a computer that
+    /// answered it can protect it.
+    pub seed: Option<String>,
+}
+
+/// Wiped from memory once sent or taken.
+impl Drop for CommitKeyOffer {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.seed);
+    }
+}
+
+impl std::fmt::Debug for CommitKeyOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommitKeyOffer")
+            .field("updated_ms", &self.updated_ms)
+            .field("public", &self.public)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The key a computer knows, by its public half.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommitKeyHeld {
+    pub updated_ms: u64,
+    /// `None` once removed.
+    pub public: Option<String>,
+    /// What protects the private half; `None` where it is not kept, so
+    /// commits there go unsigned.
+    pub protection: Option<Protection>,
+}
+
+impl Operation for CommitKeyOffer {
+    const NAME: &'static str = "commit-key.offer";
+    const LIMITS: CallLimits = KEY;
+    type Answer = CommitKeyHeld;
 }
