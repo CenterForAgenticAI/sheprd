@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -33,95 +32,138 @@ def load(name):
     return module
 
 
-class TurnsTest(unittest.TestCase):
+class PlanTest(unittest.TestCase):
+    def plan(self, busy=(), online=(), draining=False):
+        return load("mf-runner-exclusive").plan(REPOS, set(busy), set(online), draining)
+
+    def test_both_runners_stay_online_through_a_job_and_after_it(self):
+        # One that leaves as its job ends is handed another, which is lost.
+        for busy in ([], [MOON], [SHEPRD], REPOS):
+            self.assertEqual(self.plan(busy, REPOS), ([], []))
+
+    def test_a_runner_that_is_down_starts_beside_a_busy_one(self):
+        self.assertEqual(self.plan(), (REPOS, []))
+        self.assertEqual(self.plan([MOON], [MOON]), ([SHEPRD], []))
+
+    def test_draining_stops_only_runners_without_a_job(self):
+        self.assertEqual(self.plan([MOON], REPOS, draining=True), ([], [SHEPRD]))
+        self.assertEqual(self.plan(REPOS, REPOS, draining=True), ([], []))
+        self.assertEqual(self.plan([], [MOON], draining=True), ([], [MOON]))
+        self.assertEqual(self.plan(draining=True), ([], []))
+
+
+@unittest.skipUnless(sys.platform == "linux", "the runner VMs run Linux")
+class WaitTest(unittest.TestCase):
+    def test_it_returns_as_soon_as_a_job_exits(self):
+        wait = load("mf-runner-exclusive").wait
+        jobs = [subprocess.Popen(["sleep", seconds]) for seconds in ("0.2", "20")]
+        for job in jobs:
+            self.addCleanup(job.wait)
+            self.addCleanup(job.kill)
+        started = time.monotonic()
+        wait([job.pid for job in jobs], 10)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIsNotNone(jobs[0].poll())
+
+    def test_it_returns_at_once_for_a_job_already_gone_and_in_time_for_none(self):
+        wait = load("mf-runner-exclusive").wait
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        started = time.monotonic()
+        wait([gone.pid], 10)
+        wait([], 0.1)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_only_a_drain_watches_the_jobs_and_not_while_suspending(self):
+        # A job that is gone would otherwise keep the loop from ever sleeping.
+        exclusive = load("mf-runner-exclusive")
+        for draining, suspending, watched in ((True, False, True), (True, True, False),
+                                              (False, False, False), (False, True, False)):
+            with self.subTest(draining=draining, suspending=suspending), \
+                    mock.patch.object(exclusive, "DRAINING", mock.Mock(**{"exists.return_value": draining})), \
+                    mock.patch.object(exclusive, "SUSPENDING", mock.Mock(**{"exists.return_value": suspending})), \
+                    mock.patch.object(exclusive, "wait") as wait, \
+                    mock.patch.object(exclusive.time, "sleep") as sleep:
+                exclusive.pause({1: "runner"})
+                self.assertEqual((wait.called, sleep.called), (watched, not watched))
+
+
+@unittest.skipUnless(sys.platform == "linux", "macos/test-job-slot.sh covers Macs")
+class SlotTest(unittest.TestCase):
+    """Real workers: copies of bash, as the slot knows one by its executable."""
+
     def setUp(self):
-        self.exclusive = load("mf-runner-exclusive")
-        self.turns = self.exclusive.Turns()
-
-    def step(self, now=0, busy=(), online=(), waiting=()):
-        return self.turns.step(now, REPOS, set(busy), set(online), set(waiting))
-
-    def after_a_job(self, repo, waiting):
-        self.step(busy=[repo], online=[repo], waiting=waiting)
-        return self.step(1, waiting=waiting)
-
-    def test_a_runner_with_a_job_never_stops(self):
-        for busy in ([MOON], [SHEPRD], REPOS):
-            for now in (0, 1000):
-                self.assertEqual(self.step(now, busy, busy, REPOS), (None, None))
-
-    def test_two_online_runners_go_down_to_one_without_a_job(self):
-        # The older version left both online on an idle VM.
-        self.assertEqual(self.step(online=REPOS), (None, SHEPRD))
-        self.assertEqual(self.step(online=REPOS, waiting=[SHEPRD]), (None, MOON))
-        self.assertEqual(self.step(online=REPOS, waiting=REPOS), (None, SHEPRD))
-        self.assertEqual(self.step(busy=[SHEPRD], online=REPOS, waiting=REPOS), (None, MOON))
-        self.assertEqual(self.step(busy=REPOS, online=REPOS), (None, None))
-
-    def test_repositories_with_jobs_waiting_alternate(self):
-        self.assertEqual(self.after_a_job(MOON, REPOS), (SHEPRD, None))
-        self.assertEqual(self.after_a_job(SHEPRD, REPOS), (MOON, None))
-
-    def test_a_backlog_of_one_repository_never_starts_the_other(self):
-        for _ in range(3):
-            self.assertEqual(self.after_a_job(MOON, [MOON]), (MOON, None))
-
-    def test_no_runner_starts_beside_one_that_is_online(self):
-        self.assertEqual(self.step(0, online=[MOON], waiting=REPOS), (None, None))
-
-    def test_with_nothing_waiting_none_starts(self):
-        self.assertEqual(self.after_a_job(MOON, []), (None, None))
-        self.assertEqual(self.step(waiting=["other/repo"]), (None, None))
-
-    def test_a_listening_runner_stops_only_when_quiet_and_another_waits(self):
-        quiet = self.exclusive.QUIET_SECONDS
-        self.assertEqual(self.step(0, online=[MOON]), (None, None))
-        self.assertEqual(self.step(1000, online=[MOON]), (None, None))
-        self.assertEqual(self.step(1001, online=[MOON], waiting=[SHEPRD]), (None, None))
-        # A job for its own repository starts the wait again.
-        self.assertEqual(self.step(1050, online=[MOON], waiting=REPOS), (None, None))
-        self.assertEqual(self.step(1051, online=[MOON], waiting=[SHEPRD]), (None, None))
-        self.assertEqual(self.step(1050 + quiet, online=[MOON], waiting=[SHEPRD]), (None, None))
-        self.assertEqual(self.step(1051 + quiet, online=[MOON], waiting=[SHEPRD]), (None, MOON))
-
-
-@unittest.skipIf(os.name == "nt", "the runner VMs run Linux")
-class OnceTest(unittest.TestCase):
-    def start(self, listener):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        (root / "bin").mkdir()
-        fake = root / "bin/Runner.Listener"
-        fake.write_text(f"#!{sys.executable}\nimport signal, sys, time\n{listener}")
-        fake.chmod(0o755)
-        # As systemd does: the shell running the tests may ignore SIGINT.
-        process = subprocess.Popen(["bash", LIBVIRT / "mf-runner-once"], cwd=root,
-                                   stdout=subprocess.PIPE, text=True,
-                                   preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        self.root = Path(directory.name).resolve()
+        self.gate = self.root / ".local/bin/mf-job-slot.py"
+        self.gate.parent.mkdir(parents=True)
+        shutil.copy(LIBVIRT.parent / "job-slot.py", self.gate)
+
+    def slot(self, *args):
+        return subprocess.run([sys.executable, "-IS", self.gate, *args], capture_output=True, text=True)
+
+    def worker(self, repo, name, hook=True):
+        binary = self.root / f"actions-runner-{repo}/bin/Runner.Worker"
+        if not binary.exists():
+            binary.parent.mkdir(parents=True)
+            shutil.copy(shutil.which("bash"), binary)
+        job = self.root / name
+        job.mkdir()
+        wait = f"'{sys.executable}' -IS '{self.gate}' > log 2>&1 || exit 1;" if hook else ""
+        process = subprocess.Popen(
+            [binary, "-c", f"{wait} touch admitted; until [[ -e done ]]; do sleep 0.02; done"], cwd=job)
         self.addCleanup(process.wait)
-        self.addCleanup(process.stdout.close)
         self.addCleanup(process.kill)
-        return process
+        return job, process
 
-    def test_it_takes_one_job_and_exits(self):
-        process = self.start("print(*sys.argv[1:])\n")
-        self.assertEqual(process.wait(10), 0)
-        self.assertEqual(process.stdout.read(), "run --startuptype service --once\n")
+    def until(self, condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, "timed out")
+            time.sleep(0.02)
 
-    def test_stopping_it_interrupts_the_listener_and_waits_for_it(self):
-        # Like .NET, a listener that inherits an ignored SIGINT keeps ignoring it.
-        process = self.start(
-            "assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN\n"
-            "print('listening', flush=True)\n"
-            "try:\n    time.sleep(20)\n"
-            "except KeyboardInterrupt:\n    time.sleep(0.5); print('session deleted')\n")
-        self.assertEqual(process.stdout.readline(), "listening\n")
-        started = time.monotonic()
-        process.send_signal(signal.SIGTERM)
-        self.assertEqual(process.wait(10), 0)
-        self.assertLess(time.monotonic() - started, 5)
-        self.assertEqual(process.stdout.read(), "session deleted\n")
+    def admitted(self, job):
+        return (job / "admitted").exists()
+
+    def queued(self, job):
+        self.until(lambda: "Waiting for" in ((job / "log").read_text() if (job / "log").exists() else ""))
+
+    def test_one_job_runs_at_a_time_in_order_and_past_cancelled_ones(self):
+        self.assertEqual(self.slot("--seed").returncode, 0)
+        first, _ = self.worker("moonframe", "first")
+        self.until(lambda: self.admitted(first))
+        cancelled, waiting = self.worker("sheprd", "cancelled")
+        self.queued(cancelled)
+        second, owner = self.worker("sheprd", "second")
+        self.queued(second)
+        third, _ = self.worker("moonframe", "third")
+        self.queued(third)
+        waiting.kill()
+        waiting.wait()
+        time.sleep(0.2)
+        self.assertFalse(any(map(self.admitted, (cancelled, second, third))))
+        (first / "done").touch()
+        self.until(lambda: self.admitted(second))
+        time.sleep(0.2)
+        self.assertFalse(self.admitted(third))
+        owner.kill()  # a job cancelled while it holds the slot
+        owner.wait()
+        self.until(lambda: self.admitted(third))
+
+    def test_a_job_that_started_before_the_slot_was_installed_is_waited_for(self):
+        old, _ = self.worker("moonframe", "old", hook=False)
+        self.until(lambda: self.admitted(old))
+        self.assertIn("Registered 1", self.slot("--seed").stdout)
+        new, _ = self.worker("sheprd", "new")
+        self.queued(new)
+        (old / "done").touch()
+        self.until(lambda: self.admitted(new))
+
+    def test_it_refuses_to_run_unguarded(self):
+        self.assertNotEqual(self.slot().returncode, 0)
+        self.slot("--seed")
+        self.assertIn("No Actions worker", self.slot().stderr)
 
 
 @unittest.skipIf(os.name == "nt", "the runner VMs run Linux")
@@ -137,13 +179,22 @@ class ScalerTest(unittest.TestCase):
         (config / "token").write_text("none")
         files = home / ".local/share/mf-runners"
         files.mkdir(parents=True)
-        for file in LIBVIRT.glob("mf-runner-*"):
+        for file in (*LIBVIRT.glob("mf-runner-*"), LIBVIRT.parent / "job-slot.py"):
             shutil.copy(file, files)
         for path in ("run", "var/tmp", "usr/local/sbin", "etc/systemd/system"):
             (self.vm / path).mkdir(parents=True)
         (self.vm / "etc/systemd/system/actions.runner.a-b.vm.service").touch()
+        for repo in ("moonframe", "sheprd"):
+            self.hook(repo).parent.mkdir(parents=True)
+            self.hook(repo).write_text("#!/bin/bash\nset -euo pipefail\n")
+            self.hook(repo).chmod(0o755)
+            (self.hook(repo).parent / ".env").write_text(
+                f"LANG=C\nACTIONS_RUNNER_HOOK_JOB_STARTED={self.hook(repo)}\n")
         with mock.patch.dict(os.environ, {"HOME": str(home)}):
             self.scaler = load("mf-runner-scaler")
+
+    def hook(self, repo):
+        return self.vm / f"home/ghrunner/actions-runner-{repo}/job-started.sh"
 
     def answer(self, *failing, error=404):
         """Stands in for GitHub: records each request's method, path and
@@ -257,29 +308,27 @@ class ScalerTest(unittest.TestCase):
         with mock.patch.dict(self.scaler.CONFIG, {"share": share}):
             return self.scaler.assign(waiting, status)
 
-    def test_a_job_gets_one_idle_vm(self):
-        serve, left = self.assign({SHEPRD: 1}, {"a": "idle", "b": "idle", "c": "busy"})
-        self.assertEqual(serve, {"a": [SHEPRD], "b": [], "c": [SHEPRD]})
-        self.assertEqual(left, {})
+    def test_a_job_keeps_one_idle_vm_awake(self):
+        self.assertEqual(self.assign({SHEPRD: 1}, {"a": "idle", "b": "idle", "c": "busy"}), ({"a"}, {}))
 
-    def test_a_vm_already_listening_for_a_repository_keeps_it(self):
-        status = {"a": "idle", "b": "idle actions.runner.sheprd-labs-sheprd.b.service"}
-        serve, left = self.assign({MOON: 3, SHEPRD: 1}, status)
-        self.assertEqual(serve, {"a": [MOON], "b": [SHEPRD]})
-        self.assertEqual(left, {MOON: 2})
+    def test_an_idle_vm_covers_a_job_of_any_repository(self):
+        self.assertEqual(self.assign({MOON: 2, SHEPRD: 1}, {"a": "idle", "b": "idle"}),
+                         ({"a", "b"}, {SHEPRD: 1}))
+
+    def test_a_busy_vm_covers_none(self):
+        self.assertEqual(self.assign({MOON: 1}, {"a": "busy"}), (set(), {MOON: 1}))
 
     def test_hosts_split_the_jobs_and_a_silent_vm_counts_as_idle(self):
-        serve, left = self.assign({MOON: 4}, {"a": None}, share=0.43)
-        self.assertEqual((serve, left), ({"a": [MOON]}, {MOON: 1}))
+        self.assertEqual(self.assign({MOON: 4}, {"a": None}, share=0.43), ({"a"}, {MOON: 1}))
 
-    def test_no_jobs_leave_every_vm_unassigned(self):
-        self.assertEqual(self.assign({}, {"a": "idle", "b": "busy"}), ({"a": [], "b": []}, {}))
+    def test_no_jobs_keep_no_vm_awake(self):
+        self.assertEqual(self.assign({}, {"a": "idle", "b": "busy"}), (set(), {}))
 
     def test_an_overflow_host_wakes_vms_only_for_a_backlog(self):
         with mock.patch.dict(self.scaler.CONFIG, {"min_queued": 4}):
-            self.assertEqual(self.assign({MOON: 3}, {"a": "idle"}), ({"a": [MOON]}, {}))
-            self.assertEqual(self.assign({MOON: 3}, {}), ({}, {}))
-            self.assertEqual(self.assign({MOON: 2, SHEPRD: 2}, {}), ({}, {MOON: 2, SHEPRD: 2}))
+            self.assertEqual(self.assign({MOON: 3}, {"a": "idle"}), ({"a"}, {}))
+            self.assertEqual(self.assign({MOON: 3}, {}), (set(), {}))
+            self.assertEqual(self.assign({MOON: 2, SHEPRD: 2}, {}), (set(), {MOON: 2, SHEPRD: 2}))
 
     def tick(self, status, available=64, queued=8, maximum=2, state=None, queue_error=None):
         scaler = self.scaler
@@ -301,7 +350,7 @@ class ScalerTest(unittest.TestCase):
         self.tick(status)
         self.scaler.suspend.assert_not_called()
         for vm in "cd":
-            self.scaler.guest.assert_any_call(vm, self.scaler.tell([]), timeout=10)
+            self.scaler.guest.assert_any_call(vm, self.scaler.DRAIN, timeout=10)
         status["c"] = "idle"
         self.tick(status)
         self.scaler.suspend.assert_called_once_with("c")
@@ -324,38 +373,20 @@ class ScalerTest(unittest.TestCase):
                 self.scaler.suspend.assert_called_once_with(idle)
                 self.scaler.wake.assert_not_called()
 
-    def test_draining_keeps_the_listener_for_queued_work(self):
-        for keep, drain in (("a", "b"), ("b", "a")):
-            with self.subTest(keep=keep):
-                self.tick({keep: f"idle actions.runner.moonframehq-moonframe.{keep}.service",
-                           drain: f"idle actions.runner.sheprd-labs-sheprd.{drain}.service"},
-                          maximum=1, queued=1)
-                self.scaler.suspend.assert_called_once_with(drain)
-                self.scaler.sync.assert_called_once_with(keep)
-
-    def test_redundant_listeners_do_not_displace_another_repository(self):
-        status = {"a": "idle actions.runner.moonframehq-moonframe.a.service",
-                  "b": "idle actions.runner.moonframehq-moonframe.b.service",
-                  "c": "idle actions.runner.sheprd-labs-sheprd.c.service"}
-        self.scaler.CONFIG.update(max_awake=2, reserve_gb=32, vm_gb=16, share=0.5)
-        active, drain = self.scaler.partition_runners(status, 64, {MOON: 2, SHEPRD: 1})
-        self.assertEqual(set(active), {"a", "c"})
-        self.assertEqual(set(drain), {"b"})
-
     def test_queue_failure_still_enforces_memory_and_awake_limits(self):
         for limits in ({"available": 31}, {"maximum": 1}):
             with self.subTest(limits=limits):
-                self.tick({"a": "idle", "b": "idle actions.runner.moonframehq-moonframe.b.service"},
+                self.tick({"a": "busy", "b": "idle"},
                           state={"a": 0, "b": 0}, queue_error=RuntimeError("offline"), **limits)
-                self.scaler.suspend.assert_called_once_with("a")
+                self.scaler.suspend.assert_called_once_with("b")
                 self.scaler.wake.assert_not_called()
                 self.scaler.sync.assert_not_called()
-                self.scaler.guest.assert_any_call("a", self.scaler.tell([]), timeout=10)
-                self.assertEqual(self.scaler.guest.call_count, 3)
+                self.scaler.guest.assert_any_call("b", self.scaler.DRAIN, timeout=10)
+                self.assertEqual(self.scaler.guest.call_count, 4)
 
     def test_queue_failure_drains_busy_workers_without_suspending_them(self):
         self.tick({"a": "busy", "b": None}, maximum=1, queue_error=RuntimeError("offline"))
-        self.scaler.guest.assert_any_call("a", self.scaler.tell([]), timeout=10)
+        self.scaler.guest.assert_any_call("a", self.scaler.DRAIN, timeout=10)
         self.scaler.suspend.assert_not_called()
         self.scaler.wake.assert_not_called()
 
@@ -363,11 +394,20 @@ class ScalerTest(unittest.TestCase):
         self.tick({"a": "idle", "b": None}, maximum=4, state={"a": 0}, queue_error=TimeoutError())
         self.scaler.suspend.assert_not_called()
         self.scaler.wake.assert_not_called()
-        self.assertEqual(self.scaler.guest.call_count, 2)
+        self.assertEqual(self.scaler.guest.call_count, 3)
+        self.scaler.guest.assert_any_call("a", self.scaler.SERVE, timeout=10)
+
+    def test_a_drain_starts_before_github_is_asked(self):
+        def asked():
+            self.scaler.guest.assert_any_call("b", self.scaler.DRAIN, timeout=10)
+            self.scaler.guest.assert_any_call("a", self.scaler.SERVE, timeout=10)
+            raise TimeoutError
+        self.tick({"a": "busy", "b": "busy"}, maximum=1, queue_error=asked)
+        self.scaler.queued_jobs.assert_called_once()
 
     def test_wakes_charge_full_memory_before_the_kernel_reports_it(self):
         self.tick({}, available=48, maximum=4)
-        self.scaler.wake.assert_called_once_with("a", {}, [MOON])
+        self.scaler.wake.assert_called_once_with("a", {})
 
     def test_idle_timeout_when_only_one_runner_has_demand(self):
         self.tick({"a": "idle", "b": "idle"}, queued=1, state={"a": 0, "b": 0})
@@ -375,17 +415,43 @@ class ScalerTest(unittest.TestCase):
 
     def sync(self, systemctl="true"):
         script = self.scaler.sync_script()
-        for path in ("/run/", "/var/tmp/", "/usr/local/", "/etc/systemd/"):
+        for path in ("/run/", "/var/tmp/", "/usr/local/", "/etc/systemd/", "/home/ghrunner"):
             script = script.replace(path, f"{self.vm}{path}")
-        result = subprocess.run(["bash", "-c", f"systemctl() {{ {systemctl}; }}\n{script}"],
+        stubs = f'systemctl() {{ {systemctl}; }}\nchown() {{ :; }}\nrunuser() {{ shift 3; "$@"; }}\n'
+        result = subprocess.run(["bash", "-c", stubs + script],
                                 capture_output=True, text=True)
         return result.returncode, result.stdout.strip()
 
     def test_it_updates_once(self):
         self.assertEqual(self.sync(), (0, "updated"))
-        units = self.vm / "etc/systemd/system"
-        self.assertTrue((units / "actions.runner.a-b.vm.service.d/once.conf").is_file())
         self.assertEqual(self.sync("false"), (0, "current"))
+
+    def test_every_hook_ends_with_the_lines_moonframes_ci_accepts(self):
+        # Its scripts/ci-clean-self-hosted.sh fails the job on any others.
+        gate = self.vm / "home/ghrunner/.local/bin/mf-job-slot.py"
+        for _ in range(2):
+            self.assertEqual(self.sync()[0], 0)
+            for repo in ("moonframe", "sheprd"):
+                self.assertEqual(self.hook(repo).read_text(), (
+                    "#!/bin/bash\nset -euo pipefail\n"
+                    "\n# Serialize jobs only after the repository checks above pass.\n"
+                    f"/usr/bin/python3 -IS {gate}\n"))
+                self.assertTrue(os.access(self.hook(repo), os.X_OK))
+                self.assertTrue((self.hook(repo).parent / ".shared-mac-slot").exists())
+
+    def test_it_goes_back_to_githubs_own_service(self):
+        once = self.vm / "etc/systemd/system/actions.runner.a-b.vm.service.d/once.conf"
+        self.sync()
+        once.parent.mkdir()
+        once.touch()
+        self.assertEqual(self.sync(), (0, "updated"))
+        self.assertFalse(once.exists())
+        self.assertEqual(self.sync(), (0, "current"))
+
+    def test_a_runner_without_a_hook_leaves_the_old_scheduler_in_charge(self):
+        (self.hook("sheprd").parent / ".env").write_text("LANG=C\n")
+        self.assertNotEqual(self.sync()[0], 0)
+        self.assertFalse((self.vm / "usr/local/sbin/mf-runner-exclusive").exists())
 
     def test_an_update_whose_restart_failed_is_tried_again(self):
         code, out = self.sync('[ "$1" != restart ]')

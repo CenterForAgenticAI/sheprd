@@ -1,9 +1,12 @@
 //! The `updates` case: a watched pull request's news and a worker's report,
 //! which woke the agent after the person's own turn. `updates-open` opens
 //! the run of passing checks. `updates-closed` has the person close and
-//! delete what the agent started.
+//! delete what the agent started. `updates-running` has the last one's turn
+//! still going.
 
-use sheprd_chat_protocol::{Automatic, Entry, EntryId, EntryKind, TurnEnd, TurnSummary};
+use sheprd_chat_protocol::{
+    Automatic, Entry, EntryId, EntryKind, Status, Transcript, Turn, TurnEnd, TurnSummary,
+};
 
 /// The update the run of passing checks folds into, an id no other case has.
 pub(super) const RUN: EntryId = EntryId(9_050);
@@ -59,6 +62,17 @@ pub(super) fn entries() -> Vec<Entry> {
         1_000,
     ));
     entries
+}
+
+/// Leaves the last update's turn running, its reply the last thing said.
+pub(super) fn run(transcript: &mut Transcript) {
+    transcript.entries.pop();
+    transcript.status = Status::Working;
+    transcript.turn = Some(Turn {
+        started_ms: crate::chat::now_ms().saturating_sub(12_000),
+        automated: false,
+        answered: false,
+    });
 }
 
 /// The words the chat program writes for each (`session/briefs/children.rs`).

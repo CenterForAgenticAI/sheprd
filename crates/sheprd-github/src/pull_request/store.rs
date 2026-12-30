@@ -245,6 +245,22 @@ impl Store {
             })
     }
 
+    /// The pull requests held now, once each, as [`Self::by_url`] gives them.
+    pub(super) fn listed(&self) -> Vec<super::Listed> {
+        let mut seen = std::collections::HashSet::new();
+        self.pull_requests
+            .iter()
+            .chain(&self.read)
+            .filter(|stored| seen.insert(stored.url.as_str()))
+            .filter_map(|stored| self.by_url(&stored.url))
+            .map(|pr| super::Listed {
+                url: pr.url.clone(),
+                updated_at: pr.updated_at.clone(),
+                open: pr.state == State::Open,
+            })
+            .collect()
+    }
+
     pub fn merge_revision(&self) -> u64 {
         self.merge_revision
     }

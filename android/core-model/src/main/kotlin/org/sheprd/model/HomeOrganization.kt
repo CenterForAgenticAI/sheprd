@@ -58,6 +58,15 @@ data class TerminalItem(
     val unread: Boolean get() = agent?.unread == true
     val changedMs: Long get() = agent?.changedMs ?: 0L
     val opensAsChat: Boolean get() = agent?.opensAsChat == true
+
+    /** Chat screens reopen a pane by key, independently of the row that launched them. */
+    fun forAgent(key: PaneKey, pending: PendingFavorites<PaneKey>): TerminalItem? {
+        if (computer.device != key.device) return null
+        val selected = terminal.agentFor(key.pane) ?: return null
+        val favorite = pending.favorite(key, selected.favorite == true)
+        if (selected === agent && favorite == this.favorite) return this
+        return copy(terminal = terminal.copy(agent = selected.copy(favorite = favorite)))
+    }
 }
 
 /** Unified Home list entry (either an ACP chat or a terminal running a detected agent). */
@@ -102,7 +111,10 @@ sealed class HomeRow {
 /** Unread targets for the rows on screen, with nested replies left to their caller. */
 fun unreadPanes(chats: List<ChatItem>, agents: List<TerminalItem>): Map<String, List<String>> {
     val keys = chats.filter { it.unread }.map { it.key } +
-        agents.filter { it.unread }.mapNotNull { HomeRow.AgentTerminal(it).paneKey }
+        // The terminal's focused shell is a navigation fallback, not a read target.
+        agents.filter { it.unread }.mapNotNull { item ->
+            item.agent?.pane?.let { PaneKey(item.computer.device, it) }
+        }
     return keys.distinct().groupBy({ it.device }, { it.pane })
 }
 

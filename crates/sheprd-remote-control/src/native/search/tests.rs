@@ -128,6 +128,7 @@ fn chats() -> Layout {
             }],
             terminals: Vec::new(),
         }],
+        ..Layout::default()
     }
 }
 

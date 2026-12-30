@@ -82,6 +82,8 @@ pub enum Error {
     NotLocal,
     #[error("no workspace is focused")]
     NoWorkspace,
+    #[error("the chat it was picked in has closed")]
+    PaneClosed,
     #[error("sheprd-acp was not found beside Sheprd or on PATH")]
     ProgramMissing,
     #[error("Sheprd is still looking for sheprd-acp")]

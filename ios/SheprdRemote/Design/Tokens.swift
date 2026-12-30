@@ -74,6 +74,26 @@ enum Tokens {
         "pi": Tokens.rgb(0x8E4EC6),
     ]
 
+    /// Role badges by color name, under a white mark; others draw as slate.
+    static let role: [String: Color] = [
+        "orange": Tokens.rgb(0xB85418),
+        "blue": Tokens.rgb(0x3B6FD4),
+        "teal": Tokens.rgb(0x12807E),
+        "purple": Tokens.rgb(0x7C4DCC),
+        "pink": Tokens.rgb(0xC2407F),
+        "slate": Tokens.rgb(0x5B6B80),
+    ]
+
+    /// The same hues for a role's name as text.
+    static let roleInk: [String: Color] = [
+        "orange": Tokens.adaptive(light: 0x924213, dark: 0xEB9562),
+        "blue": Tokens.adaptive(light: 0x2755B0, dark: 0x8DABE6),
+        "teal": Tokens.adaptive(light: 0x0E6361, dark: 0x1ABCB9),
+        "purple": Tokens.adaptive(light: 0x6C38C5, dark: 0xB9A0E4),
+        "pink": Tokens.adaptive(light: 0x993163, dark: 0xDD95B8),
+        "slate": Tokens.adaptive(light: 0x4D5B6D, dark: 0xA1ADBC),
+    ]
+
     /// Repository and tag tints for marks and pill backgrounds, picked by `repoTint`.
     static let repo: [Color] = [
         Tokens.adaptive(light: 0x2B9556, dark: 0x2E9E5B),

@@ -25,6 +25,7 @@ error-chat-start-brief-unsupported = 이 컴퓨터의 sheprd-acp는 브리프를
 error-chat-start-disabled = 설정에서 ACP 채팅이 꺼져 있습니다
 error-chat-start-line = 채팅 명령을 셸에 입력할 수 없습니다
 error-chat-start-no-workspace = 포커스된 워크스페이스가 없습니다
+error-chat-start-pane-closed = 선택한 채팅이 닫혔습니다
 error-chat-start-not-connected = Sheprd가 연결되어 있지 않습니다
 error-chat-start-not-local = 이 패인에는 지원하는 채팅 경로가 없습니다
 error-chat-start-program-missing = Sheprd 옆이나 PATH에서 sheprd-acp를 찾지 못했습니다

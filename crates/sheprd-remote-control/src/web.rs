@@ -38,6 +38,7 @@ mod read;
 mod recent_workspace;
 mod relay;
 mod render;
+mod roles;
 mod share;
 mod shared_files;
 mod shortcuts;
@@ -488,6 +489,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/new/recent", put(recent_workspace::put))
         .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))
+        .route("/api/v2/roles", get(roles::get))
         .route("/api/v2/search", get(crate::native::search))
         .route("/api/v2/shares/{share}/stop", post(share::stop))
         .route(

@@ -45,7 +45,9 @@ pub const VERSION: u32 = 1;
 /// Revision 21 adds the chat a worker still owes a report:
 /// `Transcript::reports_to` and `Change::ReportsTo`, which an earlier client
 /// may ask for with `reports`.
-pub const REVISION: u32 = 21;
+/// Revision 22 adds roles: `Transcript::roles`, `Change::Roles`, and
+/// `Command::SetRole` and `Command::UpdateRole`.
+pub const REVISION: u32 = 22;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -129,6 +131,10 @@ pub enum ClientMessage {
         /// send one finished push once every worker has reported.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reports: bool,
+        /// Send role snapshots and updates even at an earlier revision.
+        /// The remote daemon negotiates support with each phone separately.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        roles: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.
@@ -215,6 +221,18 @@ pub enum Command {
     },
     SetMode {
         id: String,
+    },
+    /// Has the agent act as `role` from the next prompt on, or as itself.
+    /// Send it only to a chat whose transcript has
+    /// [`roles`](crate::Transcript::roles) (revision 22).
+    SetRole {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<Box<crate::RoleBrief>>,
+    },
+    /// Refresh an edited role only if the chat still uses its id. A queued
+    /// edit can reach a reconnecting chat after a pick on a different device.
+    UpdateRole {
+        role: Box<crate::RoleBrief>,
     },
     /// Changes a setting, such as the model or the thinking level.
     SetOption {
@@ -656,6 +674,8 @@ pub enum Rejection {
     UnknownMode,
     #[error("the agent has no such setting, or it does not take that value")]
     UnknownSetting,
+    #[error("the role's name or instructions are empty, too long, or hold markup")]
+    InvalidRole,
     #[error("that prompt is no longer queued")]
     UnknownQueued,
     #[error("the program could not deliver the command to the agent")]

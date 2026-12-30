@@ -36,13 +36,9 @@ func artwork(_ name: String, gradient: (String, String)?) throws -> String {
     .replacingOccurrences(of: "#d65f2a", with: dark)
 }
 
-/// The demo app's Dock icon and About image: the same paw on violet, the
-/// demo banner's color, so the demo is never mistaken for the real app.
-func renderDemo() throws {
-  let source = try artwork("sheprd-icon.svg", gradient: ("#8b7bff", "#4b3bc4"))
-  try render(source, pixels: 1024, macOS: true)
-    .write(to: assets.appendingPathComponent("sheprd-demo-1024.png"))
-  let iconset = temporary.appendingPathComponent("Sheprd-demo.iconset")
+/// Render every standard and Retina size of `source` into `name`.icns.
+func packageIcns(_ name: String, source: String) throws {
+  let iconset = temporary.appendingPathComponent("\(name).iconset")
   try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
   for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
@@ -51,13 +47,32 @@ func renderDemo() throws {
         .write(to: iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
     }
   }
-  try run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", assets.appendingPathComponent("Sheprd-demo.icns").path])
-  print("Generated assets/icons/Sheprd-demo.icns")
+  try run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", assets.appendingPathComponent("\(name).icns").path])
+  print("Generated assets/icons/\(name).icns")
+}
+
+/// Sheprd VM and its background helper: the paw on a display.
+func renderVM() throws {
+  try packageIcns("SheprdVM", source: artwork("sheprd-vm.svg", gradient: nil))
+}
+
+/// The demo app's Dock icon and About image: the same paw on violet, the
+/// demo banner's color, so the demo is never mistaken for the real app.
+func renderDemo() throws {
+  let source = try artwork("sheprd-icon.svg", gradient: ("#8b7bff", "#4b3bc4"))
+  try render(source, pixels: 1024, macOS: true)
+    .write(to: assets.appendingPathComponent("sheprd-demo-1024.png"))
+  try packageIcns("Sheprd-demo", source: source)
 }
 
 // `swift scripts/generate-icons.swift demo` renders only the demo icon.
 if CommandLine.arguments.dropFirst().first == "demo" {
   try renderDemo()
+  exit(0)
+}
+// `swift scripts/generate-icons.swift vm` renders only Sheprd VM's icon.
+if CommandLine.arguments.dropFirst().first == "vm" {
+  try renderVM()
   exit(0)
 }
 
@@ -131,21 +146,12 @@ for worktree in [false, true] {
     .write(to: assets.appendingPathComponent(worktree ? "sheprd-worktree-1024.png" : "sheprd-icon.png"))
   try render(square, pixels: 1024, macOS: false)
     .write(to: assets.appendingPathComponent(worktree ? "sheprd-square-worktree-1024.png" : "sheprd-icon-square.png"))
-  let iconset = temporary.appendingPathComponent("\(name).iconset")
-  try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
-  for size in [16, 32, 128, 256, 512] {
-    for scale in [1, 2] {
-      let suffix = scale == 2 ? "@2x" : ""
-      try render(source, pixels: size * scale, macOS: true)
-        .write(to: iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
-    }
-  }
-  try run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", assets.appendingPathComponent("\(name).icns").path])
-  print("Generated assets/icons/\(name).icns")
+  try packageIcns(name, source: source)
   try compileAssetCatalog(name: name, worktree: worktree)
 }
 
 try renderDemo()
+try renderVM()
 
 for name in ["sheprd-avatar", "sheprd-icon-badge", "sheprd-github-app", "sheprd-github-app-transparent"] {
   try render(artwork("\(name).svg", worktree: false), pixels: 1024, macOS: false)

@@ -219,7 +219,10 @@ impl SheprdWindow {
 
 /// Copies `brief` to `target`, where its chat runs; one that does not get
 /// there is deleted.
-async fn copied(brief: Brief, target: ConnectTarget) -> Result<Brief, crate::chat::brief::Error> {
+pub(crate) async fn copied(
+    brief: Brief,
+    target: ConnectTarget,
+) -> Result<Brief, crate::chat::brief::Error> {
     let copied = crate::chat::brief::stage(&brief, &target, &AtomicBool::new(false));
     if copied.is_err() {
         brief.discard();
@@ -227,7 +230,7 @@ async fn copied(brief: Brief, target: ConnectTarget) -> Result<Brief, crate::cha
     copied
 }
 
-fn discard(brief: Brief, cx: &gpui::AsyncApp) {
+pub(crate) fn discard(brief: Brief, cx: &gpui::AsyncApp) {
     cx.background_spawn(async move { brief.discard() }).detach();
 }
 

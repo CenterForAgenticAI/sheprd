@@ -4,8 +4,9 @@
 use super::model::{creator, listed, threads};
 use crate::{
     control::favorites::Favorites,
-    hub::{Layout, Summary},
+    hub::{ChatRow, Layout, Summary},
 };
+use sheprd_client::protocol::AgentStatus;
 use std::collections::{BTreeSet, HashMap};
 
 /// The panes without a row of their own on a phone's Home. A chat whose
@@ -21,14 +22,16 @@ pub(crate) fn nested(
     }
     let targets = listed(layout);
     let threads = threads(layout, summaries);
-    let shown = |pane: &str| {
-        summaries
-            .get(pane)
-            .is_none_or(|summary| !summary.inbox.is_some_and(|inbox| inbox.deferred()))
+    // Phones bring a chat back from its folder while it needs an answer.
+    let shown = |row: &ChatRow| {
+        row.status == AgentStatus::Blocked
+            || summaries.get(&row.pane).is_none_or(|summary| {
+                summary.questions > 0 || !summary.inbox.is_some_and(|inbox| inbox.deferred())
+            })
     };
     let panes: HashMap<String, &str> = layout
         .chats()
-        .filter(|row| shown(&row.pane))
+        .filter(|row| shown(row))
         .map(|row| (row.endpoint.chat_target(), row.pane.as_str()))
         .collect();
     let caller = |pane: &str| {

@@ -1,6 +1,6 @@
 use super::*;
 
-fn started(dir: &std::path::Path, load: bool) -> Harness {
+pub(super) fn started(dir: &std::path::Path, load: bool) -> Harness {
     let mut h = harness_with(Config {
         load: load.then(|| "s1".to_owned()),
         require_load: load,

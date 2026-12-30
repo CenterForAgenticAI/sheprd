@@ -94,7 +94,7 @@ impl SheprdWindow {
 /// The first user prompt in `transcript` that says something, formatted as a
 /// space label (at most [`naming::MAX_CHARS`] characters, no agent prefix). A
 /// prompt of files alone says nothing: the next one names the space.
-pub(in crate::chat) fn first_prompt_label(transcript: &Transcript) -> Option<String> {
+pub(crate) fn first_prompt_label(transcript: &Transcript) -> Option<String> {
     transcript
         .entries
         .iter()

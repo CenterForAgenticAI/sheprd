@@ -15,6 +15,8 @@ use std::{
 
 /// Current schema version of `guest.json`.
 pub const METADATA_VERSION: u32 = 1;
+// Older readers reject version 2 instead of silently booting a clone with NAT.
+pub(crate) const OFFLINE_VERSION: u32 = 2;
 /// File inside a machine or image folder describing its guest and boot format.
 pub const FILE: &str = "guest.json";
 
@@ -126,6 +128,8 @@ pub enum BootMetadata {
 pub struct GuestMetadata {
     #[serde(default = "default_version")]
     pub version: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offline: bool,
     #[serde(default)]
     pub os: GuestOs,
     #[serde(default)]
@@ -147,6 +151,7 @@ impl GuestMetadata {
     pub const fn macos_default() -> Self {
         Self {
             version: METADATA_VERSION,
+            offline: false,
             os: GuestOs::Macos,
             arch: GuestArch::Arm64,
             image: None,
@@ -159,6 +164,7 @@ impl GuestMetadata {
     pub fn linux_apple_efi(image: Option<ImageIdentity>, serial_console: bool) -> Self {
         Self {
             version: METADATA_VERSION,
+            offline: false,
             os: GuestOs::Linux,
             arch: GuestArch::Arm64,
             image,
@@ -171,6 +177,7 @@ impl GuestMetadata {
     pub fn linux_kvm(arch: GuestArch, image: Option<ImageIdentity>, serial_console: bool) -> Self {
         Self {
             version: METADATA_VERSION,
+            offline: false,
             os: GuestOs::Linux,
             arch,
             image,
@@ -189,6 +196,7 @@ impl GuestMetadata {
     pub fn windows_kvm(arch: GuestArch, image: Option<ImageIdentity>) -> Self {
         Self {
             version: METADATA_VERSION,
+            offline: false,
             os: GuestOs::Windows,
             arch,
             image,
@@ -207,6 +215,7 @@ impl GuestMetadata {
     pub fn custom_kvm(arch: GuestArch, agent_transport: AgentTransport) -> Self {
         Self {
             version: METADATA_VERSION,
+            offline: false,
             os: GuestOs::Custom,
             arch,
             image: None,
@@ -239,7 +248,29 @@ impl GuestMetadata {
     }
 
     fn validate(&self, path: &Path) -> Result<()> {
-        if self.version != METADATA_VERSION {
+        if self.offline
+            && !(self.os == GuestOs::Linux
+                && matches!(
+                    self.boot,
+                    BootMetadata::AppleLinuxEfi { .. }
+                        | BootMetadata::LinuxKvm {
+                            profile: KvmProfile::LinuxDesktop,
+                            agent_transport: AgentTransport::VirtioSerial,
+                            ..
+                        }
+                ))
+        {
+            return Err(Error::InvalidMetadata {
+                path: path.to_owned(),
+                reason: "offline requires Linux EFI or Linux KVM with virtio serial".into(),
+            });
+        }
+        let version = if self.offline {
+            OFFLINE_VERSION
+        } else {
+            METADATA_VERSION
+        };
+        if self.version != version {
             return Err(Error::InvalidMetadata {
                 path: path.to_owned(),
                 reason: format!("unsupported metadata version {}", self.version), // i18n: data

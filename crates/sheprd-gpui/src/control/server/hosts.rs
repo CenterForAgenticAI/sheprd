@@ -27,7 +27,7 @@ mod tests;
 use super::{Watches, in_free_window, in_window, socket, target, window_for};
 use crate::{
     SheprdWindow,
-    browser::PageOpened,
+    browser::{PageOpened, TabsFull},
     control::protocol::{
         Call, Caller, ErrorCode, Response,
         hosts::{HostOp, LoadInfo, MetricsRange, Reply, UsageInfo, UsageWindow},
@@ -84,6 +84,9 @@ pub(super) fn serve(
         HostOp::Pr => in_window(caller, cx, |view, _, _| pr::status(view, caller)),
         HostOp::PrQuota => in_window(caller, cx, |view, _, _| pr::quota(view)),
         HostOp::PrComments => return pr::comments(call.caller, incoming, watches, cx),
+        HostOp::PrDescription => {
+            in_window(caller, cx, |view, _, cx| pr::description(view, caller, cx))
+        }
         HostOp::PrOpen => in_window(caller, cx, |view, window, cx| {
             pr::open(view, caller, window, cx)
         }),
@@ -589,8 +592,8 @@ pub(super) fn page_answer(how: Option<PageOpened>, done: impl FnOnce() -> String
     match how {
         Some(PageOpened::Tab | PageOpened::SystemBrowser) => Response::done(done()),
         None => Response::done(format!("{}, once its tunnel connects", done())),
-        Some(PageOpened::Full) => {
-            Response::error(ErrorCode::TabLimit, "Too many browser tabs are open")
+        Some(PageOpened::Full(full)) => {
+            Response::error(ErrorCode::TabLimit, TabsFull::answer(full))
         }
         Some(PageOpened::Unreachable) => Response::error(
             ErrorCode::Failed,

@@ -48,7 +48,7 @@ pub(super) fn project_kept(boot: &str, records: &[Record], kept: Option<Kept<'_>
         working: count(records, AgentStatus::Working),
         waiting: count(records, AgentStatus::Blocked),
         in_wsl: (0, 0),
-        workspaces: Vec::new(),
+        ..Layout::default()
     };
     // The app's own Herdr 2 workspaces come first, in the user's order,
     // with their names and folders, even before they hold a tab.

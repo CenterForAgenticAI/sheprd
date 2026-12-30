@@ -4,6 +4,42 @@ mod suite {
     use std::io::Cursor;
 
     #[test]
+    fn offline_is_distinct_from_nat_and_isolated() {
+        let old: LeasePolicy = serde_json::from_str("{}").expect("legacy policy");
+        assert_eq!(old.network, NetworkPolicy::HostNat);
+        let offline: LeasePolicy =
+            serde_json::from_str(r#"{"network":{"mode":"offline"},"disposable":true}"#)
+                .expect("offline");
+        assert_eq!(offline.network, NetworkPolicy::Offline);
+        assert_ne!(offline.network, NetworkPolicy::Isolated);
+        assert!(serde_json::from_str::<ProjectShare>(r#"{"root":"/checkout"}"#).is_err());
+        let share: ProjectShare =
+            serde_json::from_str(r#"{"authorized_root":"/checkout","device":1,"inode":2}"#)
+                .expect("share");
+        assert!(!share.writable);
+    }
+
+    #[test]
+    fn only_explicit_offline_responses_confirm_isolation() {
+        let owner = Owner::new("test", "Test", OwnerKind::Agent).expect("valid owner");
+        let mut json = serde_json::json!({
+            "lease_id": "id", "machine": "sandbox", "owner": owner,
+            "role": "driver", "disposable": true, "expires_in_seconds": 30,
+        });
+        let legacy: LeaseInfo = serde_json::from_value(json.clone()).expect("legacy lease");
+        assert_eq!(legacy.network, NetworkPolicy::HostNat);
+        json["network"] = serde_json::json!({"mode": "offline"});
+        let lease: LeaseInfo = serde_json::from_value(json).expect("restricted lease");
+        assert_eq!(lease.network, NetworkPolicy::Offline);
+        let reply = WireResponse::ok(Reply::Claimed { lease });
+        let bytes = serde_json::to_vec(&reply).expect("encode");
+        assert_eq!(
+            serde_json::from_slice::<WireResponse>(&bytes).expect("decode"),
+            reply
+        );
+    }
+
+    #[test]
     fn owner_validation_rejects_empty_oversize_and_control_chars() {
         assert!(matches!(
             Owner::new("", "Moltis", OwnerKind::Agent),
@@ -195,10 +231,8 @@ mod suite {
             "images": [],
             "capacity": { "in_use": 0, "other_vms": 0, "limit": 2, "available": 2 },
         });
-        let WireResponse::Ok {
-            reply: Reply::Status { install, .. },
-        } = serde_json::from_value(old).expect("old status")
-        else {
+        let response: WireResponse = serde_json::from_value(old).expect("old status");
+        let Reply::Status { install, .. } = response.into_result().expect("status reply") else {
             panic!("expected status");
         };
         assert!(install.is_none());

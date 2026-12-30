@@ -126,6 +126,8 @@ pub(crate) struct Summary {
     pub(crate) last_turn_ended_ms: Option<u64>,
     pub(crate) agent: String,
     pub(crate) usage_percent: Option<u8>,
+    /// What the person has the agent act as.
+    pub(crate) role: Option<sheprd_chat_protocol::Role>,
     /// Work the agent started that runs on past its turn, such as a
     /// background shell ([`Transcript::still_running`]): a row keeps its
     /// working mark until it ends.
@@ -454,6 +456,10 @@ impl Chat {
                 .usage
                 .as_ref()
                 .map(sheprd_chat_protocol::Usage::percent),
+            role: transcript
+                .roles
+                .as_ref()
+                .and_then(|roles| roles.current().cloned()),
             running: transcript.still_running(),
         }
     }
@@ -610,6 +616,7 @@ impl Chat {
             lazy_media: false,
             viewed: true,
             reports: true,
+            roles: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())

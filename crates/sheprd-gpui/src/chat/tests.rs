@@ -20,6 +20,7 @@ mod activity;
 mod agent_advice;
 mod agent_picker;
 mod agent_row_rescroll;
+mod agent_titles;
 mod arrival;
 mod ask_agent;
 mod asleep;
@@ -94,6 +95,7 @@ mod pending_drafts;
 mod phases;
 mod pinned;
 mod prepared;
+mod prompt_time;
 mod prs_ready;
 mod questions;
 mod rail;
@@ -108,6 +110,7 @@ mod relocale;
 mod reopen;
 mod restore;
 mod resume_picker;
+mod roles;
 mod running;
 mod scrollbar;
 mod selection;
@@ -168,6 +171,7 @@ const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
     spoken: false,
     suggests: true,
     shortcuts: Vec::new(),
+    space: None,
 };
 
 fn epoch(n: u128) -> uuid::Uuid {
@@ -352,6 +356,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         lazy_media: true,
         viewed: false,
         reports: false,
+        roles: false,
     }
 }
 

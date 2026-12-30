@@ -79,8 +79,14 @@ pub(super) fn parse(output: &[u8]) -> Result<Option<Unread>, Error> {
         return Ok(None);
     }
     let mut answer: Unread = serde_json::from_slice(output).map_err(Error::Answer)?;
-    while answer.panes.len() > MAX_MARKS {
-        answer.panes.pop_last();
+    for set in [
+        &mut answer.panes,
+        &mut answer.requests,
+        &mut answer.deferred,
+    ] {
+        while set.len() > MAX_MARKS {
+            set.pop_last();
+        }
     }
     Ok(Some(answer))
 }

@@ -12,6 +12,7 @@ fn home_draws_its_controls_as_line_icons() {
         waiting: 0,
         in_wsl: (0, 0),
         workspaces: vec![workspace(vec![row("p1")])],
+        ..Layout::default()
     };
     let summaries = HashMap::new();
     let lists = Lists {

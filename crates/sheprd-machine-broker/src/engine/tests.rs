@@ -2,6 +2,8 @@ mod concurrency;
 mod hand_back;
 mod install;
 mod manage;
+#[cfg(unix)]
+pub(crate) mod offline;
 mod rules;
 
 pub(crate) use suite::FakeBackend;
@@ -59,6 +61,7 @@ pub(crate) mod suite {
             self.inner.lock().expect("lock").machines.insert(
                 name.to_owned(),
                 BackendMachine {
+                    network: Default::default(),
                     name: name.to_owned(),
                     guest_os: GuestOs::Macos,
                     state,
@@ -135,6 +138,7 @@ pub(crate) mod suite {
             state.machines.insert(
                 name.as_str().to_owned(),
                 BackendMachine {
+                    network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
                     state: MachineState::Stopped,

@@ -12,7 +12,7 @@
 
 use sheprd_chat_protocol::{
     Agent, Change, Cursor, Entry, EntryId, EntryKind, Harnesses, NoticeLevel, OptionCategory,
-    OptionKind, OptionValue, Rejection, ServerMessage, Setting, Settings, Status, Transcript,
+    OptionValue, Rejection, ServerMessage, Setting, Settings, Status, Transcript,
 };
 
 use super::{HarnessId, Session, Update};
@@ -136,7 +136,7 @@ impl<R: FnMut(Update)> Session<R> {
                     .map(|choice| (option.id.clone(), choice.id.clone()))
             })
         {
-            return self.set_option(option_id, &OptionValue::Choice { id: choice_id });
+            return self.pick_option(option_id, &OptionValue::Choice { id: choice_id });
         }
         if !self.ready
             && self.transcript.status == Status::Starting
@@ -164,18 +164,9 @@ impl<R: FnMut(Update)> Session<R> {
         // away while the new agent starts; `session_opened` still applies it
         // authoritatively against the live session.
         let mut options = self.transcript.options.clone();
-        if let Some(option) = options
-            .iter_mut()
-            .find(|option| option.category == OptionCategory::Model)
-            && let Some(choice_id) = option
-                .find_choice(&requested)
-                .map(|choice| choice.id.clone())
-            && let OptionKind::Select { current, .. } = &mut option.kind
-        {
-            *current = choice_id;
-            if options != self.transcript.options {
-                self.emit(Change::Options { options });
-            }
+        super::picks::show_model(&mut options, &requested);
+        if options != self.transcript.options {
+            self.emit(Change::Options { options });
         }
         self.pending_model = Some(requested);
     }
@@ -319,7 +310,13 @@ impl<R: FnMut(Update)> Session<R> {
             self.idle.switched();
         }
         self.pending_switch = None;
-        self.pending_model = None;
+        // An agent that never opened a session, such as one that asked to
+        // sign in first, has yet to be given the model named for the chat.
+        // One started again may open a session on another model, so it is
+        // given that model anew. A chat that wakes brings its own settings
+        // back, and one that left the model no longer holds its name.
+        let named = self.transcript.named_model.take().filter(|_| restart);
+        self.pending_model = named.clone().filter(|_| self.idle.waking.is_none());
         let leaving = self
             .config
             .harness
@@ -387,6 +384,9 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
         transcript.idle_sleep = self.transcript.idle_sleep;
         transcript.runs_commands = self.transcript.runs_commands;
+        transcript.named_model = named;
+        // The role is the person's choice, whichever agent acts in it.
+        transcript.roles = self.transcript.roles.take();
         self.inbox = super::inbox::Local::default();
         transcript.inbox = Some(
             self.transcript
@@ -433,11 +433,14 @@ impl<R: FnMut(Update)> Session<R> {
             current: Some(agent),
         });
         super::known::seed(&self.config.known, Some(agent), &mut transcript);
+        super::picks::show_named(&mut transcript);
         self.transcript = transcript;
         self.projector = self.projector.restart();
-        // Settings carried into the chat were for the agent it started with.
+        // A restart can resume on the role's temporary model. Only a
+        // different agent should forget which model the role chose.
         if !restart {
             self.config.settings = None;
+            self.picks.role_model = None;
         }
 
         self.replace_snapshot();

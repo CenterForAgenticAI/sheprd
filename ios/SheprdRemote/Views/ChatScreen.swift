@@ -16,6 +16,7 @@ struct ChatScreen: View {
     @State private var showingSession = false
     @State private var continuation: ConversationDestination?
     @State private var historyAfterSession = false
+    @State private var roleAfterSession = false
     @State private var showingPanel = false
     @State private var showingDevices = false
     @State private var showingMachine = false
@@ -68,7 +69,7 @@ struct ChatScreen: View {
     /// The person sees the chat: its window is in front, unlocked, and no
     /// sheet covers it.
     private var inFront: Bool {
-        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine
+        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine && !observer.pickingRole
             && observer.activeQuestion == nil && window?.covered(model) != true
     }
 
@@ -159,10 +160,14 @@ struct ChatScreen: View {
         .modifier(ConversationSheets(key: key, workspace: observer.workspacePill?.id, selection: $continuation))
         .sheet(isPresented: $showingSession, onDismiss: {
             if historyAfterSession { historyAfterSession = false; continuation = ConversationDestination() }
+            if roleAfterSession { roleAfterSession = false; observer.pickingRole = true }
         }) {
             if let store {
                 SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit, history: {
                     historyAfterSession = true
+                    showingSession = false
+                }, pickRole: {
+                    roleAfterSession = true
                     showingSession = false
                 }) {
                     showingSession = false
@@ -608,6 +613,7 @@ struct ChatDocument: View {
         .overlay(alignment: .top) {
             ChatTopChromeOverlay(
                 chrome: chrome,
+                observer: observer,
                 title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
                 subtitle: observer.subtitle,
                 refreshing: refreshing,
@@ -619,6 +625,7 @@ struct ChatDocument: View {
                 toggleFavorite: {
                     if let target = observer.favoriteTarget { model.toggleFavorite(target) }
                 },
+                pickRole: { role in Task { problem = await model.fleet.send(.setRole(role), to: key) } },
                 device: key.device,
                 activeMachine: activeMachine,
                 showingMachine: $showingMachine,

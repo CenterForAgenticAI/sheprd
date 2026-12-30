@@ -34,6 +34,7 @@ mod suite {
             machines.insert(
                 "work".into(),
                 BackendMachine {
+                    network: Default::default(),
                     name: "work".into(),
                     guest_os: GuestOs::Macos,
                     state: MachineState::Stopped,
@@ -94,6 +95,7 @@ mod suite {
             self.inner.lock().expect("lock").machines.insert(
                 name.as_str().to_owned(),
                 BackendMachine {
+                    network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
                     state: MachineState::Stopped,
@@ -109,6 +111,7 @@ mod suite {
             self.inner.lock().expect("lock").machines.insert(
                 name.as_str().to_owned(),
                 BackendMachine {
+                    network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
                     state: MachineState::Stopped,
@@ -407,6 +410,45 @@ fn restart_handoff_excludes_other_connections_and_releases_on_disconnect() -> cr
                 result?;
                 break;
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn undelivered_offline_claim_releases_only_a_new_clone() -> crate::Result<()> {
+    use crate::{BrokerEngine, HostBackend, engine::tests::offline, server::send_response};
+    use sheprd_machine_broker_client::protocol::{OwnerKind, Reply, WireResponse};
+    use std::{os::unix::net::UnixStream, time::Instant};
+
+    for (new_claim, disconnected) in [(true, true), (false, true), (true, false)] {
+        let engine = BrokerEngine::new(HostBackend::new());
+        let lease = offline::driver(
+            &engine,
+            Instant::now(),
+            OwnerKind::Agent,
+            "agent",
+            "clone",
+            900,
+        )?;
+        let (socket, peer) = UnixStream::pair()?;
+        if disconnected {
+            drop(peer);
+        }
+        let response = WireResponse::ok(Reply::Claimed {
+            lease: lease.clone(),
+        });
+        assert_eq!(
+            send_response(&socket, &engine, new_claim, response),
+            !disconnected
+        );
+        if new_claim && disconnected {
+            offline::assert_released(&engine, &lease);
+        } else {
+            engine.handle(sheprd_machine_broker_client::protocol::Request::Renew {
+                lease_id: lease.lease_id,
+                ttl_seconds: None,
+            })?;
         }
     }
     Ok(())

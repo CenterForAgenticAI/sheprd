@@ -24,6 +24,7 @@ pub(super) struct Outgoing {
     /// its own path, for hook-based steering.
     pub(super) hook_text: String,
     pub(super) images: Vec<sheprd_chat_protocol::Image>,
+    pub(super) role: super::role::PromptRole,
     pub(super) sent: Option<String>,
     pub(super) shown: String,
 }
@@ -128,12 +129,7 @@ impl<R: FnMut(Update)> Session<R> {
                     sheprd_chat_protocol::automation::chat_key(&endpoint, &self.transcript);
                 if binding.as_deref() != Some(key.as_str())
                     || self.pending_switch.is_some()
-                    || self.pending.values().any(|p| {
-                        matches!(
-                            p,
-                            Pending::SetMode(_) | Pending::SetOption | Pending::SetModel(_)
-                        )
-                    })
+                    || self.setting_pending()
                     || self.transcript.auth.is_some()
                     || !self.ready
                     || self.carrying()
@@ -202,8 +198,8 @@ impl<R: FnMut(Update)> Session<R> {
                 answers,
                 permission,
             } => self.answer_question(permission, answers),
-            Command::SetMode { id } => self.set_mode(id),
-            Command::SetOption { id, value } => self.set_option(id, &value),
+            Command::SetMode { id } => self.pick_mode(id),
+            Command::SetOption { id, value } => self.pick_option(id, &value),
             Command::EditQueued {
                 id: target,
                 edit_token,
@@ -221,6 +217,8 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SendNow { id: target } => self.send_now(id, target),
             Command::SteerIfReady { id: target } => self.steer_if_ready(id, target),
             Command::SetShared { share, on, tools } => self.set_shared(conn, share, on, tools),
+            Command::SetRole { role } => self.set_role(role.map(|role| *role)),
+            Command::UpdateRole { role } => self.update_role(*role),
             Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
                 self.set_auto_accept(on);
@@ -455,6 +453,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.context
             .running(crate::context::Running::of(&self.transcript));
         self.context.shared(self.shared());
+        let thread = self.transcript.thread.as_ref();
+        self.context
+            .titled(thread.and_then(|thread| thread.space_title.clone()));
         self.context.rail_tabs(super::rail_tabs::note(
             &self.transcript.rail_tabs,
             self.rail_tabs_dir.as_deref(),
@@ -548,6 +549,7 @@ impl<R: FnMut(Update)> Session<R> {
             automated,
             blocks,
             files: attachments.len(),
+            role: self.prompt_role(command || guest.is_some()),
             guest,
             handoff,
             hook_text: hook_parts.join("\n\n"),
@@ -603,6 +605,7 @@ impl<R: FnMut(Update)> Session<R> {
             handoff,
             hook_text: _,
             images,
+            role,
             sent,
             shown,
         } = outgoing;
@@ -612,7 +615,7 @@ impl<R: FnMut(Update)> Session<R> {
                 && guest.is_none()
                 && sheprd_chat_protocol::Automatic::of(&shown).is_some());
         let note = sent.clone();
-        self.show_prompt(&shown, files, sent, images, guest.clone());
+        self.show_prompt(&shown, files, sent, images, guest.clone(), role);
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
             // Only the session knows which text came from the composer. For
@@ -675,12 +678,14 @@ impl<R: FnMut(Update)> Session<R> {
         sent: Option<String>,
         images: Vec<sheprd_chat_protocol::Image>,
         guest: Option<sheprd_chat_protocol::Guest>,
+        role: super::role::PromptRole,
     ) {
         self.end_agent_text();
         let mut prompt = self.projector.prompt(shown, files, sent);
         if let Change::Push { entry } = &mut prompt
             && let sheprd_chat_protocol::EntryKind::User { guest: by, .. } = &mut entry.kind
         {
+            self.role_for_prompt(entry.id, role);
             *by = guest;
         }
         self.emit(prompt);

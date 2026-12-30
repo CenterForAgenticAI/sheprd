@@ -737,23 +737,28 @@ final class AppModel {
         guard let link = ChatLink(url: url) else { return }
         // The test activity this phone started on itself opens no chat.
         guard link.computerId != SelfTestPush.sender else { return }
-        guard let fingerprint = link.fingerprint,
-              let computer = computers.first(where: { $0.fingerprint == fingerprint })
-        else {
+        guard let route = Self.route(for: link, computers: computers, terminals: fleet.terminalItems, chats: fleet.chatItems) else {
             message = "\(link.computer.isEmpty ? "That computer" : link.computer) is not paired with this phone."
             return
         }
-        // An agent in a plain terminal alerts too, and opens its terminal,
-        // even before this phone has heard of a new one. When the computer
-        // shows its conversation as a chat, links open the chat view even if
-        // an older daemon's alert or Live Activity carried `terminal: true`.
-        let terminal = fleet.terminalItems.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
-        let chat = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }
-        let route = Self.route(for: link, device: computer.device, terminal: terminal, chat: chat)
         if case let .chat(key, _) = route, let question {
             fleet.seedQuestion(question, for: key)
         }
         pendingRoute = route
+    }
+
+    /// Resolve against all pairings even when the inbox hides the target computer.
+    static func route(for link: ChatLink, computers: [Computer], terminals: [TerminalItem], chats: [ChatItem]) -> Route? {
+        guard let fingerprint = link.fingerprint,
+              let computer = computers.first(where: { $0.fingerprint == fingerprint })
+        else { return nil }
+        // An agent in a plain terminal alerts too, and opens its terminal,
+        // even before this phone has heard of a new one. When the computer
+        // shows its conversation as a chat, links open the chat view even if
+        // an older daemon's alert or Live Activity carried `terminal: true`.
+        let terminal = terminals.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
+        let chat = chats.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }
+        return Self.route(for: link, device: computer.device, terminal: terminal, chat: chat)
     }
 
     static func route(for link: ChatLink, device: String, terminal: TerminalItem?, chat: ChatItem?) -> Route {

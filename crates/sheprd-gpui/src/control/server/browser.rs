@@ -7,7 +7,7 @@ use super::super::{
     },
     socket, valid_caller,
 };
-use crate::browser::{Feedback, FeedbackKey, LocalFile, Location, Scope, WebUrl};
+use crate::browser::{Feedback, FeedbackKey, LocalFile, Location, Scope, TabsFull, WebUrl};
 use gpui::App;
 use std::path::Path;
 
@@ -154,8 +154,8 @@ pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
                         placement,
                     };
                 }
-                Ok(Some(Placed::Full)) => {
-                    return Response::error(ErrorCode::TabLimit, "Too many browser tabs are open");
+                Ok(Some(Placed::Full(full))) => {
+                    return Response::error(ErrorCode::TabLimit, TabsFull::answer(full));
                 }
                 Ok(None) | Err(_) => {}
             }

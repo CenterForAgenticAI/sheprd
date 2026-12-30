@@ -11,6 +11,14 @@ use sheprd_chat_protocol::EntryKind;
 pub(super) struct Document;
 
 impl ChatLayout for Document {
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        24.
+    }
+
+    fn dates_prompts(&self) -> bool {
+        true
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         let Some(side) = row.side() else {
             return summary_row(row, look, 10.);
@@ -19,25 +27,39 @@ impl ChatLayout for Document {
         let speaker = row.speaker();
         let id = row.entry.id.0;
         let body = match (side, &row.entry.kind) {
-            (Side::User, _) if speaker => div()
-                .debug_selector(move || format!("chat-heading-{id}"))
-                .mt(px(18.))
-                .pl(px(10.))
-                .border_l_2()
-                .border_color(rgb(row
-                    .sender()
-                    .map_or_else(|| theme.primary(), |sender| sender.color(theme))))
-                .font_weight(FontWeight::NORMAL)
-                .text_size(px(look.text))
-                .child(match row.sender() {
-                    Some(sender) => sender.heading(id, look).mb(px(6.)),
+            (Side::User, _) if speaker => {
+                let heading = match row.sender() {
+                    Some(sender) => sender.heading(id, look),
                     None => div()
                         .debug_selector(|| "chat-user-label".into())
+                        .min_w_0()
+                        .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .mb(px(6.))
                         .child(row.user_name()),
-                })
-                .child(row.content),
+                };
+                let time = row.time_label(look);
+                div()
+                    .debug_selector(move || format!("chat-heading-{id}"))
+                    .mt(px(18.))
+                    .pl(px(10.))
+                    .border_l_2()
+                    .border_color(rgb(row
+                        .sender()
+                        .map_or_else(|| theme.primary(), |sender| sender.color(theme))))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_size(px(look.text))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .mb(px(6.))
+                            .child(heading)
+                            .when_some(time, |row, time| row.child(div().flex_1()).child(time)),
+                    )
+                    .child(row.content)
+            }
             (Side::User, _) => div()
                 .mt(px(4.))
                 .pl(px(12.))
@@ -96,7 +118,9 @@ impl ChatLayout for Document {
             .py(px(10.))
             .rounded(px(corners::CONTROL))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 24)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 24))))
             .children(parts.chips.map(|chips| chips.px_0().pt_0()))
             .child(parts.draft)
             .child(super::composer_foot(

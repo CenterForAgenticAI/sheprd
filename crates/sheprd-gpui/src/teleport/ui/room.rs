@@ -18,23 +18,37 @@ use sheprd_session::Keeper;
 /// The app's room for a move, read in one turn of the UI thread.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::teleport) struct Room {
-    tabs: usize,
+    /// At the destination's host.
+    tabs: crate::browser::Room,
+    /// On the source's host, for the idle shell a kept source keeps there;
+    /// none when it is the destination's.
+    source: Option<crate::browser::Room>,
     /// Why no workspace fits at the destination.
     refused: Option<Refused>,
 }
 
 /// What does not fit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NoRoom {
     Workspace(Refused),
-    Tabs { count: usize },
+    /// `count` more tabs, across every host.
+    AllTabs {
+        count: usize,
+    },
+    /// `count` more tabs on `host`, the source's or the destination's.
+    HostTabs {
+        count: usize,
+        host: String,
+    },
 }
 
 impl Room {
-    pub(in crate::teleport) fn at(destination: &Scope, cx: &App) -> Self {
+    pub(in crate::teleport) fn at(destination: &Scope, source: &Scope, cx: &App) -> Self {
         let store = cx.try_global::<Store>();
+        let room = |scope| store.map_or_else(Default::default, |store| store.room(scope));
         Self {
-            tabs: store.map_or(usize::MAX, Store::room),
+            tabs: room(destination),
+            source: (source != destination).then(|| room(source)),
             refused: store.and_then(|store| store.room_refusal(destination)),
         }
     }
@@ -60,14 +74,33 @@ impl Room {
         // the source's own Herdr 2 tabs have closed. A kept source takes one
         // more, for the idle shell it keeps.
         let kept_source = usize::from(matches!(source.keeping, Keeping::App { .. }));
-        let count = review
+        let rebuilt = review
             .tabs
             .iter()
             .filter(|tab| tab.into != TerminalBackend::Herdr)
-            .count()
-            + kept_source;
-        if count > self.tabs.saturating_add(closing) {
-            return Err(NoRoom::Tabs { count });
+            .count();
+        let count = rebuilt + kept_source;
+        // The closing tabs make room on the source's host alone.
+        let (there, freed) = match self.source {
+            Some(_) => (rebuilt, 0),
+            None => (count, closing),
+        };
+        if !self.tabs.host_fits(there, freed) {
+            return Err(NoRoom::HostTabs {
+                count: there,
+                host: candidate.place.label.clone(),
+            });
+        }
+        if let Some(here) = self.source
+            && !here.host_fits(kept_source, closing)
+        {
+            return Err(NoRoom::HostTabs {
+                count: kept_source,
+                host: source.place.label.clone(),
+            });
+        }
+        if !self.tabs.all_fit(count, closing) {
+            return Err(NoRoom::AllTabs { count });
         }
         Ok(())
     }
@@ -77,7 +110,12 @@ impl Localize for NoRoom {
     fn localize(&self) -> String {
         match self {
             Self::Workspace(refused) => crate::core_terminals::refused_text(*refused),
-            Self::Tabs { count } => fl!("teleport-too-many-tabs", count = *count),
+            Self::AllTabs { count } => fl!("teleport-too-many-tabs", count = *count),
+            Self::HostTabs { count, host } => fl!(
+                "teleport-too-many-tabs-host",
+                count = *count,
+                host = host.as_str()
+            ),
         }
     }
 }

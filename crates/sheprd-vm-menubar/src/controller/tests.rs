@@ -38,6 +38,7 @@ impl Backend for EmptyBackend {
             .machines
             .iter()
             .map(|name| BackendMachine {
+                network: Default::default(),
                 name: (*name).to_owned(),
                 guest_os: GuestOs::Macos,
                 state: MachineState::Stopped,

@@ -329,6 +329,8 @@ pub fn dispatch(
         | Command::WatchDisk { .. }
         | Command::UnwatchDisk
         | Command::SetShared { .. }
+        | Command::SetRole { .. }
+        | Command::UpdateRole { .. }
         | Command::SetVirtualPods { .. }
         | Command::Wake
         | Command::SetIdleSleep { .. }

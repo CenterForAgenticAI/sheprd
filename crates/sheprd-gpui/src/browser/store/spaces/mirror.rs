@@ -338,6 +338,8 @@ impl Store {
             {
                 continue;
             }
+            // Not held to the host's own limit: the document bounds these,
+            // and each is open on the host already.
             let room = self.tabs.len() < MAX_TABS;
             let held = self
                 .tabs

@@ -45,6 +45,10 @@ fn note_text(look: &Look<'_>) -> f32 {
 }
 
 impl ChatLayout for IA {
+    fn inset(&self, look: &Look<'_>) -> f32 {
+        16. + look.text * GUTTER
+    }
+
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
         let theme = look.theme;
         let em = look.text;
@@ -144,7 +148,9 @@ impl ChatLayout for IA {
             .pt(px(12.))
             .pb(px(8.))
             .border_t_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 14)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 14))))
             .children(parts.chips.map(|chips| chips.px_0().pt_0()))
             .child(parts.draft)
             .child(super::composer_foot(

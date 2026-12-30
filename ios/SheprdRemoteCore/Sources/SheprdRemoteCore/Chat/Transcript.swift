@@ -77,6 +77,9 @@ public struct Transcript: Codable, Hashable, Sendable {
     /// Runs the person's commands without the agent (`ChatCommand.runCommand`).
     public var runsCommands = false
     public var readOnly = false
+    /// What the person has the agent act as, over the conversation; `nil`
+    /// from a program that keeps no roles, which is then never sent one.
+    public var roles: Roles?
     /// The service that owns the conversation, such as T3 Code, when it
     /// runs apart from the chat's pane; `nil` from programs that name none.
     public var service: ChatService?
@@ -89,7 +92,7 @@ public struct Transcript: Codable, Hashable, Sendable {
     public init(agent: String) { self.agent = agent }
 
     enum CodingKeys: String, CodingKey {
-        case activities, agent, auth, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, service, session, status
+        case activities, agent, auth, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, roles, service, session, status
         case truncated, turn, usage, briefs
         case autoAccept = "auto_accept"
         case pullRequests = "pull_requests"
@@ -119,6 +122,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         promptDelivery = try c.decodeIfPresent(Bool.self, forKey: .promptDelivery) ?? false
         runsCommands = try c.decodeIfPresent(Bool.self, forKey: .runsCommands) ?? false
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+        roles = try c.decodeIfPresent(Roles.self, forKey: .roles)
         service = try c.decodeIfPresent(ChatService.self, forKey: .service)
         session = try c.decodeIfPresent(SessionInfo.self, forKey: .session)
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .starting

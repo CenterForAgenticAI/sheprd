@@ -66,6 +66,10 @@ pub struct Transcript {
     /// Runs the person's commands without the agent ([`crate::Command::RunCommand`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub runs_commands: bool,
+    /// The model this chat was started with by name, for itself alone, until
+    /// another is picked ([`crate::Settings::model`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_model: Option<String>,
     /// Agent sign-in state when authentication is required or in progress (revision 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
@@ -139,6 +143,10 @@ pub struct Transcript {
     /// Tabs the agent opened in the chat right sidebar (revision 19).
     #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
     pub rail_tabs: crate::RailTabs,
+    /// What the person has the agent act as, and since when; `None` from
+    /// programs that take no roles (revision 22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roles: Option<crate::Roles>,
     /// Prompts waiting for the current turn to end, oldest first.
     #[serde(default)]
     pub queued: Vec<Queued>,

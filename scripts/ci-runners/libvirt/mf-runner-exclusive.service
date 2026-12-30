@@ -1,5 +1,5 @@
 [Unit]
-Description=Run one CI job at a time on this VM
+Description=Keep this VM's CI runners online
 After=network-online.target
 
 [Service]

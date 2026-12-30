@@ -32,6 +32,7 @@ fn with_chat_and_terminal(dir: &std::path::Path) -> Shared {
             }],
             terminals: vec![crate::hub::layout_terminal("t2", "zsh")],
         }],
+        ..Layout::default()
     };
     let state = Arc::try_unwrap(state(dir)).ok().unwrap();
     Arc::new(State {

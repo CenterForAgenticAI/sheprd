@@ -177,11 +177,13 @@ async fn only_well_formed_webhooks_are_handed_over_and_none_earns_a_ban() {
     ] {
         assert_eq!(send(&app, request).await, expected);
     }
+    // This computer's own allowance is spent; another's is not. Any one request
+    // may still pass, as the allowance refills every 100 ms.
+    let mut limited = false;
     for _ in 0..700 {
-        send(&app, post(&path, "text/html", Vec::new())).await;
+        limited |= send(&app, post(&path, "text/html", Vec::new())).await == 429;
     }
-    // This computer's own allowance is spent; another's is not.
-    assert_eq!(send(&app, post(&path, json, Vec::new())).await, 429);
+    assert!(limited);
     let second = RouteId::from_bytes([2; 32]);
     let _second = listening(&hub, second);
     let request = post(&address(&second), "text/html", Vec::new());
@@ -287,7 +289,8 @@ async fn made_up_addresses_are_held_back_and_one_that_worked_is_not() {
         }
     }
     assert_eq!(made_up[0], 503);
-    assert_eq!(made_up.last(), Some(&429));
+    // Not always the last: a try is given back every 100 ms.
+    assert!(made_up.contains(&429));
     assert_eq!(send(&app, html()).await, 415);
     assert!(!hub.is_banned("127.0.0.1".parse().unwrap()));
 }

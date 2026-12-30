@@ -36,6 +36,7 @@ mod rail_panels;
 mod rail_tabs;
 mod repositories;
 mod reset;
+mod role;
 mod runs;
 mod sharing;
 mod shelf;
@@ -54,6 +55,7 @@ pub(crate) use compact::entry_size;
 use compact::{change_size, entry_media};
 pub(crate) use outbox::Outbox;
 pub(crate) use pull_requests::ask;
+pub(crate) use steer::SteerLease;
 pub(crate) use totals::keep_from;
 
 use std::{
@@ -149,15 +151,6 @@ pub(crate) enum Input {
         conn: ConnId,
         id: CommandId,
     },
-}
-
-/// Pending hook-steered prompts leased to one `steer-pop` socket exchange
-/// until delivery is confirmed.
-#[derive(Debug, Default)]
-pub(crate) struct SteerLease {
-    pub epoch: u64,
-    pub ids: Vec<CommandId>,
-    pub messages: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -483,6 +476,7 @@ impl<R: FnMut(Update)> Session<R> {
                     config.cwd.clone(),
                 )
             });
+        role::seed(&mut transcript, &mut told);
         let mut last = transcript.last_entry_id();
         let (keep, thread_lock) = opened
             .map(|opened| {
@@ -515,6 +509,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut context = Context::new(std::mem::take(&mut config.prompts), facts, told)
             .with_memory(config.sheprd.as_deref(), recall)
             .with_starts(starts)
+            .with_space(&config.cwd)
             .with_signing(crate::signing::guide(config.sheprd.as_deref()))
             .with_pull_requests(config.sheprd.as_deref().filter(|_| config.listens))
             .with_launch(
@@ -524,6 +519,8 @@ impl<R: FnMut(Update)> Session<R> {
                     .filter(|_| config.harness.is_some()),
             );
         context.set_direct(direct);
+        transcript.named_model = picks::take_named(&mut config);
+        picks::show_named(&mut transcript);
         let worktree_rail = worktree_rail::Watcher::disabled(&config.cwd);
         let mut session = Self {
             accepts: crate::files::Accepts::default(),
@@ -569,7 +566,7 @@ impl<R: FnMut(Update)> Session<R> {
             next_request: 0,
             outbox,
             pending: HashMap::new(),
-            pending_model: None,
+            pending_model: transcript.named_model.clone(),
             pending_switch: None,
             picks: picks::Picks::default(),
             pictures: pictures::Pictures::default(),
@@ -603,18 +600,6 @@ impl<R: FnMut(Update)> Session<R> {
         };
         session.restore_turns();
         session
-    }
-
-    /// Loads and watches worktree-scoped right-sidebar panels stored under `dir`.
-    pub(crate) fn keep_worktree_rail(&mut self, dir: PathBuf) {
-        self.watches
-            .follow_nudges(&sheprd_chat_protocol::nudge::dir_beside(&dir));
-        let panels = self
-            .worktree_rail
-            .enable(dir, &self.config.cwd, std::time::Instant::now());
-        if panels != self.transcript.worktree_rail_panels {
-            self.emit(Change::WorktreeRailPanels { panels });
-        }
     }
 
     #[cfg(test)]
@@ -795,6 +780,11 @@ impl<R: FnMut(Update)> Session<R> {
         let change = self.pictures_before(change);
         if let Change::Truncate { before } = &change {
             self.keep_before_truncate(*before);
+            if let Some(checkpoint) = &mut self.checkpoint {
+                let entries = &self.transcript.entries;
+                let end = entries.partition_point(|entry| entry.id < *before);
+                checkpoint.before_truncate(&entries[..end]);
+            }
         }
         // Clipped output is only the transcript's copy: the kept thread
         // holds the whole entry, written before it was clipped.

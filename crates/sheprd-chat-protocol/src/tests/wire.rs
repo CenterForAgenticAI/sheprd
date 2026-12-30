@@ -15,6 +15,7 @@ fn messages_use_stable_tagged_json() {
         lazy_media: false,
         viewed: false,
         reports: false,
+        roles: false,
     };
     assert_eq!(
         serde_json::to_value(&hello).unwrap(),

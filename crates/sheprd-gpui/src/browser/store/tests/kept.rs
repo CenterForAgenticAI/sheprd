@@ -109,6 +109,7 @@ fn kept_workspaces_survive_a_restart_and_a_damaged_one_costs_only_itself() {
     let reread = sheprd_session::SavedTabs::parse(&bytes).unwrap();
     assert_eq!(reread.workspaces("s").next().unwrap().label, "api");
     let without = serde_json::to_string(&Saved {
+        more_tabs: Vec::new(),
         synced: Default::default(),
         mixed: Default::default(),
         tabs: Vec::new(),
@@ -194,6 +195,7 @@ fn the_last_folder_and_user_name_survive_serialization() {
     store.rename_kept(&scope, &id, "My project");
     assert!(store.follow_kept_folder(&scope, &id, "/work/final"));
     let bytes = serde_json::to_vec(&Saved {
+        more_tabs: Vec::new(),
         tabs: Vec::new(),
         workspaces: store.workspaces.clone(),
         synced: Default::default(),
@@ -539,6 +541,7 @@ fn the_most_workspaces_the_caps_allow_read_back() {
         .collect::<Vec<_>>();
     assert!(workspaces.iter().all(SavedWorkspace::valid));
     let bytes = serde_json::to_vec_pretty(&Saved {
+        more_tabs: Vec::new(),
         synced: Default::default(),
         mixed: Default::default(),
         tabs: Vec::new(),

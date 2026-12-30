@@ -5,7 +5,10 @@
 //! so the rows abut with no space between them.
 
 use super::{super::agent_icon, ChatLayout, ComposerParts, Look, Row, Side};
-use crate::config::{corners, mix};
+use crate::{
+    config::{corners, mix},
+    roles::Badge,
+};
 use gpui::{prelude::*, *};
 
 pub(super) struct Cards;
@@ -21,6 +24,11 @@ fn fill(look: &Look<'_>) -> u32 {
 impl ChatLayout for Cards {
     fn ground(&self, _side: Side, look: &Look<'_>) -> Option<u32> {
         Some(fill(look))
+    }
+
+    fn inset(&self, _look: &Look<'_>) -> f32 {
+        // The card's margin, border and padding, then the agent's icon.
+        16. + 1. + 12. + 14. + 10.
     }
 
     fn row(&self, row: Row<'_>, look: &Look<'_>) -> AnyElement {
@@ -73,11 +81,14 @@ impl ChatLayout for Cards {
                 .pt(px(if speaker { 10. } else { 4. }))
                 .pb(px(4.))
                 .child(div().flex_none().w(px(14.)).children(speaker.then(|| {
-                    svg()
-                        .mt(px(3.))
-                        .path(agent_icon(row.agent))
-                        .size(px(14.))
-                        .text_color(rgb(theme.foreground))
+                    div().mt(px(3.)).child(match row.role {
+                        Some(role) => Badge::from(role).element(14.).into_any_element(),
+                        None => svg()
+                            .path(agent_icon(row.agent))
+                            .size(px(14.))
+                            .text_color(rgb(theme.foreground))
+                            .into_any_element(),
+                    })
                 })))
                 .child(row.content.flex_1().min_w_0()),
             None => div().px(px(12.)).pt(px(4.)).pb(px(8.)).child(row.content),
@@ -129,7 +140,9 @@ impl ChatLayout for Cards {
             .flex_col()
             .rounded(px(corners::PANEL))
             .border_1()
-            .border_color(rgb(mix(theme.background, theme.foreground, 24)))
+            .border_color(rgb(parts
+                .edge
+                .unwrap_or_else(|| mix(theme.background, theme.foreground, 24))))
             .bg(rgb(mix(theme.background, theme.foreground, 3)))
             .children(parts.chips)
             .child(parts.draft.px(px(12.)).pt(px(10.)).pb(px(6.)))

@@ -70,6 +70,7 @@ fn every_layout_draws_its_tabs_as_wide_as_it_measures_them(cx: &mut TestAppConte
                 .map(|tab| {
                     let shape = TabShape {
                         lead: herdr_mark(snapshot, tab).lead(),
+                        role: false,
                         zoomed: tab.zoomed,
                         muted: false,
                         locked: false,
@@ -84,6 +85,7 @@ fn every_layout_draws_its_tabs_as_wide_as_it_measures_them(cx: &mut TestAppConte
                 let Pick::Page(id) = pick else { continue };
                 let shape = TabShape {
                     lead: Lead::Icon,
+                    role: false,
                     zoomed: false,
                     muted: false,
                     locked: false,

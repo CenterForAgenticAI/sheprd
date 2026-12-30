@@ -3,7 +3,6 @@ core-terminals-open-workspace = 먼저 워크스페이스를 여세요
 core-terminals-workspaces-need-core = 이 호스트에 herdr-core가 설치되어 있지 않아 Herdr 2 워크스페이스가 없습니다. 추가하려면 호스트 메뉴에서 Herdr 2 설치를 고르세요
 core-terminals-host-without-core = 이 호스트에 herdr-core가 설치되어 있지 않아 탭이 그 호스트의 Herdr에서 실행됩니다. 추가하려면 호스트 메뉴에서 Herdr 2 설치를 고르세요
 core-terminals-space-without-core = 이 호스트에 herdr-core가 설치되어 있지 않아 스페이스가 그 호스트의 Herdr에서 열립니다. 추가하려면 호스트 메뉴에서 Herdr 2 설치를 고르세요
-core-terminals-too-many-tabs = 열린 탭이 너무 많습니다
 core-terminals-shared-refused = 호스트의 다른 클라이언트에는 이 변경이 보이지 않습니다: { $reason }
 core-terminals-herdr-app-read-only = 이 워크스페이스는 Herdr 앱의 것입니다. 새 탭과 분할은 Herdr 앱이나 Sheprd 워크스페이스에서 여세요
 core-terminals-herdr-app-owned = 이 탭은 Herdr 앱의 것이라 Herdr 앱에서 바꾸세요. 여기서 닫으면 여기서만 숨깁니다

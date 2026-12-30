@@ -64,6 +64,7 @@ fn an_older_server_without_a_job_still_decodes() {
     }))
     .unwrap();
     assert_eq!(pane.job, None);
+    assert!(pane.agent.is_none());
     assert!(!pane.transcript);
 }
 
@@ -118,6 +119,15 @@ fn split_tab_marks_each_observable_agent_pane_with_transcript() {
     assert!(panes[0].transcript, "primary observable pane");
     assert!(panes[1].transcript, "sibling observable pane");
     assert!(!panes[2].transcript, "plain shell pane");
+    assert!(
+        panes[0].agent.is_none(),
+        "the primary is already on the tab"
+    );
+    assert!(panes[2].agent.is_none());
+    let wire = serde_json::to_value(&panes[1]).unwrap();
+    assert_eq!(wire["agent"]["pane"], "p3");
+    assert_eq!(wire["agent"]["status"], "working");
+    assert_eq!(wire["agent"]["transcript"], true);
     let wire_shell = serde_json::to_value(&panes[2]).unwrap();
     assert!(wire_shell.get("transcript").is_none());
 }

@@ -8,8 +8,10 @@ mod guest;
 mod launch;
 mod memory;
 mod phone_app;
+mod role;
 mod sharing;
 mod signing;
+mod space;
 mod spoken;
 mod starts;
 mod suggest;
@@ -105,6 +107,7 @@ fn a_note_names_where_the_person_is_and_reads_back() {
             place: Some(PHONE.into()),
             instructions: Some("Be brief.".to_owned()),
             chat: None,
+            role: None,
             memory: false,
             shortcuts: None,
             rail_tabs: None,
@@ -140,6 +143,7 @@ fn a_continued_chat_tells_only_what_the_agent_has_not_heard() {
         place: Some(PHONE.into()),
         instructions: Some("Be brief.".to_owned()),
         chat: None,
+        role: None,
         memory: false,
         shortcuts: None,
         rail_tabs: None,
@@ -294,6 +298,7 @@ fn hiding_notes_keeps_them_apart_from_the_persons_words_and_drops_empty_messages
             place: Some(PHONE.into()),
             instructions: Some("Be brief.".to_owned()),
             chat: None,
+            role: None,
             memory: false,
             shortcuts: None,
             rail_tabs: None,

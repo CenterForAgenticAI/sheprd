@@ -75,6 +75,7 @@ mod tab_appear;
 pub(crate) mod tab_body;
 mod tab_move;
 mod tab_scroll;
+mod tabs_full;
 #[cfg(target_os = "macos")]
 mod underlay;
 mod undo_close;
@@ -106,8 +107,9 @@ pub(crate) use snapshot::{Capture as PageCapture, png as page_png};
 pub(crate) use store::rex_space_id;
 pub(crate) use store::spaces as shared;
 pub(crate) use store::{
-    ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, MAX_HOST_WORKSPACES, MAX_WORKSPACES,
-    Refused, Scope, Store, Tab, TabId, herdr_app_id, is_herdr_app, is_kept_id, is_t3, t3_id,
+    ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, MAX_HOST_TABS, MAX_HOST_WORKSPACES,
+    MAX_TABS, MAX_WORKSPACES, Refused, Room, Scope, Store, Tab, TabId, TabsFull, herdr_app_id,
+    is_herdr_app, is_kept_id, is_t3, t3_id,
 };
 pub(crate) use tab_appear::{Leaving, Listed};
 pub(crate) use tab_scroll::{Thumb, ThumbDrag};

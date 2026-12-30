@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     config::{FontConfig, LayoutMode, Theme},
-    icons::AgentIcon,
+    roles::AgentMark,
 };
 use gpui::{App, ClickEvent, Div, ElementId, ParentElement, Styled, Window};
 use sheprd_client::protocol::AgentStatus;
@@ -132,7 +132,9 @@ pub(super) struct AgentRow<'a> {
     /// Stable probe key, unique across both lists.
     pub(super) key: String,
     pub(super) name: &'a str,
-    pub(super) icon: AgentIcon,
+    pub(super) icon: AgentMark,
+    /// The short name of the role it acts in.
+    pub(super) role: Option<String>,
     pub(super) status: AgentStatus,
     /// Its workspace and, when that earns a place, its tab. Missing once the
     /// workspace has gone.

@@ -4,7 +4,7 @@ use super::{busy, closed};
 use crate::window::main_window::MainWindow;
 use crate::{
     SheprdWindow,
-    browser::{Location, OrchestratorRepo, Store},
+    browser::{Location, OrchestratorRepo, Store, TabsFull},
     control::{
         protocol::{
             Caller, ErrorCode, Response,
@@ -100,15 +100,28 @@ pub(super) fn background_tab(
     cx: &mut App,
 ) -> Response {
     let (scope, workspace) = key;
-    match Store::update(cx, |store| store.open_location(scope, &workspace, location)) {
-        Some(id) => Response::Tab {
+    let opened = Store::update(cx, |store| {
+        store
+            .open_location(scope.clone(), &workspace, location)
+            .ok_or_else(|| tabs_full(store, &scope))
+    });
+    match opened {
+        Ok(id) => Response::Tab {
             reply: Reply::Opened {
                 id: id.into(),
                 workspace,
             },
         },
-        None => Response::error(ErrorCode::TabLimit, "Too many tabs are open"),
+        Err(full) => full,
     }
+}
+
+/// The answer to a tab that did not open on `scope`'s host.
+fn tabs_full(store: &Store, scope: &crate::browser::Scope) -> Response {
+    Response::error(
+        ErrorCode::TabLimit,
+        TabsFull::answer(store.tabs_full(scope)),
+    )
 }
 
 /// Switches the window to the caller's workspace, then, once the switch
@@ -437,9 +450,10 @@ pub(super) fn px0(caller: &Caller, incoming: socket::Incoming, cx: &mut App) {
         }
         let scope = crate::browser::scope(&view.endpoints[index]);
         Store::update(cx, |store| {
-            store.open_editor_tab(scope, workspace, crate::browser::Editor::Px0, None)
+            store
+                .open_editor_tab(scope.clone(), workspace, crate::browser::Editor::Px0, None)
+                .ok_or_else(|| tabs_full(store, &scope))
         })
-        .ok_or_else(|| Response::error(ErrorCode::TabLimit, "Too many tabs are open"))
     });
 }
 
