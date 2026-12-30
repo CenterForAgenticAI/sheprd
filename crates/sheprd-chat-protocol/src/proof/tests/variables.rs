@@ -230,6 +230,50 @@ fn a_variable_the_shell_or_another_name_may_set_is_not_followed() {
     }
 }
 
+/// What a variable holds may be the command, name, or flag that sets another.
+#[test]
+fn a_variable_a_filled_in_command_may_set_is_not_followed() {
+    for command in [
+        "S=cargo; C=source; $C ./runner.env; $S test",
+        "S=cargo; C=.; $C ./runner.env; $S test",
+        "S=cargo; C=eval; \"$C\" \"$X\"; $S test",
+        "S=cargo; C='source ./runner.env'; $C; $S test",
+        "S=cargo; C=source; if true; then $C ./runner.env; fi; $S test",
+        "S=cargo; C=read; N=S; $C $N < runner.txt; $S test",
+        "S=cargo; C=read; $C -raS < runner.txt; $S test",
+        "S=cargo; V=-vS; printf $V echo; $S test",
+        "S=cargo; C=trap; $C 'S=echo' DEBUG; $S test",
+        // Nobody here knows what these run.
+        "S=cargo; $C ./runner.env; $S test",
+        "S=cargo; \"${C}\" ./runner.env; $S test",
+        "S=cargo; command $C ./runner.env; $S test",
+        "S=cargo; A=1 $C ./runner.env; $S test",
+        "S=cargo; C=$(cat name); $C ./runner.env; $S test",
+        "S=cargo; $(cat name) ./runner.env; $S test",
+        "S=cargo; case a in a) $C ./runner.env;; esac; $S test",
+        "S=cargo; ${C:-/x} ./runner.env; $S test",
+    ] {
+        assert_ne!(after_an_edit(command), Verdict::Proven, "{command}");
+    }
+    for command in [
+        "S=cargo; C=echo; $C a; $S test",
+        // A path is of no command that sets one here.
+        "S=cargo; $HOME/bin/a b; $S test",
+        "S=cargo; ./$X/a b; $S test",
+        "S=cargo; echo $C; $S test",
+    ] {
+        let proof = proof_of(command);
+        assert!(
+            proof.checks.contains(&(Check::Tests, Outcome::Passed)),
+            "{command}"
+        );
+    }
+}
+
+fn proof_of(command: &str) -> Proof {
+    Proof::of(&transcript(vec![edit("a.rs"), run(command, OK)]))
+}
+
 #[test]
 fn an_assignment_after_one_that_may_fail_is_not_certain() {
     assert_ne!(

@@ -61,9 +61,30 @@ struct Variable {
 #[derive(Default)]
 pub(super) struct Variables(HashMap<String, Variable>);
 
+/// The top-level commands of `script`, `parts`, with the variables that are
+/// certain filled in. A command one names may set another, as `$C` does after
+/// `C=source`, so what they became is read once more before it is trusted.
+pub(super) fn filled(script: &str, parts: Vec<Part>) -> Vec<Part> {
+    let variables = Variables::of(script, &parts);
+    if variables.0.is_empty() {
+        return parts;
+    }
+    let filled: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .map(|(at, part)| variables.fill(part, at))
+        .collect();
+    if variables.hold_in(&filled) {
+        filled
+    } else {
+        parts
+    }
+}
+
 impl Variables {
-    /// The certain ones of `script`, whose top-level commands are `parts`.
-    pub(super) fn of(script: &str, parts: &[Part]) -> Self {
+    /// The certain ones of `script`, whose top-level commands are `parts`, as
+    /// far as they can be told before any is filled in.
+    fn of(script: &str, parts: &[Part]) -> Self {
         if script.len() > MAX_SCRIPT || parts.iter().any(evaluates) {
             return Self::default();
         }
@@ -97,12 +118,24 @@ impl Variables {
         Self(found)
     }
 
-    /// `part`, the `at`th, with the variables given before it filled in.
-    pub(super) fn fill(&self, part: &Part, at: usize) -> Part {
-        let mut part = part.clone();
-        if !self.0.is_empty() {
-            self.fill_in(&mut part, at);
+    /// Whether nothing in `filled` may give one of these another value.
+    fn hold_in(&self, filled: &[Part]) -> bool {
+        if filled.iter().any(|part| evaluates(part) || hides(part)) {
+            return false;
         }
+        let mut touched = HashMap::new();
+        for part in filled {
+            touch(part, &mut touched);
+        }
+        self.0
+            .keys()
+            .all(|name| touched.get(name.as_str()) == Some(&1))
+    }
+
+    /// `part`, the `at`th, with the variables given before it filled in.
+    fn fill(&self, part: &Part, at: usize) -> Part {
+        let mut part = part.clone();
+        self.fill_in(&mut part, at);
         part
     }
 
@@ -264,6 +297,22 @@ fn evaluates(part: &Part) -> bool {
                 || word.starts_with("-v") && word.contains('$')
         }
     }) || part.inner.iter().any(evaluates)
+}
+
+/// Whether the command `part` runs is one a variable or another command names,
+/// and so may be `source`. A path is not: it runs a program of its own.
+fn hides(part: &Part) -> bool {
+    let words = words(part);
+    words.iter().enumerate().any(|(at, word)| {
+        let runs = at == 0
+            || KEYWORDS.contains(&words[at - 1])
+            || assigns(words[at - 1])
+            // A pattern of `case`.
+            || words[at - 1].ends_with(')');
+        let path = word.find('/') < word.find(['$', '`']) && word.contains('/')
+            || word.rfind('/') > word.rfind('}');
+        runs && !assigns(word) && word.contains(['$', '`']) && !path
+    }) || part.inner.iter().any(hides)
 }
 
 /// Whether what follows `part` may be in a block or a function's body.

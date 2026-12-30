@@ -7,8 +7,7 @@
 use super::{
     Check, is_prose,
     shell::{self, Part, Then, Write},
-    task,
-    variables::Variables,
+    task, variables,
 };
 
 /// Words of the shell's own grammar, and its built-in commands, that a
@@ -52,12 +51,10 @@ pub(super) struct Found {
 pub(super) fn steps(script: &str, cut: bool) -> Vec<Step> {
     let inner = shell::wrapped(script);
     let script = inner.as_deref().unwrap_or(script);
-    let parts = shell::split(script);
+    let parts = variables::filled(script, shell::split(script));
     let pipefail = parts.first().is_some_and(sets_pipefail);
-    let variables = Variables::of(script, &parts);
     let mut steps = Vec::new();
     for (index, part) in parts.iter().enumerate() {
-        let part = &variables.fill(part, index);
         for inner in &part.inner {
             steps.extend(changes(inner));
         }
