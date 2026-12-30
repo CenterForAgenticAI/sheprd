@@ -728,6 +728,12 @@ fn install(
     {
         pane.expanded.extend([EntryId(1), updates::RUN]);
     }
+    // The running turn's list of calls, which starts collapsed, open.
+    if options.case == "tool-pane"
+        && let Some(pane) = view.chats.pane_mut(PANE)
+    {
+        pane.tool_pane.live_open = true;
+    }
     if options.case == "continued-open"
         && let Some(pane) = view.chats.pane_mut(PANE)
     {
