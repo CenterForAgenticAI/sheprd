@@ -7,6 +7,8 @@ use std::rc::Rc;
 
 pub(crate) const RADIUS: Pixels = px(7.);
 pub(crate) const CARD_RADIUS: Pixels = px(10.);
+/// For commands. Every Mac has it.
+pub(crate) const MONO: &str = "Menlo";
 
 /// Colors by meaning. Orange is the person, blue an agent, amber an agent that
 /// needs the person; nothing else uses them.

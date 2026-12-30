@@ -35,6 +35,16 @@ To show people where a client works, add its project and worktree with
 `owner.with_context(Some(OwnerContext::new("forecast", Some("week-view".into()))?))`.
 These are names, never paths, and grant nothing.
 
+## Agent log
+
+`log_write` keeps what an agent is about to run, on any computer, and returns
+the entry once it is on disk. `log_finish` adds how it went, once, and only for
+the owner that wrote it. `log_read` lists the entries, newest first. The broker
+runs and checks none of it. Show people whose words these are.
+
+`log_connect` and `log_disconnect` decide which other computers may write to it
+over SSH, and are for people only.
+
 ## For people only
 
 `create_linux` and `create_macos` make a machine from nothing, and

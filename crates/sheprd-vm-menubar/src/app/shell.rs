@@ -3,12 +3,13 @@
 
 use super::{
     ExitExpanded,
+    agent_log_page::LogPage,
     machine_page::LiveScreen,
     screens::{HasScreens, Screens},
     settings_page::Pane,
     sheets::Sheet,
     theme::Palette,
-    widgets::{Weight, button, icon, icon_button, state_dot},
+    widgets::{Weight, button, icon_button},
     windows,
 };
 use chrono::Local;
@@ -18,10 +19,11 @@ use gpui::{
 };
 use sheprd_machine_broker_client::protocol::History;
 use sheprd_vm_menubar::{
+    agent_log::Shown,
     clock::{Clock, now_ms},
     controller::{MenuController, Ticket},
-    model::{BrokerSnapshot, MenuAction, install},
-    overview::{self, Driving, MachineView, timeline::GroupBy},
+    model::{BrokerSnapshot, MenuAction},
+    overview::{self, MachineView, timeline::GroupBy},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -60,6 +62,8 @@ pub(crate) enum Page {
     Images,
     Agents,
     Activity,
+    /// What agents say they ran.
+    AgentLog,
     /// A window of its own.
     Settings(Pane),
     /// The panel under the menu bar item.
@@ -71,6 +75,7 @@ pub(crate) enum Page {
 pub(crate) struct Data {
     pub(crate) snapshot: BrokerSnapshot,
     pub(crate) history: Option<Arc<History>>,
+    pub(crate) agent_log: Option<Arc<Shown>>,
     pub(crate) now_ms: u64,
 }
 
@@ -80,7 +85,7 @@ pub(crate) struct Pending {
     pub(crate) label: &'static str,
     ticket: Ticket,
     /// The machine to open once it exists.
-    makes: Option<String>,
+    pub(super) makes: Option<String>,
 }
 
 /// A live screen's status line and size.
@@ -110,13 +115,14 @@ pub(crate) struct AppView {
     pub(crate) group_by: GroupBy,
     /// The timeline bar whose details show.
     pub(crate) selected_bar: Option<i64>,
+    pub(crate) log: LogPage,
     pub(crate) screens: Screens,
     /// The open machine page's screen.
     pub(crate) live: Option<LiveScreen>,
     /// What the page last drew of it, to draw again when it changes.
     live_shown: Option<LiveShown>,
     /// By machine, or empty for actions about all of them.
-    pending: HashMap<String, Pending>,
+    pub(super) pending: HashMap<String, Pending>,
     toast: Option<Toast>,
     /// What is open over the page.
     pub(crate) sheet: Option<Sheet>,
@@ -158,6 +164,7 @@ impl AppView {
         let data = Data {
             snapshot: controller.snapshot(),
             history: controller.history(),
+            agent_log: controller.agent_log(),
             now_ms: now_ms(),
         };
         let mut view = Self::with_data(data, clock, cx);
@@ -192,6 +199,7 @@ impl AppView {
             capture_task: None,
             group_by: GroupBy::default(),
             selected_bar: None,
+            log: LogPage::default(),
             screens: Screens::default(),
             live: None,
             live_shown: None,
@@ -234,6 +242,7 @@ impl AppView {
             self.data.history = history;
             cx.notify();
         }
+        self.follow_log(&controller, cx);
         let now = now_ms();
         if now.abs_diff(self.data.now_ms) >= NOW_STEP_MS {
             self.data.now_ms = now;
@@ -480,235 +489,6 @@ impl AppView {
         )
     }
 
-    fn sidebar(&self, colors: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let heading = |title: &'static str| {
-            div()
-                .px(px(8.))
-                .pt(px(14.))
-                .pb(px(4.))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colors.faint)
-                .child(title)
-        };
-        let machines = overview::machines(&self.data.snapshot);
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(226.))
-            .h_full()
-            .bg(colors.side)
-            .border_r_1()
-            .border_color(colors.line)
-            .child(title_strip("sidebar-title"))
-            .child(
-                div()
-                    .id("sidebar")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(9.))
-                    .child(
-                        self.nav_row("nav-overview", Page::Overview, colors, cx)
-                            .child(icon("icons/computer.svg", colors.sub))
-                            .child("Overview"),
-                    )
-                    .child(heading("Machines"))
-                    .children(
-                        machines
-                            .iter()
-                            .map(|machine| self.machine_row(machine, colors, cx)),
-                    )
-                    .children(self.making(&machines, colors))
-                    .when(machines.is_empty(), |list| {
-                        list.child(div().px(px(8.)).py(px(6.)).text_color(colors.faint).child(
-                            if self.data.snapshot.connected {
-                                "None yet"
-                            } else {
-                                "Not connected"
-                            },
-                        ))
-                    })
-                    .child(
-                        self.row("nav-new", false, colors)
-                            .text_color(colors.sub)
-                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                                view.ask_new_machine(None, window, cx);
-                            }))
-                            .child(icon("icons/plus.svg", colors.sub))
-                            .child("New machine"),
-                    )
-                    .child(heading("Manage"))
-                    .children(
-                        [
-                            ("nav-images", Page::Images, "icons/library.svg", "Images"),
-                            ("nav-agents", Page::Agents, "icons/plug.svg", "Agents"),
-                            (
-                                "nav-activity",
-                                Page::Activity,
-                                "icons/pulse.svg",
-                                "Activity",
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(id, page, path, label)| {
-                            self.nav_row(id, page, colors, cx)
-                                .child(icon(path, colors.sub))
-                                .child(label)
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pl(px(16.))
-                    .pr(px(10.))
-                    .py(px(8.))
-                    .border_t_1()
-                    .border_color(colors.line)
-                    .text_size(px(12.))
-                    .text_color(colors.sub)
-                    .child(overview::slots_label(&self.data.snapshot))
-                    .child(
-                        icon_button(
-                            "settings",
-                            "icons/settings.svg",
-                            "Settings",
-                            Weight::Plain,
-                            colors,
-                        )
-                        .on_click(cx.listener(
-                            |_, _: &ClickEvent, _, cx| {
-                                cx.defer(windows::open_settings);
-                            },
-                        )),
-                    ),
-            )
-    }
-
-    pub(crate) fn nav_row(
-        &self,
-        id: impl Into<SharedString>,
-        page: Page,
-        colors: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        self.row(id, self.page == page, colors)
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| view.open(page.clone(), cx)))
-    }
-
-    /// Machines on their way, which the broker does not list yet.
-    fn making(&self, machines: &[MachineView], colors: &Palette) -> Vec<Div> {
-        let known = |name: &str| machines.iter().any(|machine| machine.name == name);
-        let mut coming: Vec<(String, String)> = self
-            .pending
-            .values()
-            .filter_map(|pending| Some((pending.makes.clone()?, pending.label.to_owned())))
-            .collect();
-        if let Some(install) = self.data.snapshot.install.as_ref().filter(|i| i.running()) {
-            let label = match install::share(install) {
-                Some(share) if install.percent.is_some() => {
-                    format!("Installing, {:.0}%", share * 100.)
-                }
-                Some(share) => format!("Downloading, {:.0}%", share * 100.),
-                None => "Installing…".to_owned(),
-            };
-            coming.push((install.machine.clone(), label));
-        }
-        coming.sort();
-        coming
-            .into_iter()
-            .filter(|(name, _)| !known(name))
-            .map(|(name, label)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .px(px(9.))
-                    .py(px(7.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(colors.need),
-                    )
-                    .child(
-                        div().min_w_0().child(div().truncate().child(name)).child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.))
-                                .text_color(colors.sub)
-                                .child(label),
-                        ),
-                    )
-            })
-            .collect()
-    }
-
-    fn row(&self, id: impl Into<SharedString>, on: bool, colors: &Palette) -> Stateful<Div> {
-        let (hover, ring) = (colors.hover, colors.agent);
-        div()
-            .id(id.into())
-            .role(Role::Button)
-            .aria_selected(on)
-            .tab_index(0)
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(super::theme::RADIUS)
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |style| style.border_color(ring))
-            .cursor_pointer()
-            .when(on, |row| row.bg(colors.selected))
-            .when(!on, |row| row.hover(move |style| style.bg(hover)))
-    }
-
-    fn machine_row(
-        &self,
-        machine: &MachineView,
-        colors: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let place = machine.who.as_ref().and_then(|who| who.place_label());
-        let mark = machine.who.as_ref().map(|who| {
-            let path = if who.kind == Driving::NeedsYou {
-                "icons/hand.svg"
-            } else {
-                who.icon
-            };
-            icon(path, colors.driving(who.kind).0)
-        });
-        self.nav_row(
-            format!("nav-machine-{}", machine.name),
-            Page::Machine(machine.name.clone()),
-            colors,
-            cx,
-        )
-        .aria_label(format!("{}, {}", machine.name, machine.who_label()))
-        .child(state_dot(machine, colors))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().child(machine.name.clone()))
-                .children(place.map(|place| {
-                    div()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(colors.sub)
-                        .child(place)
-                })),
-        )
-        .children(mark)
-    }
-
     fn main_window(
         &mut self,
         page: Page,
@@ -724,8 +504,9 @@ impl AppView {
         let content = match page {
             Page::Machine(name) => self.machine_page(&name, colors, cx),
             Page::Images => self.images_page(colors, cx),
-            Page::Agents => self.agents_list(colors, cx).into_any_element(),
+            Page::Agents => self.agents_page(colors, cx).into_any_element(),
             Page::Activity => self.activity(None, 200, colors).into_any_element(),
+            Page::AgentLog => self.agent_log_page(colors, cx),
             Page::Overview | Page::Settings(_) | Page::Panel => self.overview_page(colors, cx),
         };
         div()
@@ -766,6 +547,7 @@ impl AppView {
             Page::Images => "Images".to_owned(),
             Page::Agents => "Agents".to_owned(),
             Page::Activity => "Activity".to_owned(),
+            Page::AgentLog => "Agent log".to_owned(),
             Page::Settings(_) | Page::Panel => String::new(),
         };
         let machine = match &self.page {
@@ -776,7 +558,11 @@ impl AppView {
             Page::Overview => vec![self.new_button(colors, cx), self.kill_button(colors, cx)],
             Page::Images => vec![self.new_button(colors, cx)],
             Page::Agents => vec![self.kill_button(colors, cx)],
-            Page::Machine(_) | Page::Activity | Page::Settings(_) | Page::Panel => Vec::new(),
+            Page::Machine(_)
+            | Page::Activity
+            | Page::AgentLog
+            | Page::Settings(_)
+            | Page::Panel => Vec::new(),
         };
         title_strip("page-title")
             .px(px(20.))
@@ -797,6 +583,9 @@ impl AppView {
                     .collect::<Vec<_>>()
             }))
             .children(buttons)
+            .when(self.page == Page::AgentLog, |strip| {
+                strip.children(self.log_header(colors, cx))
+            })
     }
 
     fn new_button(&self, colors: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -953,6 +742,9 @@ impl Render for AppView {
         // Apply any native fullscreen transition before laying out this frame,
         // without calling `cx.notify()` from inside `render`.
         self.sync_fullscreen(window);
+        if self.page == Page::AgentLog {
+            self.ready_log_search(window, cx);
+        }
         let colors = self.dark.map_or_else(|| Palette::of(window), Palette::new);
         let panel = self.is_panel();
         let content = match self.page.clone() {

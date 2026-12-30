@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod agent_log;
 mod manage;
 
 use super::{ControllerConfig, MenuController};

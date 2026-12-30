@@ -6,6 +6,7 @@
 //! permissions on the host Mac.
 
 pub mod activity;
+pub mod agent_log;
 pub mod agents;
 pub mod capture;
 pub mod clock;

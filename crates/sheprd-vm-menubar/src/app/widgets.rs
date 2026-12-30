@@ -1,6 +1,6 @@
 //! Small pieces every page is made of.
 
-use super::theme::{Palette, RADIUS};
+use super::theme::{CARD_RADIUS, MONO, Palette, RADIUS};
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Hsla, IntoElement, Role, SharedString, Stateful,
     Svg, Window, div, prelude::*, px, svg,
@@ -215,6 +215,39 @@ pub(crate) fn section(title: impl Into<SharedString>) -> Div {
         .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.into())
+}
+
+/// A prompt to paste into an agent, in full, so that the person sees what they
+/// hand over. `buttons` copy it, or lead elsewhere.
+pub(crate) fn prompt_card(prompt: String, buttons: Vec<Stateful<Div>>, colors: &Palette) -> Div {
+    div()
+        .w_full()
+        .overflow_hidden()
+        .rounded(CARD_RADIUS)
+        .border_1()
+        .border_color(colors.line)
+        .bg(colors.card)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(9.))
+                .border_b_1()
+                .border_color(colors.line)
+                .child(section("Setup prompt").flex_1())
+                .children(buttons),
+        )
+        .child(
+            div()
+                .px(px(14.))
+                .py(px(12.))
+                .font_family(MONO)
+                .text_size(px(11.))
+                .line_height(px(17.))
+                .child(prompt),
+        )
 }
 
 /// A few choices side by side, one of them chosen.

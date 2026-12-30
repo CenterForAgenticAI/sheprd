@@ -318,13 +318,15 @@ pub(crate) fn quit(cx: &mut App) {
 }
 
 pub(crate) fn window_closed(id: WindowId, cx: &mut App) {
-    let windows = &mut cx.global_mut::<Running>().windows;
+    let running = cx.global_mut::<Running>();
+    let windows = &mut running.windows;
     let closed = |open: &Option<Open>| {
         open.as_ref()
             .is_some_and(|open| open.window.window_id() == id)
     };
     if closed(&windows.main) {
         windows.main = None;
+        running.controller.watch_log(None);
     }
     if closed(&windows.settings) {
         windows.settings = None;

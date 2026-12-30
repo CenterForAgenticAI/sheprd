@@ -383,13 +383,13 @@ pub(super) fn catalog() -> Vec<Tool> {
 }
 
 #[derive(Clone, Copy)]
-enum Effect {
+pub(super) enum Effect {
     Read,
     Write,
     Destructive,
 }
 
-fn tool(
+pub(super) fn tool(
     name: &'static str,
     title: &'static str,
     description: &'static str,
@@ -436,11 +436,11 @@ fn name_prop(description: &'static str) -> Value {
 }
 
 /// A name shown to the person, as long as the broker's owner fields allow.
-fn label_prop(description: &'static str) -> Value {
+pub(super) fn label_prop(description: &'static str) -> Value {
     str_prop(description, MAX_OWNER_BYTES)
 }
 
-fn str_prop(description: &'static str, max_len: usize) -> Value {
+pub(super) fn str_prop(description: &'static str, max_len: usize) -> Value {
     json!({
         "type": "string",
         "maxLength": max_len,
@@ -448,7 +448,7 @@ fn str_prop(description: &'static str, max_len: usize) -> Value {
     })
 }
 
-fn int_prop(description: &'static str, min: u64, max: u64) -> Value {
+pub(super) fn int_prop(description: &'static str, min: u64, max: u64) -> Value {
     json!({
         "type": "integer",
         "minimum": min,

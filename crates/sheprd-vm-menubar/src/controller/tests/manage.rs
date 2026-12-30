@@ -271,8 +271,15 @@ fn an_agent_is_connected_by_name_and_loses_its_key_alone() {
     let bench = Bench::new();
     bench.run(MenuAction::ConnectAgent("Codex".into()));
     let setup = bench.controller.take_clipboard().unwrap();
-    assert!(setup.contains("Bearer shvm_"));
-    bench.run(MenuAction::ConnectAgent("Cursor".into()));
+    assert!(setup.contains("Bearer shvm_") && setup.contains("vm_list"));
+    bench.run(MenuAction::ConnectApp("Cursor".into()));
+    let settings = bench.controller.take_clipboard().unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    assert_eq!(settings["mcpServers"]["sheprd-vm"]["type"], "http");
+    bench.run(MenuAction::CopySetupPrompt);
+    let prompt = bench.controller.take_clipboard().unwrap();
+    assert_eq!(prompt, bench.controller.snapshot().setup_prompt());
+    assert!(!prompt.contains("Bearer"), "it needs no key");
 
     let tokens = bench.controller.snapshot().tokens;
     let codex = tokens.iter().find(|token| token.label == "Codex").unwrap();

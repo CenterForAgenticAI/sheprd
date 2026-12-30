@@ -1,6 +1,8 @@
 //! The app: its windows, drawn with GPUI, beside the item in the menu bar.
 
 pub(crate) mod activity_page;
+pub(crate) mod agent_log_page;
+pub(crate) mod agent_log_setup;
 pub(crate) mod agents_page;
 pub(crate) mod alerts;
 pub(crate) mod assets;
@@ -13,6 +15,7 @@ pub(crate) mod screens;
 pub(crate) mod settings_page;
 pub(crate) mod sheets;
 pub(crate) mod shell;
+pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub(crate) mod widgets;
 pub(crate) mod windows;

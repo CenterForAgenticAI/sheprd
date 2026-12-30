@@ -3,6 +3,7 @@
 
 use super::{
     CloseSheet, SubmitSheet,
+    agent_log_setup::Place,
     shell::AppView,
     theme::{CARD_RADIUS, Palette},
     widgets::{Weight, button, icon, segments},
@@ -22,7 +23,7 @@ use sheprd_vm_menubar::{
 
 /// A text field that belongs to a sheet.
 pub(crate) struct Field {
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     _events: Subscription,
 }
 
@@ -76,6 +77,11 @@ pub(crate) enum Sheet {
         agent: Agent,
         name: Field,
     },
+    /// The prompt that lets an agent write to the agent log.
+    LogSetup {
+        place: Place,
+        host: Field,
+    },
     Confirm {
         title: String,
         body: String,
@@ -93,13 +99,14 @@ impl Sheet {
         match self {
             Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
+            Self::LogSetup { place, host } => (*place == Place::Elsewhere).then_some(host),
             Self::Confirm { .. } | Self::Quit { .. } => None,
         }
     }
 }
 
 impl AppView {
-    fn field_with(value: String, window: &mut Window, cx: &mut Context<Self>) -> Field {
+    pub(super) fn field_with(value: String, window: &mut Window, cx: &mut Context<Self>) -> Field {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         let events = cx.subscribe_in(&input, window, |view, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => view.submit_sheet(window, cx),
@@ -112,7 +119,7 @@ impl AppView {
         }
     }
 
-    fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         match sheet.field() {
             Some(field) => field.input.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -429,6 +436,7 @@ impl AppView {
                 .iter()
                 .find(|(known, _)| known == agent)
                 .map(|(_, name)| MenuAction::ConnectAgent((*name).to_owned())),
+            Sheet::LogSetup { place, .. } => self.log_setup_action(*place, typed),
             Sheet::Confirm { action, .. } => Some(action.clone()),
             Sheet::Quit { .. } => Some(MenuAction::QuitWith { suspend: true }),
         }
@@ -452,10 +460,16 @@ impl AppView {
             Sheet::New { .. } => ("New machine".to_owned(), "Create", Weight::Primary, true),
             Sheet::Name { title, button, .. } => (title.clone(), *button, Weight::Primary, false),
             Sheet::Connect { .. } => (
-                "Connect an agent".to_owned(),
-                "Copy setup",
+                "Connect with a key".to_owned(),
+                "Copy prompt",
                 Weight::Primary,
                 false,
+            ),
+            Sheet::LogSetup { .. } => (
+                "Set up an agent".to_owned(),
+                "Copy prompt",
+                Weight::Primary,
+                true,
             ),
             Sheet::Confirm { title, button, .. } => (title.clone(), *button, Weight::Danger, false),
             Sheet::Quit { .. } => (
@@ -476,6 +490,7 @@ impl AppView {
                 self.name_field("Name", name, Some(*taken), colors, cx),
             ],
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
+            Sheet::LogSetup { place, host } => self.log_setup_form(*place, host, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
             Sheet::Quit { machines } => {
                 vec![words(names::running(machines), colors).into_any_element()]
@@ -533,6 +548,28 @@ impl AppView {
                                 |view, _: &ClickEvent, window, cx| {
                                     view.close_sheet(window, cx);
                                     view.act(MenuAction::QuitWith { suspend: false }, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .when(ready && matches!(sheet, Sheet::Connect { .. }), |buttons| {
+                        buttons.child(
+                            button(
+                                "sheet-settings",
+                                None,
+                                "Copy settings only",
+                                Weight::Plain,
+                                true,
+                                colors,
+                            )
+                            .on_click(cx.listener(
+                                |view, _: &ClickEvent, window, cx| {
+                                    if let Some(MenuAction::ConnectAgent(name)) =
+                                        view.sheet_action(cx)
+                                    {
+                                        view.close_sheet(window, cx);
+                                        view.act(MenuAction::ConnectApp(name), cx);
+                                    }
                                 },
                             )),
                         )
@@ -727,7 +764,7 @@ impl AppView {
         let view = cx.entity().downgrade();
         let mut form = vec![
             words(
-                "This makes a key for one agent and copies its setup. Paste that into the agent’s MCP settings. The key is shown only this once.",
+                "This makes a key for one agent, which you can revoke, and copies a prompt with it. Paste that into the agent and it sets itself up. For an app that cannot, copy the settings and paste them yourself. The key is copied only this once.",
                 colors,
             )
             .into_any_element(),
@@ -854,6 +891,6 @@ impl AppView {
     }
 }
 
-fn words(text: impl Into<SharedString>, colors: &Palette) -> Div {
+pub(super) fn words(text: impl Into<SharedString>, colors: &Palette) -> Div {
     div().text_color(colors.sub).child(text.into())
 }

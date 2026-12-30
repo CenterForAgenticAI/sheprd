@@ -358,7 +358,7 @@ impl AppView {
             let detail = match &snapshot.mcp_http_url {
                 Some(url) if snapshot.prefs.connections => url.clone(),
                 _ if snapshot.prefs.connections => "Opening…".to_owned(),
-                _ => "Agents with a key cannot connect. Those set up for one app still can."
+                _ => "Agents with a key cannot connect. Those set up without one still can."
                     .to_owned(),
             };
             self.switch_row(

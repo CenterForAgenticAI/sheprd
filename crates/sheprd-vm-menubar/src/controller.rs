@@ -2,17 +2,20 @@
 //! Streamable HTTP MCP endpoint, bearer token store, human takeover leases,
 //! and periodic state polling — completely off the UI thread.
 
+mod agent_log;
 mod machine_ops;
 mod worker;
 
 use crate::{
+    agent_log::Shown,
     model::{BrokerSnapshot, MenuAction},
     prefs::LoginItem,
     viewer::HumanLeases,
 };
+use agent_log::Watch;
 pub(crate) use machine_ops::HUMAN_LEASE_TTL_SECONDS;
 use sheprd_machine_broker::{Backend, HostBackend};
-use sheprd_machine_broker_client::protocol::History;
+use sheprd_machine_broker_client::protocol::{History, LogLevel};
 use std::{
     net::SocketAddr,
     path::PathBuf,
@@ -57,6 +60,8 @@ struct SharedState {
     finishing: bool,
     /// Today's turns and events, read only while a window shows them.
     history: Option<Arc<History>>,
+    /// What agents logged, read only while the page shows it.
+    agent_log: Option<Arc<Shown>>,
     /// The last tickets that finished, so buttons know when to settle.
     finished: Finished,
     /// What the last finished action had to say.
@@ -115,6 +120,7 @@ pub struct MenuController {
     tickets: AtomicU64,
     /// Whether a window shows history, which is not read otherwise.
     watching_history: Arc<AtomicBool>,
+    watching_log: Arc<Watch>,
     worker_done: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     leases: HumanLeases,
@@ -149,6 +155,8 @@ impl MenuController {
         let worker_done = Arc::new(AtomicBool::new(false));
         let watching_history = Arc::new(AtomicBool::new(false));
         let worker_watching = Arc::clone(&watching_history);
+        let watching_log = Arc::new(Watch::default());
+        let worker_watching_log = Arc::clone(&watching_log);
         let results = tx.clone();
         let worker_shared = Arc::clone(&shared);
         let worker_flag = Arc::clone(&worker_done);
@@ -161,6 +169,7 @@ impl MenuController {
                         worker_leases,
                         Box::new(make_backend),
                         worker_watching,
+                        worker_watching_log,
                         results,
                     ),
                     &worker_shared,
@@ -177,6 +186,7 @@ impl MenuController {
             tx,
             tickets: AtomicU64::default(),
             watching_history,
+            watching_log,
             worker_done,
             worker,
             leases,
@@ -240,6 +250,20 @@ impl MenuController {
     /// Reads history with each refresh while a window shows it.
     pub fn watch_history(&self, watching: bool) {
         if self.watching_history.swap(watching, Ordering::Relaxed) != watching && watching {
+            let _ = self.tx.send(Message::Refresh);
+        }
+    }
+
+    /// What agents logged, once [`Self::watch_log`] is on.
+    pub fn agent_log(&self) -> Option<Arc<Shown>> {
+        lock(&self.shared).agent_log.clone()
+    }
+
+    /// Reads the agent log with each refresh while a page shows it. `shown` is
+    /// the least level that page lists, so that notes never crowd out what
+    /// was destructive.
+    pub fn watch_log(&self, shown: Option<Option<LogLevel>>) {
+        if self.watching_log.set(shown) {
             let _ = self.tx.send(Message::Refresh);
         }
     }

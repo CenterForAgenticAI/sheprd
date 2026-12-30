@@ -32,6 +32,7 @@ fn sample_data(state: MachineState) -> Data {
     Data {
         snapshot,
         history: None,
+        agent_log: None,
         now_ms: 0,
     }
 }
