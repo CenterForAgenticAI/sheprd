@@ -73,6 +73,24 @@ fn uses(cx: &mut VisualTestContext) -> u64 {
     cx.update(|_, cx| Store::current(cx).shortcuts[0].uses)
 }
 
+/// Let discovery settle, then give the shortcut a host with Claude installed
+/// so that only the availability of the chat helper varies between tests.
+fn claude_host(
+    view: &gpui::Entity<crate::SheprdWindow>,
+    program: ChatProgram,
+    cx: &mut VisualTestContext,
+) {
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        let id = &view.endpoints[view.selected_endpoint].id;
+        view.chats
+            .agents
+            .record(id, vec![Agent::Claude, Agent::Codex]);
+        view.chats.program_briefs = matches!(program, ChatProgram::Found(_));
+        view.chats.program = program;
+    });
+}
+
 #[gpui::test]
 fn a_command_shortcut_runs_without_a_prompt_and_keeps_the_draft(cx: &mut TestAppContext) {
     hold(cx, "$ just test");
@@ -149,10 +167,8 @@ fn a_chat_shortcut_starts_its_agent_and_model_and_keeps_the_usual_one(cx: &mut T
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    // Set once the window's own look for the program has settled.
+    claude_host(&view, ChatProgram::Found("/opt/herdr-acp".into()), cx);
     view.update(cx, |view, _| {
-        view.chats.program = ChatProgram::Found("/opt/herdr-acp".into());
-        view.chats.program_briefs = true;
         view.chats.last_started = Some(Agent::Codex);
     });
     click(cx, "chat-shortcut-0");
@@ -188,9 +204,8 @@ fn a_chat_that_cannot_start_says_so(cx: &mut TestAppContext) {
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    // Set once the window's own look for the program has settled.
+    claude_host(&view, ChatProgram::Missing, cx);
     view.update(cx, |view, _| {
-        view.chats.program = ChatProgram::Missing;
         view.chats.last_started = None;
     });
     click(cx, "chat-shortcut-0");
@@ -238,13 +253,13 @@ fn a_suggested_chat_that_cannot_start_is_offered_again(cx: &mut TestAppContext) 
         let _stream = attach_with(&view, &program, offered, cx);
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-next-runs-0").is_some());
-        // Set once the window's own look for the program has settled.
-        cx.run_until_parked();
-        view.update(cx, |view, _| view.chats.program = ChatProgram::Missing);
+        claude_host(&view, ChatProgram::Missing, cx);
         click(cx, "chat-next-0");
         cx.run_until_parked();
         view.read_with(cx, |view, _| {
             assert_eq!(view.chats.program, ChatProgram::Missing, "{text}");
+            let flash = &view.flash.as_ref().unwrap().0;
+            assert!(flash.text.contains("sheprd-acp"), "{text} — {}", flash.text);
             assert!(!view.chat_starting(), "{text}");
         });
         poll(&view, &program, cx);
@@ -275,11 +290,9 @@ fn a_chat_does_not_start_elsewhere_once_its_pane_closed(cx: &mut TestAppContext)
     let _stream = attach_with(&view, &program, idle(true), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    cx.run_until_parked();
+    claude_host(&view, ChatProgram::Found("/opt/herdr-acp".into()), cx);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.chats.program = ChatProgram::Found("/opt/herdr-acp".into());
-            view.chats.program_briefs = true;
             view.pick_running_shortcut("w1:p1", "run", "Go", REVIEW, window, cx);
             // Closed while its prompt is written, with a workspace in front.
             let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
