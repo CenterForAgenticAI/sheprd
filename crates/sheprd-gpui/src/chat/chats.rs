@@ -181,6 +181,8 @@ pub(crate) struct ChatPane {
     /// the composer changes, since typing does not redraw the window.
     pub(crate) send: SendButton,
     pub(crate) session: Session,
+    /// What the chat's space is called, told with each prompt.
+    pub(crate) space: Option<sheprd_chat_protocol::Space>,
     /// Whether the transcript changed while the chat was off screen, so its
     /// list and prepared text catch up once it shows.
     view_stale: bool,
@@ -360,6 +362,7 @@ impl ChatPane {
             selection: Default::default(),
             send: SendButton::Off,
             session: Session::default(),
+            space: None,
             view_stale: false,
             shortcuts: Default::default(),
             drafts_menu: Default::default(),
@@ -433,6 +436,7 @@ impl ChatPane {
     /// waits for its acknowledgement either way, so a command sent while
     /// reconnecting goes out with the next connection.
     pub(crate) fn send(&mut self, command: Command) -> Result<sheprd_chat_protocol::CommandId> {
+        let command = self.with_space(command);
         let message = self.session.submit(command)?;
         let ClientMessage::Command { id, .. } = &message else {
             return Err(Error::NotAttached);

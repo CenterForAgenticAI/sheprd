@@ -310,6 +310,10 @@ impl Projection {
     }
 
     fn message(&mut self, id: EntryId, role: Role, text: String) {
+        let text = match role {
+            Role::Agent => crate::pictures::stream::without_titles(text),
+            Role::User | Role::Thought => text,
+        };
         if text.is_empty() {
             return;
         }

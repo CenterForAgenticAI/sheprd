@@ -47,6 +47,7 @@ mod prompts;
 mod recall;
 mod sharing;
 mod shortcuts;
+mod space;
 mod starts;
 mod template;
 
@@ -224,6 +225,8 @@ pub(crate) struct Context {
     /// Whether guests read the chat now, and if so whether they see its
     /// tool calls.
     shared: Option<bool>,
+    /// The name of the chat's space, which the agent may give.
+    space: space::Naming,
 }
 
 impl Context {
@@ -261,6 +264,7 @@ impl Context {
             rail_tabs: None,
             signing: false,
             shared: None,
+            space: space::Naming::default(),
         }
     }
 
@@ -302,6 +306,23 @@ impl Context {
     pub(crate) fn with_signing(mut self, signing: bool) -> Self {
         self.signing = signing;
         self
+    }
+
+    /// Asks the agent to name the space of a chat in a linked worktree.
+    pub(crate) fn with_space(mut self, cwd: &Path) -> Self {
+        self.space.worktree = sheprd_memory::Checkout::read(cwd)
+            .is_some_and(|checkout| checkout.git_dir != checkout.common_dir);
+        self
+    }
+
+    /// The title the agent last gave the space.
+    pub(crate) fn titled(&mut self, given: Option<sheprd_chat_protocol::SpaceTitle>) {
+        self.space.given = given;
+    }
+
+    /// The title the agent was last asked to replace, if the space had one.
+    pub(crate) fn replaced_title(&self) -> Option<String> {
+        self.space.over.clone()
     }
 
     /// Tells the agent what it runs as, and that `sheprd chat new` starts
@@ -433,6 +454,14 @@ impl Context {
                 body.push_str(&self.part(Kind::Suggest, Some(origin.clone())));
                 body.push_str(&self.shortcuts(Some(origin)));
             }
+            if guest.is_none()
+                && let Some(ask) = self.space.ask(origin.as_ref())
+            {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(&note::escape(&ask));
+            }
             if body.is_empty() {
                 return None;
             }
@@ -441,6 +470,7 @@ impl Context {
         // A guest's prompt says nothing of where the person is.
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         let origin = origin.filter(|_| guest.is_none());
+        let typed = origin.is_some();
         // An older client cannot identify a phone. Clear a previous target
         // rather than letting its next message inherit another device's id.
         let origin = origin.or_else(|| {
@@ -526,6 +556,10 @@ impl Context {
         .filter(|_| guest.is_none())
         .map(note::escape)
         .filter(|text| self.told.rail_tabs.as_ref() != Some(text));
+        let space = guest
+            .is_none()
+            .then(|| self.space.ask(origin.as_ref().filter(|_| typed)))
+            .flatten();
         let moved = origin
             .as_ref()
             .filter(|origin| self.told.place != Some(Place::from((*origin).clone())));
@@ -537,6 +571,7 @@ impl Context {
             && find.is_none()
             && rail_tabs.is_none()
             && sharing.is_none()
+            && space.is_none()
             && origin.is_none()
             && guest.is_none()
         {
@@ -617,6 +652,10 @@ impl Context {
             body.push('\n');
             body.push_str(&self.part(Kind::Suggest, origin.clone()));
             body.push_str(&self.shortcuts(origin.as_ref()));
+        }
+        if let Some(space) = space {
+            body.push('\n');
+            body.push_str(&note::escape(&space));
         }
         let spoken = origin.as_ref().is_some_and(|origin| origin.spoken);
         if spoken {

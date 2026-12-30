@@ -1,9 +1,11 @@
 //! An agent's text as it streams, cut where a line is only a local picture,
 //! so the picture shows at that line as soon as it is written. Everything
 //! else passes through at once; only a line that may still turn out to be a
-//! picture waits for its end. Code fences and `:::` blocks stay whole.
+//! picture waits for its end. Code fences and `:::` blocks stay whole. The
+//! hidden line that names the chat's space (`::title`) is cut out alike.
 
 use crate::fence::Fence;
+use sheprd_chat_protocol::space;
 
 /// The longest line read as a picture, and the most kept of any line to
 /// tell whether it opens or closes a block.
@@ -13,6 +15,8 @@ const MAX_LINE: usize = 8 * 1024;
 pub(crate) enum Piece<P> {
     Text(String),
     Picture(P),
+    /// What a `::title` line says, which may be nothing.
+    Title(String),
 }
 
 #[derive(Debug, Default)]
@@ -24,8 +28,8 @@ pub(crate) struct Stream {
     held: String,
     /// The current line so far.
     line: String,
-    /// A picture was just cut out: the blank lines after it go too.
-    after_picture: bool,
+    /// A line was just cut out: the blank lines after it go too.
+    after_cut: bool,
 }
 
 impl Stream {
@@ -42,7 +46,7 @@ impl Stream {
             self.line.push_str(&part[..part.floor_char_boundary(room)]);
             self.held.push_str(part);
             let ended = part.ends_with('\n');
-            if self.may_be_picture() && !ended {
+            if self.may_be_cut() && !ended {
                 continue;
             }
             self.pass(&mut pieces, &mut show);
@@ -68,30 +72,38 @@ impl Stream {
         pieces
     }
 
-    /// Whether the current line, held whole, reads as a picture so far.
-    fn may_be_picture(&self) -> bool {
+    /// Whether the current line, held whole, reads as a picture or a title
+    /// so far.
+    fn may_be_cut(&self) -> bool {
         let start = self.line.trim_start();
         self.fence.is_none()
             && !self.block
             && self.line.len() < MAX_LINE
             && self.held.len() == self.line.len()
-            && (start.starts_with("![") || "![".starts_with(start))
+            && ["![", "::title"]
+                .iter()
+                .any(|open| start.starts_with(open) || open.starts_with(start))
     }
 
     fn pass<P>(&mut self, pieces: &mut Vec<Piece<P>>, show: &mut impl FnMut(&str) -> Option<P>) {
-        let candidate = self.may_be_picture();
+        let candidate = self.may_be_cut();
         let held = std::mem::take(&mut self.held);
         if candidate {
-            if self.after_picture && held.trim().is_empty() {
+            if self.after_cut && held.trim().is_empty() {
+                return;
+            }
+            if let Some(title) = space::title_line(&held) {
+                pieces.push(Piece::Title(title.to_owned()));
+                self.after_cut = true;
                 return;
             }
             if let Some(picture) = show(held.trim()) {
                 pieces.push(Piece::Picture(picture));
-                self.after_picture = true;
+                self.after_cut = true;
                 return;
             }
         }
-        self.after_picture = false;
+        self.after_cut = false;
         match pieces.last_mut() {
             Some(Piece::Text(text)) => text.push_str(&held),
             _ => pieces.push(Piece::Text(held)),
@@ -113,6 +125,25 @@ impl Stream {
             self.block = !rest.is_empty() && !rest.ends_with(":::");
         }
     }
+}
+
+/// A whole message without its `::title` lines, for one read from an
+/// agent's own log.
+pub(crate) fn without_titles(text: String) -> String {
+    if !text.contains("::title") {
+        return text;
+    }
+    let mut stream = Stream::default();
+    let none = |_: &str| None::<()>;
+    let mut pieces = stream.push(&text, none);
+    pieces.extend(stream.finish(none));
+    pieces
+        .into_iter()
+        .filter_map(|piece| match piece {
+            Piece::Text(text) => Some(text),
+            Piece::Picture(()) | Piece::Title(_) => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -137,6 +168,7 @@ mod tests {
             .map(|piece| match piece {
                 Piece::Text(text) => text,
                 Piece::Picture(line) => format!("<{line}>"),
+                Piece::Title(title) => format!("<title {title}>"),
             })
             .collect()
     }
@@ -159,6 +191,32 @@ mod tests {
             }
         }
         assert_eq!(joined, expected);
+    }
+
+    #[test]
+    fn a_title_line_is_cut_out_however_it_arrives() {
+        let whole = "::title Fix login\n\nLooking now.\n";
+        assert_eq!(cut(&[whole]), ["<title Fix login>", "Looking now.\n"]);
+        let chars: Vec<String> = whole.chars().map(String::from).collect();
+        let chars: Vec<&str> = chars.iter().map(String::as_str).collect();
+        assert_eq!(cut(&chars).concat(), "<title Fix login>Looking now.\n");
+        // The last line of a message needs no line end.
+        assert_eq!(
+            cut(&["Done.\n::ti", "tle Fix login"]),
+            ["Done.\n", "<title Fix login>"]
+        );
+        for text in ["```\n::title x\n```\n", "::titles x\n", "::next Go\n", "::"] {
+            assert_eq!(cut(&[text]).concat(), text);
+        }
+    }
+
+    #[test]
+    fn a_whole_message_loses_only_its_title() {
+        let text = "::title Fix login\n\nSee\n![A](a.png)\n```\n::title x\n```";
+        assert_eq!(
+            without_titles(text.to_owned()),
+            "See\n![A](a.png)\n```\n::title x\n```"
+        );
     }
 
     #[test]

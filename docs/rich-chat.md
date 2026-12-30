@@ -510,9 +510,10 @@ context. It is off by default.
   chat (no shell, no user configuration or MCP servers, falling back to Claude
   when it cannot answer), Claude otherwise. Nothing is sent to the ACP agent or
   its conversation.
-- A new worktree's space is named from its first prompt as it is sent. That
-  name stands in until the agent answers, so the space is still renamed then;
-  a name the person gives it, in any window, is never replaced.
+- A new worktree's space is named from its first prompt as it is sent, and
+  then by [its own agent](#space-titles). The first prompt's name stands in
+  until an agent answers, so the space is still renamed then; a name the
+  person gives it, in any window, is never replaced.
 - If the first round trip does not yet have enough context (for example, a brief
   greeting or setup message), the background agent replies `NONE` and Sheprd
   waits for the next completed round trip to try again, up to 3 attempts total.
@@ -1571,6 +1572,40 @@ suggestions rise in the list the agent hears next.
 - A finished turn's push replaces a shortcut suggestion with the
   shortcut's text from the daemon's copy, and drops it when the daemon holds
   no such shortcut or its text is longer than a suggestion may be.
+
+### Space titles
+
+In a worktree, the note sent with a prompt asks the agent to title the
+chat's space with a hidden line of its reply, 4 words at most:
+
+```markdown
+::title Fix login timeout
+```
+
+Once the space has a title, the note quotes it and asks for another only
+when the work has become so different that the title would mislead. This
+works with `[chat] auto_rename_spaces` on or off and starts no other agent.
+
+- `sheprd-acp` cuts the line out as the reply streams
+  (`pictures::stream`), so no client is ever sent it. It reads like a
+  `::next` line, outside code fences and `:::` blocks. Reading an agent's
+  own log cuts it too.
+- The title is kept in the chat's thread (`Thread::space_title`), with the
+  title the agent was asked to replace. It outlives restarts and switches of
+  agents.
+- The desktop app renames the space (`naming/agent_title.rs`), and only a
+  linked worktree's. It replaces a name made up for the worktree, taken from
+  the first prompt, or given by an agent, and only the title the agent was
+  asked to replace.
+- A name the person gave, before or after, is never replaced on its own. The
+  title is offered over the message box instead (`chat/view/space_offer.rs`).
+  **Rename** takes it, and the space then has an agent's title like any
+  other. **Keep name** ends the offers for that space, whatever it is called
+  later and after a restart (`naming/refused.rs`), and the agent is no longer
+  asked. Phones do not show the offer.
+- Each prompt typed on the desktop says what the space is called
+  (`Origin::space`). A phone cannot tell, so the chat goes by what the
+  desktop last said, or else by the title its own agent last gave.
 
 ### Action buttons
 

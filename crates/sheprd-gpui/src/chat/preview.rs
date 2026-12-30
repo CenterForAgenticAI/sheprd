@@ -162,6 +162,7 @@ impl Options {
                 | "credit-thinking"
                 | "credit-plan"
                 | "credit-unsupported"
+                | "space-offer"
                 | "steps"
                 | "steps-open"
                 | "state-completed"
@@ -175,7 +176,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, board, board-strip, board-strip-open, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, board, board-strip, board-strip-open, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, space-offer, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -476,7 +477,7 @@ fn install(
         "diagram" | "diagram-start" => DIAGRAM.to_owned(),
         "code" => CODE.to_owned(),
         "files" => attachments::files()?,
-        "conversation" | "workspace-backend" | "t3" => CONVERSATION.to_owned(),
+        "conversation" | "space-offer" | "workspace-backend" | "t3" => CONVERSATION.to_owned(),
         "state-completed" => "The result is 42.".to_owned(), // i18n: data
         "state-next" => "Tests pass: 214 of 214. Nothing is committed yet.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too".to_owned(), // i18n: data
         "state-next-shortcut" => states::with_shortcut(cx),
@@ -681,6 +682,9 @@ fn install(
         },
         transcript,
     )?;
+    if options.case == "space-offer" {
+        view.preview_space_offer(PANE, "Preview", "Fix login timeout"); // i18n: data
+    }
     if options.case.starts_with("board") {
         board::seed(view, &options.case)?;
     }

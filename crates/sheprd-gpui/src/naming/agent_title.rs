@@ -1,0 +1,395 @@
+//! Names a worktree's space with the title its agent gives it
+//! (`sheprd_chat_protocol::space`), and tells each chat what its space is
+//! called now, so the agent gives another only when that no longer fits.
+//!
+//! Only a name Sheprd gave is replaced: one made up for the worktree, taken
+//! from the first prompt, or given by an agent. The chats' own transcripts
+//! tell which it is after a restart. For a name the person gave, the title
+//! is offered in the chat instead (`chat/view/space_offer.rs`), until they
+//! refuse one ([`super::refused`]). A main checkout's name always stays.
+
+use super::{
+    auto_rename::{AutoRenameClaims, SpaceKey},
+    refused::{Refusal, Refused},
+};
+use crate::{SheprdWindow, browser::Store, chat::first_prompt_label, i18n::Localize};
+use gpui::{App, Context};
+use sheprd_chat_protocol::{Space, SpaceTitle, naming::generated_workspace, space};
+use std::collections::HashMap;
+
+/// The most titles taken for one space while the app runs.
+const MAX_TITLES: usize = 64;
+
+/// What was last read of a chat to tell who named its space: the name, the
+/// agent's title, and whether it had a prompt.
+type Read = (String, Option<String>, bool);
+
+/// The chats read so far, by pane.
+#[derive(Default)]
+pub(super) struct Titles {
+    read: HashMap<String, Read>,
+    offers: HashMap<String, Offer>,
+}
+
+/// An agent's title for a space the person named.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Offer {
+    space: SpaceKey,
+    name: String,
+    given: SpaceTitle,
+}
+
+impl Offer {
+    /// What the person called the space.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        &self.given.title
+    }
+}
+
+/// A space as the sidebar shows it now.
+pub(super) struct Shown {
+    pub(super) label: String,
+    pub(super) custom: bool,
+    linked: bool,
+}
+
+impl AutoRenameClaims {
+    /// Who gave the space `key` the name it shows.
+    fn standing(&self, key: &SpaceKey, shown: &Shown) -> Space {
+        if !shown.linked || self.refused.contains(key) {
+            return Space::Kept;
+        }
+        let named = Space::Named {
+            title: shown.label.clone(),
+        };
+        if self.manual.contains(key) {
+            return named;
+        }
+        let is = |given: &HashMap<SpaceKey, String>| given.get(key) == Some(&shown.label);
+        if !shown.custom || generated_workspace(&shown.label) || is(&self.from_prompt) {
+            return Space::Unnamed;
+        }
+        if is(&self.titled) {
+            return Space::Titled {
+                title: shown.label.clone(),
+            };
+        }
+        named
+    }
+
+    /// Whether `given` should name the space `key` at `standing`, which it
+    /// is asked once: two chats naming each other's title would not end.
+    fn takes(&mut self, key: &SpaceKey, standing: &Space, given: &SpaceTitle) -> bool {
+        let fits = match standing {
+            Space::Unnamed => true,
+            Space::Titled { title } => *title != given.title && given.over.as_ref() == Some(title),
+            Space::Named { .. } | Space::Kept => false,
+        };
+        if !fits {
+            return false;
+        }
+        let taken = self.taken.entry(key.clone()).or_default();
+        taken.len() < MAX_TITLES && taken.insert(given.clone())
+    }
+
+    /// `given` as an offer for the space `key` at `standing`, when the
+    /// person named it, the agent was asked about that very name, and they
+    /// have not taken it already.
+    fn offers(&self, key: &SpaceKey, standing: &Space, given: SpaceTitle) -> Option<Offer> {
+        let Space::Named { title: name } = standing else {
+            return None;
+        };
+        let taken = || {
+            self.taken
+                .get(key)
+                .is_some_and(|taken| taken.contains(&given))
+        };
+        (given.title != *name && given.over.as_ref() == Some(name) && !taken()).then(|| Offer {
+            space: key.clone(),
+            name: name.clone(),
+            given,
+        })
+    }
+}
+
+impl SheprdWindow {
+    /// Runs every tick, ahead of naming by a background agent.
+    pub(super) fn poll_space_titles(&mut self, cx: &mut Context<Self>) {
+        if !self.config.features.acp_chats {
+            return;
+        }
+        let mut chats = Vec::new();
+        for pane in self.chats.panes() {
+            if !pane.attached() {
+                continue;
+            }
+            let Some((key, _)) = self.auto_rename_space_of(&pane.target, cx) else {
+                continue;
+            };
+            let Some(shown) = self.shown_space(&key, cx) else {
+                continue;
+            };
+            let transcript = pane.session.transcript();
+            let given = transcript
+                .thread
+                .as_ref()
+                .and_then(|thread| thread.space_title.as_ref())
+                .and_then(|given| {
+                    Some(SpaceTitle {
+                        title: space::title(&given.title)?,
+                        over: given.over.clone(),
+                    })
+                });
+            chats.push((pane.target.pane_id.clone(), key, shown, given));
+        }
+        self.auto_rename
+            .titles
+            .read
+            .retain(|pane, _| chats.iter().any(|(known, ..)| known == pane));
+        if chats.is_empty() {
+            self.auto_rename.titles.offers.clear();
+            return;
+        }
+        // Every chat of a space tells who named it before any is answered.
+        for (pane, key, shown, given) in &chats {
+            self.recall_refusal(key, shown, cx);
+            self.trace_name(pane, key, shown, given.as_ref(), cx);
+        }
+        let mut offers = HashMap::new();
+        for (pane, key, shown, given) in chats {
+            let claims = cx.default_global::<AutoRenameClaims>();
+            let standing = claims.standing(&key, &shown);
+            if let Some(given) = given {
+                if claims.takes(&key, &standing, &given) {
+                    if let Err(error) = self.rename_space(&key, &given.title, cx) {
+                        tracing::info!(%error, "Cannot give a space its agent's title");
+                    }
+                } else if let Some(offer) = claims.offers(&key, &standing, given) {
+                    offers.insert(pane.clone(), offer);
+                }
+            }
+            if let Some(chat) = self.chats.pane_mut(&pane) {
+                chat.space = Some(standing);
+            }
+        }
+        if self.auto_rename.titles.offers != offers {
+            self.auto_rename.titles.offers = offers;
+            cx.notify();
+        }
+    }
+
+    /// The agent's title on offer in the chat `pane`.
+    pub(crate) fn space_title_offer(&self, pane: &str) -> Option<&Offer> {
+        self.auto_rename.titles.offers.get(pane)
+    }
+
+    /// Calls the space the title `offer` holds, as the person chose in the
+    /// chat `pane`. From then on it is the agent's title, which a later one
+    /// may replace. The offer stays when the space cannot be renamed.
+    pub(crate) fn take_space_title(&mut self, pane: &str, offer: &Offer, cx: &mut Context<Self>) {
+        // It may have changed or gone since it was drawn.
+        if self.space_title_offer(pane) != Some(offer) {
+            return;
+        }
+        cx.notify();
+        if let Err(error) = self.rename_space(&offer.space, offer.title(), cx) {
+            self.local_error = Some(error.localize());
+            return;
+        }
+        let claims = cx.default_global::<AutoRenameClaims>();
+        claims.manual.remove(&offer.space);
+        let taken = claims.taken.entry(offer.space.clone()).or_default();
+        taken.insert(offer.given.clone());
+        self.close_space_offers(&offer.space);
+    }
+
+    /// Keeps the name the person gave, and offers no other for the space.
+    pub(crate) fn refuse_space_title(&mut self, pane: &str, offer: &Offer, cx: &mut Context<Self>) {
+        if self.space_title_offer(pane) != Some(offer) {
+            return;
+        }
+        let claims = cx.default_global::<AutoRenameClaims>();
+        claims.refused.insert(offer.space.clone());
+        if let Some(refusal) = self.refusal(&offer.space, &offer.name) {
+            Refused::record(refusal, cx);
+        }
+        self.close_space_offers(&offer.space);
+        cx.notify();
+    }
+
+    /// Shows an offer in the preview's chat `pane`.
+    #[cfg(feature = "integration-test")]
+    pub(crate) fn preview_space_offer(&mut self, pane: &str, name: &str, title: &str) {
+        let offer = Offer {
+            space: SpaceKey::Herdr {
+                endpoint_id: String::new(),
+                boot_id: String::new(),
+                workspace_id: String::new(),
+            },
+            name: name.to_owned(),
+            given: SpaceTitle {
+                title: title.to_owned(),
+                over: Some(name.to_owned()),
+            },
+        };
+        self.auto_rename.titles.offers.insert(pane.into(), offer);
+    }
+
+    /// Forgets all but what is saved, as a restart does.
+    #[cfg(test)]
+    pub(crate) fn restart_naming_for_test(&mut self, cx: &mut App) {
+        self.auto_rename = super::AutoRename::default();
+        cx.set_global(AutoRenameClaims::default());
+    }
+
+    /// Every chat of the space may offer its own.
+    fn close_space_offers(&mut self, space: &SpaceKey) {
+        let offers = &mut self.auto_rename.titles.offers;
+        offers.retain(|_, offer| offer.space != *space);
+    }
+
+    /// The space `key`, called `label`, as a refusal is saved for it.
+    fn refusal(&self, key: &SpaceKey, label: &str) -> Option<Refusal> {
+        Some(match key {
+            SpaceKey::Kept {
+                scope,
+                workspace_id,
+            } => Refusal {
+                scope: scope.clone(),
+                id: workspace_id.clone(),
+                label: None,
+            },
+            SpaceKey::Herdr {
+                endpoint_id,
+                workspace_id,
+                ..
+            } => {
+                let mut endpoints = self.endpoints.iter();
+                let endpoint = endpoints.find(|endpoint| endpoint.id == *endpoint_id)?;
+                Refusal {
+                    scope: crate::browser::scope(endpoint),
+                    id: workspace_id.clone(),
+                    label: Some(label.to_owned()),
+                }
+            }
+        })
+    }
+
+    /// Takes up a refusal from an earlier run, and keeps the saved one under
+    /// the name the space has now.
+    fn recall_refusal(&self, key: &SpaceKey, shown: &Shown, cx: &mut App) {
+        let refused = |cx: &App| {
+            cx.try_global::<AutoRenameClaims>()
+                .is_some_and(|claims| claims.refused.contains(key))
+        };
+        if !refused(cx) && !cx.has_global::<Refused>() {
+            return;
+        }
+        let Some(refusal) = self.refusal(key, &shown.label) else {
+            return;
+        };
+        if refused(cx) {
+            Refused::record(refusal, cx);
+        } else if Refused::holds(&refusal, cx) {
+            let claims = cx.default_global::<AutoRenameClaims>();
+            claims.refused.insert(key.clone());
+        }
+    }
+
+    /// Records that a chat's agent or first prompt gave its space the name
+    /// it shows, when the app does not know who did.
+    fn trace_name(
+        &mut self,
+        pane: &str,
+        key: &SpaceKey,
+        shown: &Shown,
+        given: Option<&SpaceTitle>,
+        cx: &mut App,
+    ) {
+        let Some(chat) = self.chats.pane(pane) else {
+            return;
+        };
+        let transcript = chat.session.transcript();
+        let title = given.map(|given| given.title.as_str());
+        let prompted = !transcript.entries.is_empty();
+        if self
+            .auto_rename
+            .titles
+            .read
+            .get(pane)
+            .is_some_and(|(label, known, had)| {
+                *label == shown.label && known.as_deref() == title && *had == prompted
+            })
+        {
+            return;
+        }
+        let read = (shown.label.clone(), title.map(str::to_owned), prompted);
+        self.auto_rename.titles.read.insert(pane.to_owned(), read);
+        let claims = cx.default_global::<AutoRenameClaims>();
+        if claims.manual.contains(key)
+            || !matches!(claims.standing(key, shown), Space::Named { .. })
+        {
+            return;
+        }
+        if title == Some(shown.label.as_str()) {
+            claims.titled.insert(key.clone(), shown.label.clone());
+        } else if first_prompt_label(transcript).as_ref() == Some(&shown.label) {
+            claims.from_prompt.insert(key.clone(), shown.label.clone());
+        }
+    }
+
+    /// The space `key` as it shows now, unless it is gone.
+    pub(super) fn shown_space(&self, key: &SpaceKey, cx: &App) -> Option<Shown> {
+        match key {
+            SpaceKey::Kept {
+                scope,
+                workspace_id,
+            } => {
+                let store = cx.try_global::<Store>()?;
+                let kept = store.kept_workspace(scope, workspace_id)?;
+                let cwd = self
+                    .core_workspace_cwd(store, scope, workspace_id)
+                    .unwrap_or(&kept.cwd);
+                Some(Shown {
+                    label: kept.label.clone(),
+                    custom: kept.custom,
+                    linked: self.core_terminals.is_linked_worktree(scope, cwd),
+                })
+            }
+            SpaceKey::Herdr {
+                endpoint_id,
+                boot_id,
+                workspace_id,
+            } => {
+                let index = self
+                    .endpoints
+                    .iter()
+                    .position(|endpoint| endpoint.id == *endpoint_id)?;
+                let live = if index == self.selected_endpoint {
+                    &self.live
+                } else {
+                    &self.endpoints[index].live
+                };
+                let snapshot = live.snapshot.as_deref().filter(|snapshot| {
+                    live.status.is_connected() && snapshot.boot_id == *boot_id
+                })?;
+                let workspace = snapshot
+                    .workspaces
+                    .iter()
+                    .find(|workspace| workspace.workspace_id == *workspace_id)?;
+                Some(Shown {
+                    label: workspace.label.clone(),
+                    custom: workspace.custom_label,
+                    linked: workspace
+                        .worktree
+                        .as_ref()
+                        .is_some_and(|worktree| worktree.is_linked_worktree),
+                })
+            }
+        }
+    }
+}

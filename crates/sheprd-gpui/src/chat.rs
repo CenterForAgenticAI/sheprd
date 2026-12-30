@@ -93,6 +93,7 @@ pub(crate) mod view;
 pub(crate) mod visual;
 pub(crate) mod widgets;
 mod window;
+pub(crate) use window::space_title::first_prompt_label;
 
 pub(crate) use auto_convert::Typed;
 // The host map draws its diagram as chat answers do.

@@ -296,6 +296,10 @@ fn serve_steer_pop(
 }
 
 /// What a client sent after its greeting.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one at a time, taken apart as soon as it is read"
+)]
 enum Frame {
     Command {
         command: Command,

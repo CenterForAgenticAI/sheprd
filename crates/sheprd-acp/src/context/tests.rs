@@ -10,6 +10,7 @@ mod memory;
 mod phone_app;
 mod sharing;
 mod signing;
+mod space;
 mod spoken;
 mod starts;
 mod suggest;

@@ -132,10 +132,33 @@ impl<R: FnMut(Update)> Session<R> {
                 Piece::Picture((image, caption)) => {
                     Some(self.projector.image(Author::Agent, image, caption))
                 }
+                Piece::Title(title) => {
+                    self.name_space(&title);
+                    None
+                }
             };
             if let Some(change) = change {
                 self.emit(change);
             }
+        }
+    }
+
+    /// Keeps the title the agent gave the chat's space, for the desktop app
+    /// to name it with. History read back gives none: its record holds it.
+    fn name_space(&mut self, text: &str) {
+        if self.loading.is_some() {
+            return;
+        }
+        let Some(title) = sheprd_chat_protocol::space::title(text) else {
+            return;
+        };
+        let over = self.context.replaced_title();
+        let named = Some(sheprd_chat_protocol::SpaceTitle { title, over });
+        if let Some(thread) = &mut self.transcript.thread
+            && thread.space_title != named
+        {
+            thread.space_title = named;
+            self.thread_changed();
         }
     }
 

@@ -20,6 +20,7 @@ mod activity;
 mod agent_advice;
 mod agent_picker;
 mod agent_row_rescroll;
+mod agent_titles;
 mod arrival;
 mod ask_agent;
 mod asleep;
@@ -166,6 +167,7 @@ const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
     spoken: false,
     suggests: true,
     shortcuts: Vec::new(),
+    space: None,
 };
 
 fn epoch(n: u128) -> uuid::Uuid {
