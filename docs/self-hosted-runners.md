@@ -238,34 +238,43 @@ or restarts. The test uses an isolated queue and local processes.
 Every libvirt VM has a runner for Moonframe and one for Sheprd, and none is
 reserved for either. `scripts/ci-runners/libvirt/` holds what runs them:
 
-- `mf-runner-scaler`, on each host, wakes VMs for queued jobs, suspends idle
-  ones, and tells each awake one which repositories to serve.
-- `mf-runner-exclusive`, in each VM, puts one runner online at a time, and
-  only for a repository with jobs waiting. When a job ends, the other
-  repository goes first if it has jobs, so neither waits behind the other's
-  whole backlog. A job starts once the scaler has seen it, within its
-  `interval` and the time its GitHub requests take.
-- `mf-runner-once`, in each VM, runs a runner for a single job. GitHub's own
-  service would ask for the next job at once.
+- `mf-runner-scaler`, on each host, wakes VMs for queued jobs and suspends idle
+  ones.
+- `mf-runner-exclusive`, in each VM, keeps both runners online while the VM is
+  awake, and stops those without a job when the host wants the VM back.
+- `job-slot.py`, the Macs' queue, lets one job build at a time. Each runner's
+  start hook ends by waiting for it (see
+  [Sharing a Mac between repositories](#sharing-a-mac-between-repositories)).
+
+A runner used to take a single job and go offline so the other repository had
+its turn. GitHub hands out the next job the moment one ends, so it kept giving
+jobs to runners that were just leaving: in six hours on 2026-12-29 the two
+repositories lost 22 jobs, 21 of them timed to a runner's last job ending.
+
+A VM can now accept a job of each repository. The second shows as running but
+waits at "Set up runner" for the first to end, which counts toward its timeout,
+even if another VM is free. Leave room in `timeout-minutes` for the longest job
+on these VMs, about half an hour.
 
 On a workstation, set `max_awake`, `reserve_gb`, `vm_gb` and `idle_minutes` in
 `~/.config/mf-runner-scaler/config.json`, then restart the user service.
 The scaler reserves the full `vm_gb` for each wake in the same poll. If
-`MemAvailable` falls below the reserve or the awake cap drops, it withholds
-new jobs from excess VMs and saves them once idle, even with jobs queued.
-It saves confirmed idle VMs first, preferring those without a listener needed
-for queued work. Unreachable VMs count toward the cap but cannot be saved
+`MemAvailable` falls below the reserve or the awake cap drops, it drains the
+excess VMs, idle ones first: their runners stop as their jobs end, and the VM
+is then saved, even with jobs queued. A drain lasts until the scaler lifts it.
+While jobs are queued it may lose one per runner, already handed out as the
+last one ended: taking that job instead, and the one after, would never free
+the VM.
+Unreachable VMs count toward the cap but cannot be saved
 until they answer. Running jobs can still consume memory until they finish.
 
 Other unassigned VMs sleep after the idle timeout. If the GitHub queue poll
 fails, the scaler still enforces both host limits. It leaves other runners
 alone and skips wakes and idle timeouts until polling succeeds.
 
-A runner with a job is never stopped, so a job a runner accepted runs to its
-end. One stops only without a job: when its repository
-has had none waiting for 90 seconds and the other has, or before its idle VM
-is suspended. GitHub shows runners as offline the rest of the time: that
-alone is no fault.
+A runner with a job is not stopped: one stops only without a job, when its VM
+drains or is suspended. GitHub shows the runners of a sleeping VM as offline:
+that alone is no fault.
 
 GitHub can still assign a job to a runner in the moment it goes offline, or
 to one whose host crashed. It cancels the job after a few minutes with "The
@@ -277,8 +286,8 @@ runs on a schedule, which GitHub may start hours late.
 
 The scaler asks GitHub for queued jobs every 20 seconds or so, and an account's
 API limit (5,000 requests an hour) is shared by every tool that uses its
-tokens. With the limit spent, the scaler sees no jobs, and after five
-minutes the VMs start no more of them. So it reads each organization as a
+tokens. With the limit spent, the scaler sees no jobs and wakes no VM
+for them. So it reads each organization as a
 GitHub App, whose installation has a limit of its own. Once per organization:
 
 1. Create the App at
@@ -304,8 +313,10 @@ the scaler reports the error and tries the App again on the next poll.
 Install or update them with `scripts/ci-runners/libvirt/install.sh HOST...`.
 It leaves the host's `~/.config/mf-runner-scaler/` (`config.json`, the Apps'
 keys and `token`) as it is. Running jobs go on: a VM gets its
-files at the scaler's next round, or when it wakes, and a runner uses them
-from its next start. The previous scaler is kept as
+files at the scaler's next round, or when it wakes. That also adds the wait to
+both runners' start hooks, and fails, to be tried again, while one has no hook.
+After replacing a hook, restart the scaler to add the wait again. The previous
+scaler is kept as
 `~/.local/share/mf-runners/mf-runner-scaler.previous`.
 
 ## The build directory
