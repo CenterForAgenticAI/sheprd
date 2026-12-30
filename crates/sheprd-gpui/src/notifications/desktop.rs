@@ -118,16 +118,25 @@ impl DesktopAlert {
     /// Combined plain body for OS notification banners (digest line + body + host).
     pub(crate) fn os_body(&self) -> String {
         let mut lines: Vec<String> = Vec::new();
-        if let Some(digest) = self.digest_line.as_deref().filter(|s| !s.is_empty()) {
-            lines.push(digest.to_owned());
+        if let Some(digest) = self.digest_line.as_deref() {
+            let cleaned = safe_text(digest, 160);
+            if !cleaned.trim().is_empty() {
+                lines.push(cleaned);
+            }
         }
-        if let Some(body) = self.body.as_deref().filter(|s| !s.is_empty()) {
-            lines.push(body.to_owned());
+        if let Some(body) = self.body.as_deref() {
+            let cleaned = safe_text(body, 360);
+            if !cleaned.trim().is_empty() {
+                lines.push(cleaned);
+            }
         }
         if lines.is_empty()
-            && let Some(pill) = self.category_pill.as_deref().filter(|s| !s.is_empty())
+            && let Some(pill) = self.category_pill.as_deref()
         {
-            lines.push(pill.to_owned());
+            let cleaned = safe_text(pill, 80);
+            if !cleaned.trim().is_empty() {
+                lines.push(cleaned);
+            }
         }
         lines.join("\n")
     }

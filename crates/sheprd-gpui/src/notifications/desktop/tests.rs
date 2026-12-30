@@ -104,11 +104,11 @@ fn clear_all_drops_active_cards_and_history() {
 }
 
 #[test]
-fn os_formatting_combines_host_digest_and_body() {
+fn os_formatting_combines_host_digest_and_body_and_strips_bidi_controls() {
     let now = Instant::now();
     let mut alert = sample_alert("chat:pr", DesktopAlertKind::PrWatch, "tinyASR", now);
-    alert.digest_line = Some("#908 · New comment from Greptile".to_owned());
-    alert.body = Some("Greptile's comment on #908 is a security review.".to_owned());
+    alert.digest_line = Some("#908 · New comment\u{202E} from Greptile\u{0007}".to_owned());
+    alert.body = Some("Greptile's comment\u{2066} on #908 is a security review.".to_owned());
     assert_eq!(alert.os_title(), "framework · tinyASR");
     assert_eq!(
         alert.os_body(),

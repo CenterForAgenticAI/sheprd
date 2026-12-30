@@ -344,6 +344,12 @@ impl SheprdWindow {
                 };
                 let next_step = note.next.first().cloned();
                 let id = cx.default_global::<DesktopAlerts>().alloc_id().max(1);
+                let digest_line = digest_line
+                    .map(|d| safe_text(&d, 160))
+                    .filter(|d| !d.trim().is_empty());
+                let body = body
+                    .map(|b| safe_text(&b, 360))
+                    .filter(|b| !b.trim().is_empty());
                 let alert = DesktopAlert {
                     id,
                     tag: tag.clone(),
@@ -353,7 +359,7 @@ impl SheprdWindow {
                     agent: agent_icon,
                     title: safe_text(&note.title, 140),
                     digest_line,
-                    body: body.map(|b| safe_text(&b, 360)),
+                    body,
                     wizz: note.wizz,
                     target: DesktopAlertTarget::Chat {
                         chat_key: key.clone(),
