@@ -179,11 +179,17 @@ impl TabsUi {
 
     /// Scrolls the row to the tab in front, once each time it changes, so its
     /// title and ✕ are in reach in a narrow rail.
-    pub(crate) fn follow(&self, tabs: &RailTabs) {
+    /// `lead` is what comes before the agent's tabs in it.
+    pub(crate) fn follow(&self, lead: &[Front], tabs: &RailTabs) {
         let place = match &self.front {
-            Front::Board | Front::Context | Front::PullRequest => None,
-            Front::Tab(id) => tabs.open.iter().position(|tab| tab.id == *id),
-            Front::Blank => Some(tabs.open.len()),
+            Front::Context => None,
+            Front::Board | Front::PullRequest => lead.iter().position(|tab| *tab == self.front),
+            Front::Tab(id) => tabs
+                .open
+                .iter()
+                .position(|tab| tab.id == *id)
+                .map(|at| lead.len() + at),
+            Front::Blank => Some(lead.len() + tabs.open.len()),
         };
         if self.followed.replace(place) != place
             && let Some(place) = place

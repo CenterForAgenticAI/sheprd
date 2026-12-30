@@ -28,6 +28,20 @@ pub(super) enum Error {
     TooLarge,
 }
 
+impl Error {
+    /// Whether asking again would only fail again. The network, GitHub's
+    /// limits, and its own trouble pass.
+    pub(super) fn lasting(&self) -> bool {
+        match self {
+            Self::Fetch(_) => false,
+            Self::Status(status) => {
+                (400..500).contains(status) && !matches!(status, 403 | 408 | 429)
+            }
+            Self::Moved | Self::NotAPicture | Self::TooLarge => true,
+        }
+    }
+}
+
 /// What to ask for a picture.
 #[derive(Debug, PartialEq)]
 pub(super) struct Ask {
@@ -36,21 +50,35 @@ pub(super) struct Ask {
     pub(super) url: Url,
 }
 
-/// `text` as an address of a host GitHub serves pictures from.
-fn github(text: &str) -> Option<Url> {
+/// `text` as a plain HTTPS address.
+fn plain(text: &str) -> Option<Url> {
     let url = Url::parse(text).ok()?;
-    let host = url.host_str()?;
-    let known = host == GITHUB
-        || host.ends_with(".githubusercontent.com")
-        // Where uploads to a pull request are kept.
-        || (host.starts_with("github-production-user-asset-")
-            && host.ends_with(".s3.amazonaws.com"));
     let plain = url.scheme() == "https"
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
         && text.len() <= MAX_URL;
-    (known && plain).then_some(url)
+    plain.then_some(url)
+}
+
+/// `text` as an address of a host GitHub serves pictures from.
+fn github(text: &str) -> Option<Url> {
+    plain(text).filter(|url| {
+        url.host_str()
+            .is_some_and(|host| host == GITHUB || host.ends_with(".githubusercontent.com"))
+    })
+}
+
+/// Where `from` says its picture is, when that may be asked. The storage
+/// bucket of uploads counts only when github.com itself names it: anyone
+/// can register another bucket whose name starts the same.
+fn moved(from: &Url, to: &str) -> Option<Url> {
+    let url = plain(to)?;
+    let host = url.host_str()?;
+    let upload = from.host_str() == Some(GITHUB)
+        && host.starts_with("github-production-user-asset-")
+        && host.ends_with(".s3.amazonaws.com");
+    (upload || host.ends_with(".githubusercontent.com")).then_some(url)
 }
 
 /// How to read the picture at `src` in a pull request of `repo`; `None`
@@ -107,8 +135,7 @@ pub(super) fn picture(ask: &Ask, token: &ServerToken, cache: &MediaCache) -> Res
             .headers()
             .get("location")
             .and_then(|to| to.to_str().ok())
-            .and_then(github)
-            .filter(|to| to.host_str() != Some(GITHUB))
+            .and_then(|to| moved(&ask.url, to))
             .ok_or(Error::Moved)?;
         response = agent.get(next.as_str()).call().map_err(Box::new)?;
     }
@@ -158,4 +185,5 @@ pub(super) fn keep(bytes: &[u8], cache: &MediaCache) -> Result<Saved, Error> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;

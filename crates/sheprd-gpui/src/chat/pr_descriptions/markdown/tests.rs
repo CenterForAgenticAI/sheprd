@@ -100,3 +100,83 @@ fn pictures_are_bounded_and_unclosed_tags_end() {
         lead(body);
     }
 }
+
+#[test]
+fn a_hostile_body_of_nested_folds_takes_no_stack_and_keeps_its_text() {
+    // GitHub's limit, all opening tags, on less stack than any thread has.
+    let nested = "<summary>".repeat(7_200) + "end";
+    let unclosed = "<".repeat(65_000);
+    let pieces = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let mut shots = Vec::new();
+            assert_eq!(html(&unclosed, &mut shots), unclosed);
+            split(&nested)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(pieces, [Piece::Prose("**end**".into())]);
+}
+
+#[test]
+fn each_fold_has_its_title_with_the_tags_inside_gone() {
+    let mut shots = Vec::new();
+    let text = html(
+        "<SUMMARY><b>One</b> <img src=\"a.png\"></SUMMARY>x<summary>Two</summary>y</summary>",
+        &mut shots,
+    );
+    assert_eq!(text, "\n\n**One**\n\nx\n\n**Two**\n\ny");
+    assert_eq!(shots, [shot("a.png")]);
+}
+
+#[test]
+fn a_reference_link_keeps_where_it_leads_in_every_piece() {
+    let body = "See [the guide][docs] and [docs].\n\n![](a.png)\n\nMore in [Docs][].\n\nPlain.\n\n[docs]: https://example.com/a?b=1&c=2 \"Title\"\n";
+    let pieces = split(body);
+    let to = "]: <https://example.com/a?b=1&amp;c=2>";
+    let Piece::Prose(first) = &pieces[0] else {
+        panic!("{pieces:?}");
+    };
+    let Piece::Prose(last) = &pieces[2] else {
+        panic!("{pieces:?}");
+    };
+    assert_eq!(
+        *first,
+        format!("See [the guide][docs] and [docs].\n\n[docs{to}")
+    );
+    assert_eq!(*last, format!("More in [Docs][].\n\nPlain.\n\n[Docs{to}"));
+}
+
+#[test]
+fn a_cell_beside_a_picture_keeps_its_links() {
+    let body = "| Run | Shot |\n| --- | --- |\n| [results](https://e/r) and **x** \\| `y` | [![a](a.png)](https://e/a) |\n| [log][l] | - 5 % |\n\n[l]: https://e/log\n";
+    let Piece::Grid { head, rows } = &split(body)[0] else {
+        panic!("a grid");
+    };
+    assert_eq!(head, &["Run", "Shot"]);
+    assert_eq!(rows[0][0].text, "[results](https://e/r) and **x** | `y`");
+    assert_eq!(
+        rows[0][1].text, "",
+        "the link around a picture goes with it"
+    );
+    assert_eq!(rows[0][1].shots.len(), 1);
+    assert_eq!(rows[1][0].text, "[log][l]\n\n[l]: <https://e/log>");
+    assert_eq!(rows[1][1].text, "\\- 5 %");
+}
+
+#[test]
+fn a_huge_table_with_a_picture_stays_markdown() {
+    let row = "| a | ![](p.png) |\n";
+    let body = format!("| x | y |\n| - | - |\n{}", row.repeat(MAX_CELLS));
+    let pieces = split(&body);
+    assert!(matches!(&pieces[0], Piece::Prose(_)));
+    let shots: usize = pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Grid { rows, .. } => rows.iter().flatten().map(|cell| cell.shots.len()).sum(),
+            Piece::Prose(_) => 0,
+        })
+        .sum();
+    assert_eq!(shots, MAX_PICTURES);
+}

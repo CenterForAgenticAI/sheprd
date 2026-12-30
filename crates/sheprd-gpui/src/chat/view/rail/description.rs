@@ -8,9 +8,10 @@ use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        pr_descriptions::{Descriptions, Page, Part, Picture, Shot},
+        pr_descriptions::{Cell, Descriptions, Page, Part, Picture, Shot},
         rail_pulls,
         rail_tabs::Front,
+        rich::Block,
         selection::{Document, Region, Selection},
         view::{
             layout::{Side, Voice},
@@ -348,7 +349,21 @@ impl SheprdWindow {
                         cx,
                     ),
                     Part::Grid { head, rows } => {
-                        self.render_description_grid(&page, head, rows, room, narrow)
+                        let voice = Voice {
+                            side: Side::Agent,
+                            size: f32::from(self.chat_small_text()),
+                        };
+                        let mut words = |blocks: &[Block]| {
+                            self.render_chat_rich(
+                                (pane_id, links::Mode::Configured),
+                                blocks,
+                                &page.visuals.borrow(),
+                                &scope,
+                                voice,
+                                cx,
+                            )
+                        };
+                        self.render_description_grid(&page, head, rows, (room, narrow), &mut words)
                     }
                 };
                 // Blocks are numbered within their part.
@@ -368,17 +383,28 @@ impl SheprdWindow {
     }
 
     /// Pictures side by side under their titles, or one under the other,
-    /// each with its own title, when `narrow`.
+    /// each with its own title, when narrow. `say` draws a cell's words.
     fn render_description_grid(
         &self,
         page: &Page,
         head: &[String],
-        rows: &[Vec<crate::chat::pr_descriptions::Cell>],
-        room: f32,
-        narrow: bool,
+        rows: &[Vec<Cell>],
+        (room, narrow): (f32, bool),
+        say: &mut dyn FnMut(&[Block]) -> Div,
     ) -> Div {
         let theme = &self.theme;
         let small = self.chat_small_text();
+        // Blocks are numbered within their cell.
+        let mut cells = 0usize;
+        let mut say = |cell: &Cell| {
+            cells += 1;
+            (!cell.words.is_empty()).then(|| {
+                div()
+                    .id(("chat-pr-cell", cells))
+                    .min_w_0()
+                    .child(say(&cell.words))
+            })
+        };
         let words = |text: &str| {
             let text = safe_text(text.trim(), 2_000);
             (!text.is_empty()).then(|| div().text_size(small).child(text))
@@ -395,7 +421,7 @@ impl SheprdWindow {
             let cells = rows.iter().flat_map(|row| row.iter().enumerate());
             return div().flex().flex_col().gap(px(10.)).children(
                 cells
-                    .filter(|(_, cell)| !cell.shots.is_empty() || !cell.text.trim().is_empty())
+                    .filter(|(_, cell)| !cell.shots.is_empty() || !cell.words.is_empty())
                     .map(|(column, cell)| {
                         let title = head.get(column).and_then(|title| words(title));
                         div()
@@ -403,7 +429,7 @@ impl SheprdWindow {
                             .flex_col()
                             .gap(px(5.))
                             .children(title.map(|title| title.text_color(rgb(theme.subtext()))))
-                            .children(words(&cell.text))
+                            .children(say(cell))
                             .children(
                                 cell.shots
                                     .iter()
@@ -446,7 +472,7 @@ impl SheprdWindow {
                     .flex_col()
                     .gap(px(6.))
                     .when(titled, |cell| cell.p(px(CELL)))
-                    .children(words(&cell.text))
+                    .children(say(cell))
                     .children(
                         cell.shots
                             .iter()

@@ -81,7 +81,14 @@ impl SheprdWindow {
             .then(|| self.render_rail_tab_add(chat, cx).flex_none());
         // The tabs scroll between Context and +, so both stay in reach
         // however narrow the rail is, and follow the one in front.
-        ui.follow(tabs);
+        let lead: Vec<Front> = [
+            pull.is_some().then_some(Front::PullRequest),
+            board.is_some().then_some(Front::Board),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        ui.follow(&lead, tabs);
         let scroller = div()
             .id("chat-rail-tabs-scroll")
             .flex()
@@ -91,6 +98,8 @@ impl SheprdWindow {
             .gap(px(2.))
             .overflow_x_scroll()
             .track_scroll(&ui.scroll)
+            .children(pull)
+            .children(board)
             .children(agent_tabs)
             .children(blank);
         div()
@@ -101,8 +110,6 @@ impl SheprdWindow {
             .gap(px(2.))
             .overflow_hidden()
             .child(context.flex_none())
-            .children(pull)
-            .children(board)
             .child(scroller)
             .children(add)
     }

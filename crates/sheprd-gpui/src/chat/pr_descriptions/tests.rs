@@ -40,7 +40,7 @@ fn a_description_and_its_pictures_survive_a_restart() {
     let cache = store.cache.clone().unwrap();
     let saved = fetch::keep(&png(), &cache).unwrap();
     assert_eq!(saved.size(), (4., 2.));
-    store.take_picture(URL, src, Some(saved.clone()));
+    store.take_picture(URL, src, Ok(saved.clone()), Instant::now());
     store.writer.take().unwrap().finish();
 
     let mut store = Descriptions::at(dir.path().to_owned());
@@ -71,6 +71,8 @@ fn only_changed_descriptions_are_read_a_few_of_one_owner_at_a_time() {
         .map(|n| candidate(&url("acme", n), "2026-12-29T10:00:00Z"))
         .collect();
     all.insert(1, candidate(&url("other", 1), "2026-12-29T10:00:00Z"));
+    // On screen and among the open ones, it takes one place.
+    all.insert(1, candidate(&url("Acme", 1), "2026-12-29T10:00:00Z"));
     let expected: Vec<_> = (1..=4).map(|n| url("acme", n)).collect();
     assert_eq!(store.next(&all, now), expected);
 
@@ -154,7 +156,7 @@ fn another_hosts_picture_stays_a_link() {
     let mut store = Descriptions::default();
     let body = "![pixel](https://tracker.example/p.png)\n\n![own](https://github.com/acme/app/raw/a/b.png)";
     store.take(URL, found(body, "2026-12-29T10:00:00Z"), Instant::now());
-    let missing = store.missing(&store.kept[&key(URL)]);
+    let missing = store.missing(&store.kept[&key(URL)], Instant::now());
     assert_eq!(missing.len(), 1, "only GitHub is asked");
     let page = store.lay_out(URL).unwrap().0;
     let shot = |src: &str| Shot {
@@ -167,9 +169,18 @@ fn another_hosts_picture_stays_a_link() {
     let own = shot("https://github.com/acme/app/raw/a/b.png");
     assert!(matches!(page.picture(&own), Picture::Waiting(None)));
     // One that cannot be read gives way to its link.
-    store.take_picture(URL, &own.src, None);
+    store.take_picture(
+        URL,
+        &own.src,
+        Err(fetch::Error::NotAPicture),
+        Instant::now(),
+    );
     assert!(matches!(page.picture(&own), Picture::Link));
-    assert!(store.missing(&store.kept[&key(URL)]).is_empty());
+    assert!(
+        store
+            .missing(&store.kept[&key(URL)], Instant::now())
+            .is_empty()
+    );
 }
 
 #[test]
@@ -177,4 +188,37 @@ fn a_picture_that_is_none_is_not_kept() {
     let dir = tempfile::tempdir().unwrap();
     let cache = MediaCache::new(dir.path().join("media"), 1024 * 1024);
     assert!(fetch::keep(b"<html>sign in</html>", &cache).is_err());
+}
+
+#[test]
+fn a_picture_the_network_failed_is_asked_for_again_and_one_gone_is_not() {
+    const SRC: &str = "https://github.com/user-attachments/assets/1-2";
+    let mut store = Descriptions::default();
+    let now = Instant::now();
+    store.take(
+        URL,
+        found(&format!("![a]({SRC})"), "2026-12-29T10:00:00Z"),
+        now,
+    );
+    let missing = |store: &Descriptions, at| store.missing(&store.kept[&key(URL)], at).len();
+    assert_eq!(missing(&store, now), 1);
+
+    let page = store.lay_out(URL).unwrap().0;
+    let shot = Shot {
+        alt: String::new(),
+        src: SRC.into(),
+        width: None,
+    };
+    store.take_picture(URL, SRC, Err(fetch::Error::Status(503)), now);
+    assert_eq!(missing(&store, now), 0);
+    assert_eq!(missing(&store, now + reading::PICTURE_RETRY), 1);
+    assert!(matches!(page.picture(&shot), Picture::Waiting(None)));
+
+    store.take_picture(URL, SRC, Err(fetch::Error::Status(404)), now);
+    assert_eq!(missing(&store, now + reading::PICTURE_RETRY), 0);
+    assert!(matches!(page.picture(&shot), Picture::Link));
+    // Laid out anew, it does not wait for what never comes.
+    store.pages.clear();
+    let page = store.lay_out(URL).unwrap().0;
+    assert!(matches!(page.picture(&shot), Picture::Link));
 }

@@ -9,7 +9,7 @@ use crate::chat::{
 };
 use gpui::RenderImage;
 use std::{
-    cell::{Cell, RefCell},
+    cell::{self, RefCell},
     collections::HashMap,
     sync::Arc,
 };
@@ -17,11 +17,17 @@ use std::{
 /// Bytes of textures one description may hold; pictures past it are links.
 const MAX_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
 
+/// One cell of a grid: its words over its pictures.
+pub(in crate::chat) struct Cell {
+    pub(in crate::chat) shots: Vec<Shot>,
+    pub(in crate::chat) words: Vec<Block>,
+}
+
 pub(in crate::chat) enum Part {
     /// Pictures side by side, under their column titles when they have any.
     Grid {
         head: Vec<String>,
-        rows: Vec<Vec<markdown::Cell>>,
+        rows: Vec<Vec<Cell>>,
     },
     Rich(Vec<Block>),
 }
@@ -40,10 +46,10 @@ pub(in crate::chat) enum Picture {
 pub(in crate::chat) struct Page {
     pub(in crate::chat) body: Arc<str>,
     /// Whether its pictures are being decoded.
-    pub(super) decoding: Cell<bool>,
+    pub(super) decoding: cell::Cell<bool>,
     pub(in crate::chat) parts: Vec<Part>,
     pictures: RefCell<HashMap<String, Picture>>,
-    texture_bytes: Cell<usize>,
+    texture_bytes: cell::Cell<usize>,
     pub(in crate::chat) visuals: RefCell<Visuals>,
 }
 
@@ -58,7 +64,21 @@ impl Page {
         let parts = markdown::split(&kept.body)
             .into_iter()
             .map(|piece| match piece {
-                markdown::Piece::Grid { head, rows } => Part::Grid { head, rows },
+                markdown::Piece::Grid { head, rows } => {
+                    let mut cell = |cell: markdown::Cell| Cell {
+                        shots: cell.shots,
+                        words: if cell.text.is_empty() {
+                            Vec::new()
+                        } else {
+                            prose(&cell.text, &repo, &mut visuals)
+                        },
+                    };
+                    let rows = rows
+                        .into_iter()
+                        .map(|row| row.into_iter().map(&mut cell).collect())
+                        .collect();
+                    Part::Grid { head, rows }
+                }
                 markdown::Piece::Prose(text) => Part::Rich(prose(&text, &repo, &mut visuals)),
             })
             .collect::<Vec<_>>();
@@ -95,10 +115,10 @@ impl Page {
         }
         Self {
             body: kept.body.clone(),
-            decoding: Cell::new(false),
+            decoding: cell::Cell::new(false),
             parts,
             pictures: RefCell::new(pictures),
-            texture_bytes: Cell::new(texture_bytes),
+            texture_bytes: cell::Cell::new(texture_bytes),
             visuals: RefCell::new(visuals),
         }
     }
@@ -129,6 +149,15 @@ impl Page {
             && matches!(picture, Picture::Waiting(None))
         {
             *picture = saved.map_or(Picture::Link, |saved| Picture::Waiting(Some(saved)));
+        }
+    }
+
+    /// The disk let the picture at `src` go: it waits to be read again.
+    pub(super) fn lost(&self, src: &str) {
+        if let Some(picture) = self.pictures.borrow_mut().get_mut(src)
+            && matches!(picture, Picture::Waiting(_))
+        {
+            *picture = Picture::Waiting(None);
         }
     }
 

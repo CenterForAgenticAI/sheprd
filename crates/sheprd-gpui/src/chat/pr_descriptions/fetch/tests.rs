@@ -15,8 +15,35 @@ fn only_githubs_own_hosts_are_asked() {
         "https://github.com/acme/app/settings",
         "file:///etc/passwd",
         "docs/a.png",
+        // Anyone can register a bucket named like GitHub's.
+        "https://github-production-user-asset-0wned.s3.amazonaws.com/a.png",
     ] {
         assert_eq!(asked(src), None, "{src}");
+    }
+}
+
+#[test]
+fn a_storage_bucket_is_asked_only_when_github_names_it() {
+    let bucket = "https://github-production-user-asset-6210df.s3.amazonaws.com/1/a.png?X-Amz=1";
+    let from = |src: &str| Url::parse(src).unwrap();
+    let attachment = from("https://github.com/user-attachments/assets/1-2");
+    let raw = from("https://raw.githubusercontent.com/other/x/main/a.png");
+    assert!(moved(&attachment, bucket).is_some());
+    assert!(moved(&raw, bucket).is_none());
+    assert!(
+        moved(
+            &attachment,
+            "https://private-user-images.githubusercontent.com/1"
+        )
+        .is_some()
+    );
+    for to in [
+        "https://example.com/a.png",
+        "https://github.com/login",
+        "http://private-user-images.githubusercontent.com/1",
+        "/relative",
+    ] {
+        assert!(moved(&attachment, to).is_none(), "{to}");
     }
 }
 

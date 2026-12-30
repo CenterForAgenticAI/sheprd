@@ -8,7 +8,7 @@ use crate::{
     SheprdWindow,
     chat::{
         rail_pulls::{chat_urls, parts},
-        visual::{MathStyle, media_cache::MediaCache, reduced},
+        visual::{MathStyle, reduced},
     },
     github::{Server, ServerToken, Tokens},
 };
@@ -16,6 +16,7 @@ use gpui::{App, Context};
 use sheprd_chat_protocol::github_calls;
 use sheprd_github::pull_request::{Address, DESCRIPTIONS, Description, descriptions};
 use std::{
+    collections::HashSet,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -27,6 +28,8 @@ const SWEEP: Duration = Duration::from_secs(1);
 pub(super) const AGAIN: Duration = Duration::from_secs(60);
 /// The first wait after a failed read, doubled for each one after.
 pub(super) const RETRY: Duration = Duration::from_secs(60);
+/// The wait before a picture is asked for again after the network failed.
+pub(super) const PICTURE_RETRY: Duration = Duration::from_secs(5 * 60);
 /// Chats whose own pull request is laid out ahead: those side by side.
 const LAID_OUT: usize = 2;
 
@@ -60,6 +63,8 @@ impl Descriptions {
                 .is_some_and(|attempt| attempt.failures > 0)
         };
         let owner = |url: &str| parts(url).map(|(owner, ..)| owner.to_ascii_lowercase());
+        // One on screen is usually among the open ones too.
+        let mut seen = HashSet::new();
         let mut due = candidates
             .iter()
             .filter(|candidate| {
@@ -73,6 +78,7 @@ impl Descriptions {
                         now,
                     )
             })
+            .filter(|candidate| seen.insert(key(&candidate.url)))
             .map(|candidate| candidate.url.as_str());
         let Some(first) = due.next() else {
             return Vec::new();
@@ -239,15 +245,14 @@ impl SheprdWindow {
         let Some(cache) = this.cache.clone() else {
             return;
         };
+        let now = Instant::now();
         let missing = shown.iter().find_map(|url| {
             let kept = this.kept.get(&key(url))?;
-            let missing = this.missing(kept);
-            (!missing.is_empty()).then(|| (kept.url.clone(), missing))
+            let (token, _) = reader(tokens, url)?;
+            let missing = this.missing(kept, now);
+            (!missing.is_empty()).then(|| (kept.url.clone(), token, missing))
         });
-        let Some((url, missing)) = missing else {
-            return;
-        };
-        let Some((token, _)) = reader(tokens, &url) else {
+        let Some((url, token, missing)) = missing else {
             return;
         };
         Descriptions::update(cx, |this| this.reading_pictures = true);
@@ -256,10 +261,12 @@ impl SheprdWindow {
                 let (token, cache) = (token.clone(), cache.clone());
                 let saved = cx
                     .background_executor()
-                    .spawn(async move { read(&ask, &token, &cache) })
+                    .spawn(async move { fetch::picture(&ask, &token, &cache) })
                     .await;
                 cx.update(|cx| {
-                    Descriptions::update(cx, |this| this.take_picture(&url, &src, saved));
+                    Descriptions::update(cx, |this| {
+                        this.take_picture(&url, &src, saved, Instant::now());
+                    });
                 });
                 let _ = this.update(cx, |this, cx| this.pr_descriptions_changed(cx));
             }
@@ -306,18 +313,31 @@ impl SheprdWindow {
                     let cache = cache.clone();
                     let drawn = cx
                         .background_executor()
-                        .spawn(async move { reduced::decode(cache.get(&saved.media_id)?).ok() })
+                        .spawn(async move {
+                            let bytes = cache.get(&saved.media_id)?;
+                            Some(reduced::decode(bytes).ok())
+                        })
                         .await;
-                    let lost = drawn.is_none();
-                    if let Some(texture) = page.decoded(&src, drawn) {
-                        cx.update(|cx| cx.defer(move |cx| cx.drop_image(texture, None)));
+                    let missing = matches!(drawn, None | Some(None));
+                    let broken = matches!(drawn, Some(None));
+                    match drawn {
+                        // Read again soon: the disk let it go.
+                        None => page.lost(&src),
+                        Some(drawn) => {
+                            if let Some(texture) = page.decoded(&src, drawn) {
+                                cx.update(|cx| cx.defer(move |cx| cx.drop_image(texture, None)));
+                            }
+                        }
                     }
-                    if lost {
-                        // Read again another time: the disk let it go.
+                    if missing {
                         cx.update(|cx| {
                             Descriptions::update(cx, |this| {
                                 if let Some(kept) = this.kept.get_mut(&at) {
                                     kept.pictures.remove(&src);
+                                }
+                                // Reading it again would only fail again.
+                                if broken {
+                                    this.refused.insert(src.clone(), None);
                                 }
                             });
                         });
@@ -364,22 +384,48 @@ impl Descriptions {
     }
 
     /// The pictures of `kept` to read, in order.
-    pub(super) fn missing(&self, kept: &Kept) -> Vec<(String, fetch::Ask)> {
+    pub(super) fn missing(&self, kept: &Kept, now: Instant) -> Vec<(String, fetch::Ask)> {
         let Some((owner, repo, _)) = parts(&kept.url) else {
             return Vec::new();
         };
         let repo = format!("{owner}/{repo}");
         super::markdown::sources(&kept.body)
             .into_iter()
-            .filter(|src| !kept.pictures.contains_key(src) && !self.refused.contains(src))
+            .filter(|src| {
+                !kept.pictures.contains_key(src)
+                    && self
+                        .refused
+                        .get(src)
+                        .is_none_or(|again| again.is_some_and(|again| now >= again))
+            })
             .filter_map(|src| fetch::ask(&src, &repo).map(|ask| (src, ask)))
             .collect()
     }
 
-    pub(super) fn take_picture(&mut self, url: &str, src: &str, saved: Option<Saved>) {
-        if saved.is_none() {
-            self.refused.insert(src.to_owned());
-        }
+    /// Takes a picture read, or why it was not. One that may still come
+    /// keeps its place on the page.
+    pub(super) fn take_picture(
+        &mut self,
+        url: &str,
+        src: &str,
+        read: Result<Saved, fetch::Error>,
+        now: Instant,
+    ) {
+        let saved = match read {
+            Ok(saved) => {
+                self.refused.remove(src);
+                Some(saved)
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Cannot read a description's picture");
+                let again = (!error.lasting()).then(|| now + PICTURE_RETRY);
+                self.refused.insert(src.to_owned(), again);
+                if again.is_some() {
+                    return;
+                }
+                None
+            }
+        };
         let key = key(url);
         for (_, page) in self.pages.iter().filter(|(at, _)| *at == key) {
             page.found(src, saved.clone());
@@ -389,13 +435,6 @@ impl Descriptions {
             self.save();
         }
     }
-}
-
-/// Reads one picture. Blocking.
-fn read(ask: &fetch::Ask, token: &ServerToken, cache: &MediaCache) -> Option<Saved> {
-    fetch::picture(ask, token, cache)
-        .map_err(|error| tracing::debug!(%error, "Cannot read a description's picture"))
-        .ok()
 }
 
 /// Whether the description of `url` is here, so opening it shows it at once.

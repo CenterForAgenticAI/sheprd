@@ -134,7 +134,7 @@ fn the_rail_leads_to_the_sheet_and_the_number_to_github(cx: &mut TestAppContext)
     // One only mentioned opens here once it was read, else its page.
     // The branch's own takes the rail's height in a small window.
     let rail = cx.debug_bounds("chat-rail").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: rail.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1_000.))),
         ..Default::default()
@@ -164,6 +164,20 @@ fn the_pull_request_has_its_own_tab_which_expands(cx: &mut TestAppContext) {
     );
     assert!(tab.right() <= add.left());
     assert!(add.right() <= at("chat-rail-customize", cx).left());
+    // At its narrowest the tabs scroll and + stays in reach.
+    let width = |width: Option<f32>, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.chat_rail_width.restore(width);
+            cx.notify();
+        });
+        poll(&view, &program, cx);
+    };
+    width(Some(180.), cx);
+    let (rail, add) = (at("chat-rail", cx), at("chat-rail-tab-add", cx));
+    assert!(rail.size.width <= gpui::px(181.), "{rail:?}");
+    assert!(add.right() <= at("chat-rail-customize", cx).left());
+    assert!(at("chat-rail-customize", cx).right() <= rail.right());
+    width(None, cx);
     click("chat-rail-tab-pull-request", cx);
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail-pull-request-tab").is_some());

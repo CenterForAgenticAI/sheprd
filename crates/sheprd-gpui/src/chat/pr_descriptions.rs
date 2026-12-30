@@ -10,7 +10,7 @@ use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use sheprd_github::pull_request::Description;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -22,8 +22,8 @@ mod markdown;
 mod page;
 mod reading;
 
-pub(in crate::chat) use markdown::{Cell, Shot};
-pub(in crate::chat) use page::{Page, Part, Picture};
+pub(in crate::chat) use markdown::Shot;
+pub(in crate::chat) use page::{Cell, Page, Part, Picture};
 pub(in crate::chat) use reading::here;
 
 /// Descriptions kept, on disk and in memory; the longest unread go first.
@@ -111,8 +111,9 @@ pub(crate) struct Descriptions {
     reads: bool,
     reading_pictures: bool,
     reading_text: bool,
-    /// Pictures that could not be read since the app started.
-    refused: HashSet<String>,
+    /// Pictures that could not be read, and when to ask again: never for
+    /// what asking again would not change.
+    refused: HashMap<String, Option<Instant>>,
     swept: Option<Instant>,
     writer: Option<state_file::Writer<File>>,
 }
@@ -223,7 +224,13 @@ impl Descriptions {
         let page = match old {
             Some(page) if page.body == kept.body => page,
             // The pictures it still shows move over, so nothing blinks.
-            old => Rc::new(Page::new(kept, old.as_deref(), &mut gone)),
+            old => {
+                let page = Page::new(kept, old.as_deref(), &mut gone);
+                for (src, _) in self.refused.iter().filter(|(_, again)| again.is_none()) {
+                    page.found(src, None);
+                }
+                Rc::new(page)
+            }
         };
         self.pages.push((key, page.clone()));
         while self.pages.len() > MAX_PAGES {
@@ -337,7 +344,7 @@ impl Descriptions {
                 .cache
                 .get_or_insert_with(|| MediaCache::new(dir.join(PICTURES), MAX_PICTURE_BYTES));
             let saved = fetch::keep(bytes, cache).ok()?;
-            this.take_picture(url, src, Some(saved));
+            this.take_picture(url, src, Ok(saved), Instant::now());
             Some(())
         });
     }
