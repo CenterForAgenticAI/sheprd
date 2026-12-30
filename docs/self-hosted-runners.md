@@ -261,9 +261,10 @@ On a workstation, set `max_awake`, `reserve_gb`, `vm_gb` and `idle_minutes` in
 The scaler reserves the full `vm_gb` for each wake in the same poll. If
 `MemAvailable` falls below the reserve or the awake cap drops, it drains the
 excess VMs, idle ones first: their runners stop as their jobs end, and the VM
-is then saved, even with jobs queued. A drain lasts until the scaler lifts it. While
-jobs are queued it may lose one per runner, already handed out as the last one
-ended: taking that job instead, and the one after, would never free the VM.
+is then saved, even with jobs queued. A drain lasts until the scaler lifts it.
+While jobs are queued it may lose one per runner, already handed out as the
+last one ended: taking that job instead, and the one after, would never free
+the VM.
 Unreachable VMs count toward the cap but cannot be saved
 until they answer. Running jobs can still consume memory until they finish.
 
