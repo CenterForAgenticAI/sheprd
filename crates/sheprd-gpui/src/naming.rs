@@ -4,17 +4,17 @@
 mod agent_title;
 mod auto_rename;
 mod error;
+mod known;
 mod pending;
 mod prompt;
-mod refused;
 mod render;
 mod sources;
 mod work;
 
 pub(crate) use auto_rename::AutoRename;
 pub(crate) use error::Error;
+pub(crate) use known::KnownNames;
 pub(crate) use pending::{HerdrSpace, PendingNames};
-pub(crate) use refused::Refused;
 
 use crate::{
     SheprdWindow,

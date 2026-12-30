@@ -3,14 +3,15 @@
 //! called now, so the agent gives another only when that no longer fits.
 //!
 //! Only a name Sheprd gave is replaced: one made up for the worktree, taken
-//! from the first prompt, or given by an agent. The chats' own transcripts
-//! tell which it is after a restart. For a name the person gave, the title
-//! is offered in the chat instead (`chat/view/space_offer.rs`), until they
-//! refuse one ([`super::refused`]). A main checkout's name always stays.
+//! from the first prompt, or given by an agent. After a restart, the names
+//! agents gave are read back ([`super::known`]), and the chats' own
+//! transcripts tell the rest. For a name the person gave, the title is
+//! offered in the chat instead (`chat/view/space_offer.rs`), until they
+//! refuse one. A main checkout's name always stays.
 
 use super::{
     auto_rename::{AutoRenameClaims, SpaceKey},
-    refused::{Refusal, Refused},
+    known::{KnownNames, KnownSpace, List},
 };
 use crate::{SheprdWindow, browser::Store, chat::first_prompt_label, i18n::Localize};
 use gpui::{App, Context};
@@ -54,13 +55,14 @@ impl Offer {
 pub(super) struct Shown {
     pub(super) label: String,
     pub(super) custom: bool,
-    linked: bool,
+    /// Whether it is a linked worktree's; `None` until Git answered.
+    linked: Option<bool>,
 }
 
 impl AutoRenameClaims {
     /// Who gave the space `key` the name it shows.
     fn standing(&self, key: &SpaceKey, shown: &Shown) -> Space {
-        if !shown.linked || self.refused.contains(key) {
+        if shown.linked != Some(true) || self.refused.contains(key) {
             return Space::Kept;
         }
         let named = Space::Named {
@@ -123,6 +125,7 @@ impl SheprdWindow {
             return;
         }
         let mut chats = Vec::new();
+        let mut unknown = Vec::new();
         for pane in self.chats.panes() {
             if !pane.attached() {
                 continue;
@@ -133,6 +136,10 @@ impl SheprdWindow {
             let Some(shown) = self.shown_space(&key, cx) else {
                 continue;
             };
+            if shown.linked.is_none() {
+                unknown.push(pane.target.pane_id.clone());
+                continue;
+            }
             let transcript = pane.session.transcript();
             let given = transcript
                 .thread
@@ -145,6 +152,12 @@ impl SheprdWindow {
                     })
                 });
             chats.push((pane.target.pane_id.clone(), key, shown, given));
+        }
+        // Its prompts say nothing of the name rather than that it stays.
+        for pane in unknown {
+            if let Some(chat) = self.chats.pane_mut(&pane) {
+                chat.space = None;
+            }
         }
         self.auto_rename
             .titles
@@ -215,7 +228,7 @@ impl SheprdWindow {
         let claims = cx.default_global::<AutoRenameClaims>();
         claims.refused.insert(offer.space.clone());
         if let Some(refusal) = self.refusal(&offer.space, &offer.name) {
-            Refused::record(refusal, cx);
+            KnownNames::record(List::Refused, refusal, cx);
         }
         self.close_space_offers(&offer.space);
         cx.notify();
@@ -252,17 +265,13 @@ impl SheprdWindow {
         offers.retain(|_, offer| offer.space != *space);
     }
 
-    /// The space `key`, called `label`, as a refusal is saved for it.
-    fn refusal(&self, key: &SpaceKey, label: &str) -> Option<Refusal> {
-        Some(match key {
+    /// The space `key`, called `label`, as it is known across restarts.
+    fn known_space(&self, key: &SpaceKey, label: &str) -> Option<KnownSpace> {
+        let (scope, id) = match key {
             SpaceKey::Kept {
                 scope,
                 workspace_id,
-            } => Refusal {
-                scope: scope.clone(),
-                id: workspace_id.clone(),
-                label: None,
-            },
+            } => (scope.clone(), workspace_id),
             SpaceKey::Herdr {
                 endpoint_id,
                 workspace_id,
@@ -270,13 +279,41 @@ impl SheprdWindow {
             } => {
                 let mut endpoints = self.endpoints.iter();
                 let endpoint = endpoints.find(|endpoint| endpoint.id == *endpoint_id)?;
-                Refusal {
-                    scope: crate::browser::scope(endpoint),
-                    id: workspace_id.clone(),
-                    label: Some(label.to_owned()),
-                }
+                (crate::browser::scope(endpoint), workspace_id)
             }
+        };
+        Some(KnownSpace {
+            scope,
+            id: id.clone(),
+            label: Some(label.to_owned()),
         })
+    }
+
+    /// [`Self::known_space`] as a refusal is saved for it: one the app keeps
+    /// stays refused whatever it is called.
+    fn refusal(&self, key: &SpaceKey, label: &str) -> Option<KnownSpace> {
+        let mut space = self.known_space(key, label)?;
+        if matches!(key, SpaceKey::Kept { .. }) {
+            space.label = None;
+        }
+        Some(space)
+    }
+
+    /// Remembers that an agent gave the space `key` the name `label`.
+    pub(super) fn note_agent_name(&self, key: &SpaceKey, label: String, cx: &mut App) {
+        if let Some(space) = self.known_space(key, &label) {
+            KnownNames::record(List::Titled, space, cx);
+        }
+        let claims = cx.default_global::<AutoRenameClaims>();
+        claims.titled.insert(key.clone(), label);
+    }
+
+    /// The person names the space `key`: should they type the very name an
+    /// agent gave, it is theirs.
+    pub(super) fn forget_agent_name(&self, key: &SpaceKey, cx: &mut App) {
+        if let Some(space) = self.known_space(key, "") {
+            KnownNames::forget(List::Titled, &space, cx);
+        }
     }
 
     /// Takes up a refusal from an earlier run, and keeps the saved one under
@@ -286,22 +323,22 @@ impl SheprdWindow {
             cx.try_global::<AutoRenameClaims>()
                 .is_some_and(|claims| claims.refused.contains(key))
         };
-        if !refused(cx) && !cx.has_global::<Refused>() {
+        if !refused(cx) && !cx.has_global::<KnownNames>() {
             return;
         }
         let Some(refusal) = self.refusal(key, &shown.label) else {
             return;
         };
         if refused(cx) {
-            Refused::record(refusal, cx);
-        } else if Refused::holds(&refusal, cx) {
+            KnownNames::record(List::Refused, refusal, cx);
+        } else if KnownNames::holds(List::Refused, &refusal, cx) {
             let claims = cx.default_global::<AutoRenameClaims>();
             claims.refused.insert(key.clone());
         }
     }
 
-    /// Records that a chat's agent or first prompt gave its space the name
-    /// it shows, when the app does not know who did.
+    /// Records that an agent or the chat's first prompt gave its space the
+    /// name it shows, when this run does not know who did.
     fn trace_name(
         &mut self,
         pane: &str,
@@ -327,6 +364,9 @@ impl SheprdWindow {
         {
             return;
         }
+        let saved = self
+            .known_space(key, &shown.label)
+            .is_some_and(|space| KnownNames::holds(List::Titled, &space, cx));
         let read = (shown.label.clone(), title.map(str::to_owned), prompted);
         self.auto_rename.titles.read.insert(pane.to_owned(), read);
         let claims = cx.default_global::<AutoRenameClaims>();
@@ -335,7 +375,7 @@ impl SheprdWindow {
         {
             return;
         }
-        if title == Some(shown.label.as_str()) {
+        if saved || title == Some(shown.label.as_str()) {
             claims.titled.insert(key.clone(), shown.label.clone());
         } else if first_prompt_label(transcript).as_ref() == Some(&shown.label) {
             claims.from_prompt.insert(key.clone(), shown.label.clone());
@@ -357,7 +397,7 @@ impl SheprdWindow {
                 Some(Shown {
                     label: kept.label.clone(),
                     custom: kept.custom,
-                    linked: self.core_terminals.is_linked_worktree(scope, cwd),
+                    linked: self.core_terminals.linked_worktree(scope, cwd),
                 })
             }
             SpaceKey::Herdr {
@@ -384,10 +424,12 @@ impl SheprdWindow {
                 Some(Shown {
                     label: workspace.label.clone(),
                     custom: workspace.custom_label,
-                    linked: workspace
-                        .worktree
-                        .as_ref()
-                        .is_some_and(|worktree| worktree.is_linked_worktree),
+                    linked: Some(
+                        workspace
+                            .worktree
+                            .as_ref()
+                            .is_some_and(|worktree| worktree.is_linked_worktree),
+                    ),
                 })
             }
         }

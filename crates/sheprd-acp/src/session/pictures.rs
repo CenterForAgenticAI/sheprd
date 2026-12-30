@@ -145,8 +145,9 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Keeps the title the agent gave the chat's space, for the desktop app
     /// to name it with. History read back gives none: its record holds it.
+    /// Nor does an answer to a guest, who names nothing of the person's.
     fn name_space(&mut self, text: &str) {
-        if self.loading.is_some() {
+        if self.loading.is_some() || self.answers_guest() {
             return;
         }
         let Some(title) = sheprd_chat_protocol::space::title(text) else {
@@ -160,6 +161,17 @@ impl<R: FnMut(Update)> Session<R> {
             thread.space_title = named;
             self.thread_changed();
         }
+    }
+
+    /// Whether the last prompt was a guest's.
+    fn answers_guest(&self) -> bool {
+        let mut entries = self.transcript.entries.iter().rev();
+        entries
+            .find_map(|entry| match &entry.kind {
+                EntryKind::User { guest, .. } => Some(guest.is_some()),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// Outside a turn, gives the open message until [`QUIET`] from now. In

@@ -262,6 +262,13 @@ impl AutoRename {
         self.runner = Some(runner);
     }
 
+    /// Whether any window still remembers a title an agent gave.
+    #[cfg(test)]
+    pub(crate) fn knows_titles_for_test(cx: &App) -> bool {
+        cx.try_global::<AutoRenameClaims>()
+            .is_some_and(|claims| !claims.titled.is_empty() || !claims.taken.is_empty())
+    }
+
     #[cfg(test)]
     pub(crate) fn is_running(&self) -> bool {
         self.in_flight.is_some()
@@ -361,6 +368,7 @@ impl SheprdWindow {
         }
         self.auto_rename.seen.insert(key.clone());
         self.auto_rename.settled.insert(key.clone());
+        self.forget_agent_name(&key, cx);
         cx.default_global::<AutoRenameClaims>().note_manual(key);
     }
 
@@ -373,11 +381,11 @@ impl SheprdWindow {
     /// ([`Self::poll_space_titles`]), with the setting on or off.
     pub(crate) fn poll_auto_rename_spaces(&mut self, cx: &mut Context<Self>) {
         self.poll_space_titles(cx);
+        self.prune_auto_rename(cx);
         if !self.config.features.acp_chats || !self.config.chat.auto_rename_spaces {
             self.auto_rename.reset(cx);
             return;
         }
-        self.prune_auto_rename(cx);
         let mut order: Vec<SpaceKey> = Vec::new();
         let mut by_space: HashMap<SpaceKey, PendingSpace> = HashMap::new();
         let mut newly_named: Vec<SpaceKey> = Vec::new();
@@ -771,8 +779,7 @@ impl SheprdWindow {
                 self.refresh_core_session(cx);
                 cx.notify();
                 if let Some(kept) = kept {
-                    let claims = cx.default_global::<AutoRenameClaims>();
-                    claims.titled.insert(key.clone(), kept);
+                    self.note_agent_name(key, kept, cx);
                 }
             }
             SpaceKey::Herdr {
@@ -794,8 +801,7 @@ impl SheprdWindow {
                 handle
                     .request(boot_id, method, params)
                     .map_err(|source| crate::Error::Request { method, source })?;
-                let claims = cx.default_global::<AutoRenameClaims>();
-                claims.titled.insert(key.clone(), label.to_owned());
+                self.note_agent_name(key, label.to_owned(), cx);
             }
         }
         Ok(())

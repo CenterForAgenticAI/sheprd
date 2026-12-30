@@ -294,6 +294,55 @@ fn a_title_is_known_again_from_the_chat_that_gave_it(cx: &mut TestAppContext) {
     test.assert_not_renamed();
 }
 
+/// Even when the chat that gave it is gone, as another agent's may be.
+#[gpui::test]
+fn an_agents_name_is_known_after_a_restart_without_its_chat(cx: &mut TestAppContext) {
+    let mut test = Fixture::new(cx, true, "worktree-green-meadow-54ab", false);
+    test.title("Fix login", None);
+    test.assert_renamed("Fix login");
+    test.call("Fix login", true);
+    test.view
+        .update(test.cx, |view, cx| view.restart_naming_for_test(cx));
+    // What this chat's agent said last does not tell.
+    test.title("Something else", Some("Another"));
+    assert_eq!(test.space(), titled("Fix login"));
+
+    // Once the person types that very name, it is theirs.
+    test.view.update(test.cx, |view, cx| {
+        let endpoint = view.endpoints[0].id.clone();
+        let boot = view.live.snapshot.as_ref().unwrap().boot_id.clone();
+        view.note_manual_herdr_rename(&endpoint, &boot, "w1", cx);
+        view.restart_naming_for_test(cx);
+    });
+    test.tick();
+    assert_eq!(test.space(), named("Fix login"));
+}
+
+/// With `[chat] auto_rename_spaces` off, as it is by default.
+#[gpui::test]
+fn a_closed_space_is_forgotten(cx: &mut TestAppContext) {
+    let mut test = Fixture::new(cx, true, "worktree-green-meadow-54ab", false);
+    test.view.update(test.cx, |view, _| {
+        view.config.chat.auto_rename_spaces = false
+    });
+    test.title("Fix login", None);
+    test.assert_renamed("Fix login");
+    let known = |test: &mut Fixture<'_>| {
+        test.cx
+            .update(|_, cx| crate::naming::AutoRename::knows_titles_for_test(cx))
+    };
+    assert!(known(&mut test));
+    test.view.update(test.cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot
+            .workspaces
+            .retain(|space| space.workspace_id != "w1");
+    });
+    test.view
+        .update(test.cx, |view, cx| view.poll_auto_rename_spaces(cx));
+    assert!(!known(&mut test));
+}
+
 #[gpui::test]
 fn a_prompt_says_what_the_space_is_called(cx: &mut TestAppContext) {
     let mut test = Fixture::new(cx, true, "worktree-green-meadow-54ab", false);
@@ -334,6 +383,29 @@ fn a_kept_worktree_takes_its_agents_titles(cx: &mut TestAppContext) {
         "fedcba9876543210fedcba9876543210",
         cx,
     );
+    let program = Program::new();
+    poll(&view, &program, cx);
+    let (mut stream, _) = program.accept();
+    send(&mut stream, &welcome());
+    send(&mut stream, &giving(cursor(1, 1), "Fix login", None));
+    // Until Git says whether it is a worktree, nothing is said or renamed.
+    let core = |view: &SheprdWindow| {
+        let mut panes = view.chats.panes();
+        panes
+            .find(|pane| pane.target.surface != Surface::Herdr)
+            .map(|pane| {
+                (
+                    pane.session.since() == Some(cursor(1, 1)),
+                    pane.space.clone(),
+                )
+            })
+    };
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.update(cx, |view, cx| view.poll_auto_rename_spaces(cx));
+        view.read_with(cx, |view, _| core(view).is_some_and(|(given, _)| given))
+    });
+    view.read_with(cx, |view, _| assert_eq!(core(view), Some((true, None))));
     view.update(cx, |view, _| {
         view.core_terminals.seed_checkout(
             "/tmp/my-repo",
@@ -346,11 +418,6 @@ fn a_kept_worktree_takes_its_agents_titles(cx: &mut TestAppContext) {
             }),
         );
     });
-    let program = Program::new();
-    poll(&view, &program, cx);
-    let (mut stream, _) = program.accept();
-    send(&mut stream, &welcome());
-    send(&mut stream, &giving(cursor(1, 1), "Fix login", None));
     let shows = |label: &str, cx: &mut VisualTestContext| {
         wait_until(|| {
             poll(&view, &program, cx);

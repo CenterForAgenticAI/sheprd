@@ -30,6 +30,8 @@ pub(crate) struct Stream {
     line: String,
     /// A line was just cut out: the blank lines after it go too.
     after_cut: bool,
+    /// The last line passed on has words, so a paragraph may go on.
+    in_paragraph: bool,
 }
 
 impl Stream {
@@ -94,16 +96,19 @@ impl Stream {
             }
             if let Some(title) = space::title_line(&held) {
                 pieces.push(Piece::Title(title.to_owned()));
-                self.after_cut = true;
+                // Between two paragraphs, the blank line after it stays.
+                self.after_cut = !self.in_paragraph;
                 return;
             }
             if let Some(picture) = show(held.trim()) {
                 pieces.push(Piece::Picture(picture));
                 self.after_cut = true;
+                self.in_paragraph = false;
                 return;
             }
         }
         self.after_cut = false;
+        self.in_paragraph = !self.line.trim().is_empty();
         match pieces.last_mut() {
             Some(Piece::Text(text)) => text.push_str(&held),
             _ => pieces.push(Piece::Text(held)),
@@ -207,6 +212,17 @@ mod tests {
         );
         for text in ["```\n::title x\n```\n", "::titles x\n", "::next Go\n", "::"] {
             assert_eq!(cut(&[text]).concat(), text);
+        }
+    }
+
+    #[test]
+    fn a_title_between_paragraphs_leaves_them_apart() {
+        for (text, kept) in [
+            ("One.\n::title x\n\nTwo.", "One.\n\nTwo."),
+            ("One.\n\n::title x\n\nTwo.", "One.\n\nTwo."),
+            ("::title x\n\n::title y\n\nTwo.", "Two."),
+        ] {
+            assert_eq!(without_titles(text.to_owned()), kept, "{text:?}");
         }
     }
 

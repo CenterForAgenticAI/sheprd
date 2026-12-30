@@ -28,8 +28,8 @@ pub(crate) struct Stores {
     overview_marks: crate::overview::Marks,
     palette_frecency: crate::palette::Frecency,
     project_groups: Groups,
-    refused_space_titles: crate::naming::Refused,
     review_viewed: crate::review::Viewed,
+    space_names: crate::naming::KnownNames,
     suggestions: crate::suggestions::Store,
     taskbar: crate::taskbar::Taskbar,
     tour_offer: crate::tour::Offer,
@@ -85,8 +85,8 @@ impl Stores {
             overview_marks: read(personal, crate::overview::Marks::load),
             palette_frecency: read(personal, crate::palette::Frecency::load),
             project_groups: read(personal, Groups::load),
-            refused_space_titles: read(personal, crate::naming::Refused::load),
             review_viewed: read(personal, crate::review::Viewed::load),
+            space_names: read(personal, crate::naming::KnownNames::load),
             suggestions: read(personal, crate::suggestions::Store::load),
             // Whether the launcher is installed is read once here, never
             // while a window opens.
@@ -122,7 +122,7 @@ impl Stores {
         self.capacity.install(cx);
         self.group_layouts.install(cx);
         self.worktree_notes.install(cx);
-        self.refused_space_titles.install(cx);
+        self.space_names.install(cx);
         self.review_viewed.install(cx);
         self.overview_marks.install(cx);
         self.notification_mutes.install(cx);

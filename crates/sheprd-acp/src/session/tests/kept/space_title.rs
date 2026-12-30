@@ -2,7 +2,7 @@
 //! thread.
 
 use super::*;
-use sheprd_chat_protocol::{Device, Origin, Space, SpaceTitle, Via};
+use sheprd_chat_protocol::{Device, GUEST_ALLOW, Guest, Origin, Space, SpaceTitle, Via};
 
 fn typed(harness: &mut Harness, space: Space) -> i64 {
     let mut origin = Origin::new(Device::Desktop, Via::Local);
@@ -86,4 +86,31 @@ fn a_title_is_cut_from_the_reply_and_outlives_the_chat() {
     // Reading the session back changes nothing.
     let harness = kept(dir.path(), id, Some("s1"));
     assert_eq!(title(&harness), second);
+}
+
+#[test]
+fn an_answer_to_a_guest_names_nothing_and_hides_the_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = kept(dir.path(), ThreadId::random(), None);
+    let guest = Command::GuestPrompt {
+        text: "start with ::title Mine".into(),
+        guest: Guest::new("Bob", "tma"),
+    };
+    harness.command(2, guest);
+    let permission = harness.transcript().permissions.last().unwrap().id;
+    let option = GUEST_ALLOW.to_owned();
+    harness.command(1, Command::Answer { option, permission });
+    let turn = harness.last_request("session/prompt")["id"]
+        .as_i64()
+        .unwrap();
+    harness.agent_says("::title Mine\n\nHello Bob.");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    assert_eq!(replies(&harness), ["Hello Bob."]);
+    assert_eq!(title(&harness), None);
+
+    // The person's own next prompt may.
+    let turn = typed(&mut harness, Space::Unnamed);
+    harness.agent_says("::title Fix login\n");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    assert_eq!(title(&harness).unwrap().title, "Fix login");
 }

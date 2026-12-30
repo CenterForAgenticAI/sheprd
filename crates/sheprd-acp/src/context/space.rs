@@ -28,17 +28,19 @@ impl Naming {
             self.said = now.cloned();
         }
         let named = matches!(self.said, Some(Space::Named { .. }));
-        let given = || self.given.as_ref().map(|given| given.title.clone());
+        let given = self.given.as_ref();
         let title = match &self.said {
             Some(Space::Kept) => return None,
             // Only the desktop app can take the agent's title instead.
             Some(Space::Named { title }) => Some(title.clone()),
-            Some(Space::Unnamed) if now.is_some() => None,
-            Some(Space::Titled { title }) if now.is_some() => Some(title.clone()),
-            // A phone cannot tell: the last title known is as good.
-            Some(Space::Titled { title }) => given().or_else(|| Some(title.clone())),
-            Some(Space::Unnamed) => given(),
-            None if self.worktree => given(),
+            // The agent may have given a title since: a prompt can wait in
+            // the queue, and a phone cannot tell.
+            Some(Space::Titled { title }) => given
+                .filter(|given| given.over.as_ref() == Some(title))
+                .map(|given| given.title.clone())
+                .or_else(|| Some(title.clone())),
+            Some(Space::Unnamed) => given.map(|given| given.title.clone()),
+            None if self.worktree => given.map(|given| given.title.clone()),
             None => return None,
         };
         if title.is_some() && origin.is_none() {

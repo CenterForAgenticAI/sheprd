@@ -1674,16 +1674,20 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
 - The desktop app renames the space (`naming/agent_title.rs`), and only a
   linked worktree's. It replaces a name made up for the worktree, taken from
   the first prompt, or given by an agent, and only the title the agent was
-  asked to replace.
+  asked to replace. It remembers the names agents gave across restarts
+  (`naming/known.rs`), whether or not the chat that gave one is still open.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any
   other. **Keep name** ends the offers for that space, whatever it is called
-  later and after a restart (`naming/refused.rs`), and the agent is no longer
+  later and after a restart (`naming/known.rs`), and the agent is no longer
   asked. Phones do not show the offer.
 - Each prompt typed on the desktop says what the space is called
   (`Origin::space`). A phone cannot tell, so the chat goes by what the
-  desktop last said, or else by the title its own agent last gave.
+  desktop last said, or else by the title its own agent last gave. A prompt
+  that waited in the queue goes by a title its agent gave since.
+- An answer to a guest's prompt never names the space; the line is still
+  hidden.
 
 ### Action buttons
 

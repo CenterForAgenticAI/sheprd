@@ -39,6 +39,31 @@ fn a_space_without_a_title_asks_for_one_until_it_has_it() {
     assert_eq!(context.replaced_title().as_deref(), Some("Fix login"));
 }
 
+/// It says what the space was called when it was typed.
+#[test]
+fn a_prompt_that_waited_asks_about_the_title_given_since() {
+    let mut context = context(true);
+    context.titled(Some(SpaceTitle {
+        title: "Fix login".into(),
+        over: None,
+    }));
+    let note = context.before(desktop(Some(Space::Unnamed))).unwrap();
+    assert!(!note.contains(FIRST), "{note}");
+    assert_eq!(context.replaced_title().as_deref(), Some("Fix login"));
+
+    context.titled(Some(SpaceTitle {
+        title: "Write notes".into(),
+        over: Some("Fix login".into()),
+    }));
+    context.before(desktop(titled("Fix login"))).unwrap();
+    assert_eq!(context.replaced_title().as_deref(), Some("Write notes"));
+    // Another chat of the space named it after this one did.
+    context.before(desktop(titled("Tidy docs"))).unwrap();
+    assert_eq!(context.replaced_title().as_deref(), Some("Tidy docs"));
+    context.before(phone()).unwrap();
+    assert_eq!(context.replaced_title().as_deref(), Some("Tidy docs"));
+}
+
 #[test]
 fn a_name_the_person_gave_is_only_offered_another() {
     let mut context = context(true);
