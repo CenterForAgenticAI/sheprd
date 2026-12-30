@@ -104,6 +104,10 @@ impl SettingsWindow {
         }))
     }
 
+    pub(in crate::settings_window) fn webhooks_how_open(&self) -> bool {
+        self.remote.webhooks_how.is_open()
+    }
+
     pub(in crate::settings_window) fn close_webhooks_how(&mut self, cx: &mut Context<Self>) {
         self.remote
             .webhooks_how

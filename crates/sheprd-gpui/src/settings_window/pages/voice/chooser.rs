@@ -2,7 +2,11 @@ use super::*;
 use crate::voice::transcribe::TranscriptionProvider;
 
 impl SettingsWindow {
-    fn show_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::settings_window) fn show_providers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let current = self
             .voice
             .saved
