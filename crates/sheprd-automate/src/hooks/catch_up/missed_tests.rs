@@ -22,7 +22,7 @@ fn keeper(dir: &Path, repos: &[&str]) -> Keeper {
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in *attempts*) exit 0 ;; esac\nname=${{*#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
+            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in *attempts*) exit 0 ;; esac\nargs=\"$*\"\nname=${{args#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
             dir.display()
         ),
     )
