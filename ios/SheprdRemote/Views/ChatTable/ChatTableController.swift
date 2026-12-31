@@ -564,13 +564,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             (cell as? ChatDividerCell)?.show()
             return cell
 
-        case let .prompt(_, text, _, collapsedMeta, spoken, brief, peeked):
+        case let .prompt(turnId, text, _, collapsedMeta, spoken, brief, peeked):
             if let brief {
                 return hostedCell(table, indexPath, id: id) {
                     BriefCard(text: text, brief: brief)
                 }
             }
             let cell = table.dequeueReusableCell(withIdentifier: ChatPromptCell.reuseID, for: indexPath)
+            (cell as? ChatPromptCell)?.fork = { [weak self] in self?.promptAction(turnId) }
             (cell as? ChatPromptCell)?.show(
                 text: text,
                 spoken: spoken,

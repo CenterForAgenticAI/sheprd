@@ -1,7 +1,5 @@
-//! `chat resume`: the earlier sessions of a project a chat can continue,
-//! and continuing one, as a chat's `/resume` does. Git lists the project's
-//! worktrees and the traces index is read off the UI thread, so every
-//! answer is parked until that read is done.
+//! `chat fork` and `chat resume` open tabs from saved conversations.
+//! Read the thread or project index off the UI thread before starting a tab.
 
 use super::{Watches, callers_pane, in_window, socket, start_code};
 use crate::{
@@ -163,10 +161,7 @@ fn continue_session(
                 reply: Reply::AlreadyOpen { agent, pane_id },
             };
         }
-        let resume = Resume {
-            session: row.session,
-            cwd: PathBuf::from(row.cwd),
-        };
+        let resume = Resume::provider(row.session, PathBuf::from(row.cwd));
         match view.start_resumed_chat(row.agent, pane.as_deref(), resume, false, cx) {
             Ok(()) => {
                 cx.notify();
@@ -177,4 +172,52 @@ fn continue_session(
             Err(error) => Response::error(start_code(&error), error.to_string()),
         }
     })
+}
+
+/// Wait for the private handoff before reporting a background launch.
+pub(super) fn fork(
+    caller: Caller,
+    pane: Option<String>,
+    entry: u64,
+    incoming: socket::Incoming,
+    cx: &mut App,
+) {
+    use crate::chat::fork::Error;
+    fn refusal(error: Error) -> Response {
+        let code = match &error {
+            Error::Start(start) => start_code(start),
+            Error::Busy => ErrorCode::Busy,
+            Error::Changed | Error::Excerpt(_) => ErrorCode::NotFound,
+            Error::Thread(_) => ErrorCode::Failed,
+            Error::Unsupported => ErrorCode::Unsupported,
+        };
+        Response::error(code, error.to_string())
+    }
+
+    let handle = match super::window_for(&caller, cx) {
+        Ok(handle) => handle,
+        Err(response) => return incoming.respond(response),
+    };
+    let task = handle.update(cx, |view, window, cx| {
+        let pane = super::target_pane(&caller, pane, view, window, cx).ok_or(Error::Changed)?;
+        view.fork_prompt(pane, sheprd_chat_protocol::EntryId(entry), false, cx)
+    });
+    let task = match task {
+        Ok(Ok(task)) => task,
+        Ok(Err(error)) => return incoming.respond(refusal(error)),
+        Err(_) => {
+            return incoming.respond(Response::error(ErrorCode::NoWindow, "The window closed"));
+        }
+    };
+    cx.spawn(async move |_| {
+        incoming.respond(match task.await {
+            Ok(agent) => Response::Chat {
+                reply: Reply::Started {
+                    agent: agent.name().into(),
+                },
+            },
+            Err(error) => refusal(error),
+        });
+    })
+    .detach();
 }

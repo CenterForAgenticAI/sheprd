@@ -104,6 +104,17 @@ Drafts, queued prompts, permission requests, running tasks and unrecognized chil
 
 To change the timeout for new chats, set `SHEPRD_CHAT_HIBERNATE_MINUTES` in the chat environment under Settings > General. Use whole minutes, or set it to `0` to keep agents awake.
 
+## Forking from a prompt
+
+Hover over a sent prompt and click the branch icon beside Copy. On your
+phone, hold the prompt, choose **Fork from this prompt**, review the text
+and agent, then tap **Create new chat**.
+
+The new ACP tab shares the current files. Its context ends with that prompt,
+before the reply. The original conversation can keep running. The new agent
+receives the quoted text when you send your next message. Long conversations
+may be shortened. Attachments, hidden notes and tools stay behind.
+
 ## Resuming an earlier session
 
 Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…** from the palette with a chat focused, to list the earlier Claude and Codex sessions of the chat's project (its Git repository and every worktree of it) on this computer, newest first. Type to filter; Enter or a click continues the session in a new chat tab beside this one. A session a chat in any window already runs is marked **Open** there, and picking it shows that chat instead. `sheprd chat resume` lists them from a shell, and `sheprd chat resume SESSION` continues one.

@@ -68,10 +68,10 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             ErrorCode::Failed,
             "A brief is answered once its file is written",
         ),
-        // Parked by `serve_parked` while Git lists the project.
-        ChatOp::Resume { .. } => Response::error(
+        // Parked by `serve_parked` while reading the saved conversation or project.
+        ChatOp::Fork { .. } | ChatOp::Resume { .. } => Response::error(
             ErrorCode::Failed,
-            "A resume is answered by the parked server",
+            "The parked server handles conversation launches",
         ),
         // Parked by `serve_parked` until the agent has moved or stayed.
         ChatOp::Convert { .. } => {
@@ -547,6 +547,9 @@ pub(super) fn serve_parked(
     } = op
     {
         return inbox::edit(&caller, pane, action, until_ms, incoming, watches, cx);
+    }
+    if let ChatOp::Fork { pane, entry } = op {
+        return resume::fork(caller, pane, entry, incoming, cx);
     }
     if let ChatOp::Resume {
         cwd,

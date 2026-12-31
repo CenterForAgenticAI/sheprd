@@ -78,6 +78,8 @@ chat-pinned-prompt = Go to this prompt
 chat-first-prompt = First prompt
 chat-first-prompt-go = Go to the first prompt
 chat-first-prompt-copied = First prompt copied
+chat-fork-prompt = Fork from this prompt
+chat-fork-reading = Reading conversation through this prompt…
 
 # The center of a connected chat before its first message arrives.
 chat-empty-starting-title = Starting your agent

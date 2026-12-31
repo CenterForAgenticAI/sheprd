@@ -30,14 +30,14 @@ import org.sheprd.remote.ui.components.copyText
 @Composable
 internal fun ChatPrompt(
     text: String,
-    guest: Boolean = false,
+    onFork: (() -> Unit)? = null,
     /** Set when an update from Sheprd woke the turn: its line stands for the prompt. */
     line: UpdateLine? = null,
     onRun: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var actions by remember(text) { mutableStateOf(false) }
-    val hold = if (text.isBlank()) Modifier else Modifier
+    val hold = if (text.isBlank() && onFork == null) Modifier else Modifier
         .pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
         .semantics {
             onLongClick("Prompt actions") {
@@ -62,7 +62,7 @@ internal fun ChatPrompt(
     }
     if (actions) {
         ModalBottomSheet(onDismissRequest = { actions = false }) {
-            TextButton(onClick = {
+            if (text.isNotBlank()) TextButton(onClick = {
                 actions = false
                 if (!copyText(context, "Prompt", text)) {
                     Toast.makeText(context, "Couldn't copy prompt", Toast.LENGTH_SHORT).show()
@@ -70,6 +70,10 @@ internal fun ChatPrompt(
                     Toast.makeText(context, "Prompt copied", Toast.LENGTH_SHORT).show()
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text("Copy prompt") }
+            if (onFork != null) TextButton(onClick = {
+                actions = false
+                onFork()
+            }, modifier = Modifier.fillMaxWidth()) { Text("Fork from this prompt") }
         }
     }
 }

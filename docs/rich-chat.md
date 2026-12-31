@@ -311,6 +311,23 @@ On iOS and Android, press and hold a sent prompt in the chat or the prompts-only
 view and choose **Copy prompt**. Paste the text into the composer to edit or
 send it again. Attach any pictures separately.
 
+## Fork from a prompt
+
+Hover over a sent prompt on desktop and click the branch icon beside Copy.
+On iOS or Android, hold the prompt and choose **Fork from this prompt**.
+Review the text and agent on the phone and tap **Create new chat**.
+
+A new ACP tab shares the current files and starts with the agent that held
+the conversation at that prompt. You can fork while an answer is streaming,
+including at a follow-up sent during a turn. The quoted text includes the
+selected prompt and ends there. The original chat keeps running with its
+drafts and queued prompts. Nothing is replayed or rolled back.
+
+Send your next message in the new tab to give the agent the quoted text.
+It appears in the tab for review first. The same text limits as for a
+response fork apply. This requires a saved, connected chat on the computer
+running Sheprd. Guest conversations and missing history cannot be forked.
+
 ## Fork from this response on a phone
 
 Hold a completed answer or use its ••• menu on iOS or Android. **Fork from

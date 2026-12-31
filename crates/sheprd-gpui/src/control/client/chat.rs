@@ -90,6 +90,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::Convert { pane } => ChatOp::Convert { pane },
+        ChatCommand::Fork { pane, entry } => ChatOp::Fork { pane, entry },
         ChatCommand::Resume {
             pane,
             cwd,

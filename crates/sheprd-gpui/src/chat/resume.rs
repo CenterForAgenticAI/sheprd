@@ -85,30 +85,50 @@ impl ClosedChat {
     }
 }
 
-/// What a chat starts with to continue a session: `--resume` and the
-/// session's folder, which its tab opens in.
+/// A provider session and a one-shot fork must never use each other's flag.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum SessionStart {
+    Provider(String),
+    Fork(sheprd_chat_protocol::thread::ThreadId),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Resume {
-    pub(crate) session: String,
+    pub(crate) session: SessionStart,
     pub(crate) cwd: PathBuf,
 }
 
 impl Resume {
+    pub(crate) fn provider(session: String, cwd: PathBuf) -> Self {
+        Self {
+            session: SessionStart::Provider(session),
+            cwd,
+        }
+    }
+
     /// The program's arguments, before the agent's name.
-    pub(crate) fn args(&self) -> [&str; 2] {
-        ["--resume", self.session.as_str()]
+    fn args(&self) -> (&'static str, String) {
+        match &self.session {
+            SessionStart::Provider(session) => ("--resume", session.clone()),
+            SessionStart::Fork(id) => (
+                sheprd_chat_protocol::thread::continuation::OPTION,
+                id.to_string(),
+            ),
+        }
     }
 
     /// Puts [`Self::args`] before the agent's name, the last word of `argv`.
     pub(crate) fn insert_into(&self, argv: &mut Vec<String>) {
         let at = argv.len().saturating_sub(1);
-        argv.splice(at..at, self.args().map(str::to_owned));
+        let (option, id) = self.args();
+        argv.splice(at..at, [option.to_owned(), id]);
     }
 
     /// [`Self::args`] as a typed line words them. The id needs no quoting:
     /// only plain ids are offered.
     pub(crate) fn line_words(&self) -> String {
-        format!("--resume {} ", self.session)
+        let (option, id) = self.args();
+        format!("{option} {id} ")
     }
 }
 

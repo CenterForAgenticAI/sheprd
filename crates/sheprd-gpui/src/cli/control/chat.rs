@@ -44,6 +44,10 @@ pub enum ChatCommand {
         pane: String,
         text: BriefSource,
     },
+    Fork {
+        pane: Option<String>,
+        entry: u64,
+    },
     /// List the earlier sessions of a project a chat can continue, or
     /// continue one, by its session id, in a new chat tab.
     Resume {
@@ -325,6 +329,18 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             let pane = args.text_option("--pane")?.ok_or(missing("--pane ID"))?;
             let text = brief(args)?.ok_or(missing("--prompt or --prompt-file"))?;
             return Ok(ChatCommand::Message { pane, text });
+        }
+        Some("fork") => {
+            let pane = args.text_option("--pane")?;
+            let entry = args
+                .optional_text()?
+                .ok_or(CliError::MissingArgument {
+                    command: "chat fork",
+                    what: "PROMPT_ENTRY",
+                })?
+                .parse()
+                .map_err(|_| CliError::InvalidValue("PROMPT_ENTRY"))?;
+            return Ok(ChatCommand::Fork { pane, entry });
         }
         Some("resume") => {
             let pane = args.text_option("--pane")?;

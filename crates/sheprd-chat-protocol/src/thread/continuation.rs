@@ -1,5 +1,7 @@
 //! One-shot, private launch data. The shell and process list see only a
 //! fresh UUID. Never load a parent's thread file into a child's MCP tools.
+pub mod excerpt;
+
 use super::{Error, ThreadId};
 use crate::{Agent, EntryId};
 use serde::{Deserialize, Serialize};

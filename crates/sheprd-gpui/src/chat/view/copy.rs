@@ -59,6 +59,7 @@ impl SheprdWindow {
         id: u64,
         text: &str,
         placement: CopyPlacement,
+        fork: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -92,7 +93,38 @@ impl SheprdWindow {
             .items_center()
             .opacity(0.)
             .group_hover("chat-agent-message", |row| row.opacity(1.))
-            .child(button);
+            .child(button)
+            .when_some(fork, |row, pane| {
+                let pane = pane.to_owned();
+                let label = fl!("chat-fork-prompt");
+                row.child(
+                    div()
+                        .id(("chat-fork", id))
+                        .debug_selector(move || format!("chat-fork-{id}"))
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .tooltip(self.chat_hint(label))
+                        .cursor_pointer()
+                        .px(px(4.))
+                        .rounded(px(corners::SMALL))
+                        .hover(|button| button.bg(rgb(theme.active)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            view.fork_prompt_or_flash(
+                                pane.clone(),
+                                sheprd_chat_protocol::EntryId(id),
+                                cx,
+                            );
+                        }))
+                        .child(
+                            svg()
+                                .path("icons/git-branch.svg")
+                                .size(px(12.))
+                                .text_color(rgb(theme.muted)),
+                        ),
+                )
+            });
         layout_for(self.config.chat.layout)
             .copy(actions, placement, &self.chat_look())
             .when(placement == CopyPlacement::Footer, |copy| {

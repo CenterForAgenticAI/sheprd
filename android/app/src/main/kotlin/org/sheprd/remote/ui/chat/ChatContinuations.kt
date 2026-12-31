@@ -76,6 +76,7 @@ internal fun ChatContinuations(
     open: (PaneKey, String) -> Unit,
 ) {
     val (workspace, pane, initial, pending) = destination
+    val fromPrompt = initial.action == "prompt"
     val uncertain = pending != null
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
@@ -195,7 +196,11 @@ internal fun ChatContinuations(
             Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ::back) { Icon(Icons.Default.Close, "Close") }
-                    Text(if (initial.action == "response") "Fork from response" else "Agent history", style = MaterialTheme.typography.titleLarge)
+                    Text(when (initial.action) {
+                        "prompt" -> "Fork from prompt"
+                        "response" -> "Fork from response"
+                        else -> "Agent history"
+                    }, style = MaterialTheme.typography.titleLarge)
                 }
                 busy?.let {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -266,7 +271,7 @@ internal fun ChatContinuations(
                                 agent = choice
                             }
                         }
-                        item {
+                        if (!fromPrompt) item {
                             Text("Context", style = MaterialTheme.typography.titleSmall)
                             Choice(if (previous == null) "Visible transcript" else "Indexed transcript", mode == "context") { mode = "context" }
                             Choice("Last recorded reply", mode == "status") { mode = "status" }
@@ -280,7 +285,8 @@ internal fun ChatContinuations(
                             if (provider) Text("Codex keeps provider history through this turn, including private tool data or media absent from the preview. Usage may count toward your plan. Requires a compatible Codex version.")
                         }
                         item {
-                            if (previous == null) Text("Through this response only. Later messages, drafts and pending sends stay in the original.")
+                            if (fromPrompt) Text("Includes this prompt and stops before its reply. The new tab waits for your next message.")
+                            else if (previous == null) Text("Through this response only. Later messages, drafts and pending sends stay in the original.")
                             if (agent != preview.agent) Text("A different provider will receive this text. Review private details first.")
                             if (isolated) {
                                 Text("New branch with the visible transcript. The original checkout stays in place.")

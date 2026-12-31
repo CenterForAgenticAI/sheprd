@@ -317,6 +317,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
     private var pictures = 0
     private var spoken = false
     private var hasMeta = false
+    var fork: (() -> UIAction?)?
     private(set) var promptToCopy: String?
     private var hasWords: Bool { promptToCopy != nil }
     private var bottomPadding: CGFloat = 12
@@ -456,13 +457,15 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let promptToCopy else { return nil }
+        let copy = promptToCopy.map { text in
+            UIAction(title: "Copy prompt", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = text
+            }
+        }
+        let actions = [copy, fork?()].compactMap { $0 }
+        guard !actions.isEmpty else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            UIMenu(children: [
-                UIAction(title: "Copy prompt", image: UIImage(systemName: "doc.on.doc")) { _ in
-                    UIPasteboard.general.string = promptToCopy
-                },
-            ])
+            UIMenu(children: actions)
         }
     }
 

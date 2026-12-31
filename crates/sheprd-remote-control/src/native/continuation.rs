@@ -19,7 +19,10 @@ use sheprd_chat_protocol::{
     Agent, EntryId, Status,
     thread::{
         self, ThreadId,
-        continuation::{CodexPoint, Launch, Parent},
+        continuation::{
+            CodexPoint, Launch, Parent,
+            excerpt::{self, Boundary},
+        },
     },
 };
 use std::{
@@ -39,6 +42,11 @@ pub(crate) enum Request {
     Session {
         workspace: String,
         id: String,
+    },
+    Prompt {
+        pane: String,
+        session: String,
+        through: EntryId,
     },
     Response {
         pane: String,
@@ -232,17 +240,29 @@ fn links(state: &Shared, pane: &str) -> Result<Value, ApiError> {
         .ok_or(ApiError::NotFound)?;
     let mut links = Vec::new();
     for row in state.hub.layout().chats() {
-        let Some(other) = state
-            .hub
-            .chat(&row.pane)
-            .and_then(|c| c.read(|t| t.thread.clone()))
-        else {
+        let Some((other, display)) = state.hub.chat(&row.pane).and_then(|c| {
+            c.read(|t| {
+                let other = t.thread.clone()?;
+                let display = thread
+                    .parent
+                    .as_ref()
+                    .filter(|p| p.thread == other.id)
+                    .and_then(|p| {
+                        t.session
+                            .as_ref()?
+                            .restored_entries
+                            .get(&p.through)
+                            .copied()
+                    });
+                Some((other, display))
+            })
+        }) else {
             continue;
         };
         let parent = thread.parent.as_ref().filter(|p| p.thread == other.id);
         let child = other.parent.as_ref().filter(|p| p.thread == thread.id);
         if let Some(link) = parent.or(child) {
-            links.push(json!({"pane":row.pane,"title":row.title,"through":link.through,"parent":parent.is_some()}));
+            links.push(json!({"pane":row.pane,"title":row.title,"through":display.unwrap_or(link.through),"parent":parent.is_some()}));
         }
     }
     Ok(json!({"links":links,"has_parent":thread.parent.is_some()}))
@@ -290,76 +310,88 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
                 agents: Vec::new(),
             }
         }
+        Request::Prompt {
+            pane,
+            session,
+            through,
+        } => from_chat(state, pane, session, through, Boundary::Prompt).await?,
         Request::Response {
             pane,
             session,
             through,
             ended,
-        } => {
-            let workspace = state
-                .hub
-                .layout()
-                .chat(&pane)
-                .ok_or(ApiError::NotFound)?
-                .0
-                .id
-                .clone();
-            let folder = folder(state, &workspace)?;
-            let view = state.hub.chat(&pane).ok_or(ApiError::NotFound)?.view();
-            let t = view.transcript;
-            if !view.connected || t.read_only || t.session.as_ref().is_none_or(|s| s.id != session)
-            {
-                return Err(ApiError::Invalid(
-                    "Reconnect and choose the response again.",
-                ));
-            }
-            let thread = t
-                .thread
-                .ok_or(ApiError::Invalid("This chat has no saved thread."))?;
-            let original = thread
-                .segments
-                .iter()
-                .rev()
-                .find(|s| s.after.is_none_or(|a| a < through))
-                .ok_or(ApiError::NotFound)?
-                .agent;
-            let fork = provider_point(&thread, t.status, &session, through);
-            let id = thread.id;
-            let eligible =
-                !state.demo && !crate::hub::in_wsl(&workspace) && state.hub.fork_root().is_some();
-            let path = folder.clone();
-            let (context, checkout) = blocking(move || {
-                let context = context::load(id, through, ended)?;
-                let checkout = if eligible {
-                    workspace::resolve(&path, id)
-                } else {
-                    None
-                };
-                Ok((context, checkout))
-            })
-            .await?;
-            Plan {
-                checkout,
-                workspace,
-                folder,
-                fork,
-                parent: Some(Parent {
-                    thread: id,
-                    through,
-                }),
-                source: Some(pane),
-                original,
-                resume: None,
-                context,
-                agents: Vec::new(),
-            }
-        }
+        } => from_chat(state, pane, session, through, Boundary::Response { ended }).await?,
         _ => return Err(ApiError::NotFound),
     };
     plan.agents = super::installed_agents(state.hub.program().as_deref())
         .await
         .unwrap_or_default();
     Ok(plan)
+}
+
+async fn from_chat(
+    state: &Shared,
+    pane: String,
+    session: String,
+    through: EntryId,
+    boundary: Boundary,
+) -> Result<Plan, ApiError> {
+    let workspace = state
+        .hub
+        .layout()
+        .chat(&pane)
+        .ok_or(ApiError::NotFound)?
+        .0
+        .id
+        .clone();
+    let folder = folder(state, &workspace)?;
+    let view = state.hub.chat(&pane).ok_or(ApiError::NotFound)?.view();
+    let t = view.transcript;
+    let current = t
+        .session
+        .as_ref()
+        .filter(|s| view.connected && !t.read_only && s.id == session)
+        .ok_or(ApiError::Invalid("Reconnect and choose the message again."))?;
+    let through = excerpt::saved_id(current, through);
+    let thread = t
+        .thread
+        .ok_or(ApiError::Invalid("This chat has no saved thread."))?;
+    let original = excerpt::agent_at(&thread, through).ok_or(ApiError::NotFound)?;
+    let fork = match boundary {
+        Boundary::Prompt => None,
+        Boundary::Response { .. } => provider_point(&thread, t.status, &session, through),
+    };
+    let id = thread.id;
+    let eligible = boundary != Boundary::Prompt
+        && !state.demo
+        && !crate::hub::in_wsl(&workspace)
+        && state.hub.fork_root().is_some();
+    let path = folder.clone();
+    let (context, checkout) = blocking(move || {
+        let context = context::load(id, through, boundary)?;
+        let checkout = if eligible {
+            workspace::resolve(&path, id)
+        } else {
+            None
+        };
+        Ok((context, checkout))
+    })
+    .await?;
+    Ok(Plan {
+        checkout,
+        workspace,
+        folder,
+        fork,
+        parent: Some(Parent {
+            thread: id,
+            through,
+        }),
+        source: Some(pane),
+        original,
+        resume: None,
+        context,
+        agents: Vec::new(),
+    })
 }
 
 fn provider_point(

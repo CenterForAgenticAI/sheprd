@@ -131,6 +131,13 @@ impl SheprdWindow {
                         size: self.chat_text_size(),
                     },
                 };
+                let fork = (matches!(entry.kind, EntryKind::User { guest: None, .. })
+                    && chat.target.is_local()
+                    && chat.attached()
+                    && !chat.session.transcript().read_only
+                    && chat.session.transcript().session.is_some()
+                    && chat.session.transcript().thread.is_some())
+                .then_some(pane_id);
                 let message = match body.as_deref() {
                     Some(Body::Message(parts)) => self.render_chat_message(
                         pane_id,
@@ -162,6 +169,7 @@ impl SheprdWindow {
                                 entry.id.0,
                                 text,
                                 CopyPlacement::Footer,
+                                fork,
                                 cx,
                             ));
                         return self.render_chat_entry_row(chat, index, card, cx);
@@ -183,6 +191,7 @@ impl SheprdWindow {
                             entry.id.0,
                             text,
                             copy_placement(body.as_deref()),
+                            fork,
                             cx,
                         ));
                 match chat.updates.line(entry.id) {
@@ -762,7 +771,13 @@ impl SheprdWindow {
                                     cx,
                                 )),
                         )
-                        .child(self.render_chat_copy(id.0, details, CopyPlacement::Footer, cx)),
+                        .child(self.render_chat_copy(
+                            id.0,
+                            details,
+                            CopyPlacement::Footer,
+                            None,
+                            cx,
+                        )),
                 )
             })
     }

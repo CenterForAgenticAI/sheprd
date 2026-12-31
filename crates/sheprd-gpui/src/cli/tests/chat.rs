@@ -97,6 +97,20 @@ fn chat_refuses_what_it_does_not_know() {
 }
 
 #[test]
+fn chat_fork_takes_one_prompt_entry() {
+    assert_eq!(
+        command(&["chat", "fork", "42", "--pane", "core:t7"]),
+        ControlCommand::Chat(ChatCommand::Fork {
+            pane: Some("core:t7".into()),
+            entry: 42
+        })
+    );
+    assert!(parse(&["chat", "fork"]).is_err());
+    assert!(parse(&["chat", "fork", "abc"]).is_err());
+    assert!(parse(&["chat", "fork", "1", "2"]).is_err());
+}
+
+#[test]
 fn chat_resume_lists_or_continues_a_session() {
     let resume = |pane: Option<&str>, cwd: Option<&str>, session: Option<&str>, all: bool| {
         ControlCommand::Chat(ChatCommand::Resume {

@@ -1,6 +1,19 @@
 use super::*;
 use sheprd_chat_protocol::{Entry, EntryKind, TurnEnd, TurnSummary};
 
+fn response(
+    entries: &[Entry],
+    through: EntryId,
+    ended: u64,
+) -> Result<excerpt::Context, excerpt::Error> {
+    excerpt::prefix(
+        entries,
+        through,
+        Boundary::Response { ended },
+        str::to_owned,
+    )
+}
+
 fn entry(id: u64, kind: EntryKind) -> Entry {
     Entry {
         id: EntryId(id),
@@ -22,7 +35,7 @@ fn done(end: TurnEnd) -> Entry {
 }
 
 #[test]
-fn continuation_stops_at_exact_completed_boundary() -> Result<(), ApiError> {
+fn continuation_stops_at_exact_completed_boundary() -> Result<(), excerpt::Error> {
     let mut entries = [
         entry(
             1,
@@ -53,20 +66,21 @@ fn continuation_stops_at_exact_completed_boundary() -> Result<(), ApiError> {
             },
         ),
     ];
-    let ctx = context::prefix(&entries, EntryId(4), 123)?;
+    let ctx = response(&entries, EntryId(4), 123)?;
     assert_eq!(ctx.prompt, Some(EntryId(1)));
     assert_eq!(ctx.text, "User · question\n\nAgent · answer\n\n");
-    assert!(context::prefix(&entries, EntryId(4), 124).is_err());
-    assert!(context::prefix(&entries, EntryId(5), 123).is_err());
+    assert!(response(&entries, EntryId(4), 124).is_err());
+    assert!(response(&entries, EntryId(5), 123).is_err());
     for end in [TurnEnd::Cancelled, TurnEnd::Failed, TurnEnd::Limit] {
         entries[3] = done(end);
-        assert!(context::prefix(&entries, EntryId(4), 123).is_err());
+        assert!(response(&entries, EntryId(4), 123).is_err());
     }
     Ok(())
 }
 
 #[test]
-fn continuation_bounds_the_preview_without_dropping_the_selected_reply() -> Result<(), ApiError> {
+fn continuation_bounds_the_preview_without_dropping_the_selected_reply()
+-> Result<(), Box<dyn std::error::Error>> {
     let entries = [
         entry(
             3,
@@ -76,7 +90,7 @@ fn continuation_bounds_the_preview_without_dropping_the_selected_reply() -> Resu
         ),
         done(TurnEnd::Done),
     ];
-    let ctx = context::prefix(&entries, EntryId(4), 123)?;
+    let ctx = response(&entries, EntryId(4), 123)?;
     assert!(ctx.text.ends_with("final\n\n"));
     assert!(ctx.omitted > 0);
     assert!(context::quote(&ctx.text)?.len() <= thread::continuation::MAX_QUOTE);
@@ -149,10 +163,10 @@ fn continuation_native_fork_requires_the_current_idle_session() {
 }
 
 #[test]
-fn continuation_marks_only_the_latest_reply_when_shortened() -> Result<(), ApiError> {
+fn continuation_marks_only_the_latest_reply_when_shortened() -> Result<(), excerpt::Error> {
     let agent = |id, text| entry(id, EntryKind::Agent { text });
     let exact = "🌴".repeat(2000 - "Agent · ".chars().count());
-    let preview = |entries: &[Entry]| context::prefix(entries, EntryId(4), 123);
+    let preview = |entries: &[Entry]| response(entries, EntryId(4), 123);
     let full = preview(&[agent(1, exact.clone()), done(TurnEnd::Done)])?;
     assert!(!full.latest_truncated);
     let long = agent(1, format!("{exact}more"));
@@ -235,7 +249,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         fork: None,
         original: Agent::Claude,
         resume: None,
-        context: context::prefix(&entries, EntryId(4), 123)?,
+        context: response(&entries, EntryId(4), 123)?,
         agents: vec![Agent::Claude],
     };
     let turn: Mode = serde_json::from_str(r#""worktree_turn""#)?;
@@ -250,5 +264,26 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
     assert!(matches!(current.files(&plan)?, Some(Files::CurrentTracked)));
     plan.checkout = None;
     assert!(current.files(&plan).is_err());
+    Ok(())
+}
+
+#[test]
+fn prompt_preview_is_distinct_from_a_completed_response() -> anyhow::Result<()> {
+    let request: Request = serde_json::from_value(json!({
+        "action":"prompt", "pane":"core:t7","session":"source","through":42
+    }))?;
+    assert!(matches!(
+        request,
+        Request::Prompt {
+            through: EntryId(42),
+            ..
+        }
+    ));
+    assert!(
+        serde_json::from_value::<Request>(json!({
+            "action":"response","pane":"core:t7","session":"source","through":42
+        }))
+        .is_err()
+    );
     Ok(())
 }

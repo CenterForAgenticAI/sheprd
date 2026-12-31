@@ -22,6 +22,16 @@ class ChatPromptTests {
     private val compose = composeRule()
     @get:Rule val rules = compose.declared()
 
+    @Test fun holdingAPromptOffersOneForkAlongsideCopy() {
+        var forks = 0
+        compose.setContent { ChatPrompt("Question", onFork = { forks++ }) }
+        compose.onNodeWithText("Question").performTouchInput { longClick() }
+        compose.onNodeWithText("Copy prompt").assertExists()
+        compose.onNodeWithText("Fork from this prompt").performClick()
+        compose.onNodeWithText("Fork from this prompt").assertDoesNotExist()
+        assertEquals(1, forks)
+    }
+
     @Test fun onlyHoldingOffersToCopyTheWholePrompt() {
         val prompt = "Review this\n  and `that`"
         compose.setContent { ChatPrompt(prompt) }
