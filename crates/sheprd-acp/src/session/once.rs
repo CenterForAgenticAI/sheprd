@@ -73,6 +73,12 @@ impl Lent {
     pub(super) fn agent(&self) -> Agent {
         self.agent
     }
+
+    /// The mode the chat's own agent goes back to.
+    #[cfg(test)]
+    pub(super) fn mode(&self) -> Option<&str> {
+        self.settings.mode.as_deref()
+    }
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -119,7 +125,8 @@ impl<R: FnMut(Update)> Session<R> {
         if words.is_empty() {
             return Err(Rejection::EmptyPrompt);
         }
-        if self.stopped_by_person() {
+        // Held rows mean the person's stop stands, whatever runs meanwhile.
+        if self.stopped_by_person() || self.holds_prompts() {
             return Err(Rejection::StoppedByPerson);
         }
         let text = format!("{}\n\n{words}", Once::HEADER);
@@ -127,6 +134,18 @@ impl<R: FnMut(Update)> Session<R> {
         let sum = self.know_report(&text, self.config.harness);
         self.prompt_once(id, text, Vec::new(), None, once)
             .inspect_err(|_| self.forget_report(sum))
+    }
+
+    /// Keeps a mode the person picked while another model of the chat's own
+    /// agent answers: going back must not undo it, least of all a stricter
+    /// one. Another agent's modes are its own, and leave with it.
+    pub(super) fn once_mode(&mut self, mode: String) {
+        if let Some(lent) = &mut self.once
+            && lent.phase != Phase::Returning
+            && lent.by == lent.agent
+        {
+            lent.settings.mode = Some(mode);
+        }
     }
 
     /// Whether another agent has the chat, for one prompt.

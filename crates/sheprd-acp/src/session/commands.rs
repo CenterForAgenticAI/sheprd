@@ -215,7 +215,7 @@ impl<R: FnMut(Update)> Session<R> {
                 answers,
                 permission,
             } => self.answer_question(permission, answers),
-            Command::SetMode { id } => self.pick_mode(id),
+            Command::SetMode { id } => self.pick_mode(id.clone()).inspect(|()| self.once_mode(id)),
             Command::SetOption { id, value } => self.pick_option(id, &value),
             Command::EditQueued {
                 id: target,

@@ -604,3 +604,45 @@ fn an_agents_own_words_are_marked_as_not_the_persons() {
         .relay_once(CommandId::random(), "  ", sonnet(OnceContext::Prompt));
     assert_eq!(empty, Err(Rejection::EmptyPrompt));
 }
+
+#[test]
+fn a_mode_picked_meanwhile_outlasts_the_other_model() {
+    let mut harness = talked();
+    ask_once(&mut harness, "small thing", sonnet(OnceContext::Short));
+    let (_outbox, sent) = answers_as(&mut harness, 1);
+    harness.command(
+        1,
+        Command::SetMode {
+            id: "default".to_owned(),
+        },
+    );
+    ends_turn(&mut harness, 1, &sent[0]);
+    let lent = harness.session.once.as_ref().unwrap();
+    assert_eq!(lent.mode(), Some("default"));
+}
+
+#[test]
+fn an_agents_own_words_never_lift_the_persons_stop() {
+    let id = CommandId::random();
+    let once = |relayed| Command::PromptOnce {
+        text: "small thing".to_owned(),
+        attachments: Vec::new(),
+        origin: None,
+        once: sonnet(OnceContext::Short),
+        relayed,
+    };
+    assert_eq!(super::super::inbox::prompt_of(id, &once(false)), Some(id));
+    assert_eq!(super::super::inbox::prompt_of(id, &once(true)), None);
+
+    let mut harness = talked();
+    ask(&mut harness, "work");
+    ask(&mut harness, "then this");
+    harness.command(1, Command::Cancel);
+    assert!(harness.transcript().queued[0].held);
+    let refused = harness.session.relay_once(
+        CommandId::random(),
+        "small thing",
+        sonnet(OnceContext::Short),
+    );
+    assert_eq!(refused, Err(Rejection::StoppedByPerson));
+}
