@@ -8,7 +8,9 @@ use crate::{
     browser::TabId,
     chat::{
         cache::{CachedTranscript, Key, Limits, Store, TranscriptCache},
-        chats::{ChatPane, LOCAL_LOADING_GRACE, MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE},
+        chats::{
+            ChatPane, LOCAL_LOADING_GRACE, MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE, STARTING,
+        },
         discovery,
         link::Link,
         session::Session,
@@ -240,6 +242,40 @@ fn local_loading_grace_prevents_flash_while_remote_loads_immediately() {
     let after_grace = t0 + LOCAL_LOADING_GRACE;
     assert!(chats.poll(after_grace, |_| true));
     assert!(chats.pane("local_p").unwrap().loading_at(after_grace));
+}
+
+/// A new chat's program takes a moment to listen: its terminal must not show
+/// through meanwhile, and the chat attaches soon after it does.
+#[test]
+fn a_new_local_chat_covers_its_terminal_until_its_program_listens() {
+    let mut chats = Chats::default();
+    let t0 = Instant::now();
+    let targets = vec![local_target("local_p", EP_A)];
+    let nobody = |now: Instant, chats: &mut Chats| {
+        let mut dials = 0;
+        chats.reconcile_prioritized(targets.clone(), &targets, now, |_| true, &mut |_, _, _| {
+            dials += 1;
+            Err(Error::Connect(io::ErrorKind::NotFound.into()))
+        });
+        dials
+    };
+    assert_eq!(nobody(t0, &mut chats), 1);
+    let chat = |chats: &Chats, at: Instant| chats.pane("local_p").unwrap().loading_at(at);
+    assert!(!chat(&chats, t0), "an instant attach never flashes");
+    assert!(chat(&chats, t0 + LOCAL_LOADING_GRACE));
+    let soon = t0 + Duration::from_millis(100);
+    assert_eq!(nobody(soon, &mut chats), 1, "it is tried again at once");
+    assert!(chat(&chats, soon));
+    // A program that never listens gives its terminal back.
+    let late = t0 + STARTING;
+    assert!(!chat(&chats, late));
+    assert_eq!(nobody(late, &mut chats), 1);
+    assert!(!chat(&chats, late));
+    assert_eq!(
+        nobody(late + Duration::from_millis(100), &mut chats),
+        0,
+        "and is tried less often"
+    );
 }
 
 #[gpui::test]

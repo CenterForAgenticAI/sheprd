@@ -91,20 +91,26 @@ impl SheprdWindow {
             let mut interval = FRAME;
             loop {
                 wait_for_poll(&timer, &wake, interval).await;
+                // In the window this started in: `update_in` would tick in
+                // whichever window drew the view last, such as the New
+                // worktree dialog, and in none once that one closed.
+                let ticked = cx.update(|window, cx| {
+                    this.update(cx, |this, cx| {
+                        crate::redraw::tick(cx, Instant::now());
+                        this.tick(window, cx);
+                        poll_interval(
+                            window.is_window_active(),
+                            window.is_visible(),
+                            this.last_input,
+                            this.last_body_render,
+                            Instant::now(),
+                        )
+                    })
+                });
                 // An update also fails while the window or app is busy, as in
                 // a nested run loop: skip that tick, and stop only once the
                 // view is gone.
-                interval = match this.update_in(cx, |this, window, cx| {
-                    crate::redraw::tick(cx, Instant::now());
-                    this.tick(window, cx);
-                    poll_interval(
-                        window.is_window_active(),
-                        window.is_visible(),
-                        this.last_input,
-                        this.last_body_render,
-                        Instant::now(),
-                    )
-                }) {
+                interval = match ticked.flatten() {
                     Ok(next) => next,
                     Err(_) if this.upgrade().is_none() => break,
                     Err(_) => FRAME,

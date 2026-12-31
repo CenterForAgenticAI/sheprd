@@ -13,6 +13,7 @@ use crate::{
     menu::devices::discover::{self, Known},
     multiline_input::{Changed, MultilineInput},
     state_file,
+    worktree_landing::{Landing, Remembered},
 };
 use gpui::{AppContext as _, Context, Entity, Global, Subscription, Task, Window};
 use serde::{Deserialize, Serialize};
@@ -783,12 +784,16 @@ impl SheprdWindow {
     /// to it, or says why with the prompt still there.
     pub(super) fn first_prompt_answered(
         &mut self,
-        result: Result<(), String>,
+        result: Result<Agent, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let sent = match result {
-            Ok(()) => true,
+            Ok(agent) => {
+                // "Start another" offers the agent this one went to.
+                Remembered::record(Landing::Chat(agent), cx);
+                true
+            }
             Err(reason) => {
                 if let Some(screen) = &mut self.chats.home.screen {
                     screen.error = Some(reason);

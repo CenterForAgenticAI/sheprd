@@ -33,7 +33,7 @@ pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use menu::Menu;
 #[cfg(test)]
-pub(in crate::chat) use retry::HEALTHY_AFTER;
+pub(in crate::chat) use retry::{HEALTHY_AFTER, STARTING};
 pub(crate) use room::{RowPreview, Seen};
 #[cfg(test)]
 pub(in crate::chat) use schedule::{MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE};

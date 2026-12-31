@@ -17,6 +17,12 @@ const LAST_REMOTE: Duration = Duration::from_secs(30);
 /// failures clear; a link that greets and immediately breaks keeps backing off.
 pub(in crate::chat) const HEALTHY_AFTER: Duration = Duration::from_secs(2);
 
+/// How long a new local chat's program may take to listen. Meanwhile the
+/// chat's loading view covers its terminal, which is not what was asked for.
+pub(in crate::chat) const STARTING: Duration = Duration::from_secs(5);
+/// The wait for a new local chat whose program does not listen yet.
+const STARTING_RETRY: Duration = Duration::from_millis(100);
+
 /// The wait after `failures` failures in a row, doubling from [`FIRST`].
 pub(super) fn delay(route: &Route, failures: u32) -> Duration {
     let last = match route {
@@ -32,6 +38,12 @@ pub(super) fn healthy(since: Instant, now: Instant) -> bool {
     now.saturating_duration_since(since) >= HEALTHY_AFTER
 }
 
+/// Whether nothing answers at a chat's socket, as before its program listens.
+fn not_listening(error: &Error) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    matches!(error, Error::Connect(error) if matches!(error.kind(), NotFound | ConnectionRefused))
+}
+
 impl ChatPane {
     /// Records that the current connection is live at `now`, clearing past
     /// failures once it has stayed healthy for [`HEALTHY_AFTER`].
@@ -40,6 +52,20 @@ impl ChatPane {
         if healthy(since, now) {
             self.failures = 0;
         }
+    }
+
+    /// Whether this is a chat on this machine whose program may still be
+    /// starting at `now`: nothing has answered at its socket yet. One that
+    /// answered and broke off shows its terminal, which may say why.
+    pub(super) fn starting(&self, now: Instant) -> bool {
+        self.target.is_local()
+            && self.target.existing.is_none()
+            && self.failures == 0
+            && !self.session.synced()
+            && !self.permanent
+            && self
+                .loading_since
+                .is_some_and(|since| now.saturating_duration_since(since) < STARTING)
     }
 
     pub(super) fn fail(&mut self, error: &Error, now: Instant) {
@@ -58,7 +84,10 @@ impl ChatPane {
         }
         self.link = None;
         self.syncing = false;
-        self.loading_since = None;
+        let starting = self.starting(now) && not_listening(error);
+        if !starting {
+            self.loading_since = None;
+        }
         self.loading_shown = false;
         self.session.lost(error);
         self.menu = None;
@@ -76,6 +105,9 @@ impl ChatPane {
         // snapshot; anything else backs off.
         let delay = if error.desynced() {
             Duration::ZERO
+        } else if starting {
+            // Expected while the program starts, so not counted as a failure.
+            STARTING_RETRY
         } else {
             self.failures = self.failures.saturating_add(1);
             delay(&self.target.route, self.failures)

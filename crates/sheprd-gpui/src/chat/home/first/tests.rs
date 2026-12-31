@@ -137,7 +137,12 @@ fn the_sidebar_stays_away_until_there_is_a_second_task(cx: &mut TestAppContext) 
     let (view, cx) = open(cx);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            assert!(view.first_prompt_answered(Ok(()), window, cx));
+            assert!(view.first_prompt_answered(Ok(Agent::Opencode), window, cx));
+            assert_eq!(
+                Remembered::landing(cx),
+                Landing::Chat(Agent::Opencode),
+                "the next task offers the same agent"
+            );
             assert!(!view.first_screen_open() && view.first_chat_alone());
             assert!(!view.sidebar_visible && !view.activity_bar_shown());
             view.poll_first_run(window, cx);

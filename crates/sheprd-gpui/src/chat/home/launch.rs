@@ -368,7 +368,7 @@ impl Job {
     ) {
         if self.first {
             let (result, destination) = match result {
-                Ok(destination) => (Ok(()), Some(destination)),
+                Ok(destination) => (Ok(self.agent), Some(destination)),
                 Err(reason) => (Err(reason), None),
             };
             if view.first_prompt_answered(result, window, cx)
