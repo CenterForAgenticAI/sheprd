@@ -5,7 +5,7 @@ use crate::{
     agent_favorites::{AgentFavorites, Starred},
     browser::GroupId,
     controls::Command,
-    finish_alerts::{self, FinishAlerts},
+    finish_alerts::FinishAlerts,
     menu::Page,
     notification_mutes::Scope,
     pane_move::{self, Choice, Destination},
@@ -259,7 +259,8 @@ impl SheprdWindow {
         let starred = self.tab_favorite(&target.workspace, &target.tab);
         let alert = starred
             .as_ref()
-            .is_some_and(|starred| FinishAlerts::waits(cx, &finish_alerts::Target::agent(starred)));
+            .and_then(|starred| self.pane_target(&starred.key))
+            .is_some_and(|agent| FinishAlerts::waits(cx, &agent));
         let mute = if self.selected_host_muted(cx) {
             Action::UnmuteDevice
         } else if self.muted_on_selected(Scope::Workspace, &target.workspace, cx) {
@@ -374,11 +375,14 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx);
             }
             Action::Alert | Action::CancelAlert => {
-                let starred = self.menu.tab.as_ref().and_then(|tab| tab.starred.clone());
+                let agent = self
+                    .menu
+                    .tab
+                    .as_ref()
+                    .and_then(|tab| self.pane_target(&tab.starred.as_ref()?.key));
                 self.dismiss_menu(window, cx);
-                if let Some(starred) = starred {
-                    let target = finish_alerts::Target::agent(&starred);
-                    self.set_finish_alert(target, action == Action::Alert, cx);
+                if let Some(agent) = agent {
+                    self.set_finish_alert(agent, action == Action::Alert, cx);
                 }
             }
             Action::UnmuteDevice => {

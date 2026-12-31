@@ -10,11 +10,15 @@
 //!
 //! Alerts belong to this client, like mutes, and are shared by its windows.
 
+mod device;
 mod error;
 mod notice;
+mod target;
 mod watch;
 
 pub(crate) use error::Error;
+pub(crate) use target::Target;
+pub(crate) use watch::Asked;
 
 use crate::state_file;
 use gpui::{App, Global};
@@ -25,7 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Alerts kept, waiting and finished; the oldest go first beyond this.
+/// Alerts kept, waiting and finished. Beyond this the oldest finished one
+/// makes room, and with none finished no more are taken.
 const MAX_ALERTS: usize = 64;
 /// Bytes in each saved field.
 const MAX_FIELD_BYTES: usize = 1024;
@@ -42,22 +47,6 @@ const FORGET_AFTER: Duration = Duration::from_secs(10);
 /// answer, and the target may have done anything meanwhile. Timed rather than
 /// reset by the window that cannot read it, as another window may.
 const MAX_GAP: Duration = Duration::from_secs(1);
-
-/// What an alert waits for, on the device `endpoint`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Target {
-    pub(crate) endpoint: String,
-    pub(crate) what: What,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum What {
-    /// One agent, by the key favorites name it by.
-    Agent(String),
-    /// Every agent in a workspace, by the workspace's ID.
-    Space(String),
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,12 +79,7 @@ struct Stretch {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Alert {
     target: Target,
-    /// The Herdr 1 daemon process the target runs in, whose IDs mean nothing
-    /// in another; `None` for one the app keeps.
-    boot: Option<String>,
-    /// The agent's pane or terminal, to tell an agent that exited from one
-    /// whose pane was closed.
-    pane: Option<String>,
+    /// The workspace it ran in, to go to once its agent is gone.
     workspace: String,
     /// What the card calls it, and the line under that.
     title: String,
@@ -109,20 +93,12 @@ pub(crate) struct Alert {
 
 impl Alert {
     fn valid(&self) -> bool {
-        let (What::Agent(id) | What::Space(id)) = &self.target.what;
-        !self.target.endpoint.is_empty()
-            && !id.is_empty()
-            && [
-                &self.target.endpoint,
-                id,
-                &self.workspace,
-                &self.title,
-                &self.detail,
-            ]
-            .into_iter()
-            .chain(&self.boot)
-            .chain(&self.pane)
-            .all(|field| field.len() <= MAX_FIELD_BYTES && !field.chars().any(char::is_control))
+        let fits =
+            |field: &str| field.len() <= MAX_FIELD_BYTES && !field.chars().any(char::is_control);
+        self.target.valid(fits)
+            && [&self.workspace, &self.title, &self.detail]
+                .into_iter()
+                .all(|field| fits(field))
     }
 
     /// Notes what a window saw at `now`, and returns what that changes.
@@ -251,26 +227,54 @@ impl FinishAlerts {
             .filter(|alert| alert.state == State::Finished)
     }
 
-    /// Whether an alert waits for `target` to finish.
-    pub(crate) fn waits(cx: &App, target: &Target) -> bool {
+    /// The alerts whose target has not finished, the oldest first.
+    fn waiting(cx: &App) -> impl Iterator<Item = &Alert> {
         Self::all(cx)
             .iter()
-            .any(|alert| alert.target == *target && alert.state != State::Finished)
+            .filter(|alert| alert.state != State::Finished)
     }
 
-    /// Adds `alert` in place of an older one for its target. Returns whether
-    /// it could be kept.
-    fn arm(cx: &mut App, alert: Alert) -> bool {
+    /// Whether an alert waits for `target` to finish.
+    pub(crate) fn waits(cx: &App, target: &Target) -> bool {
+        Self::waiting(cx).any(|alert| alert.target == *target)
+    }
+
+    /// Adds `alert` in place of an older one for its target. An alert that
+    /// still waits is never dropped for it.
+    fn arm(cx: &mut App, alert: Alert) -> Asked {
         if !alert.valid() {
-            return false;
+            return Asked::NotRunning;
+        }
+        let others: Vec<State> = Self::all(cx)
+            .iter()
+            .filter(|old| old.target != alert.target)
+            .map(|old| old.state)
+            .collect();
+        let full = others.len() >= MAX_ALERTS;
+        if full && !others.contains(&State::Finished) {
+            return Asked::Full;
         }
         Self::update(cx, |alerts| {
             alerts.retain(|old| old.target != alert.target);
+            // The finished ones are in the order they finished.
+            let oldest = alerts
+                .iter()
+                .position(|old| full && old.state == State::Finished);
+            if let Some(oldest) = oldest {
+                alerts.remove(oldest);
+            }
             alerts.push(alert);
-            let excess = alerts.len().saturating_sub(MAX_ALERTS);
-            alerts.drain(..excess);
         });
-        true
+        Asked::Waits
+    }
+
+    /// Drops every alert on the device `endpoint`, which was removed: it has
+    /// no row left to cancel one from.
+    pub(crate) fn forget_device(cx: &mut App, endpoint: &str) {
+        let on = |alert: &Alert| alert.target.place.endpoint() == endpoint;
+        if Self::all(cx).iter().any(on) {
+            Self::update(cx, |alerts| alerts.retain(|alert| !on(alert)));
+        }
     }
 
     /// Cancels the alert for `target`, or dismisses it once finished.

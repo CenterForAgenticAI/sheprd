@@ -369,10 +369,9 @@ impl SheprdWindow {
         }
         target.devices = self.carry_devices(target.repository.as_ref());
         target.favorite = self.pane_favorite(&target.pane);
-        target.alert = self.starred_pane(&target.pane).is_some_and(|starred| {
-            let target = crate::finish_alerts::Target::agent(&starred);
-            crate::finish_alerts::FinishAlerts::waits(cx, &target)
-        });
+        target.alert = self
+            .pane_target(&target.pane)
+            .is_some_and(|agent| crate::finish_alerts::FinishAlerts::waits(cx, &agent));
         if !self.open_menu(window, cx) {
             return;
         }
@@ -552,10 +551,9 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx);
             }
             Action::Alert => {
-                let starred = self.starred_pane(&target.pane);
+                let agent = self.pane_target(&target.pane);
                 self.dismiss_menu(window, cx);
-                if let Some(starred) = starred {
-                    let agent = crate::finish_alerts::Target::agent(&starred);
+                if let Some(agent) = agent {
                     self.set_finish_alert(agent, !target.alert, cx);
                 }
             }

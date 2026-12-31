@@ -6,6 +6,7 @@ use crate::control::protocol::{
     Call, Caller, ErrorCode, Response,
     chat::{ChatOp, MAX_BRIEF, Reply, valid_brief},
 };
+use crate::finish_alerts::{self, FinishAlerts};
 use gpui::App;
 use sheprd_chat_protocol::Settings;
 use std::time::Duration;
@@ -255,21 +256,29 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             let Some(pane) = pane else {
                 return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
             };
-            let Some(starred) = view.starred_pane(&pane) else {
-                return not_found(format!("Pane {pane} runs no agent this window can watch"));
+            let unwatchable = || format!("Pane {pane} runs no agent this window can watch");
+            let Some(target) = view.pane_target(&pane) else {
+                return not_found(unwatchable());
             };
-            let target = crate::finish_alerts::Target::agent(&starred);
-            let was = crate::finish_alerts::FinishAlerts::waits(cx, &target);
-            let on = switch.apply(was);
+            let waits = FinishAlerts::waits(cx, &target);
+            let on = switch.apply(waits);
             // Off also dismisses one already finished.
-            let alert = if on == was && on {
-                on
+            let asked = if on && waits {
+                finish_alerts::Asked::Waits
             } else {
                 view.set_finish_alert(target, on, cx)
             };
-            if on && !alert {
-                return not_found(format!("Pane {pane} runs no agent this window can watch"));
-            }
+            let alert = match asked {
+                finish_alerts::Asked::Waits => true,
+                finish_alerts::Asked::Cancelled => false,
+                finish_alerts::Asked::NotRunning => return not_found(unwatchable()),
+                finish_alerts::Asked::Full => {
+                    return Response::error(
+                        ErrorCode::Failed,
+                        "Too many alerts wait already; cancel one first",
+                    );
+                }
+            };
             Response::Chat {
                 reply: Reply::Alert {
                     pane_id: pane,

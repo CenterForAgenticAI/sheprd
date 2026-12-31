@@ -120,6 +120,17 @@ impl CoreTerminals {
         self.hub_of(host)?.backend()
     }
 
+    /// The ID of `host`'s herdr-core, while it answers.
+    pub(crate) fn core_id(&self, host: &Host) -> Option<&str> {
+        Some(self.backend_of(host)?.core().hello().core.id.as_str())
+    }
+
+    /// Whether `host`'s terminals were listed since it was first reached.
+    pub(crate) fn has_list(&self, host: &Host) -> bool {
+        self.infos_of(host)
+            .is_some_and(|infos| infos.read_at().is_some())
+    }
+
     pub(super) fn sheprd_backend_of(
         &self,
         host: &Host,

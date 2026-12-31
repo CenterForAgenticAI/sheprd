@@ -127,12 +127,12 @@ With many agents running, ask for an alert on the ones you want to come back to.
 
 A notification passes. A finished alert stays on a card at the top right of the window, also after a restart, until you act on it:
 
-- **Open** goes to the agent and dismisses the alert.
+- **Open** goes to the agent and dismisses the alert. If its device or Herdr session is not connected, or the agent is gone, the alert stays and Sheprd says why.
 - **Dismiss** drops it, and **Dismiss All** drops every finished one.
 
 An alert on a workspace waits until every agent in it has finished. An agent that asks you something has not finished: you get the usual "needs attention" notification, and the alert goes on waiting. On an agent that is not working, it waits for the next turn to finish.
 
-Each alert is for one finish. Mutes, quiet hours, and turning notifications off do not hold it back. Closing the tab or workspace forgets it. Alerts belong to this computer: they are followed while Sheprd runs, and phones do not show them.
+Each alert is for one finish. Mutes, quiet hours, and turning notifications off do not hold it back. Closing the tab or workspace, or removing its device, forgets it. While the window is on another Herdr session, the alert waits until you come back to its own. Up to 64 alerts are kept; when all of them are still waiting, cancel one to add another. Alerts belong to this computer: they are followed while Sheprd runs, and phones do not show them.
 
 From a pane, `sheprd chat alert` does the same for its agent.
 

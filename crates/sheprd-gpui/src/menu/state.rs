@@ -57,6 +57,8 @@ pub(crate) struct MenuState {
     pub(crate) auto_teleport: bool,
     /// Whether finished alerts wait in the notice cards.
     pub(crate) finish_alerts: bool,
+    /// When this window last looked at what alerts wait for.
+    pub(crate) finish_alerts_looked: Option<std::time::Instant>,
     /// The open workspace menu's alert and whether one waits, as
     /// `space_groupable` is settled; `None` while no agent runs there.
     pub(crate) space_alert: Option<(crate::finish_alerts::Target, bool)>,
@@ -492,6 +494,7 @@ impl MenuState {
             continue_share: None,
             auto_teleport: false,
             finish_alerts: false,
+            finish_alerts_looked: None,
             space_alert: None,
             machine_borrow: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]

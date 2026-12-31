@@ -1,15 +1,23 @@
-use super::*;
+use super::{
+    target::{Place, What},
+    *,
+};
+use crate::notification_mutes::Daemon;
 
 mod followed;
 
 fn alert(id: &str, state: State) -> Alert {
     Alert {
         target: Target {
-            endpoint: "local".into(),
+            place: Place::Herdr1 {
+                daemon: Daemon {
+                    endpoint: "local".into(),
+                    session: "s".into(),
+                },
+                boot: "boot".into(),
+            },
             what: What::Agent(id.into()),
         },
-        boot: Some("boot".into()),
-        pane: Some(id.into()),
         workspace: "w0".into(),
         title: id.into(),
         detail: "herdr".into(),
@@ -101,18 +109,59 @@ fn saved_alerts_are_checked() {
 }
 
 #[gpui::test]
-fn the_oldest_alerts_go_first_and_a_target_has_one(cx: &mut gpui::TestAppContext) {
+fn a_new_alert_never_drops_one_that_waits(cx: &mut gpui::TestAppContext) {
+    let ids = |cx: &App| -> Vec<String> {
+        FinishAlerts::all(cx)
+            .iter()
+            .map(|alert| alert.title.clone())
+            .collect()
+    };
     cx.update(|cx| {
-        for id in 0..=MAX_ALERTS {
-            assert!(FinishAlerts::arm(
-                cx,
-                alert(&format!("p{id}"), State::Armed)
-            ));
+        for id in 0..MAX_ALERTS {
+            // Two of them finished, `p5` first.
+            let state = match id {
+                5 | 9 => State::Finished,
+                _ => State::Armed,
+            };
+            let asked = FinishAlerts::arm(cx, alert(&format!("p{id}"), state));
+            assert_eq!(asked, Asked::Waits);
         }
+        for (id, dropped) in [("a", "p5"), ("b", "p9")] {
+            assert!(ids(cx).contains(&dropped.to_owned()));
+            assert_eq!(FinishAlerts::arm(cx, alert(id, State::Armed)), Asked::Waits);
+            assert!(!ids(cx).contains(&dropped.to_owned()));
+        }
+        let before = ids(cx);
+        assert_eq!(before.len(), MAX_ALERTS);
+        assert_eq!(FinishAlerts::arm(cx, alert("c", State::Armed)), Asked::Full);
+        assert_eq!(ids(cx), before);
+        // One for the same target takes its place, so there is room for it.
+        let again = alert("p1", State::Working);
+        assert_eq!(FinishAlerts::arm(cx, again), Asked::Waits);
         assert_eq!(FinishAlerts::all(cx).len(), MAX_ALERTS);
-        assert!(!FinishAlerts::waits(cx, &alert("p0", State::Armed).target));
-        assert!(FinishAlerts::arm(cx, alert("p1", State::Working)));
-        assert_eq!(FinishAlerts::all(cx).len(), MAX_ALERTS);
-        assert!(!FinishAlerts::arm(cx, alert("", State::Armed)));
+        assert_eq!(
+            FinishAlerts::arm(cx, alert("", State::Armed)),
+            Asked::NotRunning
+        );
+    });
+}
+
+#[gpui::test]
+fn a_removed_device_takes_its_alerts_along(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let mut away = alert("p0", State::Working);
+        let Place::Herdr1 { daemon, .. } = &mut away.target.place else {
+            unreachable!()
+        };
+        daemon.endpoint = "ssh:box".into();
+        FinishAlerts::arm(cx, away);
+        FinishAlerts::arm(cx, alert("p0", State::Working));
+        assert_eq!(FinishAlerts::all(cx).len(), 2, "one agent on each");
+        FinishAlerts::forget_device(cx, "ssh:box");
+        let left: Vec<_> = FinishAlerts::all(cx)
+            .iter()
+            .map(|alert| alert.target.place.endpoint())
+            .collect();
+        assert_eq!(left, ["local"]);
     });
 }

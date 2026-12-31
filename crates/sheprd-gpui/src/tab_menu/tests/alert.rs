@@ -22,7 +22,7 @@ fn a_tabs_agent_is_watched_from_its_menu(cx: &mut TestAppContext) {
                 v.activate_tab_menu(offered, window, cx);
                 assert_eq!(v.menu.page, None, "the menu closes");
                 let starred = v.tab_favorite("w1", "w1:t1").unwrap();
-                let target = finish_alerts::Target::agent(&starred);
+                let target = v.pane_target(&starred.key).unwrap();
                 assert_eq!(FinishAlerts::waits(cx, &target), waits);
             }
         })

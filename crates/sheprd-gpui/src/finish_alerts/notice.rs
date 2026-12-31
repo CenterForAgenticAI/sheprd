@@ -1,7 +1,7 @@
 //! The card of finished alerts, in the window's notice stack, and the bell
 //! on a row whose alert still waits.
 
-use super::{Alert, FinishAlerts, Target, What};
+use super::{Alert, FinishAlerts, target::What};
 use crate::{
     SheprdWindow,
     direction::Logical,
@@ -153,20 +153,22 @@ impl SheprdWindow {
         after: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if FinishAlerts::all(cx).is_empty() {
-            return None;
-        }
-        let endpoint = &self.endpoints.get(index)?.id;
-        let own = agent.favorite_key().map(What::Agent);
-        let space = What::Space(agent.workspace().to_owned());
-        let target = own
-            .into_iter()
-            .chain([space])
-            .map(|what| Target {
-                endpoint: endpoint.clone(),
-                what,
+        // By ID first: naming a target in full is not free, and few rows have
+        // an alert.
+        let mut maybe = FinishAlerts::waiting(cx)
+            .map(|alert| &alert.target)
+            .filter(|target| match &target.what {
+                What::Agent(id) => id == agent.id(),
+                What::Space(id) => id == agent.workspace(),
             })
-            .find(|target| FinishAlerts::waits(cx, target))?;
+            .peekable();
+        maybe.peek()?;
+        let own = self.agent_target(index, agent);
+        let space = self.space_target(index, agent.workspace());
+        let target = maybe
+            .find(|target| [own.as_ref(), space.as_ref()].contains(&Some(*target)))?
+            .clone();
+        let endpoint = &self.endpoints.get(index)?.id;
         let selector = format!("agent-alert-{endpoint}-{}", agent.id());
         Some(
             div()

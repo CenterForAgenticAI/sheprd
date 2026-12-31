@@ -194,18 +194,23 @@ impl SheprdWindow {
     /// The rows about `target`'s agent, if it runs one: its star, and the
     /// alert for when it finishes.
     fn core_agent_actions(&self, target: &Target, cx: &App) -> Vec<Action> {
-        let Some(star) = self.core_starred(target) else {
-            return Vec::new();
-        };
-        let agent = crate::finish_alerts::Target::agent(&star);
-        vec![
-            Action::Favorite {
-                favorite: star.favorite,
-            },
-            Action::Alert {
-                waits: crate::finish_alerts::FinishAlerts::waits(cx, &agent),
-            },
-        ]
+        let star = self.core_starred(target).map(|star| Action::Favorite {
+            favorite: star.favorite,
+        });
+        let alert = self.core_alert(target).map(|agent| Action::Alert {
+            waits: crate::finish_alerts::FinishAlerts::waits(cx, &agent),
+        });
+        star.into_iter().chain(alert).collect()
+    }
+
+    /// `target`'s agent as an alert names it, if it runs one.
+    fn core_alert(&self, target: &Target) -> Option<crate::finish_alerts::Target> {
+        match target {
+            Target::Tab(tab) => {
+                self.in_core_tab(*tab, |terminal| self.terminal_target(*tab, terminal))
+            }
+            Target::Pane { tab, terminal } => self.terminal_target(*tab, terminal),
+        }
     }
 
     /// Opens the menu of `target` at `anchor`, as a right-click on a
@@ -352,8 +357,7 @@ impl SheprdWindow {
                 }
             }
             (Action::Alert { waits }, target) => {
-                if let Some(star) = self.core_starred(&target) {
-                    let agent = crate::finish_alerts::Target::agent(&star);
+                if let Some(agent) = self.core_alert(&target) {
                     self.set_finish_alert(agent, !waits, cx);
                 }
             }

@@ -1,6 +1,6 @@
 //! Alerts followed through the agents a window lists.
 
-use super::*;
+use super::{super::target::What, *};
 use crate::{
     SheprdWindow,
     sidebar::layout_tests::{fixture_window, full_draw, snapshot},
@@ -10,18 +10,16 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use sheprd_backend::AgentStatus;
 use std::sync::Arc;
 
-fn agent(id: &str) -> Target {
-    Target {
-        endpoint: crate::endpoint::LOCAL.into(),
-        what: What::Agent(id.into()),
-    }
+fn agent(view: &SheprdWindow, id: &str) -> Target {
+    view.pane_target(id).unwrap()
 }
 
-fn space(id: &str) -> Target {
-    Target {
-        endpoint: crate::endpoint::LOCAL.into(),
-        what: What::Space(id.into()),
-    }
+/// An agent's target without a window, by its ID alone.
+fn ids(targets: Vec<Target>) -> Vec<String> {
+    targets
+        .iter()
+        .map(|target| target.what.id().to_owned())
+        .collect()
 }
 
 /// Two agents at work, `p0` and `p1`, both in the workspace `w0`.
@@ -73,8 +71,14 @@ fn an_agent_that_asks_has_not_finished(cx: &mut TestAppContext) {
     let (view, cx) = opened(cx);
     let mut now = Instant::now();
     view.update(cx, |view, cx| {
-        assert!(view.set_finish_alert(agent("p0"), true, cx));
-        assert!(!view.set_finish_alert(agent("none"), true, cx));
+        let mut target = agent(view, "p0");
+        assert_eq!(
+            view.set_finish_alert(target.clone(), true, cx),
+            Asked::Waits
+        );
+        target.what = What::Agent("none".into());
+        assert_eq!(view.set_finish_alert(target, true, cx), Asked::NotRunning);
+        assert!(view.pane_target("none").is_none());
     });
     look(&view, cx, &mut now);
     status(&view, cx, "p0", AgentStatus::Blocked);
@@ -82,7 +86,7 @@ fn an_agent_that_asks_has_not_finished(cx: &mut TestAppContext) {
     assert!(finished(cx).is_empty());
     status(&view, cx, "p0", AgentStatus::Done);
     look(&view, cx, &mut now);
-    assert_eq!(finished(cx), [agent("p0")]);
+    assert_eq!(ids(finished(cx)), ["p0"]);
 }
 
 #[gpui::test]
@@ -90,17 +94,18 @@ fn a_space_waits_for_every_agent_in_it(cx: &mut TestAppContext) {
     let (view, cx) = opened(cx);
     let mut now = Instant::now();
     view.update(cx, |view, cx| {
-        assert_eq!(view.space_alert("w0", cx), Some((space("w0"), false)));
+        let (space, waits) = view.space_alert("w0", cx).unwrap();
+        assert!(!waits);
         assert_eq!(view.space_alert("w1", cx), None, "no agent runs there");
-        assert!(view.set_finish_alert(space("w0"), true, cx));
-        assert_eq!(view.space_alert("w0", cx), Some((space("w0"), true)));
+        assert_eq!(view.set_finish_alert(space.clone(), true, cx), Asked::Waits);
+        assert_eq!(view.space_alert("w0", cx), Some((space, true)));
     });
     status(&view, cx, "p0", AgentStatus::Done);
     look(&view, cx, &mut now);
     assert!(finished(cx).is_empty());
     status(&view, cx, "p1", AgentStatus::Idle);
     look(&view, cx, &mut now);
-    assert_eq!(finished(cx), [space("w0")]);
+    assert_eq!(ids(finished(cx)), ["w0"]);
 }
 
 #[gpui::test]
@@ -108,7 +113,7 @@ fn a_lost_connection_is_no_finish(cx: &mut TestAppContext) {
     let (view, cx) = opened(cx);
     let mut now = Instant::now();
     view.update(cx, |view, cx| {
-        view.set_finish_alert(agent("p0"), true, cx);
+        view.set_finish_alert(agent(view, "p0"), true, cx);
         view.live.status = ConnectionStatus::Disconnected;
     });
     status(&view, cx, "p0", AgentStatus::Done);
@@ -118,7 +123,7 @@ fn a_lost_connection_is_no_finish(cx: &mut TestAppContext) {
     assert!(finished(cx).is_empty());
     view.update(cx, |view, _| view.live.status = ConnectionStatus::Connected);
     look(&view, cx, &mut now);
-    assert_eq!(finished(cx), [agent("p0")]);
+    assert_eq!(ids(finished(cx)), ["p0"]);
 }
 
 #[gpui::test]
@@ -126,8 +131,9 @@ fn the_card_stays_until_each_alert_is_dismissed(cx: &mut TestAppContext) {
     let (view, cx) = opened(cx);
     let mut now = Instant::now();
     view.update(cx, |view, cx| {
-        view.set_finish_alert(agent("p0"), true, cx);
-        view.set_finish_alert(agent("p1"), true, cx);
+        for pane in ["p0", "p1"] {
+            view.set_finish_alert(agent(view, pane), true, cx);
+        }
         view.poll_finish_alerts(cx);
         assert!(!view.menu.finish_alerts, "nothing to show while they work");
     });
@@ -146,7 +152,7 @@ fn the_card_stays_until_each_alert_is_dismissed(cx: &mut TestAppContext) {
         status(&view, cx, pane, AgentStatus::Done);
         look(&view, cx, &mut now);
     }
-    assert_eq!(finished(cx), [agent("p1"), agent("p0")], "latest first");
+    assert_eq!(ids(finished(cx)), ["p1", "p0"], "latest first");
     draw(cx);
     assert!(cx.debug_bounds("agent-alert-local-p0").is_none());
     assert!(cx.debug_bounds("finish-alert-1").is_some());
@@ -154,7 +160,9 @@ fn the_card_stays_until_each_alert_is_dismissed(cx: &mut TestAppContext) {
     let row = cx.debug_bounds("finish-alert-0").unwrap();
     let card = cx.debug_bounds("finish-alerts").unwrap();
     assert!(row.left() >= card.left() && row.right() <= card.right());
-    cx.update(|_, cx| FinishAlerts::remove(cx, &agent("p1")));
+    view.update(cx, |view, cx| {
+        FinishAlerts::remove(cx, &agent(view, "p1"));
+    });
     draw(cx);
     assert!(cx.debug_bounds("finish-alerts").is_some());
     let button = cx.debug_bounds("finish-alert-dismiss").unwrap();
@@ -162,4 +170,116 @@ fn the_card_stays_until_each_alert_is_dismissed(cx: &mut TestAppContext) {
     assert!(finished(cx).is_empty());
     draw(cx);
     assert!(cx.debug_bounds("finish-alerts").is_none());
+}
+
+/// Points the window at another session of this computer, or back, whose
+/// daemon gives out the same IDs.
+fn attach(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, session: &str) {
+    view.update(cx, |view, _| {
+        view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Session {
+            name: session.into(),
+            development: false,
+        };
+        Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id = session.into();
+    });
+}
+
+#[gpui::test]
+fn another_session_says_nothing_about_an_alert(cx: &mut TestAppContext) {
+    let (view, cx) = opened(cx);
+    let mut now = Instant::now();
+    attach(&view, cx, "one");
+    let target = view.update(cx, |view, cx| {
+        let target = agent(view, "p0");
+        view.set_finish_alert(target.clone(), true, cx);
+        target
+    });
+    attach(&view, cx, "two");
+    status(&view, cx, "p0", AgentStatus::Done);
+    for _ in 0..10 {
+        look(&view, cx, &mut now);
+    }
+    view.update(cx, |view, cx| {
+        assert!(FinishAlerts::waits(cx, &target), "neither done nor gone");
+        let other = agent(view, "p0");
+        assert!(!FinishAlerts::waits(cx, &other), "another agent, same ID");
+    });
+    attach(&view, cx, "one");
+    look(&view, cx, &mut now);
+    assert_eq!(finished(cx), [target]);
+}
+
+#[gpui::test]
+fn a_restarted_daemon_forgets_what_waits(cx: &mut TestAppContext) {
+    let (view, cx) = opened(cx);
+    let mut now = Instant::now();
+    let target = view.update(cx, |view, cx| {
+        let target = agent(view, "p0");
+        view.set_finish_alert(target.clone(), true, cx);
+        Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id = "later".into();
+        target
+    });
+    for _ in 0..6 {
+        look(&view, cx, &mut now);
+    }
+    assert!(finished(cx).is_empty());
+    assert!(!cx.update(|_, cx| FinishAlerts::waits(cx, &target)));
+}
+
+#[gpui::test]
+fn open_keeps_an_alert_it_cannot_follow(cx: &mut TestAppContext) {
+    let (view, cx) = opened(cx);
+    let mut now = Instant::now();
+    attach(&view, cx, "one");
+    let target = view.update(cx, |view, cx| {
+        let target = agent(view, "p0");
+        view.set_finish_alert(target.clone(), true, cx);
+        target
+    });
+    status(&view, cx, "p0", AgentStatus::Done);
+    look(&view, cx, &mut now);
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.flash = None;
+                view.open_finish_alert(&target, window, cx);
+                view.flash.is_some()
+            })
+        })
+    };
+    // Another session, where `p0` is another agent.
+    attach(&view, cx, "two");
+    assert!(open(cx), "it says why");
+    assert_eq!(finished(cx), [target.clone()]);
+    // The same session after its daemon restarted, which reuses the ID.
+    attach(&view, cx, "one");
+    view.update(cx, |view, _| {
+        Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id = "later".into();
+    });
+    assert!(open(cx));
+    assert_eq!(finished(cx), [target.clone()]);
+    // Not connected.
+    attach(&view, cx, "one");
+    view.update(cx, |view, _| {
+        view.live.status = ConnectionStatus::Disconnected
+    });
+    assert!(open(cx));
+    assert_eq!(finished(cx), [target.clone()]);
+    view.update(cx, |view, _| view.live.status = ConnectionStatus::Connected);
+    open(cx);
+    assert!(finished(cx).is_empty(), "it is there, so it opened");
+}
+
+#[gpui::test]
+fn a_window_looks_a_few_times_a_second(cx: &mut TestAppContext) {
+    let (view, cx) = opened(cx);
+    view.update(cx, |view, cx| {
+        view.poll_finish_alerts(cx);
+        let looked = view.menu.finish_alerts_looked;
+        assert!(looked.is_some());
+        view.menu.finish_alerts_looked = Some(Instant::now() + SETTLE);
+        let later = view.menu.finish_alerts_looked;
+        view.poll_finish_alerts(cx);
+        assert_eq!(view.menu.finish_alerts_looked, later, "not due yet");
+    });
 }

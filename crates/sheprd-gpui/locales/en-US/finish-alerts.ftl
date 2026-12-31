@@ -11,6 +11,10 @@ finish-alerts-armed = You will be alerted when { $name } finishes
 finish-alerts-armed-idle = { $name } is not working. You will be alerted when its next turn finishes.
 finish-alerts-cancelled = Finish alert cancelled
 finish-alerts-gone = That agent is no longer running
+# Shown when as many alerts wait as the app keeps.
+finish-alerts-full = Too many alerts are waiting. Cancel one first.
+# Shown when a finished alert is opened while its device or Herdr session is not connected.
+finish-alerts-away = Connect to its device and session first
 
 # The card's title. $count is how many it lists.
 finish-alerts-heading = { $count ->

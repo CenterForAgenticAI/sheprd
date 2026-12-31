@@ -5,6 +5,8 @@ finish-alerts-armed = Вы получите оповещение, когда з�
 finish-alerts-armed-idle = { $name } сейчас не работает. Вы получите оповещение после следующего хода.
 finish-alerts-cancelled = Оповещение о завершении отменено
 finish-alerts-gone = Этот агент больше не запущен
+finish-alerts-full = Слишком много ожидающих оповещений. Сначала отмените одно.
+finish-alerts-away = Сначала подключитесь к его устройству и сеансу
 finish-alerts-heading = { $count ->
     [one] Завершён { $count }
     [few] Завершено { $count }

@@ -2,20 +2,52 @@
 //! work and rest, and going back to it. Herdr 1's agents and Herdr 2's are
 //! read alike, as the agents panel lists them.
 
-use super::{Alert, Change, FinishAlerts, MAX_FIELD_BYTES, Seen, State, Target, What};
+use super::{
+    Alert, Change, FinishAlerts, MAX_FIELD_BYTES, State,
+    device::{Device, Holds},
+    target::{Place, Target, What},
+};
 use crate::{
     SheprdWindow,
-    agent_favorites::Starred,
-    browser::{Location, Scope, Store, scope},
+    browser::{TabId, scope},
     core_terminals::Host,
     i18n::fl,
     navigation::NavigationTarget,
-    sidebar::Listed,
+    notification_mutes::Daemon,
+    sidebar::{AgentTarget, Listed},
     window::Flash,
 };
 use gpui::{App, Context, Window};
-use sheprd_backend::{AgentStatus, TerminalId};
-use std::{cell::Cell, time::Instant};
+use sheprd_backend::TerminalId;
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
+/// How often a window looks at the alerts' targets: well within `MAX_GAP`,
+/// and far less often than it draws.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// What came of asking for an alert or cancelling it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Waits,
+    Cancelled,
+    /// No agent runs there that this window can watch.
+    NotRunning,
+    /// As many alerts wait as are kept.
+    Full,
+}
+
+/// Where Open goes for a finished alert.
+enum Way {
+    Agent(AgentTarget),
+    Workspace,
+    /// Its device or session is not connected here.
+    Away,
+    Gone,
+}
 
 /// `text` as an alert keeps it, on one line.
 fn fit(text: &str) -> String {
@@ -25,113 +57,183 @@ fn fit(text: &str) -> String {
     )
 }
 
-impl Target {
-    pub(crate) fn agent(starred: &Starred) -> Self {
-        Self {
-            endpoint: starred.endpoint.clone(),
-            what: What::Agent(starred.key.clone()),
-        }
-    }
-}
-
 impl SheprdWindow {
-    /// Every agent of the host at `index`, whatever the panel's view hides,
-    /// from the daemons that answer now.
-    fn answering_agents(&self, index: usize) -> Vec<Listed<'_>> {
-        let live = self.live_at(index);
-        let herdr_1 = live
-            .snapshot
-            .as_deref()
-            .filter(|_| live.status.is_connected())
-            .into_iter()
-            .flat_map(|snapshot| {
-                let agents = snapshot.agents.iter();
-                agents.map(move |agent| Listed::Herdr1 { agent, snapshot })
-            });
-        let core = self
-            .listed_core_agents(index)
-            .filter(|core| core.answers)
-            .into_iter()
-            .flat_map(|core| core.agents)
-            .map(Listed::Core);
-        herdr_1.chain(core).collect()
-    }
-
-    /// The agents `target` waits for, of the host at `index`.
-    fn alert_agents(&self, index: usize, target: &Target) -> Vec<Listed<'_>> {
-        self.answering_agents(index)
-            .into_iter()
-            .filter(|agent| match &target.what {
-                What::Agent(key) => agent.favorite_key().as_ref() == Some(key),
-                What::Space(id) => agent.workspace() == id,
-            })
-            .collect()
-    }
-
     fn endpoint_index(&self, id: &str) -> Option<usize> {
         self.endpoints.iter().position(|endpoint| endpoint.id == id)
     }
 
-    fn agent_busy(&self, index: usize, agent: &Listed<'_>) -> bool {
-        matches!(
-            self.listed_status(index, agent),
-            AgentStatus::Working | AgentStatus::Blocked
-        )
+    /// The Herdr 1 daemon of the host at `index`, as last heard from.
+    fn herdr_1_place(&self, index: usize) -> Option<Place> {
+        Some(Place::Herdr1 {
+            daemon: Daemon::of(self.endpoints.get(index)?),
+            boot: self.live_at(index).snapshot.as_ref()?.boot_id.clone(),
+        })
+    }
+
+    /// Where the Herdr 2 terminal `id` of the host at `index` runs. `None`
+    /// while its core, which alone tells its ID from another's, is unknown.
+    fn terminal_place(&self, index: usize, id: &str) -> Option<Place> {
+        let endpoint = self.endpoints.get(index)?;
+        let scope = scope(endpoint);
+        let unique =
+            TerminalId::new(id).is_ok_and(|id| id.is_tmux() || id.is_sheprd() || id.is_rex());
+        let endpoint = endpoint.id.clone();
+        if unique {
+            return Some(Place::App { endpoint, scope });
+        }
+        let core = self.core_terminals.core_id(&Host::of(&scope))?.to_owned();
+        Some(Place::Core {
+            endpoint,
+            scope,
+            core,
+        })
+    }
+
+    /// `agent`, of the host at `index`, as an alert names it.
+    pub(super) fn agent_target(&self, index: usize, agent: &Listed<'_>) -> Option<Target> {
+        let place = match agent {
+            Listed::Herdr1 { .. } => self.herdr_1_place(index),
+            Listed::Core(_) => self.terminal_place(index, agent.id()),
+        }?;
+        Some(Target {
+            place,
+            what: What::Agent(agent.id().to_owned()),
+        })
+    }
+
+    /// The workspace `id` of the host at `index`, as an alert names it.
+    pub(super) fn space_target(&self, index: usize, id: &str) -> Option<Target> {
+        let herdr_1 = self
+            .live_at(index)
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.workspaces.iter().any(|w| w.workspace_id == id));
+        let place = if herdr_1 {
+            self.herdr_1_place(index)?
+        } else {
+            let endpoint = self.endpoints.get(index)?;
+            Place::App {
+                endpoint: endpoint.id.clone(),
+                scope: scope(endpoint),
+            }
+        };
+        Some(Target {
+            place,
+            what: What::Space(id.to_owned()),
+        })
+    }
+
+    /// The agent in `terminal` of `tab` as an alert names it, if one runs
+    /// there.
+    pub(crate) fn terminal_target(&self, tab: TabId, terminal: &TerminalId) -> Option<Target> {
+        let host = self.core_terminals.host_of(tab);
+        let index = self
+            .endpoints
+            .iter()
+            .position(|endpoint| Host::of(&scope(endpoint)) == host)?;
+        let session = self
+            .core_terminals
+            .session_of(&scope(&self.endpoints[index]))?;
+        session
+            .agents
+            .iter()
+            .any(|agent| agent.pane == terminal.as_str())
+            .then(|| self.terminal_place(index, terminal.as_str()))
+            .flatten()
+            .map(|place| Target {
+                place,
+                what: What::Agent(terminal.as_str().to_owned()),
+            })
+    }
+
+    /// The agent in `pane`, as `chat` keys panes, as an alert names it: a
+    /// Herdr 1 pane of the selected host, or a herdr-core terminal of any.
+    pub(crate) fn pane_target(&self, pane: &str) -> Option<Target> {
+        if pane.starts_with("core:") || pane.starts_with("core@") {
+            let (tab, terminal) = self.core_terminals.terminal_keyed(pane)?;
+            return self.terminal_target(tab, &terminal);
+        }
+        self.live
+            .snapshot
+            .as_ref()?
+            .agents
+            .iter()
+            .any(|agent| agent.pane_id == pane)
+            .then(|| self.herdr_1_place(self.selected_endpoint))
+            .flatten()
+            .map(|place| Target {
+                place,
+                what: What::Agent(pane.to_owned()),
+            })
     }
 
     /// The target of the menu's workspace `id` on the selected host, and
     /// whether an alert waits for it. `None` while no agent runs there.
     pub(crate) fn space_alert(&self, id: &str, cx: &App) -> Option<(Target, bool)> {
         let index = self.selected_endpoint;
-        let target = Target {
-            endpoint: self.endpoints.get(index)?.id.clone(),
-            what: What::Space(id.to_owned()),
-        };
+        let target = self.space_target(index, id)?;
         let waits = FinishAlerts::waits(cx, &target);
-        (waits || !self.alert_agents(index, &target).is_empty()).then_some((target, waits))
+        let runs = || {
+            Device::read(self, index, cx).is_some_and(|device| {
+                device.holds(&target.place) == Holds::Here && !device.agents_of(&target).is_empty()
+            })
+        };
+        (waits || runs()).then_some((target, waits))
     }
 
     /// Asks for an alert when `target` finishes, or cancels it, and says so.
-    /// Returns whether one waits now.
     pub(crate) fn set_finish_alert(
         &mut self,
         target: Target,
         on: bool,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if !on {
-            FinishAlerts::remove(cx, &target);
-            self.show_flash(Flash::hint(fl!("finish-alerts-cancelled")), cx);
-            return false;
-        }
-        let Some((alert, busy)) = self.new_alert(target, cx) else {
-            self.show_flash(Flash::warning(fl!("finish-alerts-gone")), cx);
-            return false;
-        };
-        let name = alert.title.clone();
-        if !FinishAlerts::arm(cx, alert) {
-            self.show_flash(Flash::warning(fl!("finish-alerts-gone")), cx);
-            return false;
-        }
-        let text = if busy {
-            fl!("finish-alerts-armed", name = name)
+    ) -> Asked {
+        let (asked, flash) = if on {
+            self.ask_finish_alert(target, cx)
         } else {
-            fl!("finish-alerts-armed-idle", name = name)
+            FinishAlerts::remove(cx, &target);
+            let flash = Flash::hint(fl!("finish-alerts-cancelled"));
+            (Asked::Cancelled, flash)
         };
-        self.show_flash(Flash::success(text).with_icon("icons/bell.svg"), cx);
-        true
+        self.show_flash(flash, cx);
+        asked
     }
 
-    /// The alert for `target` as it stands, and whether it works now.
-    fn new_alert(&self, target: Target, cx: &App) -> Option<(Alert, bool)> {
-        let index = self.endpoint_index(&target.endpoint)?;
-        let agents = self.alert_agents(index, &target);
-        let first = agents.first()?;
-        let busy = agents.iter().any(|agent| self.agent_busy(index, agent));
+    fn ask_finish_alert(&self, target: Target, cx: &mut Context<Self>) -> (Asked, Flash) {
+        let Some(alert) = self.new_alert(target, cx) else {
+            let flash = Flash::warning(fl!("finish-alerts-gone"));
+            return (Asked::NotRunning, flash);
+        };
+        let (name, state) = (alert.title.clone(), alert.state);
+        let asked = FinishAlerts::arm(cx, alert);
+        let flash = match (asked, state) {
+            (Asked::Full, _) => Flash::warning(fl!("finish-alerts-full")),
+            (Asked::NotRunning | Asked::Cancelled, _) => Flash::warning(fl!("finish-alerts-gone")),
+            (Asked::Waits, State::Armed) => {
+                Flash::success(fl!("finish-alerts-armed-idle", name = name))
+                    .with_icon("icons/bell.svg")
+            }
+            (Asked::Waits, State::Working | State::Finished) => {
+                Flash::success(fl!("finish-alerts-armed", name = name)).with_icon("icons/bell.svg")
+            }
+        };
+        (asked, flash)
+    }
+
+    /// The alert for `target` as it stands, while an agent runs there.
+    fn new_alert(&self, target: Target, cx: &App) -> Option<Alert> {
+        let index = self.endpoint_index(target.place.endpoint())?;
+        let device = Device::read(self, index, cx)?;
+        if device.holds(&target.place) != Holds::Here {
+            return None;
+        }
+        let agents = device.agents_of(&target);
+        let first = &agents.first()?.agent;
+        let busy = agents.iter().any(|reading| reading.busy);
         let workspace = first.workspace().to_owned();
         let place = self.space_name(index, &workspace);
         let mut details = Vec::new();
-        let (title, pane) = match &target.what {
+        let title = match &target.what {
             What::Agent(_) => {
                 let title = self
                     .listed_pane_name(first, cx)
@@ -139,39 +241,22 @@ impl SheprdWindow {
                 if title != first.name() {
                     details.push(first.name().to_owned());
                 }
-                details.extend(place.clone());
-                (title, Some(first.id().to_owned()))
+                details.extend(place);
+                title
             }
-            What::Space(_) => (
-                place.clone().unwrap_or_else(|| first.name().to_owned()),
-                None,
-            ),
+            What::Space(_) => place.unwrap_or_else(|| first.name().to_owned()),
         };
         if self.endpoints.len() > 1 {
             details.push(self.endpoints[index].label.clone());
         }
-        // An app-kept workspace outlives any Herdr 1 process; a Herdr 2
-        // agent's key names its own core.
-        let boot = self
-            .live_at(index)
-            .snapshot
-            .as_deref()
-            .filter(|snapshot| match &target.what {
-                What::Agent(_) => !first.is_core(),
-                What::Space(id) => snapshot.workspaces.iter().any(|w| w.workspace_id == *id),
-            })
-            .map(|snapshot| snapshot.boot_id.clone());
-        let alert = Alert {
-            boot,
-            pane,
+        Some(Alert {
             workspace,
             title: fit(&title),
             detail: fit(&details.join(" · ")),
             state: if busy { State::Working } else { State::Armed },
             seen: Cell::new(None),
             target,
-        };
-        Some((alert, busy))
+        })
     }
 
     /// The workspace `id` as its sidebar row names it.
@@ -214,137 +299,97 @@ impl SheprdWindow {
         })
     }
 
-    /// Whether every daemon that runs a terminal of the app's tabs in the
-    /// workspace `id` answers. One that does not lists no agents, so theirs
-    /// may still work.
-    fn space_answers(&self, scope: &Scope, host: &Host, id: &str, cx: &App) -> bool {
-        cx.try_global::<Store>().is_none_or(|store| {
-            store
-                .in_scope(scope)
-                .filter(|tab| tab.workspace_id == id)
-                .filter_map(|tab| match &tab.location {
-                    Some(Location::CoreTerminal {
-                        panes,
-                        observe: false,
-                        ..
-                    }) => Some(panes.terminals()),
-                    _ => None,
-                })
-                .flatten()
-                .all(|terminal| self.core_terminals.answers_for(host, terminal))
-        })
-    }
-
-    /// What this window sees of `alert`'s target; `None` while its host or
-    /// daemon does not answer, which says nothing about its agents.
-    fn see_target(&self, alert: &Alert, cx: &App) -> Option<Seen> {
-        let index = self.endpoint_index(&alert.target.endpoint)?;
-        let live = self.live_at(index);
-        let scope = scope(&self.endpoints[index]);
-        let host = Host::of(&scope);
-        let terminal = alert
-            .pane
-            .as_deref()
-            .and_then(|pane| TerminalId::new(pane).ok());
-        let snapshot = match &alert.boot {
-            Some(boot) => {
-                let snapshot = live
-                    .snapshot
-                    .as_deref()
-                    .filter(|_| live.status.is_connected())?;
-                if snapshot.boot_id != *boot {
-                    return Some(Seen::Gone);
-                }
-                Some(snapshot)
-            }
-            None if !self.core_terminals.answers(&host) => return None,
-            None => None,
-        };
-        let agents = self.alert_agents(index, &alert.target);
-        if agents.iter().any(|agent| self.agent_busy(index, agent)) {
-            return Some(Seen::Busy);
-        }
-        // Another daemon of the host answering says nothing about this one's.
-        let answers = match (&alert.target.what, snapshot) {
-            (What::Agent(_), Some(_)) => true,
-            (What::Agent(_), None) => terminal
-                .as_ref()
-                .is_none_or(|terminal| self.core_terminals.answers_for(&host, terminal)),
-            (What::Space(id), _) => self.space_answers(&scope, &host, id, cx),
-        };
-        if !answers {
-            return None;
-        }
-        if !agents.is_empty() {
-            return Some(Seen::Resting);
-        }
-        // No agent left: it finished by exiting if its place is still there.
-        let stands = match (&alert.target.what, snapshot) {
-            (What::Agent(_), Some(snapshot)) => snapshot
-                .panes
-                .iter()
-                .any(|pane| Some(&pane.pane_id) == alert.pane.as_ref()),
-            (What::Agent(_), None) => terminal
-                .and_then(|terminal| self.core_terminals.reported(&host, &terminal))
-                .is_some_and(|info| info.state == sheprd_backend::RunState::Running),
-            (What::Space(id), Some(snapshot)) => {
-                snapshot.workspaces.iter().any(|w| w.workspace_id == *id)
-            }
-            (What::Space(id), None) => self
-                .core_terminals
-                .session_of(&scope)
-                .is_some_and(|session| session.workspace(id).is_some()),
-        };
-        Some(if stands { Seen::Resting } else { Seen::Gone })
-    }
-
     /// Follows the alerts' targets, and whether there is a card to show.
     pub(crate) fn poll_finish_alerts(&mut self, cx: &mut Context<Self>) {
-        self.see_finish_alerts(Instant::now(), cx);
+        let now = Instant::now();
+        let due = self
+            .menu
+            .finish_alerts_looked
+            .is_none_or(|at| now.saturating_duration_since(at) >= LOOK_EVERY);
+        if due {
+            self.menu.finish_alerts_looked = Some(now);
+            self.see_finish_alerts(now, cx);
+        }
         self.menu.finish_alerts = FinishAlerts::finished(cx).next().is_some();
     }
 
+    /// Looks at every waiting alert's target, reading each device once.
     pub(crate) fn see_finish_alerts(&self, now: Instant, cx: &mut Context<Self>) {
-        let changes: Vec<(Target, Change)> = FinishAlerts::all(cx)
-            .iter()
-            .filter(|alert| alert.state != State::Finished)
-            .filter_map(|alert| {
-                let change = alert.note(self.see_target(alert, cx)?, now)?;
-                Some((alert.target.clone(), change))
-            })
-            .collect();
+        let changes: Vec<(Target, Change)> = {
+            let app: &App = cx;
+            let mut devices: HashMap<&str, Option<Device<'_>>> = HashMap::new();
+            FinishAlerts::waiting(app)
+                .filter_map(|alert| {
+                    let endpoint = alert.target.place.endpoint();
+                    let device = devices
+                        .entry(endpoint)
+                        .or_insert_with(|| Device::read(self, self.endpoint_index(endpoint)?, app))
+                        .as_ref()?;
+                    let change = alert.note(device.see(&alert.target)?, now)?;
+                    Some((alert.target.clone(), change))
+                })
+                .collect()
+        };
         if !changes.is_empty() {
             FinishAlerts::apply(cx, &changes);
         }
     }
 
-    /// Goes to what a finished alert is about and dismisses it: its agent,
-    /// else the workspace it ran in.
+    /// Where to go for `alert`: its agent, else the workspace it ran in.
+    fn finish_alert_way(&self, alert: &Alert, cx: &App) -> Way {
+        let Some(device) = self
+            .endpoint_index(alert.target.place.endpoint())
+            .and_then(|index| Device::read(self, index, cx))
+        else {
+            return Way::Gone;
+        };
+        match device.holds(&alert.target.place) {
+            Holds::Unknown => return Way::Away,
+            Holds::Replaced => return Way::Gone,
+            Holds::Here => {}
+        }
+        match device.agents_of(&alert.target) {
+            [only] => Way::Agent(only.agent.target()),
+            // Of several, none is the one to open.
+            _ if device.has_space(&alert.workspace) => Way::Workspace,
+            _ => Way::Gone,
+        }
+    }
+
+    /// Goes to what a finished alert is about and dismisses it. One that
+    /// cannot be reached stays, and says why.
     pub(super) fn open_finish_alert(
         &mut self,
         target: &Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = FinishAlerts::all(cx)
-            .iter()
+        let Some(alert) = FinishAlerts::finished(cx)
             .find(|alert| alert.target == *target)
-            .map(|alert| alert.workspace.clone())
+            .cloned()
         else {
             return;
         };
-        let agent = self.endpoint_index(&target.endpoint).and_then(|index| {
-            let agents = self.alert_agents(index, target);
-            // Of several, none is the one to open.
-            (agents.len() == 1).then(|| agents[0].target())
-        });
-        let endpoint = target.endpoint.as_str();
-        if let Some(agent) = agent {
-            self.open_listed_agent(endpoint, &agent, window, cx);
-        } else if !self.navigate_endpoint(endpoint, NavigationTarget::Workspace(&workspace), cx) {
-            self.show_flash(Flash::warning(fl!("finish-alerts-gone")), cx);
+        // An open menu or dialog holds the window where it is.
+        if self.menu.page.is_some() {
             return;
         }
-        FinishAlerts::remove(cx, target);
+        let endpoint = target.place.endpoint();
+        let refused = match self.finish_alert_way(&alert, cx) {
+            Way::Agent(agent) => {
+                self.open_listed_agent(endpoint, &agent, window, cx);
+                None
+            }
+            Way::Workspace => {
+                let to = NavigationTarget::Workspace(alert.workspace.as_str());
+                (!self.navigate_endpoint(endpoint, to, cx)).then(|| fl!("finish-alerts-away"))
+            }
+            Way::Away => Some(fl!("finish-alerts-away")),
+            Way::Gone => Some(fl!("finish-alerts-gone")),
+        };
+        match refused {
+            Some(why) => self.show_flash(Flash::warning(why), cx),
+            None => FinishAlerts::remove(cx, target),
+        }
     }
 }
