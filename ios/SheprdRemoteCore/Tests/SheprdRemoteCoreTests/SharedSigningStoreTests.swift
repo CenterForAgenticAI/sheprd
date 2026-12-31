@@ -38,7 +38,7 @@ private actor Computers: SharedSigningService {
         var shared = try await shared(on: device)
         if let failure = making[device] { throw failure }
         made.append(device)
-        shared.public = "key of \(device)"
+        shared.public = line("key of \(device)")
         shared.holds = true
         kept[device] = shared
         if mute.contains(device) { throw .unknown("The request timed out.") }
@@ -77,7 +77,15 @@ private struct Phone {
     }
 }
 
-private let signs = SharedSigning(public: "key", holds: true)
+/// The public key line of a made-up key called `name`.
+private func line(_ name: String) -> String {
+    var bytes = Data(name.utf8)
+    bytes.append(Data(count: 32 - bytes.count))
+    let blob = Data([0, 0, 0, 11]) + Data("ssh-ed25519".utf8) + Data([0, 0, 0, 32]) + bytes
+    return "ssh-ed25519 \(blob.base64EncodedString()) agents"
+}
+
+private let signs = SharedSigning(public: line("key"), holds: true)
 
 @MainActor
 @Test func aComputerThatWasAwayHearsTheChoiceOnceItIsBack() async {
@@ -136,7 +144,7 @@ private let signs = SharedSigning(public: "key", holds: true)
     await phone.computers.connect("host")
     let later = phone.again()
     await later.follow(online: ["mac", "host"])
-    #expect(await phone.computers.removed == ["mac": "key", "host": "key"])
+    #expect(await phone.computers.removed == ["mac": line("key"), "host": line("key")])
     #expect(!later.awaitsRemoval("host"))
 }
 
@@ -146,7 +154,7 @@ private let signs = SharedSigning(public: "key", holds: true)
     await phone.computers.refuse("a", .refused("Sheprd is not open"))
     await phone.store.make(["a", "b"])
     #expect(await phone.computers.made == ["b"])
-    #expect(phone.store.key == "key of b" && phone.store.problem == nil)
+    #expect(phone.store.key == line("key of b") && phone.store.problem == nil)
 }
 
 @MainActor
@@ -155,7 +163,7 @@ private let signs = SharedSigning(public: "key", holds: true)
     await phone.computers.silence("a")
     await phone.store.make(["a", "b"])
     #expect(await phone.computers.made == ["a"])
-    #expect(phone.store.key == "key of a" && phone.store.problem == nil)
+    #expect(phone.store.key == line("key of a") && phone.store.problem == nil)
 
     // It may be making one still, so nobody else is asked.
     let slow = Phone(["a": SharedSigning(), "b": SharedSigning()])
@@ -177,7 +185,7 @@ private let signs = SharedSigning(public: "key", holds: true)
 /// A made-up time does not carry over to what the person then chooses.
 @MainActor
 @Test func aChoiceMadeAfterAHostsMadeUpTimeLosesToALaterOne() async {
-    let asks = SharedSigning(public: "key", holds: true, mode: SigningMode(.ask, updatedMs: 10))
+    let asks = SharedSigning(public: line("key"), holds: true, mode: SigningMode(.ask, updatedMs: 10))
     let phone = Phone(["mac": asks, "host": asks])
     await phone.store.load(["mac", "host"])
     await phone.computers.disconnect("mac")
@@ -195,18 +203,58 @@ private let signs = SharedSigning(public: "key", holds: true)
 
 @MainActor
 @Test func ofDifferentKeysThePersonPicksTheirs() async {
-    let phone = Phone(["mac": SharedSigning(public: "mine", holds: true), "a": SharedSigning(public: "a", holds: true), "b": SharedSigning(public: "a", holds: true)])
+    let phone = Phone(["mac": SharedSigning(public: line("mine"), holds: true), "a": SharedSigning(public: line("a"), holds: true), "b": SharedSigning(public: line("a"), holds: true)])
     await phone.store.load(["mac", "a", "b"])
     #expect(phone.store.key == nil)
-    #expect(phone.store.keys == ["mine": ["mac"], "a": ["a", "b"]])
+    #expect(phone.store.keys == [line("mine"): ["mac"], line("a"): ["a", "b"]])
     // None is made beside them, and none removed by guess.
     await phone.store.make(["mac", "a", "b"])
     await phone.store.remove(["mac", "a", "b"])
     #expect(await phone.computers.made.isEmpty)
     #expect(await phone.computers.removed.isEmpty)
 
-    phone.store.pick("mine")
+    phone.store.pick(line("mine"))
     let later = phone.again()
     await later.load(["mac", "a", "b"])
-    #expect(later.key == "mine")
+    #expect(later.key == line("mine"))
+}
+
+/// The phone goes on asking, and tells the host each time.
+@MainActor
+@Test func aChoiceToAskStandsOverAHostsMadeUpTime() async {
+    let mode = SigningMode(.atOnce, updatedMs: .max - 1)
+    let phone = Phone(["mac": signs, "host": SharedSigning(public: line("key"), holds: true, mode: mode)])
+    await phone.store.load(["mac", "host"])
+    await phone.store.choose(.ask, devices: ["mac", "host"])
+    #expect(await phone.computers.approval("host") == .ask)
+    await phone.computers.set(SigningMode(.atOnce, updatedMs: .max), on: "host")
+    let later = phone.again()
+    await later.load(["mac", "host"])
+    #expect(later.approval == .ask)
+    #expect(await phone.computers.approval("host") == .ask)
+    #expect(await phone.computers.approval("mac") == .ask)
+}
+
+/// With the computer that has it away, a host's own key is not taken for it.
+@MainActor
+@Test func aPickedKeyIsNotReplacedByTheOnlyOneNamed() async {
+    let phone = Phone(["mac": SharedSigning(public: line("mine"), holds: true), "host": signs])
+    await phone.store.load(["mac", "host"])
+    phone.store.pick(line("mine"))
+    await phone.computers.disconnect("mac")
+    await phone.store.load(["mac", "host"])
+    #expect(phone.store.key == nil && phone.store.disputed)
+    #expect(phone.store.missing == line("mine"))
+}
+
+@MainActor
+@Test func aKeyThatIsMoreThanOneKeyIsNotShown() async {
+    let two = line("key") + "\n" + line("theirs")
+    let phone = Phone(["host": SharedSigning(public: two, holds: true)])
+    await phone.store.load(["host"])
+    #expect(phone.store.keys.isEmpty && phone.store.silent == ["host"])
+    #expect(SharedSigning.isKey(line("key")))
+    for bad in [two, line("key") + "\t", "ssh-rsa AAAA a", "ssh-ed25519 AAAA a", "ssh-ed25519  AAAA"] {
+        #expect(!SharedSigning.isKey(bad))
+    }
 }

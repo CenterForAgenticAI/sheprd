@@ -85,12 +85,20 @@ public final class SharedSigningStore {
         return Dictionary(grouping: named, by: \.key).mapValues { $0.map(\.device).sorted() }
     }
 
-    /// The key all computers name, or of several the one the person picked.
+    /// The one the person picked, while a computer names it; before any was
+    /// picked, the one all computers name.
     public var key: String? {
         let keys = keys
-        if keys.count == 1 { return keys.keys.first }
-        return saved.picked.flatMap { keys[$0] == nil ? nil : $0 }
+        if let picked = saved.picked { return keys[picked] == nil ? nil : picked }
+        return keys.count == 1 ? keys.keys.first : nil
     }
+
+    /// The person has to say which key is theirs: computers name several, or
+    /// only one they did not pick.
+    public var disputed: Bool { keys.count > 1 || (key == nil && !keys.isEmpty) }
+
+    /// The key picked here before, which no computer that answered names.
+    public var missing: String? { key == nil ? saved.picked : nil }
 
     /// The person takes `key` for theirs.
     public func pick(_ key: String) { saved.picked = key }
@@ -160,13 +168,21 @@ public final class SharedSigningStore {
         _ device: String, _ call: (any SharedSigningService) async throws(SharedSigningFailure) -> SharedSigning
     ) async -> SharedSigning? {
         do {
-            let shared = try await call(service)
+            let shared = try checked(await call(service))
             computers[device] = .known(shared)
             return shared
         } catch {
             if let state = Computer(error) { computers[device] = state }
             return nil
         }
+    }
+
+    /// What a computer says is a key has to be one.
+    private func checked(_ shared: SharedSigning) throws(SharedSigningFailure) -> SharedSigning {
+        if let key = shared.public, !SharedSigning.isKey(key) {
+            throw .unknown(String(localized: "Its key could not be read"))
+        }
+        return shared
     }
 
     // MARK: Choosing
@@ -205,7 +221,7 @@ public final class SharedSigningStore {
         var failure = String(localized: "Open Sheprd on one of your computers, then try again.")
         for device in devices {
             do {
-                let shared = try await service.make(on: device)
+                let shared = try checked(await service.make(on: device))
                 computers[device] = .known(shared)
                 saved.picked = shared.public
                 return nil
@@ -238,6 +254,7 @@ public final class SharedSigningStore {
         guard work == nil, let key else { return }
         work = .removing
         problem = nil
+        saved.picked = nil
         defer { work = nil }
         for device in devices where computers[device] != .unsupported { saved.removals[device] = key }
         await each(devices.filter(awaitsRemoval)) { _ = await self.remove(key, on: $0) }
@@ -246,7 +263,7 @@ public final class SharedSigningStore {
     /// Whether `device` answered, and so is done.
     private func remove(_ key: String, on device: String) async -> Bool {
         do {
-            let shared = try await service.remove(key, on: device)
+            let shared = try checked(await service.remove(key, on: device))
             computers[device] = .known(shared)
         } catch {
             if let state = Computer(error) { computers[device] = state }

@@ -23,20 +23,33 @@ struct SigningChoice: Codable, Equatable {
 
     /// Takes in what `device` said, and answers what to tell it, if anything.
     mutating func hear(_ theirs: SigningMode, from device: String, now: UInt64) -> SigningMode? {
+        // Not to ask, from the future: made up, or by a clock ahead whose
+        // time then comes. It never stands over a choice to ask.
+        let early = theirs.approval == .atOnce && theirs.updatedMs > now
         if let mine = owed[device] {
+            if mine.approval == .ask, early { return over(theirs) }
             if mine.approval != theirs.approval, mine.latest(theirs) == mine { return mine }
             // It has the same, or a later one of its own.
             owed[device] = nil
         }
-        let known = mode.made(by: now)
-        let behind = known.approval == .ask && theirs.approval == .atOnce && theirs.updatedMs < known.updatedMs
-        mode = known.latest(theirs.made(by: now))
-        return behind ? known : nil
+        mode = mode.made(by: now)
+        if mode.approval == .ask, theirs.approval == .atOnce {
+            if early { return over(theirs) }
+            if theirs.updatedMs < mode.updatedMs { return mode }
+        }
+        mode = mode.latest(theirs.made(by: now))
+        return nil
+    }
+
+    /// To ask, dated as `theirs`: of two made at once, that one stands.
+    private func over(_ theirs: SigningMode) -> SigningMode {
+        SigningMode(.ask, updatedMs: theirs.updatedMs)
     }
 
     /// `device` was told `told`. A choice made meanwhile is still owed.
     mutating func heard(_ told: SigningMode, by device: String) {
-        if owed[device] == told { owed[device] = nil }
+        guard let mine = owed[device], mine.approval == told.approval, mine.updatedMs <= told.updatedMs else { return }
+        owed[device] = nil
     }
 
     /// Computers no longer paired are owed nothing.

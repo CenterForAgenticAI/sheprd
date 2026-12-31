@@ -72,6 +72,18 @@ public struct SharedSigning: Codable, Hashable, Sendable {
         self.mode = mode
     }
 
+    /// Whether `line` is one Ed25519 public key and nothing else, so what is
+    /// copied to GitHub is what its fingerprint names.
+    static func isKey(_ line: String) -> Bool {
+        let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+        guard line.unicodeScalars.allSatisfy({ (" " ... "~").contains($0) }),
+              parts.count >= 2, parts[0] == "ssh-ed25519",
+              let blob = Data(base64Encoded: String(parts[1])), blob.base64EncodedString() == parts[1]
+        else { return false }
+        let head = Data([0, 0, 0, 11]) + Data("ssh-ed25519".utf8) + Data([0, 0, 0, 32])
+        return blob.count == head.count + 32 && blob.starts(with: head)
+    }
+
     /// `SHA256:…` of a public key line, as GitHub lists it.
     public static func fingerprint(_ line: String) -> String? {
         let parts = line.split(separator: " ")

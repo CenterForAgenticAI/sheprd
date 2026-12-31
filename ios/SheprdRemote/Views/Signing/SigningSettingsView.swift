@@ -33,7 +33,7 @@ struct SigningSettingsView: View {
                 Section { Text(verbatim: problem).foregroundStyle(Tokens.ToneInk.attention) }
             }
             choice
-            if store.keys.count > 1 { conflict }
+            if store.disputed { conflict }
             if let key = store.key { keySection(key) } else if store.keys.isEmpty { setUp }
             if !devices.isEmpty { computers }
             if store.key != nil {
@@ -151,9 +151,14 @@ struct SigningSettingsView: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         } header: {
-            Text("Your Computers Name Different Keys")
+            Text("Which Key Is Yours?")
         } footer: {
-            Text("Pick the one that Settings > Commit signing shows in Sheprd on your own computer. Add no other to GitHub.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Pick the one that Settings > Commit signing shows in Sheprd on your own computer. Add no other to GitHub.")
+                if let missing = store.missing {
+                    Text("The key used here before is \(SharedSigning.fingerprint(missing) ?? missing). No computer that answered has it.")
+                }
+            }
         }
     }
 
@@ -172,7 +177,12 @@ struct SigningSettingsView: View {
         } header: {
             Text("Key")
         } footer: {
-            Text("On GitHub, choose the key type “Signing Key”. Until it is added there, commits show as Unverified.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("On GitHub, choose the key type “Signing Key”. Until it is added there, commits show as Unverified.")
+                if !store.silent.isEmpty {
+                    Text("\(silent) did not answer and may have another key. Before you add this one, check its fingerprint in Sheprd on your own computer.")
+                }
+            }
         }
     }
 
