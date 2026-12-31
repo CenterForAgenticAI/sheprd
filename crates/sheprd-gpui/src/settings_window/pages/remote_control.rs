@@ -24,7 +24,10 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
-use sheprd_remote_control::control::{Device, DeviceId};
+use sheprd_remote_control::{
+    app::firewalld::Error as FirewallError,
+    control::{Device, DeviceId},
+};
 use std::path::PathBuf;
 
 mod mobile_apps;
@@ -417,14 +420,20 @@ impl SettingsWindow {
                         )
                         .description(detail)
                     }
-                    Some(Notice::Failed(error)) => {
-                        let error = crate::notifications::safe_text(&error.to_string(), 300);
-                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
-                            .description(fl!(
+                    Some(Notice::Failed(failure)) => {
+                        let error = crate::notifications::safe_text(&failure.to_string(), 300);
+                        let note = match failure.as_ref() {
+                            FirewallError::Nixos { .. } => {
+                                fl!("settings-remote-nixos-failed", error = error)
+                            }
+                            _ => fl!(
                                 "settings-remote-firewalld-note",
                                 error = error,
                                 port = remote.port.to_string(),
-                            ))
+                            ),
+                        };
+                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
+                            .description(note)
                     }
                     Some(Notice::Declined) | None => {
                         ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))

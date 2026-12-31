@@ -24,6 +24,7 @@ settings-remote-firewall-note = The macOS firewall is on, and this build of the 
 settings-remote-lan-blocked = The firewall may block local connections on TCP port { $port }
 settings-remote-lan-note = Allow devices on { $subnet } to connect directly until the NixOS firewall reloads. Administrator approval is required.
 settings-remote-lan-allow = Allow LAN access
+settings-remote-nixos-failed = The rule Sheprd added to the NixOS firewall could not be changed: { $error }. It may still let devices on the local network through. Try again, or reload the firewall to remove it.
 # Shown when firewalld runs on this computer but its rules for the remote
 # control port could not be changed.
 settings-remote-firewalld = The firewall rule needs a change

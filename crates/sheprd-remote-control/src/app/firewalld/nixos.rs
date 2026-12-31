@@ -1,22 +1,33 @@
 //! NixOS's iptables service has no firewalld API. Inspect its active
 //! systemd unit's generated rules without requesting elevated privileges.
 //! Never interpret an offline peer or a failed SSH handshake as a firewall.
+//!
+//! The exceptions Sheprd added are kept in a record until they are removed
+//! or the firewall reloads, which drops them. One that remote control no
+//! longer uses is planned away through the same approval as firewalld's.
+
+mod change;
+mod record;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
+
+pub use change::{allow, apply};
+
 use crate::app::{
     config::{Bind, RemoteConfig},
     firewall,
-    firewalld::{Error, Result},
+    firewalld::{Change, Plan, Result},
 };
+use record::Entry;
 use std::{
     ffi::OsStr,
     fs,
     net::{IpAddr, Ipv4Addr},
     path::Path,
-    time::Duration,
 };
 
 const SYSTEMCTL: &str = "/run/current-system/sw/bin/systemctl";
-const IPTABLES: &str = "/run/current-system/sw/bin/iptables";
-const PKEXEC: &str = "/run/wrappers/bin/pkexec";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanRule {
@@ -37,38 +48,23 @@ impl LanRule {
         self.port
     }
 
-    fn arguments(self) -> Vec<String> {
-        [
-            IPTABLES,
-            "-w",
-            "3",
-            "-I",
-            "nixos-fw",
-            "-s",
-            &self.subnet(),
-            "-d",
-            &self.address.to_string(),
-            "-p",
-            "tcp",
-            "--dport",
-            &self.port.to_string(),
-            "-j",
-            "nixos-fw-accept",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect()
+    /// Whether remote control, as `config` sets it, listens where this
+    /// exception lets traffic through.
+    fn serves(self, config: &RemoteConfig) -> bool {
+        config.enabled && config.port == self.port && listens(config, self.address)
     }
 
-    fn receipt(self) -> String {
-        format!(
-            "{} {} {} {} {}",
-            self.generation,
-            self.changed,
-            self.subnet(),
-            self.address,
-            self.port
-        )
+    /// Whether both name the same traffic, whenever they were made.
+    fn same_traffic(self, other: Self) -> bool {
+        (self.address, self.network, self.prefix, self.port)
+            == (other.address, other.network, other.prefix, other.port)
+    }
+}
+
+fn listens(config: &RemoteConfig, address: Ipv4Addr) -> bool {
+    match config.bind {
+        Bind::All => true,
+        Bind::Address(bound) => bound.is_unspecified() || bound == IpAddr::V4(address),
     }
 }
 
@@ -151,8 +147,33 @@ fn denied(script: &str, interface: &str, port: u16) -> bool {
     input && refuse
 }
 
-pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
-    if !config.enabled || config.port == 0 || !Path::new(SYSTEMCTL).is_file() {
+/// One load of the firewall's rules. A restart gives the unit another
+/// invocation, and a reload another time of change; either replaces the
+/// chain, and every exception in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Loaded {
+    generation: u128,
+    changed: u64,
+}
+
+impl Loaded {
+    fn parse(unit: &str) -> Option<Self> {
+        Some(Self {
+            generation: u128::from_str_radix(property(unit, "InvocationID=")?, 16).ok()?,
+            changed: property(unit, "StateChangeTimestampMonotonic=")?
+                .parse()
+                .ok()?,
+        })
+    }
+
+    fn holds(self, rule: LanRule) -> bool {
+        (rule.generation, rule.changed) == (self.generation, self.changed)
+    }
+}
+
+/// The unit's properties while it is NixOS's own active firewall.
+fn unit() -> Option<String> {
+    if !Path::new(SYSTEMCTL).is_file() {
         return None;
     }
     let (status, unit) = firewall::output(
@@ -166,10 +187,16 @@ pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
         firewall::DEADLINE,
     )
     .ok()?;
-    if !status.success() {
+    (status.success() && active_script(&unit).is_some()).then_some(unit)
+}
+
+/// The exception that would let the LAN reach remote control, if the
+/// firewall's own rules refuse it, whether or not Sheprd added it already.
+fn needed(unit: &str, loaded: Loaded, config: &RemoteConfig) -> Option<LanRule> {
+    if !config.enabled || config.port == 0 {
         return None;
     }
-    let script = active_script(&unit)?;
+    let script = active_script(unit)?;
     if fs::metadata(script).ok()?.len() > 512 * 1024 {
         return None;
     }
@@ -179,12 +206,7 @@ pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
         return None;
     }
     let iface = if_addrs::get_if_addrs().ok()?.into_iter().find(|i| {
-        i.name == name
-            && matches!(i.ip(), IpAddr::V4(v4) if v4.is_private())
-            && match config.bind {
-                Bind::All => true,
-                Bind::Address(addr) => addr.is_unspecified() || addr == i.ip(),
-            }
+        i.name == name && matches!(i.ip(), IpAddr::V4(v4) if v4.is_private() && listens(config, v4))
     })?;
     let if_addrs::IfAddr::V4(v4) = iface.addr else {
         return None;
@@ -193,110 +215,69 @@ pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
     if !(16..=30).contains(&prefix) || v4.netmask.to_bits().count_ones() != prefix {
         return None;
     }
-    let rule = LanRule {
+    Some(LanRule {
         address: v4.ip,
         network: v4.ip & v4.netmask,
         prefix,
         port: config.port,
-        generation: u128::from_str_radix(property(&unit, "InvocationID=")?, 16).ok()?,
-        changed: property(&unit, "StateChangeTimestampMonotonic=")?
-            .parse()
-            .ok()?,
-    };
-    // A restart/reload replaces the chain. A previous approval then no
-    // longer describes the active rules, even on the same network.
-    (fs::read_to_string(state.join("nixos-lan-rule"))
-        .ok()
-        .as_deref()
-        != Some(&rule.receipt()))
-    .then_some(rule)
-}
-
-/// Called only from the explicit Settings action. No shell, user-provided
-/// executable, or privileged write to configuration files.
-pub fn allow(state: &Path, config: &RemoteConfig, rule: LanRule) -> Result<()> {
-    if blocked(state, config) != Some(rule) {
-        return Err(Error::Failed {
-            program: SYSTEMCTL,
-            message: "Firewall or network changed. Check the current settings.".into(),
-        });
-    }
-    let args = rule.arguments();
-    let (status, text) =
-        firewall::output(PKEXEC, args.iter().map(OsStr::new), Duration::from_secs(30))?;
-    if !status.success() {
-        return Err(Error::Failed {
-            program: PKEXEC,
-            message: text.chars().take(512).collect(),
-        });
-    }
-    let path = state.join("nixos-lan-rule");
-    fs::write(&path, rule.receipt()).map_err(|source| Error::Io {
-        operation: "record firewall change in",
-        path,
-        source,
+        generation: loaded.generation,
+        changed: loaded.changed,
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::app::firewalld::nixos::{LanRule, active_script, default_interface, denied};
-    use std::net::Ipv4Addr;
+/// The recorded exceptions the firewall loaded now may still hold.
+fn standing(state: &Path, loaded: Loaded) -> Result<Vec<Entry>> {
+    let mut entries = record::read(state)?;
+    entries.retain(|entry| loaded.holds(entry.rule));
+    Ok(entries)
+}
 
-    #[test]
-    fn default_deny_respects_trust_ports_and_ranges() {
-        let rules = "ip46tables -A nixos-fw -i lo -j nixos-fw-accept
-ip46tables -A nixos-fw -m conntrack --ctstate ESTABLISHED,RELATED -j nixos-fw-accept
-ip46tables -A nixos-fw -p tcp --dport 22 -j nixos-fw-accept
-ip46tables -A nixos-fw -p udp --dport 7443 -j nixos-fw-accept
-ip46tables -A nixos-fw -j nixos-fw-log-refuse
-ip46tables -A INPUT -j nixos-fw";
-        assert!(denied(rules, "wlan0", 7443));
-        assert!(!denied(rules, "lo", 7443));
-        assert!(!denied(rules, "wlan0", 22));
-        assert!(!denied("", "wlan0", 7443));
-        for extra in [
-            "-p tcp --dport 7443",
-            "-p tcp --dport 7400:7450",
-            "-i wlan0",
-            "-m multiport --dports 22,7443",
-        ] {
-            assert!(!denied(
-                &format!("iptables -I nixos-fw {extra} -j nixos-fw-accept\n{rules}"),
-                "wlan0",
-                7443
-            ));
+/// What the settings need of the exceptions that stand. One remote control
+/// no longer listens behind is removed, or replaced where the new port needs
+/// one of its own. Moving to another network asks nothing by itself: the old
+/// exception names an address this computer gave up, and the next Allow
+/// replaces it.
+fn decide(entries: &[Entry], needed: Option<LanRule>, config: &RemoteConfig) -> Plan {
+    let unused = entries.iter().find(|entry| !entry.rule.serves(config));
+    match (unused, needed) {
+        (Some(old), Some(new)) if old.rule.port != new.port => Plan::Approval(Change::Move {
+            from: old.rule.port,
+            to: new.port,
+        }),
+        (Some(old), _) => Plan::Approval(Change::Close {
+            port: old.rule.port,
+        }),
+        (None, Some(new))
+            if !entries
+                .iter()
+                .any(|entry| entry.granted && entry.rule.same_traffic(new)) =>
+        {
+            Plan::Blocked(new)
         }
+        (None, _) => Plan::Unchanged,
     }
+}
 
-    #[test]
-    fn only_an_active_nixos_service_and_default_lan_are_considered() {
-        let unit = "ActiveState=active\nExecStart={ path=/nix/store/abc123-firewall-start/bin/firewall-start ; argv[]=...";
-        assert!(active_script(unit).is_some());
-        assert!(active_script(&unit.replace("=active", "=inactive")).is_none());
-        assert!(active_script(&unit.replace("abc123", "../tmp")).is_none());
-        assert_eq!(
-            default_interface(
-                "eth0 00000000 1 3 0 0 20 00000000\nwlan0 00000000 1 3 0 0 10 00000000"
-            ),
-            Some("wlan0")
-        );
-    }
+/// Decides what `config` needs of the NixOS firewall. Elevates nothing.
+pub(super) fn plan(state: &Path, config: &RemoteConfig) -> Result<Plan> {
+    let Some((unit, loaded)) = unit().and_then(|unit| {
+        let loaded = Loaded::parse(&unit)?;
+        Some((unit, loaded))
+    }) else {
+        return Ok(Plan::NotApplicable);
+    };
+    let entries = standing(state, loaded)?;
+    Ok(decide(&entries, needed(&unit, loaded, config), config))
+}
 
-    #[test]
-    fn fix_is_limited_to_the_displayed_lan_local_address_and_tcp_port() {
-        let rule = LanRule {
-            address: Ipv4Addr::new(192, 168, 1, 42),
-            network: Ipv4Addr::new(192, 168, 1, 0),
-            prefix: 24,
-            port: 9001,
-            generation: 1,
-            changed: 2,
-        };
-        assert_eq!(
-            rule.arguments().join(" "),
-            "/run/current-system/sw/bin/iptables -w 3 -I nixos-fw -s 192.168.1.0/24 -d 192.168.1.42 -p tcp --dport 9001 -j nixos-fw-accept"
-        );
-        assert_ne!(rule.receipt(), LanRule { changed: 3, ..rule }.receipt());
+/// The exception Settings offers now, if remote control is blocked.
+pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
+    match plan(state, config) {
+        Ok(Plan::Blocked(rule)) => Some(rule),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::debug!(%error, "Cannot read the NixOS firewall exceptions");
+            None
+        }
     }
 }

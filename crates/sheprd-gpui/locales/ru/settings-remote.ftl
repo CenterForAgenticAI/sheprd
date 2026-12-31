@@ -137,6 +137,7 @@ settings-remote-relay-linked-dismiss = Закрыть
 settings-remote-lan-blocked = Брандмауэр может блокировать локальные подключения к TCP-порту { $port }
 settings-remote-lan-note = Разрешить устройствам в сети { $subnet } подключаться напрямую до перезагрузки брандмауэра NixOS. Требуются права администратора.
 settings-remote-lan-allow = Разрешить доступ по LAN
+settings-remote-nixos-failed = Не удалось изменить правило, добавленное Sheprd в брандмауэр NixOS: { $error }. Возможно, оно всё ещё пропускает устройства локальной сети. Повторите попытку или перезагрузите брандмауэр, чтобы удалить его.
 settings-remote-firewalld = Правило межсетевого экрана нужно изменить
 settings-remote-firewalld-declined = Вы решили не одобрять изменение межсетевого экрана. Повторите, чтобы вас спросили снова.
 settings-remote-firewalld-applying = Изменение правила межсетевого экрана для удалённого управления…
