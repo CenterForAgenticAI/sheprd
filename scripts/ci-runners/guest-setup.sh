@@ -19,16 +19,20 @@ find_xcode() {
 }
 
 # Hold the same lock job-slot.py takes to enqueue a worker. The shell keeps
-# fd 9 open until setup returns, even after Python exits. Close it for the
-# callback so tools it starts cannot keep the queue locked after setup.
+# fd 9 open until setup returns, even after Python exits. Bash 3.2 can pass
+# its saved copy of fd 9 to a background process despite 9>&-. Unlock the
+# shared open file description explicitly, even when setup fails.
 with_mac_slot() {
+  local status=0
   /usr/bin/python3 -IS -c '
 import fcntl, sys
 try:
     fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
     sys.exit("runner queue busy, run setup again when idle")' || return 1
-  "$@" 9>&-
+  "$@" 9>&- || status=$?
+  /usr/bin/python3 -IS -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_UN)' || return 1
+  return "$status"
 } 9>>"$HOME/.local/state/mf-job-slot/lock"
 
 # An admitted worker has already released the queue lock. Check for it
