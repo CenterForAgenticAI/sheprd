@@ -436,7 +436,7 @@ pub fn redeliver(
 /// Whether GitHub answered `error` about the one delivery it was asked for,
 /// so that another may still go: not about the account, and not for want of
 /// a connection.
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 pub fn refused_alone(error: &Error) -> bool {
     matches!(error, Error::Command { message, .. }
         if message.contains("(HTTP ")
