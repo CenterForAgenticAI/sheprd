@@ -81,7 +81,7 @@ fn a_checkpoint_without_a_thread_restores_a_confirmed_stop_once() {
         let load = h.last_request("session/load")["id"].as_i64().unwrap();
         h.respond(load, json!({}));
         let agent = h.agent.clone();
-        let (turn, blocks) = super::threads::sent_prompt(&mut h, &agent, "Commit");
+        let (turn, blocks) = threads::sent_prompt(&mut h, &agent, "Commit");
         assert_eq!(blocks[0].contains("cancelled request"), pending);
         h.respond(turn, json!({"stopReason":"end_turn"}));
     }
