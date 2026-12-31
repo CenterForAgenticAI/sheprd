@@ -15,11 +15,23 @@
 mod claims;
 mod desktop;
 pub mod http;
+mod log;
 mod picture;
 mod sandbox;
 mod tools;
 mod transfer;
 mod wait;
+
+/// What the machine tools are called.
+#[cfg(test)]
+pub(crate) fn tool_names() -> Vec<String> {
+    tools::catalog()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .collect()
+}
+
+pub use log::{LogHandler, serve_log_stdio};
 
 use crate::{backend::Backend, engine::BrokerEngine};
 use serde_json::{Map, Value, json};
@@ -335,7 +347,15 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             "vm_key" => Ok(self.tool_key(args)),
             "vm_exec" => Ok(self.tool_exec(args)),
             "vm_wait" => Ok(self.tool_wait(args)),
-            _ => Err(UnknownTool),
+            name => {
+                match tools::opt_context(args) {
+                    Ok(Some(context)) => self.reported = Some(context),
+                    Ok(None) => {}
+                    Err(message) => return Ok(Err(message)),
+                }
+                let owner = self.effective_owner(client_name);
+                log::call(&mut self.transport, owner, None, name, args).ok_or(UnknownTool)
+            }
         }
     }
 
@@ -831,6 +851,7 @@ impl<T: BrokerTransport> Handler for BrokerMcpHandler<T> {
 
     fn tools(&mut self) -> Vec<Tool> {
         let mut tools = tools::catalog();
+        tools.extend(log::catalog());
         if self.project.is_some() {
             tools.push(tools::sandbox());
         }
