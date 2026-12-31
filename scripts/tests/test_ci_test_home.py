@@ -36,6 +36,15 @@ sys.exit(42)
 
 
 class TestHome(unittest.TestCase):
+    def test_native_launcher_unit_tests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tests = Path(tmp) / "launcher-tests"
+            subprocess.run(
+                ["rustc", "--edition=2024", "--test", CARGO / "test-home.rs", "-o", tests],
+                env={**os.environ, "SHEPRD_RUNNER_VAR": "CARGO_TARGET_PROBE_RUNNER"}, check=True,
+            )
+            subprocess.run([tests], check=True)
+
     def test_isolation_arguments_cleanup_and_failure_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
