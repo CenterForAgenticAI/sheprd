@@ -27,8 +27,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -51,7 +54,9 @@ internal fun ChatCreditLine(credit: ChatCredit, modifier: Modifier = Modifier) {
     val pace = credit.pace
     val day = credit.displayDay
     if (line.isEmpty() && pace == null && day == null) return
-    var selected by remember(day) { mutableStateOf<Int?>(null) }
+    // Amounts can refresh mid-drag. Only a new clock range invalidates the index.
+    val rangeEnd = day?.hours?.last()?.start
+    var selected by remember(rangeEnd) { mutableStateOf<Int?>(null) }
     val style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -59,7 +64,26 @@ internal fun ChatCreditLine(credit: ChatCredit, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs)
-            .clearAndSetSemantics { contentDescription = credit.hint },
+            .clearAndSetSemantics {
+                contentDescription = credit.hint
+                if (day != null) {
+                    val index = selected
+                    if (index != null) stateDescription = day.label(index)
+                    customActions = buildList {
+                        fun action(label: String, target: Int?) {
+                            add(CustomAccessibilityAction(label) {
+                                selected = target
+                                true
+                            })
+                        }
+                        val previous = (index ?: day.hours.size) - 1
+                        val next = (index ?: -1) + 1
+                        if (previous in day.hours.indices) action("Previous hour", previous)
+                        if (next in day.hours.indices) action("Next hour", next)
+                        if (index != null) action("Show 24-hour total", null)
+                    }
+                }
+            },
     ) {
         if (day != null) {
             val heights = remember(day) { day.heights }
@@ -68,8 +92,9 @@ internal fun ChatCreditLine(credit: ChatCredit, modifier: Modifier = Modifier) {
             Canvas(
                 Modifier.width(Tokens.Space.xs * heights.size).height(Tokens.Space.xl)
                     .testTag("credit-hours")
-                    .pointerInput(day) {
-                        fun hour(x: Float) = (x / size.width * heights.size).toInt().coerceIn(heights.indices)
+                    .pointerInput(rangeEnd) {
+                        val count = heights.size
+                        fun hour(x: Float) = (x / size.width * count).toInt().coerceIn(0, count - 1)
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             selected = hour(down.position.x)
@@ -111,13 +136,13 @@ internal fun ChatCreditLine(credit: ChatCredit, modifier: Modifier = Modifier) {
                 }
             }
             val text = when {
-                day == null -> summary(line)
-                selected != null -> buildAnnotatedString { append(day.label(selected)) }
+                day == null && pace == null -> summary(line)
+                day != null && selected != null -> buildAnnotatedString { append(day.label(selected)) }
                 else -> {
-                    val total = day.label(null)
-                    listOf(summary(line), summary(total)).firstOrNull {
+                    val shorter = day?.label(null) ?: credit.copy(chat = null).line
+                    listOf(summary(line), summary(shorter)).firstOrNull {
                         measurer.measure(it, style, softWrap = false).size.width <= constraints.maxWidth
-                    } ?: buildAnnotatedString { append(total) }
+                    } ?: if (day == null) summary("") else buildAnnotatedString { append(shorter) }
                 }
             }
             Text(

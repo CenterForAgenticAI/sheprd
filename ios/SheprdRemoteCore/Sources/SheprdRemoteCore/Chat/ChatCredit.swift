@@ -295,6 +295,13 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
     /// The line as one string, its parts apart by a middle dot.
     public var line: String { parts.joined(separator: " · ") }
 
+    /// Keep the pace visible on computers that don't send hourly history.
+    public var lineWithoutChat: String {
+        var shorter = self
+        shorter.chat = nil
+        return shorter.line
+    }
+
     /// The line as VoiceOver reads it.
     public var spokenLine: String {
         var sentences: [String] = []

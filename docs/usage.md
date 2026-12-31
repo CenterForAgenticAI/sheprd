@@ -153,15 +153,17 @@ chat truncates the spend details before the budget pace.
 On phones, the bars, 24-hour total, chat amount and budget pace share one
 row. When the plan is running ahead of pace, the row shows the estimated
 time left. As space shrinks, the chat amount disappears first, then the
-pace. VoiceOver and TalkBack keep the full breakdown, including the prompt
-estimate and last hour. Without hourly history the row shows the available
-spend details and pace.
+pace. Without hourly history, the row drops the chat amount first, then
+the remaining spend details to keep the budget warning visible.
 
 The bars show the provider's usage across chats for the last 24 clock hours.
 The current hour is highlighted on the right. The label shows the total.
 Hover on desktop or press and drag across the bars on a phone
 to see an hour's amount. Lifting your finger restores the total. The last
 bar covers the hour so far, while “last hour” covers the previous 60 minutes.
+VoiceOver and TalkBack read the full breakdown, including the prompt estimate
+and last hour. Use **Previous hour** to start at the current hour or **Next
+hour** to start at the oldest. **Show 24-hour total** returns to the summary.
 
 The model and thinking menus show
 each other choice's factor against the current one: `0.3×`, or `~0.3×` while

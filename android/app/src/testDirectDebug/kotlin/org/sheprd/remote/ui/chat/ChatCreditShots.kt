@@ -14,11 +14,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
@@ -123,12 +128,85 @@ class ChatCreditShots {
     }
 
     @Test
+    fun `touches above and below the visible bars inspect the hour`() {
+        draw(AppAppearance.DARK) {
+            ComposerReveal(credit) { ChatCreditLine(it, Modifier.padding(top = Tokens.Space.xs)) }
+        }
+        val bounds = compose.onNodeWithTag("credit-hours", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val hour = credit.displayDay!!.label(23)
+        for (sign in listOf(-1, 1)) {
+            compose.onRoot().performTouchInput {
+                val dy = Tokens.Size.tapTargetAndroid.toPx() / 2 - 1
+                down(Offset(bounds.right - 1, bounds.center.y + sign * dy))
+            }
+            compose.onNodeWithText(hour, useUnmergedTree = true).assertExists()
+            compose.onRoot().performTouchInput { up() }
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w320dp-h640dp-xhdpi")
     fun `a narrow footer drops a long chat amount before the warning`() {
         val long = credit.copy(chat = credit.chat!!.copy(amount = "123,456,789.00 tok"))
         draw(AppAppearance.DARK) { ChatCreditLine(long) }
         compose.onNodeWithText("24h 50% · 1d 4h left", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription(long.hint).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun `without history the footer keeps the warning when amounts overflow`() {
+        val older = credit.copy(day = null, chat = credit.chat!!.copy(amount = "123,456,789.00 tok"))
+        var shown by mutableStateOf(older)
+        draw(AppAppearance.DARK) { ChatCreditLine(shown) }
+        compose.onNodeWithText("1.1%/prompt · 4.5% last hour · 1d 4h left", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(older.hint).assertExists()
+        compose.runOnIdle { shown = older.copy(prompt = "123,456,789.00 tok") }
+        compose.onNodeWithText("1d 4h left", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun `refresh updates a held hour and keeps dragging until the clock range rolls`() {
+        var shown by mutableStateOf(credit)
+        draw(AppAppearance.DARK) { ChatCreditLine(shown) }
+        val bars = compose.onNodeWithTag("credit-hours", useUnmergedTree = true)
+        val day = credit.displayDay!!
+        bars.performTouchInput { down(centerRight) }
+        compose.onNodeWithText("now · 3%", useUnmergedTree = true).assertExists()
+        compose.runOnIdle {
+            val updated = day.hours.last().copy(used = 4.0, amount = "4%")
+            shown = credit.copy(day = day.copy(total = "51%", hours = day.hours.dropLast(1) + updated))
+        }
+        compose.onNodeWithText("now · 4%", useUnmergedTree = true).assertExists()
+        bars.performTouchInput { moveTo(centerLeft) }
+        compose.onNodeWithText(day.label(0), useUnmergedTree = true).assertExists()
+        compose.runOnIdle {
+            shown = credit.copy(day = day.copy(hours = day.hours.map { it.copy(start = it.start + 3_600_000) }))
+        }
+        compose.onNodeWithText("24h 50% · 11% chat · 1d 4h left", useUnmergedTree = true).assertExists()
+        bars.performTouchInput { up() }
+    }
+
+    @Test
+    fun `screen reader actions inspect hours and return to the total`() {
+        draw(AppAppearance.DARK) { ChatCreditLine(credit) }
+        val footer = compose.onNodeWithContentDescription(credit.hint)
+        fun choose(name: String) {
+            val action = footer.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == name }
+            compose.runOnIdle { assertTrue(action.action()) }
+        }
+        fun spoken() = footer.fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+        val day = credit.displayDay!!
+        choose("Previous hour")
+        assertEquals(day.label(23), spoken())
+        choose("Previous hour")
+        assertEquals(day.label(22), spoken())
+        choose("Next hour")
+        assertEquals(day.label(23), spoken())
+        choose("Show 24-hour total")
+        assertEquals(null, spoken())
+        choose("Next hour")
+        assertEquals(day.label(0), spoken())
     }
 
     @Test

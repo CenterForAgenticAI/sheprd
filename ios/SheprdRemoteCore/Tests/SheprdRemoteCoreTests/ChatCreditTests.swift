@@ -89,6 +89,15 @@ struct ChatCreditTests {
         )
     }
 
+    @Test func withoutHistoryTheShorterLineDropsChatAndKeepsTheWarning() throws {
+        let json = #"{"family":"x","prompt":"1.1%","chat":{"amount":"123,456,789 tok","dollars":""},"hour":"4.5%"}"#
+        var credit = try JSONDecoder().decode(ChatCredit.self, from: Data(json.utf8))
+        credit.pace = try fixture().pace
+        #expect(credit.lineWithoutChat == "1.1%/prompt · 4.5% last hour")
+        #expect(credit.pace?.line == "1d 4h left")
+        #expect(credit.spokenLine.contains("this chat used 123,456,789 tok"))
+    }
+
     @Test func paceWordingForCalmAndExhaustedWindows() {
         let calm = ChatCredit.Pace(rate: "0.6×", ratio: 0.6, window: .weekly, runsOut: nil, resetsIn: "3d 12h")
         #expect(calm.line == "0.6× weekly")

@@ -4,7 +4,11 @@ import SwiftUI
 /// One row below the composer. Keep the bars stationary while scrubbing.
 struct CreditLine: View {
     let credit: ChatCredit
-    @GestureState private var selectedHour: Int?
+    @GestureState private var draggedHour: Int?
+    @State private var spokenHour: Int?
+    @AccessibilityFocusState private var focused: Bool
+
+    private var selectedHour: Int? { draggedHour ?? spokenHour }
 
     private func paceColor(_ pace: ChatCredit.Pace) -> Color {
         if pace.exhausted { return Tokens.ToneInk.attention }
@@ -31,7 +35,7 @@ struct CreditLine: View {
                     .overlay {
                         GeometryReader { proxy in
                             Color.clear.contentShape(Rectangle())
-                                .gesture(DragGesture(minimumDistance: 0).updating($selectedHour) { drag, selection, _ in
+                                .gesture(DragGesture(minimumDistance: 0).updating($draggedHour) { drag, selection, _ in
                                     let fraction = drag.location.x / max(1, proxy.size.width)
                                     selection = min(count - 1, max(0, Int(fraction * CGFloat(count))))
                                 })
@@ -48,6 +52,12 @@ struct CreditLine: View {
                         Text(verbatim: day.label(at: nil))
                     }
                 }
+            } else if let pace = credit.pace {
+                ViewThatFits(in: .horizontal) {
+                    summary(credit.line)
+                    summary(credit.lineWithoutChat)
+                    Text(verbatim: pace.line).foregroundStyle(paceColor(pace))
+                }
             } else {
                 summary(credit.line)
             }
@@ -59,6 +69,26 @@ struct CreditLine: View {
         .padding(.horizontal, Tokens.Space.l)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(credit.spokenLine)
+        .accessibilityValue(Text(verbatim: selectedHour.flatMap { credit.day?.label(at: $0) } ?? ""))
+        .accessibilityFocused($focused)
+        .accessibilityActions {
+            if let day = credit.day {
+                let previous = (spokenHour ?? day.hours.count) - 1
+                let next = (spokenHour ?? -1) + 1
+                if day.hours.indices.contains(previous) {
+                    Button("Previous hour") { spokenHour = previous }
+                }
+                if day.hours.indices.contains(next) {
+                    Button("Next hour") { spokenHour = next }
+                }
+                if spokenHour != nil {
+                    Button("Show 24-hour total") { spokenHour = nil }
+                }
+            }
+        }
+        .onChange(of: focused) { if !focused { spokenHour = nil } }
+        .onChange(of: draggedHour) { if draggedHour != nil { spokenHour = nil } }
+        .onChange(of: credit.day?.hours.last?.start) { spokenHour = nil }
     }
 }
 
