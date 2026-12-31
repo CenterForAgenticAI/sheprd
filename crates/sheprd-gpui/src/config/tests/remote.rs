@@ -177,7 +177,7 @@ fn remote_edits_write_what_loading_reads() -> anyhow::Result<()> {
     );
     // Removing the last relay leaves an empty list, not a stale one, and
     // the layered loader keeps it: an empty list is a decision, never read
-    // back as undecided, or pairing would ask again.
+    // back as undecided, or pairing would add the public relays again.
     Config::save_preference_path(Preference::Remote(Edit::Relays(Vec::new())), &path)?;
     assert_eq!(
         Config::parse(&fs::read_to_string(&path)?)?.remote.relays,
@@ -226,5 +226,22 @@ fn invalid_remote_edits_leave_the_file_alone() -> anyhow::Result<()> {
 fn zero_idle_days_never_forgets_a_device() -> anyhow::Result<()> {
     let config = Config::parse("[remote]\ndevice_idle_days = 0\n")?;
     assert_eq!(config.remote.device_idle_days, 0);
+    Ok(())
+}
+
+#[test]
+fn pairing_enables_remote_control_and_defaults_only_missing_relays() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("local.toml");
+    Config::save_preference_path(Preference::PairDevice, &path)?;
+    let first = Config::parse(&fs::read_to_string(&path)?)?.remote;
+    assert!(first.enabled);
+    assert_eq!(first.relays(), crate::config::remote::sheprd_relays());
+    for list in ["[]", "['https://relay.example.org']"] {
+        let text = format!("[remote]\nenabled = false # mine\nport = 8543\nrelays = {list}\n");
+        fs::write(&path, &text)?;
+        Config::save_preference_path(Preference::PairDevice, &path)?;
+        assert_eq!(fs::read_to_string(&path)?, text.replace("false", "true"));
+    }
     Ok(())
 }

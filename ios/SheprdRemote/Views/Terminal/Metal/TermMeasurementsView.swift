@@ -1,4 +1,5 @@
 import Metal
+import SheprdRemoteCore
 import SheprdTerminal
 import SwiftUI
 import UIKit
@@ -7,6 +8,7 @@ import UIKit
 /// decides on (docs/ios-terminal-ghostty-spike.md, Measurements) and shows
 /// them as one text to copy.
 struct TermMeasurementsView: View {
+    @Environment(AppModel.self) private var model
     @State private var recording = TermRecorder.shared.isRecording
     @State private var testing = false
     @State private var copied = false
@@ -16,9 +18,10 @@ struct TermMeasurementsView: View {
             Section {
                 Toggle("Record Terminals", isOn: $recording)
                 Button {
+                    guard let task = TermMemoryTest.start(fleet: model.fleet) else { return }
                     testing = true
                     Task {
-                        await TermMemoryTest.run()
+                        await task.value
                         testing = false
                     }
                 } label: {
@@ -26,7 +29,7 @@ struct TermMeasurementsView: View {
                 }
                 .disabled(!recording || testing)
             } footer: {
-                Text("While on, every terminal you open is timed until you turn this off or quit Sheprd. Only counts and times are kept, never what a terminal shows or what you type. Test Memory fills 1, then 5 terminals with 10,000 lines each.")
+                Text("While on, every terminal you open is timed until you turn this off or quit Sheprd. Only counts and times are kept, never what a terminal shows or what you type. Test Memory counts the bytes in loaded chat text and images, then fills 1 and 5 terminals with 10,000 lines each.")
             }
             if recording || TermRecorder.shared.summary != nil {
                 Section("Summary") {
@@ -58,27 +61,85 @@ struct TermMeasurementsView: View {
 /// lines and the renderer that drew them, without the window's own buffers.
 @MainActor
 enum TermMemoryTest {
-    static let lines = 10_000
+    nonisolated static let lines = 10_000
 
-    static func run() async {
-        for count in [1, 5] {
-            let before = TermRecorder.footprint
-            var panes: [(TermEmulator, TermRenderer)] = []
-            for _ in 0..<count {
-                guard let pane = await pane() else { return }
-                panes.append(pane)
-            }
-            let each = max(0, TermRecorder.footprint - before) / count
-            withExtendedLifetime(panes) { TermRecorder.shared.panes(count, each: each) }
-        }
+    struct Result: Sendable {
+        let chats, text, images: Int
+        var panes: [(count: Int, each: Int)] = []
     }
 
-    private static func pane() async -> (TermEmulator, TermRenderer)? {
-        let flood = TermRecording.flood(lines: lines, columns: 60)
+    static func start(fleet: Fleet) -> Task<Void, Never>? {
+        TermRecorder.shared.startMemoryTest { await run(fleet: fleet) }
+    }
+
+    private static func run(fleet: Fleet) async -> Result {
+        var result = await measureChats(count: fleet.chats.count, entries: fleet.chats.values.flatMap {
+            [$0.transcript?.entries ?? [], $0.history.entries, $0.history.olderPrompts]
+        })
+        guard !Task.isCancelled else { return result }
+        // Prepare the input once, outside both measured allocations.
+        let flood = await makeFlood()
+        for count in [1, 5] {
+            guard !Task.isCancelled, let before = TermRecorder.footprint else { return result }
+            var panes: [(TermEmulator, TermRenderer)] = []
+            for _ in 0..<count {
+                guard let pane = await pane(flood) else { return result }
+                panes.append(pane)
+            }
+            let after = withExtendedLifetime((panes, flood)) { TermRecorder.footprint }
+            guard let after else { return result }
+            result.panes.append((count, max(0, after - before) / count))
+        }
+        return result
+    }
+
+    @concurrent private static func makeFlood() async -> TermRecording {
+        TermRecording.flood(lines: lines, columns: 60)
+    }
+
+    @concurrent private static func measureChats(count: Int, entries: [[Entry]]) async -> Result {
+        let sizes = payload(entries.joined())
+        return Result(chats: count, text: sizes.text, images: sizes.images)
+    }
+
+    /// Count the large fields without serializing another copy of the chats.
+    nonisolated static func payload(_ entries: some Sequence<Entry>) -> (text: Int, images: Int) {
+        var text = 0, images = 0
+        for entry in entries {
+            if Task.isCancelled { break }
+            switch entry.kind {
+            case let .user(value, _), let .agent(value), let .thought(value):
+                text += value.utf8.count
+            case let .notice(notice):
+                text += notice.text.utf8.count + (notice.details?.utf8.count ?? 0)
+                for reply in notice.answers {
+                    text += reply.question.utf8.count + reply.answer.utf8.count
+                }
+            case let .turn(summary):
+                text += summary.patch?.utf8.count ?? 0
+            case let .image(_, image, caption):
+                text += caption?.utf8.count ?? 0
+                images += image.data.utf8.count
+            case let .tool(tool):
+                for item in tool.content {
+                    switch item {
+                    case let .text(value): text += value.utf8.count
+                    case let .diff(_, old, new): text += (old?.utf8.count ?? 0) + new.utf8.count
+                    case let .image(image): images += image.data.utf8.count
+                    case .terminal: break
+                    }
+                }
+            }
+        }
+        return (text, images)
+    }
+
+    private static func pane(_ flood: TermRecording) async -> (TermEmulator, TermRenderer)? {
         guard let emulator = try? TermEmulator(columns: 60, rows: 40),
               let renderer = TermRenderer(metrics: TermCellMetrics(fontSize: 12, scale: 3))
         else { return nil }
         await emulator.consume(flood.events(speed: 0))
+        guard !Task.isCancelled else { return nil }
         if let frame = emulator.frame(force: true) {
             var scene = TermScene()
             scene.rows = (0..<frame.rows).map { frame.changed[$0] ?? TermGridRow(cells: []) }

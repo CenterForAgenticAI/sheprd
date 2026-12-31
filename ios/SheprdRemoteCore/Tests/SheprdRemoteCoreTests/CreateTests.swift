@@ -79,6 +79,7 @@ import Testing
         #expect(options.issueTasks == true)
         #expect(options.agents.first == AgentChoice(id: "antigravity", name: "Antigravity"))
         #expect(options.agents.contains(AgentChoice(id: "muse", name: "Muse Code")))
+        #expect(options.agents.contains(AgentChoice(id: "omp", name: "OMP")))
         #expect(options.roots.first?.path == "/Users/me/code")
         #expect(options.home == "/Users/me")
         // Recent first, and a folder both lists hold appears once.

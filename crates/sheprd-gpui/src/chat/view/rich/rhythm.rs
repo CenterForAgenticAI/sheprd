@@ -31,6 +31,37 @@ pub(super) fn space_before(previous: Option<&Block>, block: &Block) -> f32 {
     }
 }
 
+/// How much larger than the text a page sets a heading, so its sections are
+/// found at a glance.
+pub(super) fn page_heading_scale(level: HeadingLevel) -> f32 {
+    match level {
+        HeadingLevel::H1 => 1.6,
+        HeadingLevel::H2 => 1.4,
+        HeadingLevel::H3 => 1.18,
+        _ => 1.,
+    }
+}
+
+/// Whether a page draws a line under a heading of `level`.
+pub(super) fn ruled(level: HeadingLevel) -> bool {
+    matches!(level, HeadingLevel::H1 | HeadingLevel::H2)
+}
+
+/// [`space_before`] on a page, which has more room between its sections.
+pub(super) fn page_space_before(previous: Option<&Block>, block: &Block) -> f32 {
+    let Some(previous) = previous else {
+        return 0.;
+    };
+    match (kind(previous), kind(block)) {
+        (_, Some(Kind::Heading(level))) if ruled(level) => 1.8,
+        (_, Some(Kind::Heading(_))) => 1.5,
+        (Some(Kind::Heading(level)), _) if ruled(level) => 0.9,
+        (Some(Kind::Heading(_)), _) => 0.6,
+        (Some(item), Some(next)) if is_item(item) && is_item(next) => 0.35,
+        _ => 1.,
+    }
+}
+
 /// Whether `block` is prose, which keeps to [`MEASURE`].
 pub(super) fn is_prose(block: &Block) -> bool {
     kind(block).is_some_and(|kind| kind != Kind::Rule)

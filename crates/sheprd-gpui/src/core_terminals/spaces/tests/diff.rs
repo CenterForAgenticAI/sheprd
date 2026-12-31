@@ -9,6 +9,7 @@ fn workspace(id: &str) -> Workspace {
         id: id.to_owned(),
         label: id.to_owned(),
         custom: false,
+        titled: false,
         cwd: String::new(),
     }
 }
@@ -66,7 +67,25 @@ fn only_a_name_the_user_gave_is_written() {
         edits(&base, &local),
         [Edit::RenameWorkspace {
             id: "a".into(),
-            label: "named".into()
+            label: "named".into(),
+            titled: false,
+        }]
+    );
+}
+
+#[test]
+fn who_gave_a_name_is_written_even_when_the_name_stays() {
+    let mut base = view(&["a"], Vec::new());
+    base.workspaces[0].custom = true;
+    base.workspaces[0].titled = true;
+    let mut local = base.clone();
+    local.workspaces[0].titled = false;
+    assert_eq!(
+        edits(&base, &local),
+        [Edit::RenameWorkspace {
+            id: "a".into(),
+            label: "a".into(),
+            titled: false,
         }]
     );
 }

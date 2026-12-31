@@ -396,6 +396,17 @@ impl Thread {
         Some((joining, built))
     }
 
+    pub(super) fn waiting_for_withdrawal(&self) -> bool {
+        self.stop_requested.is_some() || (self.withdrawals.pending && !self.withdrawal_sent)
+    }
+
+    pub(super) fn reset_withdrawals(&mut self) {
+        self.stop_requested = None;
+        self.withdrawals = Withdrawals::default();
+        self.withdrawal_sent = false;
+        self.first_unheard = None;
+    }
+
     /// Capture the live prompt at Stop, before a late provider update can
     /// change the transcript. Live entries already have stable thread ids.
     pub(super) fn request_stop(&mut self, turn: Option<i64>, entries: &[Entry]) {

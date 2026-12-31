@@ -78,6 +78,11 @@ impl Chat {
         lock(&self.state).thread.as_ref().map(|t| t.id)
     }
 
+    /// The title its agent last gave the space it runs in.
+    pub(crate) fn space_title(&self) -> Option<sheprd_chat_protocol::SpaceTitle> {
+        lock(&self.state).thread.as_ref()?.space_title.clone()
+    }
+
     /// Whether the chat known as `target` still waits for this one's report.
     /// A program that is gone sends none.
     pub(crate) fn reports_to(&self, target: &str) -> bool {

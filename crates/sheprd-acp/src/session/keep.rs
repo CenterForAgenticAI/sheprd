@@ -743,6 +743,18 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    pub(super) fn sync_withdrawals(&mut self) {
+        if let Some(thread) = &mut self.transcript.thread
+            && (thread.withdrawals.is_some()
+                || self.thread.withdrawals.pending
+                || self.thread.withdrawals.has_history())
+            && thread.withdrawals.as_ref() != Some(&self.thread.withdrawals)
+        {
+            thread.withdrawals = Some(self.thread.withdrawals.clone());
+            self.thread_changed();
+        }
+    }
+
     /// The thread's segments changed: clients and the record hear of it.
     pub(super) fn thread_changed(&mut self) {
         let Some(thread) = self.transcript.thread.clone() else {

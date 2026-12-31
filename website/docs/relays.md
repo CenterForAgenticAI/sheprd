@@ -13,9 +13,9 @@ Phones also keep reaching your computer [directly or over Tailscale](remote-cont
 
 ## Sheprd's relays and yours
 
-Sheprd runs its own relays, listed at [sheprd.org/relays.json](https://sheprd.org/relays.json): San Francisco and Amsterdam. The first time you pair a device, Sheprd asks **Enable relays?** before showing the code. **Enable relays** adds Sheprd's relays to your settings; **Only this network** keeps devices to your network and Tailscale. Your answer is saved, so you are asked once; change it any time in **Settings > Remote control > Relays**.
+Sheprd runs its own relays, listed at [sheprd.org/relays.json](https://sheprd.org/relays.json): San Francisco and Amsterdam. When you start pairing from the desktop, Sheprd adds its public relays if you haven’t configured relays yet. To use only your network and Tailscale from the start, set `relays = []` under `[remote]` before pairing. Sheprd keeps an empty list or any custom list you’ve saved. Change it any time in **Settings > Remote control > Relays**.
 
-Even with relays enabled, your computer connects to them only while a paired phone, or another Sheprd, can reach it through them. Until then each one shows **Standing by** in Settings, and nothing leaves your computer for it. Sheprd also shares them with the SSH and cloud machines it connects to, so a phone paired with those reaches them from anywhere too, even while your computer sleeps.
+Your computer connects to relays only while a pairing link is active or a paired device can reach it through them. Until then each one shows **Standing by** in Settings, and nothing leaves your computer for it. Sheprd also shares them with the SSH and cloud machines it connects to, so a phone paired with those reaches them from anywhere too, even while your computer sleeps.
 
 To use your own relays instead, run one: one small instance serves all your computers and phones, and you can run as many as you like, in different regions. Adding yours keeps any relay already in the list, Sheprd's included: to use only your own, also choose **Remove** on Sheprd's relays in **Settings > Remote control > Relays**, and they are no longer contacted. To use no relay at all, remove every relay in Settings, or set `relays = []` under `[remote]`.
 

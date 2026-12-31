@@ -153,6 +153,8 @@ pub(crate) enum Preference {
     /// `[sound] volume`, in percent.
     SoundVolume(u8),
     StatusBar(status_bar::Edit),
+    /// Enable remote control and supply the default relays only if unset.
+    PairDevice,
     /// One `[remote]` key.
     Remote(remote::Edit),
     /// `[usage] inline`: whether the sidebar draws the daemon's configured rows.
@@ -645,6 +647,21 @@ impl Config {
                 Preference::StatusBar(edit) => {
                     let (key, value) = edit.entry();
                     (Some("status_bar"), key, Some(value))
+                }
+                Preference::PairDevice => {
+                    // One write prevents a second service restart during pairing.
+                    // Check the locked file in case Settings just saved a choice.
+                    let remote = document
+                        .entry("remote")
+                        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+                        .as_table_like_mut()
+                        .ok_or(crate::herdr_settings::Error::Table("remote"))?;
+                    if !remote.contains_key("relays") {
+                        let (key, value) = remote::Edit::Relays(remote::sheprd_relays()).entry()?;
+                        remote.insert(key, toml_edit::Item::Value(value));
+                    }
+                    let (key, value) = remote::Edit::Enabled(true).entry()?;
+                    (Some("remote"), key, Some(value))
                 }
                 Preference::Remote(edit) => {
                     let (key, value) = edit.entry()?;
