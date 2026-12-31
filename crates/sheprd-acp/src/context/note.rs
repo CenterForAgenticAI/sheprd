@@ -164,6 +164,27 @@ pub(super) fn wrap(
     format!("{tag} sum=\"{:016x}\">\n{body}{CLOSE}", checksum(body))
 }
 
+/// A stopped provider session can still remember the request. Keep the
+/// withdrawal in the same checksummed note as the device and role.
+pub(crate) fn after_stop(note: Option<&str>) -> String {
+    const WITHDRAWAL: &str = "The person cancelled the request in the last stopped turn. \
+        Unless they explicitly resume it, do not continue it or mention it in later commit messages. \
+        Follow any replacement only as written. Before committing, review staged, unstaged and \
+        untracked files and exclude changes made solely for the cancelled request. Preserve all \
+        other work. If you cannot separate the changes safely, ask before committing.\n";
+    let Some(note) = note else {
+        return wrap(None, None, false, WITHDRAWAL);
+    };
+    let (tag, body) = note.split_once(">\n").unwrap_or_default();
+    let body = body.trim_end_matches(CLOSE);
+    wrap(
+        place_of(note),
+        guest_of(note).as_ref(),
+        tag.contains(sheprd_chat_protocol::SPOKEN_TAG),
+        &format!("{body}\n{WITHDRAWAL}"),
+    )
+}
+
 /// The instructions block for `instructions`, already [`escape`]d.
 pub(super) fn instructions(instructions: &str) -> String {
     format!("{INSTRUCTIONS}{instructions}{INSTRUCTIONS_END}\n")

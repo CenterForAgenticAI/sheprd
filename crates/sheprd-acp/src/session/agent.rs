@@ -832,7 +832,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit_all(ended);
         // A turn the agent rejected may not have read the handoff it
         // carried, so the next prompt carries it again.
-        let arrived = self.thread.turn_ended(end);
+        let arrived = self.thread.turn_ended(id, end);
         if let Some(error) = error {
             if needs_auth {
                 self.offer_agent_auth(error.clone());

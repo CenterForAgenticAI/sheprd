@@ -218,11 +218,22 @@ struct Composer: View {
                 CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            // Typing hides them, except the ones left to add to a draft made of them.
-            if !chrome.typing || !draft.isEmpty, let nextStep, case let suggestions = remaining(nextStep), !suggestions.isEmpty {
+            // Keep the stopped prompt within reach even if the keyboard stayed up.
+            if let nextStep, !chrome.typing || !draft.isEmpty || nextStep.stoppedPrompt != nil,
+               case let suggestions = remaining(nextStep), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
                     adding: !draft.isEmpty, runs: transcript.runsCommands,
+                    editPrompt: nextStep.stoppedPrompt.map { text in
+                        {
+                            guard draft.isEmpty, self.nextStep == nextStep else { return }
+                            dismissNext(nextStep)
+                            nextDraft = nil
+                            draft = text
+                            insertion = text.utf16.count
+                            focused = true
+                        }
+                    },
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { dismissNext(nextStep) }

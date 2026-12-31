@@ -544,6 +544,7 @@ internal fun ControlsPage() {
     }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
+        NextStepPill(org.sheprd.model.NextStep.CONTINUING, onSend = {}, onEdit = {}, onDismiss = {}, onEditPrompt = {})
         NextStepPill("Run the tests", onSend = {}, onEdit = {}, onDismiss = {}, command = "just test", runs = true)
         NextStepSuggestions(
             listOf(

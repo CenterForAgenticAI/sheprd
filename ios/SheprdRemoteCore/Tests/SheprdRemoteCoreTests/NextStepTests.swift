@@ -219,12 +219,28 @@ import Testing
         let stopped = finished([asked, answered, turn(3, .cancelled)])
         // Alone, ahead of the reply's and the computer's suggestions.
         let live = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: nil)], passed: false)
-        #expect(NextStep.offer(in: stopped, live: live) == NextStep.Offer(entry: 3, texts: ["Continue where you left off"]))
+        #expect(NextStep.offer(in: stopped, live: live) == NextStep.Offer(entry: 3, texts: ["Continue where you left off"], stoppedPrompt: "Fix it"))
         #expect(NextStep.offer(in: stopped, dismissed: 3, live: live) == nil)
+        var held = stopped
+        held.queued = [Queued(text: "Later", held: true)]
+        #expect(NextStep.offer(in: held)?.stoppedPrompt == "Fix it")
+        held.queued.append(Queued(text: "Pending"))
+        #expect(NextStep.offer(in: held) == nil)
         // Stopped before any reply, and prompted since.
         #expect(NextStep.offer(in: finished([asked, turn(3, .cancelled)]))?.entry == 3)
         #expect(NextStep.offer(in: finished([asked, turn(3, .cancelled), Entry(id: 4, kind: .user(text: "Go", files: 0))])) == nil)
         #expect(NextStep.offer(in: finished([asked, answered, turn(3, .done)]))?.entry == 2)
+    }
+
+    @Test func stoppedPromptRecallsOnlyThisTurnsWords() {
+        func edit(_ latest: Entry) -> String? {
+            NextStep.offer(in: finished([asked, latest, turn(3, .cancelled)]))?.stoppedPrompt
+        }
+        #expect(edit(Entry(id: 2, kind: .user(text: "Fix 🦀\nthen test\n📎 test.png", files: 1))) == "Fix 🦀\nthen test")
+        #expect(edit(Entry(id: 2, kind: .user(text: "📎 test.png", files: .max))) == nil)
+        #expect(edit(Entry(id: 2, kind: .user(text: "Automatic update from Sheprd", files: 0))) == nil)
+        #expect(edit(Entry(id: 2, kind: .user(text: "Guest", files: 0), guest: Guest(name: "Sam", tool: "test"))) == nil)
+        #expect(edit(turn(2, .done)) == nil)
     }
 
     @Test func anAgentThatTookOverOffersToContinueUntilPrompted() throws {

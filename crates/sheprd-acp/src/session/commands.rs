@@ -1,6 +1,7 @@
 //! What clients ask for.
 
 mod queue;
+mod stop;
 
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
@@ -588,7 +589,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Starts a turn with `outgoing`, shown in the transcript.
-    pub(super) fn send_outgoing(&mut self, outgoing: Outgoing) {
+    pub(super) fn send_outgoing(&mut self, mut outgoing: Outgoing) {
         let Some(session) = self.acp_session.clone() else {
             self.refund_budget();
             self.context.unsent(outgoing.sent.as_deref());
@@ -597,6 +598,12 @@ impl<R: FnMut(Update)> Session<R> {
             }
             return;
         };
+        // A held prompt can have been prepared before Stop. Annotate it
+        // only here, when it actually starts a new turn.
+        let withdraw = self.thread.withdrawn && !self.runs_command(&outgoing.shown);
+        if withdraw {
+            outgoing.after_stop();
+        }
         let Outgoing {
             automated,
             blocks,
@@ -635,7 +642,8 @@ impl<R: FnMut(Update)> Session<R> {
             // Queueing starts the local record. Only the agent's response
             // can retire the durable copy of an incoming handoff.
             let handed_over = handoff.is_some();
-            self.thread.prompted(&shown, guest.as_ref(), handoff);
+            self.thread
+                .prompted(&shown, guest.as_ref(), handoff, withdraw);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
             if handed_over {
@@ -741,37 +749,6 @@ impl<R: FnMut(Update)> Session<R> {
             .get(&queued.id)
             .cloned()
             .or_else(|| queued.guest.clone().map(Origin::guest))
-    }
-
-    fn cancel(&mut self, receipt: CommandId) -> Result<(), Rejection> {
-        let waiting = self.transcript.queued.iter().any(|queued| !queued.held);
-        if self.turn.is_none() && !waiting {
-            return Err(Rejection::NotWorking);
-        }
-        // A storage fault must never prevent an emergency stop.
-        let saved = self.save_hold(Some(receipt));
-        self.stop_turn()?;
-        saved
-    }
-
-    /// Ends the running turn, declining what it asked.
-    pub(super) fn stop_turn(&mut self) -> Result<(), Rejection> {
-        self.inbox.stopping = self.turn.is_some();
-        self.resolve_all();
-        self.watchdog.clear();
-        if self.cancel_network_wait() {
-            return Ok(());
-        }
-        if self.turn.is_some()
-            && let Some(session) = self.acp_session.clone()
-            && let Err(error) = self
-                .outbox
-                .notify("session/cancel", &wire::CancelNotification::new(session))
-        {
-            self.fail(&error.to_string());
-            return Err(Rejection::AgentUnavailable);
-        }
-        Ok(())
     }
 
     /// Asks the bridge to end an activity. It reports how it ended like any

@@ -827,9 +827,10 @@ fun ChatScreen(
                         }
                     }
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
-                    // Typing hides them, except the ones left to add to a draft made of them.
-                    val nextCard = nextStep?.takeIf { !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null) }
-                        ?.let { NextCard(it, nextSuggestions, adding != null) }
+                    // A stop can leave the keyboard open. Keep Edit prompt reachable.
+                    val nextCard = nextStep?.takeIf {
+                        !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null || it.stoppedPrompt != null)
+                    }?.let { NextCard(it, nextSuggestions, adding != null) }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
                         NextStepSuggestions(
@@ -848,6 +849,17 @@ fun ChatScreen(
                                 draft = combined.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
+                            },
+                            onEditPrompt = shownNext.stoppedPrompt?.takeIf { draft.isEmpty() }?.let { text ->
+                                {
+                                    if (!sending && draft.isEmpty() && shownNext == nextStep && textOnly && !dictation.active) {
+                                        dismissNext(shownNext.entry)
+                                        nextDraft = null
+                                        draft = text
+                                        composerFocus.requestFocus()
+                                        keyboard?.show()
+                                    }
+                                }
                             },
                             onDismiss = { dismissNext(shownNext.entry) },
                             modifier = Modifier.padding(bottom = 8.dp),

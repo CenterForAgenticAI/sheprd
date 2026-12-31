@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +72,7 @@ internal fun NextStepSuggestions(
     modifier: Modifier = Modifier,
     adding: Boolean = false,
     runs: Boolean = false,
+    onEditPrompt: (() -> Unit)? = null,
 ) {
     if (suggestions.isEmpty()) return
     if (!adding && suggestions.size == 1) {
@@ -82,6 +85,7 @@ internal fun NextStepSuggestions(
             modifier = modifier,
             command = step.run,
             runs = runs,
+            onEditPrompt = onEditPrompt,
         )
         return
     }
@@ -181,42 +185,63 @@ internal fun NextStepPill(
     modifier: Modifier = Modifier,
     command: String? = null,
     runs: Boolean = false,
+    onEditPrompt: (() -> Unit)? = null,
 ) {
     val label = suggestionDescription(text, command, runs)
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(Tokens.Radius.xl)
+    // After Stop only Continue may send. Keep its hit area separate from Edit and ×.
+    val send = Modifier.combinedClickable(
+        onClickLabel = suggestionAction(command, runs),
+        onLongClickLabel = "Add to draft",
+        onLongClick = onEdit,
+        onClick = onSend,
+    ).semantics { contentDescription = label }
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .combinedClickable(
-                onClickLabel = suggestionAction(command, runs),
-                onLongClickLabel = "Add to draft",
-                onLongClick = onEdit,
-                onClick = onSend,
-            )
-            .semantics { contentDescription = label },
+        modifier = modifier.fillMaxWidth().clip(shape).then(if (onEditPrompt == null) send else Modifier),
     ) {
         Row(
-            modifier = Modifier.padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(
+                start = if (onEditPrompt == null) 18.dp else Tokens.Space.s,
+                end = Tokens.Space.s, top = Tokens.Space.s, bottom = Tokens.Space.s,
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
         ) {
-            Column(modifier = Modifier.weight(1f).clearAndSetSemantics {}) {
-                Text(
-                    "Next",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
-                )
-                SuggestionText(text)
+            if (onEditPrompt != null) {
+                TextButton(onClick = onEditPrompt, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(Tokens.Icon.sm))
+                    Text("Edit prompt", modifier = Modifier.padding(start = Tokens.Space.s))
+                }
+                Row(
+                    modifier = Modifier.clip(shape).then(send).heightIn(min = Tokens.Size.tapTargetAndroid)
+                        .padding(horizontal = Tokens.Space.m),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Continue", style = MaterialTheme.typography.labelLarge)
+                    Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(Tokens.Icon.sm))
+                }
+            } else {
+                Column(modifier = Modifier.weight(1f).clearAndSetSemantics {}) {
+                    Text(
+                        "Next",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+                    )
+                    SuggestionText(text)
+                }
             }
             IconButton(onClick = onDismiss) {
-                Icon(Icons.Default.Close, contentDescription = "Dismiss suggestion", modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = if (onEditPrompt == null) "Dismiss suggestion" else "Keep stopped",
+                    modifier = Modifier.size(Tokens.Icon.md),
+                )
             }
-            SendIcon(suggestionIcon(command, runs))
+            if (onEditPrompt == null) SendIcon(suggestionIcon(command, runs))
         }
     }
 }

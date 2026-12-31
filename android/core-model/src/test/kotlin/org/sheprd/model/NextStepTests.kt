@@ -267,12 +267,25 @@ class NextStepTests {
         val stopped = idle(asked, reply, turn(3, TurnEnd.CANCELLED))
         // Alone, ahead of the reply's and the computer's suggestions.
         val live = Recommendations(listOf(Recommendations.Hint("job", "Fix CI")), false)
-        assertEquals(NextStep(3, listOf("Continue where you left off")), NextStep.shown(stopped, true, live = live))
+        assertEquals(NextStep(3, listOf("Continue where you left off"), stoppedPrompt = "Fix"), NextStep.shown(stopped, true, live = live))
         assertNull(NextStep.shown(stopped, true, dismissedEntry = 3, live = live))
+        val held = stopped.copy(queued = listOf(Queued(id = "q", text = "Later", held = true)))
+        assertEquals("Fix", NextStep.shown(held, true)?.stoppedPrompt)
+        assertNull(NextStep.shown(held.copy(queued = held.queued + Queued("r", "Pending")), true))
         // Stopped before any reply, and prompted since.
         assertEquals(3L, NextStep.shown(idle(asked, turn(3, TurnEnd.CANCELLED)), true)?.entry)
         assertNull(NextStep.shown(idle(asked, turn(3, TurnEnd.CANCELLED), user(4, "Go")), true))
         assertEquals(2L, NextStep.shown(idle(asked, reply, turn(3, TurnEnd.DONE)), true)?.entry)
+    }
+
+    @Test
+    fun stoppedPromptRecallsOnlyThisTurnsWords() {
+        fun edit(latest: Entry) = NextStep.shown(idle(user(1, "Earlier"), latest, turn(3, TurnEnd.CANCELLED)), true)?.stoppedPrompt
+        assertEquals("Fix 🦀\nthen test", edit(Entry(2, EntryKind.User("Fix 🦀\nthen test\n📎 test.png", files = 1))))
+        assertNull(edit(Entry(2, EntryKind.User("📎 test.png", files = Int.MAX_VALUE))))
+        assertNull(edit(user(2, "Automatic update from Sheprd")))
+        assertNull(edit(Entry(2, EntryKind.User("Guest", guest = Guest("Sam", "test")))))
+        assertNull(edit(turn(2, TurnEnd.DONE)))
     }
 
     @Test

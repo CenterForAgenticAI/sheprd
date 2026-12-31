@@ -1,14 +1,14 @@
 //! The agent's suggested next messages (`::next`) as chips above the
 //! composer: a click sends one, a hold or Alt-click starts a draft,
-//! subsequent clicks add to it, and ✕ puts them all away until the next reply. The
-//! one chip to continue with has no ✕: typing puts it away. A suggestion
+//! subsequent clicks add to it, and ✕ puts them all away until the next reply. After
+//! Stop the same row can return the original prompt to the composer. A suggestion
 //! naming a text shortcut shows its title and sends its text.
 
 mod hover;
 
 use crate::chat::{
     chats::{ChatPane, Menu},
-    next_steps::{Chip, Draft, Offer, current},
+    next_steps::{Chip, Draft, Offer, current, stopped},
     shortcuts::run::Ran,
     view::shortcuts::TEXT_SHORTCUT_ICON,
 };
@@ -323,10 +323,36 @@ impl SheprdWindow {
             .items_center()
             .gap(px(6.))
             .px(px(4.));
-        // Continuing sits alone over the send button, as the prompt it
-        // sends would; typing anything puts it away, so it needs no ✕.
         if continues {
-            return Some(row.justify_end().children(chips));
+            let row = row.justify_end();
+            if adding || stopped::prompt(chat.session.transcript(), entry).is_none() {
+                return Some(row.children(chips));
+            }
+            let edit_pane = pane_id.clone();
+            let edit = div()
+                .id("chat-next-edit-prompt")
+                .debug_selector(|| "chat-next-edit-prompt".into())
+                .role(Role::Button)
+                .aria_label(fl!("chat-next-edit-prompt"))
+                .text_size(small)
+                .text_color(rgb(theme.primary()))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(corners::CONTROL))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme.active)))
+                .active(|style| style.opacity(0.7))
+                .child(fl!("chat-next-edit-prompt"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.edit_stopped_prompt(&edit_pane, entry, window, cx);
+                }));
+            let dismiss = dismiss
+                .role(Role::Button)
+                .aria_label(fl!("chat-next-keep-stopped"))
+                .tooltip(self.chat_hint(fl!("chat-next-keep-stopped")));
+            return Some(row.child(edit).children(chips).child(dismiss));
         }
         Some(
             row.children(switch)
@@ -513,6 +539,30 @@ impl SheprdWindow {
         pane.next.draft = Some(draft);
         window.focus(&input.read(cx).focus.clone(), cx);
         cx.notify();
+    }
+
+    fn edit_stopped_prompt(
+        &mut self,
+        pane_id: &str,
+        entry: EntryId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.chats.pane(pane_id) else {
+            return;
+        };
+        let Some(shown) = self.shown_next_steps(chat, cx) else {
+            return;
+        };
+        if shown.adding || shown.offer.entry != entry {
+            return;
+        }
+        let Some(text) = stopped::prompt(chat.session.transcript(), entry) else {
+            return;
+        };
+        let text = text.to_owned();
+        self.dismiss_chat_next_steps(pane_id, entry, &shown.keys, cx);
+        self.edit_chat_next_step(pane_id, &text, window, cx);
     }
 
     /// Puts `text` in the composer and focuses it, to edit before sending.

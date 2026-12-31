@@ -34,6 +34,12 @@ struct Left {
 
 #[derive(Debug, Default)]
 pub(super) struct Thread {
+    /// Only an explicit Stop followed by a matching cancellation withdraws a request.
+    pub(super) stop_requested: Option<i64>,
+    /// The next ordinary prompt must tell the provider about the cancellation.
+    pub(super) withdrawn: bool,
+    /// A failed delivery must leave the withdrawal pending, just like a handoff.
+    withdrawal_sent: bool,
     /// The incoming move whose quoted context still needs an acknowledgement.
     arrival: Option<uuid::Uuid>,
     /// The agent that held the conversation before the current one.
@@ -69,6 +75,8 @@ pub(super) struct Thread {
 /// The part a program taking the chat over needs ([`super::handover`]).
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(super) struct Carried {
+    #[serde(default)]
+    withdrawn: bool,
     before: Option<Agent>,
     first_prompt: Option<String>,
     first_guest: Option<Guest>,
@@ -134,6 +142,7 @@ impl Thread {
     /// kept thread, which stays when the shown ones change.
     pub(super) fn carried(&self, saved: impl Fn(EntryId) -> EntryId) -> Carried {
         Carried {
+            withdrawn: self.withdrawn,
             before: self.before,
             first_prompt: self.first_prompt.clone(),
             first_guest: self.first_guest.clone(),
@@ -153,6 +162,7 @@ impl Thread {
     }
 
     pub(super) fn carry(&mut self, carried: Carried) {
+        self.withdrawn = carried.withdrawn;
         self.before = carried.before;
         self.first_prompt = carried.first_prompt;
         self.first_guest = carried.first_guest;
@@ -167,7 +177,14 @@ impl Thread {
     }
 
     /// A prompt carrying `handoff` went to the agent.
-    pub(super) fn prompted(&mut self, shown: &str, guest: Option<&Guest>, handoff: Option<String>) {
+    pub(super) fn prompted(
+        &mut self,
+        shown: &str,
+        guest: Option<&Guest>,
+        handoff: Option<String>,
+        withdrawal_sent: bool,
+    ) {
+        self.withdrawal_sent = withdrawal_sent;
         self.in_flight = handoff;
         if self.first_prompt.is_none() {
             self.first_prompt = Some(shown.to_owned());
@@ -318,7 +335,15 @@ impl Thread {
 
     /// Return the move to retire only for an answered prompt that carried
     /// its context. A slash command can finish without sending the quote.
-    pub(super) fn turn_ended(&mut self, end: TurnEnd) -> Option<uuid::Uuid> {
+    pub(super) fn turn_ended(&mut self, id: i64, end: TurnEnd) -> Option<uuid::Uuid> {
+        if std::mem::take(&mut self.withdrawal_sent)
+            && matches!(end, TurnEnd::Done | TurnEnd::Limit)
+        {
+            self.withdrawn = false;
+        }
+        if self.stop_requested.take() == Some(id) && end == TurnEnd::Cancelled {
+            self.withdrawn = true;
+        }
         let in_flight = self.in_flight.take();
         if end == TurnEnd::Failed
             || (self.arrival.is_some() && !matches!(end, TurnEnd::Done | TurnEnd::Limit))
