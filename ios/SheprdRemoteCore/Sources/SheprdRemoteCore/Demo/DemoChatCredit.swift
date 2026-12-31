@@ -27,6 +27,17 @@ extension DemoData {
                 runsOut: "1d 4h",
                 resetsIn: "3d 12h",
                 exhausted: false
+            ),
+            day: ChatCredit.Day(
+                total: "50%",
+                hours: [1, 0, 2, 1, 0, 0, 0, 0, 1, 3, 4, 2, 1, 2, 5, 8, 4, 1, 0, 1, 2, 3, 6, 3]
+                    .enumerated().map { index, used in
+                        ChatCredit.Day.Hour(
+                            start: 1_735_689_600_000 + Int64(index) * 3_600_000,
+                            used: Double(used),
+                            amount: "\(used)%"
+                        )
+                    }
             )
         )
     }

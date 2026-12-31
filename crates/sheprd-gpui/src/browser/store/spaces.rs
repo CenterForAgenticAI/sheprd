@@ -116,6 +116,7 @@ impl Store {
                 custom: workspace.custom,
                 id: workspace.id.clone(),
                 label: workspace.label.clone(),
+                titled: workspace.titled,
             })
             .collect();
         let tabs = self

@@ -34,7 +34,7 @@ final class HomeRowCell: UITableViewCell {
         let layer = CAShapeLayer()
         layer.actions = HomeRowCell.still
         layer.fillColor = nil
-        layer.lineWidth = 1.5
+        layer.lineWidth = 1
         layer.lineCap = .round
         return layer
     }()
@@ -147,11 +147,15 @@ final class HomeRowCell: UITableViewCell {
             rail.contents = nil
             rail.backgroundColor = nil
         }
-        connector.isHidden = face.nested == nil
+        connector.isHidden = face.nested == nil || content.folds != nil
         // Opaque, so lines that meet between rows show no darker dot.
         connector.strokeColor = UIColor.systemGray3.resolvedColor(with: traits).cgColor
-        disclosure.isHidden = face.nested != nil
-        disclosure.contents = style.chevronImage?.cgImage
+        disclosure.isHidden = face.nested != nil && content.folds == nil
+        if let expanded = face.nested?.expanded {
+            disclosure.contents = style.foldChevron(expanded: expanded)?.cgImage
+        } else {
+            disclosure.contents = style.chevronImage?.cgImage
+        }
         title.attributedText = text.title
         title.numberOfLines = face.nested == nil ? style.titleLines : 1
         labels.show(face.tags, in: contentView, style: style)
@@ -185,13 +189,15 @@ final class HomeRowCell: UITableViewCell {
 
     /// The footer status, and the button it asks for.
     private func showLine(_ line: ChatStatusLine?, style: HomeRowStyle, now: Date) {
-        glyph.isHidden = line == nil
-        status.isHidden = line == nil
+        let nested = content?.face.nested
+        glyph.isHidden = line == nil || nested?.expanded == true
+        status.isHidden = line == nil || (nested != nil && nested?.expanded == nil)
         if let line {
-            glyph.contents = style.art.statusGlyph(line.glyph, side: style.glyphSide, symbols: style.differentiateWithoutColor).cgImage
+            let side = nested == nil ? style.glyphSide : style.workerGlyphSide
+            glyph.contents = style.art.statusGlyph(line.glyph, side: side, symbols: nested != nil || style.differentiateWithoutColor).cgImage
             status.font = style.status
             status.textColor = line.tone.map { UIColor($0.ink) } ?? .secondaryLabel
-            status.text = line.text(at: now)
+            status.text = status.isHidden ? nil : line.text(at: now)
         }
         turn()
         showAction()
@@ -260,7 +266,7 @@ final class HomeRowCell: UITableViewCell {
     /// Moves the status line's time on, without laying anything out again.
     func tick(_ now: Date) {
         guard let line = content?.face.line else { return }
-        if line.clock != .none {
+        if !status.isHidden, line.clock != .none {
             let said = line.text(at: now)
             if status.text != said {
                 status.text = said
@@ -271,18 +277,17 @@ final class HomeRowCell: UITableViewCell {
         turn()
     }
 
-    /// Down from the caller and round to the title; and on down when another
-    /// line follows.
-    private static func elbow(in size: CGSize, continues: Bool) -> CGPath {
+    /// Join adjacent status marks, leaving a small gap around each mark.
+    private static func links(_ layout: HomeRowLayout, nested: HomeRowContent.Nested?) -> CGPath? {
+        guard let nested, nested.expanded == nil else { return nil }
         let path = CGMutablePath()
-        let radius = min(7, size.width), middle = size.height / 2
-        path.move(to: .zero)
-        path.addLine(to: CGPoint(x: 0, y: middle - radius))
-        path.addQuadCurve(to: CGPoint(x: radius, y: middle), control: CGPoint(x: 0, y: middle))
-        path.addLine(to: CGPoint(x: size.width, y: middle))
-        if continues {
-            path.move(to: CGPoint(x: 0, y: middle - radius))
-            path.addLine(to: CGPoint(x: 0, y: size.height))
+        if !nested.first {
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: 0, y: layout.glyph.minY - Tokens.Space.xxs))
+        }
+        if nested.continues {
+            path.move(to: CGPoint(x: 0, y: layout.glyph.maxY + Tokens.Space.xxs))
+            path.addLine(to: CGPoint(x: 0, y: layout.height))
         }
         return path
     }
@@ -310,11 +315,9 @@ final class HomeRowCell: UITableViewCell {
     /// The label reserves room for a longer time. Keep its orbit beside
     /// the actual digits, even when the duration changes units.
     private func alignGlyph() {
-        guard !status.isHidden else { return }
+        guard content?.face.nested == nil, !status.isHidden else { return }
         let width = min(status.bounds.width, ceil(status.intrinsicContentSize.width))
         glyph.position.x = status.frame.maxX - width - HomeRowStyle.glyphGap - glyph.bounds.width / 2
-        // A worker's title shares the line, so it takes the room left over.
-        if content?.face.nested != nil { title.frame.size.width = max(glyph.frame.minX - HomeRowStyle.chevronGap - title.frame.minX, 0) }
     }
 
     override func layoutSubviews() {
@@ -332,7 +335,7 @@ final class HomeRowCell: UITableViewCell {
         line.addLine(to: CGPoint(x: layout.rail.width / 2, y: layout.rail.height))
         dashes.path = line
         connector.frame = layout.connector
-        connector.path = Self.elbow(in: layout.connector.size, continues: content.face.nested?.continues == true)
+        connector.path = Self.links(layout, nested: content.face.nested)
         title.frame = layout.title
         glyph.frame = layout.glyph
         status.frame = layout.status
