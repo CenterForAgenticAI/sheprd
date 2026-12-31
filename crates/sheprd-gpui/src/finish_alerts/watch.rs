@@ -63,7 +63,7 @@ impl SheprdWindow {
     }
 
     /// The Herdr 1 daemon of the host at `index`, as last heard from.
-    fn herdr_1_place(&self, index: usize) -> Option<Place> {
+    pub(super) fn herdr_1_place(&self, index: usize) -> Option<Place> {
         Some(Place::Herdr1 {
             daemon: Daemon::of(self.endpoints.get(index)?),
             boot: self.live_at(index).snapshot.as_ref()?.boot_id.clone(),
@@ -378,7 +378,9 @@ impl SheprdWindow {
         let refused = match self.finish_alert_way(&alert, cx) {
             Way::Agent(agent) => {
                 self.open_listed_agent(endpoint, &agent, window, cx);
-                None
+                // The window stays where it is when it cannot switch device.
+                let arrived = self.endpoints[self.selected_endpoint].id == endpoint;
+                (!arrived).then(|| fl!("finish-alerts-away"))
             }
             Way::Workspace => {
                 let to = NavigationTarget::Workspace(alert.workspace.as_str());

@@ -271,6 +271,54 @@ fn open_keeps_an_alert_it_cannot_follow(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_keeps_an_alert_on_a_device_it_cannot_switch_to(cx: &mut TestAppContext) {
+    let (view, cx) = opened(cx);
+    let mut now = Instant::now();
+    let target = view.update(cx, |view, cx| {
+        let mut away = crate::endpoint::Endpoint::new(
+            "ssh:box".into(),
+            "box".into(),
+            sheprd_client::ConnectTarget::Ssh {
+                target: "me@box".into(),
+                session: "default".into(),
+            },
+            true,
+        );
+        away.never_connect();
+        away.live.snapshot = view.live.snapshot.clone();
+        away.live.status = ConnectionStatus::Connected;
+        view.endpoints.push(away);
+        let index = view.endpoints.len() - 1;
+        let target = Target {
+            place: view.herdr_1_place(index).unwrap(),
+            what: What::Agent("p0".into()),
+        };
+        assert_eq!(
+            view.set_finish_alert(target.clone(), true, cx),
+            Asked::Waits
+        );
+        for agent in
+            &mut Arc::make_mut(view.endpoints[index].live.snapshot.as_mut().unwrap()).agents
+        {
+            agent.agent_status = AgentStatus::Done;
+        }
+        target
+    });
+    look(&view, cx, &mut now);
+    assert_eq!(finished(cx), std::slice::from_ref(&target));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.last_mut().unwrap().enabled = false;
+            view.flash = None;
+            view.open_finish_alert(&target, window, cx);
+            assert!(view.flash.is_some(), "it says why");
+            assert_eq!(view.selected_endpoint, 0);
+        });
+    });
+    assert_eq!(finished(cx), [target]);
+}
+
+#[gpui::test]
 fn a_window_looks_a_few_times_a_second(cx: &mut TestAppContext) {
     let (view, cx) = opened(cx);
     view.update(cx, |view, cx| {
