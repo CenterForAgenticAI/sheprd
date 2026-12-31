@@ -13,25 +13,114 @@ pub(super) fn ufw(conf: &str, defaults: &str) -> bool {
         && value(defaults, "DEFAULT_INPUT_POLICY").is_none_or(|policy| policy != "accept")
 }
 
-/// Whether an nftables file drops input by default and no rule names `port`.
+/// Whether an nftables file drops input by default and nothing in it may let
+/// the local network reach `port`.
 pub(super) fn nftables(text: &str, port: u16) -> bool {
     let text = uncommented(text);
-    let drops = text.split("chain ").skip(1).any(|chain| {
-        // The hook and policy come before the chain's first rule.
-        let chain: Vec<_> = chain.split_whitespace().collect();
-        let has = |words: &[&str]| chain.windows(words.len()).any(|found| found == words);
-        has(&["hook", "input"]) && (has(&["policy", "drop;"]) || has(&["policy", "drop"]))
-    });
+    let mut drops = false;
+    for chain in text.split("chain ").skip(1) {
+        let Some((_, body)) = chain.split_once('{') else {
+            continue;
+        };
+        let rules: Vec<Vec<&str>> = statements(body)
+            .into_iter()
+            .map(|rule| {
+                rule.split(|c: char| c.is_whitespace() || matches!(c, '"' | ',' | '{' | '}'))
+                    .filter(|word| !word.is_empty())
+                    .collect()
+            })
+            .collect();
+        let has = |words: &[&str]| {
+            rules
+                .iter()
+                .any(|rule| rule.windows(words.len()).any(|found| found == words))
+        };
+        if !has(&["hook", "input"]) || !has(&["policy", "drop"]) {
+            continue;
+        }
+        drops = true;
+        if rules.iter().any(|rule| nftables_admits(rule)) {
+            return false;
+        }
+    }
     drops && !names(&text, port)
 }
 
-/// Whether an `iptables-save` file drops input by default and no rule names
-/// `port`.
+/// The statements of a chain's `body`, up to the brace that closes it. A set
+/// in braces may run over lines.
+fn statements(body: &str) -> Vec<&str> {
+    let (mut found, mut start, mut depth) = (Vec::new(), 0, 0_usize);
+    for (at, c) in body.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            '}' => {
+                found.push(&body[start..at]);
+                return found;
+            }
+            '\n' | ';' if depth == 0 => {
+                found.push(&body[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Whether a rule of an input chain may accept new TCP connections without
+/// naming their port here: for a whole network, through another chain, or
+/// for ports kept in a named set or a variable.
+fn nftables_admits(rule: &[&str]) -> bool {
+    let has = |word: &str| rule.contains(&word);
+    let after = |word: &str| {
+        let at = rule.iter().position(|found| *found == word)?;
+        rule.get(at + 1).copied()
+    };
+    if !["accept", "jump", "goto"].into_iter().any(has) {
+        return false;
+    }
+    if let Some(ports) = after("dport") {
+        return ports.starts_with(['@', '$']);
+    }
+    let loopback = [after("iif"), after("iifname")].contains(&Some("lo"));
+    let answers = has("ct") && has("established") && !has("new");
+    let other = !has("tcp")
+        && ["icmp", "icmpv6", "ipv6-icmp", "igmp", "udp"]
+            .into_iter()
+            .any(has);
+    !(loopback || answers || other)
+}
+
+/// Whether an `iptables-save` file drops input by default and nothing in it
+/// may let the local network reach `port`.
 pub(super) fn iptables(text: &str, port: u16) -> bool {
     let text = uncommented(text);
     text.lines()
         .any(|line| line.trim().starts_with(":INPUT DROP"))
+        && !text.lines().any(iptables_admits)
         && !names(&text, port)
+}
+
+/// Whether a rule may accept new TCP connections without naming their port:
+/// for a whole network, or through another chain.
+fn iptables_admits(line: &str) -> bool {
+    let words: Vec<_> = line.split_whitespace().collect();
+    let after = |flags: &[&str]| {
+        let at = words.iter().position(|word| flags.contains(word))?;
+        words.get(at + 1).copied()
+    };
+    if after(&["-A", "-I"]) != Some("INPUT") || after(&["--dport", "--dports"]).is_some() {
+        return false;
+    }
+    let refuses = match after(&["-j", "-g"]) {
+        None => true,
+        Some(target) => ["DROP", "REJECT", "LOG", "NFLOG"].contains(&target),
+    };
+    let answers = after(&["--ctstate", "--state"])
+        .is_some_and(|states| !states.split(',').any(|state| state == "NEW"));
+    let other = after(&["-p"]).is_some_and(|protocol| !["tcp", "6", "all"].contains(&protocol));
+    !(refuses || answers || other || after(&["-i"]) == Some("lo"))
 }
 
 fn uncommented(text: &str) -> String {
@@ -78,6 +167,7 @@ pub(super) fn macos_app_blocked(text: &str) -> bool {
 }
 
 /// One of Windows Firewall's profiles.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Profile {
     pub(super) name: &'static str,
     pub(super) enabled: bool,
@@ -106,6 +196,11 @@ pub(super) fn windows<'a>(
         };
         !profile.enabled || (!any(false) && (profile.allows || any(true)))
     })
+}
+
+/// Whether `rule` is one that decides connections to `program` on `port`.
+pub(super) fn windows_decides(rule: &str, program: &str, port: u16) -> bool {
+    WindowsRule::parse(rule, program, port).is_some()
 }
 
 struct WindowsRule<'a> {

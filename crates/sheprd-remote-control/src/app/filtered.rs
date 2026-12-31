@@ -73,6 +73,29 @@ impl Found {
     }
 }
 
+/// Something read again and again, and when it was first seen to differ: for
+/// rules that carry no time of change.
+#[derive(Default)]
+struct Watched<T>(Option<(T, Option<SystemTime>)>);
+
+impl<T: PartialEq> Watched<T> {
+    const fn new() -> Self {
+        Self(None)
+    }
+
+    /// Takes what was read at `now`, and says when it last changed, if it did
+    /// since the first look.
+    fn see(&mut self, read: T, now: SystemTime) -> Option<SystemTime> {
+        let changed = match &self.0 {
+            Some((last, changed)) if *last == read => *changed,
+            Some(_) => Some(now),
+            None => None,
+        };
+        self.0 = Some((read, changed));
+        changed
+    }
+}
+
 /// The firewall that keeps the local network from `config`'s port, served by
 /// `program`. `reached` is when a device last connected from there.
 pub fn check(
@@ -105,7 +128,7 @@ fn lan(bind: Bind) -> Option<String> {
                 Bind::All => true,
                 Bind::Address(address) => address.is_unspecified() || address == v4.ip,
             };
-            if !served || !v4.ip.is_private() || is_bridge(&interface.name) {
+            if !served || !v4.ip.is_private() || !is_lan(&interface.name) {
                 return None;
             }
             subnet(v4.ip, v4.netmask)
@@ -136,7 +159,7 @@ pub(crate) fn local_peer(peer: IpAddr) -> bool {
             };
             // IPv6 has rules of its own, so it proves nothing about IPv4.
             matches!(ip, IpAddr::V4(ip) if ip.is_private())
-                && !is_bridge(&interface.name)
+                && is_lan(&interface.name)
                 && same_network(peer, ip, mask)
         })
 }
@@ -155,6 +178,43 @@ pub(crate) fn same_network(peer: IpAddr, ip: IpAddr, mask: IpAddr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the interface `name` leads to a local network: not to containers
+/// and VMs, nor into a VPN, which firewalls let through by rules of its own.
+fn is_lan(name: &str) -> bool {
+    !is_bridge(name) && !is_vpn(name)
+}
+
+/// Whether the interface `name` is a VPN's. Linux says what kind each is,
+/// whatever its name; elsewhere the name has to do, and on Windows, where
+/// adapters are named freely, one may be missed.
+fn is_vpn(name: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let about = Path::new("/sys/class/net").join(name);
+        // Ethernet and Wi-Fi are type 1; so are tap devices, which alone
+        // have `tun_flags`.
+        if let Ok(kind) = std::fs::read_to_string(about.join("type")) {
+            return kind.trim() != "1" || about.join("tun_flags").exists();
+        }
+    }
+    named_vpn(name)
+}
+
+fn named_vpn(name: &str) -> bool {
+    [
+        "utun",
+        "tun",
+        "tap",
+        "wg",
+        "ppp",
+        "ipsec",
+        "tailscale",
+        "zt",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
 }
 
 /// Whether the interface `name` joins only this computer's containers or VMs.
@@ -287,9 +347,17 @@ mod platform {
 
 #[cfg(windows)]
 mod platform {
-    use super::{Filter, Found, rules};
-    use std::path::Path;
+    use super::{Filter, Found, Watched, rules};
+    use std::{
+        path::Path,
+        sync::{Mutex, PoisonError},
+        time::SystemTime,
+    };
     use windows_registry::LOCAL_MACHINE;
+
+    /// The rules that decide for the daemon. The registry's own time of change
+    /// moves with every other program's rules.
+    static SEEN: Mutex<Watched<(Vec<String>, [rules::Profile; 3])>> = Mutex::new(Watched::new());
 
     const POLICY: &str =
         r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
@@ -321,15 +389,23 @@ mod platform {
         let key = LOCAL_MACHINE
             .open(format!(r"{POLICY}\FirewallRules"))
             .ok()?;
-        let texts: Vec<String> = key
+        let program = program.to_string_lossy();
+        let mut texts: Vec<String> = key
             .values()
             .ok()?
             .filter_map(|(_, value)| String::try_from(value).ok())
+            .filter(|rule| rules::windows_decides(rule, &program, port))
             .collect();
-        let texts = texts.iter().map(String::as_str);
-        rules::windows(texts, &profiles, &program.to_string_lossy(), port).then_some(Found {
+        texts.sort_unstable();
+        let blocked = rules::windows(texts.iter().map(String::as_str), &profiles, &program, port);
+        // Seen while open too, so a block added later is known to be newer.
+        let changed = SEEN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .see((texts, profiles), SystemTime::now());
+        blocked.then_some(Found {
             filter: Filter::Windows,
-            changed: None,
+            changed,
             exact: false,
         })
     }
