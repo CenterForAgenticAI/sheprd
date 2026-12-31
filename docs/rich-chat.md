@@ -1589,13 +1589,16 @@ On desktop, iPhone, iPad and Android, **Stop** cancels the running turn.
 With the composer empty, choose **Edit prompt** to restore the last prompt’s
 text as a draft. Reattach any files you need and press
 **Send** when ready. Choose × to dismiss the choices and leave the turn
-cancelled. Queued follow-ups stay on hold.
+cancelled. You can dismiss an attachment-only turn or a guest’s request,
+but only your own text can become an editable draft. Queued follow-ups stay on hold.
 
 Once the agent confirms the stop, Sheprd tells it with the next ordinary
 prompt to leave the cancelled request and its edits out of future commits
-unless you explicitly resume it. If those edits overlap other work and the
-agent cannot separate them safely, it should ask before committing. The
-original turn stays in the transcript. Stop leaves files and Git’s staging
+unless you explicitly resume it. Sheprd marks withdrawn prompts when handing
+the conversation to another agent or moving it to another computer.
+If those edits overlap other work and the agent cannot separate them safely,
+it should ask before committing. The original turn stays in the transcript.
+Stop leaves files and Git’s staging
 area untouched, so review the diff before committing manually.
 
 **Continue where you left off** resumes the task. After an agent switch, that

@@ -557,12 +557,37 @@ mod window {
         });
     }
 
-    fn stopped() -> ServerMessage {
+    fn assert_no_prompt(stream: &mut Peer) {
+        stream
+            .reader
+            .set_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        loop {
+            match read_frame::<_, ClientMessage>(stream) {
+                Ok(Some(ClientMessage::Command {
+                    command: Command::Prompt { .. },
+                    ..
+                })) => panic!("unexpected prompt"),
+                Ok(Some(_)) => {}
+                Err(sheprd_chat_protocol::Error::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    return;
+                }
+                other => panic!("unexpected peer state: {other:?}"),
+            }
+        }
+    }
+
+    fn stopped(text: &str, files: usize) -> ServerMessage {
         let prompt = Entry {
             id: EntryId(1),
             kind: EntryKind::User {
-                text: "Fix 🦀\nthen test".into(),
-                files: 0,
+                text: text.into(),
+                files,
                 guest: None,
                 note: None,
             },
@@ -580,7 +605,7 @@ mod window {
     fn editing_a_stopped_prompt_focuses_an_unsent_draft(cx: &mut TestAppContext) {
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();
-        let _stream = attach_with(&view, &program, stopped(), cx);
+        let mut stream = attach_with(&view, &program, stopped("Fix 🦀\nthen test", 0), cx);
         poll(&view, &program, cx);
         let edit = cx.debug_bounds("chat-next-edit-prompt").unwrap().center();
         cx.simulate_click(edit, Modifiers::default());
@@ -595,13 +620,14 @@ mod window {
             );
             assert_eq!(pane.next.dismissed, Some(EntryId(2)));
         });
+        assert_no_prompt(&mut stream);
     }
 
     #[gpui::test]
     fn keeping_a_turn_stopped_dismisses_both_actions(cx: &mut TestAppContext) {
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();
-        let _stream = attach_with(&view, &program, stopped(), cx);
+        let mut stream = attach_with(&view, &program, stopped("Fix 🦀\nthen test", 0), cx);
         poll(&view, &program, cx);
         let dismiss = cx.debug_bounds("chat-next-dismiss").unwrap().center();
         cx.simulate_click(dismiss, Modifiers::default());
@@ -612,6 +638,21 @@ mod window {
             assert!(pane.composer.as_ref().unwrap().read(cx).text().is_empty());
             assert_eq!(pane.next.dismissed, Some(EntryId(2)));
         });
+        assert_no_prompt(&mut stream);
+    }
+
+    #[gpui::test]
+    fn an_attachment_only_stop_can_be_dismissed_without_sending(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let mut stream = attach_with(&view, &program, stopped("📎 image.png", 1), cx);
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-edit-prompt").is_none());
+        let dismiss = cx.debug_bounds("chat-next-dismiss").unwrap().center();
+        cx.simulate_click(dismiss, Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        assert_no_prompt(&mut stream);
     }
 
     #[gpui::test]

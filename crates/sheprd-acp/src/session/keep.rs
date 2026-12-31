@@ -320,6 +320,11 @@ impl Keep {
 /// progress metadata. Other entries have no source identity.
 fn same_entry(saved: &Entry, recovered: &Entry) -> bool {
     match (&saved.kind, &recovered.kind) {
+        // Provider logs can omit our private note. Keep the prompt's
+        // stable id, including its withdrawal, across message-only replay.
+        (EntryKind::User { .. }, EntryKind::User { note: None, .. }) => {
+            super::checkpoint::same_prompt(saved, recovered)
+        }
         (EntryKind::Tool(saved), EntryKind::Tool(recovered)) => saved.call_id == recovered.call_id,
         _ => saved.kind == recovered.kind,
     }
@@ -330,6 +335,12 @@ fn same_entry(saved: &Entry, recovered: &Entry) -> bool {
 fn merge_recovered(saved: &Entry, entry: &mut Entry) {
     use sheprd_chat_protocol::{ToolKind, ToolStatus};
     entry.id = saved.id;
+    if let (EntryKind::User { note: original, .. }, EntryKind::User { note, .. }) =
+        (&saved.kind, &mut entry.kind)
+    {
+        note.clone_from(original);
+        return;
+    }
     let (EntryKind::Tool(saved), EntryKind::Tool(recovered)) = (&saved.kind, &mut entry.kind)
     else {
         return;
@@ -687,6 +698,20 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    pub(super) fn restore_stopped_turn(&mut self) {
+        if self.thread.withdrawals.pending
+            && !self.thread.replaying()
+            && let Some(keep) = &self.keep
+            && let Some(summary) = super::checkpoint::matching_stop(
+                keep.recovery.iter().chain(keep.recovered.values()),
+                &self.transcript.entries,
+            )
+        {
+            let change = self.projector.turn(summary);
+            self.emit(change);
+        }
+    }
+
     /// The session continued or opened: entries from now on are new.
     pub(super) fn keep_opened(&mut self, session: &str) {
         self.save_creator(session);
@@ -698,6 +723,9 @@ impl<R: FnMut(Update)> Session<R> {
             keep.recovery.clear();
         }
         if let Some(thread) = &mut self.transcript.thread {
+            if self.thread.withdrawals.pending || self.thread.withdrawals.has_history() {
+                thread.withdrawals = Some(self.thread.withdrawals.clone());
+            }
             thread.opened(session);
             self.thread_changed();
         }

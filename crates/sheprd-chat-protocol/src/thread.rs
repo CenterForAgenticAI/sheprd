@@ -110,9 +110,71 @@ impl Segment {
     }
 }
 
+/// A confirmed Stop remains part of the conversation even after the
+/// current provider has received the one-shot withdrawal instruction.
+/// Only entry ids travel with a move, never the original prompt notes.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Withdrawals {
+    // Flattened in checkpoints and handovers to preserve the original
+    // one-shot flag written by earlier versions.
+    #[serde(default, rename = "withdrawn")]
+    pub pending: bool,
+    #[serde(
+        default,
+        rename = "withdrawn_prompts",
+        skip_serializing_if = "std::collections::BTreeSet::is_empty"
+    )]
+    prompts: std::collections::BTreeSet<EntryId>,
+}
+
+impl Withdrawals {
+    const LIMIT: usize = 64;
+
+    pub fn record(&mut self, prompt: Option<EntryId>) {
+        self.pending = true;
+        self.prompts.extend(prompt);
+        if self.prompts.len() > Self::LIMIT {
+            self.prompts.pop_first();
+        }
+    }
+
+    pub fn contains(&self, id: EntryId) -> bool {
+        self.prompts.contains(&id)
+    }
+
+    pub fn has_history(&self) -> bool {
+        !self.prompts.is_empty()
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.prompts.len() > Self::LIMIT {
+            return Err(Error::Size);
+        }
+        Ok(())
+    }
+
+    /// Remap only prompts present in the new history. An omitted prompt
+    /// must never match a future entry which happens to reuse its id.
+    pub fn remap(&self, ids: impl Iterator<Item = (EntryId, EntryId)>) -> Self {
+        if self.prompts.is_empty() {
+            return self.clone();
+        }
+        Self {
+            pending: self.pending,
+            prompts: ids
+                .filter_map(|(old, new)| self.contains(old).then_some(new))
+                .take(Self::LIMIT)
+                .collect(),
+        }
+    }
+}
+
 /// A thread as clients see it: its id, and where each agent began.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Thread {
+    /// Absent on older records, which kept only a local journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawals: Option<Withdrawals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<continuation::Parent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -130,6 +192,7 @@ impl Thread {
     pub fn new(id: ThreadId, agent: Agent) -> Self {
         Self {
             id,
+            withdrawals: None,
             parent: None,
             codex_points: Vec::new(),
             segments: vec![Segment::new(agent, None)],
@@ -183,6 +246,9 @@ impl Thread {
     /// Checks what a thread from elsewhere holds: at least one and at most
     /// [`MAX_SEGMENTS`] segments, plain session ids, and short model names.
     pub fn validate(&self) -> Result<(), Error> {
+        if let Some(state) = &self.withdrawals {
+            state.validate()?;
+        }
         if self.codex_points.len() > MAX_CODEX_POINTS {
             return Err(Error::Size);
         }

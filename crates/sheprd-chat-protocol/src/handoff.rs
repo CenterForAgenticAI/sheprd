@@ -59,7 +59,8 @@ pub struct Handoff {
 
 /// What the agent taking over can read beyond the handoff.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Reading {
+pub struct Reading<'a> {
+    pub withdrawals: Option<&'a crate::thread::Withdrawals>,
     /// It has the `thread_read` tool, which reads entries the handoff left
     /// out by their ids.
     pub tool: bool,
@@ -88,13 +89,27 @@ pub fn build_with(
     scope: Scope<'_>,
     others: &[Agent],
     budget: usize,
-    reading: Reading,
+    reading: Reading<'_>,
 ) -> Option<Handoff> {
     let mut ids: Vec<Option<EntryId>> = Vec::new();
+    let mut kinds = Vec::new();
     let mut lines: Vec<String> = entries
         .iter()
         .filter_map(|entry| {
-            let line = line(&entry.kind)?;
+            let mut line = line(&entry.kind)?;
+            kinds.push(match entry.kind {
+                EntryKind::User { .. }
+                    if reading
+                        .withdrawals
+                        .is_some_and(|state| state.contains(entry.id)) =>
+                {
+                    line = cap(&format!("[withdrawn by Stop] {line}"));
+                    Kind::Withdrawn
+                }
+                EntryKind::User { .. } => Kind::Prompt,
+                EntryKind::Agent { .. } => Kind::Reply,
+                _ => Kind::Other,
+            });
             ids.push(Some(entry.id));
             Some(line)
         })
@@ -115,12 +130,13 @@ pub fn build_with(
         if !held {
             lines.insert(0, cap(&pinned));
             ids.insert(0, None);
+            kinds.insert(0, Kind::Prompt);
         }
     }
     if lines.is_empty() {
         return None;
     }
-    let chosen = choose(&lines, &kinds(entries, lines.len()), scope, budget);
+    let chosen = choose(&lines, &kinds, scope, budget);
     let kept = chosen.iter().filter(|chosen| **chosen).count();
     let omitted = lines.len() - kept;
 
@@ -180,27 +196,10 @@ impl Gap {
     }
 }
 
-/// What each line quotes, aligned with the lines: a pinned first prompt
-/// added ahead of the entries counts as a prompt.
-fn kinds(entries: &[Entry], lines: usize) -> Vec<Kind> {
-    let mut kinds: Vec<Kind> = entries
-        .iter()
-        .filter(|entry| line(&entry.kind).is_some())
-        .map(|entry| match entry.kind {
-            EntryKind::User { .. } => Kind::Prompt,
-            EntryKind::Agent { .. } => Kind::Reply,
-            _ => Kind::Other,
-        })
-        .collect();
-    while kinds.len() < lines {
-        kinds.insert(0, Kind::Prompt);
-    }
-    kinds
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
     Prompt,
+    Withdrawn,
     Reply,
     Other,
 }
@@ -211,9 +210,17 @@ fn choose(lines: &[String], kinds: &[Kind], scope: Scope<'_>, budget: usize) -> 
     let mut chosen = vec![false; lines.len()];
     let mut always = Vec::new();
     if matches!(scope, Scope::Full { .. }) {
-        always.extend(kinds.iter().position(|kind| *kind == Kind::Prompt));
+        always.extend(
+            kinds
+                .iter()
+                .position(|kind| matches!(kind, Kind::Prompt | Kind::Withdrawn)),
+        );
     }
-    always.extend(kinds.iter().rposition(|kind| *kind == Kind::Prompt));
+    always.extend(
+        kinds
+            .iter()
+            .rposition(|kind| matches!(kind, Kind::Prompt | Kind::Withdrawn)),
+    );
     always.extend(kinds.iter().rposition(|kind| *kind == Kind::Reply));
     let mut used = 0;
     for at in always {
@@ -221,6 +228,15 @@ fn choose(lines: &[String], kinds: &[Kind], scope: Scope<'_>, budget: usize) -> 
             chosen[at] = true;
             used += quoted_len(&lines[at]);
         }
+    }
+    // Keep the most recent withdrawal visible even if a long run of
+    // tools would otherwise push it out of the quote.
+    if let Some(at) = kinds.iter().rposition(|kind| *kind == Kind::Withdrawn)
+        && !chosen[at]
+        && used + quoted_len(&lines[at]) <= budget
+    {
+        chosen[at] = true;
+        used += quoted_len(&lines[at]);
     }
     for at in (0..lines.len()).rev() {
         if chosen[at] {
@@ -257,7 +273,7 @@ fn header(
     scope: Scope<'_>,
     others: &[Agent],
     omitted: usize,
-    reading: Reading,
+    reading: Reading<'_>,
     boundary: &str,
 ) -> String {
     let names = names(others);
@@ -273,6 +289,9 @@ fn header(
              last took part is quoted below, oldest first."
         ),
     };
+    if reading.withdrawals.is_some_and(|state| state.has_history()) {
+        text.push_str(" Unless the person explicitly resumed a request marked [withdrawn by Stop], do not continue it, mention it in commit messages or commit changes made solely for it.");
+    }
     if omitted > 0 {
         let _ = write!(text, " {omitted} earlier entries are left out for length.");
         if reading.tool {

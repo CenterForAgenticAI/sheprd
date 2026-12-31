@@ -380,6 +380,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.open_history(&id.0, loaded);
         }
         if loaded && !waking {
+            self.restore_stopped_turn();
             if self.thread.replaying() {
                 self.context.resumed_agent();
             } else {
@@ -833,6 +834,15 @@ impl<R: FnMut(Update)> Session<R> {
         // A turn the agent rejected may not have read the handoff it
         // carried, so the next prompt carries it again.
         let arrived = self.thread.turn_ended(id, end);
+        if let Some(thread) = &mut self.transcript.thread
+            && (thread.withdrawals.is_some()
+                || self.thread.withdrawals.pending
+                || self.thread.withdrawals.has_history())
+            && thread.withdrawals.as_ref() != Some(&self.thread.withdrawals)
+        {
+            thread.withdrawals = Some(self.thread.withdrawals.clone());
+            self.thread_changed();
+        }
         if let Some(error) = error {
             if needs_auth {
                 self.offer_agent_auth(error.clone());

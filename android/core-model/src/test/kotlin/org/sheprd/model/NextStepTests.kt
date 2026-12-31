@@ -291,7 +291,11 @@ class NextStepTests {
         val ordinary = "Automatic update from Sheprd? Fix the parser"
         assertEquals(ordinary, edit(user(2, ordinary)))
         assertNull(edit(user(2, update)))
-        assertNull(edit(Entry(2, EntryKind.User("Guest", guest = Guest("Sam", "test")))))
+        val projected = SheprdJson.decodeFromString<Entry>(
+            """{"id":2,"kind":{"type":"user","text":"Bob via web: hello","guest":{"name":"Bob","tool":"web"}}}""",
+        )
+        assertNull(edit(projected))
+        assertEquals("Bob via web: hello", edit(user(2, "Bob via web: hello")))
         assertNull(edit(turn(2, TurnEnd.DONE)))
     }
 

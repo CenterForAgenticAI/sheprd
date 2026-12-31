@@ -11,7 +11,8 @@ impl<R: FnMut(Update)> Session<R> {
         // A storage fault must never prevent an emergency stop.
         let saved = self.save_hold(Some(receipt));
         // Send Now can interrupt the agent too, without withdrawing the task.
-        self.thread.stop_requested = self.turn;
+        self.thread
+            .request_stop(self.turn, &self.transcript.entries);
         self.stop_turn()?;
         saved
     }
@@ -41,17 +42,12 @@ impl Outgoing {
     /// Only inspect the app's own prefix. A person's text can look like
     /// a Sheprd note and must never be replaced.
     pub(super) fn after_stop(&mut self) {
-        let original = self.sent.as_deref().and_then(crate::context::split);
-        let note = crate::context::after_stop(original.map(|(note, _)| note));
+        let note = crate::context::after_stop(self.note.as_deref());
         let block = wire::ContentBlock::Text(wire::TextContent::new(&note));
-        if original.is_some() {
+        if self.note.replace(note).is_some() {
             self.blocks[0] = block;
         } else {
             self.blocks.insert(0, block);
         }
-        self.sent = Some(match &self.handoff {
-            Some(handoff) => format!("{note}\n\n{handoff}"),
-            None => note,
-        });
     }
 }

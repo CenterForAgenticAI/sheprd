@@ -479,7 +479,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.steering.retain(|id, outgoing| {
             let kept = keep(*id);
             if !kept {
-                context.unsent(outgoing.sent.as_deref());
+                context.unsent(outgoing.note.as_deref());
             }
             kept
         });
@@ -501,7 +501,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.show_prompt(
             &outgoing.shown,
             outgoing.files,
-            outgoing.sent,
+            outgoing.note,
             outgoing.images,
             outgoing.guest,
             outgoing.role,

@@ -2,7 +2,7 @@
 //! restore. The wire can only ask ACP to re-read this decision, never set it.
 use crate::{
     Entry, EntryId, EntryKind, Status, Transcript,
-    thread::{Error, ThreadId},
+    thread::{Error, ThreadId, Withdrawals},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,12 +26,16 @@ pub enum Fence {
     Receiving {
         job: Uuid,
         history: Vec<Entry>,
+        #[serde(default)]
+        withdrawals: Withdrawals,
     },
     /// Activated, but still waiting for the first local prompt. Retain
     /// quoted context across a restart until the provider accepts it.
     Arrived {
         job: Uuid,
         history: Vec<Entry>,
+        #[serde(default)]
+        withdrawals: Withdrawals,
     },
 }
 

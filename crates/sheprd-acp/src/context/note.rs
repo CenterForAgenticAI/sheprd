@@ -170,8 +170,8 @@ pub(crate) fn after_stop(note: Option<&str>) -> String {
     const WITHDRAWAL: &str = "The person cancelled the request in the last stopped turn. \
         Unless they explicitly resume it, do not continue it or mention it in later commit messages. \
         Follow any replacement only as written. Before committing, review staged, unstaged and \
-        untracked files and exclude changes made solely for the cancelled request. Preserve all \
-        other work. If you cannot separate the changes safely, ask before committing.\n";
+        untracked files and exclude changes made solely for the cancelled request unless the person \
+        explicitly resumes it. Preserve all other work. If you cannot separate the changes safely, ask before committing.\n";
     let Some(note) = note else {
         return wrap(None, None, false, WITHDRAWAL);
     };

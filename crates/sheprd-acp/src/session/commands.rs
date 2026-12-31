@@ -12,6 +12,12 @@ use sheprd_chat_protocol::{
 use crate::project::STOP_METHOD;
 use crate::session::{ConnId, Pending, Session, Update};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptKind {
+    Message,
+    ProviderCommand,
+}
+
 /// A prompt ready for the agent, and what the transcript shows of it.
 #[derive(Debug)]
 pub(super) struct Outgoing {
@@ -26,7 +32,8 @@ pub(super) struct Outgoing {
     pub(super) hook_text: String,
     pub(super) images: Vec<sheprd_chat_protocol::Image>,
     pub(super) role: super::role::PromptRole,
-    pub(super) sent: Option<String>,
+    kind: PromptKind,
+    pub(super) note: Option<String>,
     pub(super) shown: String,
 }
 
@@ -504,13 +511,6 @@ impl<R: FnMut(Update)> Session<R> {
             }
             blocks.push(block);
         }
-        // The transcript keeps what went ahead of the person's words apart
-        // from them, for a client to show when asked.
-        let sent = [note.as_deref(), handoff.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        let sent = (!sent.is_empty()).then(|| sent.join("\n\n"));
         if !text.trim().is_empty() {
             let text = match &guest {
                 Some(guest) => self.context.guest_words(guest, text),
@@ -555,7 +555,12 @@ impl<R: FnMut(Update)> Session<R> {
             handoff,
             hook_text: hook_parts.join("\n\n"),
             images,
-            sent,
+            kind: if command {
+                PromptKind::ProviderCommand
+            } else {
+                PromptKind::Message
+            },
+            note,
             shown,
         })
     }
@@ -592,7 +597,7 @@ impl<R: FnMut(Update)> Session<R> {
     pub(super) fn send_outgoing(&mut self, mut outgoing: Outgoing) {
         let Some(session) = self.acp_session.clone() else {
             self.refund_budget();
-            self.context.unsent(outgoing.sent.as_deref());
+            self.context.unsent(outgoing.note.as_deref());
             if let Some(handoff) = outgoing.handoff {
                 self.thread.restore_handoff(handoff);
             }
@@ -600,7 +605,7 @@ impl<R: FnMut(Update)> Session<R> {
         };
         // A held prompt can have been prepared before Stop. Annotate it
         // only here, when it actually starts a new turn.
-        let withdraw = self.thread.withdrawn && !self.runs_command(&outgoing.shown);
+        let withdraw = self.thread.withdrawals.pending && outgoing.kind == PromptKind::Message;
         if withdraw {
             outgoing.after_stop();
         }
@@ -613,7 +618,8 @@ impl<R: FnMut(Update)> Session<R> {
             hook_text: _,
             images,
             role,
-            sent,
+            kind,
+            note,
             shown,
         } = outgoing;
         // What an automation's turn left running tells an automation.
@@ -621,7 +627,10 @@ impl<R: FnMut(Update)> Session<R> {
             || (self.briefs.automated
                 && guest.is_none()
                 && sheprd_chat_protocol::Automatic::of(&shown).is_some());
-        let note = sent.clone();
+        let sent = match (&note, &handoff) {
+            (Some(note), Some(handoff)) => Some(format!("{note}\n\n{handoff}")),
+            _ => note.clone().or_else(|| handoff.clone()),
+        };
         self.show_prompt(&shown, files, sent, images, guest.clone(), role);
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
@@ -650,7 +659,7 @@ impl<R: FnMut(Update)> Session<R> {
                 self.keep_entries();
             }
             // A continuation must never turn guest input into an owner instruction.
-            let recoverable = guest.is_none() && !self.runs_command(&shown);
+            let recoverable = guest.is_none() && kind == PromptKind::Message;
             self.report_prompt(&shown, files, guest.is_some());
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();

@@ -351,3 +351,39 @@ fn a_returning_agent_hears_that_its_role_ended_while_it_was_away() {
     let (_, blocks) = sent_prompt(&mut h, &claude, "back");
     assert!(blocks.iter().any(|block| block.contains("ended your role")));
 }
+
+#[test]
+fn a_new_agent_learns_which_request_was_withdrawn_even_after_a_successful_turn() {
+    use sheprd_chat_protocol::Automatic;
+    let update = format!(
+        "{}\n\nacme/app#1 (https://github.com/acme/app/pull/1):\n- A check failed.",
+        Automatic::PullRequests.header()
+    );
+    assert_eq!(Automatic::of(&update), Some(Automatic::PullRequests));
+    for next in ["What time is it?", &update, "Resume the badge request"] {
+        let mut h = choosing();
+        let turn = prompt(&mut h, 1, "add a badge");
+        h.agent_says("I edited the toolbar");
+        h.command(1, Command::Cancel);
+        h.respond(turn, json!({"stopReason":"cancelled"}));
+        let turn = prompt(&mut h, 1, next);
+        h.respond(turn, json!({"stopReason":"end_turn"}));
+        set_agent(&mut h, Agent::Codex);
+        let (codex, open) = start(&mut h, 1, json!({}));
+        respond_as(
+            &mut h,
+            1,
+            open["id"].as_i64().unwrap(),
+            json!({"sessionId": "c1"}),
+        );
+        let (_, blocks) = sent_prompt(&mut h, &codex, "Commit");
+        let quote = blocks
+            .iter()
+            .find(|text| text.contains("<<<quote"))
+            .unwrap();
+        assert!(quote.contains("[withdrawn by Stop] User: add a badge"));
+        assert!(quote.contains("Unless the person explicitly resumed"));
+        assert!(quote.contains(&format!("| User: {}", next.replace('\n', "\n| "))));
+        assert_eq!(blocks.last().unwrap(), "Commit");
+    }
+}

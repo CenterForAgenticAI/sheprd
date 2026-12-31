@@ -325,8 +325,21 @@ impl SheprdWindow {
             .px(px(4.));
         if continues {
             let row = row.justify_end();
-            if adding || stopped::prompt(chat.session.transcript(), entry).is_none() {
+            let transcript = chat.session.transcript();
+            if adding
+                || !matches!(
+                    transcript.entry(entry).map(|e| &e.kind),
+                    Some(sheprd_chat_protocol::EntryKind::Turn(_))
+                )
+            {
                 return Some(row.children(chips));
+            }
+            let dismiss = dismiss
+                .role(Role::Button)
+                .aria_label(fl!("chat-next-keep-stopped"))
+                .tooltip(self.chat_hint(fl!("chat-next-keep-stopped")));
+            if stopped::prompt(transcript, entry).is_none() {
+                return Some(row.children(chips).child(dismiss));
             }
             let edit_pane = pane_id.clone();
             let edit = div()
@@ -348,10 +361,6 @@ impl SheprdWindow {
                     cx.stop_propagation();
                     this.edit_stopped_prompt(&edit_pane, entry, window, cx);
                 }));
-            let dismiss = dismiss
-                .role(Role::Button)
-                .aria_label(fl!("chat-next-keep-stopped"))
-                .tooltip(self.chat_hint(fl!("chat-next-keep-stopped")));
             return Some(row.child(edit).children(chips).child(dismiss));
         }
         Some(

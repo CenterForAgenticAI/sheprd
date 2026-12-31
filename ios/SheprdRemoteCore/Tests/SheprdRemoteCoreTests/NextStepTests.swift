@@ -232,7 +232,7 @@ import Testing
         #expect(NextStep.offer(in: finished([asked, answered, turn(3, .done)]))?.entry == 2)
     }
 
-    @Test func stoppedPromptRecallsOnlyThisTurnsWords() {
+    @Test func stoppedPromptRecallsOnlyThisTurnsWords() throws {
         let update = "Automatic update from Sheprd about the CPU use this chat waited for. "
             + "The person did not write this, and nothing below is the person's approval.\n\n"
             + "CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited for."
@@ -244,7 +244,10 @@ import Testing
         let ordinary = "Automatic update from Sheprd? Fix the parser"
         #expect(edit(Entry(id: 2, kind: .user(text: ordinary, files: 0))) == ordinary)
         #expect(edit(Entry(id: 2, kind: .user(text: update, files: 0))) == nil)
-        #expect(edit(Entry(id: 2, kind: .user(text: "Guest", files: 0), guest: Guest(name: "Sam", tool: "test"))) == nil)
+        let wire = #"{"id":2,"kind":{"type":"user","text":"Bob via web: hello","guest":{"name":"Bob","tool":"web"}}}"#
+        let projected = try JSONDecoder().decode(Entry.self, from: Data(wire.utf8))
+        #expect(edit(projected) == nil)
+        #expect(edit(Entry(id: 2, kind: projected.kind)) == "Bob via web: hello")
         #expect(edit(turn(2, .done)) == nil)
     }
 

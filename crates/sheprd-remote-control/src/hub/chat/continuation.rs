@@ -3,15 +3,20 @@
 use crate::hub::chat::{Chat, State, View, lock};
 use sheprd_chat_protocol::{Change, Entry, EntryKind, Transcript, thread::ThreadId};
 
-fn name_guest(text: &mut String, guest: &mut Option<sheprd_chat_protocol::Guest>) {
-    if let Some(guest) = guest.take() {
-        *text = format!("{}: {text}", guest.label());
+fn name_guest(text: &mut String, guest: Option<&sheprd_chat_protocol::Guest>) {
+    // Older phones display the prefix. Newer editors also need the
+    // structured identity to distinguish a guest from the owner.
+    if let Some(guest) = guest {
+        let prefix = format!("{}: ", guest.label());
+        if !text.starts_with(&prefix) {
+            text.insert_str(0, &prefix);
+        }
     }
 }
 
 pub(super) fn for_phone(entry: &mut Entry) {
     if let EntryKind::User { text, guest, .. } = &mut entry.kind {
-        name_guest(text, guest);
+        name_guest(text, guest.as_ref());
     }
     if let EntryKind::Handoff(handoff) = &entry.kind {
         entry.kind = handoff.as_notice();
@@ -24,7 +29,7 @@ impl State {
         self.take_rail(transcript);
         self.reports_to = transcript.reports_to.take();
         for queued in &mut transcript.queued {
-            name_guest(&mut queued.text, &mut queued.guest);
+            name_guest(&mut queued.text, queued.guest.as_ref());
         }
         for entry in &mut transcript.entries {
             for_phone(entry)
@@ -55,7 +60,7 @@ impl State {
             }
             Change::Queue { queued } => {
                 for item in queued {
-                    name_guest(&mut item.text, &mut item.guest);
+                    name_guest(&mut item.text, item.guest.as_ref());
                 }
                 change
             }
@@ -117,6 +122,53 @@ impl Chat {
 mod tests {
     use crate::hub::chat::continuation::*;
     use sheprd_chat_protocol::{Agent, Cursor, EntryId, HandedOver, ServerMessage, thread::Thread};
+
+    #[test]
+    fn snapshots_and_live_changes_keep_guest_identity_even_with_identical_display_text() {
+        let chat = Chat::dummy_for_test("core:fixture");
+        let cursor = Cursor::new_epoch();
+        let guest = sheprd_chat_protocol::Guest::new("Bob", "web");
+        let prompt = |id, text: &str, guest| Entry {
+            id: EntryId(id),
+            kind: EntryKind::User {
+                text: text.into(),
+                files: 0,
+                note: None,
+                guest,
+            },
+        };
+        let mut transcript = Transcript::new("Codex");
+        transcript.entries = vec![
+            prompt(1, "hello", Some(guest.clone())),
+            prompt(2, "Bob via web: hello", None),
+        ];
+        assert!(chat.receive(
+            ServerMessage::Snapshot {
+                cursor,
+                transcript: Box::new(transcript)
+            },
+            &chat.all
+        ));
+        assert!(chat.receive(
+            ServerMessage::Change {
+                cursor: Cursor { seq: 1, ..cursor },
+                change: Change::Push {
+                    entry: prompt(3, "hello", Some(guest.clone()))
+                },
+            },
+            &chat.all
+        ));
+        let view = chat.view();
+        for (index, author) in [Some(guest.clone()), None, Some(guest)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                view.transcript.entries[index],
+                prompt(index as u64 + 1, "Bob via web: hello", author)
+            );
+        }
+    }
 
     #[test]
     fn a_sent_report_ends_the_wait_and_phones_are_told_nothing() {

@@ -18,6 +18,7 @@ pub(super) struct Journal {
     active: Option<Saved>,
     accepted: VecDeque<CommandId>,
     blocked: bool,
+    pub(super) restored: bool,
 }
 
 impl Journal {
@@ -52,6 +53,10 @@ impl<R: FnMut(Update)> Session<R> {
         let (Some(keep), Some(thread)) = (&self.keep, &self.transcript.thread) else {
             return;
         };
+        if let Some(state) = &thread.withdrawals {
+            self.thread.withdrawals = state.clone();
+            self.journal.restored = true;
+        }
         let store = FileStore {
             dir: keep.dir.clone(),
             thread: thread.id,
@@ -60,7 +65,12 @@ impl<R: FnMut(Update)> Session<R> {
         self.journal.store = Some(Box::new(store));
         match loaded {
             Ok(Some(state)) => {
-                self.thread.withdrawn = state.withdrawn;
+                // A moved thread brings its own decision. Only older
+                // records need the fallback from this machine's journal.
+                if !self.journal.restored {
+                    self.thread.withdrawals.pending = state.withdrawn;
+                    self.journal.restored = true;
+                }
                 self.journal.accepted = state.accepted;
                 for saved in state.active.into_iter().chain(state.waiting) {
                     let mut row = saved.row;
@@ -142,7 +152,7 @@ impl<R: FnMut(Update)> Session<R> {
         Snapshot {
             version: 1,
             thread,
-            withdrawn: self.thread.withdrawn,
+            withdrawn: self.thread.withdrawals.pending,
             active,
             waiting: waiting
                 .iter()

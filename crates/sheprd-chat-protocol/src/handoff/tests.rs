@@ -287,6 +287,7 @@ fn long_conversation() -> Vec<Entry> {
 #[test]
 fn an_agent_with_thread_read_is_told_the_ids_left_out() {
     let reading = Reading {
+        withdrawals: None,
         tool: true,
         trimmed: 0,
     };
@@ -313,6 +314,7 @@ fn an_agent_without_the_tool_is_told_only_how_many_were_left_out() {
 #[test]
 fn trimmed_entries_are_counted_as_gone() {
     let reading = Reading {
+        withdrawals: None,
         tool: true,
         trimmed: 12,
     };
@@ -330,4 +332,25 @@ fn trimmed_entries_are_counted_as_gone() {
             .text
             .contains("12 older entries are no longer kept and cannot be read.")
     );
+}
+
+#[test]
+fn a_withdrawal_stays_with_its_prompt_when_the_middle_is_omitted() {
+    let mut state = crate::thread::Withdrawals::default();
+    state.record(Some(EntryId(2)));
+    state.pending = false;
+    let mut entries = long_conversation();
+    entries[1] = user(2, "Replace the logo");
+    let reading = Reading {
+        withdrawals: Some(&state),
+        ..Default::default()
+    };
+    let handoff = build_with(&entries, full(), &[Agent::Claude], 700, reading).unwrap();
+    assert!(handoff.omitted > 0);
+    assert!(
+        handoff
+            .text
+            .contains("| [withdrawn by Stop] User: Replace the logo")
+    );
+    assert!(handoff.text.contains("| User: And now?"));
 }
