@@ -217,7 +217,7 @@ struct Misses {
     fetches: Fetches,
     /// When a look last went through, or the first one began.
     read: i64,
-    /// The newest delivery in the log's counts: looks overlap.
+    /// The newest delivery in the log's last whole count: looks overlap.
     counted: i64,
     /// How often each delivery was asked for, and when last.
     tries: HashMap<String, (u32, i64)>,
@@ -629,7 +629,10 @@ impl Keeper {
             tally,
             mut went,
         } = self.lost(&hook.name, (slug, *id), look, (now, misses.counted), known);
-        misses.counted = tally.newest;
+        // A partial count is said again rather than leave out what it missed.
+        if tally.whole {
+            misses.counted = tally.newest;
+        }
         if let Some(said) = tally.said(now) {
             self.log.info(format!("webhooks: {}: {said}", hook.name));
         }

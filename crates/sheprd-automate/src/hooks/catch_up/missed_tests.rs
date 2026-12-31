@@ -22,7 +22,7 @@ fn keeper(dir: &Path, repos: &[&str]) -> Keeper {
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in\n  *attempts*)\n    args=\"$*\"\n    id=${{args%/attempts}}\n    id=${{id##*/}}\n    test ! -e \"{0}/refuse-$id\" || {{ cat \"{0}/refuse-$id\" >&2; exit 1; }}\n    exit 0 ;;\nesac\nargs=\"$*\"\nname=${{args#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
+            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in\n  *attempts*)\n    args=\"$*\"\n    id=${{args%/attempts}}\n    id=${{id##*/}}\n    test ! -e \"{0}/refuse-$id\" || {{ cat \"{0}/refuse-$id\" >&2; exit 1; }}\n    exit 0 ;;\n  *cursor=*) cat \"{0}/older.json\"; exit $? ;;\nesac\nargs=\"$*\"\nname=${{args#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
             dir.display()
         ),
     )
@@ -255,4 +255,31 @@ fn each_loss_is_logged_once_and_a_partial_count_says_so() {
         tally.said(NOW).unwrap(),
         "2 of 3 deliveries lost (503: 2) in 1 minutes; not all were read"
     );
+}
+
+#[test]
+fn a_loss_on_a_page_that_failed_is_counted_once_it_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeper = keeper(dir.path(), &["r"]);
+    let newer = serde_json::json!([sent(2, "newer", "check_run", NOW - 5, 503)]);
+    std::fs::write(
+        dir.path().join("r.json"),
+        format!(
+            "HTTP/2.0 200 OK\r\nLink: <https://api.github.com/x?cursor=v1_2>; rel=\"next\"\r\n\r\n{newer}"
+        ),
+    )
+    .unwrap();
+    let mut missed = Missed::default();
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW);
+    list(
+        dir.path(),
+        "older",
+        &[sent(1, "older", "check_run", NOW - 30, 502)],
+    );
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + 60);
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + 120);
+    let said = std::fs::read_to_string(keeper.paths.log()).unwrap();
+    assert!(said.contains("1 of 1 deliveries lost (503: 1) in 3 minutes; not all were read"));
+    assert!(said.contains("2 of 2 deliveries lost (502: 1, 503: 1) in 3 minutes"));
+    assert_eq!(said.matches("deliveries lost").count(), 2, "{said}");
 }
