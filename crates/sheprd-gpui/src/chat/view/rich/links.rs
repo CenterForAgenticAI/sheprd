@@ -94,13 +94,9 @@ impl Links {
             return;
         }
         if let Some(link) = crate::chat::screen_link::parse(destination) {
-            if let Some(host) = link.host {
+            if link.host.is_some() {
                 let _ = self.view.update(cx, |view, cx| {
-                    if let Some(id) = link.thread {
-                        view.open_chat_thread(id, &host, window, cx);
-                    } else {
-                        view.open_place(Some(&host), &link.target, window, cx);
-                    }
+                    view.open_scoped_link(link, window, cx);
                 });
             } else {
                 self.open_screen(&link.target, window, cx);

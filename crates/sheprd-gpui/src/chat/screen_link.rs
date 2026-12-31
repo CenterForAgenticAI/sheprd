@@ -21,7 +21,7 @@ pub(crate) const SCHEME: &str = "sheprd";
 pub(super) struct Link {
     pub(super) target: OwnedNavigationTarget,
     pub(super) host: Option<String>,
-    pub(super) thread: Option<ThreadId>,
+    thread: Option<ThreadId>,
 }
 
 pub(super) fn parse(destination: &str) -> Option<Link> {
@@ -146,33 +146,34 @@ impl SheprdWindow {
         Some((host.id.clone(), text))
     }
 
-    pub(in crate::chat) fn open_chat_thread(
+    pub(super) fn scoped_destination(&self, link: Link) -> Option<(String, OwnedNavigationTarget)> {
+        // The sender's "local" can be this window's "ssh:studio". A thread
+        // identifies the conversation across clients. Take both the host and
+        // the pane from its unique loaded match, never from the pasted URL.
+        if let Some(id) = link.thread {
+            let (index, pane) = self.chat_address(self.chats.by_thread(id)?)?;
+            return Some((
+                self.endpoints[index].id.clone(),
+                NavigationTarget::Pane(pane),
+            ));
+        }
+        Some((link.host?, link.target))
+    }
+
+    pub(super) fn open_scoped_link(
         &mut self,
-        id: ThreadId,
-        named: &str,
+        link: Link,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some((index, pane)) = self
-            .chats
-            .by_thread(id)
-            .and_then(|chat| self.chat_address(chat))
-            .filter(|(index, _)| {
-                // Phones name a computer by its fingerprint. Desktop links
-                // must agree with the owning endpoint in this window.
-                self.endpoints[*index].id == named
-                    || ((16..=64).contains(&named.len())
-                        && named.bytes().all(|b| b.is_ascii_hexdigit()))
-            })
-        else {
+        let Some((host, target)) = self.scoped_destination(link) else {
             self.show_flash(
                 crate::window::Flash::warning(crate::i18n::fl!("finder-link-gone")),
                 cx,
             );
             return;
         };
-        let host = self.endpoints[index].id.clone();
-        self.open_place(Some(&host), &NavigationTarget::Pane(pane), window, cx);
+        self.open_place(Some(&host), &target, window, cx);
     }
 }
 

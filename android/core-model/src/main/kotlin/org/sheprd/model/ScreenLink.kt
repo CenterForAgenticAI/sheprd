@@ -1,6 +1,7 @@
 package org.sheprd.model
 
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLDecoder
 
 /**
@@ -43,8 +44,16 @@ data class ScreenLink(
         const val MIN_PREFIX = 16
 
         /** The screen [url] names; null for any other link. */
-        fun parse(url: String): ScreenLink? {
-            val uri = try { URI(url) } catch (_: Exception) { return null }
+        fun parse(url: String): ScreenLink? = try {
+            parse(URI(url))
+        } catch (_: URISyntaxException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            // Reject the whole link if URLDecoder rejects a path or query escape.
+            null
+        }
+
+        private fun parse(uri: URI): ScreenLink? {
             if (uri.scheme?.lowercase() != "sheprd") return null
             // One path segment: the id, as written (Herdr's ids keep their case).
             val id = uri.rawPath.orEmpty().split('/').filter { it.isNotEmpty() }.singleOrNull()?.let(::decode)

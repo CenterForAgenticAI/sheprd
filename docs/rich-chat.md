@@ -315,10 +315,12 @@ issue in [Sheprd chat · Login timeout · Studio]?” with the pasted link.
 The clipboard holds a Markdown link with a title, computer name and
 host-scoped pane address. When the source reports its persistent thread ID,
 the link includes it too. That lets another device find the same conversation
-even when the two devices name the computer and pane differently. The
-destination needs a unique loaded match. A missing or ambiguous thread
-never falls back to another chat with the same pane ID. Older chats without
-a thread use the original client’s host and pane addressing.
+even when the two devices name the computer and pane differently. For
+example, a chat copied on Studio as `local` can open on a laptop that
+knows Studio as `ssh:studio`. The destination needs a unique loaded match.
+A missing or ambiguous thread never falls back to another chat with the
+same pane ID. Older chats without a thread use the original client’s host
+and pane addressing.
 
 Copying a link shares no transcript or access grant. The receiving agent
 can identify the chat and look up its host and session with

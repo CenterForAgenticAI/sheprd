@@ -1,6 +1,7 @@
 package org.sheprd.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,6 +33,20 @@ class ScreenLinkTests {
             "sheprd://chat?pane=p1", "sheprd://chat/a b", "sheprd://file/0123abcd-0123-4567-89ab-0123456789ab-app.apk",
         )) {
             assertNull(url, ScreenLink.parse(url))
+        }
+    }
+
+    @Test
+    fun malformedEscapesStayInertWhenRenderingAReply() {
+        for (url in listOf(
+            "sheprd://chat/p?thread=%zz",
+            "sheprd://chat/p?on=local&thread=%",
+            "sheprd://chat/p?on=local&on=%zz",
+            "sheprd://chat/p?%zz=local",
+            "sheprd://chat/p%2?on=local",
+        )) {
+            assertNull(url, ScreenLink.parse(url))
+            assertFalse(url, ReplyLink.opens(url))
         }
     }
 
