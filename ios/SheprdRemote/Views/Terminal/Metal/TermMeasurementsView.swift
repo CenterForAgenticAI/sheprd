@@ -90,7 +90,18 @@ enum TermMemoryTest {
         var text = 0, images = 0
         for entry in entries {
             switch entry.kind {
-            case let .image(_, image, _): images += image.data.utf8.count
+            case let .user(value, _), let .agent(value), let .thought(value):
+                text += value.utf8.count
+            case let .notice(notice):
+                text += notice.text.utf8.count + (notice.details?.utf8.count ?? 0)
+                for reply in notice.answers {
+                    text += reply.question.utf8.count + reply.answer.utf8.count
+                }
+            case let .turn(summary):
+                text += summary.patch?.utf8.count ?? 0
+            case let .image(_, image, caption):
+                text += caption?.utf8.count ?? 0
+                images += image.data.utf8.count
             case let .tool(tool):
                 for item in tool.content {
                     switch item {
@@ -100,7 +111,6 @@ enum TermMemoryTest {
                     case .terminal: break
                     }
                 }
-            default: text += entry.kind.text?.utf8.count ?? 0
             }
         }
         return (text, images)

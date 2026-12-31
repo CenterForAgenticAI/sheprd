@@ -92,6 +92,34 @@ final class TermSharedPaneTests: XCTestCase {
         XCTAssertEqual(counts.images, 12)
     }
 
+    func testMemoryTestCountsNoticeDetailsAndSavedReplies() throws {
+        let entries = try JSONDecoder().decode([Entry].self, from: Data("""
+        [
+          {"id":1,"kind":{"type":"notice","level":"info","text":"Saved","details":"résumé","answers":[
+            {"question":"Why?","answer":"速度"},
+            {"question":"When?","answer":"Now"}
+          ]}},
+          {"id":2,"kind":{"type":"notice","level":"info","text":"Done"}}
+        ]
+        """.utf8))
+        let counts = TermMemoryTest.payload(entries)
+        XCTAssertEqual(counts.text, "SavedrésuméWhy?速度When?NowDone".utf8.count)
+        XCTAssertEqual(counts.images, 0)
+    }
+
+    func testMemoryTestCountsTurnPatchesAndCaptionsAsText() throws {
+        let entries = try JSONDecoder().decode([Entry].self, from: Data("""
+        [
+          {"id":1,"kind":{"type":"turn","duration_ms":10,"end":"done","patch":"+line"}},
+          {"id":2,"kind":{"type":"turn","duration_ms":20,"end":"done"}},
+          {"id":3,"kind":{"type":"image","author":"agent","caption":"图","image":{"mime_type":"image/png","data":"YWJj"}}}
+        ]
+        """.utf8))
+        let counts = TermMemoryTest.payload(entries)
+        XCTAssertEqual(counts.text, "+line图".utf8.count)
+        XCTAssertEqual(counts.images, 4)
+    }
+
     func testTheRecorderCountsAndNamesNothing() async throws {
         let recorder = TermRecorder()
         let key = PaneKey(device: "SECRET-MAC", pane: "secret:pane")
