@@ -18,6 +18,7 @@ fn chats_are_offered_for_installed_agents_herdr_acp_runs() {
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Droid,
+        AgentKind::Omp,
     ]));
     // Droid has no ACP adapter, so it has a terminal tile and no chat tile.
     assert!(
@@ -27,7 +28,11 @@ fn chats_are_offered_for_installed_agents_herdr_acp_runs() {
     );
     assert_eq!(
         picker.offered_chats(),
-        [Landing::Chat(Agent::Claude), Landing::Chat(Agent::Codex)]
+        [
+            Landing::Chat(Agent::Claude),
+            Landing::Chat(Agent::Codex),
+            Landing::Chat(Agent::Omp)
+        ]
     );
 }
 

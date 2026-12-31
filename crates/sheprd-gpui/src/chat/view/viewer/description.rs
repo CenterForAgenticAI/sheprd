@@ -19,8 +19,9 @@ use gpui::{prelude::*, *};
 const AROUND: f32 = 18.;
 /// Space inside it, at the sides.
 const INSIDE: f32 = 24.;
-/// The widest sheet: past it, lines and pictures only grow harder to read.
-const MAX_WIDTH: f32 = 1_040.;
+/// The widest sheet, in ems of its text, which runs across all of it: past
+/// it, lines only grow harder to read.
+const MAX_WIDTH: f32 = 70.;
 /// Points an arrow key scrolls.
 const LINE: f32 = 48.;
 
@@ -125,8 +126,10 @@ impl SheprdWindow {
     ) -> AnyElement {
         let theme = &self.theme;
         let rail = self.chat_rail_beside(chat, bounds);
-        let room = (f32::from(bounds.size.width - rail) - 2. * AROUND).clamp(1., MAX_WIDTH);
+        let room = (f32::from(bounds.size.width - rail) - 2. * AROUND)
+            .clamp(1., self.chat_text_size() * MAX_WIDTH);
         let pull = self.rail_pull_request(&sheet.url);
+        let number = pull.as_deref().map(|pr| format!("#{}", pr.number));
         let title = pull.as_deref().map_or_else(
             || {
                 sheet
@@ -166,7 +169,20 @@ impl SheprdWindow {
                             .min_w_0()
                             .text_size(px(self.chat_text_size() * 1.35))
                             .font_weight(FontWeight::BOLD)
-                            .child(title),
+                            .child(match number {
+                                Some(number) => {
+                                    let from = title.len() + 1;
+                                    let text = format!("{title} {number}");
+                                    let quiet = HighlightStyle {
+                                        color: Some(rgb(theme.subtext()).into()),
+                                        font_weight: Some(FontWeight::NORMAL),
+                                        ..Default::default()
+                                    };
+                                    let range = from..text.len();
+                                    StyledText::new(text).with_highlights([(range, quiet)])
+                                }
+                                None => StyledText::new(title),
+                            }),
                     )
                     .child(
                         div()
@@ -183,7 +199,7 @@ impl SheprdWindow {
                             .on_click(close.clone()),
                     ),
             )
-            .children(self.render_description_facts(&sheet.url));
+            .children(self.render_description_facts(&sheet.url, false));
         let body = div()
             .id("chat-pr-sheet-body")
             .debug_selector(|| "chat-pr-sheet-body".into())

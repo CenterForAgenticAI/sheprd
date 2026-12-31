@@ -11,6 +11,7 @@ fn projects_daemon_spaces_terminals_and_chats() {
             id: "w1".to_owned(),
             label: "App".to_owned(),
             custom: true,
+            titled: false,
             cwd: "/repo/app".to_owned(),
         }))
         .unwrap();
@@ -178,6 +179,7 @@ fn terminal_chat_endpoint_projects_as_chat_and_moved_tab_survives_old_workspace_
                 id: id.to_owned(),
                 label: label.to_owned(),
                 custom: true,
+                titled: false,
                 cwd: cwd.to_owned(),
             }))
             .unwrap();

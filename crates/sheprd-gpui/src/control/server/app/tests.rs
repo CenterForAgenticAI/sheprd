@@ -125,3 +125,28 @@ mod open;
 mod ui_agent_group;
 mod ui_panel;
 mod ui_tour;
+
+#[gpui::test]
+fn run_pair_computer_opens_discovery_only_where_devices_can_be_added(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let request = || {
+        call(CommandOp::Run {
+            name: "pair_computer".into(),
+        })
+    };
+    let refused = cx.cx.update(|cx| command(request(), cx));
+    assert_eq!(code(&refused), Some(ErrorCode::Unsupported));
+    view.update(cx, |view, _| {
+        view.endpoints[0].connection.target = ConnectTarget::Session {
+            name: "default".into(),
+            development: false,
+        };
+    });
+    let opened = cx.cx.update(|cx| command(request(), cx));
+    assert_eq!(code(&opened), None);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.add_device_page(), Some(crate::menu::Page::AddNearby));
+    });
+}

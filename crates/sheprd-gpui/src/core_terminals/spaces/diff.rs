@@ -16,10 +16,12 @@ pub(crate) fn edits(base: &View, local: &View) -> Vec<Edit> {
             edits.push(Edit::KeepWorkspace(workspace.clone()));
             continue;
         };
-        if workspace.custom && (workspace.label != was.label || !was.custom) {
+        let named = (&workspace.label, workspace.custom, workspace.titled);
+        if workspace.custom && named != (&was.label, was.custom, was.titled) {
             edits.push(Edit::RenameWorkspace {
                 id: workspace.id.clone(),
                 label: workspace.label.clone(),
+                titled: workspace.titled,
             });
         }
         // Other clients read a workspace's checkout, branch, and pull

@@ -40,12 +40,9 @@
 //!             pin = "base64url SHA-256 of its QUIC certificate" }]
 //! ```
 //!
-//! Settings that do not set `relays` have not decided: the daemon listens
-//! on none, and Sheprd asks before pairing the next device whether to use
-//! its own relays ([`sheprd_relays`]), then writes the answer here, those
-//! relays with their pins or `relays = []`. Even then the daemon connects to
-//! a relay only while a paired device can dial in through it
-//! (`crate::relay`).
+//! With `relays` unset, the daemon listens on none. Desktop pairing saves
+//! [`sheprd_relays`] with their pins when unset and keeps any explicit list,
+//! including `relays = []`. Pairing opened by a command still asks first.
 //!
 //! Secrets and device keys never go here: the daemon keeps them in its own
 //! private state directory.
@@ -100,8 +97,8 @@ pub struct RemoteConfig {
     /// a setting each.
     pub push_relay: bool,
     /// Relays the daemon listens on, so paired phones reach this computer
-    /// from any network (`docs/relay-plan.md`); `None` until the user
-    /// decided, which listens on none ([`Self::relays`]).
+    /// from any network (`docs/relay-plan.md`). Unset until configured
+    /// explicitly or by pairing ([`Self::relays`]).
     pub relays: Option<Vec<Relay>>,
     /// Whether the web app is also served at a public HTTPS address under
     /// the first relay's web zone (`docs/web-share-plan.md`); off by default.
@@ -139,13 +136,12 @@ impl Default for RemoteConfig {
 }
 
 impl RemoteConfig {
-    /// The relays to listen on: none until the user decided.
+    /// The relays to listen on, empty until configured.
     pub fn relays(&self) -> &[Relay] {
         self.relays.as_deref().unwrap_or_default()
     }
 
-    /// Whether the user has not said yet whether to use relays, so Sheprd
-    /// asks before pairing a device.
+    /// Whether pairing may supply the default relays.
     pub fn relays_undecided(&self) -> bool {
         self.relays.is_none()
     }
@@ -202,9 +198,8 @@ const SHEPRD_RELAYS: [(&str, &str, &str); 2] = [
     ),
 ];
 
-/// Sheprd's own relays, each with its name and pin: what `[remote] relays`
-/// becomes when the user agrees to relays while pairing a device. They are
-/// open, so they need no token.
+/// Sheprd's public pairing defaults, each with its name and pin.
+/// They are open, so they need no token.
 pub fn sheprd_relays() -> Vec<Relay> {
     SHEPRD_RELAYS
         .iter()

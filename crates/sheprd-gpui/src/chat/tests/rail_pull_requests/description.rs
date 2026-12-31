@@ -203,3 +203,56 @@ fn the_pull_request_has_its_own_tab_which_expands(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds(section()).is_some());
     assert!(cx.debug_bounds("chat-rail-customize").is_some());
 }
+
+#[gpui::test]
+fn a_long_base_branch_leaves_room_for_the_head(cx: &mut TestAppContext) {
+    let (view, program, _stream, cx) = attached(cx);
+    cx.update(|_, cx| Descriptions::seed(OWN, BODY, cx));
+    view.update(cx, |view, cx| {
+        let mut pr = crate::pull_request::fixture().unwrap();
+        pr.url = OWN.into();
+        pr.number = 1400;
+        pr.base_ref_name = "release/a-base-branch-with-a-very-long-name-to-cut-short".into();
+        pr.head_ref_name = "feature/a-head-branch-with-a-long-name".into();
+        view.seed_chat_own_pull_request("w1:p1", pr);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    click("chat-rail-tab-pull-request", cx);
+    poll(&view, &program, cx);
+    let rail = cx.debug_bounds("chat-rail").unwrap();
+    let head = cx.debug_bounds("chat-pr-head-branch").unwrap();
+    assert!(head.size.width > gpui::px(20.), "{head:?}");
+    assert!(head.right() <= rail.right(), "{head:?} in {rail:?}");
+}
+
+#[gpui::test]
+fn a_description_link_to_a_file_or_screen_does_nothing(cx: &mut TestAppContext) {
+    let (view, program, _stream, cx) = attached(cx);
+    for (body, opened) in [
+        ("[aaaaaaaaaaaa](/etc/hosts)", None),
+        ("[aaaaaaaaaaaa](sheprd://workspace/w1)", None),
+        (
+            "[aaaaaaaaaaaa](https://example.org/x)",
+            Some("https://example.org/x"),
+        ),
+    ] {
+        cx.update(|window, cx| {
+            Descriptions::seed(OWN, body, cx);
+            view.update(cx, |view, cx| {
+                view.open_pr_description("w1:p1", OWN, window, cx);
+            });
+        });
+        poll(&view, &program, cx);
+        let text = cx.debug_bounds("chat-prose").unwrap();
+        cx.simulate_click(
+            text.origin + gpui::point(gpui::px(12.), text.size.height * 0.5),
+            Modifiers::default(),
+        );
+        assert_eq!(cx.opened_url().as_deref(), opened, "{body}");
+        view.read_with(cx, |view, _| {
+            assert!(view.chats.opening_file.is_none(), "{body}");
+            assert!(view.chat_viewer_open("w1:p1"), "{body}");
+        });
+    }
+}

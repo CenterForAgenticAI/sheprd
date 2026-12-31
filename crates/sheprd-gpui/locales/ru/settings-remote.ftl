@@ -104,7 +104,7 @@ settings-remote-device-revoke = Отозвать
 settings-remote-device-revoke-open = Отозвать…
 settings-remote-device-revoke-confirm = Подтвердить отзыв
 
-settings-remote-pair-off = Включите удалённое управление, затем отсканируйте код камерой телефона.
+settings-remote-pair-start = При сопряжении включится удалённое управление и появится QR-код.
 settings-remote-pair-ready = Отсканируйте код камерой телефона, затем подтвердите телефон здесь.
 settings-remote-pair-connected = { $count ->
         [one] Подключён { $count } телефон.

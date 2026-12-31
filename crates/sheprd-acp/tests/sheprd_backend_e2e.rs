@@ -86,6 +86,7 @@ fn real_daemon_local_and_multiplex_v3_roundtrip() {
             id: "ws-e2e".to_owned(),
             label: "E2E".to_owned(),
             custom: true,
+            titled: false,
             cwd: dir.path().to_string_lossy().into_owned(),
         })])
         .unwrap();

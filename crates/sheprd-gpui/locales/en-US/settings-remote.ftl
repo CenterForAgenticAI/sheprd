@@ -138,7 +138,7 @@ settings-remote-device-revoke = Revoke
 settings-remote-device-revoke-open = Revoke…
 settings-remote-device-revoke-confirm = Confirm revoke
 
-settings-remote-pair-off = Turn remote control on, then scan a code with the phone's camera.
+settings-remote-pair-start = Pairing turns on remote control and shows a QR code.
 settings-remote-pair-ready = Scan a code with the phone's camera, then approve the phone here.
 settings-remote-pair-connected = { $count ->
         [one] { $count } phone connected.

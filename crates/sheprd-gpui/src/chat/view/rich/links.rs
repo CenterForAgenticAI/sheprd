@@ -3,7 +3,10 @@
 
 use crate::chat::view::rich::*;
 use crate::{
-    chat::{Target, rich::remote_content},
+    chat::{
+        Target,
+        rich::{remote_content, web_content},
+    },
     terminal::{PaneLink, RowLink, file_target},
 };
 use sheprd_chat_protocol::Cursor;
@@ -13,6 +16,9 @@ use std::borrow::Cow;
 pub(in crate::chat::view) enum Mode {
     Configured,
     Attachment,
+    /// Words someone else wrote, such as a pull request's author: only web
+    /// pages open, never a file here or a screen of the app.
+    Web,
 }
 
 impl Mode {
@@ -56,7 +62,9 @@ impl Links {
     }
 
     pub(super) fn content<'a>(&self, content: &'a [Inline]) -> Cow<'a, [Inline]> {
-        if self.local {
+        if matches!(self.mode, Mode::Web) {
+            web_content(content)
+        } else if self.local {
             Cow::Borrowed(content)
         } else {
             remote_content(content)
@@ -67,9 +75,10 @@ impl Links {
     /// another host only a web link or one naming its host does, as its files, shared files, and
     /// `sheprd://` ids are that host's.
     pub(in crate::chat::view) fn opens(&self, destination: &str) -> bool {
-        self.local
+        self.local && !matches!(self.mode, Mode::Web)
             || crate::browser::WebUrl::try_from(destination).is_ok()
-            || crate::chat::screen_link::host(destination).is_some()
+            || !matches!(self.mode, Mode::Web)
+                && crate::chat::screen_link::host(destination).is_some()
     }
 
     pub(in crate::chat::view) fn open_attachment(
@@ -83,6 +92,12 @@ impl Links {
 
     pub(in crate::chat::view) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
         use sheprd_remote_control::app::shared_files;
+        if matches!(self.mode, Mode::Web) {
+            if let Ok(url) = crate::browser::WebUrl::try_from(destination) {
+                cx.open_url(url.as_str());
+            }
+            return;
+        }
         if let Some(key) = shared_files::link_key(destination) {
             if self.local
                 && let Ok(dir) = crate::remote::state_dir()

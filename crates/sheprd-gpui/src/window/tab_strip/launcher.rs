@@ -83,7 +83,10 @@ impl SheprdWindow {
                     .children(self.agent_buttons(slot, &agents, cx))
                     .into_any_element(),
             ),
-            (ChatLauncher::Button, Spot::Trailing) => Some(self.launcher_button(slot, &agents, cx)),
+            (ChatLauncher::Button, Spot::Trailing) => {
+                let first = self.chats.default_agent(&agents)?;
+                Some(self.launcher_button(slot, first, &agents, cx))
+            }
             _ => None,
         }
     }
@@ -214,15 +217,6 @@ impl SheprdWindow {
         AgentIcon::from_identity(Some(agent.name())).element(ICON, self.theme.foreground)
     }
 
-    /// The agent a launcher that names none starts: the one last started,
-    /// while it is still installed, else the first installed.
-    fn default_chat_agent(&self, agents: &[Agent]) -> Agent {
-        self.chats
-            .last_started
-            .filter(|agent| agents.contains(agent))
-            .unwrap_or(agents[0])
-    }
-
     /// The button that starts a chat with `agent`: its identity, tooltip,
     /// and click, for the caller to shape and fill.
     fn agent_button(&self, slot: Slot, agent: Agent, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -269,8 +263,13 @@ impl SheprdWindow {
 
     /// One button, named, for the agent last started (else the first), with
     /// the others sliding out before it while the pointer is over it.
-    fn launcher_button(&self, slot: Slot, agents: &[Agent], cx: &mut Context<Self>) -> AnyElement {
-        let first = self.default_chat_agent(agents);
+    fn launcher_button(
+        &self,
+        slot: Slot,
+        first: Agent,
+        agents: &[Agent],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let others: Vec<Agent> = agents
             .iter()
             .copied()

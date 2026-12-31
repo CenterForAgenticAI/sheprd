@@ -811,20 +811,15 @@ impl Supervisor {
         cx.try_global::<Self>()?.failure.clone()
     }
 
-    /// Whether the service was last changed to run with `relays` as
-    /// `[remote] relays`, and is not being changed now: saved settings
-    /// reach the daemon only once applied, by a restart.
-    pub(crate) fn applied_relays(
-        cx: &App,
-        relays: &[sheprd_remote_control::app::config::Relay],
-    ) -> bool {
-        cx.try_global::<Self>().is_some_and(|supervisor| {
-            !supervisor.reconciling
-                && supervisor
-                    .synced
-                    .as_ref()
-                    .is_some_and(|synced| synced.relays.as_deref() == Some(relays))
-        })
+    /// Pairing must wait for the saved settings to reach the service.
+    /// A relay shared by another computer can appear in status before then.
+    pub(super) fn applied_relays(cx: &App) -> Option<&[sheprd_remote_control::app::config::Relay]> {
+        let supervisor = cx.try_global::<Self>()?;
+        let synced = supervisor.synced.as_ref()?;
+        if supervisor.reconciling || !synced.enabled || synced != &supervisor.config {
+            return None;
+        }
+        synced.relays.as_deref()
     }
 
     /// Whether the service or its firewall is being changed now.

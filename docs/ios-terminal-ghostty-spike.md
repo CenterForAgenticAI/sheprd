@@ -229,15 +229,27 @@ typed, and names no terminal or computer.
    relay with Wi-Fi off. Settings shows which address is in use.
 3. **Renderer alone:** Settings > Labs, turn on **New terminal renderer**.
    Open **Measurements** and turn on **Record Terminals**. Open **Renderer
-   Demo**, choose **Flood**, then **Monitor**, then **Agent**, letting each
-   finish. Back in **Measurements**, run **Test Memory** and tap **Copy
-   Summary**. Turn recording off.
+   Demo** and choose **Flood** at recorded speed. Let it finish (10 seconds,
+   240 batches of 50 lines per second). If playback wakes over 50 ms late,
+   it shifts the remaining deadlines by that delay to avoid a burst of
+   output. Repeat interrupted runs for comparable timings. Flood has its
+   own section in the summary. Run **Monitor** and **Agent** for recorded
+   output. Back in **Measurements**, run **Test Memory** and tap **Copy
+   Summary**. Turn recording off. Restart recording before changing
+   playback speed.
 4. **Flood, new renderer:** turn recording on, open a herdr-core terminal,
    and run each of these for 60 seconds: `yes`, `cat` of a file over
    100 MB, `htop`, and a Claude Code session that is working. Record each
    apart: copy the summary, then turn recording off and on. "Frame to
-   frame" and "Missed refreshes" answer the frame time row. "Display" must
-   say 120 Hz, or the run measured a display held to a lower rate.
+   frame" measures presentations for consecutive draws. Check its sample
+   count and the share of display ticks targeting 120 Hz. The fastest target
+   alone says little about sustained refresh rate. "Estimated missed
+   refreshes" compares display callbacks to the previous callback's target,
+   including ticks with nothing to draw. The split by whether the previous
+   tick drew a frame helps identify idle gaps. Neither count proves a
+   frame was dropped. Compare CPU and Metal wait times to investigate stalls. The
+   latter includes acquiring a buffer and drawable on successful draws.
+   Failed draw attempts are counted separately.
 5. **Key to glyph, new renderer:** with recording just turned on, open a
    terminal at an idle shell prompt with nothing else printing. Type 50
    letters one at a time, about one a second, waiting for each to show. A
@@ -250,12 +262,21 @@ typed, and names no terminal or computer.
 7. **Baseline:** turn **New terminal renderer** off *while recording is
    on*, which keeps **Measurements** in Settings, and repeat steps 4 to 6
    with the same programs. SwiftUI doesn't report when a frame shows, so for
-   this view "Missed refreshes" counts what the main thread missed, there is
-   no "Frame to frame", and "Key to glyph" ends with the refresh after the
+   this view "Estimated missed refreshes" counts what the main thread
+   missed. There is no "Frame to frame". "Key to glyph" ends with the refresh after the
    new screen arrived: an estimate, in this view's favor.
 8. **Memory with real panes:** "App" is the whole app's footprint, sampled
    every second. Note it before opening a terminal, after `seq 1 10000`
-   fills its scrollback, and with 5 windows open on an iPad.
+   fills its scrollback, and with 5 windows open on an iPad. The columns
+   show the start of recording, the latest sample and the sample at the
+   largest app footprint. Heap in use, graphics, media and compressed
+   memory can overlap. Do not add them. **Test Memory** also counts UTF-8
+   text, tool output, diffs and encoded image bytes in loaded chats, including
+   background subscriptions. Stopping recording cancels an unfinished
+   memory test. These are payload sizes, excluding decoded
+   bitmaps and view caches. The synthetic pane test excludes window buffers.
+   For an unexpectedly high starting value, compare a fresh launch before
+   opening a terminal with the same test after opening and leaving chats.
 9. **rootshell:** it has no such counters. Film both phones at 240 frames a
    second for key to glyph (4.2 ms a frame) and compare scrolling by eye.
 10. **Battery:** from the same charge, 10 minutes of scrolling and agent
@@ -268,8 +289,8 @@ typed, and names no terminal or computer.
 Paste the copied summaries under Results, with the iPhone model and how it
 was connected.
 
-In the simulator, `-openRendererDemo flood -rendererDemoMeasure 8` records
-the demo for 8 seconds, then runs the memory test and opens the summary.
+In the simulator, `-openRendererDemo flood -rendererDemoMeasure 12` records
+the demo for 12 seconds, then runs the memory test and opens the summary.
 Those numbers only show that the counters work.
 
 ## Steps
@@ -324,4 +345,12 @@ In order of impact:
 
 ## Results
 
-Not run on a device yet.
+A release build (1.1, 202612301406) on iPhone16,1 with iOS 27.3.1
+reported 5.4 MB for one synthetic pane and 5.5 MB each for five. The app
+started recording at 1,075.5 MB, peaked at 1,197.3 MB and ended at
+1,078.2 MB. The demo drew 205 frames (CPU p95 1.6 ms) with only 27
+consecutive presentation intervals (p95 33.3 ms). The old counter
+reported 176 of 2,345 refreshes missed. It could count a transition
+from 60 to 120 Hz as a miss. The summary cannot tell how often that
+happened. Repeat with sustained Flood and live output before deciding
+whether to enable the renderer by default.
