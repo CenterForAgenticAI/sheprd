@@ -135,3 +135,26 @@ fn of_two_quick_choices_the_later_one_is_saved(cx: &mut TestAppContext) {
     act(cx, CommitKeys::create);
     assert!(fake.signs(HERE));
 }
+
+/// As when the system refused to delete it: the phone still is what signs
+/// there, whatever this app has yet to hear.
+#[gpui::test]
+fn a_key_left_where_the_phone_signs_goes_and_the_phone_stays(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one"]);
+    act(cx, CommitKeys::create);
+    let record = root.path().join("me@one").join(commit_key::RECORD);
+    let mut held = fake.store("me@one").held().unwrap().unwrap();
+    held.mode = CommitKeyMode {
+        approval: Approval::Phone,
+        updated_ms: crate::chat::now_ms(),
+    };
+    std::fs::write(&record, serde_json::to_vec(&held).unwrap()).unwrap();
+    act(cx, CommitKeys::check);
+    let held = fake.store("me@one").held().unwrap().unwrap();
+    assert_eq!(held.key.public(), None);
+    assert_eq!(held.mode.approval, Approval::Phone);
+    assert_eq!(chosen(cx), Approval::AtOnce);
+    assert!(fake.signs(HERE));
+}

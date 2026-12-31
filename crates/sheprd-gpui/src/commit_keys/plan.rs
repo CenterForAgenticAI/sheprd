@@ -125,15 +125,25 @@ pub(super) fn next(
     };
     let on_phone = ours.mode.approval == Approval::Phone;
     // The person's phone told that computer first: this one hears of it from
-    // them too, and takes nothing back meanwhile. One that has a key all the
-    // same, or that the person acts on, gets no such benefit of the doubt.
+    // them too, and loosens nothing there meanwhile, unless the person acts
+    // on it here. A key it still has, as when deleting it failed, is to go.
     if !on_phone
-        && public.is_none()
         && force.is_none()
         && followed.approval == Approval::Phone
         && followed.updated_ms > ours.mode.updated_ms
     {
-        return Next::Stay(phone);
+        return match public {
+            None => Next::Stay(phone),
+            Some(_) => Next::Offer {
+                offer: CommitKeyOffer {
+                    updated_ms: ours.updated_ms.max(at.saturating_add(1)),
+                    public: None,
+                    seed: None,
+                    mode: Some(followed),
+                },
+                private: false,
+            },
+        };
     }
 
     let want = ours.key.public().filter(|_| !entry.excluded && !on_phone);
