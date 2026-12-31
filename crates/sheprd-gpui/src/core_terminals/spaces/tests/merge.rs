@@ -69,6 +69,36 @@ fn a_title_does_not_undo_a_name_the_person_gave_elsewhere_meanwhile() {
 }
 
 #[test]
+fn a_title_given_while_a_read_is_on_its_way_does_not_undo_a_name_typed_elsewhere() {
+    for (by, name) in [
+        (NamedBy::Agent, ("Mine", NamedBy::Person)),
+        // The person's own rename here is the latest, and stands.
+        (NamedBy::Person, ("Fix login", NamedBy::Person)),
+    ] {
+        let mut core = FakeCore::default();
+        let mut desk = Client::new();
+        let api = desk.keep("api", "/src/api");
+        desk.settle(&mut core);
+        let mut phone = Client::new();
+        phone.settle(&mut core);
+        assert!(phone.store.rename_kept(&scope(), &api, "Mine"));
+        phone.settle(&mut core);
+
+        let read = desk.send().unwrap();
+        assert!(matches!(read, Job::Read));
+        let outcome = core.run(read);
+        assert!(desk.store.name_kept(&scope(), &api, "Fix login", by));
+        desk.finish(outcome);
+        desk.settle(&mut core);
+        phone.settle(&mut core);
+        for client in [&desk, &phone] {
+            let kept = client.store.kept_workspace(&scope(), &api).unwrap();
+            assert_eq!((kept.label.as_str(), kept.named), name);
+        }
+    }
+}
+
+#[test]
 fn changes_on_both_sides_merge_record_by_record() {
     let mut core = FakeCore::default();
     let mut desk = Client::new();

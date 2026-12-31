@@ -48,7 +48,7 @@ pub struct Name {
 impl Name {
     /// Whether a workspace called `label` by `by` may still be renamed by
     /// one who saw this name. One name that stands in is as good as another.
-    pub(crate) fn still(&self, label: &str, by: NamedBy) -> bool {
+    pub fn still(&self, label: &str, by: NamedBy) -> bool {
         (self.by.stands_in() && by.stands_in()) || (self.by == by && self.label == label)
     }
 }

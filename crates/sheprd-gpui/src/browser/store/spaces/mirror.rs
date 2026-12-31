@@ -8,7 +8,7 @@ use crate::browser::store::{MAX_TABS, Place, Scope, Store, Tab, TabId, Zoom, cle
 use crate::core_terminals::panes::{Axis, Panes};
 use sheprd_backend::TerminalId;
 use sheprd_session::{
-    SavedWorkspace,
+    Name, SavedWorkspace,
     spaces::{self, Edit, TabEdit},
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -34,8 +34,9 @@ pub(crate) struct Pending {
     pub(crate) opened: HashSet<String>,
     /// What changed here of each tab the document holds.
     pub(crate) tabs: HashMap<String, TabFields>,
-    /// Workspaces kept or renamed here.
-    pub(crate) workspaces: HashSet<String>,
+    /// Workspaces kept or renamed here, with the name a rename is to
+    /// replace; `None` for one that stands whatever the document says.
+    pub(crate) workspaces: HashMap<String, Option<Name>>,
 }
 
 /// The fields of one tab changed here and not written yet; the others take
@@ -160,19 +161,30 @@ impl Pending {
                     pending.followed.insert(id.clone());
                 }
                 Edit::KeepWorkspace(workspace) => {
-                    pending.workspaces.insert(workspace.id.clone());
+                    pending.workspaces.insert(workspace.id.clone(), None);
                 }
                 Edit::MoveWorkspace { .. } => pending.moved = true,
                 Edit::OpenTab(tab) => {
                     pending.opened.insert(tab.id.clone());
                 }
-                Edit::RenameWorkspace { id, .. } => {
-                    pending.workspaces.insert(id.clone());
+                Edit::RenameWorkspace { id, over, .. } => {
+                    pending.workspaces.insert(id.clone(), over.clone());
                 }
                 Edit::Tab { id, edit } => pending.tabs.entry(id.clone()).or_default().take(edit),
             }
         }
         pending
+    }
+
+    /// Whether the name kept here for `workspace`, as the document holds it,
+    /// is still to be written. A title is not once its workspace was renamed
+    /// elsewhere: kept, it would next be written over that newer name.
+    fn names(&self, workspace: &spaces::Workspace) -> bool {
+        match self.workspaces.get(&workspace.id) {
+            Some(Some(over)) => over.still(&workspace.label, workspace.named),
+            Some(None) => true,
+            None => false,
+        }
     }
 
     /// Whether `record` was removed here.
@@ -276,7 +288,7 @@ impl Store {
             };
             let record = match held(&workspace.id) {
                 // Kept or renamed here, not written yet: the app's stands.
-                Some(here) if pending.workspaces.contains(&workspace.id) => here.clone(),
+                Some(here) if pending.names(workspace) => here.clone(),
                 // Moved here, not written yet: only the folder stands, so a
                 // rename from elsewhere is not undone.
                 Some(here) if pending.followed.contains(&workspace.id) => SavedWorkspace {
