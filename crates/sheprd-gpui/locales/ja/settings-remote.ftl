@@ -95,7 +95,7 @@ settings-remote-device-revoke = アクセスを取り消す
 settings-remote-device-revoke-open = アクセスを取り消す…
 settings-remote-device-revoke-confirm = 取り消しを確定
 
-settings-remote-pair-off = リモートコントロールをオンにしてから、スマートフォンのカメラでコードをスキャンしてください。
+settings-remote-pair-start = ペアリングするとリモートコントロールがオンになり、QR コードが表示されます。
 settings-remote-pair-ready = スマートフォンのカメラでコードをスキャンしてから、ここでそのスマートフォンを承認してください。
 settings-remote-pair-connected = { $count } 台のスマートフォンが接続中です。追加するには、別のスマートフォンのカメラでコードをスキャンしてください。
 settings-remote-pair-button = スマートフォンをペアリング…

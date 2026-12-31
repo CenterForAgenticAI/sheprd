@@ -3,6 +3,7 @@
 
 # What a screen reader says for the button.
 remote-menu-pair-label = Pair a phone or computer for remote control
+remote-menu-pair-defaults = Pair a device and enable remote control with Sheprd’s public relays.
 remote-menu-phones-label =
     { $count ->
         [0] Remote control phones, none connected
