@@ -72,7 +72,12 @@ const ATTEMPT: Duration = Duration::from_secs(10);
 /// long as this computer's dial key holds all the sessions it allows there,
 /// shared by every machine reached through it. Tried alone, it cost the
 /// whole [`ATTEMPT`] on every connection.
-const HEAD_START: Duration = Duration::from_millis(1_500);
+// A warm nearby tunnel normally completes before this. A distant winner
+// must not get a whole intercontinental round trip before alternatives.
+const HEAD_START: Duration = Duration::from_millis(120);
+/// Sample alternatives nearly together on first use and after the cached
+/// preference expires. Stagger even then to bound the number of live dials.
+const SAMPLE_DELAY: Duration = Duration::from_millis(20);
 /// What `ssh` leaves the machine's SSH banner to cross the tunnel.
 const BANNER: Duration = Duration::from_secs(3);
 /// How long opening the tunnel may take in all, through every relay: SSH
@@ -269,7 +274,11 @@ async fn open_through<'r>(
     let mut failure = Error::NoRelays;
     let opened = race(
         relays.len(),
-        HEAD_START,
+        if first.is_some() {
+            HEAD_START
+        } else {
+            SAMPLE_DELAY
+        },
         DEADLINE,
         |index| attempt(&relays[index].1, route, keys, &identity, pool),
         |index, failed: Failed| failed.record(&mut failure, &relays[index].1),
@@ -571,10 +580,18 @@ mod tests {
         assert_eq!(started, [0, 1, 2]);
         assert!(failed.is_empty());
 
-        let (won, took, started, _) = raced(&[(0, None), (200, Some(true)), (0, Some(true))]).await;
+        let (won, took, started, _) = raced(&[(0, None), (80, Some(true)), (0, Some(true))]).await;
         assert_eq!(won, Some(1));
-        assert_eq!(took, HEAD_START + Duration::from_millis(200));
+        assert_eq!(took, HEAD_START + Duration::from_millis(80));
         assert_eq!(started, [0, 1], "a relay is only started when needed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_cached_relay_loses_to_a_nearby_tunnel() {
+        let (won, took, started, _) = raced(&[(360, Some(true)), (45, Some(true))]).await;
+        assert_eq!(won, Some(1));
+        assert!(took < Duration::from_millis(200));
+        assert_eq!(started, [0, 1]);
     }
 
     #[tokio::test(start_paused = true)]
