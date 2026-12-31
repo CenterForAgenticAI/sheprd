@@ -1,21 +1,39 @@
 package org.sheprd.remote.ui.chat
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import org.sheprd.model.ChatCredit
 import org.sheprd.model.CreditFactor
 import org.sheprd.model.CreditSuggestion
@@ -26,44 +44,88 @@ import org.sheprd.remote.ui.design.SheprdButton
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.current
 
-/**
- * The plan credit line under the composer, in the "Time and counts" role:
- * `1.1%/prompt · 11% this chat · 4.5% last hour`, with the plan's budget pace
- * on a second line when known. TalkBack reads its longer hint, which says how
- * the amounts were learned.
- */
+/** One row below the composer. Keep the bars stationary while scrubbing. */
 @Composable
 internal fun ChatCreditLine(credit: ChatCredit, modifier: Modifier = Modifier) {
     val line = credit.line
     val pace = credit.pace
-    if (line.isEmpty() && pace == null) return
+    val day = credit.displayDay
+    if (line.isEmpty() && pace == null && day == null) return
+    var selected by remember(day) { mutableStateOf<Int?>(null) }
     val style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
-    Column(
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs)
             .clearAndSetSemantics { contentDescription = credit.hint },
     ) {
-        if (line.isNotEmpty()) {
-            Text(
-                line,
-                style = style,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (day != null) {
+            val heights = remember(day) { day.heights }
+            val accent = MaterialTheme.colorScheme.primary
+            val muted = MaterialTheme.colorScheme.outline
+            Canvas(
+                Modifier.width(Tokens.Space.xs * heights.size).height(Tokens.Space.xl)
+                    .testTag("credit-hours")
+                    .pointerInput(day) {
+                        fun hour(x: Float) = (x / size.width * heights.size).toInt().coerceIn(heights.indices)
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            selected = hour(down.position.x)
+                            try {
+                                while (true) {
+                                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed || change.isConsumed) break
+                                    selected = hour(change.position.x)
+                                    change.consume()
+                                }
+                            } finally {
+                                selected = null
+                            }
+                        }
+                    },
+            ) {
+                val slot = size.width / heights.size
+                val gap = slot / 4
+                heights.forEachIndexed { index, fraction ->
+                    val height = (size.height * fraction).coerceAtLeast(gap)
+                    val color = if (index == (selected ?: heights.lastIndex)) accent else muted
+                    drawRoundRect(color, Offset(index * slot, size.height - height), Size(slot - gap, height), CornerRadius(gap / 2))
+                }
+            }
         }
-        if (pace != null) {
-            val paceColor = when {
-                pace.exhausted -> Tokens.ToneInk.attention.current
-                pace.runsOut != null -> Tokens.ToneInk.waiting.current
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
+        val mutedText = MaterialTheme.colorScheme.onSurfaceVariant
+        val paceColor = when {
+            pace?.exhausted == true -> Tokens.ToneInk.attention.current
+            pace?.runsOut != null -> Tokens.ToneInk.waiting.current
+            else -> mutedText
+        }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val measurer = rememberTextMeasurer()
+            fun summary(spend: String) = buildAnnotatedString {
+                append(spend)
+                if (pace != null) {
+                    if (spend.isNotEmpty()) append(" · ")
+                    withStyle(SpanStyle(color = paceColor)) { append(pace.line) }
+                }
+            }
+            val text = when {
+                day == null -> summary(line)
+                selected != null -> buildAnnotatedString { append(day.label(selected)) }
+                else -> {
+                    val total = day.label(null)
+                    listOf(summary(line), summary(total)).firstOrNull {
+                        measurer.measure(it, style, softWrap = false).size.width <= constraints.maxWidth
+                    } ?: buildAnnotatedString { append(total) }
+                }
             }
             Text(
-                pace.line,
+                text,
                 style = style,
-                color = paceColor,
+                color = if (selected == null) mutedText else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

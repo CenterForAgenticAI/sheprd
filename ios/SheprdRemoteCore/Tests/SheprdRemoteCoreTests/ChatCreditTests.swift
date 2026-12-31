@@ -33,6 +33,32 @@ struct ChatCreditTests {
         #expect(!pace.exhausted)
     }
 
+    @Test func dayShowsProviderTotalAndScalesToTheBusiestClockHour() throws {
+        let day = try #require(try fixture().day)
+        #expect(day.hours.count == 24)
+        #expect(day.label(at: nil) == "24h 50%")
+        #expect(day.heights[1] == 0)
+        #expect(day.heights[15] == 100)
+        #expect(day.heights[16] == 50)
+        #expect(day.label(at: 15).hasSuffix(" · 8%"))
+        #expect(day.label(at: 23) == "now · 3%")
+        #expect(day.label(at: 24) == day.label(at: nil))
+    }
+
+    @Test func flatAndIncompleteDaysKeepTheCreditLine() throws {
+        func decode(_ count: Int) throws -> ChatCredit {
+            let hour = #"{"start":1000,"used":0,"amount":"$0.00"}"#
+            let hours = Array(repeating: hour, count: count).joined(separator: ",")
+            let json = #"{"family":"x","hour":"$0.00","day":{"total":"$0.00","hours":[\#(hours)]}}"#
+            return try JSONDecoder().decode(ChatCredit.self, from: Data(json.utf8))
+        }
+        let flat = try #require(try decode(24).day)
+        #expect(flat.heights == Array(repeating: 0, count: 24))
+        #expect(flat.label(at: nil) == "24h $0.00")
+        #expect(try decode(23).day == nil)
+        #expect(try decode(25).day == nil)
+    }
+
     /// The demo shows the fixture's numbers.
     @Test func demoMatchesTheFixture() throws {
         #expect(DemoData.chatCredit(draft: "rename it") == (try fixture()))
@@ -48,27 +74,28 @@ struct ChatCreditTests {
         let json = #"{"family":"gpt-5","prompt":null,"chat":null,"hour":"$0.40","basis":"estimated","spans":0,"factors":{},"suggestion":null}"#
         let credit = try JSONDecoder().decode(ChatCredit.self, from: Data(json.utf8))
         #expect(credit.line == "$0.40 last hour")
+        #expect(credit.day == nil)
         #expect(credit.spokenLine == "the last hour used $0.40")
         #expect(credit.suggestion == nil)
     }
 
     @Test func lineAndSpokenLine() throws {
         let credit = try fixture()
-        #expect(credit.line == "1.1%/prompt · 11% this chat · 4.5% last hour")
-        #expect(credit.pace?.line == "Using 1.5× weekly credit · runs out in 1d 4h")
+        #expect(credit.line == "24h 50% · 11% chat")
+        #expect(credit.pace?.line == "1d 4h left")
         #expect(
             credit.spokenLine
-                == "About 1.1% of plan credit per prompt, this chat used 11%, the last hour used 4.5%, using 1.5× your weekly credit pace, runs out in 1d 4h, resets in 3d 12h"
+                == "About 1.1% of plan credit per prompt, this chat used 11%, the last hour used 4.5%, using 1.5× your weekly credit pace, runs out in 1d 4h, resets in 3d 12h, this provider used 50% in the last 24 hours"
         )
     }
 
     @Test func paceWordingForCalmAndExhaustedWindows() {
         let calm = ChatCredit.Pace(rate: "0.6×", ratio: 0.6, window: .weekly, runsOut: nil, resetsIn: "3d 12h")
-        #expect(calm.line == "Using 0.6× weekly credit · lasts until reset")
+        #expect(calm.line == "0.6× weekly")
         #expect(calm.spokenLine == "using 0.6× your weekly credit pace, lasts until reset in 3d 12h")
 
         let spent = ChatCredit.Pace(rate: "2.0×", ratio: 2.0, window: .monthly, runsOut: nil, resetsIn: "4d 2h", exhausted: true)
-        #expect(spent.line == "Monthly credit spent · resets in 4d 2h")
+        #expect(spent.line == "Spent · resets in 4d 2h")
         #expect(spent.spokenLine == "Monthly credit is spent, resets in 4d 2h")
     }
 

@@ -17,9 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -96,6 +99,36 @@ class ChatCreditShots {
             attach = { ComposerButton(Icons.Rounded.Add, "Attach", onClick = {}) },
         )
         ChatCreditLine(credit)
+    }
+
+    @Test
+    fun `pressing and dragging reads each hour then restores the day total`() {
+        draw(AppAppearance.DARK) { ChatCreditLine(credit) }
+        val bars = compose.onNodeWithTag("credit-hours", useUnmergedTree = true)
+        val day = credit.displayDay!!
+        fun expectLabel(index: Int?) {
+            val label = if (index == null) "24h 50% · 11% chat · 1d 4h left" else day.label(index)
+            val text = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val chart = bars.fetchSemanticsNode().boundsInRoot
+            assertTrue(text.left >= chart.right)
+            assertTrue(text.center.y in chart.top..chart.bottom)
+        }
+        expectLabel(null)
+        bars.performTouchInput { down(centerRight) }
+        expectLabel(23)
+        bars.performTouchInput { moveTo(centerLeft) }
+        expectLabel(0)
+        bars.performTouchInput { up() }
+        expectLabel(null)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun `a narrow footer drops a long chat amount before the warning`() {
+        val long = credit.copy(chat = credit.chat!!.copy(amount = "123,456,789.00 tok"))
+        draw(AppAppearance.DARK) { ChatCreditLine(long) }
+        compose.onNodeWithText("24h 50% · 1d 4h left", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription(long.hint).assertExists()
     }
 
     @Test

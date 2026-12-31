@@ -1,11 +1,10 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// The chat's plan credit under the composer: one prompt, the chat so far,
-/// the last hour, and the plan's budget pace on a second line when known, in
-/// the "Time and counts" role (footnote, monospaced digits).
+/// One row below the composer. Keep the bars stationary while scrubbing.
 struct CreditLine: View {
     let credit: ChatCredit
+    @GestureState private var selectedHour: Int?
 
     private func paceColor(_ pace: ChatCredit.Pace) -> Color {
         if pace.exhausted { return Tokens.ToneInk.attention }
@@ -13,22 +12,49 @@ struct CreditLine: View {
         return .secondary
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
-            if !credit.line.isEmpty {
-                Text(verbatim: credit.line)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
+    private func summary(_ spend: String) -> some View {
+        HStack(spacing: 0) {
+            Text(verbatim: spend)
             if let pace = credit.pace {
-                Text(verbatim: pace.line)
-                    .font(.footnote.monospacedDigit())
+                Text(verbatim: (spend.isEmpty ? "" : " · ") + pace.line)
                     .foregroundStyle(paceColor(pace))
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.m) {
+            if let day = credit.day {
+                let count = day.hours.count
+                LoadBarStrip(values: day.heights, compact: true, highlightedHour: selectedHour ?? (count - 1))
+                    .frame(width: Tokens.Space.xs * CGFloat(count), height: Tokens.Space.xl)
+                    .overlay {
+                        GeometryReader { proxy in
+                            Color.clear.contentShape(Rectangle())
+                                .gesture(DragGesture(minimumDistance: 0).updating($selectedHour) { drag, selection, _ in
+                                    let fraction = drag.location.x / max(1, proxy.size.width)
+                                    selection = min(count - 1, max(0, Int(fraction * CGFloat(count))))
+                                })
+                        }
+                        .frame(height: Tokens.Size.tapTargetIOS)
+                        .offset(y: Tokens.Space.s)
+                    }
+                if let selectedHour {
+                    Text(verbatim: day.label(at: selectedHour)).foregroundStyle(.primary)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        summary(credit.line)
+                        summary(day.label(at: nil))
+                        Text(verbatim: day.label(at: nil))
+                    }
+                }
+            } else {
+                summary(credit.line)
+            }
+        }
+        .font(.footnote.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Tokens.Space.l)
         .accessibilityElement(children: .ignore)
