@@ -108,14 +108,14 @@ fn only_a_chat_that_can_move_waits_for_an_update() {
         let endpoint = EndpointId::random();
         let thread = Some(ThreadId::random());
         let launch = Launch::of(&options, false, dir.path(), Some(&endpoint), thread);
-        watch(Program::at(path.clone(), start), launch)
+        Watch::of(Program::at(path.clone(), start), launch)
     };
     // It never looks, so its deadline would stay past and spin the session.
     assert!(watched(true).is_none());
-    let (mut program, _) = watched(false).unwrap();
-    let due = program.deadline();
-    assert!(!program.replaced_with(due, |_| panic!("nothing changed")));
-    assert!(program.deadline() > due);
+    let mut watch = watched(false).unwrap();
+    let due = watch.deadline();
+    assert!(!watch.replaced(due), "nothing changed");
+    assert!(watch.deadline() > due);
 }
 
 #[test]
