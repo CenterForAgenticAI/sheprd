@@ -777,6 +777,13 @@ ships in `/Applications/Sheprd.app/Contents/MacOS/`. The separate
 the broker's authenticated loopback endpoint and connect to
 `http://127.0.0.1:7475/mcp` with a bearer token.
 
+An agent can do this by itself. Press **Copy prompt** under Agents in Sheprd VM,
+or run `sheprd-machine-broker prompt`, and paste the text into an agent on the
+same computer. It adds the server to its own settings, lists your machines and
+proposes a rule for using them. The prompt holds no key. **Connect with a key**
+in the app copies one that does, for an agent you want to list and revoke on its
+own.
+
 Keep one MCP session per authorized driver. Use `vm_list`, then
 `vm_claim {"name":"dev"}`, `vm_start` if stopped and `vm_agent` to check
 guest permissions. Pass the same `name` on each call. Use
@@ -881,6 +888,50 @@ authorized. Retry HTTP 409 after a busy call or another viewer closes.
 Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
+
+#### Agent log
+
+Agents can write down what they run, on any computer, for you to read under
+**Agent log** in Sheprd VM or with `sheprd-machine-broker log`. These are the
+agent's own words: the broker does not run the commands, watch them or check
+that the log is complete. An agent that never calls the tools leaves no trace.
+
+Press **Copy prompt** on the page, or print the prompt here, and paste it into
+an agent. It adds the MCP server, writes a first entry and proposes a rule to
+log destructive commands before running them.
+
+```sh
+sheprd-machine-broker log prompt                      # agents on this computer
+sheprd-machine-broker log prompt --computer me@server # agents on another one
+```
+
+| Command | Result |
+| --- | --- |
+| `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
+| `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
+| `log finish ID` | Adds how it went. A result is final. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. |
+| `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
+
+`sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:
+
+| Tool | Use |
+| --- | --- |
+| `log_write` | Before the command: `level` (`info`, `change` or `destructive`), `message`, and optionally `command`, `host`, `folder`, `task`, `project` and `worktree`. It returns an `id` once the entry is on disk. |
+| `log_finish` | Afterwards: the `id`, `ok`, and optionally `exit_code` and `message`. |
+
+For another computer, the broker runs the system's `ssh` and opens a port
+there, on that computer's loopback only. SSH must work without a password
+prompt, and its host key must be known already. Logging from there stops while
+this computer sleeps or the broker is off; the rule tells the agent to ask you
+before it goes on. The prompt contains a key that can only write to the log.
+Any user of that computer who has the key can write entries.
+
+Known shapes of passwords and tokens are masked before an entry is stored. That
+is a safety net, not a guarantee, so the rule also asks agents to leave secrets
+out. Up to 10,000 entries of each level are kept in
+`machine-broker-agent-log.sqlite3` beside the access keys. When a level is full,
+whoever wrote the most of it loses their oldest entries first.
 
 <a id="sandboxes-on-linux"></a>
 

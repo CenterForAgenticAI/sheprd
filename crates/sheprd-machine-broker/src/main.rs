@@ -4,6 +4,7 @@
 
 use sheprd_machine_broker::{
     BrokerEngine, HostBackend, HttpMcpConfig, TokenStore, mcp, server, service,
+    setup_prompt::{Server, machines},
 };
 use sheprd_machine_broker_client::{
     Client, paths,
@@ -18,6 +19,7 @@ use std::{
     sync::Arc,
 };
 
+mod log_cli;
 #[cfg(target_os = "macos")]
 mod phone;
 mod sandbox;
@@ -77,9 +79,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 .map_err(|error| error.to_string())
         }
         "mcp" => cmd_mcp(rest),
+        "prompt" => cmd_prompt(rest),
         "status" => cmd_status(rest),
         "audit" => cmd_audit(rest),
         "disconnect" => cmd_disconnect(rest),
+        "log" => log_cli::run(rest),
         "token" => cmd_token(rest),
         "service" => cmd_service(rest),
         other => {
@@ -93,7 +97,8 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
   sheprd-machine-broker serve [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n\
-  sheprd-machine-broker mcp [--socket PATH] [--owner-id ID] [--owner-label LABEL] [--project NAME [--worktree NAME]] [--ttl SECONDS] [--share-project [--allow-project-writes]]\n\
+  sheprd-machine-broker mcp [--socket PATH] [--owner-id ID] [--owner-label LABEL] [--project NAME [--worktree NAME]] [--ttl SECONDS] [--share-project [--allow-project-writes]] [--log-only]\n\
+    --log-only offers log_write and log_finish, and no control of machines.\n\
     vm_sandbox shares this checkout with an offline disposable Linux guest on Apple silicon. Host writes require --allow-project-writes and writable=true.\n\
     vm_claim_offline requires a Linux desktop image. vm_claim uses NAT for desktops and a separate proxy policy for headless sandboxes.\n\
     Use tools/list for VM controls including vm_settings, vm_configure, vm_frame,\n\
@@ -101,6 +106,8 @@ fn print_usage() {
     with Authorization, Mcp-Session-Id and X-Sheprd-Machine headers.\n\
   macOS host-certificate DIR prints the public TLS certificate for Sheprd Host Sharing.\n\
   macOS host-bridge, host-phones and host-phone are private to Sheprd Host Sharing. VM tokens never grant host access.\n\
+  sheprd-machine-broker prompt [--socket PATH]\n\
+    Prints what to paste into an agent on this computer so that it sets up the VM tools by itself. It holds no key.\n\
   sheprd-machine-broker status [--socket PATH] [--json]\n\
   sheprd-machine-broker audit [--socket PATH] [--since N] [--limit N] [--json]\n\
   sheprd-machine-broker disconnect [--socket PATH] [--tokens PATH] [--reason TEXT]\n\
@@ -126,7 +133,8 @@ fn print_usage() {
   sheprd-machine-broker token list [--tokens PATH] [--json]\n\
   sheprd-machine-broker token revoke ID [--tokens PATH]\n\
   sheprd-machine-broker token revoke-all [--tokens PATH]\n\
-  sheprd-machine-broker service install|uninstall|restart|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]"
+  sheprd-machine-broker service install|uninstall|restart|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n{}",
+        log_cli::USAGE
     );
 }
 
@@ -141,6 +149,7 @@ struct Options {
     owner_id: Option<String>,
     owner_label: Option<String>,
     share_project: bool,
+    log_only: bool,
     allow_project_writes: bool,
     project: Option<String>,
     worktree: Option<String>,
@@ -182,6 +191,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             "--owner-label" => {
                 opts.owner_label = Some(next_value(args, &mut i, "--owner-label")?.to_owned())
             }
+            "--log-only" => opts.log_only = true,
             "--share-project" => opts.share_project = true,
             "--allow-project-writes" => opts.allow_project_writes = true,
             "--project" => opts.project = Some(next_value(args, &mut i, "--project")?.to_owned()),
@@ -245,6 +255,10 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
     {
         tracing::warn!(%error, "Machine history is off");
     }
+    let tokens_path = resolve_tokens(&opts)?;
+    if let Some(folder) = tokens_path.parent() {
+        engine.keep_agent_log(folder, Arc::new(TokenStore::new(&tokens_path)));
+    }
     tracing::info!(socket = %handle.socket_path().display(), "Machine broker listening");
 
     let http_handle = if let Some(addr_raw) = opts.mcp_http.as_deref() {
@@ -304,6 +318,15 @@ fn cmd_mcp(args: &[String]) -> Result<(), String> {
     let owner = Owner::new(owner_id, owner_label, OwnerKind::Agent)
         .map_err(|error| error.to_string())?
         .with_context(context);
+    if opts.log_only {
+        if opts.share_project || opts.allow_project_writes {
+            return Err("--log-only gives no access to machines or projects".into());
+        }
+        let transport = mcp::SocketTransport::new(socket, owner.clone());
+        let handler = mcp::LogHandler::new(transport, owner, None);
+        return mcp::serve_log_stdio(BufReader::new(stdin()), stdout(), handler)
+            .map_err(|error| error.to_string());
+    }
     let mut handler = mcp::BrokerMcpHandler::new(
         mcp::SocketTransport::new(socket, owner.clone()),
         owner,
@@ -318,6 +341,21 @@ fn cmd_mcp(args: &[String]) -> Result<(), String> {
         return Err("--allow-project-writes requires --share-project".into());
     }
     mcp::serve_stdio(BufReader::new(stdin()), stdout(), handler).map_err(|error| error.to_string())
+}
+
+/// The setup prompt for an agent that starts this program itself.
+fn cmd_prompt(args: &[String]) -> Result<(), String> {
+    let opts = parse_options(args)?;
+    if let Some(extra) = opts.positional.first() {
+        return Err(format!("unexpected argument: {extra}"));
+    }
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let server = Server::Program {
+        program: &program.to_string_lossy(),
+        socket: &resolve_socket(&opts)?,
+    };
+    print!("{}", machines(&server));
+    Ok(())
 }
 
 fn cmd_status(args: &[String]) -> Result<(), String> {

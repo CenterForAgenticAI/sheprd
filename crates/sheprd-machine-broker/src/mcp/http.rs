@@ -19,13 +19,15 @@ mod credentials;
 pub mod host;
 #[cfg(target_os = "macos")]
 pub mod identity;
+mod sessions;
 mod watch;
 
-use super::{BrokerMcpHandler, InProcessTransport, server_info};
+use super::{BrokerMcpHandler, InProcessTransport, LogHandler, server_info};
 use crate::{Error, Result, auth::TokenStore, backend::Backend, engine::BrokerEngine};
 use connection::Connection;
 use credentials::Credentials;
 use serde_json::{Value, json};
+use sessions::{ActiveSession, Endpoint, SessionTable};
 use sheprd_machine_broker_client::protocol::OwnerContext;
 use sheprd_mcp::Dispatcher;
 use std::{
@@ -44,12 +46,10 @@ use std::{
 const PROJECT_HEADER: &str = "x-sheprd-project";
 const WORKTREE_HEADER: &str = "x-sheprd-worktree";
 const MAX_HTTP_CONNECTIONS: usize = 32;
-const MAX_HTTP_SESSIONS: usize = 16;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = sheprd_mcp::MAX_MESSAGE;
 const DEFAULT_REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const DEFAULT_REAP_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Configuration for [`serve_http`].
@@ -71,120 +71,6 @@ impl HttpMcpConfig {
             request_deadline: DEFAULT_REQUEST_DEADLINE,
             reap_interval: DEFAULT_REAP_INTERVAL,
         }
-    }
-}
-
-struct ActiveSession<B: Backend> {
-    token_id: String,
-    last_used: Instant,
-    viewer: Arc<Mutex<()>>,
-    dispatcher: Dispatcher,
-    handler: Endpoint<B>,
-}
-
-enum Endpoint<B: Backend> {
-    Vm(BrokerMcpHandler<InProcessTransport<B>>),
-    Host(host::Session),
-}
-
-impl<B: Backend> Endpoint<B> {
-    fn release_all_leases(&mut self) {
-        match self {
-            Self::Vm(handler) => handler.release_all_leases(),
-            Self::Host(handler) => handler.release(),
-        }
-    }
-}
-
-struct SessionTable<B: Backend> {
-    host: Option<Arc<host::Bridge>>,
-    sessions: Mutex<HashMap<String, Arc<Mutex<ActiveSession<B>>>>>,
-}
-
-impl<B: Backend> Default for SessionTable<B> {
-    fn default() -> Self {
-        Self {
-            sessions: Mutex::new(HashMap::new()),
-            host: None,
-        }
-    }
-}
-
-impl<B: Backend> SessionTable<B> {
-    fn prune(&self, tokens: &Credentials, now: Instant) {
-        let candidates: Vec<(String, Arc<Mutex<ActiveSession<B>>>)> = {
-            let map = self
-                .sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            map.iter()
-                .map(|(id, session)| (id.clone(), Arc::clone(session)))
-                .collect()
-        };
-        let mut expired = Vec::new();
-        for (id, entry) in candidates {
-            if let Ok(session) = entry.try_lock() {
-                let stale =
-                    now.saturating_duration_since(session.last_used) >= SESSION_IDLE_TIMEOUT;
-                let active = tokens.is_active(&session.token_id).unwrap_or(false);
-                if stale || !active {
-                    expired.push(id);
-                }
-            }
-        }
-        if expired.is_empty() {
-            return;
-        }
-        let dropped: Vec<Arc<Mutex<ActiveSession<B>>>> = {
-            let mut map = self
-                .sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            expired
-                .into_iter()
-                .filter_map(|id| map.remove(&id))
-                .collect()
-        };
-        for entry in dropped {
-            if let Ok(mut session) = entry.try_lock() {
-                session.handler.release_all_leases();
-            }
-        }
-    }
-
-    /// Removes all sessions immediately without blocking on any session
-    /// currently running a long tool call (`vm_exec` / `vm_wait`). Idle
-    /// sessions release their leases right away; busy sessions release theirs
-    /// automatically when their in-flight request completes.
-    fn disconnect_all(&self) -> usize {
-        let dropped: Vec<Arc<Mutex<ActiveSession<B>>>> = {
-            let mut map = self
-                .sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            map.drain().map(|(_, session)| session).collect()
-        };
-        let count = dropped.len();
-        for entry in dropped {
-            if let Ok(mut session) = entry.try_lock() {
-                session.handler.release_all_leases();
-            }
-        }
-        count
-    }
-
-    fn contains(&self, id: &str) -> bool {
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(id)
-    }
-
-    fn active_count(&self) -> usize {
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
     }
 }
 
@@ -246,6 +132,16 @@ pub fn serve_http<B: Backend + 'static>(
     tokens: Arc<TokenStore>,
 ) -> Result<HttpMcpHandle<B>> {
     serve_endpoint(config, engine, Arc::new(Credentials::single(tokens)), None)
+}
+
+/// The same server on a port of its own that leads only to the agent log, for
+/// other computers.
+pub(crate) fn serve_log<B: Backend + 'static>(
+    config: HttpMcpConfig,
+    engine: Arc<BrokerEngine<B>>,
+    tokens: Arc<TokenStore>,
+) -> Result<HttpMcpHandle<B>> {
+    serve_endpoint(config, engine, Arc::new(Credentials::log(tokens)), None)
 }
 
 fn serve_endpoint<B: Backend + 'static>(
@@ -572,6 +468,12 @@ fn handle_mcp_post<B: Backend + 'static>(
                 session_id.clone(),
                 owner,
             ))
+        } else if tokens.is_log() {
+            Endpoint::Log(LogHandler::new(
+                InProcessTransport::new(Arc::clone(engine)),
+                owner.with_context(context),
+                Some(token.label.clone()),
+            ))
         } else {
             Endpoint::Vm(BrokerMcpHandler::new(
                 InProcessTransport::new(Arc::clone(engine)),
@@ -592,7 +494,7 @@ fn handle_mcp_post<B: Backend + 'static>(
                 .sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if map.len() >= MAX_HTTP_SESSIONS {
+            if !sessions::make_room(&mut map, tokens.is_log()) {
                 let _ = write_json_response(
                     stream,
                     503,
@@ -659,6 +561,7 @@ fn handle_mcp_post<B: Backend + 'static>(
         let reply = match &mut active.handler {
             Endpoint::Vm(handler) => active.dispatcher.handle_bytes(&request.body, handler),
             Endpoint::Host(handler) => active.dispatcher.handle_bytes(&request.body, handler),
+            Endpoint::Log(handler) => active.dispatcher.handle_bytes(&request.body, handler),
         };
         active.last_used = Instant::now();
         let keep = active.dispatcher.initialized()
