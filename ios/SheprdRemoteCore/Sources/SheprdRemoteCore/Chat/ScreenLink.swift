@@ -13,6 +13,30 @@ public enum ScreenLink {
     /// The fewest hex digits of a fingerprint `on` names a computer by.
     public static let shortestComputer = 16
 
+    /// Keep only the row identity while a menu is open. A refreshed pane can
+    /// belong to another chat by the time the person chooses Copy.
+    public struct ChatSelection: Equatable, Sendable {
+        public let device: String
+        public let pane: String
+        private let fingerprint: Fingerprint
+        private let threadID: String?
+        private let epoch: String?
+
+        public init(pane: String, computer: Computer, summary: Home.Summary?) {
+            self.pane = pane
+            device = computer.device
+            fingerprint = computer.fingerprint
+            threadID = summary?.threadID
+            epoch = summary?.epoch
+        }
+
+        public func reference(on computer: Computer, current: Home.Summary?) -> String? {
+            guard device == computer.device, fingerprint == computer.fingerprint,
+                  threadID == current?.threadID, epoch == current?.epoch else { return nil }
+            return ScreenLink.chatReference(pane: pane, computer: computer, summary: current)
+        }
+    }
+
     /// A display title may contain a prompt. Only copy the address.
     public static func chatReference(pane: String, computer: Computer, summary: Home.Summary?) -> String? {
         guard let summary, summary.connected else { return nil }

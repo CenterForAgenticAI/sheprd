@@ -21,6 +21,7 @@ struct ChatList: View, Equatable {
     /// itself.
     var shows: String
     var selectChat: ((PaneKey) -> Void)?
+    @State private var linkFeedback: ChatLinkFeedback?
     @State private var forgetting: Computer?
     @State private var controllerBox = HomeControllerBox()
     @Environment(\.openURL) private var openURL
@@ -44,6 +45,7 @@ struct ChatList: View, Equatable {
         .ignoresSafeArea()
         .onAppear { controllerBox.controller?.setVisible(true) }
         .onDisappear { controllerBox.controller?.setVisible(false) }
+        .chatLinkFeedback($linkFeedback)
         .forgetConfirmation($forgetting)
     }
 
@@ -53,6 +55,7 @@ struct ChatList: View, Equatable {
         return HomeListController.Actions(
             open: { model.pendingRoute = $0 },
             selectChat: selectChat,
+            copyLink: { linkFeedback = ChatLinkFeedback.copy(model.fleet.chatReference($0)) },
             toggle: { key in withAnimation(.snappy) { collapsed.home.toggle(key) } },
             forget: { forgetting = $0 },
             refresh: { model.fleet.networkChanged() },

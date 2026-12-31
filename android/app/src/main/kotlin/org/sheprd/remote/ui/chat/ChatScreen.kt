@@ -515,18 +515,6 @@ fun ChatScreen(
                 isFavorite = isFavorite,
                 onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
                 overflowActions = meta.barActions(
-                    context = context,
-                    reference = {
-                        val current = chatMeta(fleet.state.value, key, fallbackTitle)
-                        val session = chatFlow.value
-                        val row = current.item
-                        val summary = row?.chat?.summary
-                        if (row == null || !current.homeLive || session.stale || !session.connected ||
-                            summary == null || session.cursor == null ||
-                            (summary.epoch != null && !summary.epoch.equals(session.cursor?.epoch, ignoreCase = true)) ||
-                            (expectedThread != null && !ScreenLink.matches(summary, expectedThread, session.cursor?.epoch))
-                        ) null else ScreenLink.chatReference(row.chat, row.computer)
-                    },
                     showFilter = promptsOnly || flatItems.isNotEmpty() || earlier != null,
                     promptsOnly = promptsOnly,
                     showLiveMachine = showLiveMachine,
@@ -1024,6 +1012,9 @@ fun ChatScreen(
             role = if (roles.offered && !chatState.stale) {
                 SessionRole(roles.role) { showSessionSheet = false; showRoleSheet = true }
             } else null,
+            onCopyLink = meta.item?.let { selected ->
+                { context.copyChatLink(fleet.state.value.sessionReference(selected, chatFlow.value, expectedThread)) }
+            },
             onHistory = workspace?.let { ws ->
                 {
                     showSessionSheet = false

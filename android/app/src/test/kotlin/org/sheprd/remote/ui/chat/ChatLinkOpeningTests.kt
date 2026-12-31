@@ -6,12 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.Computer
+import org.sheprd.model.Cursor
 import org.sheprd.model.FileLink
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.data.ChatViewState
+import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.ui.DetailRoute
@@ -71,6 +74,35 @@ class ChatLinkOpeningTests {
     }
 
     // "t7" is 0x74 0x37.
+    @Test
+    fun `copy from the list checks the selected host and run again without opening the chat`() {
+        val id = "0123abcd-0123-4567-89ab-0123456789ab"
+        val summary = Home.Summary(connected = true, threadId = id, epoch = "run")
+        val home = home("p")
+        fun host(device: String, digit: Char, live: Home.Summary): MachineState {
+            val row = Home.ChatRow("p", "t1", "private", summary = live)
+            return machine(device, digit, home.copy(workspaces = listOf(home.workspaces.first().copy(chats = listOf(row)))))
+        }
+        val other = host("mac", 'a', summary.copy(threadId = null))
+        val source = host("studio", 'd', summary)
+        val selected = FleetUiState(listOf(source)).chatItems.single()
+        fun copy(current: MachineState) = FleetUiState(listOf(other, current)).chatReference(selected)
+        assertEquals("[Sheprd chat](sheprd://chat-thread/p?on=dddddddddddddddd&thread=$id)", copy(source))
+        assertNull(copy(source.copy(homeLive = false)))
+        assertNull(copy(source.copy(status = MachineLinkState.OFFLINE)))
+        assertNull(copy(host("studio", 'd', summary.copy(epoch = "reused"))))
+        assertNull(copy(host("studio", 'd', summary.copy(threadId = null))))
+        assertNull(copy(host("studio", 'd', summary.copy(connected = false))))
+        assertNull(copy(host("studio", 'c', summary)))
+
+        val fleet = FleetUiState(listOf(other, source))
+        val session = ChatViewState(selected.key, connected = true, stale = false, cursor = Cursor("run", 1))
+        assertEquals(copy(source), fleet.sessionReference(selected, session, id))
+        assertNull(fleet.sessionReference(selected, session.copy(stale = true), id))
+        assertNull(fleet.sessionReference(selected, session.copy(cursor = Cursor("other", 1)), id))
+        assertNull(fleet.sessionReference(selected, session, "wrong-thread"))
+    }
+
     private val machines = listOf(
         machine("mac", 'a', home("core:0a1b2c3d-7437")),
         machine("linux", 'b', home("p2")),

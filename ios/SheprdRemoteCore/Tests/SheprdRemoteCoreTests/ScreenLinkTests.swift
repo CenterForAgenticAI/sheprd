@@ -71,6 +71,20 @@ struct ScreenLinkTests {
         #expect(copy(summary) == nil)
         summary.epoch = epoch.uuidString
         #expect(copy(summary) == "[Sheprd chat](sheprd://chat-thread/a%2Fb?on=AAAAAAAAAAAAAAAA&thread=\(id))")
+        let selection = ScreenLink.ChatSelection(pane: "a/b", computer: computer, summary: summary)
+        #expect(selection.reference(on: computer, current: summary) == copy(summary))
+        #expect(selection.reference(on: computer, current: nil) == nil)
+        var reused = summary
+        reused.epoch = UUID().uuidString
+        #expect(selection.reference(on: computer, current: reused) == nil)
+        reused = summary
+        reused.threadID = nil
+        #expect(selection.reference(on: computer, current: reused) == nil)
+        let other = Computer(
+            device: "other", name: "Studio", origins: [], fingerprint: computer.fingerprint,
+            keyKind: .software, keyData: Data()
+        )
+        #expect(selection.reference(on: other, current: summary) == nil)
         let link = "sheprd://chat-thread/core:t7?on=ssh:studio&thread=\(id)"
         let url = try #require(URL(string: link))
         let row: ScreenLink.Candidate = (summary, "studio", "core:0a1b2c3d-7437")

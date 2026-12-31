@@ -307,10 +307,13 @@ keeps its terminal view.
 
 ## Copy a chat link
 
-In an ACP chat, choose **Copy chat link** (the chain icon beside **Share**
-on desktop, or in the toolbar or **More** menu on mobile). Paste it into
-another chat and add your question, such as “Does this fix the issue in
-[Sheprd chat]?”
+On desktop, choose **Copy chat link** beside **Share** in the ACP chat header.
+On iOS and Android, tap the context ring to open **Session**, then choose
+**Copy chat link**. From the chat list, press and hold a chat and choose
+**Copy chat link** to copy it without opening it or marking it as read.
+
+Paste the link into another chat and add your question, such as “Does this
+fix the issue in [Sheprd chat]?”
 
 The clipboard holds a Markdown link labeled **Sheprd chat**. Its address
 includes the pane ID, a desktop host ID or the first 16 hex digits of a

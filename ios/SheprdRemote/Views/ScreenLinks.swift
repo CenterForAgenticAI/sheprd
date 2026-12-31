@@ -132,3 +132,53 @@ private struct ScreenLinkOpening: ViewModifier {
         model.fleet.machines.first { $0.id == device }?.computer.name ?? "your computer"
     }
 }
+
+extension ChatItem {
+    var linkSelection: ScreenLink.ChatSelection {
+        .init(pane: chat.pane, computer: computer, summary: chat.summary)
+    }
+}
+
+extension Fleet {
+    /// A list action must not open the transcript or mark this chat read.
+    func chatReference(_ row: ScreenLink.ChatSelection) -> String? {
+        guard let machine = machines.first(where: { $0.id == row.device }), machine.watching,
+              !machine.stale, case .online = machine.status else { return nil }
+        let current = machine.home?.workspaces.lazy.flatMap(\.chats).first { $0.pane == row.pane }
+        return row.reference(on: machine.computer, current: current?.summary)
+    }
+}
+
+/// Keep feedback on the surface that handled the action, including the session sheet.
+struct ChatLinkFeedback: Identifiable {
+    let id = UUID()
+    let copied: Bool
+
+    @MainActor
+    static func copy(_ reference: String?) -> Self {
+        guard let reference, !LockState.shared.hidesNames else { return Self(copied: false) }
+        UIPasteboard.general.string = reference
+        return Self(copied: true)
+    }
+}
+
+extension View {
+    func chatLinkFeedback(_ feedback: Binding<ChatLinkFeedback?>) -> some View {
+        overlay(alignment: .top) {
+            if let result = feedback.wrappedValue {
+                ToastCapsule(
+                    lead: result.copied ? .symbol("checkmark", Tokens.Status.done) : .symbol("exclamationmark.triangle", Tokens.Tone.attention),
+                    title: result.copied ? "Chat link copied" : "Reconnect to copy this link",
+                    compact: true
+                )
+                .accessibilityIdentifier(result.copied ? "chat-link-copied" : "chat-link-unavailable")
+                .allowsHitTesting(false)
+                .padding(.top, Tokens.Space.s)
+                .task(id: result.id) {
+                    try? await Task.sleep(for: .seconds(result.copied ? 2 : 4))
+                    if !Task.isCancelled, feedback.wrappedValue?.id == result.id { feedback.wrappedValue = nil }
+                }
+            }
+        }
+    }
+}

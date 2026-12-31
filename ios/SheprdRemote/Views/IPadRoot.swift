@@ -308,6 +308,7 @@ struct IPadRoot: View {
 /// The sidebar: the agents in the order the person chose, then terminals,
 /// narrowed as Home on a phone is (`AgentFilterMenu`), backed by UIKit `UITableView`.
 private struct AttentionList: View {
+    @State private var linkFeedback: ChatLinkFeedback?
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @AppStorage(HomeRow.sortKey) private var sort = AgentSort.priority
@@ -320,12 +321,14 @@ private struct AttentionList: View {
             selection: listed,
             actions: IPadSidebarController.Actions(
                 select: { selection = $0 },
+                copyLink: { linkFeedback = ChatLinkFeedback.copy(model.fleet.chatReference($0)) },
                 openWindow: { openWindow(value: $0) },
                 refresh: { model.fleet.networkChanged() }
             )
         )
         .equatable()
         .ignoresSafeArea()
+        .chatLinkFeedback($linkFeedback)
     }
 
     /// What the list has a row for: a tab's row stands for all its panes.

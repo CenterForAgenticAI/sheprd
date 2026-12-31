@@ -19,7 +19,6 @@ struct ChatScreen: View {
     @State private var historyAfterSession = false
     @State private var roleAfterSession = false
     @State private var showingPanel = false
-    @State private var copiedLink: UUID?
     @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
@@ -191,17 +190,6 @@ struct ChatScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .hidesConnectionToast()
-        .overlay(alignment: .top) {
-            if copiedLink != nil {
-                ToastCapsule(lead: .symbol("checkmark", Tokens.Status.done), title: "Chat link copied", compact: true)
-                    .allowsHitTesting(false)
-            }
-        }
-        .task(id: copiedLink) {
-            guard copiedLink != nil else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copiedLink = nil }
-        }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 if !LockState.shared.hidesNames,
@@ -258,20 +246,7 @@ struct ChatScreen: View {
             if historyAfterSession { historyAfterSession = false; continuation = ConversationDestination() }
             if roleAfterSession { roleAfterSession = false; observer.pickingRole = true }
         }) {
-            if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit, history: {
-                    historyAfterSession = true
-                    showingSession = false
-                }, pickRole: {
-                    roleAfterSession = true
-                    showingSession = false
-                }) {
-                    showingSession = false
-                    dismiss()
-                }
-                .environment(model)
-                .presentationDetents([.medium, .large])
-            }
+            if let store { sessionSheet(store) }
         }
         .sheet(isPresented: $showingPanel) {
             if let store {
@@ -389,26 +364,46 @@ struct ChatScreen: View {
     }
 
     private var extraButtons: Int {
-        [canCopyChat, nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
+        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
+    }
+
+    private func sessionSheet(_ store: ChatStore) -> some View {
+        let reference: (() -> String?)?
+        if canCopyChat {
+            reference = { chatReference() }
+        } else {
+            reference = nil
+        }
+        return SessionSheet(
+            key: key, store: store, name: observer.name, backend: observer.backendName,
+            credit: observer.credit, chatReference: reference,
+            history: {
+                historyAfterSession = true
+                showingSession = false
+            },
+            pickRole: {
+                roleAfterSession = true
+                showingSession = false
+            }
+        ) {
+            showingSession = false
+            dismiss()
+        }
+        .environment(model)
+        .presentationDetents([.medium, .large])
     }
 
     private var canCopyChat: Bool {
         observer.hasTranscript && observer.terminal == nil && observer.computer != nil && !LockState.shared.hidesNames
     }
 
-    private func copyChatLink() {
-        guard canCopyChat, let computer = observer.computer else { return }
-        guard let store, !store.stale, store.connected, let epoch = store.cursor?.epoch,
+    private func chatReference() -> String? {
+        guard canCopyChat, let computer = observer.computer,
+              let store, !store.stale, store.connected, let epoch = store.cursor?.epoch,
               let summary = model.fleet.liveChatSummary(key),
               (summary.epoch == nil && summary.threadID == nil) || summary.epoch.flatMap(UUID.init(uuidString:)) == epoch,
-              expectedThread.map(verified) ?? true,
-              let text = ScreenLink.chatReference(pane: key.pane, computer: computer, summary: summary)
-        else {
-            model.message = "Reconnect to verify this chat before copying its link."
-            return
-        }
-        UIPasteboard.general.string = text
-        copiedLink = UUID()
+              expectedThread.map(verified) ?? true else { return nil }
+        return ScreenLink.chatReference(pane: key.pane, computer: computer, summary: summary)
     }
 
     /// Whether the bar has room for every button and the workspace's name.
@@ -451,14 +446,6 @@ struct ChatScreen: View {
     /// row each in the menu.
     @ViewBuilder
     private func extras(inMenu: Bool) -> some View {
-        if canCopyChat {
-            Button(action: copyChatLink) {
-                if inMenu { Label("Copy chat link", systemImage: "link") }
-                else { Image(systemName: "link").modifier(BarButtonFrame()) }
-            }
-            .accessibilityLabel("Copy chat link")
-            .accessibilityIdentifier("chat-copy-link")
-        }
         if let nearbyComputer {
             OpenNearbyButton(key: key, computer: nearbyComputer, nearby: nearby, inMenu: inMenu)
         }
