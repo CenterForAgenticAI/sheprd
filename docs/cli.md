@@ -1791,7 +1791,8 @@ sheprd signing open
   and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
   `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
   whether the private key is or may be there (`kept`), and its `protection`
-  (`tpm`, `keyring`, `keychain` or null).
+  (`tpm`, `keyring`, `keychain` or null). A computer with `unasked` true has not
+  heard that commits wait, so it still signs without asking.
 - `create` makes the key when there is none, copies it to the fleet's computers
   that can protect it, and opens Settings > Commit signing, where the person adds it to
   GitHub. With a key already, it changes nothing, says so and exits 0. Agents

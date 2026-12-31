@@ -1,28 +1,60 @@
 import CryptoKit
 import Foundation
 
-/// Whether each commit waits for the person before a computer signs it. The
-/// latest choice wins, on every computer.
+/// What a computer does with a commit an agent makes.
+public enum SigningApproval: Hashable, Sendable {
+    /// Signs it at once.
+    case atOnce
+    /// Waits for the person.
+    case ask
+}
+
+/// On the wire it is whether to confirm.
+extension SigningApproval: Codable {
+    public init(from decoder: any Decoder) throws {
+        self = try decoder.singleValueContainer().decode(Bool.self) ? .ask : .atOnce
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(self == .ask)
+    }
+}
+
+/// The person's choice, and when they made it. The latest wins, on every
+/// computer.
 public struct SigningMode: Codable, Hashable, Sendable {
-    public var confirm: Bool
+    public var approval: SigningApproval
     /// When it was chosen, Unix milliseconds; 0 when it never was.
     public var updatedMs: UInt64
 
-    public init(confirm: Bool = false, updatedMs: UInt64 = 0) {
-        self.confirm = confirm
+    public init(_ approval: SigningApproval = .atOnce, updatedMs: UInt64 = 0) {
+        self.approval = approval
         self.updatedMs = updatedMs
     }
 
     enum CodingKeys: String, CodingKey {
-        case confirm
+        case approval = "confirm"
         case updatedMs = "updated_ms"
     }
 
     /// The later of two. Of two made at once, the one that asks.
     public func latest(_ other: SigningMode) -> SigningMode {
         if updatedMs != other.updatedMs { return updatedMs > other.updatedMs ? self : other }
-        return confirm ? self : other
+        return approval == .ask ? self : other
     }
+
+    /// A choice from the future counts as made at `now`, so later ones win.
+    func made(by now: UInt64) -> SigningMode {
+        SigningMode(approval, updatedMs: min(updatedMs, now))
+    }
+}
+
+/// Has every computer forget `key`, a public key line.
+public struct SharedSigningRemoval: Codable, Sendable {
+    public var key: String
+
+    public init(key: String) { self.key = key }
 }
 
 /// The key every computer signs its agents' commits with, as one computer

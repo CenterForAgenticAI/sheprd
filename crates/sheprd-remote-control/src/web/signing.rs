@@ -16,6 +16,14 @@ use axum::{
     routing::{get, post, put},
 };
 use sheprd_client::link::ops::{CommitKeyHeld, CommitKeyMode};
+use std::time::Duration;
+
+/// How long a key just made takes at most to reach this computer's agents.
+const COPIED: Duration = Duration::from_secs(8);
+/// How long to look for one the app did not say it made.
+const NOTICED: Duration = Duration::from_secs(2);
+/// What the app's program exits with when the app did not answer in time.
+const TIMED_OUT: i32 = 7;
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -41,12 +49,24 @@ async fn choose(
     _: Device,
     Json(mode): Json<CommitKeyMode>,
 ) -> Result<Json<wire::Shared>, ApiError> {
-    keep(state, move |store| store.adopt(mode).map(Some)).await
+    keep(state, move |store| {
+        store.adopt(mode, super::now_ms()).map(Some)
+    })
+    .await
 }
 
-/// Forgets the key here. This computer's app then removes it everywhere.
-async fn remove(State(state): State<Shared>, _: Device) -> Result<Json<wire::Shared>, ApiError> {
-    keep(state, |store| store.remove(super::now_ms()).map(Some)).await
+/// Forgets the key named here, and has this computer's app remove it
+/// everywhere. A phone may ask long after the person did, when another key
+/// took its place, so it says which one.
+async fn remove(
+    State(state): State<Shared>,
+    _: Device,
+    Json(wire::Removal { key }): Json<wire::Removal>,
+) -> Result<Json<wire::Shared>, ApiError> {
+    keep(state, move |store| {
+        store.remove_everywhere(&key, super::now_ms()).map(Some)
+    })
+    .await
 }
 
 /// Has this computer's app make the key where there is none: the app keeps
@@ -68,12 +88,34 @@ async fn create(State(state): State<Shared>, _: Device) -> Result<Json<wire::Sha
             .stderr(std::process::Stdio::null())
             .status()
     });
-    if !made.await?.is_ok_and(|status| status.success()) {
-        return Err(ApiError::Invalid(
-            "Sheprd did not make a key: check that it is open on this computer",
-        ));
+    let ended = made.await?.ok().and_then(|status| status.code());
+    let made = ended == Some(0);
+    // The app copies the key here just after it made it, also when it was
+    // too slow to say so.
+    let until = tokio::time::Instant::now() + if made { COPIED } else { NOTICED };
+    loop {
+        let shared = keep(state.clone(), Store::held).await?;
+        if shared.public.is_some() {
+            return Ok(shared);
+        }
+        if tokio::time::Instant::now() >= until {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    keep(state, Store::held).await
+    // Told apart from a refusal: a phone then asks no other computer, which
+    // would make a second key.
+    Err(match ended {
+        Some(0) => ApiError::Unanswered(
+            "Sheprd made a key, which has not reached this computer's agents yet",
+        ),
+        Some(TIMED_OUT) | None => {
+            ApiError::Unanswered("Sheprd did not answer in time, and may still make the key")
+        }
+        Some(_) => {
+            ApiError::Invalid("Sheprd did not make a key: check that it is open on this computer")
+        }
+    })
 }
 
 async fn keep(
@@ -89,8 +131,8 @@ async fn keep(
     })?;
     Ok(Json(held.map_or_else(wire::Shared::default, |held| {
         wire::Shared {
-            holds: held.public.is_some() && held.protection.is_some(),
-            public: held.public,
+            holds: held.key.protection().is_some(),
+            public: held.key.public().map(str::to_owned),
             mode: held.mode,
         }
     })))

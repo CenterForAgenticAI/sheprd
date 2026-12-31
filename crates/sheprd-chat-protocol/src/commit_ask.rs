@@ -20,6 +20,15 @@ pub struct CommitAsk {
     pub tag: Option<String>,
     /// The message's first line.
     pub subject: String,
+    /// How many lines with text follow that one.
+    #[serde(default)]
+    pub more_lines: usize,
+    /// Who wrote it, when that is not who commits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// How much it changes, in Git's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<String>,
     /// Who commits it, as `Name <email>`.
     #[serde(default)]
     pub committer: String,
@@ -31,7 +40,8 @@ pub struct CommitAsk {
 
 impl CommitAsk {
     /// The request's title, which every client shows: what is signed, then
-    /// where. Characters that do not show as themselves are left out.
+    /// where and by whom. What it leaves out, it says so: a cut line ends in
+    /// `…`, and a character that does not show as itself becomes `\u{fffd}`.
     pub fn title(&self) -> String {
         let place = [&self.repository, &self.branch]
             .into_iter()
@@ -44,21 +54,47 @@ impl CommitAsk {
             Some(tag) => format!("Sign the tag {}?", line(tag)),
             None => "Sign this commit?".to_owned(),
         };
-        [question, line(&self.subject), place, line(&self.committer)]
-            .into_iter()
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n")
+        let more = match self.more_lines {
+            0 => String::new(),
+            1 => "(1 more line in the message)".to_owned(),
+            count => format!("({count} more lines in the message)"),
+        };
+        let changes = self.changes.as_deref().map(line).unwrap_or_default();
+        let author = self
+            .author
+            .as_deref()
+            .map(|author| format!("Written by {}", line(author)))
+            .unwrap_or_default();
+        [
+            question,
+            line(&self.subject),
+            more,
+            changes,
+            place,
+            line(&self.committer),
+            author,
+        ]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
     }
 }
 
+/// `text` on one line, saying where it hides or cuts any of it.
 fn line(text: &str) -> String {
-    let shown = text
-        .chars()
-        .filter(|c| *c != '\n' && crate::shows(*c))
-        .take(MAX_LINE)
-        .collect::<String>();
-    shown.trim().to_owned()
+    let mut shown = text.trim().chars().map(|c| {
+        if c != '\n' && crate::shows(c) {
+            c
+        } else {
+            char::REPLACEMENT_CHARACTER
+        }
+    });
+    let mut out: String = shown.by_ref().take(MAX_LINE).collect();
+    if shown.next().is_some() {
+        out.push('…');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -72,16 +108,29 @@ mod tests {
             committer: "A <a@example.com>".into(),
             repository: Some("o/r".into()),
             branch: Some("main".into()),
-            tag: None,
+            ..CommitAsk::default()
         };
         assert_eq!(
             ask.title(),
-            "Sign this commit?\nfix: onetwo\no/r · main\nA <a@example.com>"
+            "Sign this commit?\nfix: one\u{fffd}\u{fffd}two\no/r · main\nA <a@example.com>"
         );
         let tag = CommitAsk {
             tag: Some("v1".into()),
             ..CommitAsk::default()
         };
         assert_eq!(tag.title(), "Sign the tag v1?");
+        let long = CommitAsk {
+            subject: "x".repeat(MAX_LINE + 1),
+            more_lines: 2,
+            author: Some("B <b@example.com>".into()),
+            ..CommitAsk::default()
+        };
+        let cut = "x".repeat(MAX_LINE);
+        assert_eq!(
+            long.title(),
+            format!(
+                "Sign this commit?\n{cut}…\n(2 more lines in the message)\nWritten by B <b@example.com>"
+            )
+        );
     }
 }

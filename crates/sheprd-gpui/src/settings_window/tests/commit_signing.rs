@@ -35,6 +35,7 @@ fn page(cx: &mut TestAppContext) -> (Entity<SettingsWindow>, &mut VisualTestCont
 #[gpui::test]
 fn the_commit_signing_key_is_made_copied_and_removed(cx: &mut TestAppContext) {
     use crate::commit_keys::{CommitKeys, HERE, State};
+    use crate::control::protocol::signing::Approval;
     let dir = tempfile::tempdir().unwrap();
     let _carrier = crate::commit_keys::tests::install(cx, &dir.path().join("signing"));
     let (_view, cx) = page(cx);
@@ -54,13 +55,16 @@ fn the_commit_signing_key_is_made_copied_and_removed(cx: &mut TestAppContext) {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some(public.as_str()));
 
-    click(cx, "signing-mode-confirm-pick");
+    click(cx, "signing-mode-confirm-title");
     cx.run_until_parked();
-    assert!(cx.update(|_, cx| CommitKeys::confirms(cx)));
+    assert_eq!(cx.update(|_, cx| CommitKeys::approval(cx)), Approval::Ask);
     assert_eq!(cx.update(|_, cx| CommitKeys::public(cx)), Some(public));
-    click(cx, "signing-mode-auto-pick");
+    click(cx, "signing-mode-auto-title");
     cx.run_until_parked();
-    assert!(!cx.update(|_, cx| CommitKeys::confirms(cx)));
+    assert_eq!(
+        cx.update(|_, cx| CommitKeys::approval(cx)),
+        Approval::AtOnce
+    );
 
     click(cx, "signing-remove-from-here");
     cx.run_until_parked();
@@ -104,6 +108,7 @@ fn a_computers_row_says_whether_it_may_have_the_key() {
             state,
             kept,
             protection,
+            unasked: false,
         })
     };
     let holds = line(State::Holds, true, Some(Protection::Tpm));

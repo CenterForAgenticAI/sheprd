@@ -19,7 +19,9 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use secrecy::{ExposeSecret as _, SecretString};
 use sheprd_client::{
     commit_key::{self, RECORD},
-    link::ops::{CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding},
+    link::ops::{
+        Approval, CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding, HeldKey,
+    },
     private_file,
 };
 use std::{fs::File, io, path::PathBuf};
@@ -79,7 +81,7 @@ impl<K: Keeper> Store<K> {
         // One that opens is the proof; trying again would cost a TPM's second.
         let can = held
             .as_ref()
-            .and_then(|held| held.protection)
+            .and_then(|held| held.key.protection())
             .or_else(|| self.keeper.can(&self.dir));
         Ok(CommitKeyStanding {
             held,
@@ -103,14 +105,31 @@ impl<K: Keeper> Store<K> {
             .collect();
         let public = sshsig::ed25519_public(&SigningKey::from_bytes(&seed), &comment);
         let updated_ms = self.later(now_ms)?;
-        self.keep(updated_ms, Some(public), Some(&encoded(&seed)))
+        self.keep(updated_ms, public, Some(&encoded(&seed)))
     }
 
     /// Forgets the key, remembering when.
     pub fn remove(&self, now_ms: u64) -> Result<CommitKeyHeld, Error> {
         let _lock = self.lock()?;
         let updated_ms = self.later(now_ms)?;
-        self.keep(updated_ms, None, None)
+        self.forget(updated_ms, None)
+    }
+
+    /// Forgets the key `public` names, and notes that the person wants it
+    /// removed from every computer, which this one's app does. Another key
+    /// here is none of theirs, and stays.
+    pub fn remove_everywhere(&self, public: &str, now_ms: u64) -> Result<CommitKeyHeld, Error> {
+        if !sshsig::is_ed25519_public(public) {
+            return Err(Error::NotAKey);
+        }
+        let _lock = self.lock()?;
+        if let Some(held) = self.held()?
+            && held.key.public().is_some_and(|here| here != public)
+        {
+            return Ok(held);
+        }
+        let updated_ms = self.later(now_ms)?;
+        self.forget(updated_ms, Some(public.to_owned()))
     }
 
     /// The seed, to offer a computer that protects it, or `None` when this
@@ -135,52 +154,55 @@ impl<K: Keeper> Store<K> {
         }
         let _lock = self.lock()?;
         if let Some(mode) = offer.mode {
-            self.merge(mode)?;
+            self.merge(mode, now_ms)?;
         }
         let before = self.usable()?;
         let updated_ms = offer.updated_ms.min(self.later(now_ms)?);
         if let Some(before) = before {
-            let lacks = before.protection.is_none() && offer.seed.is_some();
-            let completes = lacks && before.public == offer.public;
+            let lacks = before.key.protection().is_none() && offer.seed.is_some();
+            let completes = lacks && before.key.public() == offer.public.as_deref();
             if before.updated_ms >= updated_ms && !completes {
                 return Ok(before);
             }
         }
+        let Some(public) = offer.public.clone() else {
+            return self.forget(updated_ms, None);
+        };
         let seed = offer.seed.as_deref().map(SecretString::from);
-        self.keep(updated_ms, offer.public.clone(), seed.as_ref())
+        self.keep(updated_ms, public, seed.as_ref())
     }
 
-    /// Whether commits ask first, from now on. Kept without a key too, for
-    /// the one made next.
-    pub fn set_mode(&self, confirm: bool, now_ms: u64) -> Result<CommitKeyHeld, Error> {
-        let _lock = self.lock()?;
-        let before = self.mode()?;
-        let updated_ms = now_ms.max(before.updated_ms.saturating_add(1));
-        self.merge(CommitKeyMode {
-            confirm,
-            updated_ms,
-        })
+    /// How commits are signed from now on. Kept without a key too, for the
+    /// one made next.
+    pub fn choose(&self, approval: Approval, now_ms: u64) -> Result<CommitKeyHeld, Error> {
+        let updated_ms = u64::MAX;
+        self.adopt(
+            CommitKeyMode {
+                approval,
+                updated_ms,
+            },
+            now_ms,
+        )
     }
 
     /// Records `mode`, chosen elsewhere, if it is the latest.
-    pub fn adopt(&self, mode: CommitKeyMode) -> Result<CommitKeyHeld, Error> {
+    pub fn adopt(&self, mode: CommitKeyMode, now_ms: u64) -> Result<CommitKeyHeld, Error> {
         let _lock = self.lock()?;
-        self.merge(mode)
+        self.merge(mode, now_ms)
     }
 
-    fn mode(&self) -> Result<CommitKeyMode, Error> {
-        Ok(self.held()?.map(|held| held.mode).unwrap_or_default())
-    }
-
-    /// Records `mode` if it is later than the one here.
-    fn merge(&self, mode: CommitKeyMode) -> Result<CommitKeyHeld, Error> {
+    /// Records `mode` if it is later than the one here. A time ahead of this
+    /// clock counts as now, whichever of the two has it.
+    fn merge(&self, mode: CommitKeyMode, now_ms: u64) -> Result<CommitKeyHeld, Error> {
         let mut held = self.held()?.unwrap_or(CommitKeyHeld {
             updated_ms: 0,
-            public: None,
-            protection: None,
+            key: HeldKey::NONE,
             mode: CommitKeyMode::default(),
         });
-        let latest = held.mode.latest(mode);
+        let latest = held
+            .mode
+            .made_by(now_ms)
+            .latest(mode.made_by(now_ms.saturating_add(1)));
         if latest != held.mode {
             held.mode = latest;
             self.record(&held)?;
@@ -208,11 +230,14 @@ impl<K: Keeper> Store<K> {
 
     /// The key this computer protects, which must be the one its record names.
     fn own(&self) -> Result<Option<(SecretString, SigningKey)>, Error> {
-        let Some(held) = self.held()?.filter(|held| held.protection.is_some()) else {
+        let Some(held) = self.held()? else {
+            return Ok(None);
+        };
+        let HeldKey::Holds { public, .. } = &held.key else {
             return Ok(None);
         };
         let seed = self.keeper.read(&self.dir)?.ok_or(Error::Mismatch)?;
-        let key = matching(&seed, held.public.as_deref().unwrap_or_default());
+        let key = matching(&seed, public);
         Ok(Some((seed, key.ok_or(Error::Mismatch)?)))
     }
 
@@ -224,38 +249,46 @@ impl<K: Keeper> Store<K> {
         let Some(held) = self.held()? else {
             return Ok(None);
         };
-        let opens = held.protection.is_none()
-            || match self.keeper.read(&self.dir) {
-                Ok(Some(seed)) => held
-                    .public
-                    .as_ref()
-                    .is_some_and(|public| matching(&seed, public).is_some()),
+        let opens = match &held.key {
+            HeldKey::Removed { .. } | HeldKey::Known { .. } => true,
+            HeldKey::Holds { public, .. } => match self.keeper.read(&self.dir) {
+                Ok(Some(seed)) => matching(&seed, public).is_some(),
                 Err(KeeperError::Locked) => true,
                 Ok(None) | Err(_) => false,
-            };
+            },
+        };
         Ok(opens.then_some(held))
     }
 
     fn keep(
         &self,
         updated_ms: u64,
-        public: Option<String>,
+        public: String,
         seed: Option<&SecretString>,
     ) -> Result<CommitKeyHeld, Error> {
-        let protection = match seed {
-            Some(seed) if self.keeper.can(&self.dir).is_some() => {
-                Some(self.keeper.save(&self.dir, seed)?)
-            }
+        let key = match seed {
+            Some(seed) if self.keeper.can(&self.dir).is_some() => HeldKey::Holds {
+                public,
+                protection: self.keeper.save(&self.dir, seed)?,
+            },
             _ => {
                 self.keeper.forget(&self.dir)?;
-                None
+                HeldKey::Known { public }
             }
         };
+        self.change(updated_ms, key)
+    }
+
+    fn forget(&self, updated_ms: u64, everywhere: Option<String>) -> Result<CommitKeyHeld, Error> {
+        self.keeper.forget(&self.dir)?;
+        self.change(updated_ms, HeldKey::Removed { everywhere })
+    }
+
+    fn change(&self, updated_ms: u64, key: HeldKey) -> Result<CommitKeyHeld, Error> {
         let held = CommitKeyHeld {
             updated_ms,
-            public,
-            protection,
-            mode: self.mode()?,
+            key,
+            mode: self.held()?.map(|held| held.mode).unwrap_or_default(),
         };
         self.record(&held)?;
         Ok(held)

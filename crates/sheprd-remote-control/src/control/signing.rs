@@ -181,6 +181,12 @@ pub struct Shared {
     pub mode: CommitKeyMode,
 }
 
+/// The key a person has removed from every computer, by its public half.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Removal {
+    pub key: String,
+}
+
 /// Whether the phone that asks can sign for this computer now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Enrolled {

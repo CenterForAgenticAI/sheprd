@@ -306,16 +306,32 @@ copy.
   key and its copies are the same either way. To confirm, the helper asks the
   chat it runs in (`Command::SignCommit`), which shows a permission request on
   every device that has the chat open and sends the usual push; the first
-  answer counts, and auto accepting never gives one. The computer then signs
-  with its own copy. Without an answer in 10 minutes, or without a chat to ask,
-  a commit goes unsigned and a tag fails. The choice (`CommitKeyMode`) travels
-  with the time it was made, and the latest wins. A computer whose Sheprd is
-  too old to ask is left without the key while commits wait for the person.
+  answer counts, and auto accepting never gives one, so the push also comes
+  while it is on. The computer then signs with its own copy. The request shows
+  the subject, the start of the message, the author where it is not the
+  committer, and the size of the change; it says so where text is cut, and
+  draws a hidden character as `U+FFFD`. Without an answer in 10 minutes, or
+  without a chat to ask, a commit goes unsigned and a tag fails. A chat with
+  too many commits waiting, or one started by a Sheprd too old to ask, fails
+  the commit and says why, so nothing goes unsigned that the person could have
+  been asked about.
   This is Sheprd's rule, not the key's: a program running as the person can
   still use the key directly, or answer the chat itself.
+- **The choice travels** (`CommitKeyMode`) with the time it was made, and the
+  latest wins; of two at once, the one that asks. A time from the future counts
+  as now. Whatever runs on a host can edit its record, so a host may only have
+  the others ask: one that says to stop asking is told again to ask. Only the
+  app here and a phone paired with this computer stop it. A computer that did
+  not hear yet that commits wait shows in Settings as signing without asking,
+  and one whose Sheprd is too old to ask is left without the key meanwhile.
 - **On phones:** `/api/v2/signing/shared` reads the public key and the choice,
   changes the choice, has the computer's open app make the first key, or
-  removes the copy there, which that computer's app then does everywhere.
+  removes the key. A removal names the key, as the phone may send it days
+  later, when that computer is back. It leaves the name in that computer's
+  record, and its app then removes the key everywhere; a copy removed there by
+  itself leaves none, and changes nothing elsewhere. A phone passes on what was
+  chosen on it, and what it heard only when that is to ask. It asks a second
+  computer to make the key only after the first said it made none.
 - **Where it cannot be kept,** such as a cloud machine with neither, an
   enrolled device is asked as before; without one the commit goes unsigned at
   once, and the chat's instructions have the agent say so and ask whether to

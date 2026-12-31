@@ -17,6 +17,10 @@ use std::path::Path;
 pub(super) enum Word {
     Sign,
     Deny,
+    /// Too many already wait in the chat.
+    Busy,
+    /// The chat's program predates such questions.
+    Outdated,
     /// Nobody answered in time, or no chat could ask.
     Silence,
 }
@@ -25,19 +29,21 @@ pub(super) fn describe(
     signable: &Signable<'_>,
     repository: Option<String>,
     branch: Option<String>,
+    changes: Option<String>,
 ) -> CommitAsk {
-    let (tag, by) = match &signable.kind {
-        Kind::Commit { committer, .. } => (None, *committer),
-        Kind::Tag { name, tagger, .. } => (Some((*name).to_owned()), *tagger),
+    let (tag, author, by) = match &signable.kind {
+        Kind::Commit {
+            author, committer, ..
+        } => (None, *author, *committer),
+        Kind::Tag { name, tagger, .. } => (Some((*name).to_owned()), *tagger, *tagger),
     };
-    // The date follows the address.
-    let committer = by
-        .rsplit_once('>')
-        .map_or(by.to_owned(), |(who, _)| format!("{who}>"));
     CommitAsk {
         tag,
         subject: signable.subject.to_owned(),
-        committer,
+        more_lines: signable.more_lines,
+        committer: by.to_owned(),
+        author: (author != by).then(|| author.to_owned()),
+        changes,
         repository,
         branch,
     }
@@ -116,6 +122,8 @@ pub(super) fn asked(
                     break match rejected {
                         None => Word::Sign,
                         Some(Rejection::Denied) => Word::Deny,
+                        Some(Rejection::QueueFull) => Word::Busy,
+                        Some(Rejection::Unsupported) => Word::Outdated,
                         Some(why) => {
                             eprintln!("Sheprd: the chat could not ask for approval: {why}");
                             Word::Silence
@@ -191,10 +199,12 @@ mod tests {
     fn only_the_persons_yes_signs() {
         assert_eq!(word(Some(None), true), Word::Sign);
         assert_eq!(word(Some(Some(Rejection::Denied)), true), Word::Deny);
+        assert_eq!(word(Some(Some(Rejection::QueueFull)), true), Word::Busy);
         assert_eq!(
             word(Some(Some(Rejection::Unsupported)), true),
-            Word::Silence
+            Word::Outdated
         );
+        assert_eq!(word(Some(Some(Rejection::NotReady)), true), Word::Silence);
         assert_eq!(word(None, true), Word::Silence, "nobody answered");
         assert_eq!(word(None, false), Word::Silence, "its git ended");
     }
@@ -206,7 +216,11 @@ mod tests {
             "a".repeat(40)
         );
         let signable = Signable::parse(object.as_bytes()).unwrap();
-        let ask = describe(&signable, Some("o/r".into()), None);
-        assert_eq!(ask.title(), "Sign this commit?\nfeat: one\no/r\nB <b@x.y>");
+        let changes = Some("1 file changed".into());
+        let ask = describe(&signable, Some("o/r".into()), None, changes);
+        assert_eq!(
+            ask.title(),
+            "Sign this commit?\nfeat: one\n(1 more line in the message)\n1 file changed\no/r\nB <b@x.y>\nWritten by A <a@x.y>"
+        );
     }
 }

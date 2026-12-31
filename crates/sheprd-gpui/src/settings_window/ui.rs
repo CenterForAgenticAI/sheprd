@@ -330,6 +330,14 @@ pub(in crate::settings_window) fn nav_row(
     )
 }
 
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A row that is one choice of several.
+struct Pick {
+    on: bool,
+    act: OnClick,
+}
+
 pub(in crate::settings_window) struct Row {
     theme: Theme,
     id: SharedString,
@@ -345,6 +353,8 @@ pub(in crate::settings_window) struct Row {
     /// Places controls below the full-width title and description so wide
     /// controls (such as multi-option segmented strips) never squeeze text.
     stacked: bool,
+    /// Makes the whole row one choice of several.
+    pick: Option<Pick>,
 }
 
 pub(in crate::settings_window) fn row(
@@ -363,6 +373,7 @@ pub(in crate::settings_window) fn row(
         dot: None,
         last: false,
         stacked: false,
+        pick: None,
     }
 }
 
@@ -391,6 +402,16 @@ impl Row {
         self.controls.push(control.into_any_element());
         self
     }
+    /// Makes the row a radio button, picked anywhere on it.
+    pub(in crate::settings_window) fn pick(
+        mut self,
+        on: bool,
+        act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let act = Box::new(act);
+        self.pick = Some(Pick { on, act });
+        self
+    }
     /// Omits the trailing divider for the final row inside a grouped card.
     pub(in crate::settings_window) fn last(mut self) -> Self {
         self.last = true;
@@ -412,8 +433,9 @@ impl Row {
 /// screen reader reads after it, so its unnamed controls are heard in context.
 impl IntoElement for Row {
     type Element = Stateful<Div>;
-    fn into_element(self) -> Stateful<Div> {
+    fn into_element(mut self) -> Stateful<Div> {
         let id = self.id.clone();
+        let pick = self.pick.take();
         let title = self.title.clone();
         let help = self.disabled.clone().or_else(|| self.description.clone());
         self.into_div()
@@ -421,6 +443,12 @@ impl IntoElement for Row {
             .role(Role::Group)
             .aria_label(title)
             .when_some(help, |row, help| row.aria_description(help))
+            .when_some(pick, |row, Pick { on, act }| {
+                row.role(Role::RadioButton)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .cursor_pointer()
+                    .on_click(act)
+            })
     }
 }
 

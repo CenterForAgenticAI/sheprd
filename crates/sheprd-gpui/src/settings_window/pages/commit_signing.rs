@@ -7,13 +7,12 @@
 use super::{SettingsWindow, ui};
 use crate::{
     commit_keys::{Busy, CommitKeys, Computer, HERE, State},
-    control::protocol::signing::Protection,
+    control::protocol::signing::{Approval, Protection},
     i18n::fl,
     settings_window::Section,
 };
 use gpui::{
-    App, ClipboardItem, Context, Div, Role, Subscription, Toggled, WeakEntity, div, prelude::*, px,
-    rgb,
+    App, ClipboardItem, Context, Div, Role, Subscription, WeakEntity, div, prelude::*, px, rgb,
 };
 
 const GITHUB: &str = "https://github.com/settings/ssh/new";
@@ -64,10 +63,16 @@ pub(in crate::settings_window) fn state_line(computer: &Computer) -> String {
         (State::Unreachable, _) => fl!("settings-signing-unreachable"),
         (State::Waiting, _) => fl!("settings-signing-waiting"),
     };
-    if computer.kept && computer.state != State::Holds {
-        return format!("{line} {}", fl!("settings-signing-may-have"));
-    }
-    line
+    let may_have = computer.kept && computer.state != State::Holds;
+    [
+        Some(line),
+        may_have.then(|| fl!("settings-signing-may-have")),
+        computer.unasked.then(|| fl!("settings-signing-unasked")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 impl SettingsWindow {
@@ -89,7 +94,8 @@ impl SettingsWindow {
         let theme = self.theme.clone();
         let mut page = div().flex().flex_col();
         if CommitKeys::managed(cx) {
-            let rows = [false, true].map(|confirm| self.signing_mode_row(confirm, cx));
+            let rows = [Approval::AtOnce, Approval::Ask]
+                .map(|approval| self.signing_mode_row(approval, cx));
             page = page.child(
                 div()
                     .id("signing-mode")
@@ -102,22 +108,21 @@ impl SettingsWindow {
         page.child(ui::rows_card(&theme, self.commit_key_rows(cx)).mt(px(8.)))
     }
 
-    /// One of the two ways, picked anywhere on its button.
-    fn signing_mode_row(&self, confirm: bool, cx: &mut Context<Self>) -> ui::Row {
+    /// One of the two ways, picked anywhere on its row.
+    fn signing_mode_row(&self, approval: Approval, cx: &mut Context<Self>) -> ui::Row {
         let theme = &self.theme;
-        let on = CommitKeys::confirms(cx) == confirm;
-        let (id, title, detail) = if confirm {
-            (
+        let on = CommitKeys::approval(cx) == approval;
+        let (id, title, detail) = match approval {
+            Approval::Ask => (
                 "signing-mode-confirm",
                 fl!("settings-signing-confirm"),
                 fl!("settings-signing-confirm-description"),
-            )
-        } else {
-            (
+            ),
+            Approval::AtOnce => (
                 "signing-mode-auto",
                 fl!("settings-signing-auto"),
                 fl!("settings-signing-auto-description"),
-            )
+            ),
         };
         let mark = div()
             .size(px(16.))
@@ -130,20 +135,16 @@ impl SettingsWindow {
             .when(on, |mark| {
                 mark.child(div().size(px(8.)).rounded_full().bg(rgb(theme.primary())))
             });
-        let pick = div()
-            .id(format!("{id}-pick"))
-            .debug_selector(move || format!("{id}-pick"))
-            .p(px(6.))
-            .cursor_pointer()
-            .role(Role::RadioButton)
-            .aria_label(title.clone())
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .child(mark)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                CommitKeys::set_confirm(cx, confirm);
-                cx.notify();
-            }));
-        ui::row(theme, id, title).description(detail).control(pick)
+        ui::row(theme, id, title)
+            .description(detail)
+            .control(mark)
+            .pick(
+                on,
+                cx.listener(move |_, _, _, cx| {
+                    CommitKeys::choose(cx, approval);
+                    cx.notify();
+                }),
+            )
     }
 
     fn commit_key_confirm(&mut self, ask: Confirm, cx: &mut Context<Self>) {

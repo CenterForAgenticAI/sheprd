@@ -29,7 +29,10 @@ use sheprd_client::{
     ConnectTarget, commit_key,
     link::{
         self, LinkExt as _, ShellLink,
-        ops::{CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding, CommitKeyStatus},
+        ops::{
+            CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding, CommitKeyStatus,
+            HeldKey,
+        },
     },
 };
 use sheprd_remote_control::control::commit_key::{Error, Keeper, Store, System};
@@ -211,7 +214,8 @@ impl CommitKeys {
 
     /// The public key in use, for a person to register.
     pub(crate) fn public(cx: &App) -> Option<String> {
-        cx.try_global::<Self>()?.held.as_ref()?.public.clone()
+        let held = cx.try_global::<Self>()?.held.as_ref()?;
+        held.key.public().map(str::to_owned)
     }
 
     pub(crate) fn busy(cx: &App) -> Option<Busy> {
@@ -246,6 +250,7 @@ impl CommitKeys {
         };
         let empty = Ledger::new();
         let ledger = this.ledger.as_ref().unwrap_or(&empty);
+        let ours = this.held.as_ref().map(|held| held.mode).unwrap_or_default();
         let computer = |id: &str, name: String, state: State| {
             let entry = ledger.get(id);
             Computer {
@@ -254,6 +259,7 @@ impl CommitKeys {
                 state,
                 kept: entry.is_some_and(Entry::kept),
                 protection: entry.and_then(|entry| entry.protection),
+                unasked: entry.is_some_and(|entry| entry.unasked(ours)),
             }
         };
         let asked = |id: &str| this.links.get(id).and_then(|link| link.state);
@@ -281,7 +287,10 @@ impl CommitKeys {
                 out.push(computer(id, entry.name.clone(), state));
             }
         }
-        let made = this.held.as_ref().is_some_and(|held| held.public.is_some());
+        let made = this
+            .held
+            .as_ref()
+            .is_some_and(|held| held.key.public().is_some());
         out.retain(|computer| made || computer.kept);
         out
     }
@@ -326,7 +335,11 @@ impl CommitKeys {
         let agents = cx.global::<Self>().agents.clone();
         let copy = cx.background_executor().spawn(async move {
             match agents.map_or(Ok(None), |dir| commit_key::held(&dir)) {
-                Ok(held) if held.as_ref().is_some_and(|held| held.public.is_some()) => {
+                Ok(held)
+                    if held
+                        .as_ref()
+                        .is_some_and(|held| held.key.public().is_some()) =>
+                {
                     Err(NotFirst::Exists)
                 }
                 Ok(_) => Ok(()),
@@ -348,7 +361,7 @@ impl CommitKeys {
             return Err(NotFirst::Busy);
         }
         match &this.held {
-            Some(held) if held.public.is_some() => return Err(NotFirst::Exists),
+            Some(held) if held.key.public().is_some() => return Err(NotFirst::Exists),
             None if this.unread || this.original.is_none() => return Err(NotFirst::Unread),
             _ => {}
         }
@@ -655,7 +668,7 @@ impl CommitKeys {
     /// what was known before, for [`Self::unsend`].
     fn next(cx: &mut App, id: &str, standing: &CommitKeyStanding) -> (Next, Entry) {
         if let Some(held) = &standing.held {
-            Self::adopt(cx, held.mode);
+            Self::hear(cx, id, held.mode);
         }
         cx.update_global::<Self, _>(|this, cx| {
             let name = this.name(id);

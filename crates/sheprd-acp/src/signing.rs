@@ -7,6 +7,7 @@
 //! every throwaway repository a test suite makes. The agents' key asks
 //! nobody, so with it commits are signed unless that configuration says.
 
+use sheprd_client::link::ops::{Approval, HeldKey};
 use std::path::{Path, PathBuf};
 
 /// What the agent is told when a device signs for it.
@@ -93,7 +94,7 @@ enum By {
     /// The agents' own key, once the person approves each commit when they
     /// chose to.
     Key {
-        confirm: bool,
+        approval: Approval,
     },
     /// Nothing: the key is not kept here.
     Elsewhere,
@@ -114,15 +115,13 @@ impl Signing {
         let key = sheprd_client::commit_key::held(&state.join("signing"))
             .ok()
             .flatten()
-            .filter(|held| held.public.is_some());
+            .map(|held| (held.key, held.mode.approval));
         let by = match key {
-            Some(held) if held.protection.is_some() => By::Key {
-                confirm: held.mode.confirm,
-            },
+            Some((HeldKey::Holds { .. }, approval)) => By::Key { approval },
             // The helper asks the device before it leaves a commit unsigned.
             _ if enrolled => By::Device,
-            Some(_) => By::Elsewhere,
-            None => return None,
+            Some((HeldKey::Known { .. }, _)) => By::Elsewhere,
+            Some((HeldKey::Removed { .. }, _)) | None => return None,
         };
         helper.is_file().then_some(Self {
             helper: helper.into_os_string().into_string().ok()?,
@@ -136,8 +135,10 @@ impl Signing {
     fn guide(&self, sheprd: Option<&str>) -> String {
         match (self.by, sheprd) {
             (By::Device, _) => GUIDE.into(),
-            (By::Key { confirm: false }, _) => KEY_GUIDE.into(),
-            (By::Key { confirm: true }, _) => CONFIRM_GUIDE.into(),
+            (By::Key { approval }, _) => match approval {
+                Approval::AtOnce => KEY_GUIDE.into(),
+                Approval::Ask => CONFIRM_GUIDE.into(),
+            },
             (By::Elsewhere, None) => ELSEWHERE_GUIDE.into(),
             (By::Elsewhere, Some(sheprd)) => format!("{ELSEWHERE_GUIDE}{}", elsewhere(sheprd)),
         }

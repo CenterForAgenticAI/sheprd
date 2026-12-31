@@ -152,10 +152,17 @@ fn an_agent_without_a_key_is_told_how_to_make_one() {
 #[cfg(unix)]
 fn record(keys: &Path, known: bool, kept: bool) {
     use sheprd_client::{commit_key::RECORD, link::ops, private_file};
+    let public = "ssh-ed25519 AAAA agents".to_owned();
     let held = ops::CommitKeyHeld {
         updated_ms: 1,
-        public: known.then(|| "ssh-ed25519 AAAA agents".to_owned()),
-        protection: kept.then_some(ops::Protection::Tpm),
+        key: match (known, kept) {
+            (false, _) => HeldKey::NONE,
+            (true, false) => HeldKey::Known { public },
+            (true, true) => HeldKey::Holds {
+                public,
+                protection: ops::Protection::Tpm,
+            },
+        },
         mode: Default::default(),
     };
     let file = keys.join(RECORD);

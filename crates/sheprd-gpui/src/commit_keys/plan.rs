@@ -3,7 +3,9 @@
 
 use super::State;
 use serde::{Deserialize, Serialize};
-use sheprd_client::link::ops::{CommitKeyHeld, CommitKeyOffer, CommitKeyStanding, Protection};
+use sheprd_client::link::ops::{
+    Approval, CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding, Protection,
+};
 
 /// What this app knows of the key on one computer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,12 +25,45 @@ pub(super) struct Entry {
     /// add a host, so one that joins later waits for the person. A new key
     /// starts over.
     pub(super) allowed: bool,
+    /// The choice it last said it follows; `None` when it never told one, or
+    /// is too old to.
+    pub(super) mode: Option<CommitKeyMode>,
 }
 
 impl Entry {
     /// Whether the private key is there, or may be.
     pub(super) fn kept(&self) -> bool {
         self.unsure || self.protection.is_some()
+    }
+
+    /// Whether it may still sign without the person, who chose `ours`.
+    pub(super) fn unasked(&self, ours: CommitKeyMode) -> bool {
+        let there = self.mode.unwrap_or_default().approval;
+        self.kept() && ours.approval == Approval::Ask && there == Approval::AtOnce
+    }
+
+    /// Whether the choice `there`, on another computer, is one to follow
+    /// everywhere. Anything on that computer can change it, so it may make
+    /// the others ask, never stop them; and only when it is news, or what the
+    /// person chose here since would never reach it.
+    pub(super) fn tightens(&self, ours: CommitKeyMode, there: CommitKeyMode) -> bool {
+        there.approval > ours.approval
+            && there.updated_ms > ours.updated_ms
+            && self.mode.is_none_or(|before| before != there)
+    }
+}
+
+/// `ours`, dated to stand over the choice `there`. Over one that does not
+/// ask, the same time will do: a phone that made that choice, and has yet to
+/// reach this computer, then still knows it for its own.
+fn over(ours: CommitKeyMode, there: CommitKeyMode) -> CommitKeyMode {
+    let past = match ours.approval {
+        Approval::Ask => there.updated_ms,
+        Approval::AtOnce => there.updated_ms.saturating_add(1),
+    };
+    CommitKeyMode {
+        updated_ms: ours.updated_ms.max(past),
+        ..ours
     }
 }
 
@@ -57,21 +92,30 @@ pub(super) fn next(
     standing: &CommitKeyStanding,
 ) -> Next {
     let there = standing.held.as_ref();
-    let public = there.and_then(|held| held.public.as_ref());
+    let public = there.and_then(|held| held.key.public());
     let at = there.map_or(0, |held| held.updated_ms);
-    let known =
-        |public: &String| ours.public.as_ref() == Some(public) || entry.sent.contains(public);
+    let known = |public: &str| {
+        ours.key.public() == Some(public) || entry.sent.iter().any(|sent| sent == public)
+    };
     let mine = public.is_some_and(known);
     entry.unsure = false;
-    entry.protection = there.filter(|_| mine).and_then(|held| held.protection);
-    entry.sent = public.filter(|_| mine).cloned().into_iter().collect();
+    entry.protection = there
+        .filter(|_| mine)
+        .and_then(|held| held.key.protection());
+    entry.sent = public
+        .filter(|_| mine)
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
+    let followed = there.map(|held| held.mode).unwrap_or_default();
+    entry.mode = standing.confirms.then_some(followed);
 
-    let want = ours.public.as_ref().filter(|_| !entry.excluded);
+    let want = ours.key.public().filter(|_| !entry.excluded);
     let later = at > ours.updated_ms;
     // One that cannot ask the person would sign without them.
-    let asks = standing.confirms || !ours.mode.confirm;
+    let asks = standing.confirms || ours.mode.approval == Approval::AtOnce;
     let private = want.is_some() && standing.can.is_some() && entry.allowed && asks;
-    let mode = standing.confirms.then_some(ours.mode);
+    let mode = standing.confirms.then(|| over(ours.mode, followed));
     match (want, public) {
         (None, None) => return Next::Stay(State::Removed),
         (None, Some(_)) => {
@@ -81,7 +125,7 @@ pub(super) fn next(
             }
         }
         (Some(want), Some(public)) if want == public => {
-            let current = mode.is_none() || there.is_some_and(|held| held.mode == ours.mode);
+            let current = mode.is_none() || followed.approval == ours.mode.approval;
             if entry.protection.is_some() && asks {
                 if current {
                     return Next::Stay(State::Holds);
@@ -90,7 +134,7 @@ pub(super) fn next(
                 return Next::Offer {
                     offer: CommitKeyOffer {
                         updated_ms: at,
-                        public: Some(want.clone()),
+                        public: Some(want.to_owned()),
                         seed: None,
                         mode,
                     },
@@ -114,15 +158,15 @@ pub(super) fn next(
     }
     if private && let Some(want) = want {
         entry.unsure = true;
-        if !entry.sent.contains(want) {
-            entry.sent.push(want.clone());
+        if !entry.sent.iter().any(|sent| sent == want) {
+            entry.sent.push(want.to_owned());
         }
     }
     Next::Offer {
         offer: CommitKeyOffer {
             // Past what it holds, whichever clock that came from.
             updated_ms: ours.updated_ms.max(at.saturating_add(1)),
-            public: want.cloned(),
+            public: want.map(str::to_owned),
             seed: None,
             mode,
         },

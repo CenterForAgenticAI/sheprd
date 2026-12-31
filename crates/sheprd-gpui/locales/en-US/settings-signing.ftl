@@ -45,6 +45,7 @@ settings-signing-removed = Does not have the key.
 settings-signing-unreachable = Cannot be reached.
 settings-signing-waiting = Not checked yet.
 settings-signing-may-have = It may still have a key.
+settings-signing-unasked = It has not heard that commits wait for you, so it still signs without asking.
 settings-signing-left = Left your fleet and may still have the key. To be safe, make a new key and delete the old one on GitHub.
 settings-signing-copy-here = Copy here
 settings-signing-use-this = Use this key

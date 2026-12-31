@@ -1,7 +1,7 @@
 use super::*;
 use gpui::TestAppContext;
 use secrecy::SecretString;
-use sheprd_client::link::ops::Protection;
+use sheprd_client::link::ops::{Approval, Protection};
 use sheprd_remote_control::control::commit_key::KeeperError;
 use std::sync::Mutex;
 
@@ -439,7 +439,7 @@ fn the_original_leaves_this_computers_copy_its_private_folder() {
     assert_eq!(copy.standing().unwrap().held, None);
     let offer = CommitKeyOffer {
         updated_ms: made.updated_ms,
-        public: made.public.clone(),
+        public: made.key.public().map(str::to_owned),
         seed: original
             .seed()
             .unwrap()
@@ -490,9 +490,13 @@ async fn a_key_from_another_computer_is_not_replaced_by_a_first_one(cx: &mut Tes
     assert_eq!(first, Err(NotFirst::Unread));
 }
 
-fn confirms(fake: &Fake, name: &str) -> Option<bool> {
+fn approval(fake: &Fake, name: &str) -> Option<Approval> {
     let held = fake.store(name).held().unwrap()?;
-    Some(held.mode.confirm)
+    Some(held.mode.approval)
+}
+
+fn chosen(cx: &mut TestAppContext) -> Approval {
+    cx.update(|cx| CommitKeys::approval(cx))
 }
 
 /// The same key throughout: only the choice travels.
@@ -501,22 +505,22 @@ fn the_choice_to_confirm_reaches_every_computer(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let fake = sharing(cx, root.path());
     fleet(cx, &["one"]);
-    act(cx, |cx| CommitKeys::set_confirm(cx, true));
-    assert!(cx.update(|cx| CommitKeys::confirms(cx)), "before any key");
+    act(cx, |cx| CommitKeys::choose(cx, Approval::Ask));
+    assert_eq!(chosen(cx), Approval::Ask, "before any key");
     act(cx, CommitKeys::create);
     let public = cx.update(|cx| CommitKeys::public(cx));
     fake.offered();
-    for confirm in [false, true] {
-        act(cx, |cx| CommitKeys::set_confirm(cx, confirm));
+    for chosen in [Approval::AtOnce, Approval::Ask] {
+        act(cx, |cx| CommitKeys::choose(cx, chosen));
         assert_eq!(fake.offered(), [sent(HERE, false), sent("me@one", false)]);
         for name in [HERE, "me@one"] {
-            assert_eq!(confirms(&fake, name), Some(confirm));
+            assert_eq!(approval(&fake, name), Some(chosen));
             assert!(fake.signs(name));
         }
     }
     assert_eq!(cx.update(|cx| CommitKeys::public(cx)), public);
     let _again = started(cx, root.path(), fake.keeper.clone());
-    assert!(cx.update(|cx| CommitKeys::confirms(cx)), "kept on disk");
+    assert_eq!(chosen(cx), Approval::Ask, "kept on disk");
 }
 
 /// One that cannot ask would sign without the person, so it loses the key
@@ -528,10 +532,10 @@ fn a_computer_too_old_to_ask_gets_no_key_to_sign_with(cx: &mut TestAppContext) {
     fleet(cx, &["dated"]);
     act(cx, CommitKeys::create);
     assert!(fake.signs("me@dated"));
-    act(cx, |cx| CommitKeys::set_confirm(cx, true));
+    act(cx, |cx| CommitKeys::choose(cx, Approval::Ask));
     assert!(!fake.signs("me@dated"));
     assert_eq!(listed(cx), [row("dated", State::Old, false)]);
-    act(cx, |cx| CommitKeys::set_confirm(cx, false));
+    act(cx, |cx| CommitKeys::choose(cx, Approval::AtOnce));
     assert!(fake.signs("me@dated"));
 }
 
@@ -542,25 +546,111 @@ fn what_a_phone_chose_here_goes_everywhere(cx: &mut TestAppContext) {
     let fake = sharing(cx, root.path());
     fleet(cx, &["one"]);
     act(cx, CommitKeys::create);
-    let later = crate::chat::now_ms() + 60_000;
-    fake.store(HERE).set_mode(true, later).unwrap();
-    act(cx, CommitKeys::follow_here);
-    assert_eq!(confirms(&fake, "me@one"), Some(true));
+    let now = crate::chat::now_ms();
+    for (wanted, at) in [(Approval::Ask, now), (Approval::AtOnce, now + 10)] {
+        fake.store(HERE).choose(wanted, at).unwrap();
+        act(cx, CommitKeys::follow_here);
+        assert_eq!(approval(&fake, "me@one"), Some(wanted));
+    }
 
-    fake.store(HERE).remove(later).unwrap();
+    let key = cx.update(|cx| CommitKeys::public(cx)).unwrap();
+    fake.store(HERE).remove_everywhere(&key, now).unwrap();
     act(cx, CommitKeys::follow_here);
     assert_eq!(cx.update(|cx| CommitKeys::public(cx)), None);
     assert!(!fake.signs("me@one"));
+
+    // Done, it does not concern the next key.
+    act(cx, CommitKeys::create);
+    act(cx, CommitKeys::follow_here);
+    assert!(fake.signs(HERE) && fake.signs("me@one"));
 }
 
-/// Taken from this computer alone in Settings, the others keep it.
+/// Whatever runs on a host can edit its record: it may have the others ask,
+/// and never stop them, nor hold on to that against the person.
+#[gpui::test]
+fn another_computer_cannot_stop_the_rest_from_asking(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one", "two"]);
+    act(cx, CommitKeys::create);
+    act(cx, |cx| CommitKeys::choose(cx, Approval::Ask));
+    let theirs = crate::chat::now_ms() + 60_000;
+    let loose = fake
+        .store("me@one")
+        .choose(Approval::AtOnce, theirs)
+        .unwrap();
+    act(cx, CommitKeys::check);
+    assert_eq!(chosen(cx), Approval::Ask);
+    for name in [HERE, "me@one", "me@two"] {
+        assert_eq!(approval(&fake, name), Some(Approval::Ask), "{name}");
+    }
+    // Dated no later than the choice it undid (`SigningChoice` on phones).
+    let undone = fake.store("me@one").held().unwrap().unwrap().mode;
+    assert_eq!(undone.updated_ms, loose.mode.updated_ms);
+
+    act(cx, |cx| CommitKeys::choose(cx, Approval::AtOnce));
+    assert_eq!(approval(&fake, "me@one"), Some(Approval::AtOnce));
+    let later = theirs + 60_000;
+    fake.store("me@one").choose(Approval::Ask, later).unwrap();
+    act(cx, CommitKeys::check);
+    assert_eq!(chosen(cx), Approval::Ask);
+    act(cx, CommitKeys::check);
+    assert_eq!(approval(&fake, "me@two"), Some(Approval::Ask));
+    // Though that computer's clock is ahead of this one's.
+    act(cx, |cx| CommitKeys::choose(cx, Approval::AtOnce));
+    act(cx, CommitKeys::check);
+    assert_eq!(chosen(cx), Approval::AtOnce);
+    assert_eq!(approval(&fake, "me@one"), Some(Approval::AtOnce));
+}
+
+#[gpui::test]
+fn a_computer_that_did_not_hear_the_choice_says_so(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one"]);
+    act(cx, CommitKeys::create);
+    let unasked = |cx: &mut TestAppContext| {
+        let all = cx.update(|cx| CommitKeys::computers(cx));
+        all.into_iter()
+            .filter(|computer| computer.unasked)
+            .map(|computer| computer.id)
+            .collect::<Vec<_>>()
+    };
+    *fake.down.lock().unwrap() = true;
+    act(cx, |cx| CommitKeys::choose(cx, Approval::Ask));
+    assert_eq!(unasked(cx), ["one"]);
+    *fake.down.lock().unwrap() = false;
+    act(cx, CommitKeys::check);
+    assert!(unasked(cx).is_empty());
+}
+
+/// Taken from this computer alone in Settings, the others keep it, also
+/// while it is on its way back.
 #[gpui::test]
 fn removing_the_key_only_here_is_not_removing_it(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let fake = sharing(cx, root.path());
     fleet(cx, &["one"]);
     act(cx, CommitKeys::create);
+    let key = cx.update(|cx| CommitKeys::public(cx)).unwrap();
     act(cx, |cx| CommitKeys::remove_from(cx, HERE));
     act(cx, CommitKeys::follow_here);
     assert!(!fake.signs(HERE) && fake.signs("me@one"));
+    // Copy here was pressed, and the copy has not arrived, or failed.
+    cx.update(|cx| {
+        cx.update_global::<CommitKeys, _>(|this, _| {
+            let ledger = this.ledger.as_mut().unwrap();
+            ledger.get_mut(HERE).unwrap().excluded = false;
+        });
+    });
+    act(cx, CommitKeys::follow_here);
+    assert!(fake.signs("me@one"));
+    assert_eq!(cx.update(|cx| CommitKeys::public(cx)), Some(key.clone()));
+
+    // A phone's word is heard here all the same.
+    act(cx, |cx| CommitKeys::remove_from(cx, HERE));
+    let now = crate::chat::now_ms();
+    fake.store(HERE).remove_everywhere(&key, now).unwrap();
+    act(cx, CommitKeys::follow_here);
+    assert!(!fake.signs("me@one"));
 }

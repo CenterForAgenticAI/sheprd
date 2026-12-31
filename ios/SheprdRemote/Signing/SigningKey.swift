@@ -22,7 +22,7 @@ enum SigningKey {
         var errorDescription: String? {
             switch self {
             case .cancelled: String(localized: "Cancelled.")
-            case .invalidated: String(localized: "\(VaultKeys.biometryName) changed, which ended this signing key. Make a new one in Settings > Commit Signing.")
+            case .invalidated: String(localized: "\(VaultKeys.biometryName) changed, which ended this signing key. Delete it in Settings > Commit Signing, where your computers share one key.")
             case .lockedOut: String(localized: "\(VaultKeys.biometryName) is locked. Unlock with the passcode, then try again.")
             case .unavailable: String(localized: "Signing needs a Secure Enclave with \(VaultKeys.biometryName) set up.")
             case let .other(message): message

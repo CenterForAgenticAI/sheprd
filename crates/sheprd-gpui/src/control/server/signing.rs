@@ -40,7 +40,7 @@ pub(super) fn serve(
             reply: Reply {
                 public: CommitKeys::public(cx),
                 computers: CommitKeys::computers(cx),
-                confirm: CommitKeys::confirms(cx),
+                approval: CommitKeys::approval(cx),
             },
         });
     }

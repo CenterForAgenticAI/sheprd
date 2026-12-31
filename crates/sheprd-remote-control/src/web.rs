@@ -852,6 +852,9 @@ pub(crate) enum ApiError {
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
+    /// What was asked may have been done, or still be.
+    #[error("{0}")]
+    Unanswered(&'static str),
     #[error("sign in again")]
     Unauthorized,
     #[error(transparent)]
@@ -943,6 +946,7 @@ impl IntoResponse for ApiError {
             | Self::Signing(_)
             | Self::Upload(uploads::Error::Write(_))
             | Self::Vault(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Unanswered(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::Auth(_) | Self::Folder | Self::Invalid(_) | Self::Push(_) | Self::Upload(_) => {
                 StatusCode::BAD_REQUEST
             }

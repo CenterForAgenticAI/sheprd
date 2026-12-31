@@ -2,7 +2,7 @@
 use super::{Context, Output, unexpected};
 use crate::control::protocol::{
     ErrorCode, Request, Response,
-    signing::{Protection, Reply, SigningOp, State},
+    signing::{Approval, Protection, Reply, SigningOp, State},
 };
 use sheprd_client::commit_key;
 use std::path::Path;
@@ -30,7 +30,7 @@ const KNOWN: &str = "Agents already have a signing key, so none was made. If thi
 /// read may be in use.
 fn known(dir: &Path) -> crate::Result<bool> {
     match commit_key::held(dir) {
-        Ok(held) => Ok(held.is_some_and(|held| held.public.is_some())),
+        Ok(held) => Ok(held.is_some_and(|held| held.key.public().is_some())),
         Err(error) => Err(crate::control::Error::Rejected {
             code: ErrorCode::Failed,
             message: format!(
@@ -48,11 +48,11 @@ fn text(reply: &Reply) -> String {
             .into()
     })];
     if reply.public.is_some() {
-        lines.push(if reply.confirm {
-            "Commits wait in their chat until the person approves them.".into()
-        } else {
-            "Commits are signed at once, without asking.".into()
-        });
+        let how = match reply.approval {
+            Approval::Ask => "Commits wait in their chat until the person approves them.",
+            Approval::AtOnce => "Commits are signed at once, without asking.",
+        };
+        lines.push(how.into());
     }
     lines.extend(reply.computers.iter().map(|computer| {
         let state = match (computer.state, computer.protection) {
@@ -77,7 +77,12 @@ fn text(reply: &Reply) -> String {
             ""
         };
         let name = crate::notifications::safe_text(&computer.name, 80);
-        format!("{name}: {state}{kept}")
+        let unasked = if computer.unasked {
+            "; has not heard that commits wait, so it signs without asking"
+        } else {
+            ""
+        };
+        format!("{name}: {state}{kept}{unasked}")
     }));
     lines.join("\n")
 }

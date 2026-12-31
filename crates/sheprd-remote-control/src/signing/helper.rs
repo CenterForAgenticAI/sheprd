@@ -13,9 +13,13 @@ mod proof;
 use crate::control::{
     self, Response,
     commit_key::{Store, System},
-    signing::{Answer, Ask, PATIENCE, Submission, object::Signable},
+    signing::{
+        Answer, Ask, PATIENCE, Submission,
+        object::{Kind, Signable},
+    },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use sheprd_client::link::ops::{Approval, HeldKey};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
@@ -52,6 +56,10 @@ pub enum Error {
     NoKey,
     #[error("the git that asked for this signature ended")]
     Orphaned,
+    #[error(
+        "commits wait for the person's approval, and this chat runs an older Sheprd that cannot ask for it; ask the person to restart the chat"
+    )]
+    Outdated,
     #[error("only commits and tags are signed on a paired device")]
     Refused,
     #[error("the remote control daemon gave an answer of the wrong kind")]
@@ -137,7 +145,7 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
     // A signed push's certificate: GitHub does not use it, and a device
     // signs only what it can describe.
     let signable = Signable::parse(&object).ok_or(Error::Refused)?;
-    let tag = matches!(signable.kind, control::signing::object::Kind::Tag { .. });
+    let tag = matches!(signable.kind, Kind::Tag { .. });
     // Sheprd's setting covers every repository the chat enters, and Git puts
     // it before the one a repository made for itself.
     if !tag && own::never_asked() && own::declined() {
@@ -227,19 +235,20 @@ fn agents_key(object: &[u8], signable: &Signable<'_>) -> Result<Agents, Error> {
     let Ok(Some(held)) = store.held() else {
         return Ok(Agents::Unset);
     };
-    if held.public.is_none() {
-        return Ok(Agents::Unset);
+    match held.key {
+        HeldKey::Removed { .. } => return Ok(Agents::Unset),
+        HeldKey::Known { .. } => return Ok(Agents::Elsewhere),
+        HeldKey::Holds { .. } => {}
     }
-    if held.protection.is_none() {
-        return Ok(Agents::Elsewhere);
-    }
-    if held.mode.confirm {
+    if held.mode.approval == Approval::Ask {
         let branch = git(&["symbolic-ref", "--quiet", "--short", "HEAD"]);
-        let ask = confirm::describe(signable, repository(), branch);
+        let ask = confirm::describe(signable, repository(), branch, changes(&signable.kind));
         let parent = parent();
         match confirm::ask(ask, || parent == self::parent()) {
             confirm::Word::Sign => {}
             confirm::Word::Deny => return Err(Error::Denied),
+            confirm::Word::Busy => return Err(Error::Busy),
+            confirm::Word::Outdated => return Err(Error::Outdated),
             confirm::Word::Silence if parent != self::parent() => return Err(Error::Orphaned),
             confirm::Word::Silence => return Ok(Agents::Silence),
         }
@@ -311,6 +320,14 @@ fn parent() -> Option<rustix::process::Pid> {
 #[cfg(not(unix))]
 fn parent() -> u32 {
     0
+}
+
+/// What a commit changes from its first parent, as `3 files changed, …`.
+fn changes(kind: &Kind<'_>) -> Option<String> {
+    let Kind::Commit { tree, parents, .. } = kind else {
+        return None;
+    };
+    git(&["diff", "--shortstat", parents.first()?, tree])
 }
 
 /// `origin`'s repository, as `owner/name`, or else the working tree's name.

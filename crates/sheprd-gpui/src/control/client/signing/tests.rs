@@ -1,5 +1,6 @@
 use super::*;
 use crate::control::protocol::signing::Computer;
+use sheprd_client::link::ops::HeldKey;
 
 #[cfg(unix)]
 #[test]
@@ -12,8 +13,9 @@ fn a_key_this_computer_was_told_of_is_known() {
     for (public, expected) in [(Some("ssh-ed25519 AAAA agents"), true), (None, false)] {
         let held = sheprd_client::link::ops::CommitKeyHeld {
             updated_ms: 1,
-            public: public.map(Into::into),
-            protection: None,
+            key: public.map_or(HeldKey::NONE, |public| HeldKey::Known {
+                public: public.into(),
+            }),
             mode: Default::default(),
         };
         std::fs::write(&file, serde_json::to_vec(&held).unwrap()).unwrap();
@@ -32,9 +34,10 @@ fn status_reads_plainly() {
         state,
         kept,
         protection,
+        unasked: name == "b",
     };
     let reply = Reply {
-        confirm: false,
+        approval: Approval::AtOnce,
         public: Some("ssh-ed25519 AAAA agents".into()),
         computers: vec![
             computer("a", State::Holds, true, Some(Protection::Tpm)),
@@ -45,6 +48,7 @@ fn status_reads_plainly() {
     assert_eq!(
         text(&reply),
         "ssh-ed25519 AAAA agents\nCommits are signed at once, without asking.\na: has the key, sealed by its TPM\nb: cannot be reached; \
-         may still have a key\nc: cannot protect the key, so commits there are unsigned"
+         may still have a key; has not \
+         heard that commits wait, so it signs without asking\nc: cannot protect the key, so commits there are unsigned"
     );
 }

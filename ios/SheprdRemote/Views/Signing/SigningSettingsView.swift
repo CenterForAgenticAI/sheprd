@@ -10,6 +10,7 @@ struct SigningSettingsView: View {
     @Environment(\.openURL) private var openURL
     @State private var copied = false
     @State private var removing = false
+    @State private var makingAnyway = false
     @State private var removingOld = false
     @State private var oldProblem: String?
 
@@ -44,13 +45,19 @@ struct SigningSettingsView: View {
         }
         .navigationTitle("Commit Signing")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: model.fleet.signals.connections) { await store.load(model.fleet, devices: devices) }
-        .refreshable { await store.load(model.fleet, devices: devices) }
+        .task(id: model.fleet.signals.connections) { await load() }
+        .refreshable { await load() }
         .confirmationDialog("Remove the signing key?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Remove From All Computers", role: .destructive) { store.remove(model.fleet, devices: devices) }
+            Button("Remove From All Computers", role: .destructive) { Task { await store.remove(devices) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Agents stop signing commits. A computer that is offline keeps its copy until Sheprd reaches it. Also delete the key on GitHub.")
+            Text("Agents stop signing commits. A computer that is offline keeps its copy until this \(thisDevice) or Sheprd reaches it. Also delete the key on GitHub.")
+        }
+        .confirmationDialog("Some computers did not answer", isPresented: $makingAnyway, titleVisibility: .visible) {
+            Button("Make Key Anyway") { make() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(silent) may already have a key. Making another leaves you with two to add to GitHub.")
         }
         .confirmationDialog("Delete this \(thisDevice)’s old key?", isPresented: $removingOld, titleVisibility: .visible) {
             Button("Delete Old Key", role: .destructive) { removeOld() }
@@ -62,20 +69,23 @@ struct SigningSettingsView: View {
 
     private var choice: some View {
         Section {
-            pick(false, "Sign Without Me", "Commits are signed at once, even with your other devices off.")
-            pick(true, "Confirm Every Commit", "Each commit waits in its chat until you approve it, on any of your devices.")
+            pick(.atOnce, "Sign Without Me", "Commits are signed at once, even with your other devices off.")
+            pick(.ask, "Confirm Every Commit", "Each commit waits in its chat until you approve it, on any of your devices.")
         } header: {
             Text("When an Agent Commits")
         } footer: {
-            if store.mode.confirm {
+            if store.approval == .ask {
                 Text("After 10 minutes without an answer, a commit is made unsigned.")
             }
         }
     }
 
-    private func pick(_ confirm: Bool, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
-        let on = store.mode.confirm == confirm
-        return Button { store.choose(confirm: confirm, fleet: model.fleet) } label: {
+    private func pick(_ approval: SigningApproval, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+        let on = store.approval == approval
+        return Button {
+            if !on { Feedback.shared.touch(.select) }
+            Task { await store.choose(approval, devices: devices) }
+        } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).foregroundStyle(.primary)
@@ -89,12 +99,12 @@ struct SigningSettingsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityIdentifier(confirm ? "signing-confirm" : "signing-auto")
+        .accessibilityIdentifier(approval == .ask ? "signing-confirm" : "signing-auto")
     }
 
     private var setUp: some View {
         Section {
-            Button { store.make(model.fleet, devices: devices) } label: {
+            Button { if store.silent.isEmpty { make() } else { makingAnyway = true } } label: {
                 HStack {
                     Label(store.work == .making ? "Making Key…" : "Make Key", systemImage: "signature")
                     if store.work == .making || (!devices.isEmpty && !store.settled) {
@@ -109,6 +119,8 @@ struct SigningSettingsView: View {
         } footer: {
             if devices.isEmpty {
                 Text("Pair a computer first. Your computers keep the key, and sign with it.")
+            } else if store.settled, !store.silent.isEmpty {
+                Text("\(silent) did not answer and may already have a key.")
             } else {
                 Text("Sheprd makes one key and copies it to each of your computers that can protect it.")
             }
@@ -137,7 +149,17 @@ struct SigningSettingsView: View {
     private var computers: some View {
         Section {
             ForEach(paired, id: \.device) { computer in
-                LabeledContent(computer.name) { Text(verbatim: state(of: computer.device)) }
+                let unasked = store.signsUnasked(computer.device)
+                LabeledContent {
+                    Text(verbatim: state(of: computer.device))
+                } label: {
+                    Text(verbatim: computer.name)
+                    if unasked {
+                        Text("Signs without asking until it hears your choice").foregroundStyle(Tokens.ToneInk.attention)
+                    } else if store.awaitsRemoval(computer.device) {
+                        Text("Removes the key once it is back")
+                    }
+                }
             }
         } header: {
             Text("Computers")
@@ -151,6 +173,7 @@ struct SigningSettingsView: View {
         case nil, .asking: String(localized: "Checking…")
         case .offline: String(localized: "Offline")
         case .unsupported: String(localized: "Update Sheprd")
+        case let .failed(message): message
         case let .known(shared) where shared.holds && shared.public == store.key: String(localized: "Ready")
         case let .known(shared) where shared.holds: String(localized: "Another key")
         case .known: String(localized: "No key")
@@ -170,6 +193,21 @@ struct SigningSettingsView: View {
             Text("It signs only on computers without the key above. Once those are ready, delete it here and on GitHub.")
         }
     }
+
+    /// The computers that did not answer, by name.
+    private var silent: String {
+        let silent = Set(store.silent)
+        return paired.filter { silent.contains($0.device) }.map(\.name).formatted(.list(type: .and))
+    }
+
+    private func load() async {
+        #if DEBUG
+        if SharedSigningStore.demo != nil { return store.showDemo(devices) }
+        #endif
+        await store.load(devices)
+    }
+
+    private func make() { Task { await store.make(devices) } }
 
     private func copy(_ key: String) {
         UIPasteboard.general.string = key

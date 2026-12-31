@@ -168,7 +168,11 @@ async fn a_tag_the_persons_own_program_fails_to_sign_is_not_made() {
 /// does a commit only Sheprd wanted signed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_kept_elsewhere_leaves_commits_unsigned() {
-    use sheprd_client::{commit_key, link::ops::CommitKeyHeld, private_file};
+    use sheprd_client::{
+        commit_key,
+        link::ops::{CommitKeyHeld, HeldKey},
+        private_file,
+    };
     let computer = Computer::new();
     settings(
         &computer,
@@ -189,8 +193,7 @@ async fn a_key_kept_elsewhere_leaves_commits_unsigned() {
         let known = public.is_some();
         let held = CommitKeyHeld {
             updated_ms: 1,
-            public,
-            protection: None,
+            key: public.map_or(HeldKey::NONE, |public| HeldKey::Known { public }),
             mode: Default::default(),
         };
         std::fs::write(&record, serde_json::to_vec(&held).unwrap()).unwrap();
@@ -248,12 +251,17 @@ async fn a_phone_reads_the_shared_key_and_chooses() {
     assert_eq!(none, Shared::default());
     let choice = |confirm, at| Some(serde_json::json!({ "confirm": confirm, "updated_ms": at }));
     let put = axum::http::Method::PUT;
-    assert!(
-        read(shared(put.clone(), choice(true, 9)).await)
-            .mode
-            .confirm
-    );
+    let chosen = read(shared(put.clone(), choice(true, 9)).await);
+    assert!(bool::from(chosen.mode.approval));
     let stale = read(shared(put, choice(false, 8)).await);
-    assert!(stale.mode.confirm, "an earlier choice loses");
+    assert!(bool::from(stale.mode.approval), "an earlier choice loses");
     assert!(!stale.holds);
+
+    // A removal says which key it means.
+    let delete = axum::http::Method::DELETE;
+    let (status, _) = shared(delete.clone(), None).await;
+    assert!(status.is_client_error(), "{status}");
+    let named = serde_json::json!({ "key": "not a key" });
+    let (status, _) = shared(delete, Some(named)).await;
+    assert!(status.is_client_error() || status.is_server_error());
 }

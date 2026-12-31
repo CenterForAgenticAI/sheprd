@@ -246,7 +246,7 @@ final class SigningStore {
             case .gone:
                 fail(String(localized: "\(one.request.computer) no longer waits for this one: it was answered elsewhere, or its time ran out."))
             case .unverified:
-                fail(String(localized: "\(one.request.computer) did not accept the signature. Set up signing again in Settings."))
+                fail(String(localized: "\(one.request.computer) did not accept the signature. Delete this device’s old key in Settings > Commit Signing, where your computers share one key."))
             }
         } catch {
             fail(error.localizedDescription)

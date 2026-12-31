@@ -33,10 +33,12 @@ extension RemoteClient {
     }
 
     func makeSharedSigningKey(bearer: String) async throws -> SharedSigning {
-        try await send("POST", "/api/v2/signing/shared", bearer: bearer)
+        // Its app may take a while to make one and copy it there.
+        try await send("POST", "/api/v2/signing/shared", bearer: bearer, timeout: 30)
     }
 
-    func removeSharedSigningKey(bearer: String) async throws -> SharedSigning {
-        try await send("DELETE", "/api/v2/signing/shared", bearer: bearer)
+    /// Names the key, as this may be sent long after the person asked.
+    func removeSharedSigningKey(_ key: String, bearer: String) async throws -> SharedSigning {
+        try await send("DELETE", "/api/v2/signing/shared", body: SharedSigningRemoval(key: key), bearer: bearer)
     }
 }

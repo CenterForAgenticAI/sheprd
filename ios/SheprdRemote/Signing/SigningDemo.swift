@@ -10,11 +10,11 @@ extension SharedSigningStore {
     }
 
     func showDemo(_ devices: [String]) {
-        let confirm = Self.demo == "confirm"
+        let approval = Self.demo == "confirm" ? SigningApproval.ask : .atOnce
         let line = "ssh-ed25519 " + Data("a key of the demo".utf8).base64EncodedString() + " Sheprd agents"
-        let shared = SharedSigning(public: line, holds: true, mode: SigningMode(confirm: confirm, updatedMs: 1))
+        let shared = SharedSigning(public: line, holds: true, mode: SigningMode(approval, updatedMs: 1))
         let demo = devices.enumerated().map { ($1, $0 == 1 ? Computer.unsupported : .known(shared)) }
-        show(demo: Dictionary(uniqueKeysWithValues: demo), confirm: confirm)
+        show(demo: Dictionary(uniqueKeysWithValues: demo), approval)
     }
 }
 
