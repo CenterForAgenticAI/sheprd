@@ -79,30 +79,47 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
         }
         ChatOp::Role { pane, role } => roles::serve(&caller, pane, role, cx),
         ChatOp::Link { pane, thread } => in_window(&caller, cx, |view, window, cx| {
-            let chat = if let Some(thread) = thread {
-                let Ok(id) = thread.parse() else {
-                    return Response::error(ErrorCode::InvalidRequest, "Invalid thread ID");
-                };
-                if pane.is_some() {
+            let chat = match (pane, thread) {
+                (Some(_), Some(_)) => {
                     return Response::error(
                         ErrorCode::InvalidRequest,
                         "Choose either --pane or --thread",
                     );
                 }
-                view.chats.by_thread(id)
-            } else {
-                let Some(key) = target_pane(&caller, pane, view, window, cx) else {
-                    return not_found("No chat pane");
-                };
-                let route =
-                    caller_endpoint(view, &caller).and_then(|index| view.chat_route_for(index));
-                view.chats.launching_chat_on(&key, route.as_ref())
+                (None, Some(thread)) => {
+                    let Ok(id) = thread.parse() else {
+                        return Response::error(ErrorCode::InvalidRequest, "Invalid thread ID");
+                    };
+                    view.chats.by_thread(id)
+                }
+                (pane, None) => {
+                    let key = pane
+                        .or_else(|| callers_pane(&caller))
+                        .or_else(|| view.focused_link_pane(window, cx));
+                    let Some(key) = key else {
+                        return not_found("No chat pane");
+                    };
+                    let index = if caller.workspace_id.is_some() || caller.daemon_socket.is_some() {
+                        let target = super::target(&caller);
+                        let Some((index, _)) = target
+                            .strictness()
+                            .iter()
+                            .find_map(|&strict| view.control_target(&target, strict))
+                        else {
+                            return not_found("The caller’s session is unavailable");
+                        };
+                        index
+                    } else {
+                        view.selected_endpoint
+                    };
+                    view.chat_for_link(&key, index)
+                }
             };
-            let Some(chat) = chat.filter(|chat| chat.target.existing.is_none()) else {
+            let Some(chat) = chat else {
                 return not_found("No unique loaded ACP chat matches");
             };
-            let Some((host, reference)) = view.chat_reference(chat, cx) else {
-                return not_found("The chat is no longer on a connected host");
+            let Some((host, reference)) = view.chat_reference(chat) else {
+                return not_found("The ACP conversation is unavailable or still loading");
             };
             let transcript = chat.session.transcript();
             Response::Chat {

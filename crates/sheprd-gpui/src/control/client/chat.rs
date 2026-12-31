@@ -5,7 +5,7 @@ mod roles;
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
-    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun, ChatWatchCommand},
+    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun, ChatWatchCommand, LinkSelector},
     control::protocol::{
         Request, Response,
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
@@ -117,7 +117,14 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 pane,
             }
         }
-        ChatCommand::Link { pane, thread } => ChatOp::Link { pane, thread },
+        ChatCommand::Link(selector) => {
+            let (pane, thread) = match selector {
+                LinkSelector::Current => (None, None),
+                LinkSelector::Pane(key) => (Some(key), None),
+                LinkSelector::Thread(id) => (None, Some(id.to_string())),
+            };
+            ChatOp::Link { pane, thread }
+        }
         ChatCommand::Commands { pane } => ChatOp::Commands { pane },
         ChatCommand::Role { pane, role } => ChatOp::Role { pane, role },
         ChatCommand::Shortcuts => ChatOp::Shortcuts,

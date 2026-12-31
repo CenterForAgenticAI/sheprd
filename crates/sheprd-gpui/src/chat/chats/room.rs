@@ -185,15 +185,22 @@ impl super::Chats {
         })
     }
 
+    pub(in crate::chat) fn unique_link_chat(
+        &self,
+        matches: impl Fn(&ChatPane) -> bool,
+    ) -> Option<&ChatPane> {
+        let mut found = self
+            .all_panes()
+            .chain(self.resting.panes())
+            .filter(|chat| matches(chat));
+        let chat = found.next()?;
+        found.next().is_none().then_some(chat)
+    }
+
     /// A pane address can be reused on any host. Resolve a copied conversation
     /// by its persistent identity, including chats set aside for room.
     pub(crate) fn by_thread(&self, id: ThreadId) -> Option<&ChatPane> {
-        let mut matches = self
-            .all_panes()
-            .chain(self.resting.panes())
-            .filter(|chat| thread(chat) == Some(id));
-        let chat = matches.next()?;
-        matches.next().is_none().then_some(chat)
+        self.unique_link_chat(|chat| thread(chat) == Some(id))
     }
 
     /// The thread the chat at `endpoint` holds, once it told this window.

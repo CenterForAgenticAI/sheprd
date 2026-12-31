@@ -29,16 +29,23 @@ data class ScreenLink(
     companion object {
         private val threadId = Regex("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 
-        /** A private reference that can be pasted as plain text on any host. */
-        fun chatReference(chat: Home.ChatRow, computer: Computer): String {
-            fun label(text: String) = text.take(100).map {
-                if (it.isISOControl() || it.category == CharCategory.FORMAT || it in "[]\\`<>") ' ' else it
-            }.joinToString("").trim().replace(Regex("\\s+"), " ")
-            val title = chat.title.ifBlank { chat.agent ?: "Chat" }
-            val url = write("chat", chat.pane, computer.fingerprint)
-            val suffix = chat.summary?.threadId?.takeIf(threadId::matches)?.let { "&thread=$it" }.orEmpty()
-            return "[Sheprd chat · ${label(title)} · ${label(computer.name)}]($url$suffix)"
+        /** Only an established chat can be legacy. A malformed ID must never become a pane link. */
+        fun chatReference(chat: Home.ChatRow, computer: Computer): String? {
+            val summary = chat.summary?.takeIf { it.connected } ?: return null
+            val id = summary.threadId
+            if (id != null && (!threadId.matches(id) || summary.epoch.isNullOrBlank())) return null
+            val kind = if (id == null) "chat" else "chat-thread"
+            val url = write(kind, chat.pane, computer.fingerprint)
+            // A row title can be the person's first prompt.
+            return "[Sheprd chat]($url${id?.let { "&thread=$it" }.orEmpty()})"
         }
+
+        fun holds(summary: Home.Summary?, thread: String): Boolean =
+            summary != null && summary.connected && !summary.epoch.isNullOrBlank() &&
+                summary.threadId.equals(thread, ignoreCase = true)
+
+        fun matches(summary: Home.Summary?, thread: String, epoch: String?): Boolean =
+            holds(summary, thread) && summary?.epoch.equals(epoch, ignoreCase = true)
 
         /** The fewest hex characters of a fingerprint that name a computer, and how many this app writes. */
         const val MIN_PREFIX = 16
@@ -58,8 +65,9 @@ data class ScreenLink(
             // One path segment: the id, as written (Herdr's ids keep their case).
             val id = uri.rawPath.orEmpty().split('/').filter { it.isNotEmpty() }.singleOrNull()?.let(::decode)
             if (id.isNullOrEmpty()) return null
-            val screen = when (uri.host?.lowercase()) {
-                "chat" -> AgentScreen.Chat(id)
+            val kind = uri.host?.lowercase()
+            val screen = when (kind) {
+                "chat", "chat-thread" -> AgentScreen.Chat(id)
                 "term" -> AgentScreen.Term(id)
                 "workspace" -> AgentScreen.Workspace(id)
                 "changes" -> AgentScreen.Changes(id)
@@ -73,7 +81,9 @@ data class ScreenLink(
             if (hosts.size > 1 || threads.size > 1) return null
             val on = hosts.singleOrNull()
             val thread = threads.singleOrNull()
-            if (thread != null && (screen !is AgentScreen.Chat || on.isNullOrEmpty() || !threadId.matches(thread))) return null
+            if (kind == "chat-thread") {
+                if (thread == null || on.isNullOrEmpty() || !threadId.matches(thread)) return null
+            } else if (thread != null) return null
             return ScreenLink(screen, on, thread)
         }
 

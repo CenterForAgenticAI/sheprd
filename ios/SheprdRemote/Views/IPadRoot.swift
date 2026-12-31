@@ -168,6 +168,8 @@ struct IPadRoot: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
+        case let .linkedChat(key, thread)?:
+            NavigationStack { ChatScreen(key: key, title: "Sheprd chat", expectedThread: thread).withRoutes() }.id(thread)
         case let .chat(key, title)?:
             ChatWithTerminal(key: key, title: title).id(key)
         case let .term(key, title)?:

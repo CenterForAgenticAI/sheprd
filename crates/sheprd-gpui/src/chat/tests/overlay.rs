@@ -208,7 +208,9 @@ fn a_link_from_another_desktop_uses_this_windows_host_and_pane(cx: &mut TestAppC
         let resolve = |url: &str| view.scoped_destination(parse(url).unwrap());
         let source = "sheprd://chat/core:t7?on=ssh:studio";
         assert_eq!(
-            resolve(&format!("{source}&thread={id}")),
+            resolve(&format!(
+                "sheprd://chat-thread/core:t7?on=ssh:studio&thread={id}"
+            )),
             Some((
                 view.endpoints[0].id.clone(),
                 NavigationTarget::Pane("w1:p1".into())
@@ -222,7 +224,12 @@ fn a_link_from_another_desktop_uses_this_windows_host_and_pane(cx: &mut TestAppC
             ))
         );
         let missing = ThreadId::random();
-        assert!(resolve(&format!("sheprd://chat/w1:p1?on=local&thread={missing}")).is_none());
+        assert!(
+            resolve(&format!(
+                "sheprd://chat-thread/w1:p1?on=local&thread={missing}"
+            ))
+            .is_none()
+        );
     });
 }
 
@@ -242,7 +249,7 @@ fn copying_either_header_keeps_the_source_thread_and_draft(cx: &mut TestAppConte
         cx.simulate_click(button.center(), Modifiers::default());
         poll(&view, &program, cx);
         let copied = cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap());
-        assert!(copied.contains("sheprd://chat/w1:p1?on="));
+        assert!(copied.starts_with("[Sheprd chat](sheprd://chat-thread/w1:p1?on="));
         assert!(copied.ends_with(&format!("&thread={id})")));
         assert!(!copied.contains("Private reply"));
         assert!(!copied.contains("Draft"));

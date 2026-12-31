@@ -69,7 +69,7 @@ fn chat_link_accepts_a_pane_or_thread_selector() {
 
 #[test]
 fn chat_link_reply_keeps_its_flat_wire_form() {
-    let reference = "[Sheprd chat · Login · Studio](sheprd://chat/core:t7?on=ssh:studio)";
+    let reference = "[Sheprd chat](sheprd://chat/core:t7?on=ssh:studio)";
     let reply = Reply::Link(Box::new(LinkInfo {
         reference: reference.into(),
         host: "ssh:studio".into(),

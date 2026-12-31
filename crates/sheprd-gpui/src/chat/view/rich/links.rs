@@ -94,12 +94,12 @@ impl Links {
             return;
         }
         if let Some(link) = crate::chat::screen_link::parse(destination) {
-            if link.host.is_some() {
+            if let crate::chat::screen_link::Link::Screen { target, host: None } = link {
+                self.open_screen(&target, window, cx);
+            } else {
                 let _ = self.view.update(cx, |view, cx| {
                     view.open_scoped_link(link, window, cx);
                 });
-            } else {
-                self.open_screen(&link.target, window, cx);
             }
             return;
         }

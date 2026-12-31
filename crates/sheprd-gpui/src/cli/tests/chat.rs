@@ -1,22 +1,21 @@
 use super::*;
-use control::{ChatCommand, ControlCommand, Invocation, Switch};
+use control::{ChatCommand, ControlCommand, Invocation, LinkSelector, Switch};
 
 #[test]
 fn chat_link_takes_a_pane_or_a_thread() {
-    let id = sheprd_chat_protocol::thread::ThreadId::random().to_string();
+    let thread = sheprd_chat_protocol::thread::ThreadId::random();
+    let id = thread.to_string();
+    assert_eq!(
+        command(&["chat", "link"]),
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Current))
+    );
     assert_eq!(
         command(&["chat", "link", "--thread", &id]),
-        ControlCommand::Chat(ChatCommand::Link {
-            pane: None,
-            thread: Some(id.clone())
-        })
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Thread(thread)))
     );
     assert_eq!(
         command(&["chat", "link", "--pane", "core:t1"]),
-        ControlCommand::Chat(ChatCommand::Link {
-            pane: Some("core:t1".into()),
-            thread: None
-        })
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Pane("core:t1".into())))
     );
     assert!(parse(&["chat", "link", "--thread", "t1"]).is_err());
     assert!(parse(&["chat", "link", "--thread", &id, "--pane", "p"]).is_err());

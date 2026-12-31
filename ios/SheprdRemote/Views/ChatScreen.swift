@@ -11,6 +11,7 @@ struct ChatScreen: View {
     @Environment(AppModel.self) private var model
     let key: PaneKey
     let title: String
+    let expectedThread: UUID?
     @State private var store: ChatStore?
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
@@ -34,7 +35,8 @@ struct ChatScreen: View {
     @Environment(\.workspaceDestination) private var workspaceDestination
     @Environment(\.stackPush) private var stackPush
 
-    init(key: PaneKey, title: String) {
+    init(key: PaneKey, title: String, expectedThread: UUID? = nil) {
+        self.expectedThread = expectedThread
         self.key = key
         self.title = title
         _observer = State(initialValue: ChatScreenObserver(key: key, fallbackTitle: title))
@@ -75,6 +77,88 @@ struct ChatScreen: View {
     }
 
     var body: some View {
+        ZStack {
+            if let expectedThread, !verified(expectedThread) {
+                if store == nil || (store?.stale == true && store?.problem == nil && model.fleet.liveChatSummary(key) != nil) {
+                    ProgressView("Verifying chat…")
+                } else {
+                    ContentUnavailableView("Can’t verify this chat", systemImage: "link",
+                                           description: Text("Reconnect or open a fresh link."))
+                }
+            } else {
+                chatContent
+            }
+        }
+        .onAppear {
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "promptsOnly") { filter.promptsOnly = true }
+            if key == .sample {
+                let s = ChatStore(key: key, sample: .sample)
+                store = s
+                observer.attach(store: s, model: model)
+                if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
+                return
+            }
+            if key == .benchSample {
+                let s = ChatStore(key: key, sample: .benchSample)
+                store = s
+                observer.attach(store: s, model: model)
+                return
+            }
+            if key == .activitySample {
+                let s = ChatStore(key: key, sample: .activitySample, rail: .activitySample)
+                store = s
+                observer.attach(store: s, model: model)
+                openPanelForLaunchArgument()
+                return
+            }
+            if key == .componentsSample {
+                let s = ChatStore(key: key, sample: .componentsSample)
+                store = s
+                observer.attach(store: s, model: model)
+                return
+            }
+            if key == .effectsSample {
+                let play = UserDefaults.standard.string(forKey: "samplePlay")
+                let sample = ChatStore(key: key, sample: .effectsSample(screen: play.flatMap(ScreenEffect.init(rawValue:)) ?? .confetti))
+                store = sample
+                observer.attach(store: sample, model: model)
+                if let play {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        sample.playSample(play)
+                    }
+                }
+                return
+            }
+            #endif
+            let s = model.fleet.openChat(key)
+            store = s
+            observer.attach(store: s, model: model)
+            model.recentDevice = key.device
+            #if DEBUG
+            // The simulator loop's `-session YES` opens the session sheet.
+            if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
+            // `-agentPanel YES` opens the activity panel, `-agentPanel large`
+            // at full height.
+            openPanelForLaunchArgument()
+            #endif
+        }
+        .onDisappear {
+            if !expandedMachine { machineStream.recording.stop() }
+            observer.detach()
+            ChatVideos.shared.leave(key)
+            if let store { model.fleet.closeChat(store) }
+            nearby.stop()
+        }
+    }
+
+    private func verified(_ thread: UUID) -> Bool {
+        guard let store, store.connected, !store.stale else { return false }
+        return ScreenLink.matches(model.fleet.liveChatSummary(key), thread: thread, epoch: store.cursor?.epoch)
+    }
+
+    private var chatContent: some View {
         Group {
             if let store, observer.hasTranscript, let composerTranscript = observer.composerTranscript {
                 ChatDocument(
@@ -241,68 +325,6 @@ struct ChatScreen: View {
             QuestionSheet(key: key, permission: permission).id(permission.question?.fileToken)
                 .environment(model)
         }
-        .onAppear {
-            #if DEBUG
-            if UserDefaults.standard.bool(forKey: "promptsOnly") { filter.promptsOnly = true }
-            if key == .sample {
-                let s = ChatStore(key: key, sample: .sample)
-                store = s
-                observer.attach(store: s, model: model)
-                if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
-                return
-            }
-            if key == .benchSample {
-                let s = ChatStore(key: key, sample: .benchSample)
-                store = s
-                observer.attach(store: s, model: model)
-                return
-            }
-            if key == .activitySample {
-                let s = ChatStore(key: key, sample: .activitySample, rail: .activitySample)
-                store = s
-                observer.attach(store: s, model: model)
-                openPanelForLaunchArgument()
-                return
-            }
-            if key == .componentsSample {
-                let s = ChatStore(key: key, sample: .componentsSample)
-                store = s
-                observer.attach(store: s, model: model)
-                return
-            }
-            if key == .effectsSample {
-                let play = UserDefaults.standard.string(forKey: "samplePlay")
-                let sample = ChatStore(key: key, sample: .effectsSample(screen: play.flatMap(ScreenEffect.init(rawValue:)) ?? .confetti))
-                store = sample
-                observer.attach(store: sample, model: model)
-                if let play {
-                    Task {
-                        try? await Task.sleep(for: .seconds(1))
-                        sample.playSample(play)
-                    }
-                }
-                return
-            }
-            #endif
-            let s = model.fleet.openChat(key)
-            store = s
-            observer.attach(store: s, model: model)
-            model.recentDevice = key.device
-            #if DEBUG
-            // The simulator loop's `-session YES` opens the session sheet.
-            if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
-            // `-agentPanel YES` opens the activity panel, `-agentPanel large`
-            // at full height.
-            openPanelForLaunchArgument()
-            #endif
-        }
-        .onDisappear {
-            if !expandedMachine { machineStream.recording.stop() }
-            observer.detach()
-            ChatVideos.shared.leave(key)
-            if let store { model.fleet.closeChat(store) }
-            nearby.stop()
-        }
         .readsPane(key)
         .onChange(of: inFront, initial: true) { _, now in observer.reading = now }
     }
@@ -376,10 +398,16 @@ struct ChatScreen: View {
 
     private func copyChatLink() {
         guard canCopyChat, let computer = observer.computer else { return }
-        let item = model.fleet.chatItems.first { $0.key == key }
-        UIPasteboard.general.string = ScreenLink.chatReference(
-            pane: key.pane, title: observer.name, computer: computer, threadID: item?.chat.summary?.threadID
-        )
+        guard let store, !store.stale, store.connected, let epoch = store.cursor?.epoch,
+              let summary = model.fleet.liveChatSummary(key),
+              (summary.epoch == nil && summary.threadID == nil) || summary.epoch.flatMap(UUID.init(uuidString:)) == epoch,
+              expectedThread.map(verified) ?? true,
+              let text = ScreenLink.chatReference(pane: key.pane, computer: computer, summary: summary)
+        else {
+            model.message = "Reconnect to verify this chat before copying its link."
+            return
+        }
+        UIPasteboard.general.string = text
         copiedLink = UUID()
     }
 

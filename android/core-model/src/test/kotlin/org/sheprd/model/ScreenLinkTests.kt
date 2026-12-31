@@ -64,6 +64,27 @@ class ScreenLinkTests {
     }
 
     @Test
+    fun aReferenceNeverDowngradesAnInvalidOrPendingIdentity() {
+        val id = "0123abcd-0123-4567-89ab-0123456789ab"
+        val row = Home.ChatRow("p1", "t1", "private prompt")
+        val live = Home.Summary(connected = true, epoch = "current", threadId = id)
+        fun reference(summary: Home.Summary?) = ScreenLink.chatReference(row.copy(summary = summary), mac)
+        assertNull(reference(null))
+        assertNull(reference(live.copy(connected = false)))
+        assertNull(reference(live.copy(threadId = "bad")))
+        assertNull(reference(live.copy(epoch = null)))
+        assertEquals("[Sheprd chat](sheprd://chat/p1?on=aaaaaaaaaaaaaaaa)", reference(live.copy(threadId = null)))
+        val url = "sheprd://chat-thread/p1?on=aaaaaaaaaaaaaaaa&thread=$id"
+        assertEquals("[Sheprd chat]($url)", reference(live))
+        assertEquals(id, ScreenLink.parse(url)?.thread)
+        assertNull(ScreenLink.parse(url.substringBefore("&thread")))
+        assertNull(ScreenLink.parse(url.replace("chat-thread", "chat")))
+        assertTrue(ScreenLink.matches(live, id, "current"))
+        assertFalse(ScreenLink.matches(live, id, "reused"))
+        assertFalse(ScreenLink.matches(live.copy(threadId = null), id, "current"))
+    }
+
+    @Test
     fun aWrittenLinkReadsBack() {
         val url = ScreenLink.write("chat", "a/b é?", linux.fingerprint)
         assertEquals("sheprd://chat/a%2Fb%20%C3%A9%3F?on=bbbbbbbbbbbbbbbb", url)

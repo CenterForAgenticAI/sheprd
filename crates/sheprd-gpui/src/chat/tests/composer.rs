@@ -83,7 +83,7 @@ fn a_mobile_reference_reaches_the_agent_with_its_host_and_thread(cx: &mut TestAp
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut stream = attach_with(&view, &program, idle(), cx);
-    let link = "[Sheprd chat · Login · Studio](sheprd://chat/core%3Aabc12345-7437?on=0123456789ABCDEF&thread=0123abcd-0123-4567-89ab-0123456789ab)";
+    let link = "[Sheprd chat](sheprd://chat-thread/core%3Aabc12345-7437?on=0123456789ABCDEF&thread=0123abcd-0123-4567-89ab-0123456789ab)";
     cx.simulate_input("Compare with ");
     cx.write_to_clipboard(ClipboardItem::new_string(link.into()));
     cx.simulate_keystrokes(paste_key());

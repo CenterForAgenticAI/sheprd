@@ -20,7 +20,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
-import org.sheprd.model.ScreenLink
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetUiState
@@ -38,6 +37,7 @@ internal data class ChatScreenMeta(
     val activeMachine: Home.Machine? = null,
     val title: String = "",
     val link: MachineLinkState? = null,
+    val homeLive: Boolean = false,
     val pin: String? = null,
     val computerName: String = "",
     /** The computer's name as the session sheet shows it, told apart from same-named ones. */
@@ -59,6 +59,7 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
         // The raw link, not presentedStatus: a stale "needs update" must
         // never hide that the computer went offline or unpaired.
         link = computer?.status.takeUnless { st.demoMode },
+        homeLive = computer?.homeLive == true && computer.status == MachineLinkState.ONLINE,
         pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
         computerName = computer?.computer?.name.orEmpty(),
         hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
@@ -69,6 +70,7 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
 
 internal fun ChatScreenMeta.barActions(
     context: Context,
+    reference: () -> String?,
     showFilter: Boolean,
     promptsOnly: Boolean,
     showLiveMachine: Boolean,
@@ -79,8 +81,10 @@ internal fun ChatScreenMeta.barActions(
 ): List<ChatBarAction> = buildList {
     if (item != null) {
         val copy: () -> Unit = {
-            val text = ScreenLink.chatReference(item.chat, item.computer)
-            if (!copyText(context, "Chat link", text)) {
+            val text = reference()
+            if (text == null) {
+                Toast.makeText(context, "Reconnect to verify this chat before copying its link.", Toast.LENGTH_SHORT).show()
+            } else if (!copyText(context, "Chat link", text)) {
                 Toast.makeText(context, "Couldn’t copy chat link", Toast.LENGTH_SHORT).show()
             } else if (Build.VERSION.SDK_INT < 33) {
                 Toast.makeText(context, "Chat link copied", Toast.LENGTH_SHORT).show()

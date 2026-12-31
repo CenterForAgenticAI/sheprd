@@ -18,7 +18,7 @@ import org.sheprd.remote.ui.DetailRoute
 
 class ChatLinkOpeningTests {
     private fun machine(device: String, digit: Char, home: Home?) =
-        MachineState(Computer(device, device, emptyList(), Fingerprint("$digit".repeat(64))), MachineLinkState.ONLINE, home = home)
+        MachineState(Computer(device, device, emptyList(), Fingerprint("$digit".repeat(64))), MachineLinkState.ONLINE, home = home, homeLive = true)
 
     private fun home(pane: String) = Home(
         computer = "x",
@@ -45,22 +45,26 @@ class ChatLinkOpeningTests {
     @Test
     fun `copied chat references resolve across hosts by thread and never by a reused pane`() {
         val id = "0123abcd-0123-4567-89ab-0123456789ab"
-        val chat = Home.ChatRow("a/b", "t1", "Fix]\n[login", summary = Home.Summary(threadId = id))
+        val chat = Home.ChatRow("a/b", "t1", "Fix]\n[login", summary = Home.Summary(connected = true, threadId = id, epoch = "epoch"))
         val home = home("a/b")
         val source = machine("studio", 'd', home.copy(workspaces = listOf(home.workspaces.first().copy(chats = listOf(chat)))))
-        val text = ScreenLink.chatReference(chat, source.computer)
-        assertEquals("[Sheprd chat · Fix login · studio](sheprd://chat/a%2Fb?on=dddddddddddddddd&thread=$id)", text)
-        val desktop = "sheprd://chat/core:t7?on=ssh:studio&thread=$id"
+        val text = requireNotNull(ScreenLink.chatReference(chat, source.computer))
+        assertEquals("[Sheprd chat](sheprd://chat-thread/a%2Fb?on=dddddddddddddddd&thread=$id)", text)
+        val desktop = "sheprd://chat-thread/core:t7?on=ssh:studio&thread=$id"
         val link = ScreenLink.parse(desktop)!!
-        val opened = ChatLinkOpening.Opens(AgentRoute.Chat(PaneKey("studio", "a/b"), chat.title))
+        val opened = ChatLinkOpening.Opens(AgentRoute.Chat(PaneKey("studio", "a/b"), chat.title, id))
         assertEquals(opened, ChatLinkOpening.of(link, "mac", machines + source))
         val mobile = ScreenLink.parse(text.substringAfter("](").dropLast(1))!!
         assertEquals(opened, ChatLinkOpening.of(mobile, "mac", machines + source))
+        val stale = source.copy(homeLive = false)
+        assertTrue(ChatLinkOpening.of(link, "mac", machines + stale) is ChatLinkOpening.Refused)
+        assertEquals(opened, ChatLinkOpening.of(link, "mac", machines + source + stale))
+        assertTrue(ChatLinkOpening.of(link, "mac", machines + source.copy(status = MachineLinkState.OFFLINE)) is ChatLinkOpening.Refused)
         val twin = machine("twin", 'd', null)
         assertTrue(ChatLinkOpening.of(mobile, "mac", machines + source + twin) is ChatLinkOpening.Refused)
         assertTrue(ChatLinkOpening.of(link, "mac", machines) is ChatLinkOpening.Refused)
         assertTrue(ChatLinkOpening.of(link, "mac", machines + source + source) is ChatLinkOpening.Refused)
-        val wrong = ScreenLink.parse("sheprd://chat/p?on=bbbbbbbbbbbbbbbb&thread=$id")!!
+        val wrong = ScreenLink.parse("sheprd://chat-thread/p?on=bbbbbbbbbbbbbbbb&thread=$id")!!
         assertTrue(ChatLinkOpening.of(wrong, "mac", machines + source) is ChatLinkOpening.Refused)
         assertNull(ScreenLink.parse("$desktop&thread=$id"))
         assertNull(ScreenLink.parse("sheprd://chat/p?on=local&thread=bad"))

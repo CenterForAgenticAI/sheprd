@@ -200,7 +200,7 @@ impl SheprdWindow {
                     let Some((_, text)) = this
                         .chats
                         .at(&target)
-                        .and_then(|chat| this.chat_reference(chat, cx))
+                        .and_then(|chat| this.chat_reference(chat))
                     else {
                         this.show_flash(Flash::warning(fl!("finder-link-gone")), cx);
                         return;

@@ -22,7 +22,7 @@ import org.sheprd.remote.ui.settings.SettingsPage
 @Serializable
 sealed class DetailRoute {
     @Serializable @SerialName("chat")
-    data class Chat(val key: PaneKey, val title: String) : DetailRoute()
+    data class Chat(val key: PaneKey, val title: String, val expectedThread: String? = null) : DetailRoute()
 
     @Serializable @SerialName("term")
     data class Term(val key: PaneKey, val title: String) : DetailRoute()
@@ -86,7 +86,7 @@ sealed class DetailRoute {
 
     companion object {
         fun of(route: AgentRoute): DetailRoute = when (route) {
-            is AgentRoute.Chat -> Chat(route.key, route.title)
+            is AgentRoute.Chat -> Chat(route.key, route.title, route.expectedThread)
             is AgentRoute.Term -> Term(route.key, route.title)
             is AgentRoute.Workspace -> Workspace(route.key)
             is AgentRoute.Changes -> Changes(route.key)

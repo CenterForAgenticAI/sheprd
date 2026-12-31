@@ -6,6 +6,7 @@ import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.ui.DetailRoute
 
@@ -20,10 +21,10 @@ internal sealed interface ChatLinkOpening {
             // Desktop scopes panes differently. Never open a reused pane
             // if the copied thread is gone or appears more than once.
             link.thread?.let { id ->
-                val match = machines.asSequence().flatMap { machine ->
+                val match = machines.asSequence().filter { it.homeLive && it.status == MachineLinkState.ONLINE }.flatMap { machine ->
                     machine.home?.workspaces.orEmpty().asSequence().flatMap { it.chats.asSequence() }
-                        .filter { it.summary?.threadId.equals(id, ignoreCase = true) }
-                        .map { AgentRoute.Chat(PaneKey(machine.computer.device, it.pane), it.title) }
+                        .filter { ScreenLink.holds(it.summary, id) }
+                        .map { AgentRoute.Chat(PaneKey(machine.computer.device, it.pane), it.title, expectedThread = id) }
                 }.singleOrNull() ?: return Refused("Couldn’t find a single chat for this link.")
                 val host = link.on ?: return Refused("This link is missing its computer.")
                 if (host.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } &&

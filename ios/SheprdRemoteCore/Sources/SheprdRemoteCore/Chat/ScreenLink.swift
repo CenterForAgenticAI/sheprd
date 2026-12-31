@@ -13,45 +13,52 @@ public enum ScreenLink {
     /// The fewest hex digits of a fingerprint `on` names a computer by.
     public static let shortestComputer = 16
 
-    /// Plain Markdown also works when the composer and the agent are on
-    /// different computers. The title is data, never another link or line.
-    public static func chatReference(pane: String, title: String, computer: Computer, threadID: String?) -> String {
-        func label(_ text: String) -> String {
-            let plain = text.unicodeScalars.prefix(100).map { scalar -> String in
-                if CharacterSet.controlCharacters.contains(scalar) || "[]\\`<>".unicodeScalars.contains(scalar) { return " " }
-                return String(scalar)
-            }.joined()
-            return plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        }
-        var link = "sheprd://chat/\(ChatLink.pathSegment(pane))?on=\(computer.fingerprint.hex.prefix(shortestComputer))"
-        if let id = threadID.flatMap(UUID.init(uuidString:)) {
+    /// A display title may contain a prompt. Only copy the address.
+    public static func chatReference(pane: String, computer: Computer, summary: Home.Summary?) -> String? {
+        guard let summary, summary.connected else { return nil }
+        let kind = summary.threadID == nil ? "chat" : "chat-thread"
+        var link = "sheprd://\(kind)/\(ChatLink.pathSegment(pane))?on=\(computer.fingerprint.hex.prefix(shortestComputer))"
+        if let raw = summary.threadID {
+            guard let id = UUID(uuidString: raw), summary.epoch.flatMap(UUID.init(uuidString:)) != nil else { return nil }
             link += "&thread=\(id.uuidString.lowercased())"
         }
-        return "[Sheprd chat · \(label(title)) · \(label(computer.name))](\(link))"
+        return "[Sheprd chat](\(link))"
     }
 
-    /// A copied thread can come from desktop, where neither the pane ID
-    /// nor the host ID is necessarily the one this phone lists.
-    public static func destination(
-        _ url: URL, own: String, among computers: [Computer],
-        chats: @autoclosure () -> [(thread: String?, device: String, pane: String)]
-    ) -> (screen: AgentScreen, device: String)? {
+    /// The live Home and the attached transcript must describe the same run.
+    public static func matches(_ summary: Home.Summary?, thread: UUID, epoch: UUID?) -> Bool {
+        guard let summary, summary.connected, let epoch else { return false }
+        return summary.threadID.flatMap(UUID.init(uuidString:)) == thread &&
+            summary.epoch.flatMap(UUID.init(uuidString:)) == epoch
+    }
+
+    public typealias Candidate = (summary: Home.Summary?, device: String, pane: String)
+    public typealias Destination = (screen: AgentScreen, device: String, thread: UUID?)
+
+    /// The sender and receiver can use different host and pane addresses.
+    public static func destination<Chats: Sequence>(
+        _ url: URL, own: String, among computers: [Computer], chats: Chats
+    ) -> Destination? where Chats.Element == Candidate {
         guard let screen = screen(url) else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let threads = items.filter { $0.name == "thread" }
-        if threads.isEmpty {
-            guard let device = device(url, own: own, among: computers) else { return nil }
-            return (screen, device)
+        guard url.host?.lowercased() == "chat-thread" else {
+            guard threads.isEmpty, let device = device(url, own: own, among: computers) else { return nil }
+            return (screen, device, nil)
         }
         let hosts = items.filter { $0.name == "on" }
-        guard case .chat = screen, hosts.count == 1, let host = hosts[0].value, !host.isEmpty,
+        guard hosts.count == 1, let host = hosts[0].value, !host.isEmpty,
               threads.count == 1, let value = threads[0].value, let id = UUID(uuidString: value)
         else { return nil }
-        let matches = chats().filter { $0.thread.flatMap(UUID.init(uuidString:)) == id }
-        guard matches.count == 1, let match = matches.first,
-              computers.contains(where: { $0.device == match.device }) else { return nil }
-        if host.allSatisfy(\.isHexDigit), device(url, own: own, among: computers) != match.device { return nil }
-        return (.chat(pane: match.pane), match.device)
+        var found: Candidate?
+        for row in chats where row.summary?.connected == true && row.summary?.threadID.flatMap(UUID.init(uuidString:)) == id {
+            guard row.summary?.epoch.flatMap(UUID.init(uuidString:)) != nil else { continue }
+            guard found == nil else { return nil }
+            found = row
+        }
+        guard let found, computers.contains(where: { $0.device == found.device }) else { return nil }
+        if host.allSatisfy(\.isHexDigit), device(url, own: own, among: computers) != found.device { return nil }
+        return (.chat(pane: found.pane), found.device, id)
     }
 
     /// The screen `url` names; `nil` for any other URL or kind.
@@ -65,7 +72,7 @@ public enum ScreenLink {
         guard segments.count == 1, let id = String(segments[0]).removingPercentEncoding, !id.isEmpty
         else { return nil }
         switch kind {
-        case "chat": return .chat(pane: id)
+        case "chat", "chat-thread": return .chat(pane: id)
         case "term": return .term(pane: id)
         case "workspace": return .workspace(id)
         case "changes": return .changes(workspace: id)

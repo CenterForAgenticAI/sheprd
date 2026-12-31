@@ -8,20 +8,22 @@
 
 use super::{Surface, chats::ChatPane, core_pane};
 use crate::{NavigationTarget, OwnedNavigationTarget, SheprdWindow};
-use sheprd_chat_protocol::{
-    find::{Place, Screen},
-    thread::ThreadId,
-};
+use sheprd_chat_protocol::{find::chat_link, thread::ThreadId};
 use url::Url;
 
 pub(crate) const SCHEME: &str = "sheprd";
 
 /// Keep the scope and conversation together so a malformed selector
 /// cannot silently become an unscoped pane link.
-pub(super) struct Link {
-    pub(super) target: OwnedNavigationTarget,
-    pub(super) host: Option<String>,
-    thread: Option<ThreadId>,
+pub(super) enum Link {
+    Screen {
+        target: OwnedNavigationTarget,
+        host: Option<String>,
+    },
+    Thread {
+        host: String,
+        id: ThreadId,
+    },
 }
 
 pub(super) fn parse(destination: &str) -> Option<Link> {
@@ -35,13 +37,12 @@ pub(super) fn parse(destination: &str) -> Option<Link> {
     for (key, value) in url.query_pairs() {
         match key.as_ref() {
             "on" if host.is_none() && !value.is_empty() => host = Some(value.into_owned()),
-            "thread" if thread.is_none() && kind == "chat" => thread = Some(value.parse().ok()?),
+            "thread" if thread.is_none() && kind == "chat-thread" => {
+                thread = Some(value.parse().ok()?)
+            }
             "on" | "thread" => return None,
             _ => {}
         }
-    }
-    if thread.is_some() && host.is_none() {
-        return None;
     }
     let mut segments = url.path_segments()?.filter(|segment| !segment.is_empty());
     let id = segments.next()?;
@@ -53,34 +54,45 @@ pub(super) fn parse(destination: &str) -> Option<Link> {
         .ok()?
         .into_owned();
     let target = match kind.as_str() {
+        "chat-thread" => {
+            return Some(Link::Thread {
+                host: host?,
+                id: thread?,
+            });
+        }
         "chat" | "term" => NavigationTarget::Pane(id),
         "workspace" | "changes" => NavigationTarget::Workspace(id),
         _ => return None,
     };
-    Some(Link {
-        target,
-        host,
-        thread,
-    })
+    Some(Link::Screen { target, host })
 }
 
+#[cfg(test)]
 pub(crate) fn target(destination: &str) -> Option<OwnedNavigationTarget> {
-    Some(parse(destination)?.target)
+    match parse(destination)? {
+        Link::Screen { target, .. } => Some(target),
+        Link::Thread { .. } => None,
+    }
 }
 
 pub(crate) fn host(destination: &str) -> Option<String> {
-    parse(destination)?.host
-}
-
-fn label(text: &str) -> String {
-    crate::notifications::safe_text(text, 100)
-        .replace(['[', ']', '\\', '`', '<', '>'], " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    match parse(destination)? {
+        Link::Screen { host, .. } => host,
+        Link::Thread { host, .. } => Some(host),
+    }
 }
 
 impl SheprdWindow {
+    /// A focused core shell must not expose a chat behind it.
+    pub(crate) fn focused_link_pane(
+        &self,
+        window: &gpui::Window,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        self.focused_core_key(window, cx)
+            .or_else(|| self.live.snapshot.as_ref()?.focused_pane_id.clone())
+    }
+
     /// The pane as its own host names it. A remote core's window key
     /// already includes the scope, which belongs only in the host field.
     fn chat_address(&self, chat: &ChatPane) -> Option<(usize, String)> {
@@ -95,69 +107,92 @@ impl SheprdWindow {
                 Some((index, core_pane::key(terminal)))
             }
             Surface::Herdr => {
-                let index = (0..self.endpoints.len()).find(|&index| {
-                    self.chat_route_for(index).as_ref() == Some(&target.route)
-                        && self.endpoint_snapshot(index).is_some_and(|snapshot| {
-                            snapshot.agents.iter().any(|agent| {
-                                agent.pane_id == target.pane_id
-                                    && super::endpoint_of(&agent.tokens).as_ref()
-                                        == Some(&target.endpoint)
-                            })
-                        })
-                })?;
+                let mut hosts = (0..self.endpoints.len()).filter(|&index| {
+                    self.herdr_link_endpoint(index, &target.pane_id).as_ref()
+                        == Some(&target.endpoint)
+                        && self.chat_route_for(index).as_ref() == Some(&target.route)
+                });
+                let index = hosts.next()?;
+                if hosts.next().is_some() {
+                    return None;
+                }
                 Some((index, target.pane_id.clone()))
             }
         }
     }
 
-    pub(crate) fn chat_reference(
+    fn herdr_link_endpoint(
         &self,
-        chat: &ChatPane,
-        cx: &gpui::App,
-    ) -> Option<(String, String)> {
-        let (index, pane) = self.chat_address(chat)?;
-        let host = &self.endpoints[index];
-        let transcript = chat.session.transcript();
-        let mut url = Place {
-            fields: &[],
-            screen: Screen::Pane(&pane),
-            on: &host.id,
+        index: usize,
+        pane: &str,
+    ) -> Option<sheprd_chat_protocol::EndpointId> {
+        let mut agents = self
+            .endpoint_snapshot(index)?
+            .agents
+            .iter()
+            .filter(|agent| agent.pane_id == pane);
+        let agent = agents.next()?;
+        if agents.next().is_some() {
+            return None;
         }
-        .link();
-        if let Some(thread) = &transcript.thread {
-            url.push_str(&format!("&thread={}", thread.id));
+        super::endpoint_of(&agent.tokens)
+    }
+
+    /// Herdr pane keys can repeat even on two sessions of the same SSH route.
+    /// Core keys already carry the host scope.
+    pub(crate) fn chat_for_link(&self, key: &str, index: usize) -> Option<&ChatPane> {
+        if core_pane::parse_key(key).is_some() {
+            return self.chats.unique_link_chat(|chat| {
+                let target = &chat.target;
+                target.surface != Surface::Herdr && target.pane_id == key
+            });
         }
-        let title = transcript
+        let endpoint = self.herdr_link_endpoint(index, key)?;
+        let route = self.chat_route_for(index)?;
+        self.chats.unique_link_chat(|chat| {
+            let target = &chat.target;
+            target.surface == Surface::Herdr
+                && target.pane_id == key
+                && target.endpoint == endpoint
+                && target.route == route
+        })
+    }
+
+    pub(crate) fn chat_reference(&self, chat: &ChatPane) -> Option<(String, String)> {
+        let thread = chat
+            .session
+            .transcript()
             .thread
             .as_ref()
-            .and_then(|t| t.space_title.as_ref())
-            .map(|name| name.title.clone())
-            .or_else(|| {
-                (index == self.selected_endpoint)
-                    .then(|| self.chat_pane_name(chat, cx))
-                    .flatten()
-            })
-            .unwrap_or_else(|| chat.session.agent().to_owned());
-        let text = format!(
-            "[Sheprd chat · {} · {}]({url})", // i18n: data
-            label(&title),
-            label(&host.label)
-        );
-        Some((host.id.clone(), text))
+            .map(|thread| thread.id);
+        // A cached or pending snapshot cannot establish a legacy threadless chat.
+        if chat.target.existing.is_some()
+            || !chat.session.synced()
+            || (thread.is_none() && !chat.session.live())
+        {
+            return None;
+        }
+        let (index, pane) = self.chat_address(chat)?;
+        let host = self.endpoints.get(index).filter(|host| host.enabled)?;
+        let url = chat_link(&pane, &host.id, thread);
+        // Display titles may contain verbatim user prompts.
+        Some((host.id.clone(), format!("[Sheprd chat]({url})"))) // i18n: data
     }
 
     pub(super) fn scoped_destination(&self, link: Link) -> Option<(String, OwnedNavigationTarget)> {
         // The sender's "local" can be this window's "ssh:studio". A thread
         // identifies the conversation across clients. Take both the host and
         // the pane from its unique loaded match, never from the pasted URL.
-        if let Some(id) = link.thread {
-            let (index, pane) = self.chat_address(self.chats.by_thread(id)?)?;
-            return Some((
-                self.endpoints[index].id.clone(),
-                NavigationTarget::Pane(pane),
-            ));
+        match link {
+            Link::Thread { id, .. } => {
+                let (index, pane) = self.chat_address(self.chats.by_thread(id)?)?;
+                Some((
+                    self.endpoints[index].id.clone(),
+                    NavigationTarget::Pane(pane),
+                ))
+            }
+            Link::Screen { host, target } => Some((host?, target)),
         }
-        Some((link.host?, link.target))
     }
 
     pub(super) fn open_scoped_link(
@@ -184,18 +219,21 @@ mod tests {
     #[test]
     fn copied_links_keep_the_thread_and_cannot_degrade_to_a_pane() {
         let id = ThreadId::random();
-        let base = "sheprd://chat/core:t7?on=ssh:studio";
-        let link = format!("{base}&thread={id}");
+        let base = "sheprd://chat-thread/core:t7?on=ssh:studio";
+        let link = chat_link("core:t7", "ssh:studio", Some(id));
+        assert_eq!(link, format!("{base}&thread={id}"));
         assert_eq!(host(&link).as_deref(), Some("ssh:studio"));
-        assert_eq!(parse(&link).and_then(|link| link.thread), Some(id));
+        assert!(matches!(parse(&link), Some(Link::Thread {id: found, ..}) if found == id));
+        assert!(target(&link).is_none());
+        assert!(parse(base).is_none());
+        assert!(parse(&format!("{link}&thread={id}")).is_none());
+        assert!(parse(&format!("{base}&thread=invalid")).is_none());
+        assert!(parse(&format!("sheprd://chat-thread/p?thread={id}")).is_none());
+        assert!(parse(&format!("sheprd://chat/p?on=local&thread={id}")).is_none());
         assert_eq!(
-            target(&link),
-            Some(NavigationTarget::Pane("core:t7".into()))
+            chat_link("core:t7", "local", None),
+            "sheprd://chat/core:t7?on=local"
         );
-        assert!(target(&format!("{link}&thread={id}")).is_none());
-        assert!(target(&format!("{base}&thread=invalid")).is_none());
-        assert!(target(&format!("sheprd://chat/p?thread={id}")).is_none());
-        assert_eq!(label("One]\n[Two"), "One Two");
     }
 
     #[test]

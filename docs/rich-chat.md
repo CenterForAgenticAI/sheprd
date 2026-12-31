@@ -309,21 +309,24 @@ keeps its terminal view.
 
 In an ACP chat, choose **Copy chat link** (the chain icon beside **Share**
 on desktop, or in the toolbar or **More** menu on mobile). Paste it into
-another chat and add your question. For example, ask “Does this fix the
-issue in [Sheprd chat · Login timeout · Studio]?” with the pasted link.
+another chat and add your question, such as “Does this fix the issue in
+[Sheprd chat]?”
 
-The clipboard holds a Markdown link with a title, computer name and
-host-scoped pane address. When the source reports its persistent thread ID,
-the link includes it too. That lets another device find the same conversation
-even when the two devices name the computer and pane differently. For
-example, a chat copied on Studio as `local` can open on a laptop that
-knows Studio as `ssh:studio`. The destination needs a unique loaded match.
-A missing or ambiguous thread never falls back to another chat with the
-same pane ID. Older chats without a thread use the original client’s host
-and pane addressing.
+The clipboard holds a Markdown link labeled **Sheprd chat**. Its address
+includes the pane ID, a desktop host ID or the first 16 hex digits of a
+paired computer’s certificate fingerprint, and the thread UUID when known.
+It omits the display title because that can contain your first prompt.
+Copying a link shares no transcript or access grant.
 
-Copying a link shares no transcript or access grant. The receiving agent
-can identify the chat and look up its host and session with
+A link like `sheprd://chat-thread/core:t7?on=local&thread=UUID` follows the
+conversation even when the receiving device calls that computer `ssh:studio`.
+It requires a unique matching thread. Phones verify the current conversation
+against the live transcript before displaying it. Older apps that do not
+recognize `chat-thread` cannot open it. A connected legacy chat without a
+thread uses `sheprd://chat/PANE?on=HOST` and depends on the original pane
+address. Wait for a chat to connect before copying its link.
+
+The receiving agent can look up the chat’s host and session with
 `sheprd chat link --thread UUID --json` where the desktop CLI is available.
 The SSH shim does not provide this lookup. Use **Share** to give a guest
 read access.
@@ -1546,8 +1549,8 @@ it names another with `?on=ID`, as the list a [finder](#asking-an-agent-to-find-
 is given does: a host's id in the desktop app, or on a phone the first 16 hex
 digits (or more) of a paired computer's certificate fingerprint. One that
 names a computer not known there opens nothing. [Copied chat links](#copy-a-chat-link)
-also carry `&thread=UUID` when available, which lets a phone resolve a
-desktop link and vice versa. A Herdr 2 pane goes by the id the desktop and `sheprd chat
+use `sheprd://chat-thread/PANE?on=ID&thread=UUID` when available.
+This lets a phone resolve a desktop link and vice versa. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
 For tmux, the phone matches the desktop's `core:tmux-UUID` to its own

@@ -2,11 +2,35 @@ import SheprdRemoteCore
 import SwiftUI
 
 extension Fleet {
-    func screenDestination(_ url: URL, own: String) -> (screen: AgentScreen, device: String)? {
-        ScreenLink.destination(
-            url, own: own, among: machines.map(\.computer),
-            chats: chatItems.map { ($0.chat.summary?.threadID, $0.computer.device, $0.chat.pane) }
-        )
+    func liveChatSummary(_ key: PaneKey) -> Home.Summary? {
+        guard let machine = machines.first(where: { $0.id == key.device }), machine.watching else { return nil }
+        return machine.home?.workspaces.lazy.flatMap(\.chats).first { $0.pane == key.pane }?.summary
+    }
+
+    func screenDestination(_ url: URL, own: String) -> ScreenLink.Destination? {
+        let rows = machines.lazy.filter(\.watching).flatMap { machine in
+            (machine.home?.workspaces ?? []).lazy.flatMap(\.chats).map { row -> ScreenLink.Candidate in
+                (row.summary, machine.id, row.pane)
+            }
+        }
+        return ScreenLink.destination(url, own: own, among: machines.map(\.computer), chats: rows)
+    }
+}
+
+extension AppModel {
+    func openScreenLink(_ link: ScreenLink.Destination, in window: WindowRoutes? = nil) -> Bool {
+        let route: Route
+        if let id = link.thread {
+            guard case let .chat(pane) = link.screen else { return false }
+            route = .linkedChat(PaneKey(device: link.device, pane: pane), thread: id)
+        } else if window == nil {
+            return agents.open(link.screen, on: link.device, model: self)
+        } else {
+            guard let target = AgentControl.route(for: link.screen, on: link.device, fleet: fleet) else { return false }
+            route = target
+        }
+        if let window { window.push(route) } else { pendingRoute = route }
+        return true
     }
 }
 
@@ -48,21 +72,15 @@ private struct ScreenLinkOpening: ViewModifier {
                 return .handled
             }
             if ScreenLink.screen(url) != nil {
-                guard let (screen, target) = model.fleet.screenDestination(url, own: device) else {
+                guard let destination = model.fleet.screenDestination(url, own: device) else {
                     model.message = "That link doesn’t match a single screen on your paired computers."
                     return .handled
                 }
                 // The person's own tap: no banner, and no need for "Let agents
                 // open screens", which is about agents acting on their own.
-                let opened: Bool
-                if let windowRoutes {
-                    let route = AgentControl.route(for: screen, on: target, fleet: model.fleet)
-                    if let route { windowRoutes.push(route) }
-                    opened = route != nil
-                } else {
-                    opened = model.agents.open(screen, on: target, model: model)
+                if !model.openScreenLink(destination, in: windowRoutes) {
+                    model.message = "That is no longer on \(computerName(destination.device))."
                 }
-                if !opened { model.message = "That is no longer on \(computerName(target))." }
                 return .handled
             }
             if let fileLink = FileLink.parse(url) {

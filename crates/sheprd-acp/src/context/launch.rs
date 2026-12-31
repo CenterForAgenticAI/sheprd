@@ -60,7 +60,7 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          terminal interface{setup}.\n\
          Keep the person's workspace, tab, and keyboard focus while you work. Only switch focus \
          or open a visible split or panel when they ask you to show it.\n\
-         A pasted Sheprd chat link identifies another conversation. Keep the whole URL when \
+         A pasted Sheprd chat-thread link identifies another conversation. Keep the whole URL when \
          linking back. Its on parameter scopes the pane to the source computer. The thread \
          UUID identifies the conversation across hosts and agent switches. To locate it on a \
          connected desktop use `{sheprd} chat link --thread UUID --json`. If unavailable, never \
