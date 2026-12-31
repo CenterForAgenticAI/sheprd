@@ -25,7 +25,15 @@ mod titles;
 /// process holds it open for writing (Linux would refuse to run it).
 fn compile_fake_herdr(program: &Path) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake_herdr.rs");
-    let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+    let mut rustc = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+    // Microsoft's linker leaves a telemetry process behind that keeps files
+    // open in the user's profile. In the test's private home, they would stop
+    // the test runner from removing it.
+    #[cfg(windows)]
+    for profile in ["USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+        rustc.env(profile, std::env::temp_dir());
+    }
+    let status = rustc
         .args(["--edition", "2021", "-o"])
         .arg(program)
         .arg(&source)
