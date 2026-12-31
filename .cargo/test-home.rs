@@ -79,8 +79,15 @@ fn run(home: &Path) -> io::Result<i32> {
     Ok(status.code().unwrap_or(1))
 }
 
-// Windows may briefly deny deletion after the last process using a fixture
-// executable exits. Retry only the cleanup, never the test.
+/// Whether Windows refused because something still has the file open: access
+/// denied, sharing violation, lock violation, or directory not empty.
+#[cfg(any(windows, test))]
+fn in_use(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33 | 145))
+}
+
+// Windows may deny deletion for a while after the last process using a
+// fixture executable exits. Retry only the cleanup, never the test.
 #[cfg(any(windows, test))]
 fn windows_cleanup(
     mut remove: impl FnMut() -> io::Result<()>,
@@ -88,8 +95,7 @@ fn windows_cleanup(
 ) -> io::Result<()> {
     for &delay in delays_ms {
         match remove() {
-            // Access denied, sharing violation, lock violation, directory not empty.
-            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33 | 145)) => {
+            Err(e) if in_use(&e) => {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
             }
             result => return result,
@@ -106,6 +112,16 @@ fn main() -> io::Result<()> {
         || fs::remove_dir_all(&home),
         &[10, 25, 50, 100, 200, 400, 800],
     );
+    // It can outlast the retries. No other test uses this home and the
+    // runner is thrown away, so leave it and report how the test went.
+    #[cfg(windows)]
+    let cleanup = cleanup.or_else(|error| {
+        if !in_use(&error) {
+            return Err(error);
+        }
+        eprintln!("Left test home {} behind: {error}", home.display());
+        Ok(())
+    });
     #[cfg(not(windows))]
     let cleanup = fs::remove_dir_all(&home);
     if let Err(error) = cleanup {
@@ -124,8 +140,10 @@ fn windows_cleanup_retries_only_transient_failures() {
     let mut persistent = [denied(), denied(), Ok(())].into_iter();
     let error = windows_cleanup(|| persistent.next().unwrap(), &[0]).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(5));
+    assert!(in_use(&error));
 
     let mut other = [Err(io::Error::from_raw_os_error(112)), Ok(())].into_iter();
     let error = windows_cleanup(|| other.next().unwrap(), &[0]).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(112));
+    assert!(!in_use(&error));
 }
