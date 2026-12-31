@@ -8,6 +8,38 @@ final class ComposerTypingTests: XCTestCase {
     private let phone = CGRect(x: 0, y: 0, width: 402, height: 874)
     private let pad = CGRect(x: 0, y: 0, width: 1032, height: 1376)
 
+    func testComposerDisablesInlinePredictionsAndKeepsSystemAutocorrection() {
+        let view = PicturesTextView()
+        XCTAssertEqual(view.inlinePredictionType, .no)
+        XCTAssertEqual(view.autocorrectionType, .default)
+    }
+
+    func testRefreshDuringKeyboardEditPreservesTextAndCaretUntilDraftChanges() {
+        let draft = TurnReviewDraft()
+        draft.text = "typ here"
+        let field = ComposerField(placeholder: "", text: Binding(get: { draft.text }, set: { draft.text = $0 }),
+                                  focused: .constant(false)) { _ in }
+        let coordinator = field.makeCoordinator()
+        let view = PicturesTextView()
+        coordinator.updateText(in: view)
+        XCTAssertEqual(view.text, "typ here")
+
+        // Refresh between the keyboard editing the view and its delegate callback.
+        view.text = "type here"
+        view.selectedRange = NSRange(location: 4, length: 0)
+        coordinator.updateText(in: view)
+        XCTAssertEqual(view.text, "type here")
+        XCTAssertEqual(view.selectedRange, NSRange(location: 4, length: 0))
+        coordinator.textViewDidChange(view)
+        XCTAssertEqual(draft.text, "type here")
+
+        // A real external edit can even return to the previous draft before the next render.
+        draft.text = "typ here"
+        coordinator.updateText(in: view)
+        XCTAssertEqual(view.text, draft.text)
+        XCTAssertEqual(view.selectedRange, NSRange(location: draft.text.utf16.count, length: 0))
+    }
+
     func testOnlyAKeyboardTakingTheBottomOfTheScreenCovers() {
         XCTAssertTrue(ComposerTyping.covers(CGRect(x: 0, y: 538, width: 402, height: 336), screen: phone))
         XCTAssertTrue(ComposerTyping.covers(CGRect(x: 0, y: 950, width: 1032, height: 426), screen: pad))

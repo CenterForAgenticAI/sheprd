@@ -42,20 +42,9 @@ struct ComposerField: UIViewRepresentable {
     func updateUIView(_ view: PicturesTextView, context: Context) {
         context.coordinator.parent = self
         view.pictures = pictures
-        if view.text != text {
-            view.text = text
-            // Text set from outside, such as a draft typed elsewhere, is
-            // continued from its end.
-            let length = (text as NSString).length
-            let position = insertion.wrappedValue ?? length
-            view.selectedRange = NSRange(location: min(position, length), length: 0)
-            if insertion.wrappedValue != nil {
-                Task { @MainActor in insertion.wrappedValue = nil }
-            }
-            view.invalidateIntrinsicContentSize()
-        }
+        context.coordinator.updateText(in: view)
         view.placeholder.text = placeholder
-        view.placeholder.isHidden = !text.isEmpty
+        view.placeholder.isHidden = view.hasText
         // Focus follows the binding both ways, deferred so a responder
         // change never happens inside SwiftUI's update.
         if focused != view.isFirstResponder {
@@ -78,11 +67,33 @@ struct ComposerField: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerField
+        private var lastDraft: String?
 
         init(_ parent: ComposerField) { self.parent = parent }
 
+        func updateText(in view: UITextView) {
+            // UIKit can be partway through an edit before textViewDidChange.
+            // An unrelated SwiftUI refresh must leave that edit and caret alone.
+            let text = parent.text
+            guard text != lastDraft else { return }
+            lastDraft = text
+            guard view.text != text else { return }
+            view.text = text
+            // Continue a draft typed elsewhere from its end.
+            let length = (text as NSString).length
+            let insertion = parent.insertion
+            let position = insertion.wrappedValue ?? length
+            view.selectedRange = NSRange(location: min(position, length), length: 0)
+            if insertion.wrappedValue != nil {
+                Task { @MainActor in insertion.wrappedValue = nil }
+            }
+            view.invalidateIntrinsicContentSize()
+        }
+
         func textViewDidChange(_ view: UITextView) {
-            parent.text = view.text
+            let text = view.text ?? ""
+            lastDraft = text
+            parent.text = text
             view.invalidateIntrinsicContentSize()
             noteComposing(view)
         }
@@ -121,6 +132,8 @@ final class PicturesTextView: UITextView {
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
+        // Space should not accept an inline completion. Leave autocorrection to the keyboard.
+        inlinePredictionType = .no
         placeholder.font = .preferredFont(forTextStyle: .body)
         placeholder.adjustsFontForContentSizeCategory = true
         placeholder.textColor = .placeholderText
