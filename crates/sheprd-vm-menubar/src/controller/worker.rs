@@ -792,6 +792,7 @@ fn finish<B: Backend + 'static>(
         });
     }
     shared.finished.add(ticket);
+    shared.holding.remove(&ticket);
 }
 
 pub(super) fn run_worker<B: Backend + 'static>(

@@ -210,6 +210,7 @@ fn real_executable_archive_installs_relaunches_and_rolls_back() -> anyhow::Resul
         let uid = fs::metadata(&destination)?.uid();
         linux_location(&destination, &parent, uid, false)?;
         let installation = Installation {
+            product: Product::Sheprd,
             mode: Mode::Linux,
             destination: destination.clone(),
             executable: destination.clone(),
@@ -381,6 +382,7 @@ impl MacLaunchTools {
 
     fn config(&self) -> apply::MacLaunch<'_> {
         apply::MacLaunch {
+            product: Product::Sheprd,
             bundle_id: "so.pen.herdr-gpui.test",
             open: &self.open,
             lsappinfo: &self.lsappinfo,
@@ -466,6 +468,36 @@ fn mac_relaunch_resolves_relative_socket_paths_and_forwards_args() -> anyhow::Re
         "absolute --socket path should not be altered: {:?}",
         abs_tools.events()
     );
+    Ok(())
+}
+
+#[test]
+fn mac_relaunch_resolves_every_path_the_vm_app_takes() -> anyhow::Result<()> {
+    let tools = MacLaunchTools::new()?;
+    let config = apply::MacLaunch {
+        product: Product::Vm,
+        ..tools.config()
+    };
+    for (given, resolved) in [
+        (
+            ["--tokens", "tokens.json"],
+            "[--tokens] [/work/tokens.json]",
+        ),
+        (
+            ["--broker-bin", "bin/broker"],
+            "[--broker-bin] [/work/bin/broker]",
+        ),
+        (["--broker-bin", "broker"], "[--broker-bin] [broker]"),
+        (["--socket", "vm.sock"], "[--socket] [/work/vm.sock]"),
+    ] {
+        let args = given.map(OsString::from);
+        apply::launch_mac_with(&tools.bundle, &args, Path::new("/work"), &config, || true)?;
+        let events = tools.events();
+        assert!(
+            events.iter().any(|event| event.ends_with(resolved)),
+            "{resolved}: {events:?}"
+        );
+    }
     Ok(())
 }
 

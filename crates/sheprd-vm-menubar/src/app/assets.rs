@@ -22,6 +22,7 @@ const ICONS: &[(&str, &[u8])] = &icons![
     "agent-generic",
     "agent-opencode",
     "camera",
+    "check",
     "close",
     "collapse",
     "computer",

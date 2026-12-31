@@ -168,8 +168,31 @@ impl Peer {
         }
     }
 
+    pub(crate) fn handle(&self) -> sheprd_client::ClientHandle {
+        self.client.handle.clone()
+    }
+
     pub(crate) fn receive(&mut self) -> ClientMessage {
         read_message(&mut self.stream, MAX_FRAME_SIZE).unwrap()
+    }
+
+    /// Returns the next endpoint API request within 50 ms, skipping resize and
+    /// focus traffic, or `None` when no endpoint request arrives.
+    pub(crate) fn try_request(&mut self) -> Option<serde_json::Value> {
+        self.stream
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let mut found = None;
+        while let Ok(message) = read_message(&mut self.stream, MAX_FRAME_SIZE) {
+            if let ClientMessage::ClientShellEndpointRequest { request, .. } = message {
+                found = Some(serde_json::from_str(&request).unwrap());
+                break;
+            }
+        }
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        found
     }
 
     /// The next endpoint API request, skipping the resize and focus

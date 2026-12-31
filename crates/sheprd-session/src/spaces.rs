@@ -66,6 +66,11 @@ pub struct Workspace {
     /// Where its new terminals start, on the core's computer; empty for none.
     #[serde(default)]
     pub cwd: String,
+    /// Whether an agent gave it `label`, which another title of an agent's
+    /// may replace. A client from before this drops it: the name then reads
+    /// as the user's, which is only ever replaced by them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub titled: bool,
 }
 
 /// A tab of the core's terminals.
@@ -117,8 +122,14 @@ pub enum Edit {
     /// Adds a new tab at the end. An id already held is refused, and so is
     /// a terminal another tab holds.
     OpenTab(Tab),
-    /// Renames a workspace, which the user then named.
-    RenameWorkspace { id: String, label: String },
+    /// Renames a workspace, which the user then named, or an agent when
+    /// `titled`.
+    RenameWorkspace {
+        id: String,
+        label: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        titled: bool,
+    },
     /// Changes one thing about the tab `id`. A tab already gone is no
     /// change: an edit never brings back a tab another client closed.
     Tab { id: String, edit: TabEdit },
@@ -277,7 +288,7 @@ impl Spaces {
             }
             Edit::OpenTab(tab) => self.open_tab(tab)?,
             Edit::Tab { id, edit } => self.edit_tab(&id, edit)?,
-            Edit::RenameWorkspace { id, label } => {
+            Edit::RenameWorkspace { id, label, titled } => {
                 let label = clean_label(&label);
                 if label.is_empty() || label.chars().count() > MAX_LABEL_CHARS {
                     return Err(Error::Invalid);
@@ -289,6 +300,7 @@ impl Spaces {
                     .ok_or(Error::Missing(id))?;
                 workspace.label = label;
                 workspace.custom = true;
+                workspace.titled = titled;
             }
         }
         Ok(())
