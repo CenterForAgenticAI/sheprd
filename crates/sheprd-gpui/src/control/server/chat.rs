@@ -4,7 +4,7 @@ use super::{MainWindow, Watches, in_window, not_found, socket, window_for, work:
 use crate::chat::brief::Brief;
 use crate::control::protocol::{
     Call, Caller, ErrorCode, Response,
-    chat::{ChatOp, MAX_BRIEF, Reply, valid_brief},
+    chat::{ChatOp, LinkInfo, MAX_BRIEF, Reply, valid_brief},
 };
 use gpui::App;
 use sheprd_chat_protocol::Settings;
@@ -106,13 +106,13 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             };
             let transcript = chat.session.transcript();
             Response::Chat {
-                reply: Reply::Link {
+                reply: Reply::Link(Box::new(LinkInfo {
                     reference,
                     host,
                     pane_id: chat.target.pane_id.clone(),
                     thread_id: transcript.thread.as_ref().map(|t| t.id.to_string()),
                     session_id: transcript.session.as_ref().map(|s| s.id.clone()),
-                },
+                })),
             }
         }),
         ChatOp::Commands { pane } => in_window(&caller, cx, |view, window, cx| {

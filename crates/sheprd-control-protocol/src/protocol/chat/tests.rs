@@ -68,15 +68,26 @@ fn chat_link_accepts_a_pane_or_thread_selector() {
 }
 
 #[test]
+fn chat_link_reply_keeps_its_flat_wire_form() {
+    let reference = "[Sheprd chat · Login · Studio](sheprd://chat/core:t7?on=ssh:studio)";
+    let reply = Reply::Link(Box::new(LinkInfo {
+        reference: reference.into(),
+        host: "ssh:studio".into(),
+        pane_id: "core:t7".into(),
+        thread_id: None,
+        session_id: None,
+    }));
+    let value = serde_json::json!({
+        "kind": "link", "reference": reference, "host": "ssh:studio",
+        "pane_id": "core:t7", "thread_id": null, "session_id": null
+    });
+    assert_eq!(serde_json::to_value(&reply).unwrap(), value);
+    assert_eq!(serde_json::from_value::<Reply>(value).unwrap(), reply);
+}
+
+#[test]
 fn chat_replies_round_trip() {
     for reply in [
-        Reply::Link {
-            reference: "[Sheprd chat · Login · Studio](sheprd://chat/core:t7?on=ssh:studio)".into(),
-            host: "ssh:studio".into(),
-            pane_id: "core:t7".into(),
-            thread_id: None,
-            session_id: None,
-        },
         Reply::Chats {
             chats: vec![ChatInfo {
                 creator_pane_id: Some("w2:p2".into()),

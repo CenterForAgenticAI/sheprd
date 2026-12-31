@@ -173,8 +173,8 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         }
 
         Response::Chat {
-            reply: ref reply @ Reply::Link { ref reference, .. },
-        } => Output::data(reference.clone(), reply),
+            reply: ref reply @ Reply::Link(ref info),
+        } => Output::data(info.reference.clone(), reply),
         Response::Chat {
             reply: Reply::Chats { chats },
         } => {

@@ -169,15 +169,13 @@ fn a_chat_link_resolves_only_the_named_conversation(cx: &mut gpui::TestAppContex
             })
         };
         let Response::Chat {
-            reply: Reply::Link {
-                reference, host, ..
-            },
+            reply: Reply::Link(info),
         } = serve(resolve(id), cx)
         else {
             panic!("expected a chat link")
         };
-        assert_eq!(host, "ssh:studio");
-        assert!(reference.ends_with(&format!(
+        assert_eq!(info.host, "ssh:studio");
+        assert!(info.reference.ends_with(&format!(
             "(sheprd://chat/core:t7?on=ssh:studio&thread={id})"
         )));
         assert_eq!(
