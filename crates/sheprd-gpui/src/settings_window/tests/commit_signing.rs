@@ -1,6 +1,6 @@
 //! Settings > Commit signing: its place in the sidebar, the choice to
 //! confirm commits, and the one key agents sign with.
-use super::remote_control::{click, draw};
+use super::remote_control::draw;
 use super::*;
 use gpui::{px, size};
 
@@ -34,6 +34,7 @@ fn page(cx: &mut TestAppContext) -> (Entity<SettingsWindow>, &mut VisualTestCont
 #[cfg(unix)]
 #[gpui::test]
 fn the_commit_signing_key_is_made_copied_and_removed(cx: &mut TestAppContext) {
+    use super::remote_control::click;
     use crate::commit_keys::{CommitKeys, HERE, State};
     use crate::control::protocol::signing::Approval;
     let dir = tempfile::tempdir().unwrap();

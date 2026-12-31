@@ -1,10 +1,10 @@
 use super::*;
 use crate::control::protocol::signing::Computer;
-use sheprd_client::link::ops::HeldKey;
 
 #[cfg(unix)]
 #[test]
 fn a_key_this_computer_was_told_of_is_known() {
+    use sheprd_client::link::ops::HeldKey;
     let dir = tempfile::tempdir().unwrap();
     let keys = dir.path().join("signing");
     assert!(!known(&keys).unwrap());

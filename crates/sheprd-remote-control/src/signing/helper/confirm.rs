@@ -2,18 +2,12 @@
 //! signs with its own copy of the key. Every device that shows the chat
 //! shows the question, and any of them answers it.
 
-use crate::control::signing::{
-    PATIENCE,
-    object::{Kind, Signable},
-};
-use sheprd_chat_protocol::{
-    ClientKind, ClientMessage, Command, CommandId, CommitAsk, REVISION, Rejection, ServerMessage,
-    VERSION,
-};
-use std::path::Path;
+use crate::control::signing::object::{Kind, Signable};
+use sheprd_chat_protocol::CommitAsk;
 
 /// What the person said.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(not(unix), expect(dead_code, reason = "nothing asks there"))]
 pub(super) enum Word {
     Sign,
     Deny,
@@ -61,7 +55,7 @@ pub(super) fn ask(ask: CommitAsk, waits: impl Fn() -> bool) -> Word {
         eprintln!("Sheprd: commits wait for your approval, and no chat is here to ask");
         return Word::Silence;
     };
-    match asked(&address, ask, PATIENCE, waits) {
+    match asked(&address, ask, crate::control::signing::PATIENCE, waits) {
         Ok(word) => word,
         Err(error) => {
             eprintln!("Sheprd: could not ask for approval in the chat: {error}");
@@ -78,12 +72,15 @@ pub(super) fn ask(_: CommitAsk, _: impl Fn() -> bool) -> Word {
 
 #[cfg(unix)]
 pub(super) fn asked(
-    address: &Path,
+    address: &std::path::Path,
     ask: CommitAsk,
     patience: std::time::Duration,
     waits: impl Fn() -> bool,
 ) -> Result<Word, Box<dyn std::error::Error>> {
-    use sheprd_chat_protocol::{read_frame, write_frame};
+    use sheprd_chat_protocol::{
+        ClientKind, ClientMessage, Command, CommandId, REVISION, Rejection, ServerMessage, VERSION,
+        read_frame, write_frame,
+    };
     use std::{
         os::unix::net::UnixStream,
         sync::mpsc::{RecvTimeoutError, channel},
@@ -155,7 +152,9 @@ pub(super) fn asked(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use sheprd_chat_protocol::{read_frame, write_frame};
+    use sheprd_chat_protocol::{
+        ClientMessage, Command, Rejection, ServerMessage, read_frame, write_frame,
+    };
     use std::{os::unix::net::UnixListener, time::Duration};
 
     /// Asks a chat that answers with `rejected`, or never.
