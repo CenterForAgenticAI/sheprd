@@ -80,14 +80,10 @@ impl SheprdWindow {
 /// A request's title as shown. A commit's names what is signed and where,
 /// each on its own line.
 fn permission_lines(permission: &sheprd_chat_protocol::Permission) -> Vec<Div> {
-    let commit = permission
-        .options
-        .iter()
-        .any(|option| option.id == sheprd_chat_protocol::COMMIT_SIGN);
-    if commit {
+    if permission.is_commit() {
         let lines = permission.title.lines();
         return lines
-            .map(|line| div().child(safe_text(line, 240)))
+            .map(|line| div().child(safe_text(line, sheprd_chat_protocol::MAX_COMMIT_LINE)))
             .collect();
     }
     vec![div().child(safe_text(&permission.title, 400))]

@@ -9,8 +9,11 @@ pub const COMMIT_SIGN: &str = "commit_sign";
 pub const COMMIT_DENY: &str = "commit_deny";
 /// The most commits waiting in one chat at once.
 pub const MAX_COMMITS_WAITING: usize = 8;
-/// The longest line of an ask, in characters.
+/// The longest part of an ask, in characters.
 const MAX_LINE: usize = 200;
+/// The longest line of an ask's title, in characters: a client that shows
+/// fewer hides some of it. Two parts, what marks a cut, and what joins them.
+pub const MAX_COMMIT_LINE: usize = 2 * MAX_LINE + 16;
 
 /// What the person is asked to have signed, as the helper reads it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -100,6 +103,27 @@ fn line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clients cut lines at that length, and would not say so.
+    #[test]
+    fn no_line_is_longer_than_clients_show() {
+        let long = || "x".repeat(2 * MAX_LINE);
+        let ask = CommitAsk {
+            tag: Some(long()),
+            subject: long(),
+            more_lines: usize::MAX,
+            author: Some(long()),
+            changes: Some(long()),
+            committer: long(),
+            repository: Some(long()),
+            branch: Some(long()),
+        };
+        let title = ask.title();
+        assert_eq!(title.lines().count(), 7);
+        for line in title.lines() {
+            assert!(line.chars().count() <= MAX_COMMIT_LINE, "{line}");
+        }
+    }
 
     #[test]
     fn a_title_names_the_commit_and_hides_nothing() {

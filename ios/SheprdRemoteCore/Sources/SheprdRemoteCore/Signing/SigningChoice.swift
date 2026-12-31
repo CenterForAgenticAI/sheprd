@@ -37,7 +37,10 @@ struct SigningChoice: Codable, Equatable {
             if early { return over(theirs) }
             if theirs.updatedMs < mode.updatedMs { return mode }
         }
-        mode = mode.latest(theirs.made(by: now))
+        // To ask, from the future: that computer asks, which harms nothing.
+        // Taken as made now, it would beat the person's choice at each
+        // answer, so it is followed once its time came.
+        if theirs.updatedMs <= now { mode = mode.latest(theirs) }
         return nil
     }
 

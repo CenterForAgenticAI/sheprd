@@ -117,6 +117,9 @@ private let signs = SharedSigning(public: line("key"), holds: true)
     await phone.store.choose(.ask, devices: ["mac", "host"])
     await phone.store.choose(.atOnce, devices: ["mac", "host"])
     #expect(phone.store.approval == .atOnce)
+    await phone.store.load(["mac", "host"])
+    #expect(phone.store.approval == .atOnce)
+    #expect(await phone.computers.approval("mac") == .atOnce)
 }
 
 @MainActor

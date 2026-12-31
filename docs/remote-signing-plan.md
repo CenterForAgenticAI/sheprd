@@ -310,7 +310,8 @@ copy.
   while it is on. The computer then signs with its own copy. The request shows
   the subject, the start of the message, the author where it is not the
   committer, and the size of the change; it says so where text is cut, and
-  draws a hidden character as `U+FFFD`. Without an answer in 10 minutes, or
+  draws a hidden character as `U+FFFD`. The terminal view signs only a
+  commit it showed whole. Without an answer in 10 minutes, or
   without a chat to ask, a commit goes unsigned and a tag fails. A chat with
   too many commits waiting, or one started by a Sheprd too old to ask, fails
   the commit and says why, so nothing goes unsigned that the person could have
@@ -319,7 +320,8 @@ copy.
   still use the key directly, or answer the chat itself.
 - **The choice travels** (`CommitKeyMode`) with the time it was made, and the
   latest wins; of two at once, the one that asks. A time from the future counts
-  as now. Whatever runs on a host can edit its record, so a host may only have
+  as now; a phone follows such a choice to ask only once that time came, or it
+  would undo what the person picks on it. Whatever runs on a host can edit its record, so a host may only have
   the others ask: one that says to stop asking is told again to ask. Only the
   app here and a phone paired with this computer stop it. A computer that did
   not hear yet that commits wait shows in Settings as signing without asking,
