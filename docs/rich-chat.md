@@ -1763,8 +1763,14 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   same rules, for a space kept in herdr-core's shared document or by Sheprd's
   own daemon. One started from a phone so has its name with the desktop app
   closed, or before a window shows it. The shared document marks a name an
-  agent gave (`titled`), so every client knows a later title may replace it.
-  Typing that same name, on any client, makes it the person's.
+  agent gave (`titled`) or taken from the first prompt (`prompted`), so every
+  client knows a later title may replace it (`NamedBy`). Typing that same
+  name, on any client, makes it the person's. A typed name that only looks
+  made up, such as `release-notes-2026`, stays: one is the worktree's own
+  only when its folder is called the same.
+- A title is written with the name it replaces, and changes nothing once the
+  space is called something else. A name the person types on another device at
+  the same moment so stays.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any

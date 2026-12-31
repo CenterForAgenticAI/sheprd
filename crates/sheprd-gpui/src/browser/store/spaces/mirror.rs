@@ -269,11 +269,10 @@ impl Store {
             }
             let theirs = || SavedWorkspace {
                 cwd: workspace.cwd.clone(),
-                custom: workspace.custom,
                 id: workspace.id.clone(),
                 label: workspace.label.clone(),
                 scope: scope.as_str().to_owned(),
-                titled: workspace.titled,
+                named: workspace.named,
             };
             let record = match held(&workspace.id) {
                 // Kept or renamed here, not written yet: the app's stands.
