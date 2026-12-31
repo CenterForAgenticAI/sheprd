@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Error
@@ -27,10 +29,13 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import kotlinx.coroutines.delay
@@ -159,6 +164,7 @@ fun StatusLine(
     chat: Home.ChatRow,
     modifier: Modifier = Modifier,
     showGlyph: Boolean = true,
+    reserveClockWidth: Boolean = false,
     read: (Home.ChatRow, Long) -> ChatRowStatus = ChatRowStatus::of,
 ) {
     var nowMs by remember(chat) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -172,8 +178,9 @@ fun StatusLine(
             }
         }
     }
+    val style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
     Row(
-        modifier = modifier,
+        modifier = if (reserveClockWidth && status.tellsTime) modifier.clockWidth(chat, status.state, style) else modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
     ) {
@@ -181,12 +188,31 @@ fun StatusLine(
         if (showGlyph) StatusGlyph(status.state, Modifier.clearAndSetSemantics {})
         Text(
             text = status.text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+            style = style,
             color = status.state.ink().current,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/** Keep the host and clock on the same lines as digits and units change. */
+@Composable
+private fun Modifier.clockWidth(chat: Home.ChatRow, state: ChatRowState, style: TextStyle): Modifier {
+    val running = state == ChatRowState.WORKING
+    val origin = (if (running) chat.summary?.turnStartedMs else chat.summary?.lastTurnEndedMs) ?: return this
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val width = remember(measurer, style, state) {
+        // Use the row's formatter for both “59m 59s” / “99h 59m” and “just now” / “59m ago”.
+        fun widthAt(seconds: Long): Int {
+            val text = ChatRowStatus.of(chat, origin + seconds * 1000).text
+            return measurer.measure(text, style, maxLines = 1).size.width
+        }
+        if (running) maxOf(widthAt(3599), widthAt(99 * 3600L + 59 * 60))
+        else maxOf(widthAt(0), widthAt(59 * 60L))
+    }
+    val words = with(LocalDensity.current) { width.toDp() }
+    return widthIn(min = Tokens.Icon.xs + Tokens.Space.s + words).wrapContentWidth(Alignment.End)
 }
 
 /**
