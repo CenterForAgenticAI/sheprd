@@ -3,7 +3,6 @@ import SheprdRemoteCore
 import SheprdRelay
 import Observation
 import os
-import WidgetKit
 
 private let log = Logger(subsystem: "so.pen.herdr.remote", category: "fleet")
 
@@ -148,15 +147,7 @@ final class Fleet {
                 known.computer = computer
                 return known
             }
-            let lastSeen = cache.lastSeen(computer.device)
-            return Machine(
-                computer: computer,
-                lastKnownStatus: cache.lastLinkStatus(computer.device),
-                home: cache.home(computer.device),
-                updated: lastSeen,
-                lastSeenSaved: lastSeen,
-                answers: cache.answers(computer.device)
-            )
+            return Machine.cached(computer, in: cache)
         }
         machines.forEach(discoverDrafts)
         if active { machines.forEach { startLink($0.computer) } }
@@ -185,8 +176,41 @@ final class Fleet {
         for key in chats.keys where DemoFleet.owns(key.device) { drop(key, saving: false) }
     }
 
+    @ObservationIgnored private var restoringHomes: Task<Void, Never>?
+
+    /// A push can launch us with the Keychain available but the cache still
+    /// locked. Retry on unlock and on foregrounding in case we missed it.
+    @discardableResult
+    func restoreMissingHomes() -> Task<Void, Never>? {
+        if let restoringHomes { return restoringHomes }
+        let missing = machines.filter { $0.home == nil && $0.status != .revoked }
+        guard !demo, !missing.isEmpty else { return nil }
+        restoringHomes = Task { [cache] in
+            defer { restoringHomes = nil }
+            let snapshots = await Task.detached(priority: .userInitiated) {
+                missing.map { Machine.cached($0.computer, in: cache) }
+            }.value
+            guard !Task.isCancelled else { return }
+            var next = machines
+            var restored = false
+            for (original, snapshot) in zip(missing, snapshots) {
+                guard let index = next.firstIndex(where: { $0.id == original.id }),
+                      next[index].restore(snapshot, for: original.pairingID) else { continue }
+                discoverDrafts(on: next[index])
+                restored = true
+            }
+            if restored {
+                machines = next
+                publishSummary()
+                rewarm()
+            }
+        }
+        return restoringHomes
+    }
+
     /// The app came to the foreground: links connect and catch up.
     func activate() {
+        restoreMissingHomes()
         active = true
         machines.forEach { startLink($0.computer) }
         for link in links.values { Task { await link.networkChanged() } }
@@ -242,6 +266,7 @@ final class Fleet {
     /// open keeps its mark, as its composer holds its draft and saves it
     /// again on leaving.
     func clearCache() {
+        restoringHomes?.cancel()
         cache.clear()
         // Followed chats no screen shows would be saved again on leaving.
         for key in Array(chats.keys) where chatViewers[key] == nil { drop(key, saving: false) }
@@ -318,38 +343,6 @@ final class Fleet {
         counts.keep(only: Set(machines.map(\.computer.fingerprint.hex)))
         counts.save(to: defaults)
         return counts.total
-    }
-
-    /// Writes what widgets, Controls, Siri, Spotlight, and the share
-    /// extension show, and reloads the widgets when it changed.
-    func publishSummary() {
-        // Widgets, Siri, and Spotlight offer only real computers' chats.
-        guard !demo else { return }
-        let chats = chatItems.map { item in
-            WidgetSummary.Chat(
-                device: item.computer.device,
-                computerId: item.computer.fingerprint.hex,
-                computer: item.computer.name,
-                pane: item.chat.pane,
-                title: item.chat.title,
-                workspace: item.workspace.label,
-                workspaceId: item.workspace.id,
-                agent: item.chat.agent,
-                needsYou: item.needsYou,
-                working: item.working,
-                question: item.question.map { question in
-                    WidgetSummary.Question(
-                        permission: question.id,
-                        title: question.title,
-                        options: question.options.prefix(4).map { .init(id: $0.id, name: $0.name, kind: $0.kind) }
-                    )
-                }
-            )
-        }
-        if WidgetSummary(chats: chats, updated: .now).save() {
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSummary.kind)
-        }
-        onSummary?()
     }
 
     /// Called after each summary, for Spotlight.

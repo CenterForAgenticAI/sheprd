@@ -140,6 +140,8 @@ struct TerminalItem: Identifiable, Hashable {
 
 extension Fleet {
     struct Machine: Identifiable {
+        /// A device id may be reused after a computer is forgotten and paired again.
+        let pairingID = UUID()
         var computer: Computer
         var status: LinkStatus = .connecting
         /// Changes even when a reconnect reaches the same address.
@@ -160,6 +162,33 @@ extension Fleet {
         var watching = false
         var id: String { computer.device }
         var presentedStatus: LinkStatus { status.presented(lastKnown: lastKnownStatus) }
+        /// A connected socket alone cannot confirm an empty workspace or chat list.
+        var hasCurrentHome: Bool { watching && home?.connected == true }
+
+        static func cached(_ computer: Computer, in cache: Cache) -> Self {
+            let lastSeen = cache.lastSeen(computer.device)
+            return Self(
+                computer: computer,
+                lastKnownStatus: cache.lastLinkStatus(computer.device),
+                home: cache.home(computer.device),
+                updated: lastSeen,
+                lastSeenSaved: lastSeen,
+                answers: cache.answers(computer.device)
+            )
+        }
+
+        /// Preserve link changes and ignore the read if a live home arrived
+        /// or the computer was paired again in the meantime.
+        mutating func restore(_ snapshot: Self, for pairing: UUID) -> Bool {
+            guard pairingID == pairing, home == nil, status != .revoked, let saved = snapshot.home else { return false }
+            home = saved
+            answers = snapshot.answers
+            updated = snapshot.updated
+            lastSeenSaved = snapshot.lastSeenSaved
+            if lastKnownStatus == nil { lastKnownStatus = snapshot.lastKnownStatus }
+            return true
+        }
+
         /// The computer answered and runs a Sheprd too old for this app. A
         /// cached `home` may predate an update, so only a fresh one counts.
         var needsUpdate: Bool { !stale && home?.needsUpdate == true }

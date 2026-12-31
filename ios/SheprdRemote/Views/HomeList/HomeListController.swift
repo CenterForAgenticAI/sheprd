@@ -285,7 +285,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         let model = model
         let builder = builder
         var unread: [PaneKey] = []
-        var listsNothing = false
+        var emptyState: HomeSummary.EmptyState?
         var hasMachines = false
         let next = withObservationTracking {
             let (sections, waiting) = feed.read()
@@ -294,9 +294,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             _ = model.closing
             let machines = model.fleet.machines
             hasMachines = !machines.isEmpty
-            listsNothing = !machines.contains { $0.status == .revoked } && machines.allSatisfy { machine in
-                (machine.home?.workspaces ?? []).allSatisfy { $0.chats.isEmpty && !$0.terminals.contains { $0.agent != nil } }
-            }
+            if sections.isEmpty { emptyState = HomeSummary.emptyState(for: machines) }
             return builder.state(
                 sections, sort: feed.sort, folded: model.collapsed.home.contains,
                 unpaired: model.agentScopeStore.onlineOnly ? [] : machines.filter { $0.status == .revoked }.map(\.computer),
@@ -314,7 +312,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         #endif
         apply(next)
         feed.summary?.update(
-            unread: unread, sectionKeys: next.sections.map(\.key), listsNothing: listsNothing, hasMachines: hasMachines
+            unread: unread, sectionKeys: next.sections.map(\.key), emptyState: emptyState, hasMachines: hasMachines
         )
         if restyled {
             restyled = false

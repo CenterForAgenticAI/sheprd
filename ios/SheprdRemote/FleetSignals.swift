@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SheprdGitHub
 import SheprdRemoteCore
+import WidgetKit
 
 /// Low-frequency, value-deduplicated signals derived from `Fleet.machines`.
 ///
@@ -125,5 +126,39 @@ final class FleetSignals {
         if gitHubRepositories != nextRepos { gitHubRepositories = nextRepos }
         if recapItems != badges { recapItems = badges }
         if filterWorkspaces != nextWorkspaces { filterWorkspaces = nextWorkspaces }
+    }
+}
+
+extension Fleet {
+    /// Writes what widgets, Controls, Siri, Spotlight, and the share
+    /// extension show, and reloads the widgets when it changed.
+    func publishSummary() {
+        // Widgets, Siri, and Spotlight offer only real computers' chats.
+        guard !demo else { return }
+        let chats = chatItems.map { item in
+            WidgetSummary.Chat(
+                device: item.computer.device,
+                computerId: item.computer.fingerprint.hex,
+                computer: item.computer.name,
+                pane: item.chat.pane,
+                title: item.chat.title,
+                workspace: item.workspace.label,
+                workspaceId: item.workspace.id,
+                agent: item.chat.agent,
+                needsYou: item.needsYou,
+                working: item.working,
+                question: item.question.map { question in
+                    WidgetSummary.Question(
+                        permission: question.id,
+                        title: question.title,
+                        options: question.options.prefix(4).map { .init(id: $0.id, name: $0.name, kind: $0.kind) }
+                    )
+                }
+            )
+        }
+        if WidgetSummary(chats: chats, updated: .now).save() {
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSummary.kind)
+        }
+        onSummary?()
     }
 }

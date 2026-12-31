@@ -12,15 +12,37 @@ final class HomeSummary {
     private(set) var unread: [PaneKey] = []
     /// The sections' `ChatList.key`s, which Collapse All folds.
     private(set) var sectionKeys: [String] = []
-    /// No computer runs a chat or an agent, and none unpaired this phone.
-    private(set) var listsNothing = false
+    enum EmptyState { case loading, unavailable, noChats }
+    private(set) var emptyState: EmptyState?
     /// Some computer is listed, so new work has somewhere to go.
     private(set) var hasMachines = false
 
-    func update(unread: [PaneKey], sectionKeys: [String], listsNothing: Bool, hasMachines: Bool) {
+    /// Never cover cached agents or unpaired computers' cards. Only a
+    /// fresh report from every computer can confirm there are no chats.
+    static func emptyState(for machines: [Fleet.Machine]) -> EmptyState? {
+        guard !machines.isEmpty else { return nil }
+        var state = EmptyState.noChats
+        for machine in machines {
+            guard machine.status != .revoked else { return nil }
+            if let home = machine.home {
+                guard home.workspaces.allSatisfy({ $0.chats.isEmpty && !$0.terminals.contains { $0.agent != nil } })
+                else { return nil }
+            }
+            if machine.hasCurrentHome { continue }
+            switch machine.status {
+            case .connecting: state = .loading
+            case .online where !machine.watching: state = .loading
+            default:
+                if state != .loading { state = .unavailable }
+            }
+        }
+        return state
+    }
+
+    func update(unread: [PaneKey], sectionKeys: [String], emptyState: EmptyState?, hasMachines: Bool) {
         if self.unread != unread { self.unread = unread }
         if self.sectionKeys != sectionKeys { self.sectionKeys = sectionKeys }
-        if self.listsNothing != listsNothing { self.listsNothing = listsNothing }
+        if self.emptyState != emptyState { self.emptyState = emptyState }
         if self.hasMachines != hasMachines { self.hasMachines = hasMachines }
     }
 }

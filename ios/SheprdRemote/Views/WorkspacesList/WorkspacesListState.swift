@@ -464,10 +464,10 @@ struct WorkspacesListState {
         return state
     }
 
-    private static func emptyMachineRow(for machine: Fleet.Machine, displayName: String) -> EmptyMachineRowData {
+    static func emptyMachineRow(for machine: Fleet.Machine, displayName: String) -> EmptyMachineRowData {
         let id = "empty/\(machine.id)"
         switch machine.presentedStatus {
-        case .online:
+        case .online where machine.hasCurrentHome:
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
@@ -476,7 +476,7 @@ struct WorkspacesListState {
                 action: .newWorkspace(device: machine.id),
                 accessibilityLabel: "\(displayName), No workspaces yet, tap to open a chat or terminal"
             )
-        case .connecting:
+        case .connecting, .online:
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,

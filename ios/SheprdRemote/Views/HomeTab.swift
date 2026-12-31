@@ -90,13 +90,18 @@ struct HomeTab: View {
             .demoOffer(pairing: $pairing)
             .overlay {
                 // Unpaired computers' cards fill Home instead.
-                if let label = model.agentScopeStore.label, summary.sectionKeys.isEmpty {
+                if summary.emptyState == .loading {
+                    ProgressView("Loading chats…")
+                } else if summary.emptyState == .unavailable {
+                    ContentUnavailableView("Chats unavailable", systemImage: "wifi.slash",
+                                           description: Text("Open Workspaces to check your computers’ connections."))
+                } else if let label = model.agentScopeStore.label, summary.sectionKeys.isEmpty {
                     ContentUnavailableView("No matching agents", systemImage: "tag",
                                            description: Text("No agents in this list have the label “\(label)”."))
                 } else if model.agentScopeStore.onlineOnly, model.hasComputers, summary.sectionKeys.isEmpty {
                     ContentUnavailableView("No matching agents", systemImage: "line.3.horizontal.decrease.circle",
                                            description: Text("Turn off Online Computers Only in Filter agents to include offline computers."))
-                } else if !model.shownComputers.isEmpty, summary.listsNothing {
+                } else if !model.shownComputers.isEmpty, summary.emptyState == .noChats {
                     ContentUnavailableView("No chats", systemImage: "bubble.left.and.text.bubble.right",
                                            description: Text("Chats and agents running in Sheprd on your computers appear here."))
                 }
