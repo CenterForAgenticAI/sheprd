@@ -22,7 +22,7 @@ fn keeper(dir: &Path, repos: &[&str]) -> Keeper {
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in\n  *attempts*)\n    args=\"$*\"\n    id=${{args%/attempts}}\n    id=${{id##*/}}\n    test ! -e \"{0}/refuse-$id\" || {{ cat \"{0}/refuse-$id\" >&2; exit 1; }}\n    exit 0 ;;\n  *cursor=*) cat \"{0}/older.json\"; exit $? ;;\nesac\nargs=\"$*\"\nname=${{args#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
+            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in\n  *attempts*)\n    args=\"$*\"\n    id=${{args%/attempts}}\n    id=${{id##*/}}\n    test ! -e \"{0}/refuse-$id\" || {{ cat \"{0}/refuse-$id\" >&2; exit 1; }}\n    exit 0 ;;\n  *cursor=*)\n    args=\"$*\"\n    page=${{args##*cursor=}}\n    cat \"{0}/${{page%% *}}.json\"\n    exit $? ;;\nesac\nargs=\"$*\"\nname=${{args#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
             dir.display()
         ),
     )
@@ -49,6 +49,14 @@ fn keeper(dir: &Path, repos: &[&str]) -> Keeper {
 fn list(dir: &Path, repo: &str, sent: &[serde_json::Value]) {
     let list = serde_json::Value::from(sent.to_vec()).to_string();
     std::fs::write(dir.join(format!("{repo}.json")), list).unwrap();
+}
+
+/// Page `name` with only `one` on it, before the page `next`.
+fn page(dir: &Path, name: &str, one: serde_json::Value, next: &str) {
+    let page = format!(
+        "HTTP/2.0 200 OK\r\nLink: <https://api.github.com/x?cursor={next}>; rel=\"next\"\r\n\r\n[{one}]"
+    );
+    std::fs::write(dir.join(format!("{name}.json")), page).unwrap();
 }
 
 /// The calls to `gh` that contain `what`.
@@ -261,14 +269,8 @@ fn each_loss_is_logged_once_and_a_partial_count_says_so() {
 fn a_loss_on_a_page_that_failed_is_counted_once_it_is_read() {
     let dir = tempfile::tempdir().unwrap();
     let keeper = keeper(dir.path(), &["r"]);
-    let newer = serde_json::json!([sent(2, "newer", "check_run", NOW - 5, 503)]);
-    std::fs::write(
-        dir.path().join("r.json"),
-        format!(
-            "HTTP/2.0 200 OK\r\nLink: <https://api.github.com/x?cursor=v1_2>; rel=\"next\"\r\n\r\n{newer}"
-        ),
-    )
-    .unwrap();
+    let newer = sent(2, "newer", "check_run", NOW - 5, 503);
+    page(dir.path(), "r", newer, "older");
     let mut missed = Missed::default();
     keeper.fetch_missed(&mut missed, Pace::default(), NOW);
     list(
@@ -282,4 +284,35 @@ fn a_loss_on_a_page_that_failed_is_counted_once_it_is_read() {
     assert!(said.contains("1 of 1 deliveries lost (503: 1) in 3 minutes; not all were read"));
     assert!(said.contains("2 of 2 deliveries lost (502: 1, 503: 1) in 3 minutes"));
     assert_eq!(said.matches("deliveries lost").count(), 2, "{said}");
+}
+
+#[test]
+fn a_comment_behind_many_pages_of_checks_is_asked_for_and_reading_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeper = keeper(dir.path(), &["r"]);
+    let check = |id: u64| sent(id, &format!("check-{id}"), "check_run", NOW - 5, 202);
+    page(dir.path(), "r", check(1), "p2");
+    for id in 2..8 {
+        page(
+            dir.path(),
+            &format!("p{id}"),
+            check(id),
+            &format!("p{}", id + 1),
+        );
+    }
+    list(
+        dir.path(),
+        "p8",
+        &[sent(8, "comment", "issue_comment", NOW - 30, 503)],
+    );
+    let mut missed = Missed::default();
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW);
+    assert_eq!(calls(dir.path(), "deliveries/8/attempts").len(), 1);
+
+    // Pages without end: read up to the limit, and no further back next time.
+    std::fs::remove_file(dir.path().join("gh.log")).unwrap();
+    page(dir.path(), "p8", check(9), "p8");
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + 60);
+    assert_eq!(calls(dir.path(), "deliveries?").len(), MISSED_PAGES);
+    assert_eq!(missed.hooks.values().next().unwrap().read, NOW + 60);
 }

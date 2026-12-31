@@ -59,10 +59,11 @@ const MISSED_SECONDS: i64 = 180;
 /// How far back after looks that failed: the longest wait between two, and
 /// what a look covers anyway.
 const MISSED_LONGEST: i64 = CATCH_UP_EVERY + MISSED_SECONDS;
-/// Pages one such look reads, one that makes up for others, and deliveries
-/// either asks for.
-const MISSED_PAGES: usize = 5;
-const MISSED_LONGEST_PAGES: usize = 20;
+/// Pages one such look reads at most, and deliveries it asks for. It ends with
+/// the page that goes back far enough, mostly the first; a burst of checks
+/// takes more. Past these the look still counts as through: a repository
+/// always this busy would otherwise go further back each minute, for good.
+const MISSED_PAGES: usize = 20;
 const MISSED_AT_ONCE: usize = 20;
 /// How long a resend has to arrive before it may be asked for again: less
 /// than a look apart.
@@ -157,15 +158,7 @@ impl Look {
             .saturating_sub(read)
             .saturating_add(LOOK_EVERY.as_secs().cast_signed())
             .clamp(MISSED_SECONDS, MISSED_LONGEST);
-        Self {
-            back,
-            pages: if back > MISSED_SECONDS {
-                MISSED_LONGEST_PAGES
-            } else {
-                MISSED_PAGES
-            },
-            ..JUST_NOW
-        }
+        Self { back, ..JUST_NOW }
     }
 }
 
