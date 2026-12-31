@@ -102,7 +102,7 @@ fn a_session_is_resumed_only_on_this_computer(cx: &mut gpui::TestAppContext) {
 fn a_fork_passes_only_the_fresh_continuation_id() {
     let id = sheprd_chat_protocol::thread::ThreadId::random();
     let fork = Resume {
-        session: crate::chat::resume::SessionStart::New(id),
+        session: resume::SessionStart::New(id),
         cwd: PathBuf::from("/repo"),
     };
     let mut argv = vec!["sheprd-acp".to_owned(), "codex".to_owned()];
