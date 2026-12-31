@@ -86,9 +86,11 @@ them: on `main` they would hold the account-wide macOS runners this workflow's
 own macOS builds wait for. `just release` dispatches without waiting, so the
 release builds overlap CI; `sign`, `windows-sign`, and everything after them
 wait behind `ci-gate`, so nothing is signed or published before CI passes.
-When the gate fails for a merge's beta, `stop-failed-beta` cancels the run, so
-its remaining builds do not hold up the next beta. A dispatched release keeps
-its builds, so its failed gate can be rerun once CI passes.
+When the gate or any pre-signing build/metadata job fails or times out for a
+merge's beta, its `stop-failed-beta*` job cancels the run immediately so
+remaining builds do not hold up the next beta (and matrix builds fail fast on
+pushes). A dispatched release keeps its builds, so only the failed job can be
+rerun.
 
 A release runs from its own branch. `dispatch.sh` creates `release/<sha>` on
 GitHub at the main commit it releases, starts a full manual CI run there, and
@@ -445,6 +447,10 @@ While any of these values are unset, `msstore.py` prints a `::warning::` and
 exits cleanly so releases continue uninterrupted until the Store listing is live.
 
 ## Updater Signing
+
+`vm-menubar.yml` signs the standalone VM app's `vm-update-manifest.json` with the
+same key; see [the Sheprd VM app](../../docs/updating.md#the-sheprd-vm-app).
+
 
 These scripts publish the exact Sheprd names accepted by the deployed
 [compatibility bridge](../../docs/updating.md#sheprd-compatibility-rollout).

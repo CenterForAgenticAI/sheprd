@@ -24,6 +24,8 @@ dmg_out=$out_dir/Sheprd-VM-$1-arm64-apple-darwin.dmg
 zip_out=$out_dir/Sheprd-VM-$1-arm64-apple-darwin.zip
 new_output "$dmg_out"
 new_output "$zip_out"
+update_out=$out_dir/Sheprd-VM-$1-arm64-apple-darwin.app.tar.gz
+new_output "$update_out"
 
 umask 077
 tmp=$(mktemp -d "$out_dir/.sheprd-vm-menubar-sign.XXXXXX")
@@ -151,9 +153,14 @@ apple stapler validate "$tmp/Sheprd-VM.dmg"
 codesign --verify --strict --verbose=2 "$tmp/Sheprd-VM.dmg"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$tmp/Sheprd-VM.dmg"
 
-chmod 644 "$tmp/Sheprd-VM.dmg" "$tmp/Sheprd-VM.zip"
+# What installed copies update from: the signed, stapled app, never the
+# caller's unsigned one.
+python3 "$release_root/scripts/update-manifest.py" package-vm "$app" "$tmp/update.tar.gz"
+
+chmod 644 "$tmp/Sheprd-VM.dmg" "$tmp/Sheprd-VM.zip" "$tmp/update.tar.gz"
 cleanup_keychain
 search_list_touched=0
 mv "$tmp/Sheprd-VM.dmg" "$dmg_out"
 mv "$tmp/Sheprd-VM.zip" "$zip_out"
-printf '%s\n%s\n' "$dmg_out" "$zip_out"
+mv "$tmp/update.tar.gz" "$update_out"
+printf '%s\n%s\n%s\n' "$dmg_out" "$zip_out" "$update_out"

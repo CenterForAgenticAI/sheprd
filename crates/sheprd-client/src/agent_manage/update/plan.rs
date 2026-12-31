@@ -70,6 +70,9 @@ pub fn npm_package(agent: Agent) -> Option<&'static str> {
     if agent == Agent::Claude {
         return Some("@anthropic-ai/claude-code");
     }
+    if agent == Agent::Omp {
+        return Some("@oh-my-pi/pi-coding-agent");
+    }
     let moonkit_agents::Recipe::Npm { packages, .. } = agent.entry()?.windows_recipe()? else {
         return None;
     };
@@ -79,9 +82,12 @@ pub fn npm_package(agent: Agent) -> Option<&'static str> {
 /// Built-in self-update arguments when the CLI binary supports updating itself.
 fn self_update_args(agent: Agent) -> Option<&'static [&'static str]> {
     match agent {
-        Agent::Antigravity | Agent::Claude | Agent::Codex | Agent::Copilot | Agent::Muse => {
-            Some(&["update"])
-        }
+        Agent::Antigravity
+        | Agent::Claude
+        | Agent::Codex
+        | Agent::Copilot
+        | Agent::Muse
+        | Agent::Omp => Some(&["update"]),
         Agent::Opencode => Some(&["upgrade"]),
         Agent::Pi => Some(&["update", "--self"]),
         Agent::Gemini | Agent::Kimi => None,

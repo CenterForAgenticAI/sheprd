@@ -244,6 +244,7 @@ internal fun WorkerCard(
             WorkerRow(
                 item = item,
                 callerTitle = RowText.title(entry.caller),
+                first = entry.first,
                 continues = entry.continues,
                 onClick = onClick,
                 onLongClick = { menuOpen = true },

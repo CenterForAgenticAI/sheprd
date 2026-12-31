@@ -100,6 +100,7 @@ fn tick(controller: &MenuController, cx: &mut App) {
     cx.global_mut::<Alerts>()
         .shortcut
         .hold(snapshot.prefs.shortcut);
+    super::update::advance(controller, &snapshot, cx);
 
     let alerts = cx.global_mut::<Alerts>();
     if let Some(ticket) = alerts.disconnecting

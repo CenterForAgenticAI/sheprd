@@ -5,7 +5,7 @@ in a terminal pane, draws the conversation there, and lets Sheprd attach to it
 and show it as a native chat.
 
 ```sh
-sheprd-acp claude             # or antigravity, codex, copilot, gemini, kimi, muse, opencode
+sheprd-acp claude             # or antigravity, codex, copilot, gemini, kimi, muse, omp, opencode, pi
 sheprd-acp -- goose acp       # any ACP agent command
 sheprd-acp --load ID codex    # continue one of the agent's sessions
 sheprd-acp --resume ID codex  # the same, but never start a new session instead
@@ -419,6 +419,7 @@ terminals that do not resume programs.
 | `gemini` | `gemini --acp` |
 | `kimi` | `kimi acp` |
 | `muse` | `muse acp` (sign in with `muse login`) |
+| `omp` | `omp acp` (Oh My Pi, sign in with `omp login`) |
 | `opencode` | `opencode acp` |
 | `pi` | a pi-family program `--mode rpc`: the one `SHEPRD_PI_PROGRAM` names (Sheprd's **Settings > Chat > Pi program** picks it, default `pi`), else the first of `pi`, `pi-bolt`, `pig` installed (see below); with `--acp`, `pi-acp`, else `npx -y pi-acp` |
 

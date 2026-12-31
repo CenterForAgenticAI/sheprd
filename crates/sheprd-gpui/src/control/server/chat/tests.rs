@@ -6,6 +6,7 @@ mod auto;
 mod brief;
 mod core_routing;
 mod favorite;
+mod host_routing;
 mod like;
 mod new_space;
 mod roles;

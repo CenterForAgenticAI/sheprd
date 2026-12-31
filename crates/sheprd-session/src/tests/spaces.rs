@@ -12,6 +12,7 @@ pub(super) fn workspace(id: &str, cwd: &str) -> Workspace {
         id: id.to_owned(),
         label: id.to_owned(),
         custom: false,
+        titled: false,
         cwd: cwd.to_owned(),
     }
 }
@@ -177,12 +178,34 @@ fn renaming_names_the_workspace_as_the_user_did() {
     let rename = |label: &str| Edit::RenameWorkspace {
         id: "space-a".to_owned(),
         label: label.to_owned(),
+        titled: false,
     };
     spaces.apply(rename("  Review\n")).unwrap();
     let renamed = spaces.workspace("space-a").unwrap();
     assert_eq!(renamed.label, "Review");
     assert!(renamed.custom);
     assert!(matches!(spaces.apply(rename("   ")), Err(Error::Invalid)));
+}
+
+#[test]
+fn a_name_is_an_agents_only_until_the_person_gives_one() {
+    let mut spaces = with([Edit::KeepWorkspace(workspace("space-a", "/code/a"))]);
+    let rename = |titled| Edit::RenameWorkspace {
+        id: "space-a".to_owned(),
+        label: "Fix login".to_owned(),
+        titled,
+    };
+    spaces.apply(rename(true)).unwrap();
+    let mut spaces = Spaces::from_value(spaces.to_value().unwrap()).unwrap();
+    let named = spaces.workspace("space-a").unwrap();
+    assert!(named.custom && named.titled);
+
+    // The very same name, typed by the person, is theirs.
+    spaces.apply(rename(false)).unwrap();
+    assert!(!spaces.workspace("space-a").unwrap().titled);
+    // Not written, as clients from before the mark leave it out.
+    let value = spaces.to_value().unwrap();
+    assert!(value["workspaces"][0].get("titled").is_none());
 }
 
 #[test]
@@ -195,6 +218,7 @@ fn following_moves_the_folder_and_renames_only_an_unnamed_workspace() {
         .apply(Edit::RenameWorkspace {
             id: "space-b".to_owned(),
             label: "Mine".to_owned(),
+            titled: false,
         })
         .unwrap();
     let follow = |id: &str, cwd: &str, label: &str| Edit::FollowWorkspace {

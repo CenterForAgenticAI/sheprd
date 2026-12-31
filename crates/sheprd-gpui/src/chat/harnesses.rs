@@ -454,8 +454,13 @@ impl SheprdWindow {
 
     /// Whether `agent` is known not to be installed on the selected host.
     pub(super) fn chat_agent_missing(&self, agent: Agent) -> bool {
+        self.chat_agent_missing_on(self.selected_endpoint, agent)
+    }
+
+    /// Whether `agent` is known not to be installed on `endpoint_index`.
+    pub(super) fn chat_agent_missing_on(&self, endpoint_index: usize, agent: Agent) -> bool {
         self.endpoints
-            .get(self.selected_endpoint)
+            .get(endpoint_index)
             .and_then(|endpoint| {
                 self.chats
                     .agents

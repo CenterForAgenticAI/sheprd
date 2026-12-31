@@ -72,6 +72,7 @@ fn future_bundle_extracts_relaunches_new_executable_in_place_and_recovers() -> a
         let stage = private_directory(root.path())?;
         let offer = payload(stage.path(), "Sheprd.app", "sheprd", true)?;
         let installation = Installation {
+            product: Product::Sheprd,
             mode: Mode::Mac,
             executable: destination.join("Contents/MacOS/Herdr"),
             destination: destination.clone(),
@@ -97,7 +98,8 @@ fn future_bundle_extracts_relaunches_new_executable_in_place_and_recovers() -> a
                 (candidate.clone(), "20260920.2".into())
             ]
         );
-        let executable = apply::replacement_executable(&destination, &candidate, Mode::Mac)?;
+        let executable =
+            apply::replacement_executable(&destination, &candidate, (Product::Sheprd, Mode::Mac))?;
         assert_eq!(executable, destination.join("Contents/MacOS/sheprd"));
         let backup = stage.path().join("previous-installation");
         let result = replace(
@@ -108,7 +110,7 @@ fn future_bundle_extracts_relaunches_new_executable_in_place_and_recovers() -> a
             Mode::Mac,
             || {
                 assert_eq!(fs::read(&executable)?, b"new");
-                assert_eq!(mac_bundle(&executable)?, destination);
+                assert_eq!(mac_bundle(Product::Sheprd, &executable)?, destination);
                 if fail {
                     Err(Error::Io(std::io::Error::other("spawn failed")))
                 } else {
@@ -137,6 +139,7 @@ fn changed_team_failed_validation_and_cancel_leave_old_bundle_usable() -> anyhow
     let stage = private_directory(root.path())?;
     let offer = payload(stage.path(), "Sheprd.app", "sheprd", true)?;
     let installation = Installation {
+        product: Product::Sheprd,
         mode: Mode::Mac,
         executable: destination.join("Contents/MacOS/Herdr"),
         destination: destination.clone(),
@@ -191,8 +194,11 @@ fn changed_team_failed_validation_and_cancel_leave_old_bundle_usable() -> anyhow
         .is_err()
     );
     assert!(matches!(
-        signing_identity("Identifier=org.sheprd.app\nTeamIdentifier=TEAM123\n"),
-        Err(Error::BundleIdentifier)
+        signing_identity(
+            Product::Sheprd,
+            "Identifier=org.sheprd.app\nTeamIdentifier=TEAM123\n"
+        ),
+        Err(Error::BundleIdentifier(Product::Sheprd))
     ));
     Ok(())
 }
@@ -212,6 +218,7 @@ fn both_linux_names_replace_the_existing_path_and_rollback() -> anyhow::Result<(
                 false,
             )?;
             let installation = Installation {
+                product: Product::Sheprd,
                 mode: Mode::Linux,
                 executable: destination.clone(),
                 destination: destination.clone(),
@@ -219,7 +226,11 @@ fn both_linux_names_replace_the_existing_path_and_rollback() -> anyhow::Result<(
             };
             let (_tree, candidate) =
                 candidate(stage.path(), &installation, &offer, &AtomicBool::new(false))?;
-            let launch = apply::replacement_executable(&destination, &candidate, Mode::Linux)?;
+            let launch = apply::replacement_executable(
+                &destination,
+                &candidate,
+                (Product::Sheprd, Mode::Linux),
+            )?;
             let backup = stage.path().join("previous-installation");
             let result = replace(
                 &destination,
@@ -253,17 +264,17 @@ fn bundle_layout_rejects_ambiguous_executables_links_and_lookalikes() -> anyhow:
             fs::create_dir_all(path.parent().ok_or(Error::MissingExecutableParent)?)?;
             fs::write(&path, b"binary")?;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-            assert_eq!(mac_bundle(&path)?, bundle);
-            assert_eq!(bundle::executable(&bundle)?, path);
+            assert_eq!(mac_bundle(Product::Sheprd, &path)?, bundle);
+            assert_eq!(bundle::executable(Product::Sheprd, &bundle)?, path);
             let other =
                 bundle
                     .join("Contents/MacOS")
                     .join(if exe == "Herdr" { "sheprd" } else { "Herdr" });
             fs::copy(&path, &other)?;
-            assert!(bundle::executable(&bundle).is_err());
+            assert!(bundle::executable(Product::Sheprd, &bundle).is_err());
             fs::remove_file(&other)?;
             std::os::unix::fs::symlink(&path, &other)?;
-            assert!(bundle::executable(&bundle).is_err());
+            assert!(bundle::executable(Product::Sheprd, &bundle).is_err());
             fs::remove_file(&other)?;
             fs::remove_file(path)?;
         }
@@ -274,7 +285,7 @@ fn bundle_layout_rejects_ambiguous_executables_links_and_lookalikes() -> anyhow:
         "Sheprd.app/Contents/Other/sheprd",
         "Sheprd.app/Contents/MacOS/evil",
     ] {
-        assert!(mac_bundle(&root.path().join(path)).is_err());
+        assert!(mac_bundle(Product::Sheprd, &root.path().join(path)).is_err());
     }
     Ok(())
 }
@@ -297,7 +308,7 @@ fn renamed_archives_still_reject_mixed_roots_and_escaping_links() -> anyhow::Res
             extract(
                 &source,
                 out.path(),
-                Mode::Mac,
+                (Product::Sheprd, Mode::Mac),
                 "unused",
                 &AtomicBool::new(false)
             )

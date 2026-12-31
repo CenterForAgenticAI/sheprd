@@ -248,6 +248,51 @@ class MacosRunners(unittest.TestCase):
         for runner in ("ubuntu-24.04", "ubuntu-24.04-arm"):
             self.assertEqual(legs(context("push"), runner), ["all", "default"])
 
+    def test_auxiliary_macos_workflows_use_tart_for_trusted_members_only(self):
+        # Updater: main, dispatch, and member PRs use our Macs for macos-15;
+        # Ubuntu stays hosted, and forks/bots/unset stay hosted.
+        updater = (ROOT / ".github/workflows/updater.yml").read_text()
+        updater_expr = re.search(r"^    runs-on: (.+)$", updater, re.M)[1]
+        for values in (context("push"), context("workflow_dispatch"), context("pull_request"),
+                       context("pull_request", association="MEMBER"),
+                       context("pull_request", association="COLLABORATOR")):
+            self.assertEqual(evaluate(updater_expr, {**values, "matrix.os": HOSTED}), json.loads(LABELS))
+            self.assertEqual(evaluate(updater_expr, {**values, "matrix.os": "ubuntu-latest"}), "ubuntu-latest")
+        for values in (context("push", labels=""), context("pull_request", fork=True),
+                       context("pull_request", fork=True, association="MEMBER"),
+                       context("pull_request", association="NONE"),
+                       context("pull_request", association="CONTRIBUTOR")):
+            self.assertEqual(evaluate(updater_expr, {**values, "matrix.os": HOSTED}), HOSTED)
+        self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", updater)
+        self.assertIn("run: bash scripts/ci-clean-self-hosted.sh", updater)
+
+        # Relay distribution (`swift`) and VM Menu Bar (`build`): only member
+        # PRs use our Macs; release pushes/dispatches, forks, bots, and unset
+        # stay on ephemeral hosted macos-15.
+        for filename, job_name in (("relay-release.yml", "swift"), ("vm-menubar.yml", "build")):
+            with self.subTest(workflow=filename, job=job_name):
+                wf = (ROOT / ".github/workflows" / filename).read_text()
+                wf_sections = re.split(r"^  ([a-z0-9-]+):\n", wf.split("\njobs:\n", 1)[1], flags=re.M)
+                wf_jobs = dict(zip(wf_sections[1::2], wf_sections[2::2]))
+                job = wf_jobs[job_name]
+                expr = re.search(r"^    runs-on: (.+)$", job, re.M)[1]
+                for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+                    self.assertEqual(evaluate(expr, context("pull_request", association=association)),
+                                     json.loads(LABELS))
+                for values in (context("push"), context("workflow_dispatch"),
+                               context("pull_request", labels=""),
+                               context("pull_request", fork=True),
+                               context("pull_request", fork=True, association="MEMBER"),
+                               context("pull_request", association="NONE"),
+                               context("pull_request", association="CONTRIBUTOR")):
+                    self.assertEqual(evaluate(expr, values), HOSTED)
+                self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", job)
+                self.assertIn("run: bash scripts/ci-clean-self-hosted.sh", job)
+        relay = (ROOT / ".github/workflows/relay-release.yml").read_text()
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", relay)
+        vm_menubar = (ROOT / ".github/workflows/vm-menubar.yml").read_text()
+        self.assertIn("if: runner.environment != 'self-hosted'\n        with:\n          key: vm-menubar-", vm_menubar)
+
 
 if __name__ == "__main__":
     unittest.main()
