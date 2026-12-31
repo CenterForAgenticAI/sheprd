@@ -135,7 +135,7 @@ internal fun ChatListCard(
     onToggleFavorite: () -> Unit,
     onToggleRead: () -> Unit,
     onSummarize: () -> Unit,
-    onCopyLink: () -> Unit,
+    onCopyLink: (() -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     onOpenWorkspace: () -> Unit,
     onRestart: suspend () -> String?,

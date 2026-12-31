@@ -53,6 +53,17 @@ class ChatLinkMenuTests {
         assertEquals(1, copies)
     }
 
+    @Test fun menuOmitsCopyWhenTheRowHasNoLinkAction() {
+        compose.setContent {
+            SheprdTheme {
+                ChatAgentRow(CatalogSamples.roleRows().last(), 1, 1, onClick = {}, onSummarize = {})
+            }
+        }
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).performTouchInput { longClick() }
+        compose.onNodeWithText("Summarize").assertExists()
+        compose.onNodeWithText("Copy chat link").assertDoesNotExist()
+    }
+
     @Test fun longPressCopiesWithoutOpeningTheChat() {
         var copies = 0
         compose.setContent {
