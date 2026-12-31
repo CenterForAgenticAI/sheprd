@@ -68,3 +68,12 @@ fn the_relay_question_shows_only_messages_under_en_xa() {
         assert_translated("relay question", &uncut(recorder.take()), &[]);
     });
 }
+
+#[test]
+fn first_pairing_progress_is_translated() {
+    under_en_xa("desktop pairing startup en-XA leak", |cx, recorder| {
+        let (_view, cx) = pairing_window(cx, RemoteConfig::default(), daemon, Start::Desktop);
+        draw(cx);
+        assert_translated("pairing startup", &uncut(recorder.take()), &[]);
+    });
+}

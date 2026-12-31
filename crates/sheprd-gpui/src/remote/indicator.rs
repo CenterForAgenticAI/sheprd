@@ -1,7 +1,5 @@
-//! Remote control in the title bar, before the GitHub account. With no
-//! phone paired it is a "Pair device" button; once one is, it is a phone
-//! with the number connected now, and opens a list of the phones: each can
-//! be disconnected (revoked, after asking), and another paired.
+//! The title bar phone starts pairing even when remote control is off.
+//! Once paired, it shows the connected count and opens the device list.
 
 use super::supervisor::{Health, Supervisor};
 use crate::{SheprdWindow, i18n::fl, menu::Page};
@@ -12,20 +10,31 @@ use sheprd_remote_control::control::Device;
 pub(crate) const MENU_WIDTH: f32 = 320.;
 
 impl SheprdWindow {
-    /// The title bar's remote control button, while remote control runs.
+    /// Demo and secondary windows have no supervisor to start remote control.
     pub(crate) fn remote_indicator(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !self.config.remote.enabled || !matches!(Supervisor::health(cx), Health::Running(_)) {
+        if !cx.has_global::<Supervisor>() {
             return None;
         }
         let theme = &self.theme;
-        let paired = Supervisor::devices(cx).is_none_or(|devices| !devices.is_empty());
+        let (running, paired) = match Supervisor::health(cx) {
+            Health::Running(status) if self.config.remote.enabled => (
+                true,
+                Supervisor::devices(cx).map_or(status.devices > 0, |devices| !devices.is_empty()),
+            ),
+            _ => (false, false),
+        };
         let connected = Supervisor::connected(cx);
-        let per_build = Supervisor::approval_per_build(cx);
+        let per_build = running && Supervisor::approval_per_build(cx);
         let warning = theme.ink(theme.palette[3]);
         let label: SharedString = match paired {
+            false if self.config.remote.relays_undecided() => {
+                fl!("remote-menu-pair-defaults").into()
+            }
             false => fl!("remote-menu-pair-label").into(),
             true => fl!("remote-menu-phones-label", count = connected).into(),
         };
+        let foreground = theme.foreground;
+        let surface = theme.surface;
         let background = rgb(theme.surface).blend(rgba(0xffffff1a));
         // Where the button painted, so its list hangs under it wherever the
         // title bar sits: lower on Linux, under the window's own frame.
@@ -37,7 +46,17 @@ impl SheprdWindow {
             .debug_selector(|| "titlebar-remote".into())
             .map(|control| self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, control))
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
+            .when(!paired, |button| {
+                button.tooltip(move |_, cx| {
+                    cx.new(|_| crate::usage::Hint {
+                        text: label.clone(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+            })
             // The badge is only a color; a screen reader hears the warning.
             .when(per_build, |button| {
                 button.aria_description(fl!("remote-menu-firewall"))
@@ -117,6 +136,8 @@ impl SheprdWindow {
                             .child(connected.to_string()),
                     )
                 })
+        } else if !running {
+            button.child(phone)
         } else {
             button
                 .border_1()

@@ -147,4 +147,4 @@ On Android 10 or later, follow the [closed beta instructions](https://sheprd.org
 
 ## Pair your device
 
-In Sheprd on your computer, open **Settings → Remote control**, enable it and start pairing. Scan the QR code with the mobile app, compare the codes and approve the connection. Your agents run on the computer. See [Remote control](remote-control.md) for network and pairing options.
+Click the phone icon at the top right of Sheprd on your computer. Sheprd turns on remote control and adds its public relays if you haven’t chosen any relay settings. Scan the QR code with the mobile app, compare the codes and approve the connection. Your agents run on the computer. See [Remote control](remote-control.md) for network and pairing options.

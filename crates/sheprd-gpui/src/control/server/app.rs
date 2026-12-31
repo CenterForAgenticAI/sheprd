@@ -509,7 +509,7 @@ pub(super) fn command(call: Call<CommandOp>, cx: &mut App) -> Response {
             cx,
         ),
         command => in_free_window(&call.caller, cx, |view, window, cx| {
-            view.command(command, window, cx);
+            view.command_from_script(command, window, cx);
             Response::done(format!("Ran {}", crate::i18n::command_english(info)))
         }),
     }

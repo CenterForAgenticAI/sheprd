@@ -307,6 +307,21 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    /// A script can show the pairing window, but opening it from a script
+    /// must not itself enable remote access or choose public relays.
+    pub(crate) fn command_from_script(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if command == Command::RemotePair && self.menu.page.is_none() {
+            self.open_remote_pairing_at(None, cx);
+        } else {
+            self.command(command, window, cx);
+        }
+    }
+
     pub(crate) fn command(
         &mut self,
         command: Command,

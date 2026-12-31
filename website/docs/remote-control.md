@@ -13,7 +13,7 @@ Remote control lets a phone, or any browser, follow the chats running on your co
 
 Turning on remote control installs a small daemon, `sheprd-remote-control`, as a user service: a LaunchAgent on macOS, a systemd user unit on Linux, or a logon task on Windows. It serves a mobile web app over HTTPS on your local network and, when Tailscale runs on the computer, over Tailscale. It keeps running when Sheprd quits, so phones keep working and notifications keep coming; pairing a new phone still needs Sheprd open.
 
-The phone reaches your computer directly at its network addresses; there is no account to create. To reach it from anywhere without Tailscale, enable [relays](relays.md) when Sheprd asks as you pair your first device, or later under **Relays** in Settings, where you can also name relays you run. The daemon never stops or upgrades your Herdr daemon, and never starts Herdr 1; without one running, the phone shows that Herdr is not running. On a machine with Herdr 2 (herdr-core) and no Herdr 1, such as a cloud machine, opening the phone, or asking for a new tab or chat, starts herdr-core when it is not running.
+The phone reaches your computer directly at its network addresses; there is no account to create. Desktop pairing adds Sheprd’s public [relays](relays.md) so you can connect across networks without Tailscale. If you already chose your own relays or turned them off, Sheprd keeps that choice. The daemon never stops or upgrades your Herdr daemon, and never starts Herdr 1; without one running, the phone shows that Herdr is not running. On a machine with Herdr 2 (herdr-core) and no Herdr 1, such as a cloud machine, opening the phone, or asking for a new tab or chat, starts herdr-core when it is not running.
 
 From the phone you can:
 
@@ -35,7 +35,9 @@ From another app, share text, a link or up to four pictures to **Sheprd**. Choos
 
 ## Turning it on
 
-Open **Settings > Remote control** and turn on **Remote control**, or run:
+Click the **phone icon** at the top right of Sheprd to turn on remote control and [pair a phone](#pairing-a-phone). Remote control stays on if you close the pairing window. Turn it off in **Settings > Remote control** at any time.
+
+To turn it on separately, use the **Remote control** switch in Settings or run this command.
 
 ```sh
 sheprd config set remote.enabled true
@@ -78,7 +80,7 @@ If the change does not go through, Settings > Remote control warns beside the sw
 
 ## Pairing a phone
 
-Choose **Pair a phone…** in Settings > Remote control, the **Pair phone** button in the title bar, or **Remote Control: Pair Device** in the command palette. The dialog shows a QR code that is valid for 60 seconds, can be used once, and is replaced while the dialog stays open.
+Click the phone icon in the title bar, choose **Pair device…** in **Settings > Remote control**, or choose **Remote Control: Pair Device** in the command palette. The dialog shows a QR code that is valid for 60 seconds, can be used once, and is replaced while the dialog stays open.
 
 1. Scan the code with the phone's camera. The page opens and asks for nothing.
 2. The phone and the desktop both show the same 6-digit code, and the desktop asks: "*iPhone* wants remote control of your chats."
@@ -129,7 +131,7 @@ The native app requires iOS or iPadOS 26 or later.
 The app shows which agent needs you, lets you answer it, read its chat, and open its terminal. It pairs with Sheprd on your computer; nothing runs on the phone itself. While the app is open on a chat or terminal, that agent's notifications only update the badge, without a banner or sound.
 
 1. Install [Sheprd through the TestFlight beta](https://sheprd.org/testflight/). The [App Store](https://sheprd.org/ios/) version gets updates later.
-2. In Sheprd on your computer, turn on remote control and open pairing. Scan the QR code with the app, or keep the phone nearby to pair over Bluetooth.
+2. Click the phone icon at the top right of Sheprd on your computer. Scan the QR code with the app, or keep the phone nearby to pair over Bluetooth.
 
 On macOS, pairing over Bluetooth needs Sheprd allowed in System Settings > Privacy & Security > Bluetooth. **Hold phone alerts while I'm here** in Settings > Remote control, on unless you turn it off, keeps a paired iPhone's alerts while it is near this computer over Bluetooth and you are using it, until you step away. The SSH and cloud machines this computer paired the phone with hold theirs too. Nearby pairing and Live Activities are experimental.
 
