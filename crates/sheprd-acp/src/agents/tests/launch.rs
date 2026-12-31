@@ -94,6 +94,23 @@ fn other_agents_keep_their_acp_command() {
 }
 
 #[test]
+fn omp_uses_its_own_acp_server_regardless_of_the_pi_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = Some(dir.path().as_os_str());
+    install(dir.path(), "pi-bolt");
+    install(dir.path(), "pi-acp");
+    assert!(!installed(path).contains(&Agent::Omp));
+    install(dir.path(), "omp");
+    assert_eq!(installed(path), [Agent::Omp, Agent::Pi]);
+    for adapter in [false, true] {
+        assert_eq!(
+            launch(Agent::Omp, path, adapter, Some(PiProgram::PiBolt)),
+            Launch::Acp(dir.path().join("omp").into_os_string(), vec!["acp".into()])
+        );
+    }
+}
+
+#[test]
 fn muse_runs_its_own_acp_server() {
     let dir = tempfile::tempdir().unwrap();
     install(dir.path(), "muse");

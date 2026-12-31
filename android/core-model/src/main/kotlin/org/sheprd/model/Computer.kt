@@ -530,6 +530,7 @@ object AgentMark {
             "gemini" -> "Gemini"
             "kimi" -> "Kimi Code"
             "muse" -> "Muse Code"
+            "omp" -> "OMP"
             "opencode" -> "OpenCode"
             "pi" -> "Pi"
             else -> raw.replaceFirstChar { it.uppercaseChar() }
