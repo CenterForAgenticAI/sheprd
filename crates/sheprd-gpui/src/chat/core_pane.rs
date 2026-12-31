@@ -233,6 +233,18 @@ impl SheprdWindow {
         )
     }
 
+    /// Notes the chats this window just started, before they are dialed:
+    /// nothing may listen there yet. Those found running show their terminal
+    /// when their program is gone.
+    pub(super) fn note_started_chats(&mut self) {
+        self.chats.home.started = self
+            .core_terminals
+            .routed_chat_terminals()
+            .filter(|(host, info)| self.core_terminals.just_started(host, &info.id))
+            .map(|(host, info)| key_on(host, &info.id))
+            .collect();
+    }
+
     /// Whether the terminal `key` names runs a chat whose current transcript
     /// this window has yet to receive. Never true of a plain terminal.
     pub(crate) fn core_chat_loading(&mut self, key: &str) -> bool {

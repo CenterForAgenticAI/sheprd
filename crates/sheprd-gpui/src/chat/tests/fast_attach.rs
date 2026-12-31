@@ -249,6 +249,8 @@ fn local_loading_grace_prevents_flash_while_remote_loads_immediately() {
 #[test]
 fn a_new_local_chat_covers_its_terminal_until_its_program_listens() {
     let mut chats = Chats::default();
+    let mut found = Chats::default();
+    chats.home.started.insert("local_p".into());
     let t0 = Instant::now();
     let targets = vec![local_target("local_p", EP_A)];
     let nobody = |now: Instant, chats: &mut Chats| {
@@ -276,6 +278,10 @@ fn a_new_local_chat_covers_its_terminal_until_its_program_listens() {
         0,
         "and is tried less often"
     );
+    // One found running, whose program is gone, keeps showing its terminal.
+    assert_eq!(nobody(t0, &mut found), 1);
+    let pane = found.pane("local_p").unwrap();
+    assert!(!pane.loading_at(t0 + LOCAL_LOADING_GRACE) && !pane.settling_at(t0));
 }
 
 #[gpui::test]

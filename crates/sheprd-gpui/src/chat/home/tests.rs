@@ -54,3 +54,31 @@ fn a_task_is_named_by_its_first_line_and_fits_the_environment() {
         "Fix the relay"
     );
 }
+
+/// A start that failed in another project leaves its workspace, which the
+/// next try takes over instead of making one more.
+#[gpui::test]
+fn a_start_tried_again_in_another_project_uses_the_same_workspace(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    view.update(cx, |view, cx| {
+        view.config.features.acp_chats = true;
+        view.chats.program = crate::chat::Program::Found("/opt/sheprd-acp".into());
+        let mut start = |made: Option<String>| {
+            view.launch_in_folder(
+                "/src/shop".into(),
+                made,
+                sheprd_chat_protocol::Agent::Claude,
+                &sheprd_chat_protocol::Settings::default(),
+                "Fix it",
+                cx,
+            )
+            .unwrap()
+            .workspace
+        };
+        let first = start(None);
+        assert!(first.is_some());
+        assert_eq!(start(first.clone()), first);
+        let gone = start(Some("gone".into()));
+        assert!(gone.is_some() && gone != first);
+    });
+}

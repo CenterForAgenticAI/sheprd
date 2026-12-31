@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::sidebar::layout_tests::fixture_window;
+use crate::{endpoint::Endpoint, sidebar::layout_tests::fixture_window};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
 fn folder(name: &str) -> Folder {
@@ -18,7 +18,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTestContex
         view.config.features.acp_chats = true;
         FirstRun {
             stage: Some(Stage::Launch),
-            path: None,
+            writer: None,
             claimed: false,
         }
         .install(cx);
@@ -147,8 +147,9 @@ fn the_sidebar_stays_away_until_there_is_a_second_task(cx: &mut TestAppContext) 
             assert!(!view.sidebar_visible && !view.activity_bar_shown());
             view.poll_first_run(window, cx);
             assert!(view.first_chat_alone());
-            // As many as there were, less one, stands in for a new one.
-            view.chats.home.alone = view.first_spaces().checked_sub(1);
+            view.poll_first_run(window, cx);
+            assert!(view.first_chat_alone());
+            view.chats.home.alone.as_mut().unwrap().forget_one();
             view.poll_first_run(window, cx);
             assert!(view.sidebar_visible && !view.first_chat_alone());
             view.poll_first_run(window, cx);
@@ -163,6 +164,76 @@ fn the_sidebar_stays_away_until_there_is_a_second_task(cx: &mut TestAppContext) 
     cx.simulate_click(done.center(), Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("sidebar-card").is_none());
+}
+
+/// A first chat being started for "Fix it", with the workspace made for it.
+fn starting(view: &mut SheprdWindow) {
+    let screen = view.chats.home.screen.as_mut().unwrap();
+    let computer = screen.computer.clone();
+    screen.made = Some(Made {
+        computer: computer.clone(),
+        folder: "/home/me/code/shop".into(),
+        workspace: "made".into(),
+    });
+    view.chats
+        .home
+        .jobs
+        .push(crate::chat::home::launch::Job::first(
+            computer.id,
+            computer.target,
+            Agent::Claude,
+            "Fix it".into(),
+            "made".into(),
+            sheprd_chat_protocol::EndpointId::random(),
+        ));
+}
+
+#[gpui::test]
+fn leaving_calls_off_a_chat_that_has_no_prompt_yet(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    cx.simulate_input("Fix it");
+    view.update(cx, |view, _| starting(view));
+    // What is typed over a prompt on its way would go nowhere.
+    cx.simulate_input(" now");
+    let text = view.read_with(cx, |view, cx| {
+        let screen = view.chats.home.screen.as_ref().unwrap();
+        screen.input.read(cx).text().to_owned()
+    });
+    assert_eq!(text, "Fix it");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.leave_first_screen(window, cx);
+            assert!(view.chats.home.jobs.is_empty());
+            // One that was past calling back does not take the window.
+            assert!(!view.first_prompt_answered(Ok(Agent::Claude), window, cx));
+            assert!(!view.first_chat_alone());
+            assert_eq!(cx.global::<FirstRun>().stage, Some(Stage::Done));
+        });
+    });
+}
+
+#[gpui::test]
+fn a_computer_with_nothing_open_offers_its_home_folder(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update(cx, |view, cx| {
+        let mut endpoint = Endpoint::new(
+            "ssh:box".into(),
+            "box".into(),
+            ConnectTarget::Ssh {
+                target: "box".into(),
+                session: "default".into(),
+            },
+            true,
+        );
+        endpoint.never_connect();
+        view.endpoints.push(endpoint);
+        view.pick_first_computer("ssh:box", cx);
+        let folder = |view: &SheprdWindow| view.chats.home.screen.as_ref().unwrap().folder.clone();
+        assert_eq!(folder(view), None, "it has not answered yet");
+        view.chats.agents.record("ssh:box", vec![Agent::Claude]);
+        view.settle_first_folder();
+        assert_eq!(folder(view).unwrap().path, Path::new(HOME));
+    });
 }
 
 #[gpui::test]
@@ -190,7 +261,7 @@ fn only_an_install_that_saved_nothing_is_new() {
     std::fs::write(dir.path().join("browser-tabs.json"), "{}").unwrap();
     assert_eq!(FirstRun::at(dir.path()).stage, None);
     let path = dir.path().join(FILE);
-    for stage in [Stage::Launch, Stage::Chat { spaces: 1 }, Stage::Done] {
+    for stage in [Stage::Launch, Stage::Chat, Stage::Done] {
         state_file::replace(&path, &stage).unwrap();
         assert_eq!(FirstRun::at(dir.path()).stage, Some(stage));
     }
@@ -219,6 +290,49 @@ fn the_agent_is_one_both_installed_and_signed_in() {
         choose(Some(claude), Some(&[codex]), Some(&[codex]), first),
         Choice::Agent(claude)
     );
+}
+
+#[gpui::test]
+fn stages_are_saved_in_the_order_they_came(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| {
+        FirstRun::at(dir.path()).install(cx);
+        for stage in [Stage::Launch, Stage::Chat, Stage::Done] {
+            FirstRun::record(stage, cx);
+        }
+        cx.global_mut::<FirstRun>().writer.take().unwrap().finish();
+    });
+    let kept = FirstRun::at(dir.path());
+    assert_eq!(kept.stage, Some(Stage::Done));
+    assert!(kept.writer.is_none(), "nothing is left to save");
+}
+
+#[gpui::test]
+fn sign_ins_are_looked_at_until_an_installed_agent_has_one(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let awaits = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.first_awaits_sign_in(view.chats.home.screen.as_ref().unwrap())
+        })
+    };
+    view.update(cx, |view, _| {
+        let local = view.endpoints[0].id.clone();
+        view.chats.agents.record(&local, vec![Agent::Claude]);
+    });
+    // Codex left credentials behind but is not installed.
+    told(&view, Report::SignedIn(vec![Agent::Codex]), cx);
+    assert!(awaits(cx));
+    told(
+        &view,
+        Report::SignedIn(vec![Agent::Codex, Agent::Claude]),
+        cx,
+    );
+    assert!(!awaits(cx));
+    // Another one signed in from the menu's list is to show there.
+    view.update(cx, |view, _| {
+        view.chats.home.screen.as_mut().unwrap().menu = Some(Menu::Agents);
+    });
+    assert!(awaits(cx));
 }
 
 #[gpui::test]

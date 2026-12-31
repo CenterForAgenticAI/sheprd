@@ -27,7 +27,13 @@ impl Home {
 
     /// Each source's folders, as they are told.
     fn search(&self) -> Vec<Vec<PathBuf>> {
+        self.search_guarding(&[])
+    }
+
+    fn search_guarding(&self, guarded: &'static [&'static str]) -> Vec<Vec<PathBuf>> {
         let places = Places {
+            configured: |_| Vec::new(),
+            guarded,
             histfile: None,
             home: self.path(),
             jumps: Vec::new,
@@ -62,6 +68,41 @@ fn agent_sessions_come_before_the_shells_history() {
     );
     home.write(".zsh_history", ": 1:0;cd code/shop\n: 2:0;cd ~/tool\n");
     assert_eq!(home.search(), [vec![api, shop], vec![tool]]);
+}
+
+/// The login shell that names these can be slow, so the usual ones go first.
+#[test]
+fn agents_kept_elsewhere_are_read_after_the_usual_ones() {
+    let home = Home::new();
+    let (shop, api) = (home.repo("code/shop"), home.repo("code/api"));
+    for (dir, project) in [(".claude", &shop), ("agents/claude", &api)] {
+        home.write(
+            &format!("{dir}/history.jsonl"),
+            &format!("{{\"timestamp\":1,\"project\":{project:?}}}\n"),
+        );
+    }
+    let places = Places {
+        configured: |home| {
+            sheprd_traces::configured_roots(home, home, |name| {
+                (name == "CLAUDE_CONFIG_DIR").then(|| "agents/claude".into())
+            })
+        },
+        guarded: &[],
+        histfile: None,
+        home: home.path(),
+        jumps: Vec::new,
+    };
+    let mut told = Vec::new();
+    places.search(|found| {
+        told.push(
+            found
+                .into_iter()
+                .map(|folder| folder.path)
+                .collect::<Vec<_>>(),
+        );
+        true
+    });
+    assert_eq!(told, [vec![shop], vec![api]]);
 }
 
 #[test]
@@ -107,7 +148,8 @@ fn a_worktree_stands_for_its_main_checkout() {
     home.write("code/shop/.git/worktrees/fix/HEAD", "ref: refs/heads/fix\n");
     home.write("code/shop/.git/worktrees/fix/commondir", "../..\n");
     home.write(".trees/fix/.git", &format!("gitdir: {}\n", git.display()));
-    let found = Folder::of(&home.path().join(".trees/fix"), &home.path()).unwrap();
+    let guard = Guard::new(&home.path(), &[]);
+    let found = Folder::of(&home.path().join(".trees/fix"), &home.path(), &guard).unwrap();
     assert_eq!((found.path, found.branch.as_deref()), (shop, Some("main")));
 }
 
@@ -138,9 +180,48 @@ fn a_listener_that_left_ends_the_search() {
         &format!("{{\"timestamp\":1,\"project\":{shop:?}}}\n"),
     );
     let places = Places {
+        configured: |_| Vec::new(),
+        guarded: &[],
         histfile: None,
         home: home.path(),
         jumps: || panic!("still searching"),
     };
     places.search(|_| false);
+}
+
+/// macOS asks the person before an app may look into these, so nothing may
+/// lead there: not another spelling, a link, or a worktree's repository.
+#[cfg(unix)]
+#[test]
+fn a_guarded_folder_is_not_entered_by_any_way_in() {
+    use std::os::unix::fs::symlink;
+    let home = Home::new();
+    let at = |path: &str| home.path().join(path);
+    let shop = home.repo("code/shop");
+    let kept = home.repo("Documents/kept");
+    // A folder that leads there, straight and through a relative link.
+    symlink(at("Documents"), at("work")).unwrap();
+    symlink("../work/kept", at("code/link")).unwrap();
+    // A folder whose Git files are there: a link, and a worktree.
+    std::fs::create_dir_all(at("code/linked-git")).unwrap();
+    symlink(kept.join(".git"), at("code/linked-git/.git")).unwrap();
+    let git = kept.join(".git/worktrees/fix");
+    home.write(
+        "Documents/kept/.git/worktrees/fix/HEAD",
+        "ref: refs/heads/fix\n",
+    );
+    home.write("Documents/kept/.git/worktrees/fix/commondir", "../..\n");
+    home.write("code/tree/.git", &format!("gitdir: {}\n", git.display()));
+    // One going round in circles leads nowhere.
+    symlink(at("code/round"), at("code/round")).unwrap();
+    home.write(
+        ".zsh_history",
+        "cd ~/Documents/kept\ncd ~/documents/kept\ncd ~/work/kept\ncd ~/code/link\n\
+         cd ~/code/linked-git\ncd ~/code/tree\ncd ~/code/../Documents/kept\n\
+         cd ~/code/round\ncd kept\ncd ~/code/shop\n",
+    );
+    assert_eq!(home.search_guarding(&["Documents"]), [vec![shop.clone()]]);
+    // Nothing else keeps them out.
+    let open = home.search().concat();
+    assert!(open.contains(&shop) && open.contains(&kept), "{open:?}");
 }

@@ -43,9 +43,20 @@ pub(crate) struct Arrival {
     /// The last attempt ended for want of room, not for a fault.
     queued: bool,
     stage: Option<Stage>,
+    /// This window just started the chat's program, which may not listen yet.
+    starts: bool,
 }
 
 impl Arrival {
+    /// Notes whether this window just started the chat's program itself.
+    pub(super) fn set_starts(&mut self, starts: bool) {
+        self.starts = starts;
+    }
+
+    pub(super) fn is_start(&self) -> bool {
+        self.starts
+    }
+
     /// What the wait shows, or `None` while there is none.
     pub(crate) fn stage(&self) -> Option<Stage> {
         self.stage
@@ -105,7 +116,7 @@ impl ChatPane {
     /// Visual only: input stays with the original pane until `available`.
     /// Local `herdr-acp` chats wait out [`LOCAL_LOADING_GRACE`] so instant
     /// local attaches never flash; remote chats and observed agents show
-    /// immediately. A new local chat keeps showing it while its program
+    /// immediately. One this window just started keeps showing it while its program
     /// starts ([`Self::starting`]). A remote chat keeps showing it between attempts, until
     /// it gives up: over a slow relay the first ones often fail.
     pub(crate) fn loading_at(&self, now: Instant) -> bool {

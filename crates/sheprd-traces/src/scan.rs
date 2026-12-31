@@ -335,11 +335,14 @@ impl Batch {
         Ok(())
     }
 
-    /// Takes an update that stands on its own, never merged with an earlier one.
+    /// Takes an update never merged with an earlier one: a session, or the
+    /// next piece of the one pushed last.
     fn push(&mut self, update: PreparedUpdate) {
         self.rows += update.events.len() + update.usage.len();
-        self.report.changed += 1;
-        self.report.sessions.push(update.cursor.session_id.clone());
+        if self.report.sessions.last() != Some(&update.cursor.session_id) {
+            self.report.changed += 1;
+            self.report.sessions.push(update.cursor.session_id.clone());
+        }
         self.updates.push(update);
     }
 

@@ -65,16 +65,23 @@ impl SheprdWindow {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.toggle_chat_menu(&key, Menu::HomeFolders, window, cx);
-                        this.load_home_folders(cx);
+                        let open = this
+                            .chats
+                            .pane(&key)
+                            .is_some_and(|chat| matches!(chat.menu, Some(Menu::HomeFolders)));
+                        if open {
+                            this.load_home_folders(cx);
+                        }
                     }))
             })
     }
 
     /// Reads the recent projects, once the menu is already open.
     fn load_home_folders(&mut self, cx: &mut Context<Self>) {
-        if self.chats.home.folders.is_some() || cfg!(test) {
+        if self.chats.home.folders_reading || cfg!(test) {
             return;
         }
+        self.chats.home.folders_reading = true;
         let search = cx.background_executor().spawn(async {
             let mut found = Vec::new();
             if let Some(places) = Places::here() {
@@ -89,6 +96,7 @@ impl SheprdWindow {
             let found = search.await;
             let _ = this.update(cx, |this, cx| {
                 this.chats.home.folders = Some(found);
+                this.chats.home.folders_reading = false;
                 cx.notify();
             });
         })

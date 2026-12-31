@@ -57,7 +57,7 @@ pub(super) struct Job {
     deadline: Instant,
     mismatch: bool,
     created: Option<KeptCreated>,
-    workspace: Option<String>,
+    pub(super) workspace: Option<String>,
     answer: KeptAnswer,
 }
 
@@ -74,6 +74,15 @@ pub(super) fn task(prompt: &str) -> String {
 }
 
 impl Job {
+    /// Whether the prompt is on its way to the agent, past calling back.
+    pub(super) fn sent(&self) -> bool {
+        matches!(self.step, Step::Sending(..))
+    }
+
+    pub(super) fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+
     pub(super) fn status(&self) -> String {
         match &self.step {
             Step::Creating(_) => fl!("chat-home-creating"),
@@ -587,7 +596,21 @@ impl SheprdWindow {
                 .map(|mode| mode.id.clone()),
         };
         if let Some(folder) = pane.place.as_ref().and_then(|place| place.folder.clone()) {
-            let mut job = self.launch_in_folder(folder.path, agent, &carry, text, cx)?;
+            let made = pane
+                .place
+                .as_ref()
+                .and_then(|place| place.made.as_ref())
+                .filter(|(at, _)| *at == folder.path)
+                .map(|(_, workspace)| workspace.clone());
+            let path = folder.path.clone();
+            let mut job = self.launch_in_folder(folder.path, made, agent, &carry, text, cx)?;
+            if let Some(place) = self
+                .chats
+                .pane_mut(key)
+                .and_then(|pane| pane.place.as_mut())
+            {
+                place.made = job.workspace.clone().map(|workspace| (path, workspace));
+            }
             job.source = Some(source);
             job.carry = Some(carry);
             self.chats.home.jobs.push(job);
@@ -653,10 +676,12 @@ impl SheprdWindow {
         Ok(())
     }
 
-    /// Starts `agent` in another project's folder on the selected computer.
-    fn launch_in_folder(
+    /// Starts `agent` in another project's folder on the selected computer,
+    /// in the workspace `made` for it before when that is still there.
+    pub(super) fn launch_in_folder(
         &mut self,
         folder: PathBuf,
+        made: Option<String>,
         agent: Agent,
         carry: &Settings,
         prompt: &str,
@@ -666,16 +691,34 @@ impl SheprdWindow {
         let (host, target) = (endpoint.id.clone(), endpoint.connection.target.clone());
         self.check_chat_host(&target, agent)?;
         self.chats.home.task = Some(task(prompt));
-        let started = self.new_kept_chat_workspace_with_settings(
-            &host,
-            &target,
-            agent,
-            None,
-            folder,
-            Some(carry),
-            false,
-            cx,
-        );
+        let made = made.filter(|made| {
+            self.sessions(self.selected_endpoint)
+                .workspaces()
+                .any(|space| space.id == *made)
+        });
+        let started = match made {
+            Some(made) => self
+                .start_chat_in_existing_workspace_with_settings(
+                    &host,
+                    &target,
+                    &made,
+                    agent,
+                    Some(carry),
+                    false,
+                    cx,
+                )
+                .map(|started| started.map(|(_, endpoint)| (made, endpoint))),
+            None => self.new_kept_chat_workspace_with_settings(
+                &host,
+                &target,
+                agent,
+                None,
+                folder,
+                Some(carry),
+                false,
+                cx,
+            ),
+        };
         self.chats.home.task = None;
         let (workspace, endpoint) = started
             .map_err(|error| error.to_string())?

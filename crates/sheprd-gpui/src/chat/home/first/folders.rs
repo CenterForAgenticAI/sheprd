@@ -6,9 +6,12 @@
 //! History files can hold secrets: only folder paths ever leave this module,
 //! and nothing of a line that is not one is kept or logged.
 
+use sheprd_client::herdr::AgentKind;
 use sheprd_memory::Checkout;
+use sheprd_traces::Root;
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
+    ffi::OsStr,
     io::{Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -38,8 +41,14 @@ const ROOTS: [&str; 11] = [
 ];
 /// macOS asks before an app may read these: they are never looked into
 /// until their folder is picked by hand.
-// i18n: data
-const GUARDED: [&str; 4] = ["Desktop", "Documents", "Downloads", "Library"];
+const GUARDED: &[&str] = if cfg!(target_os = "macos") {
+    // i18n: data
+    &["Desktop", "Documents", "Downloads", "Library"]
+} else {
+    &[]
+};
+/// Links followed in one path before it counts as a loop, as systems do.
+const MAX_LINKS: usize = 40;
 
 /// A Git repository to work in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,14 +68,20 @@ impl Folder {
     /// The repository `dir` is in, by its main checkout: a worktree an agent
     /// was given goes away, its repository stays. Reads files only, never
     /// starting Git. `None` for the home folder itself, whatever it holds,
-    /// for hidden folders, and for temporary ones.
-    pub(crate) fn of(dir: &Path, home: &Path) -> Option<Self> {
-        if !dir.is_absolute() || !dir.is_dir() {
+    /// for hidden folders, for temporary ones, and for one whose files are
+    /// behind a folder `guard` keeps.
+    fn of(dir: &Path, home: &Path, guard: &Guard) -> Option<Self> {
+        if !dir.is_absolute() || !guard.allows(dir) || !dir.is_dir() {
             return None;
         }
-        let top = dir.ancestors().find(|dir| dir.join(".git").exists())?;
+        let read = |dir: &Path| Checkout::read_within(dir, |path| guard.allows(path));
+        // One that may not be looked at still is the repository: stop there.
+        let top = dir.ancestors().find(|dir| {
+            let git = dir.join(".git");
+            !guard.allows(&git) || git.exists()
+        })?;
         let mut path = top.to_owned();
-        let mut checkout = Checkout::read(top)?;
+        let mut checkout = read(top)?;
         if checkout.common_dir != checkout.git_dir
             && checkout
                 .common_dir
@@ -76,7 +91,7 @@ impl Folder {
             && main.is_dir()
         {
             path = main.to_owned();
-            checkout = Checkout::read(main)?;
+            checkout = read(main)?;
         }
         (!home.starts_with(&path) && !hidden(&path, home) && !temporary(&path, home)).then(|| {
             Self {
@@ -113,8 +128,81 @@ fn temporary(path: &Path, home: &Path) -> bool {
         .any(|dir| path.starts_with(dir))
 }
 
-fn guarded(path: &Path, home: &Path) -> bool {
-    cfg!(target_os = "macos") && GUARDED.iter().any(|name| path.starts_with(home.join(name)))
+/// The folders in a home that are not to be looked into.
+struct Guard {
+    /// The home folder as it is spelled, and where it really is.
+    homes: [PathBuf; 2],
+    names: &'static [&'static str],
+}
+
+impl Guard {
+    fn new(home: &Path, names: &'static [&'static str]) -> Self {
+        let real = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+        Self {
+            homes: [home.to_owned(), real],
+            names,
+        }
+    }
+
+    /// Whether `path` can be looked at without going through a guarded
+    /// folder. Its links are followed one at a time, each read only once
+    /// what leads to it is known to be allowed.
+    fn allows(&self, path: &Path) -> bool {
+        if self.names.is_empty() {
+            return true;
+        }
+        let mut reached = PathBuf::new();
+        let mut links = 0;
+        let mut rest: VecDeque<_> = parts(path).collect();
+        while let Some(part) = rest.pop_front() {
+            if part == ".." {
+                reached.pop();
+                continue;
+            }
+            let next = reached.join(&part);
+            if self.keeps(&next) {
+                return false;
+            }
+            let Ok(link) = std::fs::read_link(&next) else {
+                reached = next;
+                continue;
+            };
+            links += 1;
+            if links > MAX_LINKS {
+                return false;
+            }
+            // An absolute one starts over: joining its root replaces the rest.
+            for part in parts(&link).rev() {
+                rest.push_front(part);
+            }
+        }
+        true
+    }
+
+    /// Whether `path` is a guarded folder itself. Case is ignored, as macOS
+    /// disks do.
+    fn keeps(&self, path: &Path) -> bool {
+        let named = |name: &OsStr| {
+            self.names
+                .iter()
+                .any(|kept| name.eq_ignore_ascii_case(kept))
+        };
+        path.file_name().is_some_and(named)
+            && path
+                .parent()
+                .is_some_and(|parent| self.homes.iter().any(|home| same(parent, home)))
+    }
+}
+
+/// The parts of `path`, without those that name no folder.
+fn parts(path: &Path) -> impl DoubleEndedIterator<Item = std::ffi::OsString> {
+    path.components()
+        .filter(|part| !matches!(part, Component::CurDir))
+        .map(|part| part.as_os_str().to_owned())
+}
+
+fn same(one: &Path, other: &Path) -> bool {
+    one.as_os_str().eq_ignore_ascii_case(other.as_os_str())
 }
 
 /// Where to look.
@@ -124,11 +212,18 @@ pub(crate) struct Places {
     pub(crate) histfile: Option<PathBuf>,
     /// The folders `zoxide` ranks, best first.
     pub(crate) jumps: fn() -> Vec<PathBuf>,
+    /// Where agents keep their sessions as the login shell sets them up,
+    /// which takes running it: the usual places are read before.
+    configured: fn(&Path) -> Vec<Root>,
+    /// The folders in `home` never to look into.
+    guarded: &'static [&'static str],
 }
 
 impl Places {
     pub(crate) fn here() -> Option<Self> {
         Some(Self {
+            configured,
+            guarded: GUARDED,
             histfile: std::env::var_os("HISTFILE").map(PathBuf::from),
             home: sheprd_client::local_path::home_dir()?,
             jumps: zoxide,
@@ -138,31 +233,37 @@ impl Places {
     /// Tells `found` each source's new folders. Blocking: run it off the UI
     /// thread. `found` answers whether anyone still listens.
     pub(crate) fn search(&self, mut found: impl FnMut(Vec<Folder>) -> bool) {
-        let mut listed = Listed::default();
-        if !listed.tell(self, self.sessions(), &mut found)
+        let guard = Guard::new(&self.home, self.guarded);
+        let mut listed = Listed {
+            folders: Vec::new(),
+            guard: &guard,
+            seen: HashSet::new(),
+        };
+        let usual = sheprd_traces::default_roots(&self.home);
+        if !listed.tell(self, sessions(&usual), &mut found) {
+            return;
+        }
+        let mut own = (self.configured)(&self.home);
+        own.retain(|root| !usual.contains(root));
+        if !listed.tell(self, sessions(&own), &mut found)
             || !listed.tell(self, (self.jumps)(), &mut found)
         {
             return;
         }
         let roots = listed.roots(&self.home);
+        // Each is looked for under every root, so only once, and only until
+        // enough are found.
+        let mut named = HashSet::new();
         let dirs = self
-            .history()
+            .history(&guard)
             .into_iter()
-            .filter_map(|dir| dir.resolve(&self.home, &roots))
-            .collect();
+            .filter(|dir| named.insert(dir.clone()))
+            .filter_map(|dir| dir.resolve(&self.home, &roots, &guard));
         listed.tell(self, dirs, &mut found);
     }
 
-    /// Where Claude and Codex last worked, newest first.
-    fn sessions(&self) -> Vec<PathBuf> {
-        let mut dirs = claude(&self.home);
-        dirs.extend(codex(&self.home));
-        dirs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        dirs.into_iter().map(|(_, dir)| dir).collect()
-    }
-
     /// The folders the shell's history changed to, newest first.
-    fn history(&self) -> Vec<Dir> {
+    fn history(&self, guard: &Guard) -> Vec<Dir> {
         let files = [
             self.histfile.clone(),
             Some(self.home.join(".zsh_history")),
@@ -173,7 +274,7 @@ impl Places {
         files
             .into_iter()
             .flatten()
-            .filter(|file| read.insert(file.clone()))
+            .filter(|file| guard.allows(file) && read.insert(file.clone()))
             .filter_map(|file| tail(&file))
             .flat_map(|text| {
                 let mut dirs: Vec<Dir> = text.lines().filter_map(changed_to).collect();
@@ -184,17 +285,36 @@ impl Places {
     }
 }
 
-#[derive(Default)]
-struct Listed {
-    seen: HashSet<PathBuf>,
-    folders: Vec<PathBuf>,
+/// Where Claude and Codex last worked, newest first, by what they keep under
+/// `roots`.
+fn sessions(roots: &[Root]) -> Vec<PathBuf> {
+    let mut dirs: Vec<(u64, PathBuf)> = roots
+        .iter()
+        .flat_map(|root| match root.agent {
+            AgentKind::Claude => root.dir.parent().map(claude).unwrap_or_default(),
+            AgentKind::Codex if root.dir.ends_with("sessions") => codex(&root.dir),
+            _ => Vec::new(),
+        })
+        .collect();
+    dirs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    dirs.into_iter().map(|(_, dir)| dir).collect()
 }
 
-impl Listed {
+fn configured(home: &Path) -> Vec<Root> {
+    sheprd_traces::configured_roots(home, home, sheprd_client::login_env::var)
+}
+
+struct Listed<'a> {
+    folders: Vec<PathBuf>,
+    guard: &'a Guard,
+    seen: HashSet<PathBuf>,
+}
+
+impl Listed<'_> {
     fn tell(
         &mut self,
         places: &Places,
-        dirs: Vec<PathBuf>,
+        dirs: impl IntoIterator<Item = PathBuf>,
         found: &mut impl FnMut(Vec<Folder>) -> bool,
     ) -> bool {
         let mut fresh = Vec::new();
@@ -202,10 +322,10 @@ impl Listed {
             if self.folders.len() >= MAX {
                 break;
             }
-            if guarded(&dir, &places.home) || !self.seen.insert(dir.clone()) {
+            if !self.seen.insert(dir.clone()) {
                 continue;
             }
-            if let Some(folder) = Folder::of(&dir, &places.home)
+            if let Some(folder) = Folder::of(&dir, &places.home, self.guard)
                 && !self.folders.contains(&folder.path)
             {
                 self.folders.push(folder.path.clone());
@@ -225,7 +345,7 @@ impl Listed {
             .iter()
             .filter_map(|folder| folder.parent().map(Path::to_owned));
         for root in usual.chain(beside) {
-            if !roots.contains(&root) && !guarded(&root, home) {
+            if !roots.contains(&root) {
                 roots.push(root);
             }
         }
@@ -234,7 +354,7 @@ impl Listed {
 }
 
 /// A folder as a shell line named it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Dir {
     Absolute(PathBuf),
     Home(PathBuf),
@@ -243,7 +363,7 @@ enum Dir {
 }
 
 impl Dir {
-    fn resolve(self, home: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    fn resolve(self, home: &Path, roots: &[PathBuf], guard: &Guard) -> Option<PathBuf> {
         match self {
             Self::Absolute(path) => Some(path),
             Self::Home(path) => Some(home.join(path)),
@@ -252,7 +372,7 @@ impl Dir {
                 let mut places = HashSet::new();
                 for root in roots {
                     let dir = root.join(&path);
-                    if !guarded(&dir, home) && dir.is_dir() {
+                    if guard.allows(&dir) && dir.is_dir() {
                         // One folder under two spellings, as on a disk that
                         // ignores case, is still one.
                         places.insert(std::fs::canonicalize(&dir).unwrap_or(dir));
@@ -325,14 +445,15 @@ fn tail(path: &Path) -> Option<String> {
     })
 }
 
-/// The folders Claude Code was prompted in, with when, in milliseconds.
-fn claude(home: &Path) -> Vec<(u64, PathBuf)> {
+/// The folders Claude Code was prompted in, with when, in milliseconds, from
+/// the history in its own folder `dir`.
+fn claude(dir: &Path) -> Vec<(u64, PathBuf)> {
     #[derive(serde::Deserialize)]
     struct Line {
         project: PathBuf,
         timestamp: u64,
     }
-    tail(&home.join(".claude/history.jsonl"))
+    tail(&dir.join("history.jsonl"))
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<Line>(line).ok())
@@ -342,7 +463,7 @@ fn claude(home: &Path) -> Vec<(u64, PathBuf)> {
 
 /// The folders Codex's newest sessions ran in. They are kept by day, so the
 /// newest are found without listing every one.
-fn codex(home: &Path) -> Vec<(u64, PathBuf)> {
+fn codex(sessions: &Path) -> Vec<(u64, PathBuf)> {
     fn newest(dir: &Path) -> Vec<PathBuf> {
         let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
             .into_iter()
@@ -352,7 +473,7 @@ fn codex(home: &Path) -> Vec<(u64, PathBuf)> {
         entries.sort_unstable_by(|a, b| b.cmp(a));
         entries
     }
-    let days = newest(&home.join(".codex/sessions"))
+    let days = newest(sessions)
         .into_iter()
         .flat_map(|year| newest(&year))
         .flat_map(|month| newest(&month));

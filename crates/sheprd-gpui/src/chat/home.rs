@@ -25,6 +25,9 @@ pub(super) struct Place {
     /// Another project on this computer, in place of the chat's own.
     pub(super) folder: Option<first::folders::Folder>,
     pub(super) host: Option<(String, sheprd_client::ConnectTarget)>,
+    /// The workspace a start in another project made. One that failed is
+    /// tried again there, not in one more.
+    made: Option<(PathBuf, String)>,
     pub(super) worktree: bool,
 }
 
@@ -74,14 +77,18 @@ fn handoff(path: &Path, branch: Option<&str>) -> Option<(i64, String)> {
 
 #[derive(Default)]
 pub(super) struct Cache {
-    /// How many workspaces there were when the first chat took the window.
-    alone: Option<usize>,
+    /// The workspaces each computer had while the first chat has the window.
+    alone: Option<first::Spaces>,
     /// The sidebar just came for the first time and says what it is for.
     pub(super) card: bool,
     /// The first chat no longer has the window alone, still to be saved.
     ended: bool,
-    /// Recent projects for the folder menu, read when it first opens.
+    /// Recent projects for the folder menu, read again each time it opens.
+    /// The last ones show meanwhile.
     pub(super) folders: Option<Vec<first::folders::Folder>>,
+    pub(super) folders_reading: bool,
+    /// The chats this window just started, by pane.
+    pub(super) started: std::collections::HashSet<String>,
     jobs: Vec<launch::Job>,
     /// The first screen of a new install, while it has the window.
     pub(super) screen: Option<first::Screen>,

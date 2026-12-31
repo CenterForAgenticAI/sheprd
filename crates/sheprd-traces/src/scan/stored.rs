@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sheprd_client::herdr::AgentKind;
 use std::{
     fs,
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -25,11 +25,14 @@ use std::{
 const QUIET: i64 = 60_000;
 /// The most sessions listed, the newest ones.
 const MAX_SESSIONS: i64 = 5_000;
-/// The most parts, and the longest transcript, read of one session.
-const MAX_PARTS: i64 = 20_000;
-const MAX_TRANSCRIPT: u64 = 32 * 1024 * 1024;
+/// How many events of a session are held before they are handed on: a long
+/// session is indexed whole, in pieces, and never kept in memory whole.
+const PIECE: usize = 1024;
 /// Names this way of reading; a new one reads every session again.
-const IDENT: &str = "stored:1";
+const IDENT: &str = "stored:2";
+/// Kept while a session's later pieces are still to come. A scan that stops
+/// between two leaves it, and the next one reads the session again.
+const PARTIAL: &str = "stored:2:partial";
 
 /// Whether `agent` keeps its sessions in a database.
 pub(crate) fn stored(agent: AgentKind) -> bool {
@@ -128,8 +131,11 @@ fn folder(uris: &str) -> Option<String> {
     }
     let path = String::from_utf8(bytes).ok()?;
     // `file:///C:/code` names `C:/code`.
-    let drive = path.as_bytes().get(2) == Some(&b':');
-    Some(if drive { path[1..].to_owned() } else { path }).filter(|path| !path.is_empty())
+    let path = match path.as_bytes() {
+        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => path[1..].to_owned(),
+        _ => path,
+    };
+    (!path.is_empty()).then_some(path)
 }
 
 /// Whether `id` is safe as one folder name; it comes from the database.
@@ -140,58 +146,136 @@ fn plain(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-struct Reading<'a> {
-    parser: Parser,
-    events: Vec<crate::Event>,
-    redactor: &'a Redactor,
+/// Why a session was not read to its end.
+enum Halt {
+    /// The scan was told to stop.
+    Stopped,
+    /// What was read could not be kept, which ends the scan.
+    Index(crate::Error),
+    /// This session cannot be read; the others may.
+    Unreadable(String),
 }
 
-impl Reading<'_> {
+impl From<rusqlite::Error> for Halt {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Unreadable(error.to_string())
+    }
+}
+
+impl From<std::io::Error> for Halt {
+    fn from(error: std::io::Error) -> Self {
+        Self::Unreadable(error.to_string())
+    }
+}
+
+/// One session as it is read, handed to the batch a piece at a time.
+struct Reading<'a, S> {
+    agent: AgentKind,
+    batch: &'a mut Batch,
+    cursor: Cursor,
+    events: Vec<crate::Event>,
+    path: &'a str,
+    previous: Option<(String, u64)>,
+    redactor: &'a Redactor,
+    restart: bool,
+    session: &'a Listed,
+    step: &'a mut S,
+}
+
+impl<S: FnMut(&mut Batch) -> crate::Result<bool>> Reading<'_, S> {
     /// The tokens these agents report count in the session's own totals.
     /// They stay out of Usage, whose prices do not cover these plans.
-    fn record(&mut self, agent: AgentKind, at: u64, record: &Value) {
-        self.parser.value(
-            agent,
+    fn record(&mut self, at: u64, record: &Value) -> Result<(), Halt> {
+        self.cursor.parser.value(
+            self.agent,
             at,
             record,
             self.redactor,
             &mut self.events,
             &mut Vec::new(),
         );
+        if self.events.len() < PIECE {
+            return Ok(());
+        }
+        self.hand_on(PARTIAL);
+        match (self.step)(self.batch) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Halt::Stopped),
+            Err(error) => Err(Halt::Index(error)),
+        }
+    }
+
+    /// Gives the batch the events read since the last piece. Only the first
+    /// piece replaces what was indexed of the session before.
+    fn hand_on(&mut self, ident: &str) {
+        let meta = &mut self.cursor.parser.meta;
+        meta.native_id = Some(self.session.id.clone());
+        meta.cwd.clone_from(&self.session.cwd);
+        meta.started_at = self.session.started.or(meta.started_at);
+        meta.updated_at = Some(self.session.updated);
+        ident.clone_into(&mut self.cursor.ident);
+        let next = Some((ident.to_owned(), self.cursor.offset));
+        self.batch.push(PreparedUpdate {
+            agent: self.agent,
+            path: self.path.to_owned(),
+            previous: std::mem::replace(&mut self.previous, next),
+            cursor: self.cursor.clone(),
+            events: std::mem::take(&mut self.events),
+            usage: Vec::new(),
+            restart: std::mem::take(&mut self.restart),
+        });
     }
 }
 
-fn antigravity(root: &Root, id: &str, into: &mut Reading<'_>) -> std::io::Result<()> {
+fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
+    root: &Root,
+    into: &mut Reading<'_, S>,
+) -> Result<(), Halt> {
     let path = root
         .dir
         .join("brain")
-        .join(id)
+        .join(&into.session.id)
         .join(".system_generated/logs/transcript.jsonl");
     let Some(file) = open::beneath(&root.dir, &path)? else {
         return Ok(());
     };
-    let mut bytes = Vec::new();
-    file.take(MAX_TRANSCRIPT).read_to_end(&mut bytes)?;
-    let mut offset = 0;
-    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
-        if line.len() <= MAX_RECORD
-            && let Ok(record) = serde_json::from_slice(line)
-        {
-            into.record(root.agent, offset, &record);
+    // Only what is there now: the agent may be writing as fast as this reads.
+    let length = file.metadata()?.len();
+    let mut transcript = BufReader::new(file.take(length));
+    let (mut line, mut offset) = (Vec::new(), 0);
+    loop {
+        line.clear();
+        let read = (&mut transcript)
+            .take(MAX_RECORD as u64)
+            .read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(());
         }
-        offset += line.len() as u64;
+        let skipped = if read == MAX_RECORD && !line.ends_with(b"\n") {
+            transcript.skip_until(b'\n')?
+        } else {
+            0
+        };
+        if skipped == 0
+            && let Ok(record) = serde_json::from_slice(&line)
+        {
+            into.record(offset, &record)?;
+        }
+        offset += (read + skipped) as u64;
     }
-    Ok(())
 }
 
-fn opencode(connection: &Connection, id: &str, into: &mut Reading<'_>) -> rusqlite::Result<()> {
+fn opencode<S: FnMut(&mut Batch) -> crate::Result<bool>>(
+    connection: &Connection,
+    into: &mut Reading<'_, S>,
+) -> Result<(), Halt> {
     let mut statement = connection.prepare_cached(
         "SELECT m.id, m.time_created, m.data, p.data FROM message m
          JOIN part p ON p.message_id = m.id
          WHERE m.session_id = ?1 AND length(p.data) <= ?2 AND length(m.data) <= ?2
-         ORDER BY m.time_created, m.id, p.id LIMIT ?3",
+         ORDER BY m.time_created, m.id, p.id",
     )?;
-    let mut rows = statement.query(rusqlite::params![id, MAX_RECORD as i64, MAX_PARTS])?;
+    let mut rows = statement.query(rusqlite::params![into.session.id, MAX_RECORD as i64])?;
     let (mut last, mut at) = (String::new(), 0);
     while let Some(row) = rows.next()? {
         let message_id: String = row.get(0)?;
@@ -209,7 +293,7 @@ fn opencode(connection: &Connection, id: &str, into: &mut Reading<'_>) -> rusqli
             "tokens": if first { message["tokens"].take() } else { Value::Null },
             "part": part,
         });
-        into.record(AgentKind::Opencode, at, &record);
+        into.record(at, &record)?;
         at += 1;
     }
     Ok(())
@@ -256,42 +340,36 @@ pub(super) fn scan(
         {
             continue;
         }
+        let mut parser = Parser::new();
+        parser.name(&session.title, redactor);
         let mut read = Reading {
-            parser: Parser::new(),
-            events: Vec::new(),
-            redactor,
-        };
-        read.parser.name(&session.title, redactor);
-        let result = match root.agent {
-            AgentKind::Antigravity => {
-                antigravity(root, &session.id, &mut read).map_err(|error| error.to_string())
-            }
-            _ => opencode(&connection, &session.id, &mut read).map_err(|error| error.to_string()),
-        };
-        if let Err(error) = result {
-            batch.report.skipped.push(format!("{key}: {error}"));
-            continue;
-        }
-        let meta = &mut read.parser.meta;
-        meta.native_id = Some(session.id.clone());
-        meta.cwd = session.cwd;
-        meta.started_at = session.started.or(meta.started_at);
-        meta.updated_at = Some(session.updated);
-        batch.push(PreparedUpdate {
             agent: root.agent,
-            path: key,
-            restart: previous.is_some(),
-            previous,
+            batch: &mut *batch,
             cursor: Cursor {
                 session_id: session_id(&host.id, root.agent, Path::new(&session.id)),
-                ident: IDENT.to_owned(),
+                ident: String::new(),
                 offset: updated,
-                parser: read.parser,
+                parser,
                 counted: true,
             },
-            events: read.events,
-            usage: Vec::new(),
-        });
+            events: Vec::new(),
+            path: &key,
+            restart: previous.is_some(),
+            previous,
+            redactor,
+            session: &session,
+            step: &mut step,
+        };
+        let ended = match root.agent {
+            AgentKind::Antigravity => antigravity(root, &mut read),
+            _ => opencode(&connection, &mut read),
+        };
+        match ended {
+            Ok(()) => read.hand_on(IDENT),
+            Err(Halt::Stopped) => return Ok(()),
+            Err(Halt::Index(error)) => return Err(error),
+            Err(Halt::Unreadable(error)) => batch.report.skipped.push(format!("{key}: {error}")),
+        }
     }
     Ok(())
 }
@@ -302,7 +380,63 @@ pub(super) fn head(store: &Store, host: &Host, key: &str) -> crate::Result<Optio
 
 #[cfg(test)]
 mod tests {
-    use super::folder;
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn a_session_left_half_read_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Root {
+            agent: AgentKind::Opencode,
+            dir: dir.path().to_owned(),
+        };
+        Connection::open(database(&root))
+            .unwrap()
+            .execute_batch(
+                r#"CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT, title TEXT,
+                    time_created INTEGER, time_updated INTEGER);
+                 CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+                 CREATE TABLE part (id TEXT, message_id TEXT, data TEXT);
+                 INSERT INTO session VALUES ('s', NULL, '/a', 'Long', 1, 2);
+                 INSERT INTO message VALUES ('m', 's', 1, '{"role":"user"}');
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+                 INSERT INTO part SELECT printf('%05d', i), 'm', '{"type":"text","text":"x"}' FROM n;"#,
+            )
+            .unwrap();
+        let host = Host {
+            id: "h".into(),
+            label: "h".into(),
+            os: "linux".into(),
+            user: "u".into(),
+        };
+        // Scans until `pieces` were handed on, from where `head` says.
+        let read = |pieces: usize, head: Option<(String, u64)>| {
+            let mut batch = Batch::default();
+            scan(
+                &root,
+                &host,
+                &Redactor::new(None),
+                i64::MAX,
+                &mut batch,
+                |batch| Ok(batch.updates.len() < pieces),
+                |_| Ok(head.clone()),
+            )
+            .unwrap();
+            batch.updates
+        };
+        let left = read(1, None).pop().unwrap().cursor;
+        assert_eq!((left.ident.as_str(), left.offset), (PARTIAL, 2));
+        let whole = read(usize::MAX, Some((left.ident, left.offset)));
+        let restarts: Vec<_> = whole.iter().map(|piece| piece.restart).collect();
+        assert_eq!(restarts, [true, false, false]);
+        assert_eq!(
+            whole.iter().map(|piece| piece.events.len()).sum::<usize>(),
+            3000
+        );
+        let done = &whole[2].cursor;
+        assert_eq!(done.ident, IDENT);
+        assert!(read(usize::MAX, Some((done.ident.clone(), done.offset))).is_empty());
+    }
 
     #[test]
     fn the_first_file_folder_is_decoded() {
@@ -311,6 +445,9 @@ mod tests {
             (r#"["vscode://x","file:///srv/a"]"#, Some("/srv/a")),
             (r#"["file:///C:/code/app"]"#, Some("C:/code/app")),
             (r#"["file:///a%zz"]"#, Some("/a%zz")),
+            // Not a drive: cutting its first byte would split a character.
+            (r#"["file://é:x"]"#, Some("é:x")),
+            (r#"["file://ab:x"]"#, Some("ab:x")),
             ("[]", None),
             ("", None),
         ] {

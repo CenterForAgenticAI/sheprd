@@ -54,12 +54,12 @@ impl ChatPane {
         }
     }
 
-    /// Whether this is a chat on this machine whose program may still be
-    /// starting at `now`: nothing has answered at its socket yet. One that
+    /// Whether this window started this chat, on this machine, and its program
+    /// may still be starting at `now`: nothing answered at its socket yet. One that
     /// answered and broke off shows its terminal, which may say why.
     pub(super) fn starting(&self, now: Instant) -> bool {
-        self.target.is_local()
-            && self.target.existing.is_none()
+        self.arrival.is_start()
+            && self.target.is_local()
             && self.failures == 0
             && !self.session.synced()
             && !self.permanent

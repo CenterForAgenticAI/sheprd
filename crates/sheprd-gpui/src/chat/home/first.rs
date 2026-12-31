@@ -25,10 +25,12 @@ use std::{
 };
 
 pub(in crate::chat) mod folders;
+mod spaces;
 #[cfg(test)]
 mod tests;
 
 use folders::{Folder, Places};
+pub(super) use spaces::Spaces;
 
 /// How long a prompt sent early waits for its folder and agent.
 const HOLD: Duration = Duration::from_secs(45);
@@ -37,6 +39,8 @@ const SIGN_IN_RECHECK: Duration = Duration::from_secs(3);
 /// Reports waiting for the window; a search blocks when it falls behind.
 const CHANNEL: usize = 8;
 const FILE: &str = "first-run.json";
+/// Another computer's home folder, wherever that is there.
+const HOME: &str = "~";
 
 /// How far a new install has come.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -44,20 +48,19 @@ const FILE: &str = "first-run.json";
 pub(crate) enum Stage {
     /// The first screen shows until a prompt is sent or it is left.
     Launch,
-    /// The first chat has the window, without a sidebar. `spaces` is how
-    /// many there were, so one more is a second task.
-    Chat {
-        spaces: usize,
-    },
+    /// The first chat has the window, without a sidebar.
+    Chat,
     Done,
 }
 
 /// Where this install stands, kept across launches; `None` for one that
 /// was used before there was a first screen.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct FirstRun {
     stage: Option<Stage>,
-    path: Option<PathBuf>,
+    /// Saves one stage after the other, so an earlier one never lands last.
+    /// None once the first run is over.
+    writer: Option<state_file::Writer<Stage>>,
     /// A window took it: later ones open as usual.
     claimed: bool,
 }
@@ -86,15 +89,30 @@ impl FirstRun {
                 None
             }
         };
+        let writer = match stage {
+            Some(Stage::Launch | Stage::Chat) => state_file::Writer::start("first-run", path)
+                .inspect_err(|error| tracing::warn!(%error, "Cannot start the first run's writer"))
+                .ok(),
+            Some(Stage::Done) | None => None,
+        };
         Self {
             stage,
-            path: Some(path),
+            writer,
             claimed: false,
         }
     }
 
     pub(crate) fn install(self, cx: &mut gpui::App) {
         cx.set_global(self);
+        cx.on_app_quit(|cx| {
+            let writer = cx.global_mut::<Self>().writer.take();
+            cx.background_executor().spawn(async move {
+                if let Some(writer) = writer {
+                    writer.finish();
+                }
+            })
+        })
+        .detach();
     }
 
     /// The stage, for the first window to ask.
@@ -116,16 +134,9 @@ impl FirstRun {
         }
         let first = cx.global_mut::<Self>();
         first.stage = Some(stage);
-        let Some(path) = first.path.clone() else {
-            return;
-        };
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(error) = state_file::write(&path, &stage) {
-                    tracing::warn!(%error, "Cannot save how far the first run came");
-                }
-            })
-            .detach();
+        if let Some(writer) = &first.writer {
+            writer.save(stage);
+        }
     }
 }
 
@@ -157,7 +168,6 @@ pub(in crate::chat) struct Computer {
 /// What a background search found.
 enum Report {
     Computers(Vec<Known>),
-    ComputersDone,
     Folders(Vec<Folder>),
     FoldersDone,
     SignedIn(Vec<Agent>),
@@ -249,7 +259,6 @@ impl Screen {
     fn take(&mut self, report: Report) {
         match report {
             Report::Computers(known) => self.known = known,
-            Report::ComputersDone => {}
             Report::Folders(found) => {
                 // A pick may have listed one of these already.
                 let fresh: Vec<Folder> = found
@@ -311,7 +320,6 @@ fn search(sender: &async_channel::Sender<Report>) {
     });
     report("first-computers", sender, |sender| {
         discover::known_computers(|known| sender.send_blocking(Report::Computers(known)).is_ok());
-        let _ = sender.send_blocking(Report::ComputersDone);
     });
 }
 
@@ -328,7 +336,7 @@ impl SheprdWindow {
                 FirstRun::record(Stage::Launch, cx);
                 self.open_first_screen(window, cx);
             }
-            Some(Stage::Chat { spaces }) => self.keep_first_chat(spaces),
+            Some(Stage::Chat) => self.keep_first_chat(),
             Some(Stage::Done) | None => {}
         }
     }
@@ -353,6 +361,7 @@ impl SheprdWindow {
         let focus = input.read(cx).focus.clone();
         window.focus(&focus, cx);
         let typed = cx.subscribe(&input, |this, _, _: &Changed, cx| {
+            this.keep_sent_prompt(cx);
             if let Some(screen) = &mut this.chats.home.screen {
                 screen.error = None;
             }
@@ -420,10 +429,10 @@ impl SheprdWindow {
         Some(screen.input.read(cx).focus.clone())
     }
 
-    fn keep_first_chat(&mut self, spaces: usize) {
+    fn keep_first_chat(&mut self) {
         self.sidebar_visible = false;
         self.sidebar_start_pending = false;
-        self.chats.home.alone = Some(spaces);
+        self.chats.home.alone = Some(Spaces::default());
     }
 
     /// The sidebar is wanted from now on.
@@ -434,16 +443,47 @@ impl SheprdWindow {
         }
     }
 
-    /// Leaves the first screen for the window as it is otherwise.
+    /// Leaves the first screen for the window as it is otherwise. A chat
+    /// still starting for its prompt is called off; one that has the prompt
+    /// goes on, without taking the window.
     pub(in crate::chat) fn leave_first_screen(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.chats.home.screen = None;
+        let made = self.chats.home.screen.take().and_then(|screen| screen.made);
+        let sent = |job: &super::launch::Job| job.first && job.sent();
+        if !self.chats.home.jobs.iter().any(sent) {
+            self.chats.home.jobs.retain(|job| !job.first);
+            if let Some(made) = made {
+                self.close_made(&made, window, cx);
+            }
+        }
         FirstRun::record(Stage::Done, cx);
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    fn close_made(&mut self, made: &Made, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(scope) = self.worktree_host_scope(&made.computer.id, &made.computer.target) {
+            self.close_kept_workspace_in(&scope, &made.workspace, window, cx);
+        }
+    }
+
+    /// Puts back the prompt a chat is starting for: what would be typed
+    /// over it now would go nowhere.
+    fn keep_sent_prompt(&mut self, cx: &mut Context<Self>) {
+        let home = &self.chats.home;
+        let sent = home.jobs.iter().find(|job| job.first);
+        if let Some(prompt) = sent.and_then(super::launch::Job::prompt)
+            && let Some(screen) = &home.screen
+            && screen.input.read(cx).text() != prompt
+        {
+            let prompt = prompt.to_owned();
+            screen
+                .input
+                .update(cx, |input, cx| input.set_text_at(&prompt, prompt.len(), cx));
+        }
     }
 
     fn first_index(&self, computer: &Computer) -> Option<usize> {
@@ -472,6 +512,15 @@ impl SheprdWindow {
                     .map(|pick| pick.chosen)
             },
         )
+    }
+
+    /// Whether the person may be signing an agent in right now: none of this
+    /// computer's can take the prompt, or they are choosing among them.
+    fn first_awaits_sign_in(&self, screen: &Screen) -> bool {
+        screen.local()
+            && screen.signed_in.is_some()
+            && (screen.menu == Some(Menu::Agents)
+                || !matches!(self.first_choice(screen), Choice::Agent(_)))
     }
 
     /// The agents ready on the picked computer, for the agent menu.
@@ -505,6 +554,14 @@ impl SheprdWindow {
             if found.len() == folders::MAX {
                 break;
             }
+        }
+        // One nothing was opened on yet has no folder to name, once it
+        // answered at all.
+        if found.is_empty() && self.probed_chat_agents_at(index).is_some() {
+            found.push(Folder {
+                path: HOME.into(),
+                branch: None,
+            });
         }
         found
     }
@@ -541,7 +598,9 @@ impl SheprdWindow {
         let Some(screen) = &self.chats.home.screen else {
             return;
         };
-        if screen.folder.is_some() || screen.folder_picked {
+        // The home folder only stands in until a better one is known.
+        let settled = |folder: &Folder| folder.path != Path::new(HOME);
+        if screen.folder.as_ref().is_some_and(settled) || screen.folder_picked {
             return;
         }
         let first = self.first_folders(screen).into_iter().next();
@@ -726,6 +785,8 @@ impl SheprdWindow {
         let scope = self
             .worktree_host_scope(&computer.id, &computer.target)
             .ok_or_else(|| fl!("chat-first-offline"))?;
+        // The home folder is where a computer starts without one.
+        let cwd = (folder != Path::new(HOME)).then(|| folder.clone());
         // A start that failed left its workspace, which this one takes over
         // unless it is for somewhere else.
         let made = self
@@ -737,13 +798,10 @@ impl SheprdWindow {
         let workspace = match made {
             Some(made) if made.computer == *computer && made.folder == folder => made.workspace,
             made => {
-                if let Some(made) = made
-                    && let Some(scope) =
-                        self.worktree_host_scope(&made.computer.id, &made.computer.target)
-                {
-                    self.close_kept_workspace_in(&scope, &made.workspace, window, cx);
+                if let Some(made) = made {
+                    self.close_made(&made, window, cx);
                 }
-                self.keep_workspace_in(&scope, None, Some(&folder), cx)
+                self.keep_workspace_in(&scope, None, cwd.as_deref(), cx)
                     .ok_or_else(|| fl!("chat-first-offline"))?
             }
         };
@@ -763,7 +821,7 @@ impl SheprdWindow {
                 scope,
                 workspace: workspace.clone(),
             },
-            Some(folder),
+            cwd,
             None,
             cx,
         );
@@ -781,40 +839,33 @@ impl SheprdWindow {
     }
 
     /// The first chat took its prompt, or never will: the screen gives way
-    /// to it, or says why with the prompt still there.
+    /// to it, or says why with the prompt still there. Whether the chat takes
+    /// the window; not when the person left the screen meanwhile.
     pub(super) fn first_prompt_answered(
         &mut self,
         result: Result<Agent, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let sent = match result {
-            Ok(agent) => {
-                // "Start another" offers the agent this one went to.
-                Remembered::record(Landing::Chat(agent), cx);
-                true
-            }
+        let agent = match result {
+            Ok(agent) => agent,
             Err(reason) => {
-                if let Some(screen) = &mut self.chats.home.screen {
-                    screen.error = Some(reason);
+                match &mut self.chats.home.screen {
+                    Some(screen) => screen.error = Some(reason),
+                    None => self.show_flash(crate::window::Flash::warning(reason), cx),
                 }
-                false
+                return false;
             }
         };
-        if sent && self.chats.home.screen.take().is_some() {
-            let spaces = self.first_spaces();
-            self.keep_first_chat(spaces);
-            FirstRun::record(Stage::Chat { spaces }, cx);
-            window.focus(&self.focus, cx);
+        // "Start another" offers the agent this one went to.
+        Remembered::record(Landing::Chat(agent), cx);
+        if self.chats.home.screen.take().is_none() {
+            return false;
         }
-        sent
-    }
-
-    /// Every workspace on every computer.
-    fn first_spaces(&self) -> usize {
-        (0..self.endpoints.len())
-            .map(|index| self.sessions(index).workspaces().count())
-            .sum()
+        self.keep_first_chat();
+        FirstRun::record(Stage::Chat, cx);
+        window.focus(&self.focus, cx);
+        true
     }
 
     /// Runs every tick.
@@ -822,14 +873,16 @@ impl SheprdWindow {
         if std::mem::take(&mut self.chats.home.ended) {
             FirstRun::record(Stage::Done, cx);
         }
-        if let Some(spaces) = self.chats.home.alone
-            && self.first_spaces() > spaces
-        {
+        if self.first_chat_joined() {
             self.toggle_sidebar();
             cx.notify();
         }
         let font = self.first_font();
         let theme = &self.theme;
+        let Some(screen) = &self.chats.home.screen else {
+            return;
+        };
+        let signing_in = self.first_awaits_sign_in(screen);
         let Some(screen) = &mut self.chats.home.screen else {
             return;
         };
@@ -849,9 +902,7 @@ impl SheprdWindow {
                 .find(|endpoint| !before.contains(&endpoint.id))
                 .map(|endpoint| endpoint.id.clone())
         });
-        let recheck = screen.signed_in.as_ref().is_some_and(Vec::is_empty)
-            && screen.signed_in_at.elapsed() >= SIGN_IN_RECHECK
-            && !cfg!(test);
+        let recheck = signing_in && screen.signed_in_at.elapsed() >= SIGN_IN_RECHECK && !cfg!(test);
         let id = screen.computer.id.clone();
         if recheck {
             screen.signed_in_at = Instant::now();

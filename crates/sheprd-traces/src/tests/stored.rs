@@ -151,6 +151,65 @@ fn opencode_sessions_are_indexed_and_replaced_once_quiet() {
 }
 
 #[test]
+fn a_long_opencode_session_is_indexed_to_its_end() {
+    let home = tempfile::tempdir().unwrap();
+    let mut db = opencode(home.path());
+    // More than the parts one session was once read up to.
+    let more = 25_000;
+    let fill = db.transaction().unwrap();
+    for part in 0..more {
+        let data = format!(r#"{{"type":"text","text":"reply {part}"}}"#);
+        fill.execute(
+            "INSERT INTO part VALUES (?1, 'm2', 'ses_1', ?2)",
+            params![format!("q{part:06}"), data],
+        )
+        .unwrap();
+    }
+    fill.commit().unwrap();
+    let mut store = Store::in_memory().unwrap();
+    let report = scan(&mut store, home.path(), NOW);
+    assert_eq!((report.changed, report.sessions.len()), (1, 1));
+    let session = store.sessions(Some(AgentKind::Opencode), 10).unwrap();
+    assert_eq!(
+        (session[0].messages, session[0].tokens_out),
+        (2 + more, 7),
+        "its message's tokens count once"
+    );
+    assert_eq!(scan(&mut store, home.path(), NOW).changed, 0);
+
+    // Read again, it replaces its earlier pieces rather than adding to them.
+    db.execute("UPDATE session SET time_updated = time_updated + 1", [])
+        .unwrap();
+    assert_eq!(scan(&mut store, home.path(), NOW).changed, 1);
+    let session = store.sessions(Some(AgentKind::Opencode), 10).unwrap();
+    assert_eq!(session[0].messages, 2 + more);
+}
+
+#[test]
+fn a_long_transcript_is_indexed_past_a_record_too_long_to_keep() {
+    let home = tempfile::tempdir().unwrap();
+    let _db = antigravity(home.path());
+    let path = home
+        .path()
+        .join(".gemini/antigravity-cli/brain/c-1/.system_generated/logs/transcript.jsonl");
+    let mut text = fs::read_to_string(&path).unwrap();
+    let reply = |content: &str| {
+        format!(
+            "{{\"type\":\"PLANNER_RESPONSE\",\"source\":\"MODEL\",\"content\":\"{content}\"}}\n"
+        )
+    };
+    text.push_str(&reply(&"x".repeat(5 * 1024 * 1024)));
+    for part in 0..3_000 {
+        text.push_str(&reply(&format!("reply {part}")));
+    }
+    fs::write(&path, text).unwrap();
+    let mut store = Store::in_memory().unwrap();
+    assert_eq!(scan(&mut store, home.path(), NOW).changed, 1);
+    let session = store.sessions(Some(AgentKind::Antigravity), 10).unwrap();
+    assert_eq!(session[0].messages, 2 + 3_000);
+}
+
+#[test]
 fn an_unreadable_database_is_reported_and_other_agents_still_index() {
     let home = tempfile::tempdir().unwrap();
     write(
