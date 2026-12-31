@@ -146,6 +146,13 @@ impl Program {
     }
 }
 
+/// What a chat that can move watches, and how it is started again. `None` for
+/// one that cannot: only a look moves [`Program::deadline`] on, so a watch
+/// nobody looks at would be due forever and keep the session thread spinning.
+pub(crate) fn watch(program: Option<Program>, launch: Option<Launch>) -> Option<(Program, Launch)> {
+    program.zip(launch)
+}
+
 /// Whether `path` runs and says it is this program: a file for another
 /// machine, or one missing a library, must not take a chat over.
 fn answers(path: &Path) -> bool {

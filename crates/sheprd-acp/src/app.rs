@@ -596,8 +596,8 @@ pub(crate) fn run_owned(
     });
     let settings_dir = crate::known::dir();
     let picks_dir = settings_dir.clone();
-    let mut program = successor::Program::running();
     let launch = successor::Launch::of(&options, adapter, &cwd, chat.as_ref(), thread_id);
+    let mut update = successor::watch(successor::Program::running(), launch);
     let settings = carried_settings(harness, options.load.is_some(), &mut notices);
     let config = Config {
         antigravity_auth_method: Some(auth_method::antigravity_auth_method()),
@@ -756,8 +756,8 @@ pub(crate) fn run_owned(
             let mut ready = crossbeam_channel::never::<()>();
             let mut deferred = Flow::Continue;
             loop {
-                let update = program.as_ref().map(successor::Program::deadline);
-                let timer = match session.next_tick().into_iter().chain(update).min() {
+                let look = update.as_ref().map(|(program, _)| program.deadline());
+                let timer = match session.next_tick().into_iter().chain(look).min() {
                     Some(deadline) => crossbeam_channel::at(deadline),
                     None => crossbeam_channel::never(),
                 };
@@ -778,7 +778,7 @@ pub(crate) fn run_owned(
                     recv(timer) -> _ => {
                         let now = std::time::Instant::now();
                         session.tick(now);
-                        if let Some((program, launch)) = program.as_mut().zip(launch.as_ref())
+                        if let Some((program, launch)) = &mut update
                             && program.replaced(now)
                         {
                             session.update_waits(now);
