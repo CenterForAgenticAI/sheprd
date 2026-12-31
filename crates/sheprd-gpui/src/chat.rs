@@ -101,9 +101,9 @@ pub(crate) use window::space_title::first_prompt_label;
 pub(crate) use auto_convert::Typed;
 // The host map draws its diagram as chat answers do.
 pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
+#[cfg(feature = "diagram")]
 pub(crate) use diagram::Chart;
 pub(crate) use discovery::{endpoint as endpoint_of, holds_chat};
-#[cfg(feature = "diagram")]
 pub(crate) use home::first::FirstRun;
 pub(crate) use text::duration as format_duration;
 pub(crate) use view::autopilot::status as autopilot_status;
