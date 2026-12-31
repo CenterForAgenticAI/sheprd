@@ -22,7 +22,15 @@ pub(super) fn nftables(text: &str, port: u16) -> bool {
         return false;
     }
     let mut drops = false;
-    for chain in text.split("chain ").skip(1) {
+    let mut chains = text.split("chain ");
+    let mut ipv4 = chains.next().and_then(table_sees_ipv4).unwrap_or(true);
+    for chain in chains {
+        // What follows a chain may open the table of the next one.
+        let sees_ipv4 = ipv4;
+        ipv4 = table_sees_ipv4(chain).unwrap_or(ipv4);
+        if !sees_ipv4 {
+            continue;
+        }
         let Some((_, body)) = chain.split_once('{') else {
             continue;
         };
@@ -53,6 +61,15 @@ pub(super) fn nftables(text: &str, port: u16) -> bool {
         }
     }
     drops
+}
+
+/// Whether the last table `text` opens sees IPv4 connections to this
+/// computer; none when it opens no table. One that names no family is `ip`.
+fn table_sees_ipv4(text: &str) -> Option<bool> {
+    let words: Vec<_> = text.split_whitespace().collect();
+    let at = words.iter().rposition(|word| *word == "table")?;
+    let family = words.get(at + 1)?;
+    Some(!["ip6", "arp", "bridge", "netdev"].contains(family))
 }
 
 /// The statements of a chain's `body`, up to the brace that closes it. A set
@@ -87,6 +104,10 @@ fn nftables_admits(text: &str, rule: &[&str], port: u16) -> bool {
         rule.get(at + 1).copied()
     };
     if !["accept", "jump", "goto", "vmap"].into_iter().any(has) {
+        return false;
+    }
+    // The local network is looked at over IPv4 alone.
+    if has("ip6") || after("nfproto") == Some("ipv6") {
         return false;
     }
     // `!= udp` lets in everything else.

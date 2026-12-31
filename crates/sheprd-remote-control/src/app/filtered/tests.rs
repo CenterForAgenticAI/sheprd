@@ -139,6 +139,8 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "meta l4proto { icmp, ipv6-icmp } accept",
         "udp dport 5353 accept",
         "udp dport 7443 accept",
+        "ip6 saddr fe80::/10 accept",
+        "meta nfproto ipv6 tcp dport 7443 accept",
         "tcp dport { 22,\n 80 } accept",
         "tcp dport vmap { 22 : accept, 80 : accept }",
         "ip saddr 192.168.1.0/24 drop",
@@ -169,6 +171,31 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         &file("").replace("hook input", "hook forward"),
         7443
     ));
+}
+
+#[test]
+fn nftables_looks_only_at_tables_that_see_ipv4() {
+    let table = |family: &str, policy: &str| {
+        format!(
+            "table {family} filter {{\n chain input {{\n  type filter hook input priority 0; policy {policy};\n }}\n chain forward {{\n  type filter hook forward priority 0; policy drop;\n }}\n}}\n"
+        )
+    };
+    for family in ["ip", "inet"] {
+        assert!(nftables(&table(family, "drop"), 7443), "{family}");
+    }
+    for family in ["ip6", "arp", "bridge", "netdev"] {
+        assert!(!nftables(&table(family, "drop"), 7443), "{family}");
+        // Each table is judged on its own, in either order.
+        let open = table("ip", "accept") + &table(family, "drop");
+        assert!(!nftables(&open, 7443), "{family}");
+        let blocked = table(family, "drop") + &table("ip", "drop");
+        assert!(nftables(&blocked, 7443), "{family}");
+        let blocked = table("ip", "drop") + &table(family, "accept");
+        assert!(nftables(&blocked, 7443), "{family}");
+    }
+    let flushed = format!("flush table ip6 filter\n{}", table("inet", "drop"));
+    assert!(nftables(&flushed, 7443));
+    assert!(nftables(&table("", "drop"), 7443));
 }
 
 #[test]
