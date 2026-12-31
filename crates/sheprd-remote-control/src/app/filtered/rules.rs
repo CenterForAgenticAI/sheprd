@@ -93,6 +93,14 @@ fn nftables_admits(text: &str, rule: &[&str], port: u16) -> bool {
     if rule.iter().any(|word| word.starts_with('!')) {
         return true;
     }
+    // The same port for UDP lets no TCP in.
+    let other = !has("tcp")
+        && ["icmp", "icmpv6", "ipv6-icmp", "igmp", "udp"]
+            .into_iter()
+            .any(has);
+    if other {
+        return false;
+    }
     if let Some(ports) = after("dport") {
         // A map names its ports, unless it is kept elsewhere.
         let ports = if ports == "vmap" {
@@ -105,11 +113,7 @@ fn nftables_admits(text: &str, rule: &[&str], port: u16) -> bool {
     }
     let loopback = [after("iif"), after("iifname")].contains(&Some("lo"));
     let answers = has("ct") && has("established") && !has("new");
-    let other = !has("tcp")
-        && ["icmp", "icmpv6", "ipv6-icmp", "igmp", "udp"]
-            .into_iter()
-            .any(has);
-    !(loopback || answers || other)
+    !(loopback || answers)
 }
 
 /// Whether an `iptables-save` file drops input by default and nothing in it
@@ -143,13 +147,17 @@ fn iptables_admits(line: &str, port: u16) -> bool {
     if words.contains(&"!") {
         return true;
     }
+    // The same port for UDP lets no TCP in.
+    let other = after(&["-p"]).is_some_and(|protocol| !["tcp", "6", "all"].contains(&protocol));
+    if other {
+        return false;
+    }
     if after(&["--dport", "--dports"]).is_some() {
         return names(line, port);
     }
     let answers = after(&["--ctstate", "--state"])
         .is_some_and(|states| !states.split(',').any(|state| state == "NEW"));
-    let other = after(&["-p"]).is_some_and(|protocol| !["tcp", "6", "all"].contains(&protocol));
-    !(answers || other || after(&["-i"]) == Some("lo"))
+    !(answers || after(&["-i"]) == Some("lo"))
 }
 
 fn uncommented(text: &str) -> String {

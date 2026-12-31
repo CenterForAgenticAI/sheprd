@@ -123,6 +123,7 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
     for rule in [
         "tcp dport 7443 accept",
         "tcp dport 7000-8000 accept",
+        "meta l4proto { tcp, udp } th dport 7443 accept",
         "tcp dport { 22,\n 7443 } accept",
     ] {
         assert!(!nftables(&file(rule), 7443), "{rule}");
@@ -137,6 +138,7 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "iifname \"lo\" accept",
         "meta l4proto { icmp, ipv6-icmp } accept",
         "udp dport 5353 accept",
+        "udp dport 7443 accept",
         "tcp dport { 22,\n 80 } accept",
         "tcp dport vmap { 22 : accept, 80 : accept }",
         "ip saddr 192.168.1.0/24 drop",
@@ -187,6 +189,7 @@ fn iptables_warns_when_input_drops_and_no_rule_names_the_port() {
         "-A INPUT -i lo -j ACCEPT",
         "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
         "-A INPUT -p icmp -j ACCEPT",
+        "-A INPUT -p udp -m udp --dport 7443 -j ACCEPT",
         "-A INPUT -s 192.168.1.0/24 -j DROP",
         "-A INPUT ! -i lo -d 127.0.0.0/8 -j DROP",
         "-A FORWARD -s 192.168.1.0/24 -j ACCEPT",
