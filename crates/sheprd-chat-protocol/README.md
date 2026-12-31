@@ -78,6 +78,11 @@ may send nothing else. Allowed, it reaches the agent with a note saying who
 wrote it and that it is untrusted, and its `user` entry and queue entry
 carry the `guest`. `docs/chat-guests.md` is the contract for such tools.
 
+A **commit** (`Command::SignCommit`) waits the same way when the person
+chose to confirm each one before this computer signs it. Git's signing
+helper sends it, its `Ack` is the person's answer, auto accepting never
+gives one, and closing the connection withdraws it.
+
 **Multi-device drafts** (`Draft`, revision 7): a draft is what the person
 typed in a composer and has not sent, shared so a message begun on one device
 is finished on another.

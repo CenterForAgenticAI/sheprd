@@ -313,6 +313,7 @@ that chat.
 | `teleport status`, `teleport cancel` | Your worktree's automatic move (`queued`, `deciding`, `moving`), or how the last one ended (`moved`, `stayed`); exits 4 when there is none. `cancel` drops one that waits, or stops one under way before its work runs on the other host |
 | `fan-out PROMPT [--agent KIND[:N]]...` | Open the fan-out dialog prefilled; you start it there |
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
+| `chat link [--pane ID \| --thread UUID]` | Print the [chat reference](rich-chat.md#copy-a-chat-link) for a pane, defaulting to the caller’s chat or the focused pane. Use `--thread` to find a single loaded conversation across the window’s hosts without changing focus. JSON includes `reference`, `host`, `pane_id`, `thread_id` and `session_id`. The reference omits the title and uses `chat-thread` when a thread ID is available. Exits 5 for a missing, unverified or ambiguous chat. |
 | `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). In tmux only Claude moves. Waits until the agent has stopped and its session is continuing, at most 90 seconds; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move, such as one whose launch arguments Herdr does not report on WSL. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
 | `chat resume [--pane ID] [--cwd PATH \| --all] [SESSION]` | The earlier Claude, Codex, and Pi sessions on this computer a chat can continue, newest first, read from the traces index: those of the project (its Git repository and every worktree) of `--cwd`, else of the pane `--pane` names, else of the current folder; `--all` lists every project's. Each line shows the session id, agent, branch, message count, age, title, and the chat already running it (`open_in` in `--json`). With SESSION, continue that session in a background chat tab in its own folder, in the workspace of the pane (or your own); a session a chat in any window already runs, or one a chat was just started for, is never started twice: the answer names that chat, or exits 6 while it starts. A chat's composer offers the same as `/resume` (see [Resuming an earlier session](rich-chat.md#resuming-an-earlier-session)). Exits 4 when none are listed, 5 for a session not found, and 8 when the window cannot start a chat on this computer |
 | `chat role [ROLE\|none] [--pane ID]` | List the [roles](rich-chat.md#roles) an agent can act in, marking the chat's own, or switch the chat to one by id or name. Use `none` to end the role or `id:none` to select a role stored in `none.md`. Switching to a role exits 8 while **Agent roles** is off in Settings > Roles, as it is by default. The agent hears of it with its next prompt. A role's model is applied but its permission mode is not: only the person changes that, in the chat. `--json` has `role`, `changed`, and `roles` (`id`, `name`, `builtin`, `edited`). Exits 5 for no chat. |
@@ -1839,21 +1840,31 @@ sheprd signing open
 
 - `status` prints the public half of the [key agents sign commits
   with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
-  computer stands to it. With `--json`, `public` is null when there is no key,
+  computer stands to it, and whether commits are signed at once, wait for the
+  person, or are signed on their phone. With `--json`, `approval` is that choice
+  (`at_once`, `ask` or `phone`), `public` is null when there is no key,
+  `fingerprint` is the key's as GitHub lists it, `devices` are the phones and
+  tablets that sign for this computer, each with a `name`, `public` key and
+  `fingerprint`,
   and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
-  `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  `new`, `old`, `other`, `phone`, `phoneless`, `removed`, `unprotected`, `unreachable` or `waiting`),
   whether the private key is or may be there (`kept`), and its `protection`
-  (`tpm`, `keyring`, `keychain` or null).
+  (`tpm`, `keyring`, `keychain` or null). A computer with `unasked` true has not
+  heard that commits wait, so it still signs without asking. With `approval`
+  `phone`, a computer is `phone` once it asks the person's phone, and `phoneless`
+  while no phone that signs is paired with it, so commits there fail.
 - `create` makes the key when there is none, copies it to the fleet's computers
-  that can protect it, and opens Settings > Vault, where the person adds it to
+  that can protect it, and opens Settings > Commit signing, where the person adds it to
   GitHub. With a key already, it changes nothing, says so and exits 0. Agents
   are told to run it only once the person agreed, and MCP clients cannot.
   It answers once this computer has the key or cannot; chats started here after
   that sign with it. In a terminal on an SSH host, it only opens that page in the
-  Sheprd showing the terminal, and the person makes the key there.
-- `open` opens Settings > Vault, where the person creates, copies, replaces or
-  removes the key, on one computer or all, and adds it to GitHub. No command
-  copies, replaces or removes it for them, and none prints the private key.
+  Sheprd showing the terminal, and the person makes the key there. While the
+  person signs on their phone it makes none, and fails.
+- `open` opens Settings > Commit signing, where the person chooses whether
+  commits wait for them or are signed on their phone, creates, copies, replaces or removes the key, on one
+  computer or all, and adds it to GitHub. No command changes that choice, or
+  copies, replaces or removes the key for them, and none prints the private key.
 
 ### Computer secrets on a headless host
 

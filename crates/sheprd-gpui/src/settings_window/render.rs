@@ -39,6 +39,7 @@ impl Render for SettingsWindow {
                 Section::ServerDeploy => self.render_server_deploy(cx),
                 Section::Fleet => self.render_fleet(cx),
                 Section::Vault => self.render_vault(cx),
+                Section::CommitSigning => self.render_commit_signing(cx),
                 #[cfg(feature = "cloud")]
                 Section::CloudDevices => self.render_cloud_devices(cx),
                 _ => self.render_controls(window, cx),

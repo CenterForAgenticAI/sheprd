@@ -24,6 +24,7 @@ mod web_blocks;
 
 pub use access::Access;
 pub use census::Census;
+pub(crate) use census::Room;
 pub(crate) use guards::Removal;
 pub use guards::{Buffer, Permit, Registration, Session, Slot, Unclaimed, Waiting};
 #[cfg(test)]

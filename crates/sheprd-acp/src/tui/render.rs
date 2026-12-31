@@ -272,21 +272,26 @@ fn draw_permission(frame: &mut Frame<'_>, view: &View, area: Rect) {
         .border_style(Style::default().fg(Color::Magenta));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    // A guest's prompt is shown whole or not sent from here: the room left
+    // A guest's prompt or a commit is shown whole or not allowed from here: the room left
     // above the options decides, and the view checks before allowing it.
     let room = usize::from(inner.height)
         .saturating_sub(permission.options.len())
         .min(title_lines(permission));
     let wrapped = lines::wrap(&permission.title, usize::from(inner.width));
     let whole = wrapped.len() <= room;
-    view.guest_shown
-        .set((permission.guest.is_some() && whole).then_some(permission.id));
+    view.shown_whole
+        .set((permission.waits_for_person() && whole).then_some(permission.id));
     let mut wrapped: Vec<String> = wrapped.into_iter().take(room).collect();
-    if permission.guest.is_some()
+    if permission.waits_for_person()
         && !whole
         && let Some(last) = wrapped.last_mut()
     {
-        "… too long to show here: read and send it from Sheprd".clone_into(last);
+        let hint = if permission.guest.is_some() {
+            "… too long to show here: read and send it from Sheprd"
+        } else {
+            "… too long to show here: read and sign it from Sheprd"
+        };
+        hint.clone_into(last);
     }
     let mut text: Vec<Line<'_>> = wrapped
         .into_iter()
@@ -310,10 +315,10 @@ fn draw_permission(frame: &mut Frame<'_>, view: &View, area: Rect) {
     frame.render_widget(Paragraph::new(text), inner);
 }
 
-/// Title lines a permission request shows: a guest's prompt gets room to
-/// be read whole.
+/// Title lines a permission request shows: a guest's prompt and a
+/// commit get room to be read whole.
 fn title_lines(permission: &sheprd_chat_protocol::Permission) -> usize {
-    if permission.guest.is_some() { 16 } else { 3 }
+    if permission.waits_for_person() { 16 } else { 3 }
 }
 
 #[cfg(test)]

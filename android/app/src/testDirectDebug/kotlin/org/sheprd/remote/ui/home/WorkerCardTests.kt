@@ -59,15 +59,16 @@ class WorkerCardTests {
             WorkerCard(
                 entry, groupRowShape(listOf(entry), 0), arrives = false, offline = true,
                 onSelect = { actions.add("Select") }, onSummarize = { actions.add("Summarize") },
+                onCopyLink = { actions.add("Copy chat link") },
                 onOpenWorkspace = {}, onClick = {}, onManageLabels = {}, onToggleFavorite = {},
                 onToggleRead = {}, onAskClose = {},
             )
         }
         compose.onNodeWithContentDescription("Offline", useUnmergedTree = true).assertIsDisplayed()
-        for (action in listOf("Select", "Summarize")) {
+        for (action in listOf("Select", "Summarize", "Copy chat link")) {
             compose.onNodeWithText("Review").performTouchInput { longClick() }
             compose.onNodeWithText(action).performClick()
         }
-        compose.runOnIdle { assertEquals(listOf("Select", "Summarize"), actions) }
+        compose.runOnIdle { assertEquals(listOf("Select", "Summarize", "Copy chat link"), actions) }
     }
 }

@@ -236,6 +236,15 @@ fn an_auto_accepted_question_does_nothing() {
         permission: permission(1, "Run just ci"),
     };
     assert!(decide(&before, &change).is_none());
+
+    let mut commit = permission(2, "Sign this commit?");
+    commit.options.push(sheprd_chat_protocol::PermissionOption {
+        id: sheprd_chat_protocol::COMMIT_SIGN.to_owned(),
+        kind: sheprd_chat_protocol::PermissionKind::AllowOnce,
+        name: "Sign".to_owned(),
+    });
+    let change = Change::PermissionAsked { permission: commit };
+    assert!(decide(&before, &change).is_some(), "only the person signs");
 }
 
 #[test]

@@ -60,7 +60,7 @@ pub enum WorkOp {
     KeptOpen {},
     /// Open the caller's checkout deletion dialog.
     KeptDelete {},
-    /// Open Settings > Vault at the agents' commit signing key, from a
+    /// Open Settings > Commit signing, from a
     /// terminal on another host ([`remote`]): the person makes or copies the
     /// key there, as it goes to every computer of their fleet.
     SigningOpen {},

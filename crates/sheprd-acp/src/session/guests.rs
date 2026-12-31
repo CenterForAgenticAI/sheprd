@@ -23,6 +23,8 @@ pub(super) struct Guests {
     /// Connections that relayed a guest prompt.
     conns: HashSet<ConnId>,
     waiting: HashMap<PermissionId, Waiting>,
+    /// Commits waiting for the person, who alone answers them too.
+    pub(super) commits: super::commits::Commits,
 }
 
 #[derive(Debug)]
@@ -39,22 +41,25 @@ impl Guests {
         self.conns.contains(&conn)
     }
 
-    /// Whether `permission` is a guest prompt waiting for the person.
+    /// Whether `permission` is a guest prompt or a commit waiting for the
+    /// person, which nothing else may answer.
     pub(super) fn waits(&self, permission: PermissionId) -> bool {
-        self.waiting.contains_key(&permission)
+        self.waiting.contains_key(&permission) || self.commits.contains_key(&permission)
     }
 
     /// Marks `conn` as relaying guests from now on.
     pub(super) fn relays(&mut self, conn: ConnId) {
         self.conns.insert(conn);
     }
-
-    pub(super) fn detached(&mut self, conn: ConnId) {
-        self.conns.remove(&conn);
-    }
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// `conn` closed: a commit it asked about has nobody to sign it.
+    pub(super) fn guest_left(&mut self, conn: ConnId) {
+        self.guests.conns.remove(&conn);
+        self.drop_commits(|asked| asked == conn);
+    }
+
     /// Runs `command` when it is a guest prompt; `None` leaves it to the
     /// person's commands. `Some(None)` means the outcome waits for the
     /// person.
@@ -64,6 +69,9 @@ impl<R: FnMut(Update)> Session<R> {
         id: CommandId,
         command: &Command,
     ) -> Option<Option<Rejection>> {
+        if let Command::SignCommit { ask } = command {
+            return Some(self.ask_commit(conn, id, ask).err());
+        }
         let (text, guest) = relayed(command)?;
         // A resend while it waits: the outcome goes to the newer connection.
         if let Some(waiting) = self
@@ -151,6 +159,9 @@ impl<R: FnMut(Update)> Session<R> {
         permission: PermissionId,
         option: &str,
     ) -> Option<Result<(), Rejection>> {
+        if let Some(answered) = self.answer_commit(permission, option) {
+            return Some(answered);
+        }
         if !self.guests.waits(permission) {
             return None;
         }
@@ -174,6 +185,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// Ends every waiting guest prompt with `rejection`: the chat can no
     /// longer take them.
     pub(super) fn drop_guests(&mut self, rejection: Rejection) {
+        self.drop_commits(|_| true);
         let mut waiting: Vec<_> = self.guests.waiting.drain().collect();
         waiting.sort_by_key(|(permission, _)| *permission);
         for (permission, waiting) in waiting {

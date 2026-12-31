@@ -108,7 +108,7 @@ sealed class AgentScreen {
 
 /** Where a computer's [AgentScreen] of a chat, terminal, or workspace leads in this app. */
 sealed class AgentRoute {
-    data class Chat(val key: PaneKey, val title: String) : AgentRoute()
+    data class Chat(val key: PaneKey, val title: String, val expectedThread: String? = null) : AgentRoute()
     data class Term(val key: PaneKey, val title: String) : AgentRoute()
     data class Workspace(val key: WorkspaceKey) : AgentRoute()
     data class Changes(val key: WorkspaceKey) : AgentRoute()
