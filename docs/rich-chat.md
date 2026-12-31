@@ -1187,11 +1187,31 @@ ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your
 edits); the default **Review agent** and **Security review** shortcuts start a chat
 that reads those files, and Settings > Text Shortcuts lets you open the folder,
-edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
+edit a top-level file, or draft a shortcut for it. Shortcuts sync as one list. Each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
+
+#### Review prompts by language
+
+Keep shared checks in `review.md`. On the computer running the review agent,
+create a `review/` folder beside it and add one Markdown file per language.
+For example, a change to both `Cargo.toml` and a Swift file calls for
+`review/rust.md` and `review/swift.md`. A Swift-only change skips Rust even
+in a Rust workspace. The agent chooses which files to read from the changes
+under review. Missing files are fine. These files stay on that host and
+do not appear as separate shortcuts.
+
+Sheprd preserves existing prompts. To enable this in an older or customized
+`review.md`, add this instruction after gathering the diff.
+
+> Identify languages only from files changed in this review, including build
+> files. For each language, read and apply the matching `review/<language>.md`
+> beside this prompt in Sheprd's prompts folder, never from the worktree. Use
+> lowercase names like `review/rust.md` for Rust or Cargo changes and
+> `review/swift.md` for Swift. Skip missing files and always apply the shared
+> checklist.
 
 #### Shortcuts that run something
 
