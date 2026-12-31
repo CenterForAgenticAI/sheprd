@@ -1,5 +1,5 @@
 use super::{
-    Filter, Found, Watched, named_vpn,
+    Filter, Found, Watched, is_lan, named_vpn,
     rules::{
         Profile, iptables, macos_app_blocked, macos_state, nftables, ufw, windows, windows_decides,
     },
@@ -39,12 +39,43 @@ fn rules_without_a_time_are_dated_when_they_are_seen_to_change() {
 
 #[test]
 fn vpn_interfaces_are_no_local_network() {
-    for name in ["utun4", "tun0", "wg0", "ppp0", "tailscale0"] {
+    for name in [
+        "utun4",
+        "tun0",
+        "wg0",
+        "ppp0",
+        "tailscale0",
+        "OpenVPN TAP-Windows6",
+        "NordLynx",
+        "WireGuard Tunnel",
+    ] {
         assert!(named_vpn(name), "{name}");
     }
-    for name in ["en0", "eth0", "wlan0", "wlp3s0", "enp5s0", "Ethernet"] {
+    for name in [
+        "en0", "eth0", "wlan0", "wlp3s0", "enp5s0", "Ethernet", "Wi-Fi",
+    ] {
         assert!(!named_vpn(name), "{name}");
     }
+}
+
+#[test]
+fn a_point_to_point_interface_is_no_local_network_whatever_its_name() {
+    let interface = |is_p2p| if_addrs::Interface {
+        name: "office".into(),
+        addr: if_addrs::IfAddr::V4(if_addrs::Ifv4Addr {
+            ip: Ipv4Addr::new(10, 8, 0, 1),
+            netmask: Ipv4Addr::new(255, 255, 255, 0),
+            prefixlen: 24,
+            broadcast: None,
+        }),
+        index: None,
+        oper_status: if_addrs::IfOperStatus::Up,
+        is_p2p,
+        #[cfg(windows)]
+        adapter_name: String::new(),
+    };
+    assert!(is_lan(&interface(false)));
+    assert!(!is_lan(&interface(true)));
 }
 
 #[test]
@@ -101,6 +132,7 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "meta l4proto { icmp, ipv6-icmp } accept",
         "udp dport 5353 accept",
         "tcp dport { 22,\n 80 } accept",
+        "tcp dport vmap { 22 : accept, 80 : accept }",
         "ip saddr 192.168.1.0/24 drop",
     ] {
         assert!(nftables(&file(irrelevant), 7443), "{irrelevant}");
@@ -111,6 +143,10 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "iifname \"eth0\" accept",
         "ct state { new, established } accept",
         "tcp dport @open accept",
+        "tcp dport vmap @open",
+        "tcp dport vmap { 22 : accept, 7443 : accept }",
+        "tcp dport != 22 accept",
+        "include \"/etc/nftables.d/*.nft\"",
         "jump lan",
     ] {
         assert!(!nftables(&file(quiet), 7443), "{quiet}");

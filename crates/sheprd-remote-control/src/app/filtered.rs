@@ -128,7 +128,7 @@ fn lan(bind: Bind) -> Option<String> {
                 Bind::All => true,
                 Bind::Address(address) => address.is_unspecified() || address == v4.ip,
             };
-            if !served || !v4.ip.is_private() || !is_lan(&interface.name) {
+            if !served || !v4.ip.is_private() || !is_lan(&interface) {
                 return None;
             }
             subnet(v4.ip, v4.netmask)
@@ -159,7 +159,7 @@ pub(crate) fn local_peer(peer: IpAddr) -> bool {
             };
             // IPv6 has rules of its own, so it proves nothing about IPv4.
             matches!(ip, IpAddr::V4(ip) if ip.is_private())
-                && is_lan(&interface.name)
+                && is_lan(interface)
                 && same_network(peer, ip, mask)
         })
 }
@@ -180,10 +180,10 @@ pub(crate) fn same_network(peer: IpAddr, ip: IpAddr, mask: IpAddr) -> bool {
     }
 }
 
-/// Whether the interface `name` leads to a local network: not to containers
+/// Whether `interface` leads to a local network: not to containers
 /// and VMs, nor into a VPN, which firewalls let through by rules of its own.
-fn is_lan(name: &str) -> bool {
-    !is_bridge(name) && !is_vpn(name)
+fn is_lan(interface: &if_addrs::Interface) -> bool {
+    !interface.is_p2p() && !is_bridge(&interface.name) && !is_vpn(&interface.name)
 }
 
 /// Whether the interface `name` is a VPN's. Linux says what kind each is,
@@ -203,18 +203,24 @@ fn is_vpn(name: &str) -> bool {
 }
 
 fn named_vpn(name: &str) -> bool {
-    [
-        "utun",
-        "tun",
-        "tap",
-        "wg",
-        "ppp",
-        "ipsec",
-        "tailscale",
-        "zt",
-    ]
-    .iter()
-    .any(|prefix| name.starts_with(prefix))
+    let name = name.to_ascii_lowercase();
+    // Windows adapters carry their product's name.
+    let product = ["vpn", "wireguard", "zerotier", "nordlynx", "tap-windows"]
+        .iter()
+        .any(|product| name.contains(product));
+    product
+        || [
+            "utun",
+            "tun",
+            "tap",
+            "wg",
+            "ppp",
+            "ipsec",
+            "tailscale",
+            "zt",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
 
 /// Whether the interface `name` joins only this computer's containers or VMs.

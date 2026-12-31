@@ -17,6 +17,10 @@ pub(super) fn ufw(conf: &str, defaults: &str) -> bool {
 /// the local network reach `port`.
 pub(super) fn nftables(text: &str, port: u16) -> bool {
     let text = uncommented(text);
+    // Another file may let it through, and is not read.
+    if text.lines().any(|line| line.trim().starts_with("include ")) {
+        return false;
+    }
     let mut drops = false;
     for chain in text.split("chain ").skip(1) {
         let Some((_, body)) = chain.split_once('{') else {
@@ -77,11 +81,18 @@ fn nftables_admits(rule: &[&str]) -> bool {
         let at = rule.iter().position(|found| *found == word)?;
         rule.get(at + 1).copied()
     };
-    if !["accept", "jump", "goto"].into_iter().any(has) {
+    if !["accept", "jump", "goto", "vmap"].into_iter().any(has) {
         return false;
     }
     if let Some(ports) = after("dport") {
-        return ports.starts_with(['@', '$']);
+        // A map names its ports, unless it is kept elsewhere.
+        let ports = if ports == "vmap" {
+            after("vmap").unwrap_or_default()
+        } else {
+            ports
+        };
+        // So is a comparison, as in `dport != 22`.
+        return ports.starts_with(['@', '$', '!', '<', '>']);
     }
     let loopback = [after("iif"), after("iifname")].contains(&Some("lo"));
     let answers = has("ct") && has("established") && !has("new");
@@ -134,11 +145,18 @@ fn uncommented(text: &str) -> String {
 fn names(text: &str, port: u16) -> bool {
     text.split("dport").skip(1).any(|rest| {
         let rest = rest.trim_start_matches('s').trim_start();
+        let rest = rest.strip_prefix("vmap").unwrap_or(rest).trim_start();
         let ports = match rest.strip_prefix('{') {
             Some(set) => set.split('}').next(),
             None => rest.split_whitespace().next(),
         };
-        ports.is_some_and(|ports| ports.split(',').any(|ports| covers(ports, port)))
+        ports.is_some_and(|ports| {
+            // A map's entry is `7443 : accept`.
+            ports
+                .split(',')
+                .filter_map(|entry| entry.split(" : ").next())
+                .any(|ports| covers(ports, port))
+        })
     })
 }
 
