@@ -201,7 +201,7 @@ fn generated_linked_worktree_uses_first_prompt_from_attached_transcript(cx: &mut
             .clone()
     });
     assert_eq!(ws.label, "fix space titles");
-    assert!(ws.custom);
+    assert!(ws.named.custom());
 
     // A subsequent poll never renames it again.
     cx.update(|_, cx| {
@@ -261,5 +261,5 @@ fn main_checkout_with_generated_looking_folder_is_never_renamed(cx: &mut TestApp
             .clone()
     });
     assert_eq!(ws.label, "fix-bug-cafe");
-    assert!(!ws.custom);
+    assert!(!ws.named.custom());
 }
