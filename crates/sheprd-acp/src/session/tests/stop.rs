@@ -85,3 +85,88 @@ fn a_prepared_steer_sent_as_the_next_turn_also_carries_the_stop() {
     assert!(blocks[0]["text"].as_str().unwrap().contains("withdrawn"));
     assert_eq!(blocks[1]["text"], "two");
 }
+
+#[test]
+fn a_correction_cannot_steer_into_the_turn_being_stopped() {
+    for interrupt in [false, true] {
+        let mut h = ready();
+        h.session.can_steer = true;
+        let first = prompt(&mut h, 0, "one");
+        h.command(0, Command::Cancel);
+        h.last_request("session/cancel");
+        let id = send(&mut h, "two", None);
+        let command = if interrupt {
+            Command::SendNow { id }
+        } else {
+            Command::SteerIfReady { id }
+        };
+        h.command(0, command);
+        assert_eq!(h.session.handled.back().unwrap().1, None);
+        assert!(h.sent().is_empty(), "no steer or duplicate cancellation");
+        assert!(!h.transcript().queued[0].steered);
+        h.respond(first, json!({"stopReason": "cancelled"}));
+        let next = h.last_request("session/prompt");
+        let blocks = &next["params"]["prompt"];
+        assert!(blocks[0]["text"].as_str().unwrap().contains("withdrawn"));
+        assert_eq!(blocks[1]["text"], "two");
+        assert!(h.transcript().queued.is_empty());
+    }
+}
+
+#[test]
+fn a_stop_follows_the_conversation_across_agent_switches_and_restarts() {
+    use super::harnesses::{choosing, set_agent};
+    use super::threads::{respond_as, sent_prompt, start};
+
+    for restart in [false, true] {
+        let mut h = choosing();
+        let first = prompt(&mut h, 1, "stopped request");
+        h.command(1, Command::Cancel);
+        h.respond(first, json!({"stopReason": "cancelled"}));
+
+        if restart {
+            h.input(Input::AgentExited {
+                code: Some(143),
+                harness: HarnessId(0),
+                stderr: Vec::new(),
+            });
+            h.command(1, Command::Restart);
+        } else {
+            let (flow, _) = set_agent(&mut h, Agent::Codex);
+            assert!(matches!(flow, Flow::Launch { .. }));
+        }
+        let (outbox, open) = start(&mut h, 1, json!({"loadSession": true}));
+        let response = if restart {
+            assert_eq!(open["method"], "session/load");
+            json!({})
+        } else {
+            assert_eq!(open["method"], "session/new");
+            json!({"sessionId": "c1"})
+        };
+        respond_as(&mut h, 1, open["id"].as_i64().unwrap(), response);
+        let (turn, blocks) = sent_prompt(&mut h, &outbox, "correction");
+        assert!(blocks[0].contains("withdrawn"));
+        if !restart {
+            assert!(blocks[1].contains("stopped request"));
+        }
+        assert_eq!(blocks.last().unwrap(), "correction");
+        respond_as(&mut h, 1, turn, json!({"stopReason": "end_turn"}));
+        let (_, next) = sent_prompt(&mut h, &outbox, "again");
+        assert!(!next.join("").contains("withdrawn"));
+    }
+}
+
+#[test]
+fn a_conversation_reset_forgets_a_pending_stop() {
+    let mut h = ready();
+    let first = prompt(&mut h, 0, "one");
+    h.command(0, Command::Cancel);
+    h.respond(first, json!({"stopReason": "cancelled"}));
+    let crate::harness::Out::Session(reset) = crate::harness::reset::reset("s1", None) else {
+        panic!("a reset goes to the session");
+    };
+    h.input(Input::Agent(HarnessId::default(), reset));
+    send(&mut h, "two", None);
+    let next = h.last_request("session/prompt");
+    assert_eq!(next["params"]["prompt"][0]["text"], "two");
+}

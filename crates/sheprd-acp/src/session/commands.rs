@@ -593,7 +593,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
             return;
         };
-        let tell_stop = self.inbox.stop_note && !outgoing.command;
+        let tell_stop = self.stop_note && !outgoing.command;
         if tell_stop {
             outgoing.after_stop();
         }
@@ -641,7 +641,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         if self.request("session/prompt", &request, Pending::Prompt) {
             if tell_stop {
-                self.inbox.stop_note = false;
+                self.stop_note = false;
             }
             // Queueing starts the local record. Only the agent's response
             // can retire the durable copy of an incoming handoff.

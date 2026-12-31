@@ -12,7 +12,7 @@ impl<R: FnMut(Update)> Session<R> {
         let saved = self.save_hold(Some(receipt));
         // Send Now and the watchdog can also interrupt a turn. Only an
         // explicit stop withdraws the request, even if the reply races it.
-        self.inbox.stop_note |= self.turn.is_some();
+        self.stop_note |= self.turn.is_some();
         self.stop_turn()?;
         saved
     }
