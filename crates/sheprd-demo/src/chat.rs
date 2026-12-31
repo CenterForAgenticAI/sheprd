@@ -614,6 +614,7 @@ impl Chat {
         };
         let output = 1_800 + (self.next_entry % 7) * 350;
         self.push(EntryKind::Turn(TurnSummary {
+            model: None,
             patch: None,
             duration_ms: duration,
             ended_ms: Some(ended),

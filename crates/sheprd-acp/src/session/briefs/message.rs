@@ -37,8 +37,7 @@ impl<R: FnMut(Update)> Session<R> {
         // Known before it is sent, which marks it as it shows.
         let sum = self.know_report(&text, message.agent);
         if let Err(rejection) = self.prompt(id, text, Vec::new(), None) {
-            self.briefs.known.retain(|known| known.sum != sum);
-            self.briefs.unsaved.retain(|unsaved| *unsaved != sum);
+            self.forget_report(sum);
             return Err(rejection);
         }
         self.answer_creator(message);

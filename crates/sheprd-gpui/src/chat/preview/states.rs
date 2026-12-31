@@ -75,6 +75,7 @@ pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
         transcript.entries.push(Entry {
             id: EntryId(5),
             kind: EntryKind::Handoff(HandedOver {
+                once: None,
                 from: Some(Agent::Codex),
                 kept: 2,
                 omitted: 0,

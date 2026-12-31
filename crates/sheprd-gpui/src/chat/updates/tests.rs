@@ -28,6 +28,7 @@ fn turn(id: u64, prompt: &str, reply: &str) -> Vec<Entry> {
         Entry {
             id: EntryId(id + 2),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 duration_ms: 1_000,
                 ended_ms: Some(id * 1_000),
                 end: TurnEnd::Done,

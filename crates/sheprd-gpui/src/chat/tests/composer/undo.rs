@@ -98,6 +98,7 @@ fn recalling_each_queued_prompt_is_one_local_edit(cx: &mut TestAppContext) {
     transcript.queued = ["first", "second"]
         .into_iter()
         .map(|text| sheprd_chat_protocol::Queued {
+            once: None,
             edit_token: None,
             guest: None,
             attachments: Vec::new(),

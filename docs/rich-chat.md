@@ -1195,14 +1195,17 @@ reaches all of them. A host without the program is skipped.
 
 #### Shortcuts that run something
 
-A shortcut can act on its own instead of prompting the agent, which takes no
-turn and no tokens. Choose what it does under **When picked** in
+A shortcut can act on its own instead of prompting the chat's agent, which
+then takes no turn. Choose what it does under **When picked** in
 Settings > Text Shortcuts:
 
 - **Start a new chat** opens a background tab beside the chat, in its
   workspace and folder, on whichever host that is. Name an agent and a model,
   or leave them to start one like the chat. They are for that chat alone: the
   agent and model your other new chats start with stay as they were.
+- **Send to chat**, with **Answered by** set to **Another, once**, has another
+  agent or model answer that prompt alone (see
+  [One prompt for another agent](#one-prompt-for-another-agent)).
 - **Run a command** runs one line with `sh` in the chat's folder, like a
   [suggestion that ends in a command](#suggested-next-message), and shows its
   output in the chat.
@@ -1214,6 +1217,7 @@ a phone can write one too. **Send to chat** refuses text that starts that way:
 ```text
 $ just test
 $ sheprd chat new claude --model sonnet --prompt 'Review the code in this worktree'
+$ sheprd chat once --model sonnet --prompt 'Update the changelog'
 ```
 
 A suggestion that names such a shortcut has a terminal icon, and hovering it
@@ -1226,7 +1230,7 @@ you saved in this computer's Settings, or about a starter shortcut as it came.
 One too long for the question has to be opened and saved in Settings, and one
 with hidden characters neither runs nor reaches the agent.
 
-Sheprd starts a plain `sheprd chat new` itself. One with `--pane`,
+Sheprd acts on a plain `sheprd chat new` or `sheprd chat once` itself. One with `--pane`,
 `--new-space`, `--prompt-file`, or anything a shell must read, such as a
 variable or `&&`, runs as a command. Phones, computers with an older Sheprd,
 and, for commands, chats on Windows send the text to the agent. Auto never
@@ -1236,6 +1240,33 @@ The starter **Review agent** and **Security review** shortcuts work this way.
 If yours still have their original wording, which asked the agent to start the
 chat, Sheprd upgrades them and keeps their titles, pins, and use counts. It
 leaves one whose text you changed as it is.
+
+#### One prompt for another agent
+
+A quick job in a chat on a large model can go to a faster one: a shortcut set
+to **Another, once** sends its prompt to the agent and model it names, and the
+chat then goes back to its own. The chat's agent keeps its session, and only
+hears a short account of the result with your next message.
+
+**What it sees** decides most of the cost, as the other model reads all of it
+for the first time:
+
+- **Prompt only**: the prompt alone, for tasks that need no background.
+- **Short handoff** (default): the shortened conversation any agent that takes
+  over a chat gets.
+- **Full conversation**: as much as one prompt carries, about 128,000 tokens.
+  In a long chat this often costs more than not switching.
+
+A line above the prompt names who answers it, and another marks where the chat
+went back. The line under every reply names the model that wrote it, wherever
+the agent says which one it runs. Phones show both lines as notices.
+
+The prompt waits its turn like any other, and its row says who it is for. It
+is held, with the reason, when the agent or model is not available, when the
+chat's agent could not continue its session afterwards, or while that agent
+has work running in the background, which would stop. What the other agent
+leaves running stops when it is done. An agent can do the same in its own chat
+with [`sheprd chat once`](cli.md); that prompt shows as the agent's, not yours.
 
 On iOS and Android, tap **+** to browse Commands, Shortcuts, Skills and,
 in a chat, [Suggestions](#suggested-next-message).

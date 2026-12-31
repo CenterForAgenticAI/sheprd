@@ -127,6 +127,7 @@ fn the_agent_taking_over_gets_the_conversation_with_the_next_prompt_only() {
     assert_eq!(
         harness.handoffs(),
         [HandedOver {
+            once: None,
             from: Some(Agent::Claude),
             kept: 2,
             omitted: 0,
@@ -178,6 +179,7 @@ fn an_agent_switched_back_to_resumes_its_session_and_hears_only_what_followed() 
     assert_eq!(
         harness.handoffs().last(),
         Some(&HandedOver {
+            once: None,
             from: Some(Agent::Codex),
             kept: 2,
             omitted: 0,

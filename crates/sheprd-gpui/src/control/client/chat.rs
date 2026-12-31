@@ -129,6 +129,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
         ChatCommand::Watch(command) => return chat_watch(command),
         ChatCommand::Message { pane, text } => return chat_message(&pane, text),
+        ChatCommand::Once { once, text } => return chat_once(once, text),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     let failover = match &op {
@@ -557,6 +558,27 @@ fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Re
              finishes, fails, is stopped or closed, or waits for the person"
         ),
         &serde_json::json!({ "sent": true, "pane": pane }),
+    )
+}
+
+fn chat_once(
+    once: sheprd_chat_protocol::Once,
+    text: crate::cli::control::BriefSource,
+) -> crate::Result<Output> {
+    let text = crate::control::brief::read(text)?;
+    let own = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    crate::chat::message::send_once(own.as_deref(), once.clone(), text)?;
+    let who = match (&once.model, once.agent) {
+        (Some(model), _) => model.as_str(),
+        (None, Some(agent)) => agent.display_name(),
+        (None, None) => "Another agent",
+    };
+    Output::data(
+        format!(
+            "{who} answers it once this turn ends, and the chat then goes back to you. \
+             End your turn: do not wait or poll"
+        ),
+        &serde_json::json!({ "queued": true, "once": once }),
     )
 }
 

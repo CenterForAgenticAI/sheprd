@@ -376,7 +376,8 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let waking = self.idle.waking.is_some();
-        if !waking {
+        let lent = self.lent();
+        if !waking && !lent {
             self.open_history(&id.0, loaded);
         }
         if loaded && !waking {
@@ -399,8 +400,12 @@ impl<R: FnMut(Update)> Session<R> {
                 self.emit(Change::Commands { commands });
             }
         }
-        (self.report)(Update::Opened(id.0.to_string()));
-        self.keep_opened(id.0.as_ref());
+        if lent {
+            self.keep_entries();
+        } else {
+            (self.report)(Update::Opened(id.0.to_string()));
+            self.keep_opened(id.0.as_ref());
+        }
         let continued = self.continued(loaded);
         self.emit(Change::Session {
             session: Some(sheprd_chat_protocol::SessionInfo {
@@ -433,6 +438,7 @@ impl<R: FnMut(Update)> Session<R> {
             // Restore this pane's choices before draining its wake-up queue.
             self.config.settings = self.idle.waking.take();
         }
+        self.once_settings();
         self.carry_picks(loaded);
         // Only a matching built-in agent can inherit settings. Filter before
         // adding this session's own picks, which custom agents can take too.
@@ -446,7 +452,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.carry_deferred();
         if waking {
             self.idle.waking.clone_from(&self.config.settings);
-        } else {
+        } else if !self.once_expects() {
             self.note_carried();
         }
         // An idle snapshot promises that the first prompt can run with
@@ -513,8 +519,12 @@ impl<R: FnMut(Update)> Session<R> {
         else {
             return;
         };
+        if self.once_handed(handoff.kept, handoff.omitted) {
+            return;
+        }
         let from = self.thread.before();
         let handoff = self.projector.handoff(sheprd_chat_protocol::HandedOver {
+            once: None,
             from,
             kept: handoff.kept,
             omitted: handoff.omitted,
@@ -781,7 +791,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.watchdog.clear();
         // Capture unresolved questions before the normal end-of-turn cleanup.
-        let quota = self.quota_failure(result.as_ref().err());
+        // The limit of an agent that answers once is not the chat's.
+        let quota = (!self.lent())
+            .then(|| self.quota_failure(result.as_ref().err()))
+            .flatten();
         self.resolve_all();
         self.end_agent_text();
         self.projector.close();
@@ -846,6 +859,10 @@ impl<R: FnMut(Update)> Session<R> {
             .map_or_else(now_ms, |turn| turn.started_ms);
         let ended = now_ms();
         let summary = TurnSummary {
+            model: self
+                .answering
+                .take()
+                .or_else(|| self.transcript.model_label()),
             patch,
             duration_ms: ended.saturating_sub(started),
             ended_ms: Some(ended),
@@ -857,6 +874,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.idle.finished(end);
         self.emit(summary);
         if end == TurnEnd::Done
+            && !self.lent()
             && self.config.harness == Some(Agent::Codex)
             && let Some(turn) = codex_turn
             && let Some(through) = self.transcript.last_entry_id()

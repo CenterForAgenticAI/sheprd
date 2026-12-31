@@ -229,6 +229,10 @@ impl SheprdWindow {
                     crate::chat::text::handoff(handoff),
                     cx,
                 );
+                if handoff.once.is_some() {
+                    let line = self.chat_once_line(entry.id.0, handoff, text);
+                    return self.render_chat_entry_row(chat, index, line, cx);
+                }
                 layout_for(self.config.chat.layout).turn(text.into_any_element(), &self.chat_look())
             }
             EntryKind::Thought { text } => self.render_chat_thought(

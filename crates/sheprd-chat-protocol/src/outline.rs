@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Automatic, Entry, EntryId, EntryKind, WorkerMessage, assist::typed};
+use crate::{Automatic, Entry, EntryId, EntryKind, Once, WorkerMessage, assist::typed};
 
 /// The most prompts one outline names: the first, then the newest.
 pub const MAX_OUTLINE_TURNS: usize = 5_000;
@@ -48,6 +48,7 @@ impl OutlineTurn {
                     Automatic::Cpu.header(),
                     Automatic::Move.header(),
                     WorkerMessage::HEADER,
+                    Once::HEADER,
                 ]
                 .iter()
                 .any(|header| header.starts_with(&self.label))
@@ -123,6 +124,7 @@ pub fn turns_with_briefs<'a>(
                     personal: Some(
                         guest.is_none()
                             && !text.starts_with(WorkerMessage::HEADER)
+                            && !text.starts_with(Once::HEADER)
                             && Automatic::of(text).is_none()
                             && !is_brief(entry.id, text),
                     ),

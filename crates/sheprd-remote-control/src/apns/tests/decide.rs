@@ -97,6 +97,7 @@ fn plan(statuses: &[(&str, PlanStatus)]) -> Vec<PlanEntry> {
 
 fn summary(end: TurnEnd) -> EntryKind {
     EntryKind::Turn(TurnSummary {
+        model: None,
         patch: None,
         ended_ms: None,
         duration_ms: 362_000,

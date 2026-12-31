@@ -155,6 +155,7 @@ fn handoff_entry() -> Entry {
     Entry {
         id: sheprd_chat_protocol::EntryId(4),
         kind: EntryKind::Handoff(sheprd_chat_protocol::HandedOver {
+            once: None,
             from: Some(sheprd_chat_protocol::Agent::Claude),
             kept: 3,
             omitted: 0,

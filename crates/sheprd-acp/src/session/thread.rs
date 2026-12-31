@@ -38,6 +38,11 @@ pub(super) struct Thread {
     arrival: Option<uuid::Uuid>,
     /// The agent that held the conversation before the current one.
     before: Option<Agent>,
+    /// The most the next handoff of the whole conversation takes, in bytes,
+    /// when not [`handoff::BUDGET`].
+    budget: Option<usize>,
+    /// The same for one of what a returning agent missed.
+    budget_since: Option<usize>,
     /// The conversation's first prompt, kept for handoffs once the
     /// transcript drops its oldest entries.
     first_prompt: Option<String>,
@@ -262,6 +267,8 @@ impl Thread {
         // Its earlier session is continued or replaced now.
         self.left.remove(&agent);
         self.undelivered = Some(joining);
+        let budget = self.budget.take().unwrap_or(handoff::BUDGET);
+        let budget_since = self.budget_since.take().unwrap_or(handoff::BUDGET);
         let others: Vec<Agent> = self
             .held
             .iter()
@@ -276,7 +283,7 @@ impl Thread {
                     first_guest: self.first_guest.as_ref(),
                 },
                 &others,
-                handoff::BUDGET,
+                budget,
                 handoff::Reading {
                     tool,
                     trimmed: count(trimmed, None),
@@ -294,7 +301,7 @@ impl Thread {
                     &entries[since..],
                     Scope::Since,
                     &others,
-                    handoff::BUDGET,
+                    budget_since,
                     reading,
                 )
             }
@@ -334,6 +341,45 @@ impl Thread {
             }
         }
         None
+    }
+
+    /// The conversation as an agent that answers one prompt takes it over
+    /// from `owner`: handed at most `budget` bytes of it, or nothing.
+    pub(super) fn lend(&self, owner: Agent, budget: Option<usize>) -> Self {
+        let joining = budget.filter(|_| self.started()).map(|_| Joining::Fresh);
+        Self {
+            before: Some(owner),
+            budget,
+            first_prompt: self.first_prompt.clone(),
+            first_guest: self.first_guest.clone(),
+            held: self.held.clone(),
+            joining,
+            resumed_history: self.resumed_history,
+            undelivered: joining,
+            ..Self::default()
+        }
+    }
+
+    /// `theirs`, lent to `by` with [`Self::lend`], is over: the agent that
+    /// lent it hears of what followed in at most `budget` bytes.
+    pub(super) fn take_back(&mut self, theirs: Self, by: Agent, budget: usize) {
+        if self.first_prompt.is_none() {
+            self.first_prompt = theirs.first_prompt;
+            self.first_guest = theirs.first_guest;
+        }
+        // One still to hear of more than that hears it all.
+        if self.undelivered.is_none() {
+            self.budget_since = Some(budget);
+        }
+        if !self.held.contains(&by) {
+            self.held.push(by);
+        }
+    }
+
+    /// Whether a quote this chat was started with still waits to go ahead of
+    /// its first prompt. Nothing could make it again.
+    pub(super) fn holds_quote(&self) -> bool {
+        self.arrival.is_some() || (self.handoff.is_some() && self.undelivered.is_none())
     }
 
     /// The agent that held the conversation before the current one.

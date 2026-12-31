@@ -411,11 +411,17 @@ pub struct HandedOver {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
     pub to: crate::Agent,
+    /// Set around a prompt another agent answered once (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<crate::OnceMark>,
 }
 
 impl HandedOver {
     /// What a client before revision 5 shows instead, as a notice.
     pub fn notice_text(&self) -> String {
+        if let Some(once) = &self.once {
+            return once.text(self.to);
+        }
         let what = if self.resumed {
             "what happened since it last took part"
         } else {
@@ -657,6 +663,9 @@ pub struct Queued {
     #[serde(default, skip_serializing_if = "is_false")]
     pub held: bool,
     pub id: CommandId,
+    /// Who answers it in place of the chat's agent (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<crate::Once>,
     /// Already sent into the running turn, waiting for the agent to take it
     /// at its next step; it can no longer be withdrawn.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -834,6 +843,9 @@ pub struct TurnSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
     pub end: TurnEnd,
+    /// The model that answered, as people know it (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The provider's cumulative unified diff for this turn, when available.
     /// An empty patch means no net changes. Absent on older computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

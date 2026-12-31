@@ -95,6 +95,7 @@ fn handed_over(id: u64, kept: usize) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Handoff(sheprd_chat_protocol::HandedOver {
+            once: None,
             from: Some(sheprd_chat_protocol::Agent::Codex),
             kept,
             omitted: 0,
@@ -151,6 +152,7 @@ fn turn(id: u64, end: sheprd_chat_protocol::TurnEnd) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(sheprd_chat_protocol::TurnSummary {
+            model: None,
             patch: None,
             duration_ms: 2_000,
             ended_ms: None,

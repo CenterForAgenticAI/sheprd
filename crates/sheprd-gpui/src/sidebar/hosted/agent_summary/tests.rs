@@ -472,6 +472,7 @@ fn idle_and_non_acp_fallbacks_are_concise_and_never_duplicate_title_or_status() 
         Entry {
             id: EntryId(3),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 patch: None,
                 duration_ms: 1_200,
                 end: TurnEnd::Done,

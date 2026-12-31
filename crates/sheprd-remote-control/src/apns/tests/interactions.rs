@@ -86,6 +86,7 @@ fn urgent_blocker_populates_live_activity_and_clears_on_newer_entry_or_turn_end(
             entry: Entry {
                 id: EntryId(4),
                 kind: EntryKind::Turn(TurnSummary {
+                    model: None,
                     patch: None,
                     end: TurnEnd::Done,
                     duration_ms: 10_000,

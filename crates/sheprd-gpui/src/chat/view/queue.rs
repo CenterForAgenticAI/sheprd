@@ -2,7 +2,7 @@
 //! in place to all of its message, which for an update Sheprd sent is what
 //! is new first, then the whole text the agent gets.
 
-use super::{Hues, automatic, disclosure::chevron, layout::Sender};
+use super::{Hues, automatic, disclosure::chevron, layout::Sender, once};
 use crate::chat::chats::ChatPane;
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
@@ -199,6 +199,13 @@ impl SheprdWindow {
                     .flex_none()
                     .text_color(rgb(hues.purple))
                     .child(safe_text(&guest.label(), 100))
+            }))
+            .children(queued.once.as_ref().and_then(once::waits_for).map(|who| {
+                div()
+                    .debug_selector(move || format!("chat-queued-once-{index}"))
+                    .flex_none()
+                    .text_color(rgb(theme.subtext()))
+                    .child(who)
             }))
             .children(kind.map(|kind| {
                 let sender = Sender::Sheprd(kind);

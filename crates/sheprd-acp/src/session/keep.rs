@@ -399,7 +399,7 @@ impl<R: FnMut(Update)> Session<R> {
         {
             self.keep_entries();
         }
-        if matches!(change, Change::Options { .. }) {
+        if matches!(change, Change::Options { .. }) && !self.lent() {
             let ran = model(&self.transcript)
                 .map(str::to_owned)
                 .zip(self.transcript.thread.as_mut())

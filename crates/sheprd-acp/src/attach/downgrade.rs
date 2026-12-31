@@ -56,6 +56,9 @@ const ASLEEP: u32 = 20;
 const REPORTS_TO: u32 = 21;
 /// The revision that added roles: `Transcript::roles` and `Change::Roles`.
 const ROLES: u32 = 22;
+/// The revision that added dividers around a prompt another agent answered
+/// once, which an earlier client reads as the chat changing agents.
+const ONCE: u32 = 23;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -127,6 +130,9 @@ impl Downgrade {
                 }
                 if self.revision < THREADS {
                     before_threads(&mut transcript);
+                }
+                if self.revision < ONCE {
+                    transcript.entries.iter_mut().for_each(before_once);
                 }
                 if self.revision < GUESTS {
                     before_guests(&mut transcript);
@@ -205,6 +211,13 @@ impl Downgrade {
                     }
                     change => change,
                 };
+                let change = match change {
+                    Change::Push { mut entry } if self.revision < ONCE => {
+                        before_once(&mut entry);
+                        Change::Push { entry }
+                    }
+                    change => change,
+                };
                 let change = if self.revision < GUESTS {
                     change_before_guests(change)
                 } else {
@@ -270,6 +283,15 @@ fn entry_before_threads(entry: Entry) -> Entry {
             kind: handoff.as_notice(),
         },
         _ => entry,
+    }
+}
+
+/// A divider around a prompt answered once, as the notice it stands for.
+fn before_once(entry: &mut Entry) {
+    if let EntryKind::Handoff(handoff) = &entry.kind
+        && handoff.once.is_some()
+    {
+        entry.kind = handoff.as_notice();
     }
 }
 
