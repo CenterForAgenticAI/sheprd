@@ -136,9 +136,8 @@ impl RailReviewers {
             .and_then(|reviewer| reviewer.id.clone())
             .ok_or(pr_actions::Error::Target)?;
         let action = Action::RequestReview(id);
-        crate::day_journal::pull_action(&action, &target.url);
         self.actions.track(Some(target));
-        self.actions.start(action, &[], token)?;
+        crate::day_journal::start_pull_action(&mut self.actions, action, &[], token)?;
         self.asking = Some((key, login.to_owned()));
         Ok(())
     }

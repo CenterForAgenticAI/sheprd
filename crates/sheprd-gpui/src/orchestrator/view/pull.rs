@@ -166,8 +166,7 @@ impl OrchestratorView {
             return;
         };
         let methods = pr.merge_methods.clone();
-        crate::day_journal::pull_action(&action, &expected.url);
-        let _ = self.pr.start(action, &methods, token);
+        let _ = crate::day_journal::start_pull_action(&mut self.pr, action, &methods, token);
         cx.notify();
     }
 

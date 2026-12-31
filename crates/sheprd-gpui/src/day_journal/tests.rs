@@ -2,7 +2,7 @@
 
 use super::*;
 use sheprd_commands::Command;
-use sheprd_github::pr_actions::Action;
+use sheprd_github::pr_actions::Target;
 
 mod chat;
 mod window;
@@ -83,12 +83,22 @@ fn only_changes_are_written() {
 }
 
 #[test]
-fn file_locks_and_comment_text_stay_out() {
+fn file_locks_comment_text_and_refused_actions_stay_out() {
     start();
     take();
     app_event(EventKind::Lock, "src/secret.rs", Some("held"));
     app_event(EventKind::TabOpened, "4", Some("w1"));
-    pull_action(&Action::Comment("private words".into()), "https://x/1");
+    let pr = pull_request::green_fixture().unwrap();
+    let mut actions = Actions::default();
+    actions.track(Some(Target::try_from(&pr).unwrap()));
+    let mut comment = || {
+        let token = ServerToken::github(std::sync::Arc::new("fixture-token".into()));
+        let action = Action::Comment("private words".into());
+        start_pull_action(&mut actions, action, &[], token)
+    };
+    comment().unwrap();
+    // One runs already, so this one is refused and was never asked for.
+    comment().unwrap_err();
     let events = take();
     assert_eq!(kinds(&events), ["app", "pull_action"]);
     assert!(!format!("{events:?}").contains("private words"));

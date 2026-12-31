@@ -193,8 +193,12 @@ impl RailMerge {
         }
         self.actions.track(Some(target));
         self.url = Some(url.to_owned());
-        crate::day_journal::pull_action(&action, url);
-        Ok(self.actions.start(action, allowed, token)?)
+        Ok(crate::day_journal::start_pull_action(
+            &mut self.actions,
+            action,
+            allowed,
+            token,
+        )?)
     }
 
     /// Arms the `armed` button for `head` until [`CONFIRM_FOR`] from `now`.

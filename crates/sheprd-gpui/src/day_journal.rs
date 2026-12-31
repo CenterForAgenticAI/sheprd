@@ -17,6 +17,11 @@ use chrono::NaiveDate;
 use gpui::{App, Global, Task};
 use look::Look;
 use sheprd_chat_protocol::{Command as ChatCommand, CommandId};
+use sheprd_github::{
+    ServerToken,
+    pr_actions::{Action, Actions},
+    pull_request::MergeMethod,
+};
 use sheprd_traces::day::{self, Change, Entry, Event, Place, Pull, Scroll, Settings, View};
 use std::{
     cell::RefCell,
@@ -169,14 +174,25 @@ pub(crate) fn app_event(kind: EventKind, subject: &str, detail: Option<&str>) {
     });
 }
 
-/// The person asked GitHub for `action` on the pull request at `url`.
-pub(crate) fn pull_action(action: &sheprd_github::pr_actions::Action, url: &str) {
-    with(|recorder| {
-        recorder.push(Event::PullAction {
-            action: look::pull_action(action).to_owned(),
-            url: url.to_owned(),
+/// Starts `action` on the pull request `actions` follows, for the person,
+/// recording it unless it was refused.
+pub(crate) fn start_pull_action(
+    actions: &mut Actions,
+    action: Action,
+    allowed: &[MergeMethod],
+    token: ServerToken,
+) -> sheprd_github::Result<()> {
+    let name = look::pull_action(&action);
+    actions.start(action, allowed, token)?;
+    if let Some(target) = actions.target() {
+        with(|recorder| {
+            recorder.push(Event::PullAction {
+                action: name.to_owned(),
+                url: target.url.clone(),
+            });
         });
-    });
+    }
+    Ok(())
 }
 
 /// Sends `command` to `chat` for the person, recording it once it went out.

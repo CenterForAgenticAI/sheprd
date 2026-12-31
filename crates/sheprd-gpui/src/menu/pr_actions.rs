@@ -39,13 +39,6 @@ impl SheprdWindow {
         changed
     }
 
-    /// Notes in the day journal that the person confirmed `action`.
-    pub(super) fn record_pr_action(&self, action: &Action) {
-        if let Some(target) = self.pr_actions.target() {
-            crate::day_journal::pull_action(action, &target.url);
-        }
-    }
-
     /// The token that reads the followed pull request's repository.
     pub(crate) fn pr_token(&self) -> Option<crate::github::ServerToken> {
         let tokens = self.pr_tokens()?;
@@ -104,8 +97,7 @@ impl SheprdWindow {
             .ok_or(sheprd_github::Error::Authentication)
             .and_then(|token| {
                 let action = Action::Comment(body);
-                self.record_pr_action(&action);
-                self.pr_actions.start(action, &[], token)
+                crate::day_journal::start_pull_action(&mut self.pr_actions, action, &[], token)
             });
         match result {
             Ok(()) => {
@@ -142,8 +134,12 @@ impl SheprdWindow {
                 .pr_token()
                 .ok_or(sheprd_github::Error::Authentication)?;
             let action = Action::Merge(method);
-            self.record_pr_action(&action);
-            Ok(self.pr_actions.start(action, &allowed, token)?)
+            Ok(crate::day_journal::start_pull_action(
+                &mut self.pr_actions,
+                action,
+                &allowed,
+                token,
+            )?)
         })();
         match result {
             Ok(()) => {
