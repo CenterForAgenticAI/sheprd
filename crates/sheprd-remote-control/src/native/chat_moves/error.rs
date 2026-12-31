@@ -22,6 +22,8 @@ pub(super) enum Error {
         "Check the available disk space. Each checkout must fit within 2 GB and 100,000 files."
     )]
     Checkout,
+    #[error("Check the retained chat fork {0} before retrying.")]
+    ForkRetained(String),
     #[error(
         "Check the repository, branch and destination Git access. No credentials are forwarded."
     )]

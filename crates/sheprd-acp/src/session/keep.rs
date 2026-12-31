@@ -38,6 +38,10 @@ pub(crate) struct Start {
 }
 
 impl Start {
+    pub(crate) fn fresh(&self) -> bool {
+        self.record.is_none() && self.last.is_none()
+    }
+
     /// Reads what thread `id` in `dir` keeps: nothing for a thread not kept
     /// yet. Anything kept that cannot be read is an error, so a thread is
     /// never written over with less than it held.

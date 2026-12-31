@@ -621,11 +621,10 @@ impl<R: FnMut(Update)> Session<R> {
             thread.parent = launch.parent;
         }
         if let Some(text) = launch.draft {
+            let editor = sheprd_chat_protocol::EditorId::random();
+            self.thread.launch_editor = Some(editor);
             self.emit(Change::Draft {
-                draft: Draft {
-                    text,
-                    editor: sheprd_chat_protocol::EditorId::random(),
-                },
+                draft: Draft { text, editor },
             });
         }
         if launch.quote.is_empty() {

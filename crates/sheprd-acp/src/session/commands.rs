@@ -1,11 +1,12 @@
 //! What clients ask for.
 
+mod draft;
 mod queue;
 
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
-    Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
-    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn,
+    Attachment, Author, Change, Command, CommandId, MAX_ATTACHMENTS, MAX_PROMPT_SIZE, OptionValue,
+    Origin, PermissionId, Queued, Rejection, Status, Turn,
 };
 
 use crate::project::STOP_METHOD;
@@ -161,11 +162,15 @@ impl<R: FnMut(Update)> Session<R> {
                 } else {
                     // Never clear a newer draft (including identical words
                     // typed by another client) on delayed delivery.
-                    let clear = draft_editor.filter(|editor| {
+                    let clear = draft_editor.and_then(|editor| {
                         self.transcript
                             .draft
                             .as_ref()
-                            .is_some_and(|draft| draft.editor == *editor && draft.text == text)
+                            .filter(|draft| {
+                                (draft.editor == editor && draft.text == text)
+                                    || Some(draft.editor) == self.thread.launch_editor
+                            })
+                            .map(|draft| draft.editor)
                     });
                     let result = self.prompt(id, text, attachments, Some(origin));
                     if result.is_ok()
@@ -189,7 +194,16 @@ impl<R: FnMut(Update)> Session<R> {
                 {
                     Ok(())
                 } else {
-                    self.prompt(id, text, attachments, origin)
+                    let terminal = origin.as_ref().is_some_and(|o| {
+                        o.device == sheprd_chat_protocol::Device::Terminal
+                            && o.guest.is_none()
+                            && !o.automated
+                    });
+                    let result = self.prompt(id, text, attachments, origin);
+                    if terminal && result.is_ok() {
+                        self.retire_launch_draft();
+                    }
+                    result
                 }
             }
             Command::Cancel => self.cancel(id),
@@ -440,14 +454,7 @@ impl<R: FnMut(Update)> Session<R> {
                 )
             })
             .collect();
-        let mut shown = text.to_owned();
-        for attachment in attachments {
-            if !shown.is_empty() {
-                shown.push('\n');
-            }
-            shown.push_str(sheprd_chat_protocol::ATTACHED);
-            shown.push_str(attachment.name());
-        }
+        let (shown, files) = draft::shown_prompt(text, attachments);
         let mut blocks = Vec::with_capacity(prepared.len() + 3);
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
@@ -548,7 +555,7 @@ impl<R: FnMut(Update)> Session<R> {
         Some(Outgoing {
             automated,
             blocks,
-            files: attachments.len(),
+            files,
             role: self.prompt_role(command || guest.is_some()),
             guest,
             handoff,
@@ -902,26 +909,6 @@ impl<R: FnMut(Update)> Session<R> {
         );
         if !self.request("session/set_config_option", &request, Pending::SetOption) {
             return Err(Rejection::AgentUnavailable);
-        }
-        Ok(())
-    }
-
-    /// Keeps a composer's unsent text for every client to show.
-    fn set_draft(
-        &mut self,
-        text: String,
-        editor: sheprd_chat_protocol::EditorId,
-    ) -> Result<(), Rejection> {
-        if !Draft::fits(&text) {
-            return Err(Rejection::PromptTooLong);
-        }
-        // Typing announces a prompt: the agent starts while it is written.
-        if !text.trim().is_empty() {
-            self.wake();
-        }
-        let draft = Draft { text, editor };
-        if self.transcript.draft.as_ref() != Some(&draft) {
-            self.emit(Change::Draft { draft });
         }
         Ok(())
     }

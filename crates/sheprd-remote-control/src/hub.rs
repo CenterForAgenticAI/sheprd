@@ -42,7 +42,7 @@ pub(crate) use new_workspace::NewWorkspace;
 pub(crate) use observed::observable;
 pub(crate) use row_summary::RowSummary;
 pub(crate) use sessions::{split_id as split_workspace_id, wsl_distribution};
-pub(crate) use sheprd::is_workspace as is_sheprd_workspace;
+pub(crate) use sheprd::{is_workspace as is_sheprd_workspace, parse_chat_pane as daemon_thread};
 
 use serde_json::{Value, json};
 use sheprd_chat_protocol::{Agent, Command, EndpointId, PI_PROGRAM_ENV, PiProgram, Rejection};

@@ -830,6 +830,10 @@ pub(crate) enum ApiError {
     Fleet(#[from] crate::fleet::Error),
     #[error("that is not a folder you can start a workspace in")]
     Folder,
+    #[error(
+        "Fork unconfirmed. Check the new tab and run git worktree list to locate {0} before retrying."
+    )]
+    ForkRetained(String),
     #[error(transparent)]
     GitHub(#[from] crate::native::github::Error),
     #[error(transparent)]
@@ -904,6 +908,7 @@ impl IntoResponse for ApiError {
             Self::UsageActivity(error) => error.status(),
             Self::UsageCard(error) => error.status(),
             Self::UsageYou(error) => error.status(),
+            Self::ForkRetained(_) => StatusCode::CONFLICT,
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {

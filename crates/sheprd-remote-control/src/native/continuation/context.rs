@@ -117,10 +117,9 @@ pub(super) fn prefix(
                         "Guest conversations cannot be transferred.",
                     ));
                 }
-                let mut body = text.trim_end();
-                for _ in 0..*files {
-                    body = body.rsplit_once('\n').map_or("", |(rest, _)| rest);
-                }
+                let body = thread::continuation::prompt_body(text, *files).ok_or(
+                    ApiError::Invalid("Cannot separate earlier attachment labels."),
+                )?;
                 // A steer belongs to the active prompt, not a new turn.
                 out.prompt.get_or_insert(entry.id);
                 out.add(false, body, &redact);
@@ -150,6 +149,23 @@ pub(super) fn load(
         return Err(ApiError::Invalid(
             "Earlier messages are missing. Choose a different conversation.",
         ));
+    }
+    if let Boundary::BeforePrompt = boundary {
+        let record = thread::Record::read(&thread::record_path(&dir, &id))
+            .map_err(|_| ApiError::NotFound)?;
+        let pos = file
+            .entries
+            .binary_search_by_key(&through, |entry| entry.id)
+            .map_err(|_| ApiError::NotFound)?;
+        if record.thread.id != id
+            || record
+                .thread
+                .saved_prompt(&dir, &file.entries[pos])
+                .map_err(|_| ApiError::Invalid("Could not verify prompt authorship."))?
+                .is_none()
+        {
+            return Err(ApiError::Invalid("Select one of your own prompts."));
+        }
     }
     prefix(&file.entries, through, boundary)
 }

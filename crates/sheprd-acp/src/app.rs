@@ -500,6 +500,14 @@ pub(crate) fn run_owned(
                 }
             }
         });
+    if options.continuation.is_some() {
+        anyhow::ensure!(
+            thread
+                .as_ref()
+                .is_some_and(crate::session::ThreadStart::fresh),
+            "continuation requires a fresh destination thread"
+        );
+    }
     if options.thread.is_some() && thread.is_none() {
         anyhow::bail!("The continued conversation cannot acquire its private thread lock");
     }

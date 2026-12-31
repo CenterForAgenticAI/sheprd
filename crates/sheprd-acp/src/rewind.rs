@@ -60,7 +60,12 @@ pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Parsed, 
 
 /// Produce a fresh, reviewable continuation strictly before the prompt.
 /// This never initiates a turn or changes the source.
-fn before(contents: &Contents, record: &Record, command: &Command) -> anyhow::Result<Launch> {
+fn before(
+    dir: &Path,
+    contents: &Contents,
+    record: &Record,
+    command: &Command,
+) -> anyhow::Result<Launch> {
     let prompt = command.prompt;
     let index = contents
         .entries
@@ -78,8 +83,9 @@ fn before(contents: &Contents, record: &Record, command: &Command) -> anyhow::Re
     let agent = record.thread.agent_at(prompt).context("missing provider")?;
     let draft = if command.edit {
         Some(
-            selected
-                .editable_prompt()
+            record
+                .thread
+                .saved_prompt(dir, &contents.entries[index])?
                 .context("select an editable prompt")?
                 .to_owned(),
         )
@@ -152,6 +158,7 @@ pub(crate) fn edit(
     );
     let contents = Contents::read(&thread::transcript_path(dir, &thread))?;
     before(
+        dir,
         &contents,
         &record,
         &Command {
@@ -181,7 +188,7 @@ fn source(dir: &Path, cwd: &Path, command: &Command) -> anyhow::Result<(thread::
         "review pending or uncertain prompts first"
     );
     let contents = Contents::read(&thread::transcript_path(dir, &id))?;
-    Ok((lock, before(&contents, &record, command)?))
+    Ok((lock, before(dir, &contents, &record, command)?))
 }
 
 fn checkout_idle(cwd: &Path) -> anyhow::Result<()> {

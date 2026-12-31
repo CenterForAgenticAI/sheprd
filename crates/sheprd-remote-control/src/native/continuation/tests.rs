@@ -132,20 +132,20 @@ fn continuation_native_fork_requires_the_current_idle_session() {
     thread.opened(&session);
     thread.codex_points.push(point);
     assert_eq!(
-        provider_point(&thread, Status::Idle, &session, point.through),
+        provider_point(&thread, &Status::Idle, &session, point.through),
         Some(point)
     );
     assert_eq!(
-        provider_point(&thread, Status::Working, &session, point.through),
+        provider_point(&thread, &Status::Working, &session, point.through),
         None
     );
     assert_eq!(
-        provider_point(&thread, Status::Idle, &session, EntryId(8)),
+        provider_point(&thread, &Status::Idle, &session, EntryId(8)),
         None
     );
     thread.switch(Agent::Claude, Some(EntryId(10)));
     assert_eq!(
-        provider_point(&thread, Status::Idle, &session, point.through),
+        provider_point(&thread, &Status::Idle, &session, point.through),
         None
     );
 }
@@ -230,7 +230,11 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         }),
         workspace: "w".into(),
         folder: "/w".into(),
-        source: Some("p".into()),
+        source: Some(LiveSource {
+            pane: "p".into(),
+            cwd: "/w".into(),
+            root: "/w".into(),
+        }),
         parent: Some(Parent {
             thread: parent,
             through: EntryId(4),
@@ -313,5 +317,82 @@ fn editing_stops_before_the_exact_prompt_even_inside_a_turn() -> anyhow::Result<
         Some(sheprd_chat_protocol::Guest::new("Guest", "chat")),
     );
     assert!(context::prefix(&[guest], EntryId(1), BeforePrompt).is_err());
+    Ok(())
+}
+
+#[test]
+fn live_chat_keeps_its_own_directory_inside_the_workspace() -> anyhow::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path().canonicalize()?;
+    let nested = root.join("nested");
+    std::fs::create_dir(&nested)?;
+    for cwd in [&root, &nested] {
+        let source = LiveSource::bind("p".into(), &root, cwd.clone())?;
+        assert_eq!(&source.cwd, cwd);
+        assert_eq!(source.root, root);
+    }
+    let other = tempfile::tempdir()?;
+    assert!(LiveSource::bind("p".into(), other.path(), nested).is_err());
+    Ok(())
+}
+
+#[test]
+fn preview_and_completion_use_private_thread_ids_across_backends() -> anyhow::Result<()> {
+    use sheprd_chat_protocol::{SessionInfo, Transcript, thread::Thread};
+
+    let snapshot = |thread, session: &str| Transcript {
+        thread: Some(thread),
+        session: Some(SessionInfo {
+            id: session.to_owned(),
+            restored_entries: [(EntryId(31), EntryId(143))].into(),
+            can_steer: false,
+            title: None,
+            cwd: None,
+            continued: None,
+        }),
+        status: Status::Idle,
+        ..Transcript::new("Codex")
+    };
+    let source = Chat::dummy_for_test("core:original");
+    let id = ThreadId::random();
+    source.receive_test_snapshot(snapshot(Thread::new(id, Agent::Codex), "original"));
+    assert!(source.view().transcript.thread.is_none());
+    assert!(selection(&source, "stale", EntryId(143), BeforePrompt).is_err());
+    let selected = selection(&source, "original", EntryId(143), BeforePrompt)?;
+    assert_eq!(
+        selected.parent,
+        Parent {
+            thread: id,
+            through: EntryId(31)
+        }
+    );
+    assert_eq!(selected.original, Agent::Codex);
+
+    let ticket = ThreadId::random();
+    let expected = Continuation::New(ticket);
+    let daemon = ThreadId::random();
+    for (pane, destination) in [
+        ("core:new".to_owned(), ticket),
+        (format!("sheprd:chat:{daemon}"), daemon),
+    ] {
+        let child = Chat::dummy_for_test(&pane);
+        let mut thread = Thread::new(destination, Agent::Codex);
+        thread.parent = Some(selected.parent.clone());
+        child.receive_test_snapshot(snapshot(thread, "child"));
+        assert!(child.view().transcript.thread.is_none());
+        assert!(destination_matches(
+            &child,
+            &pane,
+            &expected,
+            Some(&selected.parent)
+        ));
+        assert!(!destination_matches(&child, &pane, &expected, None));
+        assert!(!destination_matches(
+            &child,
+            &format!("sheprd:chat:{id}"),
+            &expected,
+            Some(&selected.parent)
+        ));
+    }
     Ok(())
 }

@@ -10,6 +10,18 @@ final class PathRoutesTests: XCTestCase {
     private let workspace = Route.workspace(WorkspaceKey(device: DemoData.studio.device, workspace: "w1"))
     private let chat = Route.chat(PaneKey(device: DemoData.studio.device, pane: "p1"), title: "Claude")
 
+    func testContinuationParentUsesSavedEntryAfterReplay() throws {
+        let parent = ContinuationReply.Relation(pane: "p1", title: "Chat", through: 31, parent: true)
+        let target = try XCTUnwrap(parent.jump)
+        let child = ContinuationReply.Relation(pane: "p2", title: "Chat", through: 31, parent: false)
+        XCTAssertNil(child.jump)
+        var transcript = Transcript(agent: "Claude")
+        XCTAssertEqual(target.resolve(in: transcript), 31)
+        let json = #"{"id":"s","restored_entries":{"31":143}}"#
+        transcript.session = try JSONDecoder().decode(SessionInfo.self, from: Data(json.utf8))
+        XCTAssertEqual(target.resolve(in: transcript), 143)
+    }
+
     func testLateContinuationCannotNavigateAfterDismissalOrReplaceANewerSheet() {
         let old = ConversationDestination()
         var current: ConversationDestination?

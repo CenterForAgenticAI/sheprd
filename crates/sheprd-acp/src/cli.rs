@@ -638,7 +638,9 @@ fn choosable(mut options: Options) -> Result<Parsed, Error> {
     if (options.continuation.is_some() || options.edit_prompt.is_some())
         && (options.load.is_some()
             || (options.continuation.is_some() && options.edit_prompt.is_some())
-            || options.thread.is_some()
+            // A daemon worker has a fresh, durably claimed destination ID.
+            // The continuation ID names only the one-use launch file.
+            || (options.thread.is_some() && !(options.headless && options.continuation.is_some()))
             || options.brief_file.is_some()
             || options.find_file.is_some()
             || options.adapter

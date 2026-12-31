@@ -29,6 +29,16 @@ fn a_resumed_chat_opens_in_its_folder_and_types_resume(cx: &mut gpui::TestAppCon
         view.update(cx, |view, cx| {
             super::start::local_window(view, &peer, cx);
             assert!(view.can_resume_chat());
+            let edit = Resume::prompt(
+                sheprd_chat_protocol::thread::ThreadId::random(),
+                sheprd_chat_protocol::EntryId(1),
+                "/repo".into(),
+            );
+            assert!(matches!(
+                view.start_resumed_chat(Agent::Claude, None, edit, true, cx),
+                Err(start::Error::EditUnsupported)
+            ));
+            assert!(!view.chat_starting());
             view.start_resumed_chat(Agent::Claude, None, resume(), true, cx)
                 .unwrap();
             // Only that one start continues the session.

@@ -19,6 +19,22 @@ pub struct Parent {
     pub through: EntryId,
 }
 
+/// A legacy clipped or multiline label has no reliable text boundary.
+/// Reject it rather than copying a filename into another conversation.
+pub fn prompt_body(mut text: &str, files: usize) -> Option<&str> {
+    for _ in 0..files {
+        let (before, line) = text.rsplit_once('\n').unwrap_or(("", text));
+        line.strip_prefix(crate::ATTACHED)?;
+        text = before;
+    }
+    // A legacy filename may itself contain a newline followed by the
+    // label marker. In that case the first label is still in the body.
+    if files != 0 && text.lines().any(|line| line.starts_with(crate::ATTACHED)) {
+        return None;
+    }
+    Some(text)
+}
+
 impl crate::EntryKind {
     /// Only the person's own typed text can seed a new composer. Attachment
     /// labels and private notes belong to the original turn.
@@ -32,7 +48,7 @@ impl crate::EntryKind {
         else {
             return None;
         };
-        let body = crate::assist::typed(text, *files);
+        let body = prompt_body(text, *files)?;
         (crate::Draft::fits(body)
             && crate::Automatic::of(body).is_none()
             && !body.starts_with(crate::WorkerMessage::HEADER))
@@ -53,11 +69,38 @@ impl crate::SessionInfo {
 impl super::Thread {
     /// The provider that held this saved entry, even after an agent switch.
     pub fn agent_at(&self, entry: EntryId) -> Option<Agent> {
+        self.segment_at(entry).map(|s| s.agent)
+    }
+
+    fn segment_at(&self, entry: EntryId) -> Option<&super::Segment> {
         self.segments
             .iter()
             .rev()
             .find(|s| s.after.is_none_or(|after| after < entry))
-            .map(|s| s.agent)
+    }
+
+    /// Brief markers live outside paged transcript entries. Check the
+    /// provider that owned the saved prompt, even after an agent switch.
+    pub fn saved_prompt<'a>(
+        &self,
+        dir: &Path,
+        entry: &'a crate::Entry,
+    ) -> Result<Option<&'a str>, Error> {
+        let Some(body) = entry.kind.editable_prompt() else {
+            return Ok(None);
+        };
+        let Some(segment) = self.segment_at(entry.id) else {
+            return Ok(None);
+        };
+        if let Some(session) = &segment.session {
+            use crate::brief::saved;
+            let known = saved::read(&dir.with_file_name("briefs"), session)?;
+            let sum = saved::checksum(body);
+            if known.briefs.iter().any(|b| b.sum == sum) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(body))
     }
 }
 
@@ -129,6 +172,16 @@ impl Launch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_complete_attachment_labels_can_be_removed() {
+        assert_eq!(prompt_body("typed\n📎 a\n📎 b", 2), Some("typed"));
+        assert_eq!(prompt_body("📎 a", 1), Some(""));
+        assert_eq!(prompt_body("typed\n📎 secret\nname", 1), None);
+        assert_eq!(prompt_body("typed\n📎 partial\n… (truncated)", 1), None);
+        assert_eq!(prompt_body("typed\n📎 secret\n📎 forged", 1), None);
+        assert_eq!(prompt_body("typed", usize::MAX), None);
+    }
+
     #[test]
     fn launch_is_consumed_once() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;

@@ -27,6 +27,7 @@ struct ContinuationReply: Decodable, Sendable {
         let through: EntryId
         let parent: Bool
         var id: String { pane }
+        var jump: ChatJumps.Target? { parent ? .saved(through) : nil }
     }
     let ticket, text, latest, agent, folder, state, error, pane: String?
     let agents: [String]?
@@ -64,7 +65,7 @@ struct ChatContinuations: View {
     let workspace: WorkspaceKey
     var pane: String?
     var selection = ConversationDestination()
-    let open: (PaneKey, String, EntryId?) -> Void
+    let open: (PaneKey, String, ChatJumps.Target?) -> Void
     @State private var query = ""
     @State private var rows: [ContinuationReply.Previous] = []
     @State private var sourceUnavailable = false
@@ -138,7 +139,7 @@ struct ChatContinuations: View {
             Section("Related chats") {
                 ForEach(links) { link in
                     Button {
-                        open(PaneKey(device: workspace.device, pane: link.pane), link.title, link.parent ? link.through : nil)
+                        open(PaneKey(device: workspace.device, pane: link.pane), link.title, link.jump)
                     } label: {
                         Label((link.parent ? "From " : "Fork · ") + link.title, systemImage: "arrow.triangle.branch")
                     }
@@ -354,9 +355,9 @@ struct ConversationSheets: ViewModifier {
         }) { request in
             if let workspace {
                 ChatContinuations(workspace: WorkspaceKey(device: key.device, workspace: workspace),
-                                  pane: key.pane, selection: request) { target, title, through in
+                                  pane: key.pane, selection: request) { target, title, jump in
                     guard request.finish(ifPresented: &selection) else { return }
-                    if let through { jumps?.request(.display(through), in: target) }
+                    if let jump { jumps?.request(jump, in: target) }
                     if target != key { route = .chat(target, title: title) }
                 }
             } else {

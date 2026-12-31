@@ -29,6 +29,7 @@ error-chat-version = the chat program speaks protocol version { $version }
 # $agent is an agent's name, such as Claude Code.
 error-chat-start-agent-missing = { $agent } is not installed on this host
 error-chat-start-brief-host = the brief is not on the chat's host
+error-chat-start-edit-unsupported = Update sheprd-acp on this computer to edit a sent prompt
 error-chat-start-find-unsupported = this computer's sheprd-acp cannot look for a search; update Sheprd
 error-chat-start-brief-unsupported = this computer's sheprd-acp predates briefs; update Sheprd to start a chat with one
 error-chat-start-resume-remote = a session can only be resumed on this machine

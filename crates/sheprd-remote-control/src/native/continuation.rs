@@ -6,10 +6,10 @@ mod history;
 #[cfg(test)]
 mod tests;
 
-use super::chat_moves::workspace::{self, Files, ForkWorkspace, GitWorkspace};
+use super::chat_moves::workspace::{self, Files, GitWorkspace};
 use crate::{
     control::DeviceId,
-    hub::Continuation,
+    hub::{Chat, Continuation},
     web::{ApiError, Device, Shared},
 };
 use axum::{Json, extract::State};
@@ -130,6 +130,12 @@ impl Mode {
     }
 }
 
+struct LiveSource {
+    pane: String,
+    root: PathBuf,
+    cwd: PathBuf,
+}
+
 struct Plan {
     baseline: Option<String>,
     checkout: Option<sheprd_vcs::git::claim::Resolved>,
@@ -137,7 +143,7 @@ struct Plan {
     workspace: String,
     folder: PathBuf,
     parent: Option<Parent>,
-    source: Option<String>,
+    source: Option<LiveSource>,
     original: Agent,
     resume: Option<(String, PathBuf)>,
     context: context::Context,
@@ -180,10 +186,11 @@ impl Requests {
             all.remove(&oldest);
         }
         let ticket = Uuid::new_v4();
+        let folder = plan.source.as_ref().map_or(&plan.folder, |s| &s.cwd);
         let reply = json!({"ticket":ticket,"agent":plan.original,"agents":plan.agents,"text":plan.context.text,
             "worktrees":if plan.context.draft.is_some() {plan.baseline.is_some()} else {plan.checkout.is_some()},"native":plan.fork.is_some(),"latest":plan.context.latest,
             "latest_truncated":plan.context.latest_truncated,"omitted":plan.context.omitted,
-            "folder":plan.folder.file_name().unwrap_or_default().to_string_lossy()});
+            "folder":folder.file_name().unwrap_or_default().to_string_lossy()});
         all.insert(
             ticket,
             Ticket {
@@ -256,27 +263,25 @@ fn folder(state: &Shared, workspace: &str) -> Result<PathBuf, ApiError> {
 }
 
 fn links(state: &Shared, pane: &str) -> Result<Value, ApiError> {
-    let thread = state
-        .hub
-        .chat(pane)
-        .and_then(|chat| chat.read(|t| t.thread.clone()))
-        .ok_or(ApiError::NotFound)?;
+    let relation = |pane: &str| {
+        state
+            .hub
+            .chat(pane)?
+            .read_continuation(|_, _, thread| thread.map(|t| (t.id, t.parent.clone())))
+    };
+    let (id, parent_link) = relation(pane).ok_or(ApiError::NotFound)?;
     let mut links = Vec::new();
     for row in state.hub.layout().chats() {
-        let Some(other) = state
-            .hub
-            .chat(&row.pane)
-            .and_then(|c| c.read(|t| t.thread.clone()))
-        else {
+        let Some((other, child_link)) = relation(&row.pane) else {
             continue;
         };
-        let parent = thread.parent.as_ref().filter(|p| p.thread == other.id);
-        let child = other.parent.as_ref().filter(|p| p.thread == thread.id);
+        let parent = parent_link.as_ref().filter(|p| p.thread == other);
+        let child = child_link.as_ref().filter(|p| p.thread == id);
         if let Some(link) = parent.or(child) {
             links.push(json!({"pane":row.pane,"title":row.title,"through":link.through,"parent":parent.is_some()}));
         }
     }
-    Ok(json!({"links":links,"has_parent":thread.parent.is_some()}))
+    Ok(json!({"links":links,"has_parent":parent_link.is_some()}))
 }
 
 async fn blocking<T: Send + 'static>(
@@ -359,6 +364,72 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
     Ok(plan)
 }
 
+impl LiveSource {
+    fn read(pane: String, folder: &std::path::Path, id: ThreadId) -> Result<Self, ApiError> {
+        let dir = thread::threads_dir().ok_or(ApiError::NotFound)?;
+        let record = thread::Record::read(&thread::record_path(&dir, &id))
+            .map_err(|_| ApiError::NotFound)?;
+        if record.thread.id != id {
+            return Err(ApiError::NotFound);
+        }
+        Self::bind(pane, folder, record.cwd)
+    }
+
+    fn bind(pane: String, folder: &std::path::Path, cwd: PathBuf) -> Result<Self, ApiError> {
+        let root = folder.canonicalize().map_err(|_| ApiError::Folder)?;
+        if !cwd.starts_with(&root)
+            || !cwd.is_dir()
+            || cwd.canonicalize().map_err(|_| ApiError::Folder)? != cwd
+        {
+            return Err(ApiError::Invalid(
+                "The chat folder no longer matches this workspace.",
+            ));
+        }
+        Ok(Self { pane, root, cwd })
+    }
+}
+
+struct Selection {
+    parent: Parent,
+    original: Agent,
+    fork: Option<CodexPoint>,
+}
+
+fn selection(
+    chat: &Chat,
+    session: &str,
+    through: EntryId,
+    boundary: context::Boundary,
+) -> Result<Selection, ApiError> {
+    chat.read_continuation(|connected, t, thread| {
+        let info = t
+            .session
+            .as_ref()
+            .filter(|s| s.id == session)
+            .ok_or(ApiError::NotFound)?;
+        if !connected || t.read_only || t.brief(through).is_some() {
+            return Err(ApiError::Invalid("Reconnect and choose the message again."));
+        }
+        let through = info.saved_entry(through);
+        let thread = thread.ok_or(ApiError::Invalid("This chat has no saved thread."))?;
+        let original = thread.agent_at(through).ok_or(ApiError::NotFound)?;
+        let fork = match boundary {
+            context::Boundary::BeforePrompt => None,
+            context::Boundary::AfterResponse(_) => {
+                provider_point(thread, &t.status, session, through)
+            }
+        };
+        Ok(Selection {
+            parent: Parent {
+                thread: thread.id,
+                through,
+            },
+            original,
+            fork,
+        })
+    })
+}
+
 async fn live(
     state: &Shared,
     pane: String,
@@ -375,30 +446,21 @@ async fn live(
         .id
         .clone();
     let folder = folder(state, &workspace)?;
-    let view = state.hub.chat(&pane).ok_or(ApiError::NotFound)?.view();
-    let t = view.transcript;
-    let info = t
-        .session
-        .as_ref()
-        .filter(|s| s.id == session)
-        .ok_or(ApiError::NotFound)?;
-    if !view.connected || t.read_only || t.brief(through).is_some() {
-        return Err(ApiError::Invalid("Reconnect and choose the message again."));
-    }
-    let through = info.saved_entry(through);
-    let thread = t
-        .thread
-        .ok_or(ApiError::Invalid("This chat has no saved thread."))?;
-    let original = thread.agent_at(through).ok_or(ApiError::NotFound)?;
-    let fork = match boundary {
-        context::Boundary::BeforePrompt => None,
-        context::Boundary::AfterResponse(_) => provider_point(&thread, t.status, &session, through),
-    };
-    let id = thread.id;
+    let chat = state.hub.chat(&pane).ok_or(ApiError::NotFound)?;
+    let Selection {
+        parent,
+        original,
+        fork,
+    } = selection(&chat, &session, through, boundary)?;
+    let Parent {
+        thread: id,
+        through,
+    } = parent;
     let eligible =
         !state.demo && !crate::hub::in_wsl(&workspace) && state.hub.fork_root().is_some();
     let path = folder.clone();
-    let (context, checkout, baseline) = blocking(move || {
+    let (context, checkout, baseline, source) = blocking(move || {
+        let source = LiveSource::read(pane, &path, id)?;
         let context = context::load(id, through, boundary)?;
         let checkout = if eligible {
             workspace::resolve(&path, id)
@@ -409,7 +471,7 @@ async fn live(
             (Some(source), Some(_)) => workspace::baseline(source, turn_key(id, through)?),
             _ => None,
         };
-        Ok((context, checkout, baseline))
+        Ok((context, checkout, baseline, source))
     })
     .await?;
     Ok(Plan {
@@ -418,11 +480,8 @@ async fn live(
         workspace,
         folder,
         fork,
-        parent: Some(Parent {
-            thread: id,
-            through,
-        }),
-        source: Some(pane),
+        parent: Some(parent),
+        source: Some(source),
         original,
         resume: None,
         context,
@@ -432,12 +491,12 @@ async fn live(
 
 fn provider_point(
     thread: &thread::Thread,
-    status: Status,
+    status: &Status,
     session: &str,
     through: EntryId,
 ) -> Option<CodexPoint> {
     let current = thread.current()?;
-    if status != Status::Idle
+    if *status != Status::Idle
         || current.agent != Agent::Codex
         || current.session.as_deref() != Some(session)
         || current.after.is_some_and(|after| after >= through)
@@ -450,6 +509,29 @@ fn provider_point(
         .iter()
         .copied()
         .find(|point| point.session == session && point.through == through)
+}
+
+/// A native daemon claims its own thread ID for the worker. In that
+/// case the one-use ticket identifies the launch file only. Always
+/// verify the parent as well, so a stale pane cannot receive a draft.
+fn destination_matches(
+    chat: &Chat,
+    pane: &str,
+    expected: &Continuation,
+    parent: Option<&Parent>,
+) -> bool {
+    chat.read_continuation(|connected, t, thread| {
+        if !connected || t.status != Status::Idle || t.session.is_none() {
+            return false;
+        }
+        match expected {
+            Continuation::Resume(id) => t.session.as_ref().is_some_and(|session| &session.id == id),
+            Continuation::New(id) => thread.is_some_and(|thread| {
+                thread.id == crate::hub::daemon_thread(pane).unwrap_or(*id)
+                    && thread.parent.as_ref() == parent
+            }),
+        }
+    })
 }
 
 async fn execute(
@@ -473,34 +555,38 @@ async fn execute(
     } else {
         None
     };
-    if let (Some(pane), Some(parent)) = (&plan.source, &plan.parent) {
-        let view = state.hub.chat(pane).ok_or(ApiError::NotFound)?.view();
-        if let Some(point) = fork {
-            let current = view.transcript.thread.as_ref().and_then(|t| {
-                provider_point(
-                    t,
-                    view.transcript.status,
-                    &view.transcript.session.as_ref()?.id,
-                    parent.through,
-                )
-            });
-            if current != fork || point.through != parent.through {
-                return Err(ApiError::Invalid(
-                    "Codex changed or is still working. Preview again.",
-                ));
-            }
-        }
-        if !view.connected
-            || view.transcript.read_only
-            || view.transcript.thread.as_ref().map(|t| t.id) != Some(parent.thread)
-        {
-            return Err(ApiError::Invalid(
-                "The original chat changed. Preview again.",
-            ));
-        }
+    if let (Some(source), Some(parent)) = (&plan.source, &plan.parent) {
+        state
+            .hub
+            .chat(&source.pane)
+            .ok_or(ApiError::NotFound)?
+            .read_continuation(|connected, t, thread| {
+                if !connected || t.read_only || thread.map(|t| t.id) != Some(parent.thread) {
+                    return Err(ApiError::Invalid(
+                        "The original chat changed. Preview again.",
+                    ));
+                }
+                if let Some(point) = fork {
+                    let current = thread.and_then(|thread| {
+                        provider_point(thread, &t.status, &t.session.as_ref()?.id, parent.through)
+                    });
+                    if current != Some(point) || point.through != parent.through {
+                        return Err(ApiError::Invalid(
+                            "Codex changed or is still working. Preview again.",
+                        ));
+                    }
+                }
+                Ok(())
+            })?;
     }
+    let expected_parent = plan.parent.clone();
     let files = mode.files(&plan)?;
-    let isolated = files.is_some();
+    let launcher = if files.is_some() {
+        Some(state.hub.prepare_fork(agent).await?)
+    } else {
+        None
+    };
+    let mut branch = None;
     let mut cleanup = None;
     let mut returned_draft = None;
     let (start, cwd, agent) = if mode == Mode::Resume {
@@ -540,7 +626,7 @@ async fn execute(
         let cwd = plan.folder.clone();
         let base = dir.clone();
         let root = state.hub.fork_root();
-        let destination = blocking(move || {
+        let (destination, created) = blocking(move || {
             let option = if editing {
                 thread::continuation::EDIT_OPTION
             } else {
@@ -551,41 +637,56 @@ async fn execute(
                     "Update sheprd-acp on this computer first.",
                 ));
             }
-            let cwd = if let Some(files) = files {
-                let source = plan.checkout.as_ref().ok_or(ApiError::Folder)?;
-                let parent = plan.parent.as_ref().ok_or(ApiError::NotFound)?;
-                if workspace::resolve(&cwd, parent.thread).as_ref() != Some(source) {
-                    return Err(ApiError::Invalid("Source changed. Preview again."));
+            let cwd = if let (Some(source), Some(parent)) = (plan.source, &plan.parent) {
+                let current = LiveSource::read(source.pane, &cwd, parent.thread)?;
+                if current.root != source.root || current.cwd != source.cwd {
+                    return Err(ApiError::Invalid("Source folder changed. Preview again."));
                 }
-                GitWorkspace {
-                    root: root.ok_or(ApiError::Folder)?,
-                }
-                .materialize(source, files)?
+                current.cwd
             } else {
                 cwd
             };
-            let cwd = cwd.canonicalize().map_err(|_| ApiError::Folder)?;
-            Launch {
-                draft,
-                fork,
-                agent,
-                cwd: cwd.clone(),
-                parent: plan.parent,
-                quote,
+            let parent_id = plan.parent.as_ref().map(|p| p.thread);
+            let save = |path: &std::path::Path| {
+                Launch {
+                    draft,
+                    fork,
+                    agent,
+                    cwd: path.to_owned(),
+                    parent: plan.parent,
+                    quote,
+                }
+                .write(&base, id)
+            };
+            let Some(files) = files else {
+                let cwd = cwd.canonicalize().map_err(|_| ApiError::Folder)?;
+                cwd.to_str().ok_or(ApiError::Folder)?;
+                save(&cwd).map_err(|_| ApiError::Invalid("Could not save private context."))?;
+                return Ok((cwd, None));
+            };
+            let source = plan.checkout.as_ref().ok_or(ApiError::Folder)?;
+            if workspace::resolve(&cwd, parent_id.ok_or(ApiError::NotFound)?).as_ref()
+                != Some(source)
+            {
+                return Err(ApiError::Invalid("Source changed. Preview again."));
             }
-            .write(&base, id)
-            .map_err(|_| ApiError::Invalid("Could not save private context."))?;
-            Ok(cwd)
+            let workspace = GitWorkspace {
+                root: root.ok_or(ApiError::Folder)?,
+            };
+            let created = workspace
+                .materialize(source, files, save)
+                .inspect_err(|_| Launch::discard(&base, id))?;
+            Ok((created.path, Some(created.branch)))
         })
         .await?;
+        branch = created;
         cleanup = Some((dir, id));
-        let cwd = if isolated { destination } else { plan.folder };
-        (Continuation::New(id), cwd, agent)
+        (Continuation::New(id), destination, agent)
     };
     let expected = start.clone();
     let cwd = cwd.to_str().ok_or(ApiError::Folder)?;
-    let pane = if isolated {
-        state.hub.open_fork(cwd, agent, start).await
+    let pane = if let Some(launcher) = launcher {
+        state.hub.open_fork(cwd, launcher, start).await
     } else {
         state
             .hub
@@ -599,6 +700,11 @@ async fn execute(
     if let Some((dir, id)) = cleanup {
         Launch::discard(&dir, id)
     }
+    // Once submitted the core may have opened a tab even on timeout.
+    // Never remove a potentially active checkout.
+    if !ready && let Some(branch) = branch {
+        return Err(ApiError::ForkRetained(branch));
+    }
     let pane = pane?;
     if !ready && fork.is_some() {
         return Err(ApiError::Invalid(
@@ -610,14 +716,14 @@ async fn execute(
             "Opening unconfirmed. Check the workspace before trying again.",
         ));
     }
-    let link = state.hub.chat(&pane).ok_or(ApiError::NotFound)?;
-    if !link.read(|t| {
-        matches!(t.status, Status::Idle)
-            && t.session.as_ref().is_some_and(|session| match &expected {
-                Continuation::Resume(id) => &session.id == id,
-                Continuation::New(id) => t.thread.as_ref().is_some_and(|thread| thread.id == *id),
-            })
-    }) {
+    if !state
+        .hub
+        .chat(&pane)
+        .is_some_and(|link| destination_matches(&link, &pane, &expected, expected_parent.as_ref()))
+    {
+        if let Some(branch) = branch {
+            return Err(ApiError::ForkRetained(branch));
+        }
         return Err(ApiError::Invalid(
             "The agent did not open the session. Check the new tab.",
         ));

@@ -55,7 +55,7 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
     record.write(dir)?;
     let mut writer = Writer::open(dir, &id)?;
     writer.append(&[
-        &prompt(1, "first\n/private/attachment", 1),
+        &prompt(1, "first\n📎 private.txt", 1),
         &Entry {
             id: EntryId(2),
             kind: EntryKind::Thought {
@@ -110,11 +110,11 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
         ],
         trimmed: Vec::new(),
     };
-    let edited = before(&oversized, &record, &command)?;
+    let edited = before(dir, &oversized, &record, &command)?;
     assert_eq!(edited.draft.as_deref(), Some("edit me"));
     assert!(edited.quote.contains("too long"));
     command.edit = false;
-    assert!(before(&oversized, &record, &command).is_err());
+    assert!(before(dir, &oversized, &record, &command).is_err());
     command.edit = true;
     drop(lock);
     command.prompt = EntryId(3);
@@ -150,5 +150,45 @@ fn concurrent_kept_chat_blocks_file_rewind_only_in_its_checkout() -> anyhow::Res
     assert!(thread::Lock::acquire(dir, &peer).is_err());
     drop(held);
     assert!(thread::Lock::acquire(dir, &peer).is_ok());
+    Ok(())
+}
+
+#[test]
+fn both_rewind_routes_exclude_saved_briefs_from_a_previous_provider() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = &temp.path().join("threads");
+    let id = ThreadId::random();
+    let mut thread = Thread::new(id, Agent::Codex);
+    thread.opened("first");
+    thread.switch(Agent::Claude, Some(EntryId(2)));
+    thread.opened("second");
+    let record = Record {
+        thread,
+        created_ms: 0,
+        updated_ms: 1,
+        cwd: dir.clone(),
+        title: "test".into(),
+    };
+    record.write(dir)?;
+    let mut writer = Writer::open(dir, &id)?;
+    writer.append(&[&prompt(1, "worker brief", 0), &prompt(2, "mine", 0)])?;
+    crate::briefs::save(
+        &temp.path().join("briefs"),
+        "first",
+        crate::briefs::Known::of("worker brief", None),
+    )?;
+    let mut command = Command {
+        thread: id,
+        prompt: EntryId(1),
+        edit: true,
+        files: false,
+        apply: false,
+    };
+    assert!(edit(dir, dir, id, command.prompt).is_err());
+    assert!(source(dir, dir, &command).is_err());
+    command.prompt = EntryId(2);
+    let (_, selected) = source(dir, dir, &command)?;
+    assert_eq!(selected.agent, Agent::Codex);
+    assert_eq!(selected.draft.as_deref(), Some("mine"));
     Ok(())
 }

@@ -12,6 +12,7 @@ use crate::session::tests::*;
 mod budget;
 mod continuation;
 mod durable;
+mod rewind;
 mod shelf;
 mod space_title;
 

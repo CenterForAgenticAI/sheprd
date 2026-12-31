@@ -359,6 +359,9 @@ impl SheprdWindow {
         focus: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), StartError> {
+        if matches!(resume.source, super::Source::Prompt(..)) && !self.chats.program_edits {
+            return Err(StartError::EditUnsupported);
+        }
         self.with_resume(resume, cx, |this, cx| {
             let core_key =
                 beside.filter(|key| key.starts_with("core:") || key.starts_with("core@"));

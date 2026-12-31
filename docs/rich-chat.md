@@ -318,13 +318,18 @@ send includes a bounded quote of earlier visible conversation text. Editing
 the first prompt starts with no quote. The original chat keeps its replies,
 later messages, drafts and pending work. A running agent keeps working.
 Switching agents or closing the new chat before sending can lose the quote.
-A missing saved prompt, a gap in earlier history or a guest conversation
-can prevent reconstruction.
+You can edit your own prompts. Agent briefs are excluded. A missing saved
+prompt, a gap in earlier history or a guest conversation can prevent
+reconstruction. If desktop asks you to update `sheprd-acp`, update it on
+the computer running the chat.
 
-Both chats use the current files by default. On mobile, when a unique
+Both chats use the current files in the original chat's working directory
+by default. On mobile, when a unique
 checkpoint is available, choose **New worktree before this prompt** to
 start from those files on a separate branch. If the checkpoint changes or
-expires, creation stops. External actions such as pushes stay in effect.
+expires, creation stops. If Sheprd cannot confirm the new chat opened,
+it keeps the worktree and tells you which branch to check before retrying.
+External actions such as pushes stay in effect.
 See [Rewind a stopped chat](acp-rewind.md) for restoring files in place.
 
 ## Copy a prompt on a phone

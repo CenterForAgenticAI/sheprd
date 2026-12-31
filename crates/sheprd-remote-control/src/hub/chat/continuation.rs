@@ -101,6 +101,28 @@ impl Chat {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn receive_test_snapshot(&self, transcript: Transcript) {
+        self.set_connected(true, &self.all);
+        assert!(self.receive(
+            sheprd_chat_protocol::ServerMessage::Snapshot {
+                cursor: sheprd_chat_protocol::Cursor::new_epoch(),
+                transcript: Box::new(transcript),
+            },
+            &self.all
+        ));
+    }
+
+    /// Read just the fields a continuation needs at a single cursor. Keep the
+    /// private thread out of the phone transcript, even during verification.
+    pub(crate) fn read_continuation<T>(
+        &self,
+        read: impl FnOnce(bool, &Transcript, Option<&sheprd_chat_protocol::thread::Thread>) -> T,
+    ) -> T {
+        let state = lock(&self.state);
+        read(state.connected, &state.transcript, state.thread.as_ref())
+    }
+
     /// Read the transcript and its private thread at the same cursor.
     pub(crate) fn continuation_view(&self) -> View {
         let state = lock(&self.state);
@@ -233,6 +255,10 @@ mod tests {
             &chat.all
         ));
         assert_eq!(chat.summary().thread_id, Some(updated.id));
+        chat.read_continuation(|_, phone, private| {
+            assert!(phone.thread.is_none());
+            assert_eq!(private, Some(&updated));
+        });
         assert_eq!(chat.continuation_view().transcript.thread, Some(updated));
         let (phone, position) = chat.base();
         assert_eq!(position, Some(cursor));

@@ -585,7 +585,7 @@ pub(super) fn parse_terminal_pane(pane: &str) -> Result<TerminalId> {
         .ok_or(Error::UnknownChat)
 }
 
-fn parse_chat_pane(pane: &str) -> Option<ThreadId> {
+pub(crate) fn parse_chat_pane(pane: &str) -> Option<ThreadId> {
     pane.strip_prefix(CHAT_PANE_PREFIX)
         .and_then(|raw| raw.parse::<ThreadId>().ok())
 }
