@@ -509,7 +509,12 @@ pub(super) fn command(call: Call<CommandOp>, cx: &mut App) -> Response {
             cx,
         ),
         command => in_free_window(&call.caller, cx, |view, window, cx| {
-            view.command(command, window, cx);
+            if command == Command::PairComputer
+                && let Some(reason) = view.device_setup_unavailable()
+            {
+                return Response::error(ErrorCode::Unsupported, reason.text());
+            }
+            view.command_from_script(command, window, cx);
             Response::done(format!("Ran {}", crate::i18n::command_english(info)))
         }),
     }

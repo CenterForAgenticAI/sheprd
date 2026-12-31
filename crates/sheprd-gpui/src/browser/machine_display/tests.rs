@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use super::{
-    LocalMachineDisplays, RfbInput, RfbSession, frame_bounds, frame_point, map_keystroke,
-    sync_modifiers,
+    LocalMachineDisplays, RfbInput, RfbSession, down_with, frame_bounds, frame_point,
+    map_keystroke, sync_modifiers,
 };
 use crate::{
     SheprdWindow,
@@ -63,6 +63,16 @@ fn maps_special_and_unicode_keysyms() {
         bang.as_ref().and_then(map_keystroke),
         Some((b'!' as u32, Some(0x02)))
     );
+}
+
+#[test]
+fn a_shifted_symbol_keeps_shift_down() {
+    let mut bar = Keystroke::parse("|").unwrap();
+    bar.modifiers = Modifiers::none();
+    assert!(down_with(&bar, Modifiers::shift()).shift);
+    assert!(!down_with(&bar, Modifiers::none()).shift);
+    let copy = Keystroke::parse("ctrl-c").unwrap();
+    assert_eq!(down_with(&copy, Modifiers::none()), Modifiers::control());
 }
 
 #[test]

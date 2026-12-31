@@ -250,7 +250,7 @@ impl SheprdWindow {
                     .find(|info| info.name == name);
                 if let Some(info) = found {
                     let command: Command = info.command;
-                    self.command(command, window, cx);
+                    self.command_from_script(command, window, cx);
                 }
             }
             Action::DeviceLine {

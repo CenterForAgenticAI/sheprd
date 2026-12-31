@@ -97,6 +97,8 @@ fn a_hosted_chat_reports_its_gutter_and_turns(cx: &mut TestAppContext) {
     // leave the header above and the composer below.
     assert_eq!(turns["height"], 178.);
     assert_eq!(turns["inset"], 61.);
+    // The card keeps its width in a gutter this narrow or narrower.
+    assert_eq!(turns["card_width"], 320);
     // The box's room for the card starts above them.
     let top = turns["top"].as_f64().unwrap() as f32 + 41.;
     assert!(top > f32::from(chat.origin.y) + 100., "{top} in {chat:?}");

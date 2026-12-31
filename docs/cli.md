@@ -144,6 +144,7 @@ Every command accepts:
 | `ui agent-group [NAME\|all]` | List the agents panel's coordinator groups, marking the one shown, or show one group's sessions with its coordinator first, or `all` of them, for this window and session. Exits 5 for a group no coordinator names and 8 unless `[sidebar] coordinator_suffix` is set and the agents panel is shown |
 | `ui panel workspaces\|overview\|pull-requests\|issues\|tasks\|security\|automations\|webhooks\|bots\|ports\|usage\|traces\|pods\|memory\|library` | Show an activity bar section: Workspaces with the sidebar expanded, Overview of what needs you on every host, the focused workspace's pull requests or issues across the window, Beads tasks across the window's projects, the vulnerability reports and Dependabot alerts of your repositories, every host's automation scripts and runs, the repositories GitHub reports to your computers through webhooks, [Bots](bots.md) on this computer, every port this computer's user listens on, every host's plan usage, local and replicated agent session history and connected-host sync status in [Traces](traces.md), where agents overlap in [Virtual pods](#virtual-pods) (listed only while that Labs experiment is on), repository agent memory, or everything sent in chats in the [Library](library.md) |
 | `run COMMAND` | Any app command by its `[keybindings]` name, as the palette runs it. `run new_tmux_terminal` (tmux-enabled builds) and `run new_core_terminal` open a terminal on that backend regardless of the default |
+| `run pair_computer` | Open Nearby Sheprd and look for computers over Bluetooth. Choose a name or paste a pairing link, then compare the codes and approve on the other computer. Requires a window that supports Add Device. |
 | `commands` | The names `run` accepts (no app needed) |
 | `open DIR` | Open a folder as **Open Project** in the palette does, starting the app if needed (below) |
 
@@ -343,9 +344,9 @@ that chat.
 | `chat rail run [--name NAME] [--id ID] [--title TITLE] [--worktree] -- COMMAND...` | Run a test command and show it live in a right-sidebar panel (`tests` unless `--id` names another): a row per `NAME` (the command itself by default) with a progress bar while it runs, then green or red, and a row for each test that failed. Runs naming the same panel share it, side by side or in turn. Counts come from cargo test, cargo-nextest, pytest, swift test, `go test -v`, Gradle, Jest, and Vitest; any other command shows as running, then passed or failed by its exit status. Output passes through unchanged (to standard error with `--json`), and it exits with the command's own status, or 127 when the command cannot start, even when the panel cannot be shown. Stopping it (Ctrl+C, SIGTERM) stops the command and the processes it started. The command gets no terminal input. `--worktree` shares the panel with every chat tab of the worktree and works outside a chat |
 | `chat voice [on\|off\|toggle] [--pane ID]` | Open voice mode over the chat in your pane (or ID, else the focused one), or end it (default: toggle): it listens on the microphone, sends what the person says as a spoken prompt once they pause, and reads the answer aloud (see [Voice mode](rich-chat.md#voice-mode)). Needs a transcription provider in Settings > Voice; without one, voice mode opens and asks for it. Exits 5 when the pane shows no chat that takes prompts |
 | `chat show\|hide\|toggle [--pane ID]` | Show the native chat view over your pane (or ID, else the focused one), or its terminal |
-| `chat switch [AGENT] [--model MODEL] [--pane ID]` | Inspect the current ACP agent/provider, current model, available ACP agents, and selectable models for your chat (or `--pane ID`, else the focused chat) when both `AGENT` and `--model` are omitted, or switch its ACP agent/provider (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) and/or `--model MODEL` (matched by id or display name). When run inside a `sheprd-acp` chat without `--pane` or `--window`, reaches that chat directly over `SHEPRD_CHAT_ENDPOINT` so it works with or without Sheprd running (including on SSH hosts). Switching to another agent while a turn is running schedules the switch for when that turn finishes, preserving the conversation handoff; switching models on the current agent applies immediately. Exits 5 when the pane has no chat, 8 when the chat cannot switch or the agent is not installed, and 1 for an unknown model |
+| `chat switch [AGENT] [--model MODEL] [--pane ID]` | Inspect the current ACP agent/provider, current model, available ACP agents, and selectable models for your chat (or `--pane ID`, else the focused chat) when both `AGENT` and `--model` are omitted, or switch its ACP agent/provider (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`, `opencode`, `pi`) and/or `--model MODEL` (matched by id or display name). When run inside a `sheprd-acp` chat without `--pane` or `--window`, reaches that chat directly over `SHEPRD_CHAT_ENDPOINT` so it works with or without Sheprd running (including on SSH hosts). Switching to another agent while a turn is running schedules the switch for when that turn finishes, preserving the conversation handoff; switching models on the current agent applies immediately. Exits 5 when the pane has no chat, 8 when the chat cannot switch or the agent is not installed, and 1 for an unknown model |
 | `chat new [AGENT] --new-space NAME [--host HOST] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | Create a background space on the caller’s host in its workspace folder, with the ACP chat as its only tab. `--host HOST` creates it on that host instead, in its default folder. Uses the caller’s Herdr 2, tmux, or Sheprd daemon backend. Otherwise uses the configured kept backend (`sheprd` or `tmux` when configured, else Herdr 2). Inherits the agent and settings as below. Waits for the tab to open and returns the same fields as `space create`, including the chat’s `pane`. Cannot be combined with `--pane`. Requires control protocol 35. |
-| `chat new [AGENT] [--pane ID] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | `--model` (an id or display name `chat switch` lists, such as `sonnet`) picks the model for this chat alone, also with `--new-space`: later chats still start with the one you picked last. A model the agent does not offer is said in the chat, which keeps its own; a `sheprd-acp` that predates `--model` ignores it. Requires control protocol 43. With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. A chat that an agent starts with a brief on the same computer [wakes the calling chat](../crates/sheprd-acp/README.md#workers-wake-the-chat-that-started-them) when it finishes, fails, is stopped or closed, or waits for you. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
+| `chat new [AGENT] [--pane ID] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | `--model` (an id or display name `chat switch` lists, such as `sonnet`) picks the model for this chat alone, also with `--new-space`: later chats still start with the one you picked last. A model the agent does not offer is said in the chat, which keeps its own; a `sheprd-acp` that predates `--model` ignores it. Requires control protocol 43. With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. A chat that an agent starts with a brief on the same computer [wakes the calling chat](../crates/sheprd-acp/README.md#workers-wake-the-chat-that-started-them) when it finishes, fails, is stopped or closed, or waits for you. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
 
 The mobile [chat continuation](rich-chat.md#fork-from-this-response-on-a-phone)
 API uses `POST /api/v2/continuations` with paired authentication. Send
@@ -777,6 +778,13 @@ ships in `/Applications/Sheprd.app/Contents/MacOS/`. The separate
 the broker's authenticated loopback endpoint and connect to
 `http://127.0.0.1:7475/mcp` with a bearer token.
 
+An agent can do this by itself. Press **Copy prompt** under Agents in Sheprd VM,
+or run `sheprd-machine-broker prompt`, and paste the text into an agent on the
+same computer. It adds the server to its own settings, lists your machines and
+proposes a rule for using them. The prompt holds no key. **Connect with a key**
+in the app copies one that does, for an agent you want to list and revoke on its
+own.
+
 Keep one MCP session per authorized driver. Use `vm_list`, then
 `vm_claim {"name":"dev"}`, `vm_start` if stopped and `vm_agent` to check
 guest permissions. Pass the same `name` on each call. Use
@@ -803,9 +811,11 @@ New Sheprd Ubuntu desktop installs include the packages. These calls share no ho
 
 For a disposable Linux guest without a network card, call
 `vm_claim_offline {"image":"ubuntu"}`, then `vm_start`.
-Use an installed image name from `vm_images`. Check that the claim and
+Use a Linux desktop image from `vm_images` for `vm_claim_offline` and
+`vm_sandbox`. Both reject [headless templates](#sandboxes-on-linux) marked
+`sandbox: true`. Check that the claim and
 machine responses report `network.mode` as `offline`. If the tool is missing,
-update the MCP server. Never substitute `vm_claim`, which uses host NAT.
+update the MCP server. Never substitute `vm_claim`, which permits networking.
 Older servers silently ignore a `network` argument to `vm_claim`.
 Offline requires a fresh disposable image clone, Apple silicon with the
 updated Sheprd VM helper (vsock), or Linux KVM with virtio serial. Named,
@@ -879,6 +889,122 @@ authorized. Retry HTTP 409 after a busy call or another viewer closes.
 Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
+
+#### Agent log
+
+Agents can write down what they run, on any computer, for you to read under
+**Agent log** in Sheprd VM or with `sheprd-machine-broker log`. These are the
+agent's own words: the broker does not run the commands, watch them or check
+that the log is complete. An agent that never calls the tools leaves no trace.
+
+Press **Copy prompt** on the page, or print the prompt here, and paste it into
+an agent. It adds the MCP server, writes a first entry and proposes a rule to
+log destructive commands before running them.
+
+```sh
+sheprd-machine-broker log prompt                      # agents on this computer
+sheprd-machine-broker log prompt --computer me@server # agents on another one
+```
+
+| Command | Result |
+| --- | --- |
+| `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
+| `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
+| `log finish ID` | Adds how it went. A result is final. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. |
+| `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
+
+`sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:
+
+| Tool | Use |
+| --- | --- |
+| `log_write` | Before the command: `level` (`info`, `change` or `destructive`), `message`, and optionally `command`, `host`, `folder`, `task`, `project` and `worktree`. It returns an `id` once the entry is on disk. |
+| `log_finish` | Afterwards: the `id`, `ok`, and optionally `exit_code` and `message`. |
+
+For another computer, the broker runs the system's `ssh` and opens a port
+there, on that computer's loopback only. SSH must work without a password
+prompt, and its host key must be known already. Logging from there stops while
+this computer sleeps or the broker is off; the rule tells the agent to ask you
+before it goes on. The prompt contains a key that can only write to the log.
+Any user of that computer who has the key can write entries.
+
+Known shapes of passwords and tokens are masked before an entry is stored. That
+is a safety net, not a guarantee, so the rule also asks agents to leave secrets
+out. Up to 10,000 entries of each level are kept in
+`machine-broker-agent-log.sqlite3` beside the access keys. When a level is full,
+whoever wrote the most of it loses their oldest entries first.
+
+<a id="sandboxes-on-linux"></a>
+
+### Linux sandboxes
+
+Sheprd VM and the broker can run headless Ubuntu guests on Linux with
+[KVM and Firecracker](https://firecracker-microvm.github.io) and on
+[Apple silicon with Virtualization.framework](sandbox-macos.md). The first
+install downloads a pinned base and kernel. Sandboxes share a read-only
+base, each with its own writable disk. They start offline. The root command
+agent uses a virtual socket. There is no desktop, clipboard or suspend.
+
+In Sheprd VM, choose **New sandbox** for a fresh base or a template.
+On the [sandbox page](screenshots/vm-sandboxes/sandbox-narrow.png),
+copy the command for that broker or adjust CPU and memory. Shut down
+the guest before saving a template.
+
+![New sandbox with a template and a fresh Linux base](screenshots/vm-sandboxes/new-sandbox.png)
+
+Start the broker with `sheprd-machine-broker service install` if needed.
+For a local command, use `--socket PATH` before the command separator `--`
+to choose a broker socket. With a fresh name and a trusted checkout, try
+
+```sh
+sheprd-machine-broker sandbox new builder
+sheprd-machine-broker sandbox run builder -- git --version
+sheprd-machine-broker sandbox stop builder
+sheprd-machine-broker sandbox template builder dev
+sheprd-machine-broker sandbox task dev . -- git status --short
+```
+
+Each row below follows `sheprd-machine-broker sandbox`.
+
+| Command | What it does |
+| --- | --- |
+| `new [NAME] [--json]` | Create a sandbox, choosing a name if omitted |
+| `list [--json]` or `templates [--json]` | List sandbox machines or their saved disk images |
+| `run NAME -- COMMAND [ARG...]` | Start if needed, run as root and return the command's exit status (124 on a signal or the ten-minute limit). Leave the guest running |
+| `stop NAME` or `delete NAME` | Shut down and keep the disk, or remove a stopped sandbox and its disk |
+| `template STOPPED_NAME TEMPLATE [--json]` | Save a stopped disk as a reusable image. Remove any private data first |
+| `clone TEMPLATE NEW_NAME [--json]` | Make a persistent sandbox from a template |
+| `task TEMPLATE [REPO] [--json] -- COMMAND [ARG...]` | Run once in a disposable clone. With a repo, run in `/workspace`, send command output to stderr and print a review patch to stdout, even on nonzero exit. JSON contains `result` and `patch` |
+| [`import NAME [REPO]` and `diff NAME`](sandbox-workspace.md) | Copy tracked files into a fresh workspace and print a patch. Stage new files in the guest to include them. Nothing writes back automatically |
+| [`remote HOST SOCKET SUBCOMMAND [ARGS...]`](sandbox-remote.md) | Use a trusted SSH host's broker from macOS or Linux |
+
+For MCP agents, use `vm_images` to find an image marked `sandbox`, then
+`vm_claim {"image":"dev","disposable":true}`. Run guest commands under
+that lease with `vm_start` and `vm_exec`, then call `vm_release` to discard
+the clone. A disk image made with `vm_snapshot` persists independently of
+the clone.
+
+The standard lease reports `host_nat`. Headless guests have no
+network card and Linux proxy grants are separate from this lease field.
+For a desktop with an offline lease and optional project sharing, see
+[Offline Linux and project sandboxes](#offline-linux-and-project-sandboxes).
+
+Set [slot limits and a prewarmed pool](sandbox-pool.md) in the broker's
+environment. On Linux, [boot snapshots](sandbox-snapshots.md) can also
+skip early kernel startup. Both optimizations are opt-in.
+
+#### Local Firecracker controls on Linux
+
+- [`network NAME`](sandbox-network.md) shows the current proxy policy. Use `network NAME restricted example.com`
+  to allow HTTP and HTTPS to that exact public name, `public` for public web
+  access, or `private 10.0.0.7:8080` for a specific private endpoint.
+  `network NAME offline` revokes access. Grants end on stop. Tools must
+  support an HTTP proxy. There is no general-purpose network adapter.
+- [`forward NAME GUEST_PORT [--local-port PORT]`](sandbox-forward.md) serves
+  a loopback-only preview until interrupted.
+- [`credential NAME --scoped-stdin --ttl SECONDS -- /absolute/command`](sandbox-credential.md)
+  pipes an already scoped, short-lived token to one trusted guest command.
+  Its issuer enforces scope and expiry.
 
 ### Share this Mac over MCP
 
@@ -1113,7 +1239,7 @@ sheprd machine key test-1 cmd+s
 | `remote devices` | The paired devices with their IDs, when each was last seen, whether it gets notifications, and the other machines it was paired with from here or is being paired with. JSON includes each device's optional `via` (the computer that vouched for it) and `hosts`, each with a `state` of `offered`, `allowed`, `asking`, `pending`, `paired`, or `failed`. Exits 4 when there are none |
 | `remote push-status` | How the daemon sends iPhone pushes: `off` (push relay off) or `push_relay` (through the Sheprd push relay, `push.sheprd.org`, the only way a computer sends them; a daemon from before this may say `own_key`, shown as a mode this Sheprd does not know), and how the last alert and Live Activity push went since the daemon started (`delivered`, `gone`, `limited`, `refused` with its status, `unreachable`, or `unsent`) and when, then each linked SSH or cloud host's own, asked over SSH by running its `sheprd-remote-control push-status` (nothing is installed to ask; a host without a daemon, or too old to know the verb, shows as unknown). Read-only: the push relay is turned on in Settings > Remote control, after its explanation. JSON has `enabled`, `push_relay` (the setting), `error`, `status` with `mode`, `alert`, and `live_activity` (each `at_ms` and `outcome`, absent until one went out), and `hosts` (at most 32, each `name` with its `status` or `error`, absent when no host is linked); it names no token, handle, or device. A daemon that is down or too old to answer leaves `status` null with an `error`; that alone does not say which, so `remote status` tells whether it runs |
 | `remote test-push` | Sends each paired iPhone registered for alerts one sealed test alert now, through the push relay, as the phone's own Settings > Send Test Push does, and prints one line per phone with what came of it (`delivered` means Apple took it). It only notifies the user's own phones. Exits 4 when nothing was sent (the push relay is off on the daemon, or no phone has registered for alerts) and 1 when a push failed. JSON has `mode` and `pushes`, each `device` (its name as paired) and `outcome` (`refused` adds `status`); it names no token or handle. Settings > Remote control has the same button while the push relay is on |
-| `remote pair [--address HTTPS_ORIGIN]` | Open the pairing window (or bring the open one forward), preferring Tailscale by default. Choose an address in the window, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the window |
+| `remote pair [--address HTTPS_ORIGIN]` | Remote control must already be on. Open the pairing window (or bring the open one forward), preferring Tailscale by default. With no relay settings, a command still asks the user to choose whether to use public relays. Choose an address in the window, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the window |
 | `remote add-link` | Open Add Device > Nearby Sheprd with another computer's pairing link filled in, read from standard input (at most 8 KiB; white space a chat inserted is dropped). The link comes from that computer's Remote control > Pair device > Copy link and lets this computer pair with it through its relays from any network, without Bluetooth. It is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. Nothing is claimed until the user clicks Pair there, and the other computer's user still compares the code and clicks Allow. Works whether or not remote control is on here. Exits 2 for text that is not a pairing link |
 | `remote relays token ENDPOINT [--clear]` | Keep this computer's listen token for a private relay, read from standard input (at most 1 KiB, trimmed; 16 to 255 printable characters without spaces), or with `--clear` forget it. The token is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. ENDPOINT is a relay address such as `relay.example.org`. Works whether or not the relay is in `[remote] relays` and whether remote control is on; a running daemon reconnects with it, and Sheprd offers it again to your other machines. Exits 2 for a bad address or token, or empty standard input |
 | `remote restart` | Restart the daemon from the binary beside the app, as after a rebuild or update; phones reconnect on their own. Exits 6 while the service is already changing |

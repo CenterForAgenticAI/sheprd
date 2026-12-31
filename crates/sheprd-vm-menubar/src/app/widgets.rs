@@ -1,9 +1,9 @@
 //! Small pieces every page is made of.
 
-use super::theme::{Palette, RADIUS};
+use super::theme::{CARD_RADIUS, MONO, Palette, RADIUS};
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Hsla, IntoElement, Role, SharedString, Stateful,
-    Svg, Window, div, prelude::*, px, svg,
+    AnyElement, App, Decorations, Div, ElementId, FontWeight, Hsla, IntoElement, MouseButton, Role,
+    SharedString, Stateful, Svg, Window, div, prelude::*, px, svg,
 };
 use gpui_kit::component::tooltip::Tooltip;
 use sheprd_vm_menubar::overview::{Driving, MachineView, Place, Who};
@@ -41,6 +41,8 @@ pub(crate) fn button(
         .id(id)
         .role(Role::Button)
         .aria_label(label.clone())
+        // A press on it must not move the window by the bar it may be in.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .flex_none()
         .items_center()
@@ -90,6 +92,8 @@ pub(crate) fn icon_button(
         .id(id)
         .role(Role::Button)
         .aria_label(label)
+        // A press on it must not move the window by the bar it may be in.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tab_index(0)
         .flex()
         .flex_none()
@@ -105,6 +109,40 @@ pub(crate) fn icon_button(
         .focus_visible(move |style| style.border_color(ring))
         .tooltip(tip(label))
         .child(icon(path, ink))
+}
+
+/// The buttons that minimize, maximize, and close a window whose frame the
+/// desktop leaves to the app, as GNOME does. Nothing elsewhere.
+#[derive(IntoElement)]
+pub(crate) struct WindowButtons(pub(crate) Palette);
+
+impl RenderOnce for WindowButtons {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut bar = div().flex().flex_none().gap(px(6.));
+        if !matches!(window.window_decorations(), Decorations::Client { .. }) {
+            return bar;
+        }
+        let supported = window.window_controls();
+        let shape = |id, path, label| {
+            icon_button(id, path, label, Weight::Plain, &self.0)
+                .border_color(gpui::transparent_black())
+                .bg(gpui::transparent_black())
+        };
+        if supported.minimize {
+            let minimize = shape("minimize", "icons/window-minimize.svg", "Minimize");
+            bar = bar.child(minimize.on_click(|_, window, _| window.minimize_window()));
+        }
+        if supported.maximize {
+            let zoom = if window.is_maximized() {
+                shape("zoom", "icons/window-restore.svg", "Restore")
+            } else {
+                shape("zoom", "icons/window-maximize.svg", "Maximize")
+            };
+            bar = bar.child(zoom.on_click(|_, window, _| window.zoom_window()));
+        }
+        let close = shape("close", "icons/window-close.svg", "Close");
+        bar.child(close.on_click(|_, window, cx| super::windows::close(window, cx)))
+    }
 }
 
 pub(crate) fn tip(
@@ -215,6 +253,39 @@ pub(crate) fn section(title: impl Into<SharedString>) -> Div {
         .text_size(px(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.into())
+}
+
+/// A prompt to paste into an agent, in full, so that the person sees what they
+/// hand over. `buttons` copy it, or lead elsewhere.
+pub(crate) fn prompt_card(prompt: String, buttons: Vec<Stateful<Div>>, colors: &Palette) -> Div {
+    div()
+        .w_full()
+        .overflow_hidden()
+        .rounded(CARD_RADIUS)
+        .border_1()
+        .border_color(colors.line)
+        .bg(colors.card)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(9.))
+                .border_b_1()
+                .border_color(colors.line)
+                .child(section("Setup prompt").flex_1())
+                .children(buttons),
+        )
+        .child(
+            div()
+                .px(px(14.))
+                .py(px(12.))
+                .font_family(MONO)
+                .text_size(px(11.))
+                .line_height(px(17.))
+                .child(prompt),
+        )
 }
 
 /// A few choices side by side, one of them chosen.

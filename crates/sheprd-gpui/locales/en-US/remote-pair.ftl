@@ -22,15 +22,16 @@ remote-pair-try-again = Try again
 # A phone that gave no name.
 remote-pair-unnamed = A device
 
-# Asked before the first device is paired, while no relay is set. Sheprd's
-# relays are servers Sheprd runs; the answer is saved and not asked again.
+# A command opened pairing without a saved relay choice. Only the user
+# can allow public relays here.
 remote-pair-relays-title = Enable relays?
 remote-pair-relays-detail = This allows devices not on the same network to reach this computer, through Sheprd's relays.
 remote-pair-relays-note = Relays see only encrypted traffic, and this computer connects to them only while a paired device uses them. Change this any time in Settings > Remote control.
 remote-pair-relays-on = Enable relays
 remote-pair-relays-off = Only this network
-remote-pair-relays-enabling = Turning on relays…
-remote-pair-relays-enabling-detail = Remote control restarts with them, then shows the code to scan.
+remote-pair-starting = Starting remote control…
+remote-pair-starting-detail = The QR code will appear here when the service is ready.
+remote-pair-start-timeout = Remote control took too long to start. Check Settings > Remote control and try again.
 
 # A phone or computer nearby agreed on a code over Bluetooth and shows it;
 # its request to be allowed follows.
@@ -59,7 +60,7 @@ remote-pair-get-android-app-key = Press A
 ## Copy link: a pairing link for another computer running Sheprd on any
 ## network, pasted there in Add Device > Nearby Sheprd.
 
-remote-pair-link-intro = Adding this computer from another one running Sheprd on a different network? Copy a pairing link and paste it there in Add Device > Nearby Sheprd.
+remote-pair-link-intro = On your other computer, click the computer icon at the top right and choose { $computer }. Out of Bluetooth range? Copy a link instead.
 remote-pair-copy-link = Copy link
 # $minutes is how long the link still works, rounded up.
 remote-pair-link-copied = Copied. It works once, for { $minutes ->

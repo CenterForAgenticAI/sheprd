@@ -440,6 +440,10 @@ pub(crate) fn run_helpers(args: &mut Vec<std::ffi::OsString>) -> Option<std::pro
     if let Some(exit) = crate::window::system_notifications::run_post_helper(args) {
         return Some(exit);
     }
+    #[cfg(feature = "moonframe")]
+    if let Some(exit) = crate::luau_window::run_helper(args) {
+        return Some(exit);
+    }
     #[cfg(target_os = "macos")]
     if let Some(exit) = crate::window::run_clipboard_helper(args) {
         return Some(exit);

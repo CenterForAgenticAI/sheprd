@@ -29,6 +29,10 @@
       "name": "Muse Code"
     },
     {
+      "id": "omp",
+      "name": "OMP"
+    },
+    {
       "id": "opencode",
       "name": "OpenCode"
     },

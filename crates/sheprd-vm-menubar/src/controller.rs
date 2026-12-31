@@ -2,18 +2,24 @@
 //! Streamable HTTP MCP endpoint, bearer token store, human takeover leases,
 //! and periodic state polling — completely off the UI thread.
 
+mod agent_log;
 mod machine_ops;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod resources;
 mod worker;
 
 use crate::{
+    agent_log::{Shown, View},
     model::{BrokerSnapshot, MenuAction},
     prefs::LoginItem,
     viewer::HumanLeases,
 };
+use agent_log::Watch;
 pub(crate) use machine_ops::HUMAN_LEASE_TTL_SECONDS;
 use sheprd_machine_broker::{Backend, HostBackend};
 use sheprd_machine_broker_client::protocol::History;
 use std::{
+    collections::BTreeSet,
     net::SocketAddr,
     path::PathBuf,
     sync::{
@@ -37,6 +43,9 @@ pub struct ControllerConfig {
     /// Where agents with a key connect while the person lets them; `None`
     /// never listens.
     pub mcp_http_bind: Option<SocketAddr>,
+    /// Whether an embedded broker's machines run in this process's children,
+    /// as QEMU does, rather than in a service that outlives it.
+    pub machines_end_with_app: bool,
     /// What opens the app at login, where something can.
     pub login: Option<LoginItem>,
 }
@@ -57,8 +66,13 @@ struct SharedState {
     finishing: bool,
     /// Today's turns and events, read only while a window shows them.
     history: Option<Arc<History>>,
+    /// What agents logged, read only while the page shows it.
+    agent_log: Option<Arc<Shown>>,
     /// The last tickets that finished, so buttons know when to settle.
     finished: Finished,
+    /// The tickets of what an update must not cut off, from the moment the
+    /// person asks: the snapshot shows it late, or never.
+    holding: BTreeSet<Ticket>,
     /// What the last finished action had to say.
     feedback: Option<Feedback>,
 }
@@ -71,7 +85,7 @@ pub type Ticket = u64;
 struct Finished {
     /// Every ticket up to this one is done.
     through: Ticket,
-    later: std::collections::BTreeSet<Ticket>,
+    later: BTreeSet<Ticket>,
 }
 
 impl Finished {
@@ -115,6 +129,7 @@ pub struct MenuController {
     tickets: AtomicU64,
     /// Whether a window shows history, which is not read otherwise.
     watching_history: Arc<AtomicBool>,
+    watching_log: Arc<Watch>,
     worker_done: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     leases: HumanLeases,
@@ -149,6 +164,8 @@ impl MenuController {
         let worker_done = Arc::new(AtomicBool::new(false));
         let watching_history = Arc::new(AtomicBool::new(false));
         let worker_watching = Arc::clone(&watching_history);
+        let watching_log = Arc::new(Watch::default());
+        let worker_watching_log = Arc::clone(&watching_log);
         let results = tx.clone();
         let worker_shared = Arc::clone(&shared);
         let worker_flag = Arc::clone(&worker_done);
@@ -161,6 +178,7 @@ impl MenuController {
                         worker_leases,
                         Box::new(make_backend),
                         worker_watching,
+                        worker_watching_log,
                         results,
                     ),
                     &worker_shared,
@@ -177,6 +195,7 @@ impl MenuController {
             tx,
             tickets: AtomicU64::default(),
             watching_history,
+            watching_log,
             worker_done,
             worker,
             leases,
@@ -227,6 +246,11 @@ impl MenuController {
         lock(&self.shared).finished.contains(ticket)
     }
 
+    /// Whether something the person asked for would be cut off by a restart.
+    pub fn is_busy(&self) -> bool {
+        !lock(&self.shared).holding.is_empty()
+    }
+
     /// What the last finished action had to say, if any said something.
     pub fn feedback(&self) -> Option<Feedback> {
         lock(&self.shared).feedback.clone()
@@ -244,12 +268,32 @@ impl MenuController {
         }
     }
 
+    /// What agents logged, once [`Self::watch_log`] is on.
+    pub fn agent_log(&self) -> Option<Arc<Shown>> {
+        lock(&self.shared).agent_log.clone()
+    }
+
+    /// Reads the agent log with each refresh while a page shows it. `shown` is
+    /// what that page lists, so that notes never crowd out what was
+    /// destructive.
+    pub fn watch_log(&self, shown: Option<View>) {
+        if self.watching_log.set(shown) {
+            let _ = self.tx.send(Message::Refresh);
+        }
+    }
+
     /// Queues an action for background execution (non-blocking).
     pub fn dispatch(&self, action: MenuAction) -> Ticket {
-        if action.is_quit() {
-            lock(&self.shared).quit_requested = true;
+        // Held while the ticket is taken, so that it cannot finish before it
+        // is on the list.
+        let mut shared = lock(&self.shared);
+        shared.quit_requested |= action.is_quit();
+        let holds = action.holds_update();
+        let ticket = send(&self.tx, &self.tickets, action);
+        if holds {
+            shared.holding.insert(ticket);
         }
-        send(&self.tx, &self.tickets, action)
+        ticket
     }
 
     /// Stops the background worker and embedded broker cleanly.

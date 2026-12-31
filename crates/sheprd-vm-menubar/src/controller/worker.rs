@@ -2,22 +2,25 @@
 //! broker), access keys, and the person's leases.
 
 use crate::controller::{
-    ControllerConfig, Feedback, SharedState, Ticket, lock,
-    machine_ops::{self, Caller, HUMAN_LEASE_TTL_SECONDS, human_owner},
+    ControllerConfig, Feedback, SharedState, Ticket,
+    agent_log::Watch,
+    lock,
+    machine_ops::{self, CallError, Caller, HUMAN_LEASE_TTL_SECONDS, human_owner},
 };
 use crate::{
     clock::now_ms,
-    model::{BrokerSnapshot, MenuAction, http_mcp_config, stdio_mcp_config},
+    model::{BrokerSnapshot, MenuAction, THIS_COMPUTER, http_mcp_config, stdio_mcp_config},
     prefs::{LoginItem, PREFS_NAME, Pref, Prefs},
     viewer::HumanLeases,
 };
 use sheprd_machine_broker::{
     Backend, BrokerEngine, HttpMcpConfig, HttpMcpHandle, ServerHandle, TokenStore, mcp, server,
     service,
+    setup_prompt::{Server, machines},
 };
 use sheprd_machine_broker_client::{
     Client, paths,
-    protocol::{History, LeaseId, OnQuit, OwnerKind, Reply, Request},
+    protocol::{History, LeaseId, MACOS_INSTALL, OnQuit, OwnerKind, Reply, Request},
 };
 use std::{
     collections::HashMap,
@@ -51,21 +54,22 @@ pub(super) enum Message {
 }
 
 pub(super) struct WorkerRuntime<B: Backend + 'static> {
-    config: ControllerConfig,
+    pub(super) config: ControllerConfig,
     tokens: Arc<TokenStore>,
     make_backend: Box<dyn Fn() -> B + Send>,
     embedded_engine: Option<Arc<BrokerEngine<B>>>,
     _embedded_socket: Option<ServerHandle>,
     http_mcp: Option<HttpMcpHandle<B>>,
     watching_history: Arc<AtomicBool>,
+    watching_log: Arc<Watch>,
     /// Where slow operations report back.
     results: Sender<Message>,
     /// How many of them have not yet.
     under_way: usize,
     human_leases: HashMap<String, LeaseId>,
     published_leases: HumanLeases,
-    notice: Option<String>,
-    last_error: Option<String>,
+    pub(super) notice: Option<String>,
+    pub(super) last_error: Option<String>,
     prefs: Prefs,
 }
 
@@ -89,6 +93,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         published_leases: HumanLeases,
         make_backend: Box<dyn Fn() -> B + Send>,
         watching_history: Arc<AtomicBool>,
+        watching_log: Arc<Watch>,
         results: Sender<Message>,
     ) -> Self {
         let tokens = Arc::new(TokenStore::new(&config.tokens_path));
@@ -106,6 +111,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
             _embedded_socket: None,
             http_mcp: None,
             watching_history,
+            watching_log,
             results,
             under_way: 0,
             human_leases: HashMap::new(),
@@ -159,6 +165,9 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 let history = self.beside(paths::HISTORY_NAME);
                 if let Err(error) = engine.keep_history(history) {
                     tracing::warn!(%error, "Machine history is off");
+                }
+                if let Some(folder) = self.config.tokens_path.parent() {
+                    engine.keep_agent_log(folder, Arc::clone(&self.tokens));
                 }
                 self._embedded_socket = Some(handle);
                 self.embedded_engine = Some(Arc::clone(&engine));
@@ -215,8 +224,12 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
-    fn call_broker(&self, request: Request) -> Result<Reply, String> {
+    pub(super) fn call_broker(&self, request: Request) -> Result<Reply, String> {
         self.caller().call(request)
+    }
+
+    pub(super) fn try_call_broker(&self, request: Request) -> Result<Reply, CallError> {
+        self.caller().try_call(request)
     }
 
     fn refresh(&mut self, shared: &Mutex<SharedState>) {
@@ -253,6 +266,8 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         let mut snapshot = BrokerSnapshot {
             connected: false,
             embedded_broker: self.embedded_engine.is_some(),
+            machines_end_with_app: self.config.machines_end_with_app
+                && self.embedded_engine.is_some(),
             socket_display: self.config.socket_path.display().to_string(),
             broker_bin_path: self.config.broker_bin_path.clone(),
             mcp_http_url,
@@ -307,8 +322,19 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         let history = (snapshot.connected && self.watching_history.load(Ordering::Relaxed))
             .then(|| self.read_history())
             .flatten();
+        let agent_log = self
+            .watching_log
+            .get()
+            .filter(|_| snapshot.connected)
+            .map(|view| {
+                let before = lock(shared).agent_log.clone();
+                Arc::new(self.read_agent_log(view, before.as_deref()))
+            });
         let mut shared = lock(shared);
         shared.snapshot = snapshot;
+        if agent_log.is_some() {
+            shared.agent_log = agent_log;
+        }
         if history.is_some() {
             shared.history = history;
         }
@@ -442,7 +468,24 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 };
                 self.simply(request, notice);
             }
-            MenuAction::ConnectAgent(name) => self.connect_agent(&name, shared),
+            MenuAction::ConnectAgent(name) => {
+                if let Some((name, url, key)) = self.connect_agent(&name) {
+                    let server = Server::Address {
+                        url: &url,
+                        key: &key,
+                    };
+                    set_clipboard(shared, machines(&server));
+                    self.notice = Some(format!("Copied. Paste it into {name}."));
+                }
+            }
+            MenuAction::ConnectApp(name) => {
+                if let Some((name, url, key)) = self.connect_agent(&name) {
+                    set_clipboard(shared, http_mcp_config(&url, &key));
+                    self.notice = Some(format!(
+                        "Copied the settings for {name}. Paste them into its MCP settings."
+                    ));
+                }
+            }
             MenuAction::RevokeKey(id) => {
                 let name = self
                     .tokens
@@ -493,15 +536,15 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                     }
                 }
             }
-            MenuAction::InstallMachine { macos, name } => {
+            MenuAction::InstallMachine { image, name } => {
                 let (owner, name) = (human_owner(), Some(name));
-                let request = if macos {
+                let request = if image == MACOS_INSTALL {
                     Request::CreateMacos { owner, name }
                 } else {
                     Request::CreateLinux {
                         owner,
                         name,
-                        image: None,
+                        image: Some(image),
                     }
                 };
                 match self.call_broker(request) {
@@ -521,12 +564,25 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                     Err(error) => self.last_error = Some(error),
                 }
             }
+            MenuAction::CopySetupPrompt => {
+                let server = Server::Program {
+                    program: &self.config.broker_bin_path,
+                    socket: &self.config.socket_path,
+                };
+                set_clipboard(shared, machines(&server));
+                self.notice = Some(format!(
+                    "Copied. Paste it into an agent on {THIS_COMPUTER}."
+                ));
+            }
             MenuAction::CopyStdioMcpConfig => {
                 let socket = self.config.socket_path.to_string_lossy().into_owned();
                 let config = stdio_mcp_config(&self.config.broker_bin_path, Some(&socket));
                 set_clipboard(shared, config);
-                self.notice = Some("Copied. Paste it into the agent’s MCP settings.".into());
+                self.notice = Some("Copied. Paste it into the app’s MCP settings.".into());
             }
+            MenuAction::CopyLogPrompt => self.copy_log_prompt(shared),
+            MenuAction::ConnectLogComputer(host) => self.connect_log_computer(host, shared),
+            MenuAction::DisconnectLogComputer(host) => self.disconnect_log_computer(host),
             MenuAction::EmergencyDisconnect => self.disconnect_everyone(),
             MenuAction::ChangeSetting(change) => {
                 let request = Request::UpdateSettings {
@@ -581,29 +637,57 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
-    /// Suspends what quitting should, all at once, and waits for it. A machine
-    /// that cannot be suspended keeps running.
-    fn suspend_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
-        let machines = {
+    /// Where the machines end with this process, lets none start any more and
+    /// sees those that are starting up, so that all are shut down. Agents may
+    /// start them, and reach the broker until it ends.
+    fn settle_starts(&self, shared: &Mutex<SharedState>) {
+        if !self.config.machines_end_with_app {
+            return;
+        }
+        let Some(engine) = &self.embedded_engine else {
+            return;
+        };
+        if engine.refuse_starts() {
+            lock(shared).finishing = true;
+            engine.wait_for_starts();
+        }
+    }
+
+    /// Suspends what quitting should, all at once, and waits for it, or shuts
+    /// it down where nothing suspends. A machine that refuses keeps running.
+    /// Machines that would lose their power with this process are shut down
+    /// whatever was `asked`.
+    fn end_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
+        let actions = {
             let mut shared = lock(shared);
-            let wanted = asked.unwrap_or_else(|| {
-                let settings = shared.snapshot.settings.as_ref();
-                settings.is_some_and(|settings| settings.on_quit == OnQuit::Suspend)
-            });
-            let machines = shared.snapshot.suspended_by_quitting();
+            let shut_down = shared.snapshot.machines_end_with_app;
+            let wanted = shut_down
+                || asked.unwrap_or_else(|| {
+                    let settings = shared.snapshot.settings.as_ref();
+                    settings.is_some_and(|settings| settings.on_quit == OnQuit::Suspend)
+                });
+            let machines = shared.snapshot.ended_by_quitting();
             if !wanted || machines.is_empty() {
                 return;
             }
             shared.finishing = true;
             machines
+                .into_iter()
+                .map(|name| {
+                    if shared.snapshot.suspends_on_quit(&name) {
+                        MenuAction::SuspendVm(name)
+                    } else {
+                        MenuAction::StopVm { name, force: false }
+                    }
+                })
+                .collect::<Vec<_>>()
         };
         thread::scope(|scope| {
-            for name in machines {
+            for action in actions {
                 let caller = self.caller();
                 scope.spawn(move || {
-                    let suspended = machine_ops::run(&caller, None, MenuAction::SuspendVm(name));
-                    if let Err(error) = suspended {
-                        tracing::warn!(%error, "A machine keeps running after quitting");
+                    if let Err(error) = machine_ops::run(&caller, None, action) {
+                        tracing::warn!(%error, "A machine still ran when quitting");
                     }
                 });
             }
@@ -618,9 +702,9 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
-    /// Creates a key for the agent called `name` and copies what connects it,
-    /// opening the connection first if it is off.
-    fn connect_agent(&mut self, name: &str, shared: &Mutex<SharedState>) {
+    /// Creates a key for the agent called `name`, opening the connection first
+    /// if it is off. Returns its name, the address, and the key.
+    fn connect_agent(&mut self, name: &str) -> Option<(String, String, String)> {
         if self.http_mcp.is_none() && self.embedded_engine.is_some() {
             self.start_http_mcp(self.http_bind());
             if self.http_mcp.is_some() {
@@ -643,16 +727,12 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 None
             }
         };
-        if let Some(url) = confirmed_url {
-            match self.tokens.create(name, OwnerKind::Agent) {
-                Ok((summary, raw_token)) => {
-                    set_clipboard(shared, http_mcp_config(&url, &raw_token));
-                    self.notice = Some(format!(
-                        "Copied the setup for {}. Paste it into its MCP settings.",
-                        summary.label
-                    ));
-                }
-                Err(error) => self.last_error = Some(error.to_string()),
+        let url = confirmed_url?;
+        match self.tokens.create(name, OwnerKind::Agent) {
+            Ok((summary, key)) => Some((summary.label, url, key)),
+            Err(error) => {
+                self.last_error = Some(error.to_string());
+                None
             }
         }
     }
@@ -735,7 +815,7 @@ pub(super) fn probe_http_mcp_health(addr: SocketAddr) -> bool {
     text.starts_with("HTTP/1.1 200") && text.contains("\"host_control\":\"impossible\"")
 }
 
-fn set_clipboard(shared: &Mutex<SharedState>, text: String) {
+pub(super) fn set_clipboard(shared: &Mutex<SharedState>, text: String) {
     lock(shared).pending_clipboard = Some(text);
 }
 
@@ -762,6 +842,7 @@ fn finish<B: Backend + 'static>(
         });
     }
     shared.finished.add(ticket);
+    shared.holding.remove(&ticket);
 }
 
 pub(super) fn run_worker<B: Backend + 'static>(
@@ -817,6 +898,7 @@ pub(super) fn run_worker<B: Backend + 'static>(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    runtime.settle_starts(shared);
     // As it is now, which decides what is suspended.
     runtime.refresh(shared);
 
@@ -826,7 +908,7 @@ pub(super) fn run_worker<B: Backend + 'static>(
     for lease_id in leases {
         let _ = runtime.call_broker(Request::Release { lease_id });
     }
-    runtime.suspend_before_quitting(shared, suspend);
+    runtime.end_before_quitting(shared, suspend);
     if let Some(handle) = runtime.http_mcp.take() {
         handle.shutdown();
     }

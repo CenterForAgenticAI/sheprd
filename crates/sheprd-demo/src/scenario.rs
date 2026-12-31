@@ -245,6 +245,7 @@ impl Builder<'_> {
             label: project.to_owned(),
             custom: false,
             cwd: cwd.clone(),
+            titled: false,
         }))?;
         Ok((id, cwd))
     }

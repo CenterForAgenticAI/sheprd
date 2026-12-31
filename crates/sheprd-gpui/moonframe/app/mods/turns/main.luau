@@ -44,6 +44,8 @@ return mod {
 			preview = true,
 			-- The card is all about the prompt, under its number.
 			summary_lines = turns.lines,
+			-- Over the conversation where the gutter is narrower.
+			card_width = turns.card_width,
 			emphasis = "summary",
 			inset = turns.inset,
 			width = turns.width,

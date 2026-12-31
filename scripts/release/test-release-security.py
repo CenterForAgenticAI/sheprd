@@ -135,8 +135,9 @@ class ReleaseTargets(unittest.TestCase):
         runner = (ROOT / ".cargo/ci-tests.sh").read_text()
         for command in ('args=(--locked "${scope[@]}")',
                         'if [[ ${FEATURES:?} == all ]]; then\n    args+=(--all-features)\nfi',
-                        'cargo nextest run --profile ci "${args[@]}"',
-                        'cargo nextest run --profile ci --no-tests=pass "${args[@]}"',
+                        'nextest=(cargo nextest run --profile ci)\n'
+                        'if [[ $SCOPE != --workspace ]]; then nextest+=(--no-tests=pass); fi\n'
+                        'env "$runner_var=./$runner" "${nextest[@]}" "${args[@]}"',
                         'cargo test --doc "${args[@]}"'):
             self.assertIn(command, runner)
         # The checks job lints and tests the crates ci-scope.py selected
@@ -232,13 +233,15 @@ class ReleaseTargets(unittest.TestCase):
         self.assertEqual(re.findall(r"- runner: (\S+)\n            target: (\S+)", linux), [
             ("ubuntu-24.04", "x86_64-unknown-linux-gnu"),
             ("ubuntu-24.04-arm", "aarch64-unknown-linux-gnu")])
-        for command in ('cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET"',
+        for command in ('cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby -p sheprd-machine-broker -p sheprd-vm-menubar --target "$TARGET"',
                         'python3 scripts/release/smoke-cli.py "target/$TARGET/release/sheprd"',
                         '"target/$TARGET/release/sheprd-acp" --help',
                         '"target/$TARGET/release/sheprd-remote-control" --version',
                         '"target/$TARGET/release/sheprd-automate" --version',
                         '"target/$TARGET/release/sheprd-notify" --version',
                         '"target/$TARGET/release/sheprd-nearby" --version',
+                        '"target/$TARGET/release/sheprd-machine-broker" --version',
+                        '"target/$TARGET/release/sheprd-vm-menubar" --version',
                         'python3 scripts/release/fetch-herdr-core.py "$TARGET" "target/$TARGET/release"',
                         '"target/$TARGET/release/herdr-core" --version',
                         'test "$(rustc -vV | sed -n \'s/^host: //p\')" = "$TARGET"',
@@ -362,7 +365,7 @@ class ReleaseTargets(unittest.TestCase):
             self.assertNotIn("secrets.", jobs[name])
             self.assertNotIn("environment:", jobs[name])
         for name, job in jobs.items():
-            if name in ("website", "stop-failed-beta"):
+            if name == "website" or name.startswith("stop-failed-beta"):
                 # Only dispatch site.yml on main, or cancel this run; no checkout or secrets.
                 self.assertNotIn("actions/checkout", job)
                 self.assertNotIn("secrets.", job)

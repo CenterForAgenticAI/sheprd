@@ -86,9 +86,11 @@ them: on `main` they would hold the account-wide macOS runners this workflow's
 own macOS builds wait for. `just release` dispatches without waiting, so the
 release builds overlap CI; `sign`, `windows-sign`, and everything after them
 wait behind `ci-gate`, so nothing is signed or published before CI passes.
-When the gate fails for a merge's beta, `stop-failed-beta` cancels the run, so
-its remaining builds do not hold up the next beta. A dispatched release keeps
-its builds, so its failed gate can be rerun once CI passes.
+When the gate or any pre-signing build/metadata job fails or times out for a
+merge's beta, its `stop-failed-beta*` job cancels the run immediately so
+remaining builds do not hold up the next beta (and matrix builds fail fast on
+pushes). A dispatched release keeps its builds, so only the failed job can be
+rerun.
 
 A release runs from its own branch. `dispatch.sh` creates `release/<sha>` on
 GitHub at the main commit it releases, starts a full manual CI run there, and
@@ -196,7 +198,9 @@ or resolve shared libraries. Output is `Sheprd-VERSION-TARGET.tar.gz`, with a
 same-named root containing `bin/sheprd`, `bin/sheprd-acp`,
 `bin/sheprd-remote-control`, `bin/sheprd-automate`, `bin/sheprd-notify`, the
 daemon that posts notifications while the app is closed, and `bin/sheprd-nearby`, the
-Bluetooth helper for nearby pairing and presence (all taken from beside the binary), a scalable SVG icon, desktop entry, license and
+Bluetooth helper for nearby pairing and presence, `bin/sheprd-machine-broker`, which
+runs virtual machines for agents, and `bin/sheprd-vm-menubar`, the Sheprd VM app
+(all taken from beside the binary), a scalable SVG icon, a desktop entry for each app, license and
 notice under `share/`, plus the legacy names as links: `herdr-gpui -> sheprd` and
 `herdr-HELPER -> sheprd-HELPER`.
 The relative main-command symlink follows standalone updates to `sheprd`.
@@ -215,8 +219,9 @@ are compressed with xz. nfpm is the only packaging tool;
 SHA-256 copied from that release's Sigstore-verified `checksums.txt`. Package
 dependencies are declared explicitly, not inferred: the binary requires
 GLIBC_2.39 (it is built on Ubuntu 24.04), links ALSA, FreeType, Fontconfig, xcb and
-xkbcommon, and dlopens the Vulkan loader and libwayland-client. RPM
-requirements are sonames so they resolve on any RPM distribution. Entries are
+xkbcommon, and dlopens the Vulkan loader and libwayland-client. Sandbox imports
+also require Python 3 and Git on the host. RPM library requirements are
+sonames so they resolve on any RPM distribution. Entries are
 stamped with the release date, and the release host name is kept out of the
 RPM header, so repackaging one release produces identical bytes.
 The same completed packages are also published as `Herdr-VERSION-TARGET.deb`,
@@ -229,7 +234,7 @@ of identical bytes keeps the release below deployed updaters' 128-asset limit.
 `scripts/release/smoke-linux-packages.sh VERSION TARGET DIST_DIR` then installs
 each package into digest-pinned Ubuntu 24.04, Debian 13 and Fedora 42 containers,
 plus Arch Linux on x86_64 (no official ARM64 image exists), runs both `sheprd --help` and `herdr-gpui --help`
-and the shipped programs' `--help` or `--version`,
+and the shipped programs' `--help` or `--version`, checks Python 3 and Git,
 fails if `ldd` reports a missing library or a dlopened loader is absent, and removes
 the package again. When packaged dependencies change, update `DEPENDS` in
 `package-linux-distro.py` and rerun the smoke script.
@@ -442,6 +447,10 @@ While any of these values are unset, `msstore.py` prints a `::warning::` and
 exits cleanly so releases continue uninterrupted until the Store listing is live.
 
 ## Updater Signing
+
+`vm-menubar.yml` signs the standalone VM app's `vm-update-manifest.json` with the
+same key; see [the Sheprd VM app](../../docs/updating.md#the-sheprd-vm-app).
+
 
 These scripts publish the exact Sheprd names accepted by the deployed
 [compatibility bridge](../../docs/updating.md#sheprd-compatibility-rollout).

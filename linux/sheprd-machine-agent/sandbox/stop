@@ -1,0 +1,14 @@
+#!/bin/sh
+# Shuts a sandbox down, run through the agent. It leaves the agent's process
+# group, so the agent answers before everything ends. `reboot` refuses to run in the
+# chroot sandboxes live in, so the kernel is asked: disks read-only, then reset.
+# Firecracker exits when its guest resets.
+setsid sh -c '
+    sleep 0.1
+    kill -TERM -1
+    sleep 0.5
+    sync
+    echo u >/proc/sysrq-trigger
+    sleep 0.1
+    echo b >/proc/sysrq-trigger
+' >/dev/null 2>&1 </dev/null &

@@ -1,29 +1,101 @@
 //! QEMU and optional `swtpm` process supervision and private `0700` runtime
 //! socket directory management on Linux.
-#![allow(unsafe_code)]
 
 use super::{
     args::{LaunchSpec, RuntimePaths},
     swtpm::SwtpmProcess,
 };
-use crate::{Error, Name, Result};
+use crate::{
+    Error, Name, Result,
+    backend::child::{end_with_parent, keep_tail},
+};
 use std::{
+    ffi::OsStr,
     fs,
-    io::Read as _,
-    os::unix::{fs::PermissionsExt as _, process::CommandExt as _},
+    io::ErrorKind,
+    os::unix::{
+        ffi::OsStrExt as _,
+        fs::{MetadataExt as _, PermissionsExt as _},
+    },
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
 };
 
-/// Creates a private `0700` runtime directory for `name`'s Unix sockets.
-pub fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
+const DISPLAY_SOCKET: &str = "display.sock";
+
+/// Where the sockets of `name`, whose files are in `folder`, are.
+fn runtime_dir(name: &Name, folder: &Path) -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
         .map(|runtime| runtime.join("sheprd").join("machines").join(name.as_str()))
-        .unwrap_or_else(|| folder.join("run"));
+        .unwrap_or_else(|| folder.join("run"))
+}
+
+/// The screen of `name` while it runs, over RFB, for another process of this
+/// person's to show.
+pub fn display_socket(name: &Name, folder: &Path) -> PathBuf {
+    runtime_dir(name, folder).join(DISPLAY_SOCKET)
+}
+
+/// Refuses with [`Error::Busy`] while any process runs `name`, such as another
+/// app: its files and sockets are not to be touched.
+pub fn ensure_stopped(name: &Name, folder: &Path) -> Result<()> {
+    // The kernel's list, as connecting would take the place of the machine's
+    // own client.
+    ensure_none_for(Path::new("/proc/net/unix"), name, folder)
+}
+
+/// A `list` that cannot be read refuses too: the machine may be running.
+fn ensure_none_for(list: &Path, name: &Name, folder: &Path) -> Result<()> {
+    let sockets = fs::read(list).map_err(|source| Error::Read {
+        path: list.to_owned(),
+        source,
+    })?;
+    if has_socket_of(&sockets, name, folder) {
+        return Err(Error::Busy(name.clone()));
+    }
+    Ok(())
+}
+
+/// Whether a process holds a socket it bound for `name`, from the kernel's list
+/// of them. A file left behind by one that ended is not on it.
+///
+/// The process may have started with another `XDG_RUNTIME_DIR` than this one,
+/// or none, so every folder [`runtime_dir`] could have given it counts.
+fn has_socket_of(list: &[u8], name: &Name, folder: &Path) -> bool {
+    let beside = folder.join("run");
+    let shared = Path::new("sheprd").join("machines").join(name.as_str());
+    list.split(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            // Only the path, the last column, has a slash. An abstract one has
+            // an `@` before it.
+            let start = line.iter().position(|byte| *byte == b'/')?;
+            line[..start]
+                .ends_with(b" ")
+                .then(|| Path::new(OsStr::from_bytes(&line[start..])))
+        })
+        .filter_map(Path::parent)
+        .any(|dir| dir == beside || (dir.ends_with(&shared) && !is_of_another(dir, folder)))
+}
+
+/// Whether `dir` is another person's than `folder`: the list has everyone's
+/// sockets, and their machines can have the same names. One that is gone may
+/// still be this person's running machine.
+fn is_of_another(dir: &Path, folder: &Path) -> bool {
+    match (fs::metadata(dir), fs::metadata(folder)) {
+        (Ok(dir), Ok(folder)) => dir.uid() != folder.uid(),
+        (Err(error), _) => error.kind() == ErrorKind::PermissionDenied,
+        (Ok(_), Err(_)) => false,
+    }
+}
+
+/// Creates a private `0700` runtime directory for `name`'s Unix sockets.
+pub fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
+    ensure_stopped(name, folder)?;
+    let base = runtime_dir(name, folder);
 
     fs::create_dir_all(&base).map_err(|source| Error::Write {
         path: base.clone(),
@@ -37,7 +109,7 @@ pub fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
     })?;
 
     let qmp_sock = base.join("qmp.sock");
-    let display_sock = base.join("display.sock");
+    let display_sock = base.join(DISPLAY_SOCKET);
     let agent_sock = base.join("agent.sock");
     let swtpm_sock = base.join("swtpm.sock");
     for stale in [&qmp_sock, &display_sock, &agent_sock, &swtpm_sock] {
@@ -109,17 +181,7 @@ impl QemuProcess {
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped());
-                // SAFETY: `set_parent_process_death_signal` calls `prctl(PR_SET_PDEATHSIG, SIGTERM)`,
-                // which is async-signal-safe and ensures QEMU exits if this supervisor thread
-                // (or the Sheprd process) dies unexpectedly.
-                unsafe {
-                    cmd.pre_exec(|| {
-                        let _ = rustix::process::set_parent_process_death_signal(Some(
-                            rustix::process::Signal::TERM,
-                        ));
-                        Ok(())
-                    });
-                }
+                end_with_parent(&mut cmd);
                 let mut child = match cmd.spawn() {
                     Ok(child) => child,
                     Err(source) => {
@@ -136,24 +198,8 @@ impl QemuProcess {
                     return;
                 }
 
-                if let Some(mut stderr) = stderr {
-                    let mut buf = [0u8; 4096];
-                    while let Ok(n) = stderr.read(&mut buf) {
-                        if n == 0 {
-                            break;
-                        }
-                        let chunk = String::from_utf8_lossy(&buf[..n]);
-                        if let Ok(mut guard) = tail.lock() {
-                            guard.push_str(&chunk);
-                            if guard.len() > 8192 {
-                                let trim = guard.len() - 8192;
-                                let at = (trim..guard.len())
-                                    .find(|&idx| guard.is_char_boundary(idx))
-                                    .unwrap_or(guard.len());
-                                guard.drain(..at);
-                            }
-                        }
-                    }
+                if let Some(stderr) = stderr {
+                    keep_tail(stderr, &tail);
                 }
             })
             .map_err(|source| {
@@ -248,5 +294,66 @@ impl QemuProcess {
 impl Drop for QemuProcess {
     fn drop(&mut self) {
         self.force_stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn a_list_that_cannot_be_read_does_not_pass_for_a_stopped_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = Name::try_from("vm".to_owned()).unwrap();
+        let list = dir.path().join("unix");
+        assert!(matches!(
+            ensure_none_for(&list, &name, dir.path()),
+            Err(Error::Read { .. })
+        ));
+        fs::write(&list, "Num RefCount Protocol\n").unwrap();
+        ensure_none_for(&list, &name, dir.path()).unwrap();
+    }
+
+    #[test]
+    fn only_a_socket_some_process_holds_makes_a_machine_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = Name::try_from("vm".to_owned()).unwrap();
+        let folder = dir.path().join("vm");
+        let busy = |name: &Name, folder: &Path| {
+            has_socket_of(&fs::read("/proc/net/unix").unwrap(), name, folder)
+        };
+        // Beside its files, and in a runtime folder this process does not have.
+        for runtime in [
+            folder.join("run"),
+            dir.path().join("elsewhere/sheprd/machines/vm"),
+        ] {
+            fs::create_dir_all(&folder).unwrap();
+            fs::create_dir_all(&runtime).unwrap();
+            assert!(!busy(&name, &folder));
+            let socket = UnixListener::bind(runtime.join("qmp.sock")).unwrap();
+            assert!(busy(&name, &folder), "{}", runtime.display());
+            // Another machine whose name starts the same is not it.
+            let other = Name::try_from("v".to_owned()).unwrap();
+            assert!(!busy(&other, &dir.path().join("v")));
+            drop(socket);
+            assert!(runtime.join("qmp.sock").exists() && !busy(&name, &folder));
+        }
+    }
+
+    #[test]
+    fn a_machine_of_the_same_name_of_another_person_is_not_this_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = Name::try_from("vm".to_owned()).unwrap();
+        // `/proc/1/root` is closed to all but root, as `/run/user` of others is.
+        let list = b"0: 2 0 10000 1 1 9 /proc/1/root/sheprd/machines/vm/qmp.sock\n";
+        let closed = fs::metadata("/proc/1/root/sheprd/machines/vm")
+            .is_err_and(|error| error.kind() == ErrorKind::PermissionDenied);
+        assert_eq!(has_socket_of(list, &name, dir.path()), !closed);
+        // Its own, whose folder was removed while it ran.
+        let gone = b"0: 2 0 10000 1 1 9 /nowhere/sheprd/machines/vm/qmp.sock\n";
+        assert!(has_socket_of(gone, &name, dir.path()));
     }
 }

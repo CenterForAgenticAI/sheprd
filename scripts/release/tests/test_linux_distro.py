@@ -58,6 +58,8 @@ class LinuxDistroTests(unittest.TestCase):
         (self.work / "sheprd-automate").write_bytes(b"automation daemon")
         (self.work / "sheprd-notify").write_bytes(b"notification daemon")
         (self.work / "sheprd-nearby").write_bytes(b"bluetooth helper")
+        (self.work / "sheprd-machine-broker").write_bytes(b"machine broker")
+        (self.work / "sheprd-vm-menubar").write_bytes(b"vm app")
         (self.work / "herdr-core").write_bytes(b"herdr-core daemon")
         (self.work / "herdr-core-licenses.txt").write_bytes(b"herdr-core notices")
         self.notices = self.work / "notices.txt"
@@ -120,7 +122,9 @@ class LinuxDistroTests(unittest.TestCase):
                 self.assertIn("libc6 (>= 2.39)", depends["deb"])
                 self.assertIn("libc.so.6(GLIBC_2.39)(64bit)", depends["rpm"])
                 self.assertIn("glibc>=2.39", depends["archlinux"])
-                for requirements in depends.values():
+                for packager, requirements in depends.items():
+                    self.assertIn("git", requirements)
+                    self.assertIn("python" if packager == "archlinux" else "python3", requirements)
                     self.assertIn("wl-clipboard", requirements)
                     self.assertIn("xclip", requirements)
                 # GPUI's platform text support links Fontconfig at startup.

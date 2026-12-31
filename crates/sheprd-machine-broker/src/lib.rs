@@ -8,6 +8,7 @@
 //! audit log, standalone stdio & authenticated Streamable HTTP MCP servers,
 //! and per-user background service installation.
 
+pub mod agent_log;
 pub mod audit;
 pub mod auth;
 pub mod backend;
@@ -20,8 +21,9 @@ pub mod install;
 pub mod mcp;
 pub mod server;
 pub mod service;
+pub mod setup_prompt;
 
-pub use auth::{TokenStore, TokenSummary};
+pub use auth::{KeyScope, TokenStore, TokenSummary};
 #[cfg(target_os = "macos")]
 pub use backend::vm_service;
 pub use backend::{Backend, BackendMachine, HostBackend};

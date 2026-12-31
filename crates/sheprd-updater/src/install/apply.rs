@@ -2,12 +2,16 @@
 //! stage, waits on the parent's commit barrier, swaps the installation, and
 //! records the outcome for manual recovery.
 use super::{
-    HELPER, Mode, WAIT, authenticate, candidate, io,
+    COMMIT_WAIT, HELPER, Mode, authenticate, candidate, io,
     location::{detect, lock_file, no_links, owned},
-    read_request,
+    read_request, stages,
 };
-use crate::error::{Error, Result};
+use crate::{
+    Product,
+    error::{Error, Result},
+};
 use std::{
+    cell::Cell,
     ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, Write},
@@ -186,28 +190,31 @@ pub(super) fn remove_failed_linux_backup(
 
 /// Pass arguments excluding argv[0], before initializing GPUI. Recognized but
 /// malformed helper invocations fail closed rather than starting the GUI.
-pub(crate) fn run_helper(args: &[OsString]) -> Option<ExitCode> {
+pub(crate) fn run_helper(product: Product, args: &[OsString]) -> Option<ExitCode> {
     if args.first().is_none_or(|arg| arg != HELPER) {
         return None;
     }
-    Some(if args.len() == 2 && helper(Path::new(&args[1])).is_ok() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Some(
+        if args.len() == 2 && helper(product, Path::new(&args[1])).is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
-fn helper(stage: &Path) -> Result<()> {
+fn helper(product: Product, stage: &Path) -> Result<()> {
     // Capture the quitting app's PID before signaling READY, while it is still
     // waiting on this helper. Once it exits, macOS reparents us to PID 1.
     let parent = parent_id();
     let cancel = AtomicBool::new(false);
-    let installation = detect(&cancel)?;
+    let installation = detect(product, &cancel)?;
     no_links(stage)?;
     if stage.parent() != installation.destination.parent()
-        || !stage
-            .file_name()
-            .is_some_and(|name| name.as_encoded_bytes().starts_with(b".herdr-update-"))
+        || !stage.file_name().is_some_and(|name| {
+            name.as_encoded_bytes()
+                .starts_with(stages::PREFIX.as_bytes())
+        })
     {
         return Err(Error::StageLocation);
     }
@@ -215,7 +222,7 @@ fn helper(stage: &Path) -> Result<()> {
         return Err(Error::StagePermissions);
     }
     let request = read_request(stage, installation.uid)?;
-    let offer = authenticate(&request)?;
+    let offer = authenticate(product, &request)?;
     let _handoff = lock_file(&installation, ".update-handoff")?;
     candidate(stage, &installation, &offer, &cancel)?;
     // Create once only after stage/request validation. Holding the descriptor
@@ -224,7 +231,7 @@ fn helper(stage: &Path) -> Result<()> {
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(stage.join("install-result.txt"))
+        .open(stage.join(stages::RESULT))
         .map_err(io)?;
     report
         .write_all(b"Helper armed; no committed installation outcome recorded yet.\n")
@@ -242,7 +249,7 @@ fn helper(stage: &Path) -> Result<()> {
     std::io::stdout().write_all(b"READY\n").map_err(io)?;
     std::io::stdout().flush().map_err(io)?;
     let instruction = receiver
-        .recv_timeout(WAIT)
+        .recv_timeout(COMMIT_WAIT)
         .map_err(Error::CommitBarrier)?
         .map_err(io)?;
     let mut expected = b"COMMIT\n".to_vec();
@@ -250,6 +257,9 @@ fn helper(stage: &Path) -> Result<()> {
     if instruction != expected {
         return Err(Error::NotCommitted);
     }
+    let args: Vec<OsString> = request.args.into_iter().map(OsString::from_vec).collect();
+    let cwd = PathBuf::from(OsString::from_vec(request.cwd));
+    let launching = Cell::new(false);
     let result = (|| {
         let start = Instant::now();
         let _lease = loop {
@@ -261,32 +271,33 @@ fn helper(stage: &Path) -> Result<()> {
                 Err(error) => return Err(error),
             }
         };
-        let fresh = detect(&cancel)?;
+        let fresh = detect(product, &cancel)?;
         if fresh.destination != installation.destination {
             return Err(Error::InstallationChanged);
         }
         // Never install the previously inspected tree. Rebuild from the authenticated
         // archive after the parent closes the barrier, then validate again.
         let (tree, candidate) = candidate(stage, &installation, &offer, &cancel)?;
-        let backup = stage.join("previous-installation");
-        let args: Vec<OsString> = request.args.into_iter().map(OsString::from_vec).collect();
-        let cwd = PathBuf::from(OsString::from_vec(request.cwd));
+        let backup = stage.join(stages::BACKUP);
         let target = target(
             &installation.destination,
             &candidate,
             installation.mode,
             crate::brew::recorded,
         )?;
-        let executable = replacement_executable(&target, &candidate, installation.mode)?;
+        let executable = replacement_executable(&target, &candidate, (product, installation.mode))?;
         let result = replace(
             &installation.destination,
             &target,
             &candidate,
             &backup,
             installation.mode,
-            || match installation.mode {
-                Mode::Linux => launch_linux(&executable, &args, &cwd),
-                Mode::Mac => launch_mac(&target, &args, &cwd, parent),
+            || {
+                launching.set(true);
+                match installation.mode {
+                    Mode::Linux => launch_linux(&executable, &args, &cwd),
+                    Mode::Mac => launch_mac(product, &target, &args, &cwd, parent),
+                }
             },
         );
         // Retain failed candidate as well as old installation for manual recovery.
@@ -294,6 +305,11 @@ fn helper(stage: &Path) -> Result<()> {
         result
     })();
     let recorded = record_result(&mut report, &result);
+    // Sheprd VM has quit by now, and it says at its next start that the update
+    // failed. Once the new one was started there may be one running already.
+    if result.is_err() && product == Product::Vm && !launching.get() {
+        let _ = launch_mac(product, &installation.destination, &args, &cwd, parent);
+    }
     match (result, recorded) {
         (Err(error), Err(record)) => Err(Error::RecordOutcome {
             source: Box::new(error),
@@ -309,12 +325,12 @@ fn helper(stage: &Path) -> Result<()> {
 pub(super) fn replacement_executable(
     destination: &Path,
     candidate: &Path,
-    mode: Mode,
+    (product, mode): (Product, Mode),
 ) -> Result<PathBuf> {
     match mode {
         Mode::Linux => Ok(destination.to_owned()),
         Mode::Mac => {
-            let executable = super::bundle::executable(candidate)?;
+            let executable = super::bundle::executable(product, candidate)?;
             let name = executable.file_name().ok_or(Error::BundleNotExecutable)?;
             Ok(destination.join("Contents/MacOS").join(name))
         }
@@ -334,6 +350,7 @@ fn launch_linux(executable: &Path, args: &[OsString], cwd: &Path) -> Result<()> 
 }
 
 pub(super) struct MacLaunch<'a> {
+    pub(super) product: Product,
     pub(super) bundle_id: &'a str,
     pub(super) open: &'a Path,
     pub(super) lsappinfo: &'a Path,
@@ -351,9 +368,16 @@ pub(super) struct MacLaunch<'a> {
 /// privacy after an update even when the app remains enabled in System
 /// Settings. Waiting for the old instance to exit first lets a plain `open`
 /// reuse the pinned Dock tile unless another copy still holds the bundle ID.
-fn launch_mac(bundle: &Path, args: &[OsString], cwd: &Path, parent: u32) -> Result<()> {
+fn launch_mac(
+    product: Product,
+    bundle: &Path,
+    args: &[OsString],
+    cwd: &Path,
+    parent: u32,
+) -> Result<()> {
     let config = MacLaunch {
-        bundle_id: crate::APP_ID,
+        product,
+        bundle_id: product.bundle_id(),
         open: Path::new(MAC_OPEN),
         lsappinfo: Path::new(MAC_LSAPPINFO),
         dock_release: MAC_DOCK_RELEASE,
@@ -376,7 +400,7 @@ pub(super) fn launch_mac_with(
     if wait_parent() && !config.dock_release.is_zero() {
         thread::sleep(config.dock_release);
     }
-    let resolved_args = resolve_mac_args(args, cwd);
+    let resolved_args = resolve_mac_args(config.product, args, cwd);
     let another_running =
         another_instance_running(config.lsappinfo, config.bundle_id, config.lsappinfo_timeout);
     let mut attempt = 1usize;
@@ -420,18 +444,20 @@ pub(super) fn launch_mac_with(
 
 /// Resolve relative path arguments against the saved working directory before
 /// handing them to LaunchServices (`open`), which starts GUI apps with `cwd = /`.
-fn resolve_mac_args(args: &[OsString], cwd: &Path) -> Vec<OsString> {
+pub(super) fn resolve_mac_args(product: Product, args: &[OsString], cwd: &Path) -> Vec<OsString> {
     let mut resolved = Vec::with_capacity(args.len());
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         resolved.push(arg.clone());
-        if arg == "--socket"
+        if product.takes_path(arg)
             && let Some(value) = iter.next()
         {
             let path = Path::new(value);
             if !value.is_empty()
                 && !value.as_encoded_bytes().starts_with(b"-")
                 && !path.is_absolute()
+                // A bare program name is looked up in `PATH`, not in a folder.
+                && !(arg == "--broker-bin" && path.components().count() == 1)
                 && !cwd.as_os_str().is_empty()
             {
                 resolved.push(cwd.join(path).into_os_string());

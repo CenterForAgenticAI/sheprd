@@ -1,7 +1,10 @@
 //! Bounded, path-checked extraction of a verified release archive into a
 //! private tree. Nothing is written outside the extraction root.
 use super::{LIMIT, Mode, check, io};
-use crate::error::{Error, Result};
+use crate::{
+    Product,
+    error::{Error, Result},
+};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -38,7 +41,7 @@ pub(super) fn safe_link(path: &Path, target: &Path) -> bool {
 pub(super) fn extract(
     archive: &Path,
     root: &Path,
-    mode: Mode,
+    (product, mode): (Product, Mode),
     name: &str,
     cancel: &AtomicBool,
 ) -> Result<PathBuf> {
@@ -75,7 +78,8 @@ pub(super) fn extract(
                 return Err(Error::LinuxPayload);
             }
         } else {
-            let name = super::bundle::ROOTS
+            let name = product
+                .roots()
                 .iter()
                 .copied()
                 .find(|name| path.starts_with(name))

@@ -4,8 +4,8 @@
 //! same hidden link at the old path, and the same restart. A Homebrew bundle
 //! never moves itself, as its receipt would go stale; the user reinstalls it
 //! from the current cask instead.
-use super::{Installation, Mode, bundle, io, location};
-use crate::{Error, Result, brew};
+use super::{Installation, Mode, apply::resolve_mac_args, bundle, io, location};
+use crate::{Error, Product, Result, brew};
 use std::{
     fs,
     io::ErrorKind,
@@ -52,7 +52,7 @@ impl Legacy {
             return None;
         }
         let executable = std::env::current_exe().ok()?;
-        let bundle = location::mac_bundle(&executable).ok()?;
+        let bundle = location::mac_bundle(Product::Sheprd, &executable).ok()?;
         Self::at(&bundle, brew::recording_cask)
     }
 
@@ -112,6 +112,7 @@ impl LegacyBundle {
     pub fn rename_and_relaunch(&self) -> Result<()> {
         let uid = location::effective_uid()?;
         let installation = Installation {
+            product: Product::Sheprd,
             mode: Mode::Mac,
             destination: self.bundle.clone(),
             executable: std::env::current_exe().map_err(io)?,
@@ -120,7 +121,7 @@ impl LegacyBundle {
         // An update replacing this bundle holds the same lock.
         let _lease = location::lock(&installation)?;
         self.rename()?;
-        bundle::executable(&self.renamed)
+        bundle::executable(Product::Sheprd, &self.renamed)
             .map_err(|_| Error::RelaunchMissing(self.renamed.join("Contents/MacOS")))?;
         brew::schedule_relaunch(
             std::process::id(),
@@ -129,6 +130,7 @@ impl LegacyBundle {
             "/usr/bin:/bin",
             brew::RELAUNCH,
             &MOVED,
+            &[],
         )
     }
 
@@ -151,6 +153,28 @@ impl LegacyBundle {
         }
         Ok(())
     }
+}
+
+const REOPENED: brew::Alerts = brew::Alerts {
+    stuck: "Sheprd VM did not quit in time to restart. Quit Sheprd VM, then open it again.",
+    failed: "Sheprd VM could not restart. Open Sheprd VM from Applications.",
+};
+
+/// Opens this very copy again once this process exits, as it was started.
+pub(crate) fn reopen(product: Product) -> Result<()> {
+    let bundle = location::mac_bundle(product, &std::env::current_exe().map_err(io)?)?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // A folder that is gone must not keep the app closed.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    brew::schedule_relaunch(
+        std::process::id(),
+        &bundle,
+        product.bundle_id(),
+        "/usr/bin:/bin",
+        brew::RELAUNCH,
+        &REOPENED,
+        &resolve_mac_args(product, &args, &cwd),
+    )
 }
 
 fn absent(path: &Path) -> std::io::Result<bool> {

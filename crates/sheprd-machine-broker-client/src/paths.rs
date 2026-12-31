@@ -18,6 +18,12 @@ pub const TOKENS_NAME: &str = "machine-broker-tokens.json";
 /// File name of the broker's history, beside its token store.
 pub const HISTORY_NAME: &str = "machine-broker-history.sqlite3";
 
+/// File name of what agents say they ran, beside its token store.
+pub const AGENT_LOG_NAME: &str = "machine-broker-agent-log.sqlite3";
+
+/// File name of the computers whose agents log here, beside its token store.
+pub const LOG_COMPUTERS_NAME: &str = "machine-broker-log-computers.json";
+
 /// File name of the person's broker settings, beside its token store.
 pub const SETTINGS_NAME: &str = "machine-broker-settings.json";
 

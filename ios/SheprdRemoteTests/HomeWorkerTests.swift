@@ -3,8 +3,8 @@ import UIKit
 import XCTest
 @testable import SheprdRemote
 
-/// Managed agents in Home's list: lines under their caller, folded past
-/// three, never counted, and never hiding a question.
+/// Managed agents in Home's list: lines under their caller, folding only
+/// reports, never counted, and never hiding a question.
 @MainActor
 final class HomeWorkerTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -58,27 +58,55 @@ final class HomeWorkerTests: XCTestCase {
     }
 
     func testWorkersListUnderTheirCallerAndCountForNothing() throws {
-        let state = state(HomeListBuilder(), try items(workers: 2, unread: true))
+        let state = state(HomeListBuilder(), try items(workers: 4, working: 4))
         let section = try XCTUnwrap(state.sections.first)
         XCTAssertEqual(section.count, 1)
-        XCTAssertEqual(section.rows.count, 3)
+        XCTAssertEqual(section.rows.count, 5)
         XCTAssertEqual(state.workers, Set(section.rows.dropFirst()))
         let nested = section.rows.dropFirst().compactMap { state.contents[$0]?.face }
-        XCTAssertEqual(nested.map { $0.nested?.continues }, [true, false])
-        XCTAssertTrue(nested.allSatisfy { $0.rail == nil && $0.line?.words == "Reported" })
-        // Only the last line parts from what follows.
-        XCTAssertEqual(state.unseparated, Set(section.rows))
+        XCTAssertEqual(nested.map { $0.nested?.first }, [true, false, false, false])
+        XCTAssertEqual(nested.map { $0.nested?.continues }, [true, true, true, false])
+        XCTAssertTrue(nested.allSatisfy { $0.rail == nil && $0.line?.glyph == .working })
+        XCTAssertEqual(state.unseparated, Set(section.rows.dropFirst()))
     }
 
-    func testMoreThanThreeFoldUntilTapped() throws {
+    func testReportDisclosureKeepsItsPlaceAndLatestTime() throws {
         let builder = HomeListBuilder()
-        let items = try items(workers: 5)
-        let folded = try XCTUnwrap(state(builder, items).sections.first?.rows)
-        XCTAssertEqual(folded.count, 5)
-        let caller = try XCTUnwrap(state(builder, items).contents[try XCTUnwrap(folded.last)]?.folds)
-        XCTAssertEqual(caller, folded.first)
+        var chats = try items(workers: 5, unread: true, working: 1)
+        chats[3].lastAnswer = now
+        let folded = state(builder, chats)
+        let rows = try XCTUnwrap(folded.sections.first?.rows)
+        XCTAssertEqual(rows.count, 3)
+        let header = try XCTUnwrap(folded.contents[try XCTUnwrap(rows.last)])
+        let caller = try XCTUnwrap(header.folds)
+        XCTAssertEqual(caller, rows.first)
+        XCTAssertEqual(header.face.nested?.expanded, false)
+        XCTAssertEqual(header.face.line?.clock, .ago(now))
         builder.toggleWorkers(of: caller)
-        XCTAssertEqual(state(builder, items).sections.first?.rows.count, 7)
+        let open = state(builder, chats)
+        let expanded = try XCTUnwrap(open.sections.first?.rows)
+        XCTAssertEqual(Array(expanded.prefix(3)), rows)
+        XCTAssertEqual(open.contents[header.id]?.face.nested?.expanded, true)
+        XCTAssertTrue(open.unseparated.contains(header.id))
+        let reports = expanded.dropFirst(3).compactMap { open.contents[$0] }
+        XCTAssertEqual(reports.count, 4)
+        XCTAssertTrue(reports.allSatisfy { $0.face.line?.glyph == .reported && $0.route != nil })
+        XCTAssertEqual(reports.first?.face.nested?.first, true)
+        XCTAssertEqual(reports.last?.face.nested?.continues, false)
+        builder.toggleWorkers(of: caller)
+        XCTAssertEqual(state(builder, chats).sections.first?.rows, rows)
+    }
+
+    func testUnreadWorkerWithRunningShellKeepsItsBackgroundMark() throws {
+        var chats = try items(workers: 1, unread: true)
+        let worker = chats[1]
+        var chat = worker.chat
+        chat.summary?.running = 1
+        chats[1] = ChatItem(computer: worker.computer, workspace: worker.workspace, chat: chat)
+        let list = state(HomeListBuilder(), chats)
+        let content = try XCTUnwrap(list.contents[try XCTUnwrap(list.workers.first)])
+        XCTAssertNil(content.folds)
+        XCTAssertEqual(content.face.line?.glyph, .background)
     }
 
     func testAWorkersQuestionShowsInFullAndLiftsItsCaller() throws {
@@ -140,16 +168,30 @@ final class HomeWorkerTests: XCTestCase {
         XCTAssertEqual(sections.first?.selectableChats.map(\.chat.pane), ["lead", "w0", "w1"])
     }
 
-    func testALineKeepsItsTitleBesideTheStatusAtEveryTextSize() throws {
-        let state = state(HomeListBuilder(), try items(workers: 1))
+    func testAWorkerGetsTheWholeLineAfterItsGlyphAtEveryTextSize() throws {
+        let state = state(HomeListBuilder(), try items(workers: 1, working: 1))
         let content = try XCTUnwrap(state.contents[try XCTUnwrap(state.workers.first)])
         for size in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
             let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: size), titleLines: 2, detailLines: 2)
             let layout = content.layout(style, width: 362, leading: 20, trailing: 20)
             XCTAssertGreaterThanOrEqual(layout.height, 44)
             XCTAssertGreaterThan(layout.title.width, 0)
-            XCTAssertLessThanOrEqual(layout.title.maxX, layout.glyph.minX)
-            XCTAssertGreaterThanOrEqual(layout.title.minX, layout.connector.maxX)
+            XCTAssertEqual(layout.title.maxX, 342)
+            XCTAssertTrue(layout.status.isEmpty)
+            XCTAssertEqual(layout.glyph.minX, 20)
+            XCTAssertGreaterThan(layout.title.minX, layout.glyph.maxX)
+            XCTAssertEqual(layout.connector.minX, layout.glyph.midX)
         }
+    }
+
+    func testReportTimeMovesBelowTheCountWhenSpaceIsTight() throws {
+        let state = state(HomeListBuilder(), try items(workers: 10))
+        let content = try XCTUnwrap(state.contents[try XCTUnwrap(state.workers.first)])
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityLarge)
+        let style = HomeRowStyle(traits: traits, titleLines: 1, detailLines: 1)
+        let layout = content.layout(style, width: 300, leading: 20, trailing: 20)
+        XCTAssertGreaterThan(layout.status.minY, layout.title.maxY)
+        XCTAssertLessThan(layout.status.maxX, layout.accessory.minX)
+        XCTAssertLessThanOrEqual(layout.status.maxY, layout.height)
     }
 }

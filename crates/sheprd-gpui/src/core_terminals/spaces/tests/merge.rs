@@ -19,6 +19,30 @@ fn a_new_title_here_does_not_hold_back_changes_from_elsewhere() {
 }
 
 #[test]
+fn a_title_an_agent_gave_is_known_as_one_elsewhere_until_the_person_renames() {
+    let mut core = FakeCore::default();
+    let mut desk = Client::new();
+    let api = desk.keep("api", "/src/api");
+    desk.settle(&mut core);
+    let mut laptop = Client::new();
+    laptop.settle(&mut core);
+    let titled = |client: &Client| {
+        let kept = client.store.kept_workspace(&scope(), &api).unwrap();
+        (kept.label.clone(), kept.titled)
+    };
+
+    assert!(laptop.store.title_kept(&scope(), &api, "Fix login"));
+    laptop.settle(&mut core);
+    desk.settle(&mut core);
+    assert_eq!(titled(&desk), ("Fix login".into(), true));
+
+    assert!(desk.store.rename_kept(&scope(), &api, "Fix login"));
+    desk.settle(&mut core);
+    laptop.settle(&mut core);
+    assert_eq!(titled(&laptop), ("Fix login".into(), false));
+}
+
+#[test]
 fn changes_on_both_sides_merge_record_by_record() {
     let mut core = FakeCore::default();
     let mut desk = Client::new();
