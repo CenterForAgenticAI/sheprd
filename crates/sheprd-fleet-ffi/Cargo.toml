@@ -22,8 +22,6 @@ workspace = true
 [dependencies]
 base64.workspace                = true
 sheprd-traces                   = { features = ["mobile-card"], workspace = true }
-# Mermaid and DOT fences drawn as the desktop draws them, without its GPUI view.
-moonframe-diagram.workspace     = true
 p256.workspace                  = true
 serde.workspace                 = true
 sheprd-announcements.workspace  = true
@@ -32,7 +30,7 @@ sheprd-credentials.workspace    = true
 serde_json.workspace            = true
 sheprd-relay-directory.workspace = true
 sheprd-remote-control.workspace = true
-# Draws the diagrams' SVG, as the shared page does.
+# Mermaid and DOT fences as SVG, drawn as the shared page draws them.
 sheprd-share-viewer.workspace   = true
 sheprd-ssh.workspace            = true
 thiserror.workspace             = true

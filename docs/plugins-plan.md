@@ -11,7 +11,7 @@ that only uses shared places and data runs in both.
   mods in `crates/sheprd-gpui/moonframe/app`. Moonframe loads packages between
   the app's mods and the user's folder, by name: a package's `mods/worktrees`
   takes the place of Sheprd's.
-- Newer Moonframe than the pinned `a27247c` has the rest: the plugins window,
+- The pinned Moonframe has the rest: the plugins window,
   Git installs, plugin repositories, a reviewed list, permissions, updates with
   Go Back, per-plugin settings, `mod new/link/test/index`, and a skill that
   teaches agents to write one. See Moonframe's `docs/plugins.md`.

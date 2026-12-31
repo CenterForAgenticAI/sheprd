@@ -26,7 +26,7 @@ on:
 permissions: {}
 concurrency:
   group: relay-distribution-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   clients:
@@ -72,7 +72,10 @@ jobs:
 
   swift:
     if: github.event.pull_request.draft != true
-    runs-on: macos-15
+    # Members' PR checks run on our own Macs when CI_MACOS_RUNNER names them so
+    # PR pushes do not crowd hosted macOS release slots; dispatches, forks, and
+    # bots stay on hosted macos-15.
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) && vars.CI_MACOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -80,6 +83,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-self-hosted.sh
       - run: swift test && swift test --package-path crates/sheprd-relay/swift
       - name: Resolve the root package by revision from an external Swift application
         # SwiftPM clones the local checkout, which lacks the website's LFS videos.

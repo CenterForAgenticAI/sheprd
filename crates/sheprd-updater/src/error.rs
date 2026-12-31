@@ -1,4 +1,5 @@
 //! Typed updater failures. Remote diagnostics are sources, never display text.
+use super::Product;
 use chrono::{DateTime, DurationRound as _, Local, TimeDelta, Utc};
 use std::{io, path::PathBuf, process::ExitStatus};
 
@@ -285,8 +286,8 @@ pub enum Error {
     RootUser,
     #[error("Unsupported installation platform")]
     UnsupportedPlatform,
-    #[error("Not an installed Sheprd or legacy Herdr app")]
-    NotHerdrBundle,
+    #[error("Not an installed {}", .0.expected_app())]
+    NotAppBundle(Product),
     #[error("HOME is not set")]
     MissingHome,
     #[error("No installation parent")]
@@ -299,8 +300,8 @@ pub enum Error {
     UnsafeLock,
     #[error("Bundle version differs from signed manifest")]
     BundleVersion,
-    #[error("Installed or candidate bundle is not so.pen.herdr-gpui")]
-    BundleIdentifier,
+    #[error("Installed or candidate bundle is not {}", .0.bundle_id())]
+    BundleIdentifier(Product),
     #[error("Update request is stale or not a newer release")]
     StaleRequest,
     #[error("Too many archive entries")]

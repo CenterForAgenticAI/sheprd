@@ -1,5 +1,5 @@
 //! The installed format chooses the signed asset, never the host distribution.
-use super::{Error, Result};
+use super::{Error, Product, Result};
 
 /// Legacy and current publication names. These are the only exact aliases an
 /// installed compatibility client accepts; manifests retain their schemas.
@@ -32,12 +32,34 @@ pub(crate) enum Format {
     /// The per-user Windows `-setup.exe`, listed in its own signed manifest so
     /// installed macOS and Linux clients never see a target they reject.
     Installer,
+    /// The standalone Sheprd VM app, in releases of its own.
+    Vm,
 }
 
 /// The Windows targets a release publishes an installer for.
 pub(crate) const WINDOWS_TARGETS: [&str; 2] = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"];
 
+/// Sheprd VM runs on Apple silicon only.
+pub(crate) const VM_TARGET: &str = "aarch64-apple-darwin";
+
 impl Format {
+    /// What a copy outside any package manager updates from.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn standalone(product: Product) -> Self {
+        match product {
+            Product::Sheprd => Self::Archive,
+            Product::Vm => Self::Vm,
+        }
+    }
+
+    /// Whose releases carry it.
+    pub(crate) fn product(self) -> Product {
+        match self {
+            Self::Vm => Product::Vm,
+            Self::Archive | Self::Deb | Self::Rpm | Self::Arch | Self::Installer => Product::Sheprd,
+        }
+    }
+
     pub(crate) fn accepts(self, version: &str, target: &str, name: &str) -> bool {
         self.name(version, target).is_ok_and(|legacy| {
             Naming::ALL
@@ -68,7 +90,10 @@ impl Format {
             Self::Installer if WINDOWS_TARGETS.contains(&target) => {
                 Ok(format!("Herdr-{version}-{target}-setup.exe"))
             }
-            Self::Installer => Err(Error::UnsupportedTarget),
+            Self::Vm if target == VM_TARGET => {
+                Ok(format!("Sheprd-VM-{version}-arm64-apple-darwin.app.tar.gz"))
+            }
+            Self::Installer | Self::Vm => Err(Error::UnsupportedTarget),
             Self::Deb | Self::Rpm | Self::Arch => {
                 if !matches!(
                     target,
@@ -90,6 +115,7 @@ impl Format {
         match self {
             Self::Archive => ("update-manifest.json", "update-manifest.sig"),
             Self::Installer => ("windows-manifest.json", "windows-manifest.sig"),
+            Self::Vm => ("vm-update-manifest.json", "vm-update-manifest.sig"),
             Self::Deb | Self::Rpm | Self::Arch => ("package-manifest.json", "package-manifest.sig"),
         }
     }
@@ -100,6 +126,8 @@ impl Format {
             Self::Archive => 1,
             Self::Deb | Self::Rpm | Self::Arch => 2,
             Self::Installer => 3,
+            // 4 to 6 are the host builds (`host.rs`, `host_chat.rs`, `host_agent.rs`).
+            Self::Vm => 7,
         }
     }
 }

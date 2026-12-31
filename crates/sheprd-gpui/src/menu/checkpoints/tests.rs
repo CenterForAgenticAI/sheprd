@@ -137,6 +137,20 @@ mod dialog {
 }
 
 #[test]
+fn a_long_prompt_leaves_the_restore_s_question_whole() {
+    let (before, after) = {
+        let short = super::restore_before("MARK");
+        let (before, after) = short.split_once("MARK").unwrap();
+        (before.to_owned(), after.to_owned())
+    };
+    assert!(after.contains('?'));
+    let asked = super::restore_before(&"word ".repeat(48));
+    assert!(asked.starts_with(&before), "{asked}");
+    assert!(asked.ends_with(&format!("…{after}")), "{asked}");
+    assert!(asked.chars().count() < 150, "{asked}");
+}
+
+#[test]
 fn a_herdr_2_agent_mid_turn_warns_a_restore_too() {
     use crate::session_model::Sessions;
     use sheprd_client::protocol::AgentStatus;

@@ -7,7 +7,7 @@ on:
   # each workflow that uses those runners. Trusted code from main, with no
   # checkout, which reads nothing of the run but what GitHub's API says.
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [Android, CI, iOS]
+    workflows: [Android, CI, iOS, Relay distribution, Updater Packaging, VM Menu Bar]
     types: [completed]
   # For what that missed. GitHub starts it hours apart, whatever this says.
   schedule:

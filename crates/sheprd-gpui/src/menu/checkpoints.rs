@@ -12,6 +12,14 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
 
+/// The question of a restore to before `prompt`, of which it keeps the start:
+/// in some languages the question itself comes after it.
+fn restore_before(prompt: &str) -> String {
+    const MAX_PROMPT: usize = 80;
+    let prompt = crate::truncate::ellipsize(prompt, MAX_PROMPT);
+    fl!("checkpoints-restore-before", prompt = prompt.as_ref())
+}
+
 impl SheprdWindow {
     /// The checkout the menu's workspace shows, when checkpoints can reach it.
     pub(crate) fn checkpoint_checkout(&self) -> Option<Checkout> {
@@ -124,7 +132,7 @@ impl SheprdWindow {
                         if let Some(prompt) =
                             self.checkpoint_prompt(&view.checkout, &checkpoint.id, true)
                         {
-                            fl!("checkpoints-restore-before", prompt = prompt)
+                            restore_before(prompt)
                         } else {
                             fl!(
                                 "checkpoints-restore-title",
@@ -133,8 +141,6 @@ impl SheprdWindow {
                             )
                         },
                     )
-                    // A prompt can be several lines long.
-                    .line_clamp(2)
                     .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(line(fl!(

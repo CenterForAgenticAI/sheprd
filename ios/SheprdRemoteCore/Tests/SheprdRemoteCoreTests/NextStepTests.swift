@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SheprdRemoteCore
 
@@ -203,6 +204,47 @@ import Testing
             Entry(id: 4, kind: .agent(text: "Committed.\n::next Merge the PR")),
         ])
         #expect(NextStep.offer(in: again, dismissed: 2) == NextStep.Offer(entry: 4, texts: ["Merge the PR"]))
+    }
+
+    private func turn(_ id: EntryId, _ end: TurnEnd) -> Entry {
+        Entry(id: id, kind: .turn(TurnSummary(durationMs: 2_000, end: end)))
+    }
+
+    private func notice(_ id: EntryId, _ text: String) throws -> Entry {
+        let json = try JSONEncoder().encode(["level": "info", "text": text])
+        return Entry(id: id, kind: .notice(try JSONDecoder().decode(Notice.self, from: json)))
+    }
+
+    @Test func aStoppedTurnOffersToContinue() {
+        let stopped = finished([asked, answered, turn(3, .cancelled)])
+        // Alone, ahead of the reply's and the computer's suggestions.
+        let live = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: nil)], passed: false)
+        #expect(NextStep.offer(in: stopped, live: live) == NextStep.Offer(entry: 3, texts: ["Continue where you left off"]))
+        #expect(NextStep.offer(in: stopped, dismissed: 3, live: live) == nil)
+        // Stopped before any reply, and prompted since.
+        #expect(NextStep.offer(in: finished([asked, turn(3, .cancelled)]))?.entry == 3)
+        #expect(NextStep.offer(in: finished([asked, turn(3, .cancelled), Entry(id: 4, kind: .user(text: "Go", files: 0))])) == nil)
+        #expect(NextStep.offer(in: finished([asked, answered, turn(3, .done)]))?.entry == 2)
+    }
+
+    @Test func anAgentThatTookOverOffersToContinueUntilPrompted() throws {
+        for text in [
+            "Codex continues this conversation and gets the conversation so far with your next prompt.",
+            "Codex continues this conversation and gets what happened since it last took part with your next prompt: 9 entries, 4 more left out for length.",
+        ] {
+            var chat = finished([asked, answered, try notice(3, text), try notice(4, "Switched to Codex.")])
+            chat.agent = "Codex"
+            #expect(NextStep.offer(in: chat) == NextStep.Offer(entry: 3, texts: ["Continue where you left off"]))
+            #expect(NextStep.offer(in: chat, dismissed: 3) == nil)
+            // Switched back unprompted: another agent's handoff.
+            chat.agent = "Claude"
+            #expect(NextStep.offer(in: chat) == nil)
+            chat.agent = "Codex"
+            chat.entries.append(Entry(id: 5, kind: .user(text: "Go", files: 0)))
+            #expect(NextStep.offer(in: chat) == nil)
+        }
+        // Any other notice leaves the reply's own suggestion.
+        #expect(NextStep.offer(in: finished([asked, answered, try notice(3, "Switched to Codex.")]))?.entry == 2)
     }
 
     @Test func aLineAsksWhenItsLastMarkIsAQuestionMark() {

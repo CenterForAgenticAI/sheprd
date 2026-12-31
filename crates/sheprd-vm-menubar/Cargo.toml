@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 sheprd-machine-broker.workspace = true
 sheprd-machine-broker-client.workspace = true
+sheprd-updater.workspace = true
 tracing.workspace = true
 tracing-subscriber = { features = ["fmt"], workspace = true }
 

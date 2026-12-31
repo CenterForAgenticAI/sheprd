@@ -12763,7 +12763,6 @@ name = "sheprd-fleet-ffi"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "moonframe-diagram",
  "p256 0.14.0",
  "serde",
  "serde_json",
@@ -13745,6 +13744,7 @@ dependencies = [
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
  "sheprd-machine-screen",
+ "sheprd-updater",
  "sheprd-vm",
  "tempfile",
  "tracing",

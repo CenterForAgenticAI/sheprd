@@ -54,6 +54,7 @@ fn a_narrow_pane_keeps_both_views_in_reach(cx: &mut TestAppContext) {
         },
         cx,
     );
+    tool_pane::open_live(cx);
     let card = cx.debug_bounds("chat-tool-pane").unwrap();
     let header = cx.debug_bounds("chat-tools-header").unwrap();
     for mode in ["chat-tools-mode-false", "chat-tools-mode-true"] {

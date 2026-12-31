@@ -100,7 +100,7 @@ to its prompt. The accent follows your reading position. Hover over the timeline
 to spread nearby ticks and see green dots on turns with linked worktree changes.
 Ticks sit closer together as a conversation grows, so the timeline never takes
 more than about 60% of the height; past that, scroll over it to browse the rest. Only prompts you
-sent get a tick. Hover over one to read what you typed, then use
+sent get a tick. Hover over one to read what you typed, up to 240 characters, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).
@@ -826,9 +826,9 @@ composer shows that meter in its header, when the pane is wide enough.
 
 ## Tool calls
 
-During a turn, the tool activity pane above the composer shows up to five rows.
-Its header counts the turn's calls and how many are running, waiting, failed,
-and done. Click the tool count to collapse or expand the list.
+During a turn, the tool activity pane above the composer counts the turn's calls
+and how many are running, waiting, failed, and done. Its list starts collapsed:
+click the tool count to expand it, up to five rows at a time, or collapse it again.
 The chat keeps this choice for later turns in the same session.
 By default, **Timeline** shows calls in the order they started; scroll
 up to read earlier calls and click **Latest** to follow new calls again.
@@ -1585,6 +1585,11 @@ To combine suggestions, hold one with your finger or mouse, or Alt-click
 inserts all remaining choices in display order. You can edit the message
 before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
 
+After you stop a turn, or switch to another agent, the only suggestion is
+**Continue where you left off**, on desktop, iPhone, iPad and Android. After a
+switch, that prompt also hands the new agent the conversation. It goes away
+once you send a message.
+
 The suggestion lines stay hidden in desktop chat, the terminal chat view,
 the phone web app, voice reading, list excerpts, and push notifications.
 The rule for a line
@@ -1996,13 +2001,16 @@ next starts.
 Sheprd never infers a parent from the brief text or the focused tab.
 
 On iOS and Android, Home lists a chat another chat's agent started with a
-brief as a line under that chat, with a connector, its title, and a short
-status. **Reported** means it finished and its caller has the answer. These
-lines have no unread mark and count for nothing in the unread badge or the
-section's count, nor on the app's badge unless they need an answer. Mark All
-Read skips nested replies. Account groups chats within each inbox folder, so
-an active worker still counts when its caller is snoozed or settled.
-Past three they fold into **2 more**. A chat at rest while
+brief as a line under that chat. A column of connected status icons leaves
+the rest of each line for the title. **Reported** means it finished and its
+caller has the answer. These lines have no unread mark and do not add to the
+unread badge or the section count. They add to the app badge only when they
+need an answer. Mark All Read skips nested replies. Account groups chats
+within each inbox folder, so an active worker still counts when its caller
+is snoozed or settled.
+
+Only agents that have reported fold under a count showing the latest report
+time when known. Tap the count to show or hide their chats. A chat at rest while
 its agents work says **Waiting on 2 agents**. An agent's question still shows
 in full under its caller, which moves to Needs you with it and stays listed
 under Unread Only. Tap a line to open that chat. On Android, long-press it

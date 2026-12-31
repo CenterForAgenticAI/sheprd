@@ -69,7 +69,8 @@ fn a_long_prompt_is_cut_and_its_attachments_left_out() {
         },
     };
     let turns = turns(&[user(1, &long), files]);
-    assert_eq!(turns[0].label.chars().count(), MAX_CHARS);
+    assert!(turns[0].label.chars().count() <= MAX_CHARS);
+    assert!(turns[0].label.ends_with("word…"), "{}", turns[0].label);
     assert_eq!(turns[1].label, "look");
 }
 
@@ -84,7 +85,11 @@ fn wide_characters_stay_under_the_timeline_s_limit() {
     let (turns, _) = rows([&prompt].into_iter(), &[], None);
     let label = &turns[0].label;
     assert!(label.len() <= MAX_BYTES, "{}", label.len());
-    assert!(!label.is_empty());
+    assert!(label.ends_with("\u{1F600}…"), "{label}");
+    // Exactly what fits is whole.
+    assert_eq!(line(&"a".repeat(MAX_CHARS)), "a".repeat(MAX_CHARS));
+    let cut = line(&"a".repeat(MAX_CHARS + 1));
+    assert_eq!(cut, format!("{}…", "a".repeat(MAX_CHARS - 1)));
 }
 
 #[test]

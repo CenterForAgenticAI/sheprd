@@ -6,7 +6,7 @@
 //! existing installation with that backup. No startup health ACK is assumed.
 
 use super::error::{Error, Result};
-use super::release;
+use super::{Product, release};
 use Error::Io as io;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,6 +17,7 @@ use std::{
     os::unix::{
         ffi::OsStringExt,
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -35,6 +36,7 @@ pub(crate) mod bundle;
 mod location;
 mod rename;
 mod signing;
+mod stages;
 
 pub(super) use apply::run_helper;
 #[cfg(test)]
@@ -44,6 +46,7 @@ use archive::extract;
 use archive::{safe_link, safe_path};
 use location::{detect, lock, owned};
 pub(super) use location::{effective_uid, mac_bundle};
+pub(super) use rename::reopen;
 pub use rename::{HomebrewBundle, Legacy, LegacyBundle};
 use signing::identity;
 
@@ -53,6 +56,10 @@ const HELPER: &str = "--herdr-apply-update";
 const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const REQUEST_LIMIT: u64 = 256 * 1024;
 const WAIT: Duration = Duration::from_secs(120);
+/// How long a ready helper waits for the app to quit. Longer than Sheprd VM
+/// lets work on machines delay that (`QUIT_WORK_CAP`), or the app would quit
+/// with nobody left to start the new one. An app that dies ends it at once.
+const COMMIT_WAIT: Duration = Duration::from_secs(5 * 60);
 
 fn check(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) {
@@ -69,6 +76,7 @@ enum Mode {
 }
 
 struct Installation {
+    product: Product,
     mode: Mode,
     destination: PathBuf,
     executable: PathBuf,
@@ -95,7 +103,7 @@ struct Request {
 
 fn private_directory(parent: &Path) -> Result<TempDir> {
     let dir = tempfile::Builder::new()
-        .prefix(".herdr-update-")
+        .prefix(stages::PREFIX)
         .tempdir_in(parent)
         .map_err(io)?;
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).map_err(io)?;
@@ -167,7 +175,7 @@ pub(super) fn output(command: &mut Command, cancel: &AtomicBool) -> Result<Strin
     String::from_utf8(bytes).map_err(Error::ValidationEncoding)
 }
 
-fn authenticate(request: &Request) -> Result<release::Offer> {
+fn authenticate(product: Product, request: &Request) -> Result<release::Offer> {
     if request.current_version != crate::APP_VERSION
         || release::parse_version(crate::APP_VERSION).is_none()
         || release::parse_version(&request.version) <= release::parse_version(crate::APP_VERSION)
@@ -180,13 +188,13 @@ fn authenticate(request: &Request) -> Result<release::Offer> {
         option_env!("HERDR_UPDATE_PUBLIC_KEY").ok_or(Error::LocalBuild)?,
         &request.version,
     )?;
-    if manifest.schema != 1 {
+    if manifest.schema != release::Format::standalone(product).schema() {
         return Err(Error::ManifestSchema);
     }
     let asset = manifest
         .assets
         .iter()
-        .find(|asset| Some(asset.target.as_str()) == release::target())
+        .find(|asset| Some(asset.target.as_str()) == release::target_for(product))
         .ok_or(Error::MissingPlatformAsset)?
         .clone();
     Ok(release::Offer {
@@ -206,7 +214,7 @@ fn candidate(
     cancel: &AtomicBool,
 ) -> Result<(TempDir, PathBuf)> {
     candidate_with(stage, installation, offer, cancel, |bundle, version| {
-        identity(bundle, version, cancel)
+        identity(installation.product, bundle, version, cancel)
     })
 }
 
@@ -228,9 +236,23 @@ fn candidate_with(
         .name
         .strip_suffix("-update.tar.gz")
         .unwrap_or("");
-    let path = extract(&archive, tree.path(), installation.mode, name, cancel)?;
+    let path = extract(
+        &archive,
+        tree.path(),
+        (installation.product, installation.mode),
+        name,
+        cancel,
+    )?;
     if installation.mode == Mode::Mac {
-        if owned(&bundle::executable(&path)?, installation.uid, false)?.mode() & 0o111 == 0 {
+        if owned(
+            &bundle::executable(installation.product, &path)?,
+            installation.uid,
+            false,
+        )?
+        .mode()
+            & 0o111
+            == 0
+        {
             return Err(Error::BundleNotExecutable);
         }
         let old = identity(&installation.destination, crate::APP_VERSION)?;
@@ -242,13 +264,19 @@ fn candidate_with(
 }
 
 pub(super) fn prepare(
+    product: Product,
     offer: &release::Offer,
     cancel: &AtomicBool,
     progress: impl FnMut(u64, u64),
 ) -> Result<Prepared> {
     check(cancel)?;
-    let installation = detect(cancel)?;
+    let installation = detect(product, cancel)?;
     let lease = lock(&installation)?;
+    if product == Product::Vm {
+        // This version runs well enough to fetch the next one, so what was
+        // kept to go back from it has served its purpose.
+        stages::remove_old(&installation, cancel);
+    }
     let stage = private_directory(
         installation
             .destination
@@ -269,7 +297,7 @@ pub(super) fn prepare(
         cwd: env::current_dir().map_err(io)?.into_os_string().into_vec(),
         token,
     };
-    let authenticated = authenticate(&request)?;
+    let authenticated = authenticate(product, &request)?;
     if !authenticated.same_signed_manifest(offer) {
         return Err(Error::UnauthenticatedOffer);
     }
@@ -367,15 +395,25 @@ fn kill(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub(super) fn install_and_restart(prepared: Prepared, cancel: &AtomicBool) -> Result<RestartGuard> {
-    check(cancel)?;
-    let request = read_request(prepared.stage.path(), prepared.installation.uid)?;
-    let mut child = sheprd_client::new_command(&prepared.installation.executable)
-        .arg(HELPER)
-        .arg(prepared.stage.path())
+/// Starts `program` to outlive this app, in a process group of its own. launchd
+/// kills what is left of a job's group when the job ends, and the app is a
+/// job itself when it was opened at login.
+fn helper_command(program: &Path) -> Command {
+    let mut command = sheprd_client::new_command(program);
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .process_group(0);
+    command
+}
+
+pub(super) fn install_and_restart(prepared: Prepared, cancel: &AtomicBool) -> Result<RestartGuard> {
+    check(cancel)?;
+    let request = read_request(prepared.stage.path(), prepared.installation.uid)?;
+    let mut child = helper_command(&prepared.installation.executable)
+        .arg(HELPER)
+        .arg(prepared.stage.path())
         .spawn()
         .map_err(io)?;
     let Some(stdout) = child.stdout.take() else {

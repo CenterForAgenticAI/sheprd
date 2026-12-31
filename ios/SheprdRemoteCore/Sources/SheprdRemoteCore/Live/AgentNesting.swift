@@ -30,8 +30,4 @@ public enum AgentNesting {
     }
 
     private static func isNested(_ row: Home.ChatRow) -> Bool { row.managed == true && row.favorite != true }
-
-    /// The most workers listed under their caller before the rest fold
-    /// into a line of their own.
-    public static let shown = 3
 }

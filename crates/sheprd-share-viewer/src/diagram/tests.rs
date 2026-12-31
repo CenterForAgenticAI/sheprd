@@ -42,12 +42,19 @@ fn labels_keep_their_own_spacing_and_text() {
 }
 
 #[test]
-fn notes_and_tones_keep_the_palettes_colors() {
-    let drawn = draw(
+fn notes_and_tones_are_drawn_in_the_palettes_colors() {
+    let notes = draw(
         "mermaid",
         "sequenceDiagram\n  A->>B: hi\n  Note over A: seen",
     )
     .unwrap();
-    assert!(drawn.light.contains("#fde68a") && drawn.light.contains("#422006"));
-    assert!(drawn.dark.contains("#6b5a17") && drawn.dark.contains("#fef3c7"));
+    assert!(notes.light.contains("#fde68a") && notes.light.contains("#fcdb58"));
+    assert!(notes.dark.contains("#6b5a17") && notes.dark.contains("#41370e"));
+    let tones = draw(
+        "mermaid",
+        "graph LR\n  classDef danger stroke:#dc2626\n  a:::danger --> b",
+    )
+    .unwrap();
+    assert!(tones.light.contains("#fae1e1") && tones.light.contains("#dc2626"));
+    assert!(tones.dark.contains("#3b282a") && tones.dark.contains("#f87171"));
 }
