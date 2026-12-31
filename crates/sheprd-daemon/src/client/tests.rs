@@ -448,6 +448,7 @@ fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
             id: "ws-1".to_owned(),
             label: "Demo".to_owned(),
             custom: true,
+            titled: false,
             cwd: "/tmp/demo".to_owned(),
         })])
         .unwrap();
@@ -751,6 +752,7 @@ fn reset_seq_preserves_newer_queued_events() {
             id: "ws-a".to_owned(),
             label: "A".to_owned(),
             custom: true,
+            titled: false,
             cwd: "/tmp/a".to_owned(),
         })])
         .unwrap();
@@ -759,6 +761,7 @@ fn reset_seq_preserves_newer_queued_events() {
             id: "ws-b".to_owned(),
             label: "B".to_owned(),
             custom: true,
+            titled: false,
             cwd: "/tmp/b".to_owned(),
         })])
         .unwrap();

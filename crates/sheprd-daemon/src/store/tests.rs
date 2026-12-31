@@ -160,6 +160,7 @@ fn meta_shutdown_and_spaces_edits_persist() {
             id: "space-1".into(),
             label: "Sheprd".into(),
             custom: true,
+            titled: false,
             cwd: "/work/sheprd".into(),
         })])
         .unwrap();
@@ -172,6 +173,7 @@ fn meta_shutdown_and_spaces_edits_persist() {
         id: "space-1".into(),
         label: "Duplicate".into(),
         custom: true,
+        titled: false,
         cwd: "/work/sheprd".into(),
     })]);
     assert!(err.is_err());
