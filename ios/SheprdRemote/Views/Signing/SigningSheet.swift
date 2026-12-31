@@ -204,12 +204,12 @@ struct SigningSheet: View {
         .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 8)
     }
 
-    /// What silence comes to: a commit goes on without a signature, a tag
-    /// fails.
+    /// What silence comes to: a commit goes on without a signature, unless
+    /// the person wants none; a tag fails.
     private func timeLeft(at now: Date) -> some View {
         let left = max(0, Int(one.deadline.timeIntervalSince(now)))
         let clock = Duration.seconds(left).formatted(.time(pattern: .minuteSecond))
-        return Label(one.isTag ? "Fails in \(clock)" : "Goes unsigned in \(clock)", systemImage: "timer")
+        return Label(one.failsUnsigned ? "Fails in \(clock)" : "Goes unsigned in \(clock)", systemImage: "timer")
             .font(.footnote.weight(.medium).monospacedDigit())
             .foregroundStyle(.secondary)
     }

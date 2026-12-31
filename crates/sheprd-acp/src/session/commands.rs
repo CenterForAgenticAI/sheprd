@@ -283,6 +283,7 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::LoadOutline { .. }
             | Command::HoldStartedChat { .. }
             | Command::SpaceLeft { .. }
+            | Command::SignCommit { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();

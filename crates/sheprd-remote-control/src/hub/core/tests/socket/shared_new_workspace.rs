@@ -64,7 +64,7 @@ async fn a_phones_new_workspace_is_kept_in_the_document_with_its_first_tab() {
         (kept.label.as_str(), kept.cwd.as_str()),
         ("new", "/code/new")
     );
-    assert!(!kept.custom);
+    assert!(!kept.named.custom());
     let tab = spaces.tabs_of(&kept.id).next().unwrap();
     assert!(tab.id.starts_with("tab-"));
     assert_eq!(tab.title, Agent::Claude.display_name());
@@ -187,7 +187,7 @@ async fn a_separate_workspace_in_a_kept_folder_is_one_of_its_own() {
     );
     let kept = spaces.workspace(&created.workspace).unwrap();
     assert_eq!(
-        (kept.label.as_str(), kept.custom, kept.cwd.as_str()),
+        (kept.label.as_str(), kept.named.custom(), kept.cwd.as_str()),
         ("Taxes", true, "/code/app"),
         "named as the person asked, as a desktop adopting it would"
     );

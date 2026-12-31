@@ -13,7 +13,7 @@ pub use signals::{
     Arrival, AuthFailure, Dropped, Fault, Handshake, HandshakeFailure, RateLimited, Refusal,
     Signals, Stage,
 };
-pub use webhooks::Webhooks;
+pub use webhooks::{WebhookEnd, Webhooks};
 
 use crate::{
     RouteId, labels,

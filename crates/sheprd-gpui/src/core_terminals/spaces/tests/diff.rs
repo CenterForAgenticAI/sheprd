@@ -8,8 +8,7 @@ fn workspace(id: &str) -> Workspace {
     Workspace {
         id: id.to_owned(),
         label: id.to_owned(),
-        custom: false,
-        titled: false,
+        named: sheprd_session::NamedBy::Nobody,
         cwd: String::new(),
     }
 }
@@ -62,13 +61,14 @@ fn only_a_name_the_user_gave_is_written() {
     let mut local = base.clone();
     local.workspaces[0].label = "named".into();
     assert!(edits(&base, &local).is_empty());
-    local.workspaces[0].custom = true;
+    local.workspaces[0].named = sheprd_session::NamedBy::Person;
     assert_eq!(
         edits(&base, &local),
         [Edit::RenameWorkspace {
             id: "a".into(),
             label: "named".into(),
-            titled: false,
+            by: sheprd_session::NamedBy::Person,
+            over: None,
         }]
     );
 }
@@ -76,16 +76,16 @@ fn only_a_name_the_user_gave_is_written() {
 #[test]
 fn who_gave_a_name_is_written_even_when_the_name_stays() {
     let mut base = view(&["a"], Vec::new());
-    base.workspaces[0].custom = true;
-    base.workspaces[0].titled = true;
+    base.workspaces[0].named = sheprd_session::NamedBy::Agent;
     let mut local = base.clone();
-    local.workspaces[0].titled = false;
+    local.workspaces[0].named = sheprd_session::NamedBy::Person;
     assert_eq!(
         edits(&base, &local),
         [Edit::RenameWorkspace {
             id: "a".into(),
             label: "a".into(),
-            titled: false,
+            by: sheprd_session::NamedBy::Person,
+            over: None,
         }]
     );
 }
@@ -337,7 +337,7 @@ fn a_folder_followed_here_reaches_the_document() {
     let mut base = view(&["a", "b"], Vec::new());
     base.workspaces[0].cwd = "/old".into();
     base.workspaces[1].cwd = "/old".into();
-    base.workspaces[1].custom = true;
+    base.workspaces[1].named = sheprd_session::NamedBy::Person;
     let mut local = base.clone();
     local.workspaces[0].cwd = "/new".into();
     local.workspaces[1].cwd = "/new".into();
@@ -359,5 +359,5 @@ fn an_automatic_name_followed_here_reaches_the_document() {
     let spaces = written(&base, &local);
     let workspace = spaces.workspace("a").unwrap();
     assert_eq!(workspace.label, "new");
-    assert!(!workspace.custom);
+    assert!(!workspace.named.custom());
 }

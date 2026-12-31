@@ -79,8 +79,12 @@ fn run(home: &Path) -> io::Result<i32> {
     Ok(status.code().unwrap_or(1))
 }
 
-// Windows may briefly deny deletion after the last process using a fixture
-// executable exits. Retry only the cleanup, never the test.
+// Windows may deny deletion for some seconds after a test that built and ran a
+// fixture executable: 1.6 were too few on a busy runner. Retry only the
+// cleanup, never the test.
+#[cfg(any(windows, test))]
+const DELAYS_MS: [u64; 10] = [10, 25, 50, 100, 200, 400, 800, 1_600, 3_200, 5_000];
+
 #[cfg(any(windows, test))]
 fn windows_cleanup(
     mut remove: impl FnMut() -> io::Result<()>,
@@ -98,18 +102,46 @@ fn windows_cleanup(
     remove()
 }
 
+/// Up to `most` files under `home`, or folders that are empty or unreadable.
+fn left(home: &Path, most: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![home.to_owned()];
+    while let Some(folder) = folders.pop() {
+        let entries = fs::read_dir(&folder)
+            .map(|entries| entries.flatten().collect::<Vec<_>>())
+            .unwrap_or_default();
+        if entries.is_empty() {
+            found.push(folder);
+        }
+        for entry in entries {
+            // Never through a link, which may lead out of the home.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(entry.path());
+            } else {
+                found.push(entry.path());
+            }
+        }
+        if found.len() >= most {
+            break;
+        }
+    }
+    found.truncate(most);
+    found
+}
+
 fn main() -> io::Result<()> {
     let home = new_home()?;
     let result = run(&home);
     #[cfg(windows)]
-    let cleanup = windows_cleanup(
-        || fs::remove_dir_all(&home),
-        &[10, 25, 50, 100, 200, 400, 800],
-    );
+    let cleanup = windows_cleanup(|| fs::remove_dir_all(&home), &DELAYS_MS);
     #[cfg(not(windows))]
     let cleanup = fs::remove_dir_all(&home);
     if let Err(error) = cleanup {
         eprintln!("Failed to remove test home {}", home.display());
+        // What is left names whoever still holds it.
+        for path in left(&home, 20) {
+            eprintln!("  left: {}", path.display());
+        }
         return Err(error);
     }
     process::exit(result?)
@@ -128,4 +160,26 @@ fn windows_cleanup_retries_only_transient_failures() {
     let mut other = [Err(io::Error::from_raw_os_error(112)), Ok(())].into_iter();
     let error = windows_cleanup(|| other.next().unwrap(), &[0]).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(112));
+}
+
+#[test]
+fn windows_cleanup_waits_seconds_but_is_bounded() {
+    let total = DELAYS_MS.iter().sum::<u64>();
+    assert!((10_000..15_000).contains(&total), "{total}");
+}
+
+#[test]
+fn what_is_left_is_named_up_to_a_limit() {
+    let home = new_home().unwrap();
+    fs::create_dir_all(home.join("data/empty")).unwrap();
+    fs::create_dir(home.join("fixture")).unwrap();
+    fs::write(home.join("fixture/tool.exe"), "").unwrap();
+    let mut all = left(&home, 20);
+    all.sort();
+    assert_eq!(
+        all,
+        [home.join("data/empty"), home.join("fixture/tool.exe")]
+    );
+    assert_eq!(left(&home, 1).len(), 1);
+    fs::remove_dir_all(home).unwrap();
 }

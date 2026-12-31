@@ -547,10 +547,10 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-vault-entries-search",
     ),
     entry(
-        Section::Vault,
-        "vault-commit-key",
-        "settings-vault-commit",
-        "settings-vault-commit-description",
+        Section::CommitSigning,
+        "signing-key",
+        "settings-signing-key",
+        "settings-signing-description",
     ),
     entry(
         Section::Vault,

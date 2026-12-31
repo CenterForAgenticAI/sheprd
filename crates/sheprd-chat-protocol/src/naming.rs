@@ -83,6 +83,17 @@ pub fn generated_workspace(name: &str) -> bool {
         })
 }
 
+/// Whether `label` is the made-up name of the worktree at `folder`, whose
+/// folder is called for that same branch. The shape alone proves nothing: a
+/// person may type `release-notes-2026`.
+pub fn made_up_for(label: &str, folder: &str) -> bool {
+    let slug = label.replace('/', "-");
+    generated_workspace(label)
+        && folder
+            .split(['/', '\\'])
+            .any(|part| part.eq_ignore_ascii_case(&slug))
+}
+
 /// The useful part of a prompt or saved title. Only captions drop the
 /// sender from an hc send message. The agent and transcript need that context.
 /// A saved title may have been shortened before the closing tag.

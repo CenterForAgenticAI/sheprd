@@ -159,8 +159,7 @@ fn meta_shutdown_and_spaces_edits_persist() {
         .apply_spaces_edits(vec![Edit::KeepWorkspace(Workspace {
             id: "space-1".into(),
             label: "Sheprd".into(),
-            custom: true,
-            titled: false,
+            named: sheprd_session::NamedBy::Person,
             cwd: "/work/sheprd".into(),
         })])
         .unwrap();
@@ -172,8 +171,7 @@ fn meta_shutdown_and_spaces_edits_persist() {
     let err = store.apply_spaces_edits(vec![Edit::KeepWorkspace(Workspace {
         id: "space-1".into(),
         label: "Duplicate".into(),
-        custom: true,
-        titled: false,
+        named: sheprd_session::NamedBy::Person,
         cwd: "/work/sheprd".into(),
     })]);
     assert!(err.is_err());

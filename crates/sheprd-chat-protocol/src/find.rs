@@ -84,14 +84,34 @@ impl Place<'_> {
             Screen::Pane(id) => ("chat", id),
             Screen::Workspace(id) => ("workspace", id),
         };
-        line.push_str("sheprd://");
-        line.push_str(kind);
-        line.push('/');
-        encode(id, &mut line);
-        line.push_str("?on=");
-        encode(self.on, &mut line);
+        write_link(&mut line, kind, id, self.on);
         line
     }
+}
+
+fn write_link(out: &mut String, kind: &str, id: &str, host: &str) {
+    out.push_str("sheprd://");
+    out.push_str(kind);
+    out.push('/');
+    encode(id, out);
+    out.push_str("?on=");
+    encode(host, out);
+}
+
+/// Older clients ignore unknown query keys. A distinct kind keeps them
+/// from following the pane of a conversation they cannot verify.
+pub fn chat_link(pane: &str, host: &str, thread: Option<crate::thread::ThreadId>) -> String {
+    let mut link = String::new();
+    let kind = if thread.is_some() {
+        "chat-thread"
+    } else {
+        "chat"
+    };
+    write_link(&mut link, kind, pane, host);
+    if let Some(id) = thread {
+        let _ = write!(link, "&thread={id}");
+    }
+    link
 }
 
 /// What one line of [`Find::places`] says, and the link it ends in; `None`

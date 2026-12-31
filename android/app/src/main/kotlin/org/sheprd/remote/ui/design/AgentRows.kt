@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MarkChatRead
 import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.Star
@@ -376,6 +377,7 @@ fun ChatAgentRow(
     onManageLabels: (() -> Unit)? = null,
     onFilterLabel: ((String) -> Unit)? = null,
     onSummarize: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     onToggleRead: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
@@ -388,8 +390,9 @@ fun ChatAgentRow(
     cardModifier: Modifier = Modifier,
     offline: Boolean = false,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val hasMenu = onSelect != null || onManageLabels != null || onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
+    var menuOpen by remember(item.key, item.chat.summary?.threadId, item.chat.summary?.epoch) { mutableStateOf(false) }
+    val hasMenu = onCopyLink != null || onSelect != null || onManageLabels != null || onToggleFavorite != null ||
+        onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
     // Only the line's words follow the clock, and it reads that itself.
     val status = remember(item.chat) { ChatRowStatus.of(item.chat, System.currentTimeMillis()) }
     val role = item.chat.summary?.role
@@ -494,7 +497,7 @@ fun ChatAgentRow(
         if (hasMenu) {
             ChatRowMenu(
                 item, menuOpen, { menuOpen = false }, onManageLabels, onToggleFavorite,
-                onSelect, onSummarize, onToggleRead, if (showsWorkspace) onOpenWorkspace else null,
+                onSelect, onSummarize, onToggleRead, if (showsWorkspace) onOpenWorkspace else null, onCopyLink,
             )
         }
     }
@@ -505,12 +508,13 @@ internal fun ChatRowMenu(
     item: ChatItem,
     expanded: Boolean,
     dismiss: () -> Unit,
-    onManageLabels: (() -> Unit)?,
-    onToggleFavorite: (() -> Unit)?,
-    onSelect: (() -> Unit)?,
-    onSummarize: (() -> Unit)?,
-    onToggleRead: (() -> Unit)?,
-    onOpenWorkspace: (() -> Unit)?,
+    onManageLabels: (() -> Unit)? = null,
+    onToggleFavorite: (() -> Unit)? = null,
+    onSelect: (() -> Unit)? = null,
+    onSummarize: (() -> Unit)? = null,
+    onToggleRead: (() -> Unit)? = null,
+    onOpenWorkspace: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = dismiss) {
         if (onManageLabels != null) {
@@ -537,6 +541,13 @@ internal fun ChatRowMenu(
                 dismiss()
                 onSelect()
             })
+        }
+        if (onCopyLink != null) {
+            DropdownMenuItem(
+                text = { Text("Copy chat link") },
+                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                onClick = { dismiss(); onCopyLink() },
+            )
         }
         if (onSummarize != null) {
             DropdownMenuItem(

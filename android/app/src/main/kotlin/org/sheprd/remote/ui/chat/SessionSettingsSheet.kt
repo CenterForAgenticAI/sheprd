@@ -109,6 +109,7 @@ internal fun SessionSettingsSheet(
     onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
     credit: ChatCredit? = null,
     onHistory: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
     inbox: ChatInbox? = null,
     updatePush: (suspend (ChatInbox.Edit) -> ChatInbox)? = null,
     role: SessionRole? = null,
@@ -116,7 +117,7 @@ internal fun SessionSettingsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss) {
         SessionSettingsContent(
             transcript, hostName, backend, canFavorite, isFavorite, onToggleFavorite, onCommand,
-            inbox = inbox, updatePush = updatePush, role = role,
+            inbox = inbox, updatePush = updatePush, role = role, onCopyLink = onCopyLink,
             onMove = onMove, nextAgent = nextAgent, onPickAgent = onPickAgent, credit = credit, onHistory = onHistory,
         )
     }
@@ -138,6 +139,7 @@ internal fun SessionSettingsContent(
     // Each other choice's plan credit against the current one, beside the model and thinking choices.
     credit: ChatCredit? = null,
     onHistory: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
     inbox: ChatInbox? = null,
     updatePush: (suspend (ChatInbox.Edit) -> ChatInbox)? = null,
     // What the agent acts as; null where roles are not offered.
@@ -172,6 +174,9 @@ internal fun SessionSettingsContent(
         }
 
         ContextCard(transcript, hostName, transcript.runsOn(backend))
+        if (onCopyLink != null) {
+            androidx.compose.material3.TextButton(onClick = onCopyLink) { Text("Copy chat link") }
+        }
         if (onHistory != null && !transcript.readOnly) {
             androidx.compose.material3.TextButton(onClick = onHistory) { Text("Agent history and related chats") }
         }

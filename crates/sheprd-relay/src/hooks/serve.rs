@@ -9,8 +9,8 @@ use crate::{
     RouteId, broker,
     bucket::{Limiter, Outcome, Rate},
     guard::Guard,
-    hub::PerAddress,
-    metrics::RateLimited,
+    hub::{Accepted, Hub, PerAddress, Room, Session},
+    metrics::{RateLimited, WebhookEnd},
     route::hooks_dial_key,
     splice::{Peer, splice_until},
     web::Shared,
@@ -29,7 +29,7 @@ use futures_util::StreamExt as _;
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::HashMap,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -40,6 +40,12 @@ use tokio::{
 
 /// How long a delivery may take in all. GitHub gives up after 10 seconds.
 const DEADLINE: Duration = Duration::from_secs(9);
+/// How long a delivery keeps asking for a session while the relay has no
+/// room for one: its computer's address shares its sessions and buffers with
+/// every other session from there, and has them back in moments.
+const ROOM: Duration = Duration::from_secs(6);
+/// The first and the longest wait between two such tries.
+const TRY_AGAIN: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(500)];
 /// How long a sender has to send its body.
 const READ: Duration = Duration::from_secs(5);
 /// The largest body read only to refuse it, GitHub's own limit.
@@ -53,16 +59,59 @@ const PER_MINUTE: u32 = 600;
 const STRANGERS_PER_MINUTE: u32 = 600;
 /// Deliveries handed to one computer at once; the others wait their turn.
 const AT_ONCE: usize = 4;
-/// What bodies may take at once, in KiB: for one computer, and in all.
+/// What deliveries may take at once, in KiB: for one computer, and in all.
 const LANE_KIB: usize = 2 * 1024;
 const TOTAL_KIB: usize = 64 * 1024;
-/// What the smallest delivery counts for, so waiting ones stay few too.
-const LEAST_KIB: usize = 64;
+/// What the smallest delivery counts for, so waiting ones stay few too: 128
+/// for one computer, as one push of a large CI sends some 40 a second.
+const LEAST_KIB: usize = 16;
 /// How long a route's lane is kept after its last delivery: longer than its
 /// rate takes to refill.
 const KEPT: Duration = Duration::from_secs(60);
 /// Bytes buffered between the session and the handler.
 const PIPE: usize = 64 * 1024;
+
+/// The least time between two log lines about webhooks in trouble.
+const LOG_EVERY: Duration = Duration::from_secs(10);
+
+/// Holds log lines to one per [`LOG_EVERY`], counting those left out: a burst
+/// refuses hundreds for one reason.
+#[derive(Debug, Default)]
+struct Quiet(Mutex<(Option<Instant>, u64)>);
+
+impl Quiet {
+    /// How many lines were left out since the last one, when it is time for
+    /// another at `now`.
+    fn speak(&self, now: Instant) -> Option<u64> {
+        let mut held = lock(&self.0);
+        if held
+            .0
+            .is_some_and(|last| now.saturating_duration_since(last) < LOG_EVERY)
+        {
+            held.1 = held.1.saturating_add(1);
+            return None;
+        }
+        held.0 = Some(now);
+        Some(std::mem::take(&mut held.1))
+    }
+}
+
+/// Why a webhook got no answer from its computer: the status for its sender,
+/// and what the metrics call it.
+#[derive(Clone, Copy, Debug)]
+struct Refusal(StatusCode, WebhookEnd);
+
+/// The relay's own refusals of a request, told by their status alone.
+impl From<StatusCode> for Refusal {
+    fn from(status: StatusCode) -> Self {
+        let end = match status {
+            StatusCode::TOO_MANY_REQUESTS => WebhookEnd::RateLimited,
+            StatusCode::REQUEST_TIMEOUT => WebhookEnd::Timeout,
+            _ => WebhookEnd::Malformed,
+        };
+        Self(status, end)
+    }
+}
 
 /// What one computer's webhooks have under way.
 #[derive(Debug)]
@@ -88,6 +137,9 @@ pub(crate) struct Lanes {
     received: Guard,
     /// Tries at addresses not in `known`, per sender.
     strangers: PerAddress,
+    /// Apart, so that waits do not keep a loss out of the log.
+    lost: Quiet,
+    waits: Quiet,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -108,6 +160,8 @@ impl Lanes {
             origin,
             received,
             strangers: PerAddress::new(STRANGERS_PER_MINUTE, origin),
+            lost: Quiet::default(),
+            waits: Quiet::default(),
         }
     }
 
@@ -162,7 +216,7 @@ impl Lanes {
         allowed.then_some(lane)
     }
 
-    /// Room for a body of `length` bytes, in `lane` and in all.
+    /// Room for a delivery that holds `length` bytes, in `lane` and in all.
     fn room(&self, lane: &Lane, length: usize) -> Option<[OwnedSemaphorePermit; 2]> {
         let kib = u32::try_from(length.div_ceil(1024).max(LEAST_KIB)).ok()?;
         let own = Arc::clone(&lane.kib).try_acquire_many_owned(kib).ok()?;
@@ -196,10 +250,28 @@ async fn receive(
     );
     // Whatever is under way ends with the future: a stalled computer holds
     // its own places, not the sender.
-    match tokio::time::timeout(DEADLINE, taken).await {
-        Ok(Ok(status) | Err(status)) => answer(status),
-        Err(_) => answer(StatusCode::GATEWAY_TIMEOUT),
+    let (status, end) = match tokio::time::timeout(DEADLINE, taken).await {
+        Ok(Ok(status)) if status.is_success() => (status, WebhookEnd::Accepted),
+        Ok(Ok(status)) => (status, WebhookEnd::Refused),
+        Ok(Err(Refusal(status, end))) => (status, end),
+        Err(_) => (StatusCode::GATEWAY_TIMEOUT, WebhookEnd::Timeout),
+    };
+    let hub = &shared.hub;
+    hub.metrics.webhooks.ended(end);
+    // Not those for nobody: anyone can send them.
+    if matches!(
+        end,
+        WebhookEnd::BadAnswer | WebhookEnd::Busy | WebhookEnd::QueueFull | WebhookEnd::Timeout
+    ) && let Some(left_out) = hub.deliveries.lost.speak(Instant::now())
+    {
+        tracing::warn!(
+            outcome = end.label(),
+            status = status.as_u16(),
+            left_out,
+            "a webhook did not reach its computer"
+        );
     }
+    answer(status)
 }
 
 /// Hands one request to the computer it names; the status for the sender,
@@ -213,41 +285,43 @@ async fn take(
     sender: SocketAddr,
     (route, secret, token): (&str, &str, String),
     request: Request,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, Refusal> {
+    let arrived = tokio::time::Instant::now();
     let hub = &shared.hub;
     let route = RouteId::parse(route).ok_or(StatusCode::NOT_FOUND)?;
     let mut decoded = [0; 32];
     if URL_SAFE_NO_PAD.decode_slice(secret, &mut decoded).ok() != Some(decoded.len())
         || !super::valid_token(&token)
     {
-        return Err(StatusCode::NOT_FOUND);
+        return Err(StatusCode::NOT_FOUND.into());
     }
     let secret: [u8; 32] = Sha256::digest(decoded).into();
     let key = match hub.deliveries.known(route, &secret) {
         Some(key) => key,
         None if hub.deliveries.strangers.check(sender.ip()) != Outcome::Allowed => {
             hub.metrics.signals.rate_limited(RateLimited::Webhook);
-            return Err(StatusCode::TOO_MANY_REQUESTS);
+            return Err(StatusCode::TOO_MANY_REQUESTS.into());
         }
         None => derived(&decoded),
     };
-    let computer = hub
-        .naming(route, &key)
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let computer = hub.naming(route, &key).ok_or(Refusal(
+        StatusCode::SERVICE_UNAVAILABLE,
+        WebhookEnd::Offline,
+    ))?;
     hub.deliveries.learn(route, secret, key, |route, key| {
         hub.names_dial_key(route, key)
     });
     let Some(lane) = hub.deliveries.enter(route) else {
         hub.metrics.signals.rate_limited(RateLimited::Webhook);
-        return Err(StatusCode::TOO_MANY_REQUESTS);
+        return Err(StatusCode::TOO_MANY_REQUESTS.into());
     };
     let received = &hub.deliveries.received;
     if received.over_budget(computer, Instant::now()) {
         hub.metrics.signals.rate_limited(RateLimited::Webhook);
-        return Err(StatusCode::TOO_MANY_REQUESTS);
+        return Err(StatusCode::TOO_MANY_REQUESTS.into());
     }
     if !accepted_type(request.headers()) {
-        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into());
     }
     let form = is_form(request.headers());
     let headers =
@@ -262,12 +336,8 @@ async fn take(
         if length <= REFUSED {
             discard(request.into_body()).await;
         }
-        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        return Err(StatusCode::PAYLOAD_TOO_LARGE.into());
     }
-    let _room = hub
-        .deliveries
-        .room(&lane, length)
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let delivery = Delivery {
         token,
         headers,
@@ -277,6 +347,13 @@ async fn take(
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs()),
     };
+    let _room = hub
+        .deliveries
+        .room(&lane, weight(&delivery, length))
+        .ok_or(Refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            WebhookEnd::QueueFull,
+        ))?;
     let body = tokio::time::timeout(READ, axum::body::to_bytes(request.into_body(), length))
         .await
         .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
@@ -284,18 +361,19 @@ async fn take(
     // Only an outsized query is left to refuse.
     let bytes = super::encode_delivery(&delivery, &body).map_err(|_| StatusCode::URI_TOO_LONG)?;
     let repo_hash = hub.metrics.webhooks.hash_repository(&body, form);
-    drop(body);
+    // Only the encoded copy waits for a turn.
+    drop((body, delivery));
     let turn = Arc::clone(&lane.at_once)
         .acquire_owned()
         .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let (accepted, session) =
-        broker::deliver(hub, route, &key)
-            .await
-            .map_err(|status| match status {
-                Status::Timeout => StatusCode::GATEWAY_TIMEOUT,
-                _ => StatusCode::SERVICE_UNAVAILABLE,
-            })?;
+        .map_err(|_| Refusal(StatusCode::SERVICE_UNAVAILABLE, WebhookEnd::QueueFull))?;
+    let (accepted, session) = dialed(hub, (route, computer), &key, arrived)
+        .await
+        .map_err(|status| match status {
+            Status::Timeout => Refusal(StatusCode::GATEWAY_TIMEOUT, WebhookEnd::Timeout),
+            Status::Busy => Refusal(StatusCode::SERVICE_UNAVAILABLE, WebhookEnd::Busy),
+            _ => Refusal(StatusCode::SERVICE_UNAVAILABLE, WebhookEnd::Offline),
+        })?;
     received.charge(computer, bytes.len() as u64, Instant::now());
     let (ours, theirs) = tokio::io::duplex(PIPE);
     // The turn is over once the session is: the next one needs its place.
@@ -311,17 +389,81 @@ async fn take(
         };
         splice_until(Peer::Pipe(theirs), accepted.peer, session, windows, done).await;
     });
-    let given = exchange(ours, &bytes)
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let bad = Refusal(StatusCode::BAD_GATEWAY, WebhookEnd::BadAnswer);
+    let given = exchange(ours, &bytes).await.map_err(|_| bad)?;
     if !given.is_allowed() {
-        return Err(StatusCode::BAD_GATEWAY);
+        return Err(bad);
     }
-    let status = StatusCode::from_u16(given.status).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let status = StatusCode::from_u16(given.status).map_err(|_| bad)?;
     if status.is_success() {
         hub.metrics.webhook_forwarded(&route, repo_hash);
     }
     Ok(status)
+}
+
+/// Dials `route`, whose computer listens from `computer`, for a delivery that
+/// came at `arrived`: again while the relay is only out of room, for [`ROOM`].
+/// Whoever waits here holds one of its computer's few turns, so no burst makes
+/// more than [`AT_ONCE`] of them try.
+async fn dialed(
+    hub: &Arc<Hub>,
+    (route, computer): (RouteId, IpAddr),
+    key: &Key,
+    arrived: tokio::time::Instant,
+) -> Result<(Accepted, Session), Status> {
+    let [mut wait, longest] = TRY_AGAIN;
+    let mut full: Option<Room> = None;
+    let result = loop {
+        match broker::deliver(hub, route, key).await {
+            Err(Status::Busy) => {
+                // As it was when it was first refused, which says the cause.
+                if full.is_none() {
+                    full = Some(hub.room(&route, key, computer));
+                    // Now, as the deadline may drop this before it ends.
+                    hub.metrics.webhooks.waited();
+                }
+                if arrived.elapsed() + wait >= ROOM {
+                    break Err(Status::Busy);
+                }
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(longest);
+            }
+            other => break other,
+        }
+    };
+    if let Some(full) = full
+        && let Some(left_out) = hub.deliveries.waits.speak(Instant::now())
+    {
+        let limits = &hub.limits;
+        tracing::warn!(
+            delivered = result.is_ok(),
+            waited_ms = u64::try_from(arrived.elapsed().as_millis()).unwrap_or(u64::MAX),
+            address_sessions = full.address_sessions,
+            max_sessions_per_ip = limits.max_sessions_per_ip,
+            route_sessions = full.route_sessions,
+            max_sessions_per_route = limits.max_sessions_per_route,
+            key_sessions = full.key_sessions,
+            sessions = full.sessions,
+            max_sessions = limits.max_sessions,
+            address_buffer = full.address_buffer,
+            buffer = full.buffer,
+            max_buffer = limits.max_buffer,
+            left_out,
+            "a webhook found the relay without room for its computer"
+        );
+    }
+    result
+}
+
+/// The bytes `delivery` holds while it waits, with a body of `length`: its
+/// headers and query may outweigh a small one.
+fn weight(delivery: &Delivery, length: usize) -> usize {
+    let headers = delivery
+        .headers
+        .iter()
+        .map(|(name, value)| name.len() + value.len())
+        .sum::<usize>();
+    length + headers + delivery.query.as_ref().map_or(0, String::len)
 }
 
 /// The dial key the address holding `secret` stands for.
@@ -412,3 +554,7 @@ fn headers_of(headers: &HeaderMap) -> Option<Vec<(String, String)>> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

@@ -505,12 +505,7 @@ pub(crate) fn router(state: Shared) -> Router {
             "/api/v2/uploads",
             post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
         )
-        .route(
-            "/api/v2/signing/key",
-            put(signing::enroll)
-                .delete(signing::forget)
-                .layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
-        )
+        .merge(signing::routes())
         .route(
             "/api/v2/mcp/manage",
             get(mcp::manage::overview)
@@ -523,11 +518,6 @@ pub(crate) fn router(state: Shared) -> Router {
             get(mcp::list)
                 .post(mcp::change)
                 .layer(DefaultBodyLimit::max(1024)),
-        )
-        .route("/api/v2/signing/requests", get(signing::requests))
-        .route(
-            "/api/v2/signing/requests/{id}",
-            post(signing::decide).layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
         )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
@@ -862,6 +852,9 @@ pub(crate) enum ApiError {
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
+    /// What was asked may have been done, or still be.
+    #[error("{0}")]
+    Unanswered(&'static str),
     #[error("sign in again")]
     Unauthorized,
     #[error(transparent)]
@@ -953,6 +946,7 @@ impl IntoResponse for ApiError {
             | Self::Signing(_)
             | Self::Upload(uploads::Error::Write(_))
             | Self::Vault(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Unanswered(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::Auth(_) | Self::Folder | Self::Invalid(_) | Self::Push(_) | Self::Upload(_) => {
                 StatusCode::BAD_REQUEST
             }
