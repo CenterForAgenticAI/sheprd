@@ -16,7 +16,8 @@ pub(super) fn ufw(conf: &str, defaults: &str) -> bool {
 /// Whether an nftables file drops input by default and nothing in it may let
 /// the local network reach `port`.
 pub(super) fn nftables(text: &str, port: u16) -> bool {
-    let text = uncommented(text);
+    let text: Vec<_> = text.lines().map(unremarked).collect();
+    let text = uncommented(&text.join("\n"));
     // Another file may let it through, and is not read.
     if text.lines().any(|line| line.trim().starts_with("include ")) {
         return false;
@@ -107,7 +108,7 @@ fn nftables_admits(text: &str, rule: &[&str], port: u16) -> bool {
         return false;
     }
     // The local network is looked at over IPv4 alone.
-    if has("ip6") || after("nfproto") == Some("ipv6") {
+    if has("ip6") || (after("nfproto") == Some("ipv6") && !has("ipv4")) {
         return false;
     }
     // `!= udp` lets in everything else.
@@ -179,6 +180,16 @@ fn iptables_admits(line: &str, port: u16) -> bool {
     let answers = after(&["--ctstate", "--state"])
         .is_some_and(|states| !states.split(',').any(|state| state == "NEW"));
     !(answers || after(&["-i"]) == Some("lo"))
+}
+
+/// An nftables line without the remarks its rules carry, `comment "…"`, whose
+/// words are no rules.
+fn unremarked(line: &str) -> String {
+    let Some((before, rest)) = line.split_once("comment \"") else {
+        return line.to_owned();
+    };
+    let after = rest.split_once('"').map_or("", |(_, after)| after);
+    format!("{before}{}", unremarked(after))
 }
 
 fn uncommented(text: &str) -> String {

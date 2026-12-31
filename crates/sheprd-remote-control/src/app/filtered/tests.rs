@@ -124,6 +124,8 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "tcp dport 7443 accept",
         "tcp dport 7000-8000 accept",
         "meta l4proto { tcp, udp } th dport 7443 accept",
+        "meta nfproto { ipv6, ipv4 } tcp dport 7443 accept",
+        "comment \"issue #3\" tcp dport 7443 accept",
         "tcp dport { 22,\n 7443 } accept",
     ] {
         assert!(!nftables(&file(rule), 7443), "{rule}");
@@ -139,6 +141,7 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "meta l4proto { icmp, ipv6-icmp } accept",
         "udp dport 5353 accept",
         "udp dport 7443 accept",
+        "tcp dport 22 accept comment \"not tcp dport 7443 accept\"",
         "ip6 saddr fe80::/10 accept",
         "meta nfproto ipv6 tcp dport 7443 accept",
         "tcp dport { 22,\n 80 } accept",
@@ -196,6 +199,12 @@ fn nftables_looks_only_at_tables_that_see_ipv4() {
     let flushed = format!("flush table ip6 filter\n{}", table("inet", "drop"));
     assert!(nftables(&flushed, 7443));
     assert!(nftables(&table("", "drop"), 7443));
+    let remarked = table("ip", "drop").replacen(
+        "chain input",
+        "chain output {\n  accept comment \"see table ip6 rules\"\n }\n chain input",
+        1,
+    );
+    assert!(nftables(&remarked, 7443));
 }
 
 #[test]
