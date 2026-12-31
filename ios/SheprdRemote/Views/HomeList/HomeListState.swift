@@ -18,7 +18,7 @@ final class HomeSummary {
     private(set) var hasMachines = false
 
     /// Never cover cached agents or unpaired computers' cards. Only a
-    /// fresh report from every computer can confirm there are no chats.
+    /// fresh report from every visible computer can confirm there are no chats.
     static func emptyState(for machines: [Fleet.Machine]) -> EmptyState? {
         guard !machines.isEmpty else { return nil }
         var state = EmptyState.noChats

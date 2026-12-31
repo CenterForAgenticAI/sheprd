@@ -292,12 +292,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             unread = waiting
             // Read here to follow it; `showClosing` draws it.
             _ = model.closing
-            let machines = model.fleet.machines
-            hasMachines = !machines.isEmpty
+            hasMachines = !model.fleet.machines.isEmpty
+            let shown = model.agentListDevices
+            let machines = model.fleet.machines.filter { shown.contains($0.id) }
             if sections.isEmpty { emptyState = HomeSummary.emptyState(for: machines) }
             return builder.state(
                 sections, sort: feed.sort, folded: model.collapsed.home.contains,
-                unpaired: model.agentScopeStore.onlineOnly ? [] : machines.filter { $0.status == .revoked }.map(\.computer),
+                unpaired: machines.filter { $0.status == .revoked }.map(\.computer),
                 offlineDevices: model.fleet.signals.offlineDevices, announcement: model.announcements.shown, now: .now,
                 pullRequest: GitHubDirect.shared.badge(for:)
             )

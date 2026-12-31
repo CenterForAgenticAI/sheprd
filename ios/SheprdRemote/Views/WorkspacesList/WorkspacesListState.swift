@@ -476,6 +476,15 @@ struct WorkspacesListState {
                 action: .newWorkspace(device: machine.id),
                 accessibilityLabel: "\(displayName), No workspaces yet, tap to open a chat or terminal"
             )
+        case .online where machine.watching && machine.home?.connected == false:
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "Workspaces unavailable",
+                subtitle: "Can’t reach Herdr",
+                action: .openDetails(device: machine.id),
+                accessibilityLabel: "\(displayName), Workspaces unavailable, can’t reach Herdr, tap for connection details"
+            )
         case .connecting, .online:
             return EmptyMachineRowData(
                 id: id,

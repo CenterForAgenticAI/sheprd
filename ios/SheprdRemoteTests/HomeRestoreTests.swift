@@ -1,5 +1,6 @@
 import Foundation
 import SheprdRemoteCore
+import UIKit
 import XCTest
 @testable import SheprdRemote
 
@@ -100,6 +101,67 @@ final class HomeRestoreTests: XCTestCase {
         XCTAssertNil(HomeSummary.emptyState(for: [machine, other]))
         machine.home?.connected = false
         XCTAssertEqual(HomeSummary.emptyState(for: [machine]), .unavailable)
+    }
+
+    func testHomeIgnoresHiddenComputersWhenChoosingEmptyFeedback() {
+        let model = AppModel()
+        model.fleet.startDemo()
+        let filter = model.tagFilter
+        let scope = model.agentScopeStore
+        let saved = (filter.device, filter.tag, scope.onlineOnly, scope.scope)
+        defer { (filter.device, filter.tag, scope.onlineOnly, scope.scope) = saved }
+        filter.tag = nil
+        filter.device = computer.device
+        scope.onlineOnly = false
+        scope.scope = nil
+        model.fleet.updateDemo { machines in
+            machines[0].home?.workspaces = []
+            machines[1].home = nil
+            machines[1].watching = false
+            machines[1].status = .offline(reason: "Unreachable")
+        }
+
+        let summary = HomeSummary()
+        let controller = HomeListController(model: model, window: nil)
+        controller.loadViewIfNeeded()
+        let feed = HomeListFeed(sort: .recent, summary: summary) {
+            HomeTab.sections(model, sort: .recent, unreadOnly: false)
+        }
+        controller.show(feed, titleLines: 1, detailLines: 2)
+        controller.refresh()
+        XCTAssertEqual(summary.emptyState, .noChats)
+
+        filter.device = nil
+        controller.refresh()
+        XCTAssertEqual(summary.emptyState, .unavailable)
+        scope.onlineOnly = true
+        controller.refresh()
+        XCTAssertEqual(summary.emptyState, .noChats)
+
+        scope.onlineOnly = false
+        filter.device = computer.device
+        model.fleet.updateDemo { $0[1].status = .revoked }
+        controller.refresh()
+        XCTAssertTrue(controller.state.unpaired.isEmpty)
+        XCTAssertEqual(summary.emptyState, .noChats)
+    }
+
+    func testWorkspacesShowsHerdrFailureOnlyAfterALiveReport() throws {
+        var home = try XCTUnwrap(DemoData.home(of: computer.device))
+        home.workspaces = []
+        home.connected = false
+        var machine = Fleet.Machine(computer: computer, status: .online(origin: "demo"), home: home)
+        func row() -> EmptyMachineRowData {
+            WorkspacesListState.emptyMachineRow(for: machine, displayName: computer.name)
+        }
+        XCTAssertEqual(row().title, "Connecting…")
+        machine.stale = false
+        machine.watching = true
+        XCTAssertEqual(row().title, "Workspaces unavailable")
+        XCTAssertEqual(row().action, .openDetails(device: computer.device))
+        XCTAssertTrue(row().accessibilityLabel.contains("Herdr"))
+        machine.home?.connected = true
+        XCTAssertEqual(row().action, .newWorkspace(device: computer.device))
     }
 
     func testWorkspacesWaitsForTheListEvenWhenTheLinkLooksOnline() throws {
