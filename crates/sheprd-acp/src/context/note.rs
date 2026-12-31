@@ -161,7 +161,26 @@ pub(super) fn wrap(
     if spoken {
         tag.push_str(sheprd_chat_protocol::SPOKEN_TAG);
     }
+    seal(&tag, body)
+}
+
+fn seal(tag: &str, body: &str) -> String {
     format!("{tag} sum=\"{:016x}\">\n{body}{CLOSE}", checksum(body))
+}
+
+/// Keep a single checksummed note so replay hides it with the rest of
+/// the context. Only Sheprd's own prepared note is passed here.
+pub(crate) fn after_stop(note: Option<&str>) -> String {
+    const STOP: &str = "The person stopped the previous turn. Treat the stopped request as \
+        withdrawn unless they ask to resume it. Their latest instructions take precedence. \
+        Check what already ran before retrying anything.\n";
+    if let Some((tag, rest)) = note.and_then(|note| note.split_once(" sum=\""))
+        && let Some((_, body)) = rest.split_once("\">\n")
+        && let Some(body) = body.strip_suffix(CLOSE)
+    {
+        return seal(tag, &format!("{STOP}\n{body}"));
+    }
+    seal(OPEN, STOP)
 }
 
 /// The instructions block for `instructions`, already [`escape`]d.

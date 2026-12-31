@@ -484,3 +484,21 @@ fn native_steering_harness_ignores_hook_steer_probes() {
     assert_eq!(request["params"]["id"], json!(id.0));
     assert!(steer_pop_delivered(&mut harness, Some("s1")).is_empty());
 }
+
+#[test]
+fn a_hook_cannot_take_a_correction_while_stop_is_pending() {
+    let mut h = antigravity_ready();
+    let first = prompt(&mut h, 0, "one");
+    assert!(steer_pop_delivered(&mut h, Some(SESSION)).is_empty());
+    h.command(0, Command::Cancel);
+    h.last_request("session/cancel");
+    let id = typed(&mut h, "two");
+    h.command(0, Command::SendNow { id });
+    assert!(steer_pop_delivered(&mut h, Some(SESSION)).is_empty());
+    assert!(h.sent().is_empty());
+    h.respond(first, json!({"stopReason": "cancelled"}));
+    let next = h.last_request("session/prompt");
+    let blocks = &next["params"]["prompt"];
+    assert!(blocks[0]["text"].as_str().unwrap().contains("withdrawn"));
+    assert_eq!(blocks[1]["text"], "two");
+}
