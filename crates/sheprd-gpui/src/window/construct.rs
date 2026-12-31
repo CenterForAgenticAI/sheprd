@@ -563,6 +563,7 @@ impl SheprdWindow {
             .socket_path()
             .ok()
             .map(|path| preferences::Preferences::new(&path));
+        this.begin_first_run(window, cx);
         this.avatars = Some(avatars::Avatars::new());
         this.reconnect(cx);
         log_window::set_appearance(&this.config, &this.theme, cx);

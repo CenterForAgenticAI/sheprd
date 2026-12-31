@@ -610,6 +610,31 @@ impl SheprdWindow {
         self.reopen_add_device(window, cx);
     }
 
+    /// [`Self::open_device_setup`] on **Nearby Sheprd**, looking at once.
+    pub(crate) fn open_nearby_device_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.device_setup_unavailable().is_none() {
+            self.open_add_nearby(window, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn adds_nearby(&self) -> bool {
+        self.menu.add.nearby_setup.is_some()
+    }
+
+    /// [`Self::open_device_setup`] with `target` filled in, ready to check.
+    pub(crate) fn open_device_setup_for(
+        &mut self,
+        target: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_device_setup(window, cx);
+        if let Some(setup) = &self.menu.add.device_setup {
+            setup.fields[0].update(cx, |field, cx| field.set_text_at(target, target.len(), cx));
+        }
+    }
+
     /// Opens Settings > Cloud devices on `provider`'s tab.
     #[cfg(feature = "cloud")]
     pub(super) fn open_provider_settings(

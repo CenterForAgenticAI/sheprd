@@ -33,6 +33,7 @@ pub(crate) struct Stores {
     space_names: crate::naming::KnownNames,
     suggestions: crate::suggestions::Store,
     taskbar: crate::taskbar::Taskbar,
+    first_run: crate::chat::FirstRun,
     tour_offer: crate::tour::Offer,
     window_state: Option<crate::window_state::WindowState>,
     worktree_landing: crate::worktree_landing::Remembered,
@@ -77,6 +78,7 @@ impl Stores {
             chat_modes: read(personal, crate::chat::modes::Remembered::load),
             chat_transcript_cache: read(personal, crate::chat::cache::TranscriptCache::load),
             dispatch_history: read(personal, crate::dispatch::History::load),
+            first_run: read(personal, crate::chat::FirstRun::load),
             fan_out_journal: read(personal, crate::fan_out::Journal::load),
             group_layouts: read(personal, crate::browser::Layouts::load),
             #[cfg(windows)]
@@ -143,6 +145,7 @@ impl Stores {
         self.keychain_grants.install(cx);
         self.taskbar.install(cx);
         self.suggestions.install(cx);
+        self.first_run.install(cx);
         self.tour_offer.install(cx);
         #[cfg(windows)]
         if let Some(jump_list) = self.jump_list {

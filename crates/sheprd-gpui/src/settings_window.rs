@@ -25,6 +25,8 @@ mod providers;
 #[cfg(feature = "mcp")]
 pub(crate) use gateway::callback::show_server as show_mcp_server;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
+#[cfg(not(test))]
+pub(crate) use open::open_chat;
 #[cfg(test)]
 use open::open_with;
 use open::{SettingsWindowHandle, open_now};

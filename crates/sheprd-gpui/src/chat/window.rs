@@ -201,6 +201,7 @@ impl SheprdWindow {
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll_targets(now, shown_target);
         self.poll_home_launches(window, cx);
+        self.poll_first_run(window, cx);
         self.flush_chat_cache_writes(now, cx);
         let flushed_uses = self.chats.take_flushed_shortcut_uses();
         if !flushed_uses.is_empty() {

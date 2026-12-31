@@ -206,6 +206,7 @@ impl SheprdWindow {
                 }),
             Menu::Shortcuts | Menu::Drafts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent
+            | Menu::HomeFolders
             | Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Modes
@@ -717,7 +718,8 @@ impl SheprdWindow {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
             Menu::Role => rows.extend(self.chat_role_rows(chat, row, cx)),
             // These have their own popovers over the composer.
-            Menu::HomeHosts
+            Menu::HomeFolders
+            | Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Shortcuts
             | Menu::Drafts

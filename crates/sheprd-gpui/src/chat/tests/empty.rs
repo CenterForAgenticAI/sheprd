@@ -263,6 +263,37 @@ fn host_sheet_dismisses_and_a_stale_destination_never_sends_here(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn another_project_is_picked_beside_the_computer(cx: &mut TestAppContext) {
+    use crate::chat::home::first::folders::Folder;
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), Vec::new()), cx);
+    view.update(cx, |view, _| {
+        view.chats.home.folders = Some(vec![Folder {
+            path: "/elsewhere/api".into(),
+            branch: Some("main".into()),
+        }]);
+        let place = &mut view.chats.pane_mut("w1:p1").unwrap().place;
+        *place = Some(Default::default());
+        place.as_mut().unwrap().worktree = true;
+    });
+    overlay::poll(&view, &program, cx);
+    let folder = cx.debug_bounds("chat-home-folder").unwrap();
+    assert!(folder.left() >= cx.debug_bounds("chat-home-host").unwrap().right());
+    cx.simulate_click(folder.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let row = cx.debug_bounds("chat-home-project-0").unwrap();
+    cx.simulate_click(row.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-home-folders").is_none());
+    view.read_with(cx, |view, _| {
+        let place = view.chats.pane("w1:p1").unwrap().place.as_ref().unwrap();
+        assert_eq!(place.folder.as_ref().unwrap().name(), "api");
+        assert!(!place.worktree && place.host.is_none());
+    });
+}
+
+#[gpui::test]
 fn startup_keeps_the_composer_in_place_until_enter(cx: &mut TestAppContext) {
     let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
     let program = Program::new();

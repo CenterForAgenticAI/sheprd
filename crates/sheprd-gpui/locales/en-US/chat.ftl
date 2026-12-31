@@ -87,6 +87,50 @@ chat-empty-working-hint = Its first reply will appear here.
 chat-empty-ended-title = No conversation yet
 chat-empty-ended-hint = The agent stopped before the conversation began.
 chat-home-title = What should we work on?
+# The first screen of a new install.
+chat-first-placeholder = Describe a task, or ask about the code
+chat-first-mac = This Mac
+chat-first-local-detail = Agents run right here
+chat-first-looking-agent = Finding your agents…
+chat-first-looking-folder = Finding your projects…
+chat-first-choose-folder = Choose a folder
+chat-first-browse = Choose a folder…
+chat-first-recent = Recent projects
+# After Send, while what the prompt needs is still being looked for.
+chat-first-finding-folder = Finding your projects, then sending…
+chat-first-finding-agent = Finding your agents, then sending…
+chat-first-send = Send
+chat-first-add = Add a computer
+chat-first-add-card = A server or another computer
+chat-first-add-detail = Agents keep working there when this one sleeps
+# A computer the person can already reach. $source is where it was found,
+# such as "Tailscale".
+chat-first-known = From { $source }
+chat-first-more = { $count ->
+    [one] { $count } more
+   *[other] { $count } more
+}
+chat-first-more-detail = Show every computer
+# "Add a computer" asks which way. Nearby Sheprd pairs over Bluetooth and
+# connects through relays from then on.
+chat-first-nearby = Nearby computer
+chat-first-nearby-detail = Pair over Bluetooth, works on any network
+chat-first-ssh = Over SSH
+chat-first-ssh-detail = A server you can log in to
+# Beside the Apple and Android logos. The agents keep running on the
+# computer; the phone only follows and answers them.
+chat-first-phone = Follow your agents from your phone
+chat-first-phone-pair = Pair
+chat-first-no-agent = Pick an agent to send this. You can switch at any time.
+chat-first-sign-in = Sign in
+chat-first-install = Install
+chat-first-offline = That computer is not connected.
+# Shown once in the sidebar, when a second task brings it up.
+chat-first-card-title = Your tasks live here
+chat-first-card-body = Give a task its own worktree, a separate copy of the project, and agents can work side by side without touching each other's files.
+chat-first-card-start = Start another
+chat-first-card-done = Got it
+chat-first-terminal = Open a terminal instead
 chat-home-local = This computer
 chat-home-here = Here
 chat-home-worktree = New worktree

@@ -15,12 +15,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) mod first;
 mod launch;
 #[cfg(test)]
 mod tests;
 
 #[derive(Default)]
 pub(super) struct Place {
+    /// Another project on this computer, in place of the chat's own.
+    pub(super) folder: Option<first::folders::Folder>,
     pub(super) host: Option<(String, sheprd_client::ConnectTarget)>,
     pub(super) worktree: bool,
 }
@@ -71,7 +74,17 @@ fn handoff(path: &Path, branch: Option<&str>) -> Option<(i64, String)> {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    /// How many workspaces there were when the first chat took the window.
+    alone: Option<usize>,
+    /// The sidebar just came for the first time and says what it is for.
+    pub(super) card: bool,
+    /// The first chat no longer has the window alone, still to be saved.
+    ended: bool,
+    /// Recent projects for the folder menu, read when it first opens.
+    pub(super) folders: Option<Vec<first::folders::Folder>>,
     jobs: Vec<launch::Job>,
+    /// The first screen of a new install, while it has the window.
+    pub(super) screen: Option<first::Screen>,
     /// The task of the chat being started, which gets it as its first
     /// prompt. Scoped to the synchronous spawn, like `Chats::creator`.
     pub(super) task: Option<String>,
@@ -138,6 +151,18 @@ impl SheprdWindow {
             .map_or(&[], |read| &read.value)
     }
 
+    /// Lets a new chat of a repository choose where its first prompt runs.
+    fn offer_home_place(&mut self, pane_id: &str) {
+        let offers = self.chats.pane(pane_id).is_some_and(|pane| {
+            pane.place.is_none()
+                && pane.target.existing.is_none()
+                && self.home_workspace(pane).is_some()
+        });
+        if offers && let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.place = Some(Place::default());
+        }
+    }
+
     pub(crate) fn poll_chat_home(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         if !self
             .chats
@@ -146,6 +171,7 @@ impl SheprdWindow {
         {
             return;
         }
+        self.offer_home_place(pane_id);
         let Some(dir) = self.pane_folder(pane_id) else {
             return;
         };

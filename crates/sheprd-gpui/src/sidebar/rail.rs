@@ -86,6 +86,9 @@ impl SheprdWindow {
     /// SSH host is shown, as Herdr keeps presentation local. Before shared
     /// settings load, Herdr's default rail applies.
     pub(crate) fn chrome_sidebar_mode(&self) -> SidebarMode {
+        if self.first_chat_alone() {
+            return SidebarMode::Hidden;
+        }
         if self.sidebar_visible || self.sidebar_slide.closing() {
             return SidebarMode::Expanded;
         }
@@ -108,6 +111,7 @@ impl SheprdWindow {
 
     pub(crate) fn toggle_sidebar(&mut self) {
         self.sidebar_visible = !self.sidebar_visible;
+        self.end_first_chat();
         if !self.hosted {
             let pace = self.sidebar_pace();
             self.sidebar_slide

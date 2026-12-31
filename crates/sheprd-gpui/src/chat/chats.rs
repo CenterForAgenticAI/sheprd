@@ -162,7 +162,7 @@ pub(crate) struct ChatPane {
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
     pub(crate) rail_state: super::rail_state::RailPanelState,
-    /// Only a global launcher can choose a destination. Pane chats are already there.
+    /// Where the first prompt goes; `None` where it can only stay here.
     pub(super) place: Option<super::home::Place>,
     pub(super) home_sent: Option<Instant>,
     /// The `/resume` picker's project folders, found when it opens.
