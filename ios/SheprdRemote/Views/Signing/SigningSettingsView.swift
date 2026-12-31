@@ -33,7 +33,8 @@ struct SigningSettingsView: View {
                 Section { Text(verbatim: problem).foregroundStyle(Tokens.ToneInk.attention) }
             }
             choice
-            if let key = store.key { keySection(key) } else { setUp }
+            if store.keys.count > 1 { conflict }
+            if let key = store.key { keySection(key) } else if store.keys.isEmpty { setUp }
             if !devices.isEmpty { computers }
             if store.key != nil {
                 Section {
@@ -127,6 +128,35 @@ struct SigningSettingsView: View {
         }
     }
 
+    /// Computers that name different keys, for the person to tell which is
+    /// theirs.
+    private var conflict: some View {
+        Section {
+            ForEach(store.keys.sorted { $0.key < $1.key }, id: \.key) { key, devices in
+                let on = key == store.key
+                Button { store.pick(key) } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: names(devices)).foregroundStyle(.primary)
+                            Text(verbatim: SharedSigning.fingerprint(key) ?? key)
+                                .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint).opacity(on ? 1 : 0)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        } header: {
+            Text("Your Computers Name Different Keys")
+        } footer: {
+            Text("Pick the one that Settings > Commit signing shows in Sheprd on your own computer. Add no other to GitHub.")
+        }
+    }
+
     private func keySection(_ key: String) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 2) {
@@ -195,9 +225,10 @@ struct SigningSettingsView: View {
     }
 
     /// The computers that did not answer, by name.
-    private var silent: String {
-        let silent = Set(store.silent)
-        return paired.filter { silent.contains($0.device) }.map(\.name).formatted(.list(type: .and))
+    private var silent: String { names(store.silent) }
+
+    private func names(_ devices: [String]) -> String {
+        paired.filter { devices.contains($0.device) }.map(\.name).formatted(.list(type: .and))
     }
 
     private func load() async {
@@ -211,6 +242,7 @@ struct SigningSettingsView: View {
 
     private func copy(_ key: String) {
         UIPasteboard.general.string = key
+        store.pick(key)
         copied = true
         Feedback.shared.touch(.select)
     }

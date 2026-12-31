@@ -43,6 +43,8 @@ public final class SharedSigningStore {
         var choice = SigningChoice()
         /// The key each computer still has to be told to remove.
         var removals: [String: String] = [:]
+        /// The key the person made, copied or picked on this device.
+        var picked: String?
     }
 
     public private(set) var computers: [String: Computer] = [:]
@@ -75,11 +77,23 @@ public final class SharedSigningStore {
 
     public var approval: SigningApproval { saved.choice.mode.approval }
 
-    /// The key most computers name.
-    public var key: String? {
-        let named = computers.values.compactMap(\.shared?.public)
-        return Dictionary(grouping: named, by: \.self).max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }?.key
+    /// The keys computers name, each with those that name it. More than one
+    /// is for the person to settle: any host can name a key of its own, and
+    /// GitHub would then show whatever it signs as theirs.
+    public var keys: [String: [String]] {
+        let named = computers.compactMap { device, state in state.shared?.public.map { (key: $0, device: device) } }
+        return Dictionary(grouping: named, by: \.key).mapValues { $0.map(\.device).sorted() }
     }
+
+    /// The key all computers name, or of several the one the person picked.
+    public var key: String? {
+        let keys = keys
+        if keys.count == 1 { return keys.keys.first }
+        return saved.picked.flatMap { keys[$0] == nil ? nil : $0 }
+    }
+
+    /// The person takes `key` for theirs.
+    public func pick(_ key: String) { saved.picked = key }
 
     /// Every computer was asked, so no key means none that answered has one.
     public var settled: Bool { !computers.isEmpty && !computers.values.contains(.asking) }
@@ -180,10 +194,10 @@ public final class SharedSigningStore {
         defer { work = nil }
         // One may have been made since this page was opened.
         await load(devices)
-        guard key == nil else { return }
+        guard keys.isEmpty else { return }
         problem = await making(devices.filter { computers[$0]?.shared != nil })
         await load(devices)
-        if key != nil { problem = nil }
+        if !keys.isEmpty { problem = nil }
     }
 
     /// Why there is no key; `nil` once one was made.
@@ -191,7 +205,9 @@ public final class SharedSigningStore {
         var failure = String(localized: "Open Sheprd on one of your computers, then try again.")
         for device in devices {
             do {
-                computers[device] = .known(try await service.make(on: device))
+                let shared = try await service.make(on: device)
+                computers[device] = .known(shared)
+                saved.picked = shared.public
                 return nil
             } catch {
                 switch error {

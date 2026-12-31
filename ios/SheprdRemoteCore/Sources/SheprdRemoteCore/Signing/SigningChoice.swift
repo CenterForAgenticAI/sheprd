@@ -11,9 +11,11 @@ struct SigningChoice: Codable, Equatable {
     /// Made here, by the computer that has not heard it yet.
     private(set) var owed: [String: SigningMode] = [:]
 
-    /// Later than all `heard`, which the person saw, by whatever clock.
+    /// Later than all `heard`, which the person saw. One of those from the
+    /// future counts as now: dated past it, this choice would beat one the
+    /// person makes elsewhere before a computer that is away hears of this.
     mutating func choose(_ approval: SigningApproval, now: UInt64, devices: [String], heard: [SigningMode]) {
-        let last = heard.map(\.updatedMs).reduce(mode.updatedMs, max)
+        let last = heard.map { $0.made(by: now).updatedMs }.reduce(mode.updatedMs, max)
         let after = last == .max ? last : last + 1
         mode = SigningMode(approval, updatedMs: max(now, after))
         owed = Dictionary(devices.map { ($0, mode) }) { first, _ in first }

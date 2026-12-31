@@ -331,7 +331,9 @@ copy.
   record, and its app then removes the key everywhere; a copy removed there by
   itself leaves none, and changes nothing elsewhere. A phone passes on what was
   chosen on it, and what it heard only when that is to ask. It asks a second
-  computer to make the key only after the first said it made none.
+  computer to make the key only after the first said it made none. Where
+  computers name different keys it shows each with its fingerprint, and the
+  person picks theirs: a host can name a key of its own.
 - **Where it cannot be kept,** such as a cloud machine with neither, an
   enrolled device is asked as before; without one the commit goes unsigned at
   once, and the chat's instructions have the agent say so and ask whether to

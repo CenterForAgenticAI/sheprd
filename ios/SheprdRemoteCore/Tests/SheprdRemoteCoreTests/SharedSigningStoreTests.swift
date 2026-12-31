@@ -173,3 +173,40 @@ private let signs = SharedSigning(public: "key", holds: true)
     #expect(phone.store.settled && phone.store.silent == ["b"])
     #expect(phone.store.computers["old"] == .unsupported)
 }
+
+/// A made-up time does not carry over to what the person then chooses.
+@MainActor
+@Test func aChoiceMadeAfterAHostsMadeUpTimeLosesToALaterOne() async {
+    let asks = SharedSigning(public: "key", holds: true, mode: SigningMode(.ask, updatedMs: 10))
+    let phone = Phone(["mac": asks, "host": asks])
+    await phone.store.load(["mac", "host"])
+    await phone.computers.disconnect("mac")
+    await phone.computers.set(SigningMode(.ask, updatedMs: .max), on: "host")
+    await phone.store.load(["mac", "host"])
+    await phone.store.choose(.atOnce, devices: ["mac", "host"])
+    // Then, at the Mac, the person has commits wait after all.
+    await phone.computers.set(SigningMode(.ask, updatedMs: 1500), on: "mac")
+    await phone.computers.connect("mac")
+    let later = phone.again()
+    await later.follow(online: ["mac"])
+    #expect(await phone.computers.approval("mac") == .ask)
+    #expect(later.approval == .ask)
+}
+
+@MainActor
+@Test func ofDifferentKeysThePersonPicksTheirs() async {
+    let phone = Phone(["mac": SharedSigning(public: "mine", holds: true), "a": SharedSigning(public: "a", holds: true), "b": SharedSigning(public: "a", holds: true)])
+    await phone.store.load(["mac", "a", "b"])
+    #expect(phone.store.key == nil)
+    #expect(phone.store.keys == ["mine": ["mac"], "a": ["a", "b"]])
+    // None is made beside them, and none removed by guess.
+    await phone.store.make(["mac", "a", "b"])
+    await phone.store.remove(["mac", "a", "b"])
+    #expect(await phone.computers.made.isEmpty)
+    #expect(await phone.computers.removed.isEmpty)
+
+    phone.store.pick("mine")
+    let later = phone.again()
+    await later.load(["mac", "a", "b"])
+    #expect(later.key == "mine")
+}
