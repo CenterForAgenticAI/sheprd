@@ -285,6 +285,7 @@ struct SessionSheet: View {
         case "opencode": "OpenCode"
         case "kimi": "Kimi Code"
         case "muse": "Muse Code"
+        case "omp": "OMP"
         default: agent.prefix(1).uppercased() + agent.dropFirst()
         }
     }

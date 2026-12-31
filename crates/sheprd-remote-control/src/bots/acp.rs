@@ -173,7 +173,9 @@ fn proxy_providers(agent: Agent) -> &'static [Backend] {
         Agent::Claude => &[Backend::Anthropic],
         Agent::Codex => &[Backend::Openai],
         Agent::Gemini | Agent::Antigravity => &[Backend::Gemini],
-        Agent::Opencode | Agent::Pi => &[Backend::Openai, Backend::Anthropic, Backend::Gemini],
+        Agent::Omp | Agent::Opencode | Agent::Pi => {
+            &[Backend::Openai, Backend::Anthropic, Backend::Gemini]
+        }
         Agent::Copilot | Agent::Kimi | Agent::Muse => &[],
     }
 }
@@ -315,6 +317,8 @@ pub(super) fn stage_agent_oauth(
                 ));
             }
         }
+        // OMP's database contains more than auth. Use only the key proxy.
+        Agent::Omp => return Err(Error::Credentials),
         Agent::Pi => {
             let _ = sandbox.stage_auth_file(
                 &home.join(".pi/agent/auth.json"),
