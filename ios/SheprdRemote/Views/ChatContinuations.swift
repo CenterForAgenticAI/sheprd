@@ -264,7 +264,12 @@ struct ChatContinuations: View {
         do {
             let request: ContinuationRequest
             if let point = selection.point {
-                request = .init(action: point.isPrompt ? "prompt" : "response", pane: pane, session: selection.session, through: point.id, ended: point.ended)
+                switch point {
+                case let .userPrompt(id):
+                    request = .init(action: "prompt", pane: pane, session: selection.session, through: id)
+                case let .response(id, ended):
+                    request = .init(action: "response", pane: pane, session: selection.session, through: id, ended: ended)
+                }
             } else if let row {
                 request = .init(action: "session", workspace: workspace.workspace, id: row.id)
             } else {

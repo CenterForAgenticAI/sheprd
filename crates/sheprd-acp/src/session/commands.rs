@@ -445,8 +445,7 @@ impl<R: FnMut(Update)> Session<R> {
             if !shown.is_empty() {
                 shown.push('\n');
             }
-            shown.push_str(sheprd_chat_protocol::ATTACHED);
-            shown.push_str(attachment.name());
+            attachment.append_label(&mut shown);
         }
         let mut blocks = Vec::with_capacity(prepared.len() + 3);
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);

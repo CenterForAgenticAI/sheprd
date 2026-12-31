@@ -80,6 +80,7 @@ chat-first-prompt-go = Go to the first prompt
 chat-first-prompt-copied = First prompt copied
 chat-fork-prompt = Fork from this prompt
 chat-fork-reading = Reading conversation through this prompt…
+chat-fork-silent = The fork has not appeared. Check the new tab before forking the prompt again.
 
 # The center of a connected chat before its first message arrives.
 chat-empty-starting-title = Starting your agent

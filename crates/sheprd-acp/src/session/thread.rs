@@ -184,6 +184,10 @@ impl Thread {
         seen: Option<EntryId>,
         to: Agent,
     ) -> Option<String> {
+        if self.waiting_for_first_prompt() {
+            // An in-place restart must preserve the one-use fork quote.
+            return None;
+        }
         self.handoff = None;
         self.in_flight = None;
         if !self.started() {
@@ -344,6 +348,12 @@ impl Thread {
     /// `agent` leaves the conversation for another.
     pub(super) fn leaving(&mut self, agent: Option<Agent>) {
         self.before = agent;
+    }
+
+    /// A launch quote has no previous agent to reconstruct it from.
+    /// A slash command can start a session without sending this quote.
+    pub(super) fn waiting_for_first_prompt(&self) -> bool {
+        self.handoff.is_some() && self.undelivered.is_none()
     }
 
     /// The handoff to send ahead of the next prompt, once.

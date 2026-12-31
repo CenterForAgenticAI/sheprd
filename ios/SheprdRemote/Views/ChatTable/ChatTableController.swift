@@ -318,7 +318,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 append("archive/\(entry.id)", .prompt(
                     turnId: entry.id, text: text, isLatest: false, collapsedMeta: nil,
                     spoken: entry.spoken, brief: nil, peeked: false
-                ), signature: text.hashValue)
+                ), signature: [text.hashValue, transcript.readOnly.hashValue, transcript.session?.id.hashValue ?? 0].hashValue)
                 append("archive-divider/\(entry.id)", .divider, signature: 1)
             }
         }
@@ -359,6 +359,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 var h = Hasher()
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
                 h.combine(config.filter.promptsOnly); h.combine(peeked); h.combine(brief != nil)
+                h.combine(transcript.readOnly); h.combine(transcript.session?.id)
                 h.combine(openings[id])
                 append(id, .prompt(turnId: turnId, text: text, isLatest: isLatest, collapsedMeta: collapsedMeta, spoken: spoken, brief: brief, peeked: peeked), signature: h.finalize())
             case let .update(turnId, text, line):
@@ -571,7 +572,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 }
             }
             let cell = table.dequeueReusableCell(withIdentifier: ChatPromptCell.reuseID, for: indexPath)
-            (cell as? ChatPromptCell)?.fork = { [weak self] in self?.promptAction(turnId) }
+            (cell as? ChatPromptCell)?.fork = promptAction(turnId)
             (cell as? ChatPromptCell)?.show(
                 text: text,
                 spoken: spoken,

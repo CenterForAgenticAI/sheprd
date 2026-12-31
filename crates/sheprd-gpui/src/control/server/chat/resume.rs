@@ -184,14 +184,7 @@ pub(super) fn fork(
 ) {
     use crate::chat::fork::Error;
     fn refusal(error: Error) -> Response {
-        let code = match &error {
-            Error::Start(start) => start_code(start),
-            Error::Busy => ErrorCode::Busy,
-            Error::Changed | Error::Excerpt(_) => ErrorCode::NotFound,
-            Error::Thread(_) => ErrorCode::Failed,
-            Error::Unsupported => ErrorCode::Unsupported,
-        };
-        Response::error(code, error.to_string())
+        Response::error(fork_code(&error), error.to_string())
     }
 
     let handle = match super::window_for(&caller, cx) {
@@ -200,7 +193,13 @@ pub(super) fn fork(
     };
     let task = handle.update(cx, |view, window, cx| {
         let pane = super::target_pane(&caller, pane, view, window, cx).ok_or(Error::Changed)?;
-        view.fork_prompt(pane, sheprd_chat_protocol::EntryId(entry), false, cx)
+        view.fork_prompt(
+            pane,
+            sheprd_chat_protocol::EntryId(entry),
+            false,
+            incoming.liveness(),
+            cx,
+        )
     });
     let task = match task {
         Ok(Ok(task)) => task,
@@ -221,3 +220,23 @@ pub(super) fn fork(
     })
     .detach();
 }
+
+fn fork_code(error: &crate::chat::fork::Error) -> ErrorCode {
+    use crate::chat::fork::Error;
+    use sheprd_chat_protocol::thread::continuation::excerpt::Error as Excerpt;
+    match error {
+        Error::Start(start) => start_code(start),
+        Error::Busy => ErrorCode::Busy,
+        Error::Cancelled => ErrorCode::Timeout,
+        Error::Changed | Error::Excerpt(Excerpt::Missing) => ErrorCode::NotFound,
+        Error::Thread(_) | Error::Excerpt(Excerpt::Read(_)) => ErrorCode::Failed,
+        Error::Provider
+        | Error::Unsupported
+        | Error::Excerpt(
+            Excerpt::Empty | Excerpt::Guest | Excerpt::Trimmed | Excerpt::Unverified,
+        ) => ErrorCode::Unsupported,
+    }
+}
+
+#[cfg(test)]
+mod tests;

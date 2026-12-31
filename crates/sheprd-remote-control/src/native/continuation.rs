@@ -108,13 +108,21 @@ impl Mode {
     }
 }
 
+enum Source {
+    Prompt {
+        pane: String,
+        workspace_dir: PathBuf,
+    },
+    Response(String),
+}
+
 struct Plan {
     checkout: Option<sheprd_vcs::git::claim::Resolved>,
     fork: Option<CodexPoint>,
     workspace: String,
     folder: PathBuf,
     parent: Option<Parent>,
-    source: Option<String>,
+    source: Option<Source>,
     original: Agent,
     resume: Option<(String, PathBuf)>,
     context: context::Context,
@@ -344,39 +352,59 @@ async fn from_chat(
         .0
         .id
         .clone();
-    let folder = folder(state, &workspace)?;
-    let view = state.hub.chat(&pane).ok_or(ApiError::NotFound)?.view();
-    let t = view.transcript;
-    let current = t
-        .session
-        .as_ref()
-        .filter(|s| view.connected && !t.read_only && s.id == session)
-        .ok_or(ApiError::Invalid("Reconnect and choose the message again."))?;
-    let through = excerpt::saved_id(current, through);
-    let thread = t
-        .thread
-        .ok_or(ApiError::Invalid("This chat has no saved thread."))?;
-    let original = excerpt::agent_at(&thread, through).ok_or(ApiError::NotFound)?;
-    let fork = match boundary {
-        Boundary::Prompt => None,
-        Boundary::Response { .. } => provider_point(&thread, t.status, &session, through),
-    };
-    let id = thread.id;
+    let workspace_dir = folder(state, &workspace)?;
+    let (id, through, original, fork) = state
+        .hub
+        .chat(&pane)
+        .ok_or(ApiError::NotFound)?
+        .read_connected(|t| {
+            let current = t
+                .session
+                .as_ref()
+                .filter(|s| !t.read_only && s.id == session)
+                .ok_or(ApiError::Invalid("Reconnect and choose the message again."))?;
+            let through = excerpt::saved_id(current, through);
+            let thread = t
+                .thread
+                .as_ref()
+                .ok_or(ApiError::Invalid("This chat has no saved thread."))?;
+            let original = excerpt::agent_at(thread, through)
+                .ok_or(ApiError::Invalid("The original agent is no longer known."))?;
+            let fork = match boundary {
+                Boundary::Prompt => None,
+                Boundary::Response { .. } => provider_point(thread, &t.status, &session, through),
+            };
+            Ok::<_, ApiError>((thread.id, through, original, fork))
+        })
+        .ok_or(ApiError::NotFound)??;
     let eligible = boundary != Boundary::Prompt
         && !state.demo
         && !crate::hub::in_wsl(&workspace)
         && state.hub.fork_root().is_some();
-    let path = folder.clone();
-    let (context, checkout) = blocking(move || {
+    let path = workspace_dir.clone();
+    let (context, checkout, folder) = blocking(move || {
         let context = context::load(id, through, boundary)?;
         let checkout = if eligible {
             workspace::resolve(&path, id)
         } else {
             None
         };
-        Ok((context, checkout))
+        let folder = match boundary {
+            Boundary::Prompt => {
+                prompt_folder(&thread::threads_dir().ok_or(ApiError::NotFound)?, id)?
+            }
+            Boundary::Response { .. } => path,
+        };
+        Ok((context, checkout, folder))
     })
     .await?;
+    let source = match boundary {
+        Boundary::Prompt => Source::Prompt {
+            pane,
+            workspace_dir,
+        },
+        Boundary::Response { .. } => Source::Response(pane),
+    };
     Ok(Plan {
         checkout,
         workspace,
@@ -386,7 +414,7 @@ async fn from_chat(
             thread: id,
             through,
         }),
-        source: Some(pane),
+        source: Some(source),
         original,
         resume: None,
         context,
@@ -394,14 +422,26 @@ async fn from_chat(
     })
 }
 
+/// A resumed session can run in another worktree. Bind the ticket to
+/// the canonical folder recorded by ACP and verify it again before launch.
+fn prompt_folder(dir: &std::path::Path, id: ThreadId) -> Result<PathBuf, ApiError> {
+    let record =
+        thread::Record::read(&thread::record_path(dir, &id)).map_err(|_| ApiError::Folder)?;
+    let cwd = record.cwd.canonicalize().map_err(|_| ApiError::Folder)?;
+    if record.thread.id != id || !cwd.is_dir() || cwd.to_str().is_none() {
+        return Err(ApiError::Folder);
+    }
+    Ok(cwd)
+}
+
 fn provider_point(
     thread: &thread::Thread,
-    status: Status,
+    status: &Status,
     session: &str,
     through: EntryId,
 ) -> Option<CodexPoint> {
     let current = thread.current()?;
-    if status != Status::Idle
+    if *status != Status::Idle
         || current.agent != Agent::Codex
         || current.session.as_deref() != Some(session)
         || current.after.is_some_and(|after| after >= through)
@@ -417,7 +457,20 @@ fn provider_point(
 }
 
 async fn execute(state: &Shared, plan: Plan, mode: Mode, agent: Agent) -> Result<Value, ApiError> {
-    if folder(state, &plan.workspace)? != plan.folder {
+    let (workspace_dir, pane) = match &plan.source {
+        Some(Source::Prompt {
+            pane,
+            workspace_dir,
+        }) => {
+            if mode != Mode::Context {
+                return Err(ApiError::Invalid("A prompt fork requires quoted context."));
+            }
+            (workspace_dir, Some(pane))
+        }
+        Some(Source::Response(pane)) => (&plan.folder, Some(pane)),
+        None => (&plan.folder, None),
+    };
+    if folder(state, &plan.workspace)? != *workspace_dir {
         return Err(ApiError::Invalid("Workspace changed. Preview again."));
     }
     let fork = if mode == Mode::Provider {
@@ -431,27 +484,31 @@ async fn execute(state: &Shared, plan: Plan, mode: Mode, agent: Agent) -> Result
     } else {
         None
     };
-    if let (Some(pane), Some(parent)) = (&plan.source, &plan.parent) {
-        let view = state.hub.chat(pane).ok_or(ApiError::NotFound)?.view();
-        if let Some(point) = fork {
-            let current = view.transcript.thread.as_ref().and_then(|t| {
-                provider_point(
-                    t,
-                    view.transcript.status,
-                    &view.transcript.session.as_ref()?.id,
-                    parent.through,
-                )
+    if let (Some(pane), Some(parent)) = (pane, &plan.parent) {
+        let valid = state
+            .hub
+            .chat(pane)
+            .ok_or(ApiError::NotFound)?
+            .read_connected(|t| {
+                let Some(thread) = &t.thread else {
+                    return false;
+                };
+                if t.read_only
+                    || thread.id != parent.thread
+                    || excerpt::agent_at(thread, parent.through) != Some(plan.original)
+                {
+                    return false;
+                }
+                match fork {
+                    Some(point) => t.session.as_ref().is_some_and(|session| {
+                        point.through == parent.through
+                            && provider_point(thread, &t.status, &session.id, parent.through)
+                                == fork
+                    }),
+                    None => true,
+                }
             });
-            if current != fork || point.through != parent.through {
-                return Err(ApiError::Invalid(
-                    "Codex changed or is still working. Preview again.",
-                ));
-            }
-        }
-        if !view.connected
-            || view.transcript.read_only
-            || view.transcript.thread.as_ref().map(|t| t.id) != Some(parent.thread)
-        {
+        if valid != Some(true) {
             return Err(ApiError::Invalid(
                 "The original chat changed. Preview again.",
             ));
@@ -492,6 +549,12 @@ async fn execute(state: &Shared, plan: Plan, mode: Mode, agent: Agent) -> Result
                 return Err(ApiError::Invalid(
                     "Update sheprd-acp on this computer first.",
                 ));
+            }
+            if matches!(plan.source, Some(Source::Prompt { .. })) {
+                let parent = plan.parent.as_ref().ok_or(ApiError::NotFound)?;
+                if prompt_folder(&base, parent.thread)? != cwd {
+                    return Err(ApiError::Invalid("Chat folder changed. Preview again."));
+                }
             }
             let cwd = if let Some(files) = files {
                 let source = plan.checkout.as_ref().ok_or(ApiError::Folder)?;

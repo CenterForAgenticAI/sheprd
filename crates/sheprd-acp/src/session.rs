@@ -411,6 +411,7 @@ impl<R: FnMut(Update)> Session<R> {
         // The saved conversation keeps Sheprd's notes; the chat shows the
         // person's words only, and the notes say what not to tell again.
         let mut told = crate::context::Told::default();
+        let native_history = config.history.is_some();
         if let Some(mut history) = config.history.take() {
             told = crate::context::hide(&mut history);
             for entry in &mut history.entries {
@@ -472,6 +473,7 @@ impl<R: FnMut(Update)> Session<R> {
                     start,
                     agent,
                     config.load.as_deref(),
+                    incoming.is_none() && (native_history || config.load.is_some()),
                     &mut transcript.entries,
                     config.cwd.clone(),
                 )

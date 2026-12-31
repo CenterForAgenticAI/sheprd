@@ -144,20 +144,20 @@ fn continuation_native_fork_requires_the_current_idle_session() {
     thread.opened(&session);
     thread.codex_points.push(point);
     assert_eq!(
-        provider_point(&thread, Status::Idle, &session, point.through),
+        provider_point(&thread, &Status::Idle, &session, point.through),
         Some(point)
     );
     assert_eq!(
-        provider_point(&thread, Status::Working, &session, point.through),
+        provider_point(&thread, &Status::Working, &session, point.through),
         None
     );
     assert_eq!(
-        provider_point(&thread, Status::Idle, &session, EntryId(8)),
+        provider_point(&thread, &Status::Idle, &session, EntryId(8)),
         None
     );
     thread.switch(Agent::Claude, Some(EntryId(10)));
     assert_eq!(
-        provider_point(&thread, Status::Idle, &session, point.through),
+        provider_point(&thread, &Status::Idle, &session, point.through),
         None
     );
 }
@@ -241,7 +241,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         }),
         workspace: "w".into(),
         folder: "/w".into(),
-        source: Some("p".into()),
+        source: Some(Source::Response("p".into())),
         parent: Some(Parent {
             thread: parent,
             through: EntryId(4),
@@ -285,5 +285,27 @@ fn prompt_preview_is_distinct_from_a_completed_response() -> anyhow::Result<()> 
         }))
         .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn prompt_follows_the_saved_checkout_and_detects_a_move() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let id = ThreadId::random();
+    let worktree = dir.path().join("feature");
+    std::fs::create_dir(&worktree)?;
+    let mut record = thread::Record {
+        cwd: worktree.clone(),
+        thread: thread::Thread::new(id, Agent::Codex),
+        created_ms: 1,
+        updated_ms: 1,
+        title: "test".into(),
+    };
+    record.write(dir.path())?;
+    let selected = prompt_folder(dir.path(), id)?;
+    assert_eq!(selected, worktree.canonicalize()?);
+    record.cwd = dir.path().to_owned();
+    record.write(dir.path())?;
+    assert_ne!(prompt_folder(dir.path(), id)?, selected);
     Ok(())
 }

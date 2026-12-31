@@ -12,6 +12,7 @@ use crate::session::tests::*;
 mod budget;
 mod continuation;
 mod durable;
+mod forks;
 mod shelf;
 mod space_title;
 

@@ -317,7 +317,9 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
     private var pictures = 0
     private var spoken = false
     private var hasMeta = false
-    var fork: (() -> UIAction?)?
+    var fork: (() -> Void)?
+    private let menuButton = UIButton(type: .system)
+    private static let menuSize: CGFloat = 44
     private(set) var promptToCopy: String?
     private var hasWords: Bool { promptToCopy != nil }
     private var bottomPadding: CGFloat = 12
@@ -333,7 +335,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         style: ChatRowStyle
     ) -> CGFloat {
         let (words, pictures) = PromptPictures.split(PastedEnvelope.unwrap(text))
-        let trailingRoom: CGFloat = promptsOnly ? 24 : 0
+        let trailingRoom = Self.menuSize + (promptsOnly ? 24 : 0)
         let textWidth = max(width - 13 - trailingRoom, 40)
         var innerH: CGFloat = 0
         if pictures > 0 {
@@ -352,7 +354,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
             total += 5 + ceil(style.captionFont.lineHeight)
         }
         let vPad: CGFloat = promptsOnly ? 8 : 0
-        return max(24, ceil(total) + vPad + bottomPadding)
+        return max(Self.menuSize, ceil(total) + vPad + bottomPadding)
     }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -367,6 +369,10 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         metaLabel.lineBreakMode = .byTruncatingTail
 
         contentView.addInteraction(UIContextMenuInteraction(delegate: self))
+        menuButton.setImage(UIImage(systemName: "ellipsis.circle"), for: .normal)
+        menuButton.accessibilityLabel = "Prompt actions"
+        menuButton.showsMenuAsPrimaryAction = true
+        contentView.addSubview(menuButton)
         headingLabel.numberOfLines = 0
         headingLabel.lineBreakMode = .byWordWrapping
 
@@ -418,12 +424,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         }
 
         headingLabel.isHidden = !hasWords
-        headingLabel.accessibilityCustomActions = promptToCopy.map { text in
-            [UIAccessibilityCustomAction(name: "Copy prompt") { _ in
-                UIPasteboard.general.string = text
-                return true
-            }]
-        }
+        configureActions()
         if hasWords {
             let attr = style.attributedPlainSized(words, textStyle: .title3, weight: .semibold, color: .label)
             if currentHeading !== attr {
@@ -453,20 +454,34 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         setNeedsLayout()
     }
 
+    private func configureActions() {
+        var actions: [UIAction] = []
+        var accessible: [UIAccessibilityCustomAction] = []
+        func add(_ title: String, icon: String, perform: @escaping () -> Void) {
+            actions.append(UIAction(title: title, image: UIImage(systemName: icon)) { _ in perform() })
+            accessible.append(UIAccessibilityCustomAction(name: title) { _ in
+                perform()
+                return true
+            })
+        }
+        if let text = promptToCopy {
+            add("Copy prompt", icon: "doc.on.doc") { UIPasteboard.general.string = text }
+        }
+        if let fork {
+            add("Fork from this prompt", icon: "arrow.triangle.branch", perform: fork)
+        }
+        menuButton.isHidden = actions.isEmpty
+        menuButton.menu = actions.isEmpty ? nil : UIMenu(children: actions)
+        headingLabel.accessibilityCustomActions = hasWords ? accessible : nil
+        photoLabel.accessibilityCustomActions = hasWords ? nil : accessible
+    }
+
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        let copy = promptToCopy.map { text in
-            UIAction(title: "Copy prompt", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.string = text
-            }
-        }
-        let actions = [copy, fork?()].compactMap { $0 }
-        guard !actions.isEmpty else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            UIMenu(children: actions)
-        }
+        guard let menu = menuButton.menu else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     override func layoutSubviews() {
@@ -474,7 +489,9 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         guard let style else { return }
         let col = ChatColumn.frame(in: contentView.bounds.width)
         let topPad: CGFloat = promptsOnly ? 4 : 0
-        let trailingRoom: CGFloat = promptsOnly ? 24 : 0
+        let trailingRoom = Self.menuSize + (promptsOnly ? 24 : 0)
+        menuButton.frame = CGRect(x: col.x + col.width - trailingRoom, y: 0,
+                                  width: Self.menuSize, height: Self.menuSize)
         let textX = col.x + 13
         let textW = max(col.width - 13 - trailingRoom, 40)
 

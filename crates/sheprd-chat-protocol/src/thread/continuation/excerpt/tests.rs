@@ -110,3 +110,70 @@ fn a_long_prompt_keeps_its_end_within_the_quote_budget() -> Result<(), Error> {
     assert!(quote(&ctx.text)?.len() <= MAX_QUOTE);
     Ok(())
 }
+
+#[test]
+fn provider_compaction_never_reattributes_a_prompt() -> Result<(), serde_json::Error> {
+    use crate::{
+        Agent,
+        thread::{MAX_SEGMENTS, Thread, ThreadId},
+    };
+    let mut thread = Thread::new(ThreadId::random(), Agent::Claude);
+    for n in 1..=MAX_SEGMENTS + 1 {
+        let agent = if n % 2 == 0 {
+            Agent::Claude
+        } else {
+            Agent::Codex
+        };
+        thread.switch(agent, Some(EntryId(n as u64)));
+        assert_eq!(agent_at(&thread, EntryId(n as u64 + 1)), Some(agent));
+        if n < MAX_SEGMENTS {
+            assert_eq!(agent_at(&thread, EntryId(1)), Some(Agent::Claude));
+        } else {
+            assert_eq!(agent_at(&thread, EntryId(1)), None);
+        }
+    }
+    assert_eq!(agent_at(&thread, EntryId(2)), None);
+    assert_eq!(agent_at(&thread, EntryId(3)), Some(Agent::Claude));
+    let mut legacy = serde_json::to_value(&thread)?;
+    assert!(
+        legacy
+            .as_object_mut()
+            .and_then(|object| object.remove("attributed_after"))
+            .is_some()
+    );
+    let restored = serde_json::from_value(legacy)?;
+    assert_eq!(agent_at(&restored, EntryId(1)), None);
+    Ok(())
+}
+
+#[test]
+fn unmatched_provider_prompts_cannot_be_forked_or_quoted_after_rewrite()
+-> Result<(), Box<dyn std::error::Error>> {
+    use thread::{ThreadId, file::Writer};
+    let dir = tempfile::tempdir()?;
+    let id = ThreadId::random();
+    let mut writer = Writer::open(dir.path(), &id)?;
+    writer.append(&[&user(1, "original\n📎 file", 1)])?;
+    writer.append_with_replay(
+        &[&user(8, "original\nprivate payload", 0)],
+        &[EntryId(8)].into(),
+    )?;
+    writer.append(&[&user(9, "next", 0)])?;
+    writer.trim_to(10000)?;
+    let fork = |n| load(dir.path(), id, EntryId(n), Boundary::Prompt, str::to_owned);
+    assert!(matches!(fork(8), Err(Error::Unverified)));
+    assert_eq!(fork(9)?.text, "User · original\n\nUser · next\n\n");
+    Ok(())
+}
+
+#[test]
+fn multiline_attachment_names_are_never_quoted() {
+    for (text, files, expected) in [
+        ("message\n📎 private\nname.md", 1, "message"),
+        ("📎 private\r\nother", 1, ""),
+        ("message\n📎 private\n📎 same\n📎 same", 2, "message"),
+        ("bad label\nprivate", 1, ""),
+    ] {
+        assert_eq!(prompt_text(text, files), expected);
+    }
+}

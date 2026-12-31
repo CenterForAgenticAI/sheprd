@@ -109,13 +109,15 @@ To change the timeout for new chats, set `SHEPRD_CHAT_HIBERNATE_MINUTES` in the 
 ## Forking from a prompt
 
 Hover over a sent prompt and click the branch icon beside Copy. On your
-phone, hold the prompt, choose **Fork from this prompt**, review the text
-and agent, then tap **Create new chat**.
+phone, tap the prompt’s ••• menu or hold the prompt. Choose **Fork from
+this prompt**, review the text and agent, then tap **Create new chat**.
 
-The new ACP tab shares the current files. Its context ends with that prompt,
+The new ACP tab shares the original chat’s folder and current files. Its context ends with that prompt,
 before the reply. The original conversation can keep running. The new agent
 receives the quoted text when you send your next message. Long conversations
 may be shortened. Attachments, hidden notes and tools stay behind.
+Send a regular message before switching agents. If Sheprd can’t verify a
+restored prompt or its original agent, choose a different prompt.
 
 ## Resuming an earlier session
 

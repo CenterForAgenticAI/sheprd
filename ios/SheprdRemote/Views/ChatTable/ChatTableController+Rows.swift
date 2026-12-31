@@ -3,15 +3,14 @@ import UIKit
 
 /// What the chat table shows, and what its rows may ask for.
 extension ChatTableController {
-    func promptAction(_ id: EntryId) -> UIAction? {
+    func promptAction(_ id: EntryId) -> (() -> Void)? {
         guard let transcript = store.transcript, !transcript.readOnly, let session = transcript.session?.id,
-              let entry = transcript.entries.first(where: { $0.id == id })
-                ?? store.history.entries.first(where: { $0.id == id })
-                ?? store.history.olderPrompts.first(where: { $0.id == id }),
+              let entry = transcript.entry(id) ?? store.history.entry(id),
               let point = ResponsePoint.prompt(entry) else { return nil }
-        return UIAction(title: "Fork from this prompt", image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in
-            guard self?.store.transcript?.session?.id == session else { return }
-            self?.actions.fork(point)
+        return { [weak self] in
+            guard let self, let current = self.store.transcript,
+                  current.session?.id == session, !current.readOnly else { return }
+            self.actions.fork(point)
         }
     }
 

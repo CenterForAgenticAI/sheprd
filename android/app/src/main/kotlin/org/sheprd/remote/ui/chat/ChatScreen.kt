@@ -617,7 +617,7 @@ fun ChatScreen(
                                         val onFork: (() -> Unit)? = if (row.guest || transcript.readOnly || session == null || workspace == null) {
                                             null
                                         } else {
-                                            { fork(org.sheprd.model.ContinueRequest("prompt", pane = key.pane, session = session, through = row.turnId)) }
+                                            { fork(promptFork(key.pane, session, row.turnId)) }
                                         }
                                         ChatPrompt(row.text, onFork = onFork)
                                         row.role?.role?.takeIf { row.answered }?.let { RoleByline(it, transcript.agent) }

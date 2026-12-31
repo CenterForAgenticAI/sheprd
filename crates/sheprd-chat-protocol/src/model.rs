@@ -742,6 +742,15 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// Keep each transcript label on one line, including for Unix filenames.
+    pub fn append_label(&self, shown: &mut String) {
+        shown.push_str(ATTACHED);
+        shown.extend(self.name().chars().map(|c| match c {
+            '\r' | '\n' | '\u{2028}' | '\u{2029}' => ' ',
+            _ => c,
+        }));
+    }
+
     /// The file's name, for chips and transcript lines.
     pub fn name(&self) -> &str {
         self.path

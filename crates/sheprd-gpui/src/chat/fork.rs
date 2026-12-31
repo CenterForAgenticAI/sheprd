@@ -22,10 +22,14 @@ use std::{path::PathBuf, time::Duration};
 pub(crate) enum Error {
     #[error("Another fork is being prepared.")]
     Busy,
+    #[error("The fork request was cancelled.")]
+    Cancelled,
     #[error("The source chat is unavailable or changed. Select the prompt again.")]
     Changed,
     #[error(transparent)]
     Excerpt(#[from] excerpt::Error),
+    #[error("The original agent for this prompt is no longer known.")]
+    Provider,
     #[error(transparent)]
     Start(#[from] StartError),
     #[error(transparent)]
@@ -46,7 +50,7 @@ fn prepare(dir: PathBuf, parent: Parent) -> Result<Prepared, Error> {
     if record.thread.id != parent.thread {
         return Err(Error::Changed);
     }
-    let agent = excerpt::agent_at(&record.thread, parent.through).ok_or(Error::Changed)?;
+    let agent = excerpt::agent_at(&record.thread, parent.through).ok_or(Error::Provider)?;
     let redact = sheprd_traces::redact::Redactor::new(std::env::home_dir().as_deref());
     let context = excerpt::load(&dir, parent.thread, parent.through, Boundary::Prompt, |s| {
         redact.redact(s)
@@ -95,7 +99,7 @@ impl SheprdWindow {
         }
         let agent = fork.agent;
         let resume = Resume {
-            session: SessionStart::Fork(fork.id),
+            session: SessionStart::New(fork.id),
             cwd: fork.cwd.clone(),
         };
         self.with_resume(resume, cx, |view, cx| {
@@ -130,6 +134,7 @@ impl SheprdWindow {
         pane: String,
         through: EntryId,
         focus: bool,
+        is_live: impl FnOnce() -> bool + 'static,
         cx: &mut Context<Self>,
     ) -> Result<Task<Result<Agent, Error>>, Error> {
         if self.chats.forking {
@@ -160,6 +165,9 @@ impl SheprdWindow {
                     view.chats.forking = false;
                     cx.notify();
                     let fork = prepared?;
+                    if !is_live() {
+                        return Err(Error::Cancelled);
+                    }
                     let agent = view.open_prompt_fork(&pane, through, &source, &fork, focus, cx)?;
                     if focus {
                         view.show_flash(
@@ -194,7 +202,7 @@ impl SheprdWindow {
         id: EntryId,
         cx: &mut Context<Self>,
     ) {
-        let task = self.fork_prompt(pane, id, true, cx);
+        let task = self.fork_prompt(pane, id, true, || true, cx);
         cx.spawn(async move |this, cx| {
             let result = match task {
                 Ok(task) => task.await,

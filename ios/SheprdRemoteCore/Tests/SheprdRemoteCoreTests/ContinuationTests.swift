@@ -23,7 +23,7 @@ struct ContinuationTests {
         #expect(ResponsePoint.prompt(shared) == nil)
         let points = ResponsePoint.points(entries)
         #expect(points[1]?.id == 3)
-        #expect(points[3]?.ended == 12)
+        #expect(points[3] == .response(id: 3, ended: 12))
         #expect(points.count == 2)
     }
 }

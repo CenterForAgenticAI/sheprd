@@ -139,7 +139,11 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         } => Some(*agent),
         _ => None,
     };
-    match context.call(Request::Chat, op)? {
+    let response = match op {
+        ChatOp::Fork { .. } => context.call(Request::Chat, op).map_err(fork_error)?,
+        _ => context.call(Request::Chat, op)?,
+    };
+    match response {
         Response::Chat {
             reply: Reply::Inbox { pane_id, state },
         } => {
@@ -714,3 +718,23 @@ pub(super) fn describe_pull_requests(pulls: &[sheprd_chat_protocol::PullRequest]
         .collect();
     lines.join("\n")
 }
+
+/// A pre-46 server rejects the unknown operation before dispatch. The
+/// typed fork request has no optional syntax to correct on the caller.
+fn fork_error(error: crate::Error) -> crate::Error {
+    use crate::control::{Error::Rejected, protocol::ErrorCode};
+    match error {
+        crate::Error::Control(Rejected {
+            code: ErrorCode::InvalidRequest,
+            ..
+        }) => Rejected {
+            code: ErrorCode::Unsupported,
+            message: "Update Sheprd to fork a prompt (control protocol 46 or newer).".into(),
+        }
+        .into(),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests;

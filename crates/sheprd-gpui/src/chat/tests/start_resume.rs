@@ -102,7 +102,7 @@ fn a_session_is_resumed_only_on_this_computer(cx: &mut gpui::TestAppContext) {
 fn a_fork_passes_only_the_fresh_continuation_id() {
     let id = sheprd_chat_protocol::thread::ThreadId::random();
     let fork = Resume {
-        session: crate::chat::resume::SessionStart::Fork(id),
+        session: crate::chat::resume::SessionStart::New(id),
         cwd: PathBuf::from("/repo"),
     };
     let mut argv = vec!["sheprd-acp".to_owned(), "codex".to_owned()];
@@ -167,7 +167,7 @@ fn a_prompt_fork_is_pending_immediately_and_clears_on_failure(cx: &mut gpui::Tes
         assert!(view.chats.forking);
         assert!(view.flash.is_some());
         assert!(matches!(
-            view.fork_prompt("w1:p1".into(), EntryId(1), true, cx),
+            view.fork_prompt("w1:p1".into(), EntryId(1), true, || true, cx),
             Err(fork::Error::Busy)
         ));
     });

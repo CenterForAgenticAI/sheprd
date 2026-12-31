@@ -112,6 +112,18 @@ impl Incoming {
         let _ = self.try_respond(response);
     }
 
+    /// Check for a disconnected caller at the point a parked task commits
+    /// its side effect, without transferring ownership of the response.
+    pub fn liveness(&self) -> impl Fn() -> bool + use<> {
+        let reply = self.reply.clone();
+        move || {
+            reply
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .live
+        }
+    }
+
     pub fn is_live(&self) -> bool {
         self.reply
             .lock()

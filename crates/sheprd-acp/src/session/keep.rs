@@ -32,6 +32,7 @@ pub(crate) struct Start {
     /// The newest entry id the thread's file knows, kept or trimmed.
     last: Option<EntryId>,
     saved: Vec<Entry>,
+    unverified: BTreeSet<EntryId>,
     lock: thread::Lock,
     record: Option<Record>,
     writer: file::Writer,
@@ -49,13 +50,14 @@ impl Start {
             Err(error) => return Err(error),
         };
         let writer = file::Writer::open(&dir, &id)?;
-        let contents = file::Contents::read(writer.path())?;
+        let (contents, unverified) = file::Contents::read_with_replay(writer.path())?;
         let last = contents.last_id();
         Ok(Self {
             dir,
             id,
             last,
             saved: contents.entries,
+            unverified,
             lock,
             record,
             writer,
@@ -75,8 +77,11 @@ pub(super) struct Keep {
     cwd: PathBuf,
     pub(super) dir: PathBuf,
     marked: BTreeSet<EntryId>,
+    /// Provider history is untrusted until matched to an original entry.
+    replaying: bool,
     /// Saved entries still available to match during initial recovery.
     recovery: Vec<Entry>,
+    unverified: BTreeSet<EntryId>,
     /// Display IDs stay in replay order; writes retain the saved identity.
     recovered: BTreeMap<EntryId, Entry>,
     title: String,
@@ -107,6 +112,7 @@ impl Keep {
         start: Start,
         agent: sheprd_chat_protocol::Agent,
         load: Option<&str>,
+        replaying: bool,
         entries: &mut [Entry],
         cwd: PathBuf,
     ) -> Opened {
@@ -115,6 +121,7 @@ impl Keep {
             id,
             last,
             saved,
+            unverified,
             lock,
             record,
             writer,
@@ -138,7 +145,7 @@ impl Keep {
             for entry in entries.iter_mut() {
                 next = next.saturating_add(1);
                 entry.id = EntryId(next);
-                if let Some(at) = recovery.iter().position(|saved| same_entry(saved, entry)) {
+                if let Some(at) = find_saved(&recovery, &unverified, entry) {
                     let saved = recovery.remove(at);
                     recovered.insert(entry.id, saved);
                 }
@@ -158,6 +165,8 @@ impl Keep {
             dir,
             marked: entries.iter().map(|entry| entry.id).collect(),
             recovered,
+            replaying,
+            unverified,
             recovery: if load.is_some() { recovery } else { Vec::new() },
             title: String::new(),
             written: record.is_some(),
@@ -262,14 +271,12 @@ impl Keep {
                 return Err(error);
             }
         };
+        let mut replayed = BTreeSet::new();
         let entries: Vec<_> = entries
             .into_iter()
             .map(|entry| {
                 if !self.recovered.contains_key(&entry.id)
-                    && let Some(at) = self
-                        .recovery
-                        .iter()
-                        .position(|saved| same_entry(saved, entry))
+                    && let Some(at) = find_saved(&self.recovery, &self.unverified, entry)
                 {
                     let saved = self.recovery.remove(at);
                     self.recovered.insert(entry.id, saved);
@@ -278,6 +285,8 @@ impl Keep {
                 let mut entry = entry.clone();
                 if let Some(saved) = self.recovered.get(&entry.id) {
                     merge_recovered(saved, &mut entry);
+                } else if self.replaying && matches!(entry.kind, EntryKind::User { .. }) {
+                    replayed.insert(entry.id);
                 }
                 if let (Some(content), EntryKind::Tool(tool)) = (output, &mut entry.kind) {
                     tool.content.clone_from(content);
@@ -285,7 +294,8 @@ impl Keep {
                 entry
             })
             .collect();
-        self.writer.append(&entries.iter().collect::<Vec<_>>())
+        self.writer
+            .append_with_replay(&entries.iter().collect::<Vec<_>>(), &replayed)
     }
 
     /// The saved output of the clipped calls among `entries`, by their id
@@ -316,6 +326,41 @@ impl Keep {
     }
 }
 
+/// A provider may replay just a suffix. Match plain prompts to the first
+/// equal saved prompt, ignoring private notes. Never look past an attachment
+/// for an original: the provider can flatten it into a different message.
+/// An already unverified copy can still be reused to avoid duplicate history.
+fn find_saved(entries: &[Entry], unverified: &BTreeSet<EntryId>, entry: &Entry) -> Option<usize> {
+    let EntryKind::User {
+        text, files, guest, ..
+    } = &entry.kind
+    else {
+        return entries.iter().position(|saved| same_entry(saved, entry));
+    };
+    let mut uncertain = false;
+    for (at, saved) in entries.iter().enumerate() {
+        let EntryKind::User {
+            text: body,
+            files: count,
+            guest: author,
+            ..
+        } = &saved.kind
+        else {
+            continue;
+        };
+        if (body, count, author) == (text, files, guest)
+            && (!uncertain || unverified.contains(&saved.id))
+        {
+            return Some(at);
+        }
+        uncertain |= *count != 0;
+        if uncertain && unverified.is_empty() {
+            return None;
+        }
+    }
+    None
+}
+
 /// A call's identity survives history readers omitting live timing and
 /// progress metadata. Other entries have no source identity.
 fn same_entry(saved: &Entry, recovered: &Entry) -> bool {
@@ -330,6 +375,10 @@ fn same_entry(saved: &Entry, recovered: &Entry) -> bool {
 fn merge_recovered(saved: &Entry, entry: &mut Entry) {
     use sheprd_chat_protocol::{ToolKind, ToolStatus};
     entry.id = saved.id;
+    if matches!(saved.kind, EntryKind::User { .. }) {
+        entry.kind.clone_from(&saved.kind);
+        return;
+    }
     let (EntryKind::Tool(saved), EntryKind::Tool(recovered)) = (&saved.kind, &mut entry.kind)
     else {
         return;
@@ -682,6 +731,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// whole: only what changes since is written again.
     pub(super) fn keep_recovered(&mut self) {
         if let Some(keep) = &mut self.keep {
+            keep.replaying = false;
             let recovered = &keep.recovered;
             keep.marked.retain(|id| !recovered.contains_key(id));
         }
@@ -695,7 +745,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.keep_entries();
         if let Some(keep) = &mut self.keep {
+            keep.replaying = false;
             keep.recovery.clear();
+            keep.unverified.clear();
         }
         if let Some(thread) = &mut self.transcript.thread {
             thread.opened(session);
@@ -711,7 +763,9 @@ impl<R: FnMut(Update)> Session<R> {
             thread.switch(agent, last);
         }
         if let Some(keep) = &mut self.keep {
+            keep.replaying = false;
             keep.recovery.clear();
+            keep.unverified.clear();
         }
     }
 

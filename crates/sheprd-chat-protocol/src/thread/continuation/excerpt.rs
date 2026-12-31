@@ -12,16 +12,34 @@ pub enum Boundary {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("No transferable text fits. Choose another message.")]
     Empty,
-    #[error("Guest conversations cannot be transferred.")]
     Guest,
-    #[error("Choose a saved prompt or completed response. The selection may have changed.")]
     Missing,
-    #[error("Could not read the saved conversation.")]
     Read(#[from] thread::Error),
-    #[error("Earlier messages are missing. Choose a different conversation.")]
     Trimmed,
+    Unverified,
+}
+
+impl Error {
+    /// Safe for both local clients and paired devices, including I/O errors.
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Empty => "No transferable text fits. Choose another message.",
+            Self::Guest => "Guest conversations cannot be transferred.",
+            Self::Missing => {
+                "Choose a saved prompt or completed response. The selection may have changed."
+            }
+            Self::Read(_) => "Could not read the saved conversation.",
+            Self::Trimmed => "Earlier messages are missing. Choose a different conversation.",
+            Self::Unverified => "This restored prompt could not be matched to a saved message.",
+        }
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
 }
 
 /// Replay assigns fresh display IDs to entries already in the saved file.
@@ -35,6 +53,14 @@ pub fn saved_id(session: &crate::SessionInfo, display: EntryId) -> EntryId {
 
 /// A prompt belongs to the agent that held the thread at that entry.
 pub fn agent_at(thread: &thread::Thread, through: EntryId) -> Option<crate::Agent> {
+    if thread.segments.len() == thread::MAX_SEGMENTS {
+        let oldest = thread
+            .attributed_after
+            .or_else(|| thread.segments.get(1)?.after)?;
+        if through <= oldest {
+            return None;
+        }
+    }
     thread
         .segments
         .iter()
@@ -50,11 +76,30 @@ pub fn load(
     boundary: Boundary,
     redact: impl Fn(&str) -> String,
 ) -> Result<Context, Error> {
-    let file = thread::file::Contents::read(&thread::transcript_path(dir, &id))?;
+    let (mut file, replayed) =
+        thread::file::Contents::read_with_replay(&thread::transcript_path(dir, &id))?;
     if file.trimmed.iter().any(|gap| gap.from <= through) {
         return Err(Error::Trimmed);
     }
-    prefix(&file.entries, through, boundary, redact)
+    if replayed.contains(&through) {
+        return Err(Error::Unverified);
+    }
+    // A reconstructed user entry is still available to history readers.
+    // Neither it nor its embedded payload belongs in a subsequent fork.
+    let mut omitted = 0;
+    file.entries.retain(|entry| {
+        if entry.id < through
+            && replayed.contains(&entry.id)
+            && matches!(entry.kind, EntryKind::User { guest: None, .. })
+        {
+            omitted += 1;
+            return false;
+        }
+        true
+    });
+    let mut context = prefix(&file.entries, through, boundary, redact)?;
+    context.omitted += omitted;
+    Ok(context)
 }
 
 #[derive(Default)]
@@ -68,6 +113,10 @@ pub struct Context {
 
 impl Context {
     pub fn add(&mut self, agent: bool, text: &str, redact: impl FnOnce(&str) -> String) {
+        self.push(agent, text, redact, agent);
+    }
+
+    fn push(&mut self, agent: bool, text: &str, redact: impl FnOnce(&str) -> String, latest: bool) {
         let text = text.trim();
         if text.is_empty() {
             return;
@@ -75,7 +124,7 @@ impl Context {
         let who = if agent { "Agent" } else { "User" };
         let cleaned = redact(text);
         let line = format!("{who} · {cleaned}\n\n");
-        if agent {
+        if latest {
             let mut chars = line.trim_end().chars();
             self.latest = chars.by_ref().take(2000).collect();
             self.latest_truncated = chars.next().is_some();
@@ -110,6 +159,20 @@ pub fn quote(text: &str) -> Result<String, Error> {
     Ok(out)
 }
 
+/// Legacy labels can contain newlines. Only use text preceding the first
+/// attachment label, even when a filename contains another marker.
+fn prompt_text(text: &str, files: usize) -> &str {
+    if files == 0 {
+        return text;
+    }
+    if text.starts_with(crate::ATTACHED) {
+        return "";
+    }
+    text.match_indices('\n')
+        .find(|(at, _)| text[at + 1..].starts_with(crate::ATTACHED))
+        .map_or("", |(at, _)| &text[..at])
+}
+
 pub fn prefix(
     entries: &[Entry],
     through: EntryId,
@@ -136,7 +199,7 @@ pub fn prefix(
             }
             EntryKind::Agent { text } => {
                 answer |= !text.trim().is_empty();
-                out.add(true, text, &redact);
+                out.push(true, text, &redact, boundary != Boundary::Prompt);
             }
             EntryKind::User {
                 text, files, guest, ..
@@ -144,14 +207,7 @@ pub fn prefix(
                 if guest.is_some() {
                     return Err(Error::Guest);
                 }
-                let mut body = text.trim_end();
-                for _ in 0..*files {
-                    let Some((before, _)) = body.rsplit_once('\n') else {
-                        body = "";
-                        break;
-                    };
-                    body = before;
-                }
+                let body = prompt_text(text, *files);
                 // A steer belongs to the active prompt, not a new turn.
                 out.prompt.get_or_insert(entry.id);
                 if entry.id == through && boundary == Boundary::Prompt {

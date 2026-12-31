@@ -11,15 +11,7 @@ use sheprd_chat_protocol::{
 use sheprd_traces::{Event, EventKind, redact::Redactor};
 
 fn invalid(error: excerpt::Error) -> ApiError {
-    ApiError::Invalid(match error {
-        excerpt::Error::Guest => "Guest conversations cannot be transferred.",
-        excerpt::Error::Missing => {
-            "Choose a saved prompt or completed response. The selection may have changed."
-        }
-        excerpt::Error::Read(_) => "Could not read the saved conversation.",
-        excerpt::Error::Trimmed => "Earlier messages are missing. Choose a different conversation.",
-        excerpt::Error::Empty => "No transferable text fits. Choose another message.",
-    })
+    ApiError::Invalid(error.message())
 }
 
 pub(super) fn quote(text: &str) -> Result<String, ApiError> {

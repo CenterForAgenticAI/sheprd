@@ -30,6 +30,12 @@ import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.AgentIconSize
 import org.sheprd.remote.ui.design.Tokens
 
+internal fun promptFork(pane: String, session: String, entry: Long) =
+    ContinueRequest("prompt", pane = pane, session = session, through = entry)
+
+private fun ResponsePoint.fork(pane: String, session: String) =
+    ContinueRequest("response", pane = pane, session = session, through = through, ended = ended)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ResponseActions(
@@ -61,7 +67,7 @@ internal fun ResponseActions(
         ModalBottomSheet(onDismissRequest = { actions = false }) {
             TextButton(onClick = {
                 actions = false
-                onFork(ContinueRequest("response", pane = key.pane, session = session, through = point.through, ended = point.ended))
+                onFork(point.fork(key.pane, session))
             }, modifier = Modifier.fillMaxWidth()) { Text("Fork from this response") }
         }
     }
