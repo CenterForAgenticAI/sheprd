@@ -1839,21 +1839,31 @@ sheprd signing open
 
 - `status` prints the public half of the [key agents sign commits
   with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
-  computer stands to it. With `--json`, `public` is null when there is no key,
+  computer stands to it, and whether commits are signed at once, wait for the
+  person, or are signed on their phone. With `--json`, `approval` is that choice
+  (`at_once`, `ask` or `phone`), `public` is null when there is no key,
+  `fingerprint` is the key's as GitHub lists it, `devices` are the phones and
+  tablets that sign for this computer, each with a `name`, `public` key and
+  `fingerprint`,
   and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
-  `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  `new`, `old`, `other`, `phone`, `phoneless`, `removed`, `unprotected`, `unreachable` or `waiting`),
   whether the private key is or may be there (`kept`), and its `protection`
-  (`tpm`, `keyring`, `keychain` or null).
+  (`tpm`, `keyring`, `keychain` or null). A computer with `unasked` true has not
+  heard that commits wait, so it still signs without asking. With `approval`
+  `phone`, a computer is `phone` once it asks the person's phone, and `phoneless`
+  while no phone that signs is paired with it, so commits there fail.
 - `create` makes the key when there is none, copies it to the fleet's computers
-  that can protect it, and opens Settings > Vault, where the person adds it to
+  that can protect it, and opens Settings > Commit signing, where the person adds it to
   GitHub. With a key already, it changes nothing, says so and exits 0. Agents
   are told to run it only once the person agreed, and MCP clients cannot.
   It answers once this computer has the key or cannot; chats started here after
   that sign with it. In a terminal on an SSH host, it only opens that page in the
-  Sheprd showing the terminal, and the person makes the key there.
-- `open` opens Settings > Vault, where the person creates, copies, replaces or
-  removes the key, on one computer or all, and adds it to GitHub. No command
-  copies, replaces or removes it for them, and none prints the private key.
+  Sheprd showing the terminal, and the person makes the key there. While the
+  person signs on their phone it makes none, and fails.
+- `open` opens Settings > Commit signing, where the person chooses whether
+  commits wait for them or are signed on their phone, creates, copies, replaces or removes the key, on one
+  computer or all, and adds it to GitHub. No command changes that choice, or
+  copies, replaces or removes the key for them, and none prints the private key.
 
 ### Computer secrets on a headless host
 

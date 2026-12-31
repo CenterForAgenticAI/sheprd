@@ -44,6 +44,7 @@ pub(crate) use providers::ProviderTab;
 pub(crate) use providers::open as open_providers;
 // `sheprd secret open [NAME]` calls it through the control handler.
 #[allow(unused_imports)]
+pub(crate) use pages::commit_signing::open as open_commit_signing;
 pub(crate) use pages::vault::open as open_vault;
 pub(crate) use pages::voice::open as open_voice;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
@@ -138,6 +139,7 @@ struct SettingsWindow {
     machines: pages::machines::MachinesPage,
     remote: pages::remote_control::RemoteSettings,
     fleet: pages::fleet::FleetPage,
+    signing: pages::commit_signing::SigningPage,
     vault: pages::vault::VaultPage,
     voice: pages::voice::VoicePage,
     roles: pages::roles::RolesPage,
@@ -330,6 +332,7 @@ impl SettingsWindow {
             machines: Default::default(),
             remote: Default::default(),
             fleet: Default::default(),
+            signing: Default::default(),
             vault: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
             roles: Default::default(),

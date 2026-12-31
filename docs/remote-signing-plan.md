@@ -254,7 +254,11 @@ SSH lines already say `no-agent-forwarding`, and stay that way.
 ## A key of the agents' own
 
 Added 2026-12-28, for a person who wants agents to sign with nobody there.
-Settings > Vault makes one Ed25519 SSH key without a passphrase. The person
+Since 2026-12-30 this is the one key, unless the person signs on their phone
+(Signing on the phone alone). A phone's own key also signs where there is no
+shared key, until it is deleted in the iOS app's Settings > Commit Signing.
+
+Settings > Commit signing makes one Ed25519 SSH key without a passphrase. The person
 adds it to GitHub as a **signing** key, which cannot log in or push. With no
 passphrase, whoever copies the file has the key, so there is never a file to
 copy.
@@ -292,11 +296,46 @@ copy.
   to disk before it is sent, and not sent if that fails, so a computer that
   never answered, cannot be reached,
   or left the fleet still shows as one that may have it.
-- **Used** by the same helper, in its own memory, before any device is asked,
+- **Used** by the same helper, in its own memory, before any device's own key is asked for,
   in Sheprd's chats. On Linux the TPM takes about a second for each commit.
   Where the person's Git settings do not say whether to sign commits, the
   chat's environment turns it on; a repository that says not to still gets
   unsigned commits. Windows hosts do not sign.
+- **Asks first, if the person wants.** Settings > Commit signing, here or on a
+  phone, has "Sign without me", the default, and "Confirm every commit". The
+  key and its copies are the same either way. To confirm, the helper asks the
+  chat it runs in (`Command::SignCommit`), which shows a permission request on
+  every device that has the chat open and sends the usual push; the first
+  answer counts, and auto accepting never gives one, so the push also comes
+  while it is on. The computer then signs with its own copy. The request shows
+  the subject, the start of the message, the author where it is not the
+  committer, and the size of the change; it says so where text is cut, and
+  draws a hidden character as `U+FFFD`. The terminal view signs only a
+  commit it showed whole. Without an answer in 10 minutes, or
+  without a chat to ask, a commit goes unsigned and a tag fails. A chat with
+  too many commits waiting, or one started by a Sheprd too old to ask, fails
+  the commit and says why, so nothing goes unsigned that the person could have
+  been asked about.
+  This is Sheprd's rule, not the key's: a program running as the person can
+  still use the key directly, or answer the chat itself.
+- **The choice travels** (`CommitKeyMode`) with the time it was made, and the
+  latest wins; of two at once, the stricter. A time from the future counts
+  as now; a phone follows such a choice to ask only once that time came, or it
+  would undo what the person picks on it. Whatever runs on a host can edit its record, so a host may only have
+  the others ask: one that says to stop asking is told again to ask. Only the
+  app here and a phone paired with this computer stop it. A computer that did
+  not hear yet that commits wait shows in Settings as signing without asking,
+  and one whose Sheprd is too old to ask is left without the key meanwhile.
+- **On phones:** `/api/v2/signing/shared` reads the public key and the choice,
+  changes the choice, has the computer's open app make the first key, or
+  removes the key. A removal names the key, as the phone may send it days
+  later, when that computer is back. It leaves the name in that computer's
+  record, and its app then removes the key everywhere; a copy removed there by
+  itself leaves none, and changes nothing elsewhere. A phone passes on what was
+  chosen on it, and what it heard only when that is to ask. It asks a second
+  computer to make the key only after the first said it made none. Where
+  computers name different keys it shows each with its fingerprint, and the
+  person picks theirs: a host can name a key of its own.
 - **Where it cannot be kept,** such as a cloud machine with neither, an
   enrolled device is asked as before; without one the commit goes unsigned at
   once, and the chat's instructions have the agent say so and ask whether to
@@ -313,6 +352,39 @@ only a new key, and deleting the old one on GitHub, does. Verified then says
 no more than that. A device's approval stays the stronger choice. A computer that left
 the fleet cannot be told to remove its copy, so the person makes a new key and
 deletes the old one on GitHub.
+
+## Signing on the phone alone
+
+Decided 2026-12-31: a third choice in Settings > Commit signing, "Sign on my
+phone" (`Approval::Phone`), for a person who wants no computer able to sign
+without them. It is the design above, made strict:
+
+- **No computer keeps the shared key.** A computer that hears the choice stops
+  using its copy and deletes it, and takes none while the choice stands
+  (`commit_key::Store`). The app deletes the original as well, so going back
+  means a new shared key to add to GitHub.
+- **Silence stops the commit.** After 10 minutes, a denial, or with no phone
+  that signs paired with that computer, `git commit` fails, the changes stay
+  staged, and the agent is told to stop and ask. Nothing goes unsigned, nor to
+  the person's own signing program. The next commit asks again, however long
+  the phone was away. The request says so (`required`), and the phone's sheet
+  shows when it fails.
+- **Set up on the phone**, as only it can make its key: make the key, add it to
+  GitHub beside the current one, then switch, which is what removes the shared
+  key. Nothing changes before that last step. On a computer the choice can be
+  made once a phone that signs is paired with it, by a second click.
+- **Each iPhone or iPad has its own key,** and signs for the computers it is
+  paired with. Settings lists a computer that no such phone is paired with, as
+  commits there fail.
+- **Only the person starts it**, on a phone or in the app here: a host that
+  says so changes itself alone, as it would otherwise delete the key from all
+  the others. None can end it: one that says otherwise is told again. A phone
+  shows that another device chose it, and passes nothing on.
+- **A computer that has not heard yet** keeps its copy until it is back in
+  reach, and shows as able to sign without the person. One whose Sheprd is too
+  old to ask a phone loses the key too, and its commits go unsigned.
+- **What it does not stop:** a program running as the person can still commit
+  with signing turned off, as under What "Verified" means.
 
 ## Question 4: one mechanism, or several
 
@@ -544,7 +616,7 @@ The owner's answers, 2026-12-10:
 
 1. **One new signing key per device** on GitHub: yes.
 2. **When nobody answers:** wait 10 minutes, then commit unsigned and push
-   anyway.
+   anyway. With "Sign on my phone", stop the commit instead (2026-12-31).
 3. **Where it applies:** Sheprd's chats only, for now.
 4. **Agents' pushes need no approval.** They stay on HTTPS.
 5. **No approval windows.**

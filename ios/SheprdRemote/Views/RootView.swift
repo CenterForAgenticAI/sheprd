@@ -207,7 +207,9 @@ struct RootView: View {
         #endif
         .task(id: SigningRead(model)) {
             let read = SigningRead(model)
+            async let shared: Void = model.sharedSigning.follow(online: read.online)
             await model.signing.follow(model.fleet, computers: read.online, waiting: read.waiting)
+            await shared
         }
         // Along the top edge on every screen; sheets carry their own.
         .overlay(alignment: .top) { HostSharingNotice() }

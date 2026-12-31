@@ -8,6 +8,8 @@ pub struct Signable<'a> {
     pub kind: Kind<'a>,
     /// The message's first line.
     pub subject: &'a str,
+    /// How many lines with text follow it.
+    pub more_lines: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -78,13 +80,11 @@ impl<'a> Signable<'a> {
                 tagger,
             }
         };
+        let mut lines = message.trim_start_matches('\n').lines();
         Some(Self {
             kind,
-            subject: message
-                .trim_start_matches('\n')
-                .lines()
-                .next()
-                .unwrap_or(""),
+            subject: lines.next().unwrap_or(""),
+            more_lines: lines.filter(|line| !line.trim().is_empty()).count(),
         })
     }
 }

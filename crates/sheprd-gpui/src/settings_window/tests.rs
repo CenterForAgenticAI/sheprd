@@ -74,6 +74,7 @@ mod tab_layout;
 mod text_shortcuts;
 mod theme_drafts;
 // Saving a shared Herdr theme is Unix-only.
+mod commit_signing;
 mod theme_hover;
 mod theme_mode;
 #[cfg(unix)]
